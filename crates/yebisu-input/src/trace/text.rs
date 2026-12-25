@@ -17,7 +17,7 @@ use crate::{
     effect::Why,
     error::{Error, Result},
     key::Mods,
-    world::{Arrival, Options, Quiet},
+    world::{Arrival, Options},
 };
 
 pub const VERSION: u32 = 1;
@@ -47,6 +47,7 @@ const CLASSES: [(Class, &str); Class::ALL.len()] = [
     (Class::Accent, "accent"),
     (Class::Dead, "dead"),
     (Class::DeadLetter, "dead-letter"),
+    (Class::Silent, "silent"),
     (Class::Return, "return"),
     (Class::Escape, "escape"),
     (Class::Delete, "delete"),
@@ -75,21 +76,16 @@ const SCRIPTS: [(Script, &str); Script::ALL.len()] = [
     (Script::Pair, "pair"),
     (Script::Control, "control"),
     (Script::Mixed, "mixed"),
+    (Script::Gap, "gap"),
     (Script::Other, "other"),
 ];
 const HELD: [(Held, &str); Held::ALL.len()] = [
     (Held::Marked, "m"),
-    (Held::Prefix, "p"),
-    (Held::Settled, "s"),
-    (Held::Front, "f"),
-    (Held::Behind, "b"),
-    (Held::Leaving, "l"),
-    (Held::LeavingBehind, "k"),
+    (Held::Over, "v"),
     (Held::Rest, "r"),
-    (Held::Dead, "d"),
     (Held::Accent, "a"),
-    (Held::Muted, "q"),
     (Held::Given, "g"),
+    (Held::Bare, "b"),
     (Held::Shorter, "c"),
     (Held::Took, "t"),
     (Held::Old, "o"),
@@ -112,11 +108,6 @@ const ROUTED: [(Routed, char); 4] = [
     (Routed::Run, 'r'),
     (Routed::RunAgain, 'R'),
     (Routed::Swallow, 's'),
-];
-const QUIET: [(Quiet, &str); 3] = [
-    (Quiet::Ran, "ran"),
-    (Quiet::Told, "told"),
-    (Quiet::Delivered, "delivered"),
 ];
 /// Before a reason, in its diagnostics code.
 const REFUSED: &str = "input_refused_";
@@ -264,9 +255,6 @@ impl fmt::Display for Word {
             Self::Tap(key) => write!(f, "tap:{}", Shown(key)),
             Self::ImePress(false) => f.write_str("ime"),
             Self::ImePress(true) => f.write_str("ime:alt"),
-            Self::Forwarded(false) => f.write_str("forwarded"),
-            Self::Forwarded(true) => f.write_str("forwarded:again"),
-            Self::ControlDown => f.write_str("control"),
             Self::Latch(mods) => write!(f, "latch:{}", Shown(mods)),
             Self::ClearLatch => f.write_str("unlatch"),
             Self::Keeps(count) => write!(f, "keeps:{}", count.get()),
@@ -285,9 +273,8 @@ impl fmt::Display for Word {
             }
             Self::Inactive => f.write_str("inactive"),
             Self::Drains => f.write_str("drains"),
-            Self::Quiet(quiet) => {
-                write!(f, "quiet:{}", name(&QUIET, quiet).unwrap_or_default())
-            }
+            Self::Quiet => f.write_str("quiet"),
+            Self::Tells => f.write_str("tells"),
             Self::Focus(Id(field)) => write!(f, "focus:f{field}"),
             Self::Blur => f.write_str("blur"),
             Self::Paste(Id(paste), ready) => {
@@ -298,6 +285,9 @@ impl fmt::Display for Word {
             Self::PasteFailed(Id(paste)) => write!(f, "pasted:p{paste}:off"),
             Self::PasteText(Id(field), said) => write!(f, "paste-text:f{field}:{}", Shown(said)),
             Self::Fill(Id(field), said) => write!(f, "fill:f{field}:{}", Shown(said)),
+            Self::SelectIn(Id(field), start, len) => {
+                write!(f, "caret:f{field}:{}", Shown(Span::At(start, len)))
+            }
             Self::Before(said) => write!(f, "before:{}", Shown(said)),
             Self::Lost(count) => write!(f, "lost:{}", count.get()),
         }
@@ -568,8 +558,6 @@ fn word(text: &str) -> Option<Word> {
         "up" => Word::Release(which(parts.next())?),
         "tap" => Word::Tap(key(&mut parts)?),
         "ime" => Word::ImePress(parts.flag("alt")?),
-        "forwarded" => Word::Forwarded(parts.flag("again")?),
-        "control" => Word::ControlDown,
         "latch" => Word::Latch(mods(parts.next()?)?),
         "unlatch" => Word::ClearLatch,
         "keeps" => Word::Keeps(count(parts.next()?)?),
@@ -591,7 +579,8 @@ fn word(text: &str) -> Option<Word> {
         }
         "inactive" => Word::Inactive,
         "drains" => Word::Drains,
-        "quiet" => Word::Quiet(named(&QUIET, &parts.next()?)?),
+        "quiet" => Word::Quiet,
+        "tells" => Word::Tells,
         "focus" => Word::Focus(parts.id('f')?),
         "blur" => Word::Blur,
         "paste" => Word::Paste(parts.id('p')?, parts.flag("ready")?),
@@ -605,6 +594,10 @@ fn word(text: &str) -> Option<Word> {
         }
         "paste-text" => Word::PasteText(parts.id('f')?, said(parts.next()?)?),
         "fill" => Word::Fill(parts.id('f')?, said(parts.next()?)?),
+        "caret" => match (parts.id('f')?, span(parts.next()?)?) {
+            (field, Span::At(start, len)) => Word::SelectIn(field, start, len),
+            _ => return None,
+        },
         "before" => Word::Before(said(parts.next()?)?),
         "lost" => Word::Lost(count(parts.next()?)?),
         _ => return None,

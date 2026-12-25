@@ -29,6 +29,8 @@ pub enum Group {
     Accent,
     /// Option is Alt, and Option-b.
     Option,
+    /// Fields that hold text when they open.
+    Filled,
     /// The app's prefix key.
     Prefix,
     /// An input source that composes.
@@ -54,13 +56,14 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Held,
         Self::Keys,
         Self::Others,
         Self::Releases,
         Self::Accent,
         Self::Option,
+        Self::Filled,
         Self::Prefix,
         Self::Compose,
         Self::Korean,
@@ -139,6 +142,7 @@ impl Scope {
         app.report_all |= self.groups.contains(&Group::Releases);
         app.reported |= app.report_all;
         app.option_is_alt |= self.groups.contains(&Group::Option);
+        app.filled |= self.groups.contains(&Group::Filled);
         Sim::new(app, self.timing)
     }
     /// A letter can still be down as another key is pressed. Any other two keys

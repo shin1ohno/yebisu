@@ -2,7 +2,7 @@
 //! new core and the version at 2c5fd08 both implement it.
 use std::hash::Hash;
 
-use yebisu_input::{Answer, Item, Quiet, Stroke};
+use yebisu_input::{Answer, Item, Stroke};
 
 use crate::{
     app::{App, Surface, Term},
@@ -61,6 +61,16 @@ pub enum Did {
     Chord,
 }
 
+/// What the app did in the block of `Out::AskQuiet` before it calls `quiet`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Quiet {
+    Ran,
+    /// It told UIKit that the text changed.
+    Told,
+    /// The same on an iPad, where UIKit delivers all it has as it is told.
+    Delivered,
+}
+
 /// What came of `Out::Replace`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Replaced {
@@ -81,15 +91,19 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// A press UIKit offers to the app first.
     fn key_down(&mut self, app: &App, stroke: &Stroke, repeat: bool) -> (Answer, Vec<Out>);
     fn key_up(&mut self, app: &App, key: &str) -> Vec<Out>;
-    /// The Control key went down.
-    fn control_down(&mut self) {}
     /// Whether the app makes UIKit deliver what it holds before `quiet`.
     fn drains(&mut self) -> bool {
         true
     }
-    /// `Timing::Announced`: UIKit got a press the app was not asked about.
-    fn forwarded_press(&mut self, _repeat: bool) -> Vec<Out> {
-        Vec::new()
+    /// Asked after `quiet`, in the same block: whether the app tells UIKit
+    /// once more, which ends a composition that outlived the first time (F13).
+    fn tells(&mut self) -> bool {
+        false
+    }
+    /// The app puts `text` into a field that opens, as a name to change is.
+    /// `selected`: typing replaces it. Whether it can.
+    fn fill(&mut self, _: &App, _: Surface, _field: u8, _text: &str, _selected: bool) -> bool {
+        false
     }
     /// Whether a printable press goes to the input source first.
     /// `alt`: Option is down.
@@ -113,7 +127,8 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn waiting(&self) -> String {
         String::new()
     }
-    /// UIKit selects `count` characters before the caret and deletes them.
+    /// UIKit selects `count` characters before the caret and deletes them,
+    /// whatever they are.
     fn erase(&mut self, _app: &App, _count: usize) -> Vec<Out> {
         Vec::new()
     }
@@ -153,6 +168,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
     }
     /// The marked text UIKit reads back.
     fn marked(&self, app: &App) -> String;
+    /// Whether a press goes to UIKit unasked, because text is marked.
+    fn holds_press(&self, app: &App) -> bool {
+        !self.marked(app).is_empty()
+    }
     /// The text a field shows, marked text included.
     fn field(&self, surface: Surface, field: u8) -> String;
     /// All text it holds that has not reached a terminal, fields excluded.

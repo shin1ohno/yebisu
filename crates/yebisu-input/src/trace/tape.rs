@@ -18,10 +18,10 @@ use super::{
     },
 };
 use crate::{
-    core::{Core, Native},
+    core::{Coming, Core, Native},
     effect::{Answer, Effect, Keymap, Route},
     key::Stroke,
-    world::{FieldId, Quiet, Where, World},
+    world::{FieldId, Where, World},
 };
 
 /// Entries between two states that are kept.
@@ -258,14 +258,12 @@ impl<T: Clone + PartialEq> Tape<T> {
         entry.outcome = outcome;
         let quiet = outcome.went.is_none() && outcome.refused.is_none();
         let quiet = quiet && routes.answers[0].is_none();
-        let kept = core.composing() || core.leaving.is_some() || core.late.len() != call.late;
+        let kept = core.front_composing() || core.late.len() != call.late;
         if call.said && quiet && !kept {
             self.trace.counts.add(Counted::Dropped, 1);
         }
         match entry.word {
-            Word::ImePress(_) | Word::Forwarded(_) if answer != Some(false) => {
-                self.unanswered = false;
-            }
+            Word::ImePress(_) if answer == Some(true) => self.unanswered = false,
             Word::Down(_) if answer == Some(false) => self.unanswered = false,
             _ => {}
         }
@@ -279,10 +277,15 @@ impl<T: Clone + PartialEq> Tape<T> {
             Word::Down(_) | Word::ImePress(_) if core.marker && core.pressed => {
                 counts.add(Counted::KeyBeforeBlock, 1);
             }
-            Word::Quiet(Quiet::Told | Quiet::Delivered) => {
-                self.unanswered = core.marker && !core.awaited.is_empty();
+            Word::Quiet if core.drained => {
+                let waits = |coming: &Coming<T>| !matches!(coming, Coming::Dead(..));
+                self.unanswered = core.marker && core.coming.iter().any(waits);
             }
-            Word::See(responder, _) => {
+            Word::See(responder, keys) => {
+                if core.holds_press() && keys.get() > core.native.keys_down {
+                    // UIKit has this press without asking.
+                    self.unanswered = false;
+                }
                 if core.native.responder && !responder && core.place.is_text() {
                     counts.add(Counted::AskedBack, 1);
                 }
@@ -298,17 +301,12 @@ impl<T: Clone + PartialEq> Tape<T> {
                     counts.add(Counted::TextAfterTold, 1);
                 }
                 let marks = matches!(word, Word::Mark(..));
-                let open = core.composing();
-                let echo = core.settled.as_ref().is_some_and(|settled| settled.echo);
-                let old = match first {
-                    Some(Held::Leaving | Held::Old) => true,
-                    Some(Held::Settled | Held::Front) => !echo,
-                    _ => false,
-                };
-                if marks && !open && old {
+                let open = core.front_composing();
+                if marks && !open && first == Some(Held::Old) {
                     counts.add(Counted::CameBack, 1);
                 }
-                if !open && first.is_none() && core.awaited.is_empty() && core.leaving.is_none() {
+                let left = core.front != core.place;
+                if !open && first.is_none() && core.coming.is_empty() && !left {
                     counts.add(Counted::Unasked, 1);
                 }
             }
@@ -324,8 +322,8 @@ impl<T: Clone + PartialEq> Tape<T> {
         text: &str,
         marks: bool,
     ) -> Said {
-        let said = describe(core, &self.old, range, text);
-        self.old.hears(text, marks || core.composing());
+        let said = describe(core, &self.old, range, text, marks);
+        self.old.hears(core, text, marks);
         said
     }
 
@@ -397,78 +395,59 @@ pub(crate) fn taken(answer: Answer) -> Option<bool> {
 
 impl<T: Clone + PartialEq> Core<T> {
     /// Nothing typed is held or on its way, and nothing said about UIKit is
-    /// left to remember: the core is what its world and its fields say.
+    /// left to remember but that it spoke: the core is what its world and its
+    /// fields say.
     pub(crate) fn at_rest(&self) -> bool {
         let Self {
             world: _,
-            place: _,
+            place,
+            front,
             focus: _,
             fields,
-            terminal,
-            prefix,
+            scratch,
             held,
-            awaited,
-            leaving,
-            settled,
+            coming,
             late,
-            ending,
-            // Cleared by `drains`, which comes before it is read.
-            said: _,
-            busy,
-            left,
+            // The state says so. A software keyboard types for hours without
+            // anything that has to be told.
+            busy: _,
+            stale,
+            over,
+            ended,
+            rest,
             given,
             word: _,
             took,
             syllable,
-            retell,
             outbox,
             latch,
-            marked_over,
             accent,
-            dead,
             native: _,
-            hidden,
-            owed,
             pressed,
-            typing,
-            repeats,
-            rest,
-            muted,
-            muted_up,
+            owed,
+            deaf,
+            refused,
             marker,
+            drained,
+            moving,
         } = self;
-        fields
-            .iter()
-            .all(|(_, document)| document.marked().is_none())
-            && terminal.is_empty()
-            && prefix.is_empty()
+        place == front
+            && fields
+                .iter()
+                .all(|(_, document)| document.marked().is_none())
+            && scratch.is_empty()
             && held.is_empty()
-            && awaited.is_empty()
-            && leaving.is_none()
-            && settled.is_none()
+            && coming.is_empty()
             && late.is_empty()
-            && ending.is_none()
-            && left.is_none()
-            && given.is_empty()
-            && took.is_empty()
-            && accent.is_none()
-            && owed.is_none()
             && outbox.len() == 0
             && latch.is_empty()
-            && typing.is_none()
-            && rest.is_empty()
-            && muted.is_none()
-            && muted_up.is_none()
+            && accent.is_none()
+            && owed.is_none()
+            && [over, rest, given, took, refused]
+                .into_iter()
+                .all(String::is_empty)
             && ![
-                *busy,
-                *syllable,
-                *retell,
-                *marked_over,
-                *dead,
-                *hidden,
-                *pressed,
-                *repeats,
-                *marker,
+                *stale, *ended, *syllable, *pressed, *deaf, *marker, *drained, *moving,
             ]
             .contains(&true)
     }
@@ -477,26 +456,10 @@ impl<T: Clone + PartialEq> Core<T> {
     /// where that is so all the same.
     pub(crate) fn knows(&self, native: Native) -> bool {
         let steady = native == self.native && !self.pressed;
-        let ended = native.responder
-            || (self.settled.is_none()
-                && self.prefix.is_empty()
-                && !self.syllable
-                && !self.dead
-                && !self.has_open_word());
-        let typed =
-            self.has_own_key() || (self.typing.is_none() && !self.repeats && self.muted.is_none());
+        let ended =
+            native.responder || (self.over.is_empty() && !self.syllable && !self.has_open_word());
         let lifted = native.keys_down > 0 || (self.held.is_empty() && self.outbox.len() == 0);
-        let asked = self.marker
-            || (self.awaited.is_empty()
-                && self.leaving.is_none()
-                && self.late.is_empty()
-                && self.ending.is_none()
-                && self.left.is_none()
-                && !self.retell
-                && !self.marked_over
-                && self.given.is_empty()
-                && self.muted_up.is_none()
-                && self.settled.is_none());
-        steady && ended && typed && lifted && asked
+        let asked = self.marker || !(self.must_deliver() || self.owes_deletes() || self.moving);
+        steady && ended && lifted && asked
     }
 }

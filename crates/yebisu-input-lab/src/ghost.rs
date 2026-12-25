@@ -92,6 +92,8 @@ pub struct Token {
     pub composes: bool,
     /// The program wanted releases when it was typed.
     pub release: bool,
+    /// A Delete took it back before it arrived.
+    pub undone: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -155,6 +157,10 @@ pub struct Way<'a> {
 /// The clipboard's text, for a field. No letter has this name.
 pub const PASTED: char = '9';
 
+/// What a field holds when it opens, where it holds anything. No letter has
+/// these names.
+pub const FILLED: &str = "78";
+
 /// Key names are few and fixed.
 pub fn name(key: &str) -> &'static str {
     match key {
@@ -203,9 +209,20 @@ impl Ghost {
             state,
             control,
             composes: false,
+            undone: false,
             // A character has no release.
             release: self.asks && (control || matches!(what, What::Key(_))),
         });
+    }
+
+    /// The app put `FILLED` into a field that opened.
+    pub fn filled(&mut self, spot: Spot, selected: bool) {
+        for char in FILLED.chars() {
+            self.typed(What::Char(char), Some(spot));
+        }
+        if selected {
+            self.selected.push(spot);
+        }
     }
 
     /// The letter typed last is for the input source.
@@ -333,16 +350,6 @@ impl Ghost {
         }
     }
 
-    /// The accent of a dead key goes with the letter that is typed at `spot`.
-    pub fn accent_follows(&mut self, spot: Option<Spot>) {
-        let accent = What::Char('^');
-        if self.accent_at(spot) {
-            return;
-        }
-        self.tokens.retain(|token| token.what != accent);
-        self.typed(accent, spot);
-    }
-
     /// A key was tapped on the glass, and the accent still waits: it comes
     /// after that.
     pub fn accent_waits_on(&mut self) {
@@ -350,17 +357,6 @@ impl Ghost {
         if let Some(at) = self.tokens.iter().position(accent) {
             let token = self.tokens.remove(at);
             self.tokens.push(token);
-        }
-    }
-
-    /// Another key came: the accent is typed where the dead key was, if that
-    /// place is still there.
-    pub fn accent_stays(&mut self, app: &App) {
-        for token in &mut self.tokens {
-            let gone = token.spot.is_none_or(|spot| !app.exists(spot));
-            if token.what == What::Char('^') && gone {
-                token.state = State::Void;
-            }
         }
     }
 
@@ -400,6 +396,18 @@ impl Ghost {
         }
     }
 
+    /// A Delete takes back a letter that is on its way to a terminal. Either
+    /// the letter never arrives, or the program gets the Delete after it.
+    pub fn undo(&mut self, char: char, spot: Option<Spot>) {
+        let it = |token: &&mut Token| {
+            token.what == What::Char(char) && token.spot == spot && token.state != State::Void
+        };
+        if let Some(token) = self.tokens.iter_mut().rev().find(it) {
+            token.state = State::Loose;
+            token.undone = true;
+        }
+    }
+
     /// The person ends `text` and it is still shown.
     pub fn loosen(&mut self, text: &str) {
         for token in &mut self.tokens {
@@ -420,6 +428,7 @@ impl Ghost {
                 state: State::Void,
                 control: false,
                 composes: false,
+                undone: false,
                 release: false,
             });
         }
@@ -463,6 +472,21 @@ impl Ghost {
             let token = self.tokens.remove(at);
             if token.composes {
                 faults.push(Fault::Raw);
+            }
+            if token.undone {
+                // The letter went out all the same: so has its Delete to.
+                let what = What::Key("backspace");
+                self.tokens.insert(
+                    at,
+                    Token {
+                        what,
+                        state: State::Open,
+                        control: false,
+                        undone: false,
+                        release: self.asks,
+                        ..token
+                    },
+                );
             }
             return token.release;
         }
@@ -545,8 +569,9 @@ impl Ghost {
         faults: &mut Vec<Fault>,
     ) {
         for token in &mut self.tokens {
-            if way.dead && token.what == What::Char('^') && token.state == State::Open {
-                // The next key decides where it goes.
+            let waits = way.dead && token.what == What::Char('^') && token.state == State::Open;
+            if waits && !self.said {
+                // With its place gone the next key brings it to light.
                 continue;
             }
             if matches!(token.what, What::Key(key) if way.chords.contains(&key)) {

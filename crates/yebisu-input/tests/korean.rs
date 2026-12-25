@@ -1,6 +1,6 @@
 //! Korean at a terminal, with the calls UIKit was recorded to make
 //! (docs/uikit-facts.md F14, F49, F50).
-use yebisu_input::{Answer, Core, Dest, Effect, Item, Mods, Native, NoKeys, Quiet, Stroke, World};
+use yebisu_input::{Answer, Core, Dest, Effect, Item, Mods, Native, NoKeys, Stroke, World};
 
 type Effects = Vec<Effect<&'static str, ()>>;
 
@@ -66,7 +66,7 @@ fn press(core: &mut Core<&'static str>, line: &mut String, key: &str) -> Answer 
 fn enter(core: &mut Core<&'static str>, line: &mut String) {
     press(core, line, "enter");
     assert!(core.drains());
-    edit(line, core.quiet(Quiet::Delivered, &mut NoKeys));
+    edit(line, core.quiet(&mut NoKeys));
     assert!(!core.composing());
 }
 
@@ -113,7 +113,7 @@ fn delete_without_a_waiting_syllable_is_the_programs() {
     assert_eq!((line.as_str(), core.waiting()), ("하", ("", 1)));
     assert_eq!(press(&mut core, &mut line, "backspace"), Answer::Taken);
     core.drains();
-    edit(&mut line, core.quiet(Quiet::Delivered, &mut NoKeys));
+    edit(&mut line, core.quiet(&mut NoKeys));
     assert_eq!(line, "");
 }
 
@@ -141,7 +141,7 @@ fn the_syllable_stays_with_the_terminal_it_was_typed_in() {
     assert!(!to_b(&effects));
     edit(&mut line, effects);
     core.drains();
-    let effects = core.quiet(Quiet::Delivered, &mut NoKeys);
+    let effects = core.quiet(&mut NoKeys);
     assert!(!to_b(&effects));
     edit(&mut line, effects);
     assert_eq!(line, "한글");
@@ -161,6 +161,6 @@ fn a_delete_in_what_the_program_has_does_not_wait_for_a_key() {
     uikit(&mut core, &mut line, &["한", "글", "<1", "<1"]);
     assert_eq!(line, "한");
     assert!(!core.drains());
-    edit(&mut line, core.quiet(Quiet::Ran, &mut NoKeys));
+    edit(&mut line, core.quiet(&mut NoKeys));
     assert_eq!(line, "");
 }

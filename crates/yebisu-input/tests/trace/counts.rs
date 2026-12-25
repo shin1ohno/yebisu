@@ -1,7 +1,6 @@
 //! How often something happened that a device is to report.
 use yebisu_input::{
-    Dest, Field, FieldId, Layer, LayerId, Mods, Native, NoKeys, Quiet, Recorder, Stroke, Why,
-    World,
+    Dest, Field, FieldId, Layer, LayerId, Mods, Native, NoKeys, Recorder, Stroke, Why, World,
     trace::{Counted, Counts},
 };
 
@@ -31,9 +30,11 @@ fn see(core: &mut Core, responder: bool, keys_down: usize) {
         keys_down,
     });
 }
+/// The block of `Effect::AskQuiet`. UIKit says nothing in it.
 fn delivered(core: &mut Core) {
     core.drains();
-    core.quiet(Quiet::Delivered, &mut NoKeys);
+    core.quiet(&mut NoKeys);
+    core.tells();
 }
 
 /// A composition of one letter, begun by a key and ended by UIKit.
@@ -63,8 +64,9 @@ fn plain_typing_counts_nothing() {
         core.key_down(&Stroke::typing("k", "k"), false, &mut NoKeys);
         core.key_up::<()>("k");
         see(&mut core, true, 0);
-        compose(&mut core);
+        // It waited behind the composition before it.
         delivered(&mut core);
+        compose(&mut core);
     }
     assert_eq!(counted(&core), []);
 }
@@ -125,15 +127,16 @@ fn a_key_before_the_block_is_counted() {
     assert_eq!(counted(&core), [("input_key_before_block", 1)]);
 }
 
+/// Until the block UIKit goes on where it was.
 #[test]
-fn a_composition_that_came_back_is_counted() {
+fn a_composition_that_was_never_over_does_not_come_back() {
     let mut core = core();
     see(&mut core, true, 1);
     core.ime_press(false, &mut NoKeys);
     core.mark(None, "にほ", None, &mut NoKeys);
     core.sync(find(), &mut NoKeys);
     core.mark(None, "にほ", None, &mut NoKeys);
-    assert_eq!(counted(&core), [("input_composition_came_back", 1)]);
+    assert_eq!(counted(&core), []);
 }
 
 #[test]
@@ -153,9 +156,10 @@ fn text_nobody_waited_for_and_text_that_is_dropped_are_counted() {
     let mut core = core();
     core.insert(None, "k", &mut NoKeys);
     assert_eq!(counted(&core), [("input_text_unasked", 1)]);
-    // The end of a composition that is over is said once more.
-    compose(&mut core);
-    core.insert(None, "に", &mut NoKeys);
+    // A latch took the letter, and UIKit ends its composition with it.
+    core.toggle_latch::<()>(Mods::CONTROL);
+    core.mark(None, "c", None, &mut NoKeys);
+    core.insert(None, "c", &mut NoKeys);
     let codes = counted(&core);
     assert!(codes.contains(&("input_text_dropped", 1)), "{codes:?}");
 }

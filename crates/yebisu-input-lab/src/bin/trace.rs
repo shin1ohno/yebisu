@@ -10,7 +10,7 @@
 //! in the lab and prints its trace, and what the lab says of it to the
 //! standard error.
 //!
-//! `trace --runs ipad|fast|stall|mac|burst COUNT [SEED [STEPS]]` records random
+//! `trace --runs ipad|fast|stall|mac COUNT [SEED [STEPS]]` records random
 //! runs of the lab and compares what the lab and the trace say of each. It
 //! prints the first run of each kind in which they do not agree.
 use std::{collections::BTreeMap, io::Read, process::ExitCode};
@@ -113,7 +113,6 @@ fn compare(timing: &str, count: &str, more: &[&str]) -> Result<ExitCode, Failure
         "fast" => Timing::Fast,
         "stall" => Timing::Stalled,
         "mac" => Timing::Queued,
-        "burst" => Timing::Announced,
         _ => return Err(Failure::NoRuns),
     };
     let number = |text: &str| text.parse::<usize>().map_err(|_| Failure::NoRuns);

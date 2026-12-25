@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 CORE = "crates/yebisu-input/src/core.rs"
 NATIVE = "crates/yebisu-input/src/native.rs"
+FIELD_RS = "crates/yebisu-input/src/field.rs"
 OUTBOX = "crates/yebisu-input/src/outbox.rs"
 PRESS = "crates/yebisu-input/src/press.rs"
 TAPE = "crates/yebisu-input/src/trace/tape.rs"
@@ -43,11 +44,11 @@ ASKED_AGAIN = ("            self.outbox.flush(&self.world, &mut out);\n        }
                "        self.ask(&mut out);\n        out\n    }\n")
 QUIET_FORGETS = "            self.settled = None;\n            self.prefix.clear();\n            // A syllable whose text"
 # A trace begins where none of the core's fields holds anything; it names them all.
-AT_REST = "            marker,\n        } = self;\n"
+AT_REST = "            moving,\n        } = self;\n"
 # A flag as the old code had one: typed text is dropped while it is up.
-FENCE = ((CORE, "    pub(crate) marker: bool,\n}\n", "    pub(crate) marker: bool,\n    pub(crate) fence: bool,\n}\n"),
-         (CORE, "            marker: false,\n        }\n", "            marker: false,\n            fence: false,\n        }\n"),
-         (TAPE, AT_REST, AT_REST.replace("marker,\n", "marker,\n            fence: _,\n")))
+FENCE = ((CORE, "    pub(crate) moving: bool,\n}\n", "    pub(crate) moving: bool,\n    pub(crate) fence: bool,\n}\n"),
+         (CORE, "            moving: false,\n        }\n", "            moving: false,\n            fence: false,\n        }\n"),
+         (TAPE, AT_REST, AT_REST.replace("moving,\n", "moving,\n            fence: _,\n")))
 LET_GO = "                    .push(to, Item::Key(stroke, Phase::Release), true);\n            }\n        }\n"
 TYPED = ("            let text = text.to_owned();\n            self.hold(\n                &stroke.key,\n"
          "                Claim::Typed {\n                    place: Place::Terminal(to.clone()),\n")

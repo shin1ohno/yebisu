@@ -88,7 +88,8 @@ pub enum Effect<T, C> {
     Refused(Why),
     /// Put a block on the main queue. In it, outside any borrow: ask
     /// `Core::drains`; if it says so, tell UIKit that the text changed
-    /// (`textWillChange:` and `textDidChange:`); then call `Core::quiet`.
+    /// (`textWillChange:` and `textDidChange:`); call `Core::quiet` and do what
+    /// it answers; ask `Core::tells`, and tell UIKit again if it says so.
     AskQuiet,
 }
 

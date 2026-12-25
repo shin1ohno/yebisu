@@ -1,6 +1,6 @@
 //! Which entries stay, and what a trace begins with.
 use yebisu_input::{
-    Dest, Field, FieldId, Layer, LayerId, Native, NoKeys, Quiet, Recorder, Stroke, World,
+    Dest, Field, FieldId, Layer, LayerId, Mods, Native, NoKeys, Recorder, Stroke, World,
     trace::{
         Record,
         word::{ENTRIES, Word},
@@ -94,7 +94,8 @@ fn a_look_that_is_left_out_did_nothing() {
         core.mark(None, "にほ", None, &mut NoKeys);
         look(&mut core, true, 0);
         core.drains();
-        core.quiet(Quiet::Delivered, &mut NoKeys);
+        core.quiet(&mut NoKeys);
+        core.tells();
         look(&mut core, round % 2 == 0, 0);
         core.insert(None, "한", &mut NoKeys);
         look(&mut core, false, 0);
@@ -103,7 +104,8 @@ fn a_look_that_is_left_out_did_nothing() {
         look(&mut core, true, 2);
         look(&mut core, false, 0);
         core.drains();
-        core.quiet(Quiet::Delivered, &mut NoKeys);
+        core.quiet(&mut NoKeys);
+        core.tells();
     }
     assert!(kept > 10 && kept < looks / 2, "{kept} of {looks}");
 }
@@ -164,6 +166,28 @@ fn a_long_trace_loses_its_oldest_entries_and_begins_at_rest() {
     assert!(start.last().is_some_and(|word| word.starts_with("see:")));
 }
 
+/// A software keyboard types without a press, and nothing ever makes UIKit
+/// deliver. The state says that it can have more.
+#[test]
+fn a_software_keyboard_that_types_on_and_on_is_at_rest_as_well() {
+    let mut core = Core::default();
+    core.sync(live("a"), &mut NoKeys);
+    for _ in 0..1000 {
+        core.insert(None, "k", &mut NoKeys);
+        core.insert(None, "に", &mut NoKeys);
+    }
+    let record = core.trace().record();
+    assert!(!entries(&record).iter().any(|word| word.starts_with("lost")));
+    let start = words(&record.start);
+    let shown = ["live:t1", "reach:t1", "shown", "see:0", "insert:-:0"];
+    assert_eq!(start, shown);
+    // A key pressed now has to wait, on the device and in a replay.
+    see(&mut core, 1);
+    core.key_down(&Stroke::new("up", Mods::NONE), false, &mut NoKeys);
+    let last = core.trace().record().entries.pop();
+    assert!(last.is_some_and(|entry| entry.outcome.asks), "{last:?}");
+}
+
 /// Typing is stuck: nothing at rest to begin with since. How it began is
 /// worth more than what came of it.
 #[test]
@@ -188,7 +212,8 @@ fn a_trace_that_never_comes_to_rest_keeps_how_it_began() {
     assert!(record.to_string().parse::<Record>().is_ok());
     // It runs at last, and from then on the oldest entries go again.
     core.drains();
-    core.quiet(Quiet::Delivered, &mut NoKeys);
+    core.quiet(&mut NoKeys);
+    core.tells();
     for _ in 0..1000 {
         press(&mut core, "k");
     }

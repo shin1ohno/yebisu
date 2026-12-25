@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use super::word::{Class, Count, End, Held, Key, Piece, Said, Script, Span, Types, Which};
 use crate::{
-    core::Core,
+    core::{Coming, Core, GAP, Late},
     document::Document,
     key::{Mods, Stroke},
     native::is_shorter,
@@ -33,14 +33,16 @@ pub enum Wanted {
 pub struct Old(String);
 
 impl Old {
-    /// UIKit said `text`. `composed`: marked, or in place of marked text.
-    pub fn hears(&mut self, text: &str, composed: bool) {
-        if composed && !text.is_empty() {
+    /// UIKit is about to say `text`. `marks`: as marked text. Whether it is
+    /// composed, and remembered.
+    pub fn hears<T: Clone + PartialEq>(&mut self, core: &Core<T>, text: &str, marks: bool) -> bool {
+        let composed = !text.is_empty() && (marks || core.front_composing());
+        if composed {
             self.0 = text.into();
         }
+        composed
     }
-    /// How many characters `text` has of it at its beginning, and their
-    /// bytes. A single one is chance, unless it is all there was.
+    /// How many letters `text` has of it at its beginning, and their bytes. A single one is chance, unless it is all there was.
     fn begins(&self, text: &str) -> (usize, usize) {
         let (count, bytes) = common(&self.0, text);
         if count > 1 || (bytes == self.0.len() && bytes == text.len()) {
@@ -55,27 +57,7 @@ impl Old {
 }
 
 /// What a text can begin with. The first of two that fit equally is taken.
-const FIRST: &[Held] = &[
-    Held::Dead,
-    Held::Marked,
-    Held::Prefix,
-    Held::Front,
-    Held::Settled,
-    Held::Leaving,
-    Held::Rest,
-    Held::Behind,
-    Held::LeavingBehind,
-    Held::Given,
-];
-/// What can follow an old composition that UIKit puts in front.
-const SECOND: &[Held] = &[
-    Held::Marked,
-    Held::Settled,
-    Held::Leaving,
-    Held::Rest,
-    Held::Behind,
-    Held::LeavingBehind,
-];
+const FIRST: &[Held] = &[Held::Marked, Held::Rest, Held::Given];
 
 /// The text the core holds as `held`. `range` is what the callback replaces.
 fn holds<'c, T: Clone + PartialEq>(
@@ -83,26 +65,26 @@ fn holds<'c, T: Clone + PartialEq>(
     held: Held,
     range: Option<&Range<usize>>,
 ) -> &'c str {
-    let settled = core.settled.as_ref();
-    let leaving = core.leaving.as_ref();
     match held {
-        Held::Marked => core.document().map(Document::marked_text),
-        Held::Prefix => Some(core.prefix.as_str()),
-        Held::Settled => settled.map(|settled| settled.text.as_str()),
-        Held::Front => settled.map(|settled| settled.prefix.as_str()),
-        Held::Behind => settled.map(|settled| settled.rest.as_str()),
-        Held::Leaving => leaving.map(|leaving| leaving.text.as_str()),
-        Held::LeavingBehind => leaving.map(|leaving| leaving.rest.as_str()),
+        Held::Marked | Held::Bare | Held::Shorter => core.document().map(Document::marked_text),
+        Held::Over => Some(core.over.as_str()),
         Held::Rest => Some(core.rest.as_str()),
-        Held::Dead => core.accent.as_ref().map(|accent| accent.text.as_str()),
-        Held::Shorter => core.document().map(Document::marked_text),
-        Held::Took => Some(core.took.as_str()),
-        Held::Accent => core.awaited.iter().find_map(|one| one.accent.as_deref()),
-        Held::Muted => core.muted.as_ref().map(|muted| muted.text.as_str()),
+        Held::Accent => match core.coming.front() {
+            Some(Coming::Dead(_, accent)) => Some(accent.as_str()),
+            _ => None,
+        },
         Held::Given => given_from(core, range),
+        Held::Took => Some(core.took.as_str()),
         Held::Old => None,
     }
     .unwrap_or_default()
+}
+
+/// The accent of a dead key that waits for the next key.
+fn waiting_accent<T>(core: &Core<T>) -> &str {
+    core.accent
+        .as_ref()
+        .map_or("", |accent| accent.text.as_str())
 }
 
 /// What the program has of a Korean word from where the new text begins.
@@ -110,10 +92,10 @@ fn given_from<'c, T: Clone + PartialEq>(
     core: &'c Core<T>,
     range: Option<&Range<usize>>,
 ) -> Option<&'c str> {
-    if !matches!(core.place, Place::Terminal(_)) {
+    if !matches!(core.front, Place::Terminal(_)) {
         return None;
     }
-    let word = &core.terminal;
+    let word = &core.scratch;
     let start = range
         .filter(|range| range.end <= word.len())
         .map_or(word.selected().start, |range| range.start);
@@ -122,14 +104,25 @@ fn given_from<'c, T: Clone + PartialEq>(
     same.then(|| &core.given[at..])
 }
 
-/// The characters both begin with, and their bytes.
+/// The letters both begin with, and the bytes up to there. Gaps are not
+/// counted: a replay can have them in other places.
 fn common(one: &str, other: &str) -> (usize, usize) {
     one.chars()
         .zip(other.chars())
         .take_while(|(one, other)| one == other)
         .fold((0, 0), |(count, bytes), (char, _)| {
-            (count + 1, bytes + char.len_utf8())
+            (count + usize::from(char != GAP), bytes + char.len_utf8())
         })
+}
+
+/// The first `count` letters of `text`, with the gaps between them.
+fn first(text: &str, count: Count) -> &str {
+    let mut behind = text.char_indices().filter(|(_, char)| *char != GAP);
+    let end = match behind.nth(count.get()) {
+        Some((at, _)) => at,
+        None => return text,
+    };
+    text[..end].trim_end_matches(GAP)
 }
 
 fn script_of(char: char) -> Script {
@@ -191,108 +184,109 @@ fn new(text: &str) -> Option<Piece> {
     (count > 0).then(|| Piece::New(script(text), Count::new(count)))
 }
 
-/// The structure of a text UIKit brings.
+/// `text` as letters, gaps and letters. One gap is where it was; all the
+/// others are said to be there too.
+fn new_with_gaps(text: &str) -> [Option<Piece>; 3] {
+    let (front, behind) = text.split_once(GAP).unwrap_or((text, ""));
+    let gaps = text.matches(GAP).count().min(Said::LONGEST);
+    let gap = (gaps > 0).then(|| Piece::New(Script::Gap, Count::new(gaps)));
+    [new(front), gap, new(&behind.replace(GAP, ""))]
+}
+
+/// The structure of a text UIKit brings. `marks`: as marked text.
 pub fn describe<T: Clone + PartialEq>(
     core: &Core<T>,
     old: &Old,
     range: Option<&Range<usize>>,
     text: &str,
+    marks: bool,
 ) -> Said {
     let (body, end) = end(text);
     let mut said = Said {
         end,
         ..Said::default()
     };
-    // The accent of a press comes at the end, or it is all there is.
-    let accent = holds(core, Held::Accent, range);
-    let (mut rest, accent) = match body.strip_suffix(accent) {
-        Some(front) if !accent.is_empty() => (front, Some(accent.chars().count())),
-        _ => (body, None),
+    let mut pieces = Vec::with_capacity(Said::PIECES);
+    let mut rest = body;
+    // The core takes these two off the front, in this order, whatever else
+    // the text may be.
+    let mut take = |held, applies: bool| {
+        let text = holds(core, held, range);
+        if applies
+            && !text.is_empty()
+            && let Some(behind) = rest.strip_prefix(text)
+        {
+            pieces.push(Piece::Same(held, Count::new(letters(text))));
+            rest = behind;
+        }
     };
-    let mut from = FIRST;
-    let mut at = 0;
-    // One place is left for what is new and one for what is last.
-    while !rest.is_empty() && at < Said::PIECES - 2 {
-        let mut best = (0, 0, Held::Marked);
-        for held in from {
-            let (count, bytes) = common(holds(core, *held, range), rest);
-            if count > best.0 {
-                best = (count, bytes, *held);
-            }
-        }
-        let (count, bytes, held) = best;
-        if count == 0 {
-            break;
-        }
-        said.pieces[at] = Some(Piece::Same(held, Count::new(count)));
-        at += 1;
-        rest = &rest[bytes..];
-        let whole = bytes == holds(core, held, range).len();
-        let goes_on = matches!(
-            held,
-            Held::Dead | Held::Prefix | Held::Front | Held::Settled
-        );
-        if !(whole && goes_on) {
-            break;
-        }
-        from = SECOND;
+    let alone = range.is_none();
+    take(Held::Over, marks || alone || body == core.over);
+    take(Held::Accent, !marks && alone);
+    if let Some(piece) = shorter(core, rest) {
+        pieces.push(piece);
+        rest = "";
     }
-    if at == 0 && accent.is_none() {
+    let mut best = (0, 0, Held::Marked);
+    for held in FIRST {
+        let (count, bytes) = common(holds(core, *held, range), rest);
+        if count > best.0 {
+            best = (count, bytes, *held);
+        }
+    }
+    let (mut count, mut bytes, held) = best;
+    if marks && held == Held::Marked && bytes == rest.len() && !rest.ends_with(GAP) {
+        let marked = holds(core, held, range);
+        if letters(&marked[bytes..]) > 0 && !is_shorter(rest, marked) {
+            // Only an apostrophe went, which is no letter to the core. Its
+            // last letter is called new, so that it is no Delete here either.
+            let last = rest.chars().next_back().map_or(0, char::len_utf8);
+            (count, bytes) = (count - 1, bytes - last);
+        }
+    }
+    if count > 0 {
+        pieces.push(Piece::Same(held, Count::new(count)));
+        rest = &rest[bytes..];
+    }
+    if pieces.is_empty() {
         let keys = jamo(rest);
         if !keys.is_empty() && core.took.starts_with(&keys) && core.took != keys {
-            let keys = Count::new(keys.chars().count());
-            said.pieces[0] = Some(Piece::Same(Held::Took, keys));
-            return said;
+            pieces.push(Piece::Same(Held::Took, Count::new(keys.chars().count())));
+            rest = "";
         }
         let (count, bytes) = old.begins(rest);
         if count > 0 {
-            said.pieces[0] = Some(Piece::Same(Held::Old, Count::new(count)));
-            at = 1;
+            pieces.push(Piece::Same(Held::Old, Count::new(count)));
             rest = &rest[bytes..];
         }
     }
-    let muted = core.muted.as_ref().filter(|muted| muted.emptied);
-    let last = if let Some(accent) = accent {
-        Some(Piece::Same(Held::Accent, Count::new(accent)))
-    } else if let Some(front) = muted.and_then(|one| rest.strip_suffix(one.text.as_str())) {
-        rest = front;
-        Some(Piece::Same(Held::Muted, Count::new(1)))
-    } else {
-        None
-    };
-    for piece in [new(rest), last].into_iter().flatten() {
-        said.pieces[at] = Some(piece);
-        at += 1;
+    pieces.extend(new_with_gaps(rest).into_iter().flatten());
+    for (piece, free) in pieces.into_iter().zip(&mut said.pieces) {
+        *free = Some(piece);
     }
-    mind_the_gaps(core, body, &mut said);
     said
 }
 
+fn letters(text: &str) -> usize {
+    text.chars().filter(|char| *char != GAP).count()
+}
+
 /// The core does not count the gaps between syllables as it looks whether a
-/// composition got shorter. Where they decide it, the structure says so.
-fn mind_the_gaps<T: Clone + PartialEq>(core: &Core<T>, text: &str, said: &mut Said) {
+/// composition got shorter, nor as it ends one. Where a text is what is
+/// marked but for them, only this says so.
+fn shorter<T: Clone + PartialEq>(core: &Core<T>, text: &str) -> Option<Piece> {
     let marked = holds(core, Held::Marked, None);
-    if marked.is_empty() || text.is_empty() {
-        return;
+    if marked.is_empty() || text.is_empty() || text == marked {
+        return None;
     }
-    let shorter = is_shorter(text, marked);
-    let seems = match said.pieces {
-        [Some(Piece::Same(Held::Marked, count)), None, ..] => count.get() < marked.chars().count(),
-        _ => false,
-    };
-    if shorter && !seems {
-        let count = Count::new(text.chars().count());
-        said.pieces = [Some(Piece::Same(Held::Shorter, count)), None, None, None];
-    } else if seems && !shorter {
-        let same = Count::new(text.chars().count() - 1);
-        let gap = Some(Piece::New(Script::Other, Count::new(1)));
-        said.pieces = if same.get() == 0 {
-            [gap, None, None, None]
-        } else {
-            let same = Some(Piece::Same(Held::Marked, same));
-            [same, gap, None, None]
-        };
+    let count = Count::new(letters(text));
+    if marked.contains(GAP) && text == marked.replace(GAP, "") {
+        return Some(Piece::Same(Held::Bare, count));
     }
+    let seems = marked
+        .strip_prefix(text)
+        .is_some_and(|gone| letters(gone) > 0);
+    (is_shorter(text, marked) && !seems).then_some(Piece::Same(Held::Shorter, count))
 }
 
 /// Makes up a text of the structure `said` for what `core` holds.
@@ -306,10 +300,13 @@ pub fn spell<T: Clone + PartialEq>(
     let mut text = String::new();
     for piece in said.pieces.iter().flatten() {
         match piece {
-            Piece::Same(Held::Old, count) => text.extend(old.0.chars().take(count.get())),
+            Piece::Same(Held::Old, count) => text += first(&old.0, *count),
+            Piece::Same(Held::Bare, _) => {
+                text += &holds(core, Held::Bare, range).replace(GAP, "");
+            }
             Piece::Same(held @ (Held::Shorter | Held::Took), count) => {
                 // Not all of it, whatever it is here.
-                let whole = holds(core, *held, range);
+                let whole = holds(core, *held, range).replace(GAP, "");
                 let most = whole.chars().count().saturating_sub(1);
                 let part: String = whole.chars().take(count.get().min(most)).collect();
                 text += &if *held == Held::Took {
@@ -318,8 +315,9 @@ pub fn spell<T: Clone + PartialEq>(
                     part
                 };
             }
-            Piece::Same(held, count) => {
-                text.extend(holds(core, *held, range).chars().take(count.get()));
+            Piece::Same(held, count) => text += first(holds(core, *held, range), *count),
+            Piece::New(Script::Gap, count) => {
+                text.extend(std::iter::repeat_n(GAP, count.get()));
             }
             Piece::New(Script::Mixed, count) => {
                 let others = count.get().saturating_sub(1);
@@ -428,8 +426,9 @@ fn class(stroke: &Stroke) -> Class {
     match typed.filter(|char| !char.is_control()).or(single) {
         Some(_) if alone && stroke.may_be_dead() => match typed {
             Some(_) => Class::Accent,
-            None if stroke.key.chars().any(char::is_alphanumeric) => Class::DeadLetter,
-            None => Class::Dead,
+            None if stroke.accent().is_empty() => Class::Silent,
+            None if stroke.accent() == stroke.key => Class::Dead,
+            None => Class::DeadLetter,
         },
         Some(char) if char.is_numeric() => Class::Digit,
         Some(char) if char.is_alphabetic() => Class::Letter,
@@ -454,10 +453,10 @@ pub(crate) fn describe_key<T: Clone + PartialEq>(
     let late = core
         .late
         .iter()
-        .position(|late| late.stroke.key == stroke.key && !late.lifted)
+        .position(|late| waits_down(late, &stroke.key))
         .filter(|_| repeat);
     let class = class(stroke);
-    let accent = holds(core, Held::Dead, None);
+    let accent = waiting_accent(core);
     let types = match stroke.text.as_deref() {
         None => Types::Nothing,
         Some(text) if !accent.is_empty() && text == accent => Types::Accent,
@@ -482,16 +481,18 @@ pub(crate) fn describe_key<T: Clone + PartialEq>(
     }
 }
 
+/// Whether `key` waits in `late` and is still down.
+fn waits_down(late: &Late, key: &str) -> bool {
+    matches!(late, Late::Key { stroke, lifted: false, .. } if stroke.key == key)
+}
+
 fn held_key<T>(core: &Core<T>, key: &str) -> Which {
     let at = core.held.iter().position(|held| held.key == key);
     at.map_or(Which::New, |at| Which::Held(Count::new(at)))
 }
 
 pub(crate) fn describe_release<T>(core: &Core<T>, key: &str) -> Which {
-    let late = core
-        .late
-        .iter()
-        .rposition(|late| late.stroke.key == key && !late.lifted);
+    let late = core.late.iter().rposition(|late| waits_down(late, key));
     late.map_or_else(|| held_key(core, key), |at| Which::Late(Count::new(at)))
 }
 
@@ -500,7 +501,10 @@ pub fn spell_release<T>(core: &Core<T>, which: Which) -> Option<&str> {
     match which {
         Which::New => None,
         Which::Held(at) => core.held.get(at.get()).map(|held| held.key.as_str()),
-        Which::Late(at) => core.late.get(at.get()).map(|late| late.stroke.key.as_str()),
+        Which::Late(at) => match core.late.get(at.get())? {
+            Late::Key { stroke, .. } => Some(stroke.key.as_str()),
+            _ => None,
+        },
     }
 }
 
@@ -519,14 +523,15 @@ pub fn spell_key<T: Clone + PartialEq>(
         | Class::Sign
         | Class::Accent
         | Class::Dead
-        | Class::DeadLetter => known.unwrap_or_else(|| fresh(Wanted::Key(key.class)).into()),
+        | Class::DeadLetter
+        | Class::Silent => known.unwrap_or_else(|| fresh(Wanted::Key(key.class)).into()),
         class => name(class).into(),
     };
     let text = match (key.types, key.class) {
         (Types::Nothing, _) => None,
-        (Types::Accent, _) => Some(holds(core, Held::Dead, None).to_owned()),
+        (Types::Accent, _) => Some(waiting_accent(core).to_owned()),
         (Types::Behind, _) => {
-            let mut text = holds(core, Held::Dead, None).to_owned();
+            let mut text = waiting_accent(core).to_owned();
             text.push(fresh(Wanted::Key(key.class)));
             Some(text)
         }
@@ -536,6 +541,8 @@ pub fn spell_key<T: Clone + PartialEq>(
             text.push(fresh(Wanted::Key(class)));
             Some(text)
         }
+        // The core takes a space behind an accent for one, whatever it types.
+        (_, Class::Space) if core.accent.is_some() => Some(" ".into()),
         // The name is a word.
         (_, Class::Space) => Some(fresh(Wanted::Key(key.class)).into()),
         (Types::Itself, class) if class.types() && (new || repeat) => Some(name.clone()),
@@ -577,6 +584,7 @@ fn name(class: Class) -> &'static str {
         | Class::Accent
         | Class::Dead
         | Class::DeadLetter
+        | Class::Silent
         | Class::Other => "other",
     }
 }

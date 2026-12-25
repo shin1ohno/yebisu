@@ -66,6 +66,16 @@ impl Surface {
     pub const fn digits(self) -> bool {
         matches!(self, Self::Forward)
     }
+    /// Whether `field` opens with text (`field_opens_with` of the app), and
+    /// then whether that is selected. The first field of the host form is left
+    /// empty here, to have one of each kind side by side.
+    pub const fn opens_with(self, field: u8) -> Option<bool> {
+        match (self, field) {
+            (Self::Search, _) | (Self::Hosts, 1) => Some(false),
+            (Self::Rename, _) => Some(true),
+            _ => None,
+        }
+    }
 }
 
 /// A terminal of one connection. `link` tells apart connections to the same
@@ -134,6 +144,8 @@ pub struct App {
     pub reported: bool,
     /// The person's setting: Option is Alt for a program.
     pub option_is_alt: bool,
+    /// Some fields hold text when they open.
+    pub filled: bool,
     /// A hardware keyboard is attached.
     pub hardware: bool,
     /// An in-app menu, which takes no keys.
@@ -159,6 +171,7 @@ impl Default for App {
             report_all: false,
             reported: false,
             option_is_alt: false,
+            filled: false,
             hardware: true,
             menu: false,
             background: false,

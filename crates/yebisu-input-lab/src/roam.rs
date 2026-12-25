@@ -77,9 +77,6 @@ impl Start {
         if matches!(self.timing, Timing::Fast | Timing::Stalled) {
             all.push(with(&|start| start.timing = Timing::Pad));
         }
-        if self.timing == Timing::Announced {
-            all.push(with(&|start| start.timing = Timing::Queued));
-        }
         all.retain(|start| start != self);
         all
     }
@@ -92,7 +89,6 @@ impl Start {
             Timing::Fast => "fast",
             Timing::Stalled => "stall",
             Timing::Queued => "mac",
-            Timing::Announced => "burst",
         };
         let flags = [
             (!self.app.hardware, " soft"),
@@ -370,7 +366,6 @@ pub fn signature<M>(run: &Run<M>) -> String {
     let fault = run.fault.map_or("right", Fault::name);
     let timing = match run.start.timing {
         Timing::Queued => "mac",
-        Timing::Announced => "burst",
         Timing::Stalled => "stall",
         _ => "ipad",
     };

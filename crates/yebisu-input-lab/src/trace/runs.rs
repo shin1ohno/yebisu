@@ -50,10 +50,11 @@ pub fn past(name: &str) -> Option<Run> {
         part => &record["more"][part - 1],
     };
     let flag = |word: &str| record[word].as_bool().unwrap_or(false);
-    let timing = match (flag("burst"), flag("mac")) {
-        (true, _) => Timing::Announced,
-        (_, true) => Timing::Queued,
-        _ => Timing::Pad,
+    // As tests/past_faults/replay.rs has it.
+    let timing = if flag("burst") || flag("mac") {
+        Timing::Queued
+    } else {
+        Timing::Pad
     };
     let app = App {
         hardware: !flag("soft"),

@@ -150,7 +150,7 @@ timing, within the other limits, and prints a short order for each kind of
 fault it meets. What it does not meet proves nothing.
 
 The search takes these orders, but its record (`ghost.rs`) reports no fault in
-them. E1 and E2 are real losses that are known. In the others either outcome
+them. E1, E2 and E9 are real losses that are known. In the others either outcome
 is accepted, because it is not settled which one is right.
 
 | | Not judged | Why |
@@ -158,11 +158,12 @@ is accepted, because it is not settled which one is right.
 | E1 | Escape, an arrow, Tab or a function key behind a Delete that empties the composition | **Lost.** UIKit still counts the composition as open and uses the key up, and herdr-uikit tells nobody |
 | E2 | A Delete in a composition whose place is left before its turn comes | **It may do nothing.** UIKit has the key, and the app is not told of it |
 | E3 | Whether a letter still arrives when a Delete behind it comes before its text, or takes a Korean syllable apart | One character can stand for two letters, and the program may have it already |
-| E4 | A held letter that repeats just as its place changes | Before or after the change: nobody can tell |
+| E4 | A held letter that repeats just as its place changes, and Return, Escape or Delete right behind such a repeat | Before or after the change: nobody can tell. So the key may end the composition the repeat began, or act by itself |
 | E5 | The character of an accent key that is pressed with no first responder | What it would have typed is not known |
 | E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
 | E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
 | E8 | A shortcut that waited while its place was left | It may act |
+| E9 | A held Delete in a composition, once the text the app shows is gone | **It may do nothing.** herdr-uikit finds nothing to delete and tells nobody |
 
 Keys pressed after a stall on a Mac (`burst`) have known faults, so CI does
 not run that search. Of 1224 searches with 1000 states each, 52 showed one at
@@ -205,17 +206,18 @@ hold a character. Two texts of the same structure leave the same trace.
 
 ```
 yebisu-input-trace/1
-input_composition_came_back=1
-live:t1 reach:t1 shown see:0 begin
-2see:1 ime=y 1mark:-:1latin 3see:0 2see:1 ime=y 1mark:-:1kana
-surfaces:0 surface:s1:f1 field:f1 shown? mark:-:l1 1drains=y
-quiet:delivered>t1.1
+see:0 begin
+live:t1 reach:t1 shown 2see:1 ime=y 1mark:-:1latin 3see:0 2see:1
+1mark:-:1kana surfaces:0 surface:s1:f1 field:f1 shown? 1drains=y
+mark:-:m1 quiet>t1.1 tells=y 2see:0 2see:1 ime=y 1mark:-:o1
 ```
 
-A version, the counts, the calls that bring a new core to the state the trace
+A version, the counts that are not 0 (`input_text_unasked=3`), the calls that bring a new core to the state the trace
 begins with, `begin`, and one word for each call, apart by any white space.
-A long trace begins where the core held nothing. If it never did, typing is
-stuck: the first 256 calls stay, and `lost:n` stands for the ones left out.
+A long trace begins where the core held nothing; an empty `insert:-:0` there
+says that UIKit has spoken since it last had to deliver. If the core never held
+nothing, typing is stuck: the first 256 calls stay, and `lost:n` stands for the
+ones left out.
 
 `3key:letter/s:h0|r=y>t1.1#2!field?` has every part a word can have:
 
@@ -224,7 +226,7 @@ stuck: the first 256 calls stay, and `lost:n` stands for the ones left out.
 | `3` | time since the call before: none below 1 ms, `1` below 20 ms, `2` below 100 ms, `3` below 500 ms, `4` longer |
 | `key:letter/s:h0` | the call and its arguments |
 | `\|r` | what the app's shortcuts said: `t` type, `r` run, `R` run with each repeat, `s` swallow; `*` a chord waits |
-| `=y` | the answer: the app took the key, UIKit gets the press first (`ime`), the app is to tell UIKit (`drains`) |
+| `=y` | the answer: the app took the key, UIKit gets the press first (`ime`), the app is to tell UIKit (`drains`, `tells`) |
 | `>t1.1#2` | what arrived: place, characters of text, keys; `+` another place got something too |
 | `!field` | the first refusal, without `input_refused_` |
 | `?` | the core asked for the block |
@@ -233,34 +235,35 @@ stuck: the first 256 calls stay, and `lost:n` stands for the ones left out.
 |---|---|
 | `sync` | what changed, then `shown`: `gone`, `expected:r1`, `pending:t1`, `live:t1`; `surfaces:n` (n stay open), `surface:s1:f1` (`f1` has the cursor), `field:f1:digits:off`; `answer:r1:t2`, `owed:r1`, `reach:t1` (each with `:off`), `options:acrn` (Option is Alt, Command is Control, releases, a Mac) |
 | `key_down`, repeat, `key_up`, `tap` | `key:`, `again:`, `up`, `tap:` with a class, `/` and modifiers `csamf`, and `:h0` or `:w0` for the key at that place among those held or waiting. Behind the class: `~` a letter without its text, or a key with one; `^` it types something else than its name, as an accent on it (`^2`: two characters); `^^` the accent that waits, so the dead key again; `^+` that accent and then what the key is for |
-| `ime_press`, `forwarded_press`, `control_down`, latches | `ime`, `forwarded`, `control`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only |
+| `ime_press`, latches | `ime`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only. A press that UIKit gets unasked (`holds_press`) shows only as `see` |
 | `insert`, `mark`, `unmark`, `select` | `insert:RANGE:TEXT`, `mark:RANGE:TEXT:SELECTION`, `unmark`, `select:RANGE`. A range is `-`, `marked`, `back2` (before the caret) or `3+2` (start and length) |
-| `observe`, `inactive`, `drains`, `quiet` | `see:KEYS` and `:away` if not first responder, `inactive`, `drains`, `quiet:ran`, `told`, `delivered`. A look that changes nothing leaves no word |
-| `focus`, `blur`, pastes, `set_text` | `focus:f1`, `blur`, `paste:p1`, `pasted:p1`, `paste-text:f1:TEXT`, `fill:f1:TEXT` |
+| `observe`, `inactive` | `see:KEYS` and `:away` if not first responder, `inactive`. A look that changes nothing leaves no word |
+| the block of `AskQuiet` | `drains`, `quiet`, `tells`. What UIKit delivers because it is told stands behind the answer that tells it |
+| `focus`, `blur`, pastes, `set_text`, `select_in` | `focus:f1`, `blur`, `paste:p1`, `pasted:p1`, `paste-text:f1:TEXT`, `fill:f1:TEXT`, `caret:f1:3+2` |
 
 Terminals, requests, surfaces, fields and pastes are numbered as they appear.
 A class is `letter`, `digit`, `sign`, `space`, `accent` (a sign some layout
-holds back), `dead` and `dead-letter` (Option-e: its name is not its accent),
+holds back), `dead`, `dead-letter` (Option-e: its name is not its accent) and
+`silent` (nobody can say what its accent looks like),
 or the name of a key that types nothing. Five chords are
 kept for what they do: `stop` (Control-C, -D), `all`, `copy`, `cut`, `paste`.
 
 A text is told by what the core holds as it comes, because that is all the
 core can compare it with: `m2+1kana` is the first two characters of the marked
-text and a new one. `m` is the marked text, `p` the old composition in front
-of it, `s`, `f`, `b` a composition that is over and what stood before and
-behind it, `l`, `k` one whose place was left and what stood behind it, `r` the
-rest of a commit in parts, `d` the accent of a dead key that waits, `a` one
-that a press may bring, `q` what a key repeats for nobody, `g` what the program
-has of a Korean word. The core compares two texts more loosely, and there the
-piece says how it came out: `c3` is what is marked, shorter, with the gaps
-between its syllables not counted (a Delete), and `t2` the first two jamo of
-what UIKit took back, with more to come. `o` is the composition UIKit spoke
+text and a new one. `m` is what is marked in the document UIKit works on, `v`
+what UIKit still has marked and is over here, `r` the rest of a commit in
+parts, `a` the accent of a dead key that UIKit has on a Mac, `g` what the
+program has of a Korean word. The core compares some texts more loosely, and
+there the piece says how it came out: `c3` is what is marked, shorter, with the
+gaps between its syllables not counted (a Delete), `b5` all of it without its
+gaps, and `t2` the first two jamo of what UIKit took back, with more to come. `o` is the composition UIKit spoke
 of last and the core has forgotten: seeing it is a sign that A2 is wrong. The
 recorder keeps that one text in memory to compare, outside the trace
 (`before:TEXT` is its structure as a trace begins). New
 characters have a number, 99 at most, and one script for all of them: `latin`,
 `digit`, `kana`, `han`, `hangul`, `pair` (an emoji), `control`, `mixed` (some
-are digits), `other`. `nl` and `cr` are a line end.
+are digits), `gap` (the thin space Pinyin draws between syllables, which the
+core does not send), `other`. `nl` and `cr` are a line end.
 
 A trace does show how many characters were typed and which of them were digits
 or signs, so also the length and shape of a password, and roughly how fast.
@@ -291,9 +294,11 @@ It takes eight answers of the app's shortcuts for one call. More keys than that
 can wait after a long stall, and the call is `PARTED` then.
 
 `scripts/input-mutations.py --trace` puts each past fault back into the core,
-records its order there and plays the trace: 24 of the 42 show. The others
-are the app's, take back or repeat one letter as a person can, or leave no
-letter in a wrong place.
+records its order there and plays the trace: 24 of the 42 showed in the core
+before the front (rule 3 of `core.rs`). The others are the app's, take back or
+repeat one letter as a person can, or leave no letter in a wrong place. 22 of
+the changes do not fit the present core and have to be written anew. Of the
+other 20 the same 13 show as before.
 
 ## Not covered here
 

@@ -8,7 +8,7 @@
 //! input source takes back need not arrive. The judge says that something is
 //! wrong only where none of this explains it.
 use yebisu_input::{
-    Arrival, Core, Effect, FieldId, Item, Mods, Phase, Quiet, Stroke, Why,
+    Arrival, Core, Effect, FieldId, Item, Mods, Phase, Stroke, Why,
     trace::word::{Class, Id, Key, Types, Word},
 };
 
@@ -17,6 +17,8 @@ use super::{
     play::is_whole,
     stage::{Spot, Stage, Term},
 };
+
+mod accent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fault {
@@ -168,8 +170,8 @@ pub struct Judge {
     pending: usize,
     /// What it has marked, as it said last.
     marked: Vec<char>,
-    /// It said something since `drains`.
-    spoke: bool,
+    /// The app tells UIKit in this block, and it delivers all it has.
+    drained: bool,
     /// Escape, Delete or Control-C can take back what it still says.
     taken_back: bool,
     /// A key was down when its place was left: UIKit can repeat it for
@@ -178,23 +180,27 @@ pub struct Judge {
     keys_down: usize,
     /// A key went down and the app did not get it yet.
     pressed: bool,
-    /// The text view is not first responder.
-    away: bool,
     down: Vec<Down>,
     /// The places shown since the last key went down. On a Mac herdr-uikit
     /// keeps a Control chord behind typed text, so the app gets it later.
     chord: Vec<Option<Spot>>,
     /// Tab was pressed and can still move the cursor to another field.
     tabs: bool,
-    /// A dead key went down, and UIKit is to mark its accent.
-    dead: bool,
-    /// The accent that waits for the next key.
+    /// The accent of a dead key that waits for the next key. UIKit never saw
+    /// it: the core has it.
     accent: Option<char>,
+    /// The keyboard still puts one on its next letter, or UIKit does on a Mac.
+    dead: bool,
+    /// A modifier of the key band is for the next key.
+    latched: bool,
     /// What this press must not bring to a terminal: its place was left, or
     /// it is no terminal.
     barred: Option<(What, Fault)>,
     /// The core waits for its block on the main queue.
     asked: bool,
+    /// In the last block a key that waited opened or closed something. The
+    /// keys behind it are for the place that follows.
+    moving: bool,
     pastes: Vec<u16>,
     fields: Vec<Shown>,
     /// Fields whose caret moved, and whose text was edited.
@@ -260,7 +266,7 @@ impl Judge {
             stage.focus(*field);
         }
         self.tabs &= !core.is_idle();
-        self.look(call, stage);
+        self.look(call, stage, core);
         self.press(call, stage, core);
         self.say(call);
         self.app(call);
@@ -277,6 +283,10 @@ impl Judge {
         }
         self.arrivals(call, stage, core);
         self.check(call, stage, core);
+        self.latched = !core.latch().is_empty();
+        if !core.accent_waits() {
+            self.accent = None;
+        }
     }
 
     /// The letter `char` stands for now. Digits and signs are few, so one can
@@ -300,7 +310,7 @@ impl Judge {
     }
 
     /// Follows the cursor.
-    fn look(&mut self, call: &Call, stage: &Stage) {
+    fn look(&mut self, call: &Call, stage: &Stage, core: &Core<Term>) {
         let cursor = stage.cursor();
         if self.window.last() != Some(&cursor) {
             // A key that UIKit has can always bring more.
@@ -310,6 +320,12 @@ impl Judge {
             }
             self.window.push(cursor);
             self.chord.push(cursor);
+            let behind = |token: &&mut Token| token.state == State::Way && !token.said;
+            if let Some(cursor) = cursor.filter(|_| self.moving) {
+                for token in self.tokens.iter_mut().filter(behind) {
+                    token.spots.push(cursor);
+                }
+            }
             self.carried |= self.keys_down > 0;
         }
         // A place that is gone stays so, even if one of its name comes back.
@@ -328,18 +344,20 @@ impl Judge {
         match call.word {
             Word::See(responder, keys) => {
                 if keys.get() > self.keys_down {
+                    if core.holds_press() {
+                        // UIKit has it, and the app is not asked.
+                        self.busy = true;
+                        self.pending += 1;
+                    }
                     self.pressed = true;
                     self.chord = vec![cursor];
                 }
                 self.keys_down = keys.get();
-                self.away = !responder;
                 if self.keys_down == 0 {
                     self.down.clear();
                 }
                 if !responder {
                     self.marked.clear();
-                    self.dead = false;
-                    self.loosen_accent();
                 }
             }
             Word::Inactive => {
@@ -350,31 +368,53 @@ impl Judge {
                 let up = call.spelled.released.as_deref();
                 self.down.retain(|down| Some(down.key.as_str()) != up);
             }
-            Word::Drains => self.spoke = false,
-            Word::Quiet(did) => self.quiet(call, *did, stage),
+            Word::Drains => self.drained = call.answer == Some(true),
+            Word::Quiet => {
+                let moves = |effect: &Effect<Term, ()>| {
+                    use yebisu_input::FieldEvent::{Cancel, Submit};
+                    matches!(
+                        effect,
+                        Effect::Run(..) | Effect::Field(_, Submit(_) | Cancel)
+                    )
+                };
+                self.moving = call.out.iter().any(moves);
+                self.quiet(call, stage);
+            }
+            // It starts anew. What it had marked is over.
+            Word::Tells if call.answer == Some(true) => {
+                self.marked.clear();
+                if self.pending == 0 {
+                    self.was_quiet(call, stage);
+                }
+            }
             _ => {}
         }
     }
 
-    fn quiet(&mut self, call: &Call, did: Quiet, stage: &Stage) {
+    fn quiet(&mut self, call: &Call, stage: &Stage) {
         self.asked = false;
         let mac = stage.world.options.arrival == Arrival::NextTurn;
-        if did != Quiet::Ran && !self.spoke {
-            // Telling it ended its composition.
-            self.marked.clear();
-        }
-        // It asks again if UIKit can still have something.
-        if (did == Quiet::Ran && !mac) || call.out.contains(&Effect::AskQuiet) {
+        if !std::mem::take(&mut self.drained) || (mac && self.pending > 0) {
+            // On a Mac what was pressed since the block was asked for is
+            // still on its way.
             return;
         }
-        if !self.spoke && self.marked.is_empty() {
-            self.busy = false;
-            self.pending = 0;
-            self.taken_back = false;
-            self.window = vec![stage.cursor()];
-            self.since = call.at;
-            self.carried &= self.keys_down > 0;
+        // All that was pressed before has come. What is marked still can end
+        // with a text of its own, which was typed until now.
+        self.pending = 0;
+        if self.marked.is_empty() {
+            self.was_quiet(call, stage);
         }
+    }
+
+    /// UIKit has nothing: what it says from now on was typed from now on.
+    fn was_quiet(&mut self, call: &Call, stage: &Stage) {
+        self.busy = false;
+        self.taken_back = false;
+        self.dead &= self.accent.is_some() || stage.world.options.arrival == Arrival::AnyTime;
+        self.window = vec![stage.cursor()];
+        self.since = call.at;
+        self.carried &= self.keys_down > 0;
     }
 
     fn token(&mut self, what: What, spots: Vec<Spot>, call: usize, must: bool) {
@@ -401,48 +441,12 @@ impl Judge {
         }
     }
 
-    fn loosen_accent(&mut self) {
-        if let Some(token) = self.accent.and_then(|accent| self.letter(accent)) {
-            token.must = false;
-        }
-    }
-
-    /// A key goes down behind an accent that waits. The accent is on what the
-    /// key types, or it is typed before the key.
-    /// Whether it did nothing but take the accent back.
-    fn follow_accent(&mut self, key: &Key) -> bool {
-        let pressed = std::mem::take(&mut self.pressed);
-        if !pressed && key.class != Class::Delete {
-            // One tapped on the glass leaves it where it is.
-            return false;
-        }
-        let Some(accent) = self.accent.take() else {
-            return false;
-        };
-        let used =
-            matches!(key.types, Types::Other(_) | Types::Behind) || key.class == Class::Delete;
-        if let Some(token) = self.letter(accent) {
-            if key.types == Types::Accent {
-                // One is typed, and one waits on.
-                token.again += 1;
-            } else if used && token.state == State::Way {
-                token.state = State::Over;
-            }
-        }
-        self.accent = (key.types == Types::Accent).then_some(accent);
-        key.class == Class::Delete
-    }
-
     fn press(&mut self, call: &Call, stage: &Stage, core: &Core<Term>) {
         let (key, again) = match call.word {
             Word::Down(key) | Word::Tap(key) => (key, false),
             Word::Again(key) => (key, true),
             Word::ImePress(_) if call.answer == Some(true) => {
-                self.busy = true;
-                self.pending += 1;
-                return;
-            }
-            Word::Forwarded(_) => {
+                self.pressed = false;
                 self.busy = true;
                 self.pending += 1;
                 return;
@@ -462,28 +466,19 @@ impl Judge {
             let edits = matches!(key.class, Class::Delete | Class::Forward | Class::Cut);
             note(&mut self.edited, field, edits);
         }
-        if matches!(call.word, Word::Down(_)) && self.follow_accent(key) {
-            return;
-        }
-        let pad = stage.world.options.arrival == Arrival::AnyTime;
-        let dead = pad && matches!(key.class, Class::Dead | Class::DeadLetter);
-        if dead && call.answer == Some(true) && self.away {
-            // UIKit has nothing to say about it. The accent is on the next
-            // letter, and what it looks like alone is a guess.
-            if let Some(char) = stroke
-                .key
-                .chars()
-                .next()
-                .filter(|_| key.class == Class::Dead)
-            {
-                self.accent = Some(char);
-                self.token(
-                    What::Letter(char),
-                    stage.cursor().into_iter().collect(),
-                    call.at,
-                    false,
-                );
+        let stroke = if again {
+            stroke.clone()
+        } else {
+            match self.follow_accent(key, stroke, stage) {
+                Some(stroke) => stroke,
+                None => return,
             }
+        };
+        let mac = stage.world.options.arrival == Arrival::NextTurn;
+        let twice = key.types == Types::Accent;
+        let dead = matches!(key.class, Class::Dead | Class::DeadLetter | Class::Silent);
+        let down = matches!(call.word, Word::Down(_));
+        if !mac && (dead || twice) && down && self.opens_accent(call, stage, core) {
             return;
         }
         let uikits = key.class == Class::Delete && call.answer == Some(false);
@@ -499,12 +494,11 @@ impl Judge {
         }
         if call.answer == Some(false) {
             // UIKit types it.
-            self.dead = dead;
+            self.dead |= mac && stroke.may_be_dead();
             self.busy = true;
             self.pending += 1;
             return;
         }
-        let mac = stage.world.options.arrival == Arrival::NextTurn;
         let late = mac && !again && key.mods.has(Mods::CONTROL);
         let shown = if late {
             std::mem::take(&mut self.chord)
@@ -603,8 +597,13 @@ impl Judge {
         };
         let text = call.spelled.text.as_deref().unwrap_or_default();
         let has = |char: &char| text.contains(*char);
-        self.spoke = true;
         self.busy = true;
+        if text.is_empty()
+            && let Some(token) = self.accent.and_then(|accent| self.letter(accent))
+        {
+            // A Delete of the software keyboard takes it back.
+            token.must = false;
+        }
         // The same text again is typed again if a press can have brought it
         // that brought nothing new. One letter can be the same by chance, or
         // because its key is held.
@@ -629,7 +628,10 @@ impl Judge {
                 }
             }
         }
-        let certain = !self.taken_back && !self.carried && !self.window.contains(&None);
+        // On a Mac an accent and its letter come together, wherever each was
+        // pressed. The letter is typed as its key has it then.
+        let apart = self.dead && self.window.len() > 1;
+        let certain = !self.taken_back && !self.carried && !self.window.contains(&None) && !apart;
         for char in &call.spelled.new {
             self.said(*char, window.clone(), call.at, certain);
         }
@@ -654,10 +656,6 @@ impl Judge {
         }
         if is_whole(span) {
             self.marked.clear();
-        }
-        if std::mem::take(&mut self.dead) && marks {
-            self.accent = text.chars().last();
-            return;
         }
         if marks {
             self.marked.extend(text.chars());
@@ -685,6 +683,13 @@ impl Judge {
                 self.pastes.retain(|one| one != paste);
             }
             Word::Fill(Id(field), _) => {
+                if self.busy {
+                    // What UIKit works on goes with the text that was there.
+                    self.taken_back = true;
+                    for token in self.tokens.iter_mut().filter(|token| token.said) {
+                        token.must = false;
+                    }
+                }
                 self.own_text(call, *field);
                 note(&mut self.edited, FieldId(*field), true);
                 note(&mut self.moved, FieldId(*field), true);

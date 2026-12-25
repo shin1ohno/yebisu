@@ -26,6 +26,8 @@ const CONTROLS: (u32, u32) = (0x80, 0x9f);
 const ACCENTS: &[char] = &[
     '\'', '"', '^', '`', '~', '\u{a8}', '\u{af}', '\u{b4}', '\u{b8}', '\u{2c6}', '\u{2c7}',
 ];
+/// The letters that the core knows the accent of, with Option. By number.
+const NAMED: (u32, [char; 4]) = (1 << 21, ['e', 'u', 'i', 'n']);
 
 #[derive(Clone, Debug, Default)]
 pub struct Alphabet {
@@ -46,10 +48,14 @@ impl Alphabet {
             Wanted::Text(Script::Digit) => (DIGITS, "digit"),
             Wanted::Text(Script::Pair) => (PAIRS, "pair"),
             Wanted::Text(Script::Control) => (CONTROLS, "control"),
-            Wanted::Text(Script::Other | Script::Mixed) => (SIGNS, "sign"),
+            Wanted::Text(Script::Other | Script::Mixed | Script::Gap) => (SIGNS, "sign"),
             Wanted::Key(Class::Digit) => (DIGITS, "digit"),
-            Wanted::Key(Class::Letter | Class::DeadLetter) => (HAN, "letter"),
+            Wanted::Key(Class::Letter | Class::Silent) => (HAN, "letter"),
             Wanted::Key(Class::Accent) => ((0, ACCENTS.len() as u32 - 1), "accent"),
+            Wanted::Key(Class::DeadLetter) => {
+                let last = NAMED.0 + NAMED.1.len() as u32 - 1;
+                ((NAMED.0, last), "accent-key")
+            }
             Wanted::Key(_) => (SIGNS, "sign"),
         };
         let (first, last) = range;
@@ -61,6 +67,7 @@ impl Alphabet {
             char = match first {
                 0 => ACCENTS[code as usize],
                 1 => syllable(code - 1),
+                first if first == NAMED.0 => NAMED.1[(code - first) as usize],
                 _ => char::from_u32(code).unwrap_or(' '),
             };
             if !used.contains(char) {

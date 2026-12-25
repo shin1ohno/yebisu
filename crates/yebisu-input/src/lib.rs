@@ -14,6 +14,7 @@ pub mod core;
 pub mod document;
 pub mod effect;
 mod error;
+mod field;
 pub mod key;
 mod native;
 mod outbox;
@@ -31,7 +32,6 @@ pub use crate::{
     key::{Mods, Stroke},
     recorder::Recorder,
     world::{
-        Accept, Arrival, Dest, Field, FieldId, Layer, LayerId, Options, Place, Quiet, Slot, Where,
-        World,
+        Accept, Arrival, Dest, Field, FieldId, Layer, LayerId, Options, Place, Slot, Where, World,
     },
 };

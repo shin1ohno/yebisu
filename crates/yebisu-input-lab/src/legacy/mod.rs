@@ -408,7 +408,7 @@ impl Machine for Legacy {
     fn drains(&mut self) -> bool {
         false
     }
-    fn quiet(&mut self, app: &App, _: yebisu_input::Quiet) -> Vec<Out> {
+    fn quiet(&mut self, app: &App, _: crate::machine::Quiet) -> Vec<Out> {
         let mut world = Self::world(app);
         if let Some(task) = self.tasks.pop_front() {
             self.run_task(task, &mut world);

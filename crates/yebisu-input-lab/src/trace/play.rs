@@ -127,14 +127,14 @@ pub fn play_with(record: &Record, mut mistake: impl FnMut(usize, &mut Out)) -> R
             report.wrong = player.judge.wrong(&player.letters);
         }
         match entry.word {
-            Word::Quiet(_) if entry.outcome.asks => {
+            Word::Quiet if entry.outcome.asks => {
                 let (first, count) = rounds;
                 rounds = (if count == 0 { at } else { first }, count + 1);
                 if count + 1 == RESTLESS {
                     report.restless.get_or_insert(rounds.0);
                 }
             }
-            Word::Drains | Word::See(..) => {}
+            Word::Drains | Word::Tells | Word::See(..) => {}
             _ => rounds = (0, 0),
         }
     }
@@ -230,11 +230,6 @@ impl Player {
                 let (first, out) = core.ime_press(*alt, keys);
                 return (Some(first), out);
             }
-            Word::Forwarded(repeat) => core.forwarded_press(*repeat),
-            Word::ControlDown => {
-                core.control_down();
-                Out::new()
-            }
             Word::Latch(mods) => core.toggle_latch(*mods).1,
             Word::Keeps(count) => {
                 core.keep_syllables(count.get());
@@ -255,11 +250,9 @@ impl Player {
                 };
                 let old = &mut self.old;
                 let text = spell(core, old, range.as_ref(), said, &mut fresh);
-                *told = same(&describe(core, old, range.as_ref(), &text), said);
                 let marks = matches!(word, Word::Mark(..));
-                let composed = marks || core.composing();
-                old.hears(&text, composed);
-                if composed && !text.is_empty() {
+                *told = same(&describe(core, old, range.as_ref(), &text, marks), said);
+                if old.hears(core, &text, marks) {
                     self.spoken.clone_from(&text);
                 }
                 if let (Some(range), Some(document)) = (&range, core.document()) {
@@ -289,7 +282,12 @@ impl Player {
             }),
             Word::Inactive => core.inactive(),
             Word::Drains => return (Some(core.drains()), Out::new()),
-            Word::Quiet(did) => core.quiet(*did, keys),
+            Word::Quiet => core.quiet(keys),
+            Word::Tells => return (Some(core.tells()), Out::new()),
+            Word::SelectIn(Id(field), start, len) => {
+                let range = start.get()..start.get() + len.get();
+                core.select_in(FieldId(*field), range)
+            }
             Word::Focus(Id(field)) => core.focus(FieldId(*field), keys),
             Word::Blur => core.blur(keys),
             Word::Paste(Id(paste), ready) => {
@@ -317,7 +315,7 @@ impl Player {
                 let letters = &mut self.letters;
                 let mut fresh = |wanted| letters.make(wanted, "");
                 let text = spell(core, &Old::default(), None, said, &mut fresh);
-                self.old.hears(&text, true);
+                self.old.hears(core, &text, true);
                 Out::new()
             }
             // The rest is about the world, or ends the trace.

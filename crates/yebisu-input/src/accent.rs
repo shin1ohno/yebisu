@@ -1,20 +1,32 @@
-//! A dead key on an iPad. UIKit marks its accent inside the press, and the
-//! accent goes on the next letter in the key translation, wherever the cursor
-//! is then: `UIKey.characters` of that letter holds both (docs/uikit-facts.md
-//! F31 to F34). So the accent is kept here and not shown to UIKit as marked
-//! text. Every key after it reaches the app, a letter is typed from its own
-//! press, and any other key finds the accent typed before it.
+//! Dead keys. On an iPad such a key has no text of its own, and the key
+//! translation puts its accent on the next letter, wherever the cursor is
+//! then: `UIKey.characters` of that letter has both, whatever UIKit's text
+//! system knows of it (docs/uikit-facts.md F31, F67, F70). So the dead key
+//! stays here, UIKit never sees it, and every letter is typed from its press.
+//!
+//! An accent belongs to the place its key was pressed in. Together with a
+//! letter it arrives only there; anywhere else the letter arrives plain, and
+//! the accent where it was typed.
+//!
+//! On a Mac this was never recorded. There UIKit gets every key that some
+//! layout holds back, and the key after it, and both come as one text.
 use crate::{
-    core::{Core, Out},
-    effect::Effect,
+    core::{Coming, Core, Late, Out},
+    effect::{Answer, Effect, Why},
     key::{Mods, Stroke},
+    outbox::refuse,
+    press::Claim,
     world::{Arrival, Place},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Accent<T> {
     pub place: Place<T>,
+    /// What it looks like alone; empty if nobody can say.
     pub text: String,
+    /// The key was used as a key, such as Alt-e. The next letter has the
+    /// accent all the same, and nobody wants it.
+    pub void: bool,
 }
 
 impl<T: Clone + PartialEq> Core<T> {
@@ -22,159 +34,212 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn accent(&self) -> Option<&str> {
         self.accent
             .as_ref()
-            .filter(|accent| accent.place == self.place && !self.is_for_digits(&accent.place))
+            .filter(|accent| self.is_here(accent) && !accent.text.is_empty())
             .map(|accent| accent.text.as_str())
     }
 
-    fn is_for_digits(&self, place: &Place<T>) -> bool {
-        matches!(place, Place::Field(id) if self.wants_digits(*id))
+    fn is_here(&self, accent: &Accent<T>) -> bool {
+        let digits = matches!(accent.place, Place::Field(id) if self.wants_digits(id));
+        accent.place == self.place && !accent.void && !digits
     }
 
     /// One waits, here or in a place that was left.
     pub fn accent_waits(&self) -> bool {
-        self.accent.is_some()
+        self.accent.as_ref().is_some_and(|accent| !accent.void)
     }
 
-    /// UIKit marks `text`. Whether it is the accent of a dead key.
-    pub(crate) fn opens_accent<C>(&mut self, text: &str, out: &mut Out<T, C>) -> bool {
-        let dead = std::mem::take(&mut self.dead);
-        if !dead
-            && self
-                .accent
-                .as_ref()
-                .is_some_and(|accent| accent.text == text)
-        {
-            // It says it again.
-            return true;
-        }
-        if !dead || text.is_empty() || self.world.options.arrival != Arrival::AnyTime {
-            return false;
-        }
-        self.end_accent(out);
-        let place = self.typed_at(text);
-        if self.awaited.is_empty() {
-            // It came inside the press, and with it all UIKit has.
-            self.busy = false;
-        }
-        if matches!(place, Place::Terminal(_)) {
-            out.push(Effect::EndSelection);
-        }
-        self.accent = Some(Accent {
-            place,
-            text: text.into(),
-        });
-        true
-    }
-
-    /// UIKit types `text`. What of it is not the accent that waits: that goes
-    /// where its key was, once.
-    pub(crate) fn beside_accent<'t, C>(
-        &mut self,
-        text: &'t str,
-        out: &mut Out<T, C>,
-    ) -> Option<&'t str> {
-        let Some(accent) = &self.accent else {
-            return Some(text);
-        };
-        let rest = text.strip_prefix(accent.text.as_str());
-        self.end_accent(out);
-        match rest {
-            Some("") => None,
-            Some(rest) => Some(rest),
-            None => Some(text),
-        }
-    }
-
-    /// Another key goes down. Whether it is used up by the accent. `pressed`:
-    /// on a keyboard. The key translation keeps the accent past a key that is
-    /// tapped on the glass, so it waits on.
-    pub(crate) fn follows_accent<C>(
+    /// Whether this key is a dead key, whose accent waits from now on.
+    /// `armed`: it is the second key of an app's chord.
+    pub(crate) fn opens_accent<C>(
         &mut self,
         stroke: &Stroke,
-        pressed: bool,
+        latched: Mods,
+        armed: bool,
         out: &mut Out<T, C>,
     ) -> bool {
-        let Some(accent) = &self.accent else {
-            return false;
-        };
-        let here = accent.place == self.place && !self.is_for_digits(&accent.place);
-        if here && stroke.key == "backspace" && stroke.mods == Mods::NONE {
-            if let Some(accent) = self.accent.take() {
-                self.remember(&accent.text);
-            }
-            self.marked_over = true;
-            return true;
-        }
-        let options = self.world.options;
-        let alt_key = options.option_is_alt && matches!(self.place, Place::Terminal(_));
-        if !pressed {
-            return false;
-        }
-        if stroke.text.as_deref() == Some(accent.text.as_str()) {
-            // The dead key again: one accent is typed, and one waits (F69).
-            let text = accent.text.clone();
-            self.end_accent(out);
-            self.accent = Some(Accent {
-                place: self.place.clone(),
-                text,
-            });
-            return true;
-        }
-        // Its text begins with the accent, or has it on the letter. A letter as
-        // the key has it came from another layout, chosen since.
-        let on_it = stroke
-            .plain_text(alt_key)
-            .is_some_and(|text| text.to_lowercase() != stroke.key.to_lowercase());
-        if on_it && self.latch.is_empty() {
-            if let Some(accent) = self.accent.take() {
-                self.remember(&accent.text);
-            }
-            self.marked_over = true;
-        } else {
-            self.end_accent(out);
-        }
-        false
-    }
-
-    /// A dead key while UIKit gets no keys: the next letter has the accent all
-    /// the same. What it looks like alone is known if the key is named for it.
-    pub(crate) fn opens_unseen_accent(&mut self, stroke: &Stroke) -> bool {
-        if self.native.responder
-            || !self.pressed
-            || stroke.text.is_some()
-            || !stroke.may_be_dead()
+        let mut alone = stroke.clone();
+        alone.mods = alone.mods.without(latched);
+        if stroke.text.is_some()
+            || !alone.may_be_dead()
             || self.world.options.arrival != Arrival::AnyTime
         {
             return false;
         }
-        let named = !stroke.key.chars().any(char::is_alphanumeric);
-        self.accent = named.then(|| Accent {
+        let alt_key = self.world.options.option_is_alt
+            && stroke.mods.has(Mods::ALT)
+            && matches!(self.place, Place::Terminal(_));
+        let void = alt_key || armed || !latched.is_empty();
+        if !void && matches!(self.place, Place::Terminal(_)) {
+            out.push(Effect::EndSelection);
+        }
+        self.accent = Some(Accent {
             place: self.place.clone(),
-            text: stroke.key.clone(),
+            text: alone.accent(),
+            void,
         });
-        true
+        !void
     }
 
-    /// A letter comes before UIKit marked the accent, as after a stall. It is
-    /// on the letter already, and what UIKit says of it is over.
-    pub(crate) fn overtakes_accent(&mut self, stroke: &Stroke) {
-        if self.dead
-            && self.pressed
-            && stroke.text.is_some()
-            && self.world.options.arrival == Arrival::AnyTime
-            && let Some(awaited) = self.awaited.back_mut().filter(|one| one.dead)
-        {
-            awaited.muted = true;
-            self.dead = false;
+    /// A key goes down on a keyboard and ends the accent that waits. Whether
+    /// it is used up by that; else it is left as it is to be typed. A key that
+    /// is tapped on the glass does not reach the key translation, and the
+    /// accent waits on.
+    pub(crate) fn follows_accent<C>(&mut self, stroke: &mut Stroke, out: &mut Out<T, C>) -> bool {
+        let Some(accent) = &self.accent else {
+            return false;
+        };
+        let here = self.is_here(accent);
+        let plain = stroke.mods.is_empty();
+        if here && plain && stroke.key == "backspace" {
+            self.accent = None;
+            return true;
         }
+        let space = stroke.key == "space";
+        let again = !space && !accent.text.is_empty() && stroke.text.as_ref() == Some(&accent.text);
+        if again {
+            // A dead key again: one accent is typed, and one waits (F69).
+            self.end_accent(out);
+            self.accent = Some(Accent {
+                place: self.place.clone(),
+                text: stroke.accent(),
+                void: false,
+            });
+            return true;
+        }
+        if space {
+            // The accent alone. In another place the space is one.
+            self.end_accent(out);
+            stroke.text = Some(" ".into());
+            return here && plain && self.latch.is_empty();
+        }
+        let alone = stroke.alone();
+        let types = stroke.plain_text(self.is_alt_key(stroke)).is_some();
+        if here && types && self.latch.is_empty() && alone != stroke.text {
+            // It has the accent on it.
+            self.accent = None;
+        } else {
+            self.end_accent(out);
+            stroke.text = alone;
+        }
+        false
+    }
+
+    /// A Delete that is no key of the keyboard takes away the accent that waits
+    /// where it works.
+    pub(crate) fn deletes_accent(&mut self) -> bool {
+        let front = self.front.clone();
+        self.accent
+            .as_mut()
+            .filter(|accent| !accent.void && accent.place == front)
+            .map(|accent| accent.void = true)
+            .is_some()
+    }
+
+    /// Something is typed that is no key of the keyboard: the accent goes before
+    /// it. The key translation knows nothing of that and has it still.
+    pub(crate) fn leave_accent<C>(&mut self, out: &mut Out<T, C>) {
+        if let Some(accent) = self.accent.clone().filter(|accent| !accent.void) {
+            self.end_accent(out);
+            self.accent = Some(Accent {
+                void: true,
+                ..accent
+            });
+        }
+    }
+
+    fn is_alt_key(&self, stroke: &Stroke) -> bool {
+        self.world.options.option_is_alt
+            && stroke.mods.has(Mods::ALT)
+            && matches!(self.place, Place::Terminal(_))
     }
 
     /// No letter comes for it: it is typed as it is, where the key was.
     pub(crate) fn end_accent<C>(&mut self, out: &mut Out<T, C>) {
-        if let Some(accent) = self.accent.take() {
-            self.marked_over = true;
-            self.type_at(&accent.place, &accent.text, out);
-            self.remember(&accent.text);
+        let Some(accent) = self.accent.take() else {
+            return;
+        };
+        if accent.void || accent.text.is_empty() {
+            return;
         }
+        let waits = self.busy || !self.late.is_empty() || self.front_composing();
+        if accent.place == self.front && waits {
+            self.late.push_back(Late::Insert(accent.text));
+        } else {
+            self.type_at(&accent.place, &accent.text, out);
+        }
+    }
+
+    /// On a Mac: whether UIKit is to type this key, because the layout may make
+    /// an accent of it, or put one on it.
+    pub(crate) fn goes_to_uikit(&self, stroke: &Stroke, latched: Mods) -> bool {
+        self.world.options.arrival == Arrival::NextTurn
+            && self.place.is_text()
+            && self.native.responder
+            && latched.is_empty()
+            && !self.is_alt_key(stroke)
+            && (stroke.may_be_dead() || (self.has_dead_key() && stroke.plain_text(false).is_some()))
+    }
+
+    fn has_dead_key(&self) -> bool {
+        self.coming
+            .iter()
+            .any(|coming| matches!(coming, Coming::Dead(..)))
+    }
+
+    /// UIKit types this key; its text comes back.
+    pub(crate) fn pass(&mut self, stroke: Stroke) -> Answer {
+        self.hold(&stroke.key, Claim::Native);
+        self.coming.push_back(if stroke.may_be_dead() {
+            let accent = stroke.text.clone().unwrap_or_else(|| stroke.accent());
+            Coming::Dead(self.place.clone(), accent)
+        } else {
+            self.busy = true;
+            Coming::Letter(stroke)
+        });
+        Answer::Pass
+    }
+
+    /// On a Mac: `text` comes for keys that went to UIKit because one of them
+    /// may be a dead key. What of it belongs to the front.
+    pub(crate) fn part_from_accent<C>(&mut self, text: &str, out: &mut Out<T, C>) -> String {
+        let Some(Coming::Dead(..)) = self.coming.front() else {
+            return text.into();
+        };
+        let Some(Coming::Dead(place, accent)) = self.coming.pop_front() else {
+            return text.into();
+        };
+        if accent == text {
+            // It is no dead key on this layout, or was pressed twice.
+            if place == self.front {
+                return text.into();
+            }
+            self.type_at(&place, text, out);
+            return String::new();
+        }
+        if let Some(Coming::Dead(other, _)) = self.coming.front()
+            && let Some(rest) = text.strip_prefix(accent.as_str())
+        {
+            let other = other.clone();
+            self.coming.pop_front();
+            self.type_at(&place, &accent, out);
+            self.type_at(&other, rest, out);
+            return String::new();
+        }
+        let letter = match self.coming.front() {
+            Some(Coming::Letter(stroke)) => stroke.alone(),
+            _ => None,
+        };
+        if place == self.front {
+            return text.into();
+        }
+        if accent.is_empty() {
+            refuse(Why::NoCursor, out);
+        } else {
+            self.type_at(&place, &accent, out);
+        }
+        let rest = text
+            .strip_prefix(accent.as_str())
+            .filter(|_| !accent.is_empty());
+        letter.unwrap_or_else(|| rest.unwrap_or(text).into())
     }
 }

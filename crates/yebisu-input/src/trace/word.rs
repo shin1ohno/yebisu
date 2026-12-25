@@ -4,7 +4,7 @@
 use crate::{
     effect::{Effect, Item, Why},
     key::Mods,
-    world::{Options, Quiet},
+    world::Options,
 };
 
 /// The entries a trace keeps.
@@ -76,8 +76,10 @@ pub enum Class {
     /// It typed nothing yet: the layout holds it back. It is named for its
     /// accent.
     Dead,
-    /// The same on a letter, as Option-e.
+    /// The same on a letter whose accent is known, as Option-e.
     DeadLetter,
+    /// It typed nothing, and nobody can say what its accent looks like.
+    Silent,
     Return,
     Escape,
     /// Delete, as an Apple keyboard has it.
@@ -103,7 +105,7 @@ pub enum Class {
 }
 
 impl Class {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Letter,
         Self::Digit,
         Self::Sign,
@@ -111,6 +113,7 @@ impl Class {
         Self::Accent,
         Self::Dead,
         Self::DeadLetter,
+        Self::Silent,
         Self::Return,
         Self::Escape,
         Self::Delete,
@@ -190,11 +193,14 @@ pub enum Script {
     Control,
     /// Digits and others: a field for digits takes a part of it.
     Mixed,
+    /// The thin spaces that Pinyin draws between syllables. The core leaves
+    /// them out of what it sends.
+    Gap,
     Other,
 }
 
 impl Script {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Latin,
         Self::Digit,
         Self::Kana,
@@ -203,6 +209,7 @@ impl Script {
         Self::Pair,
         Self::Control,
         Self::Mixed,
+        Self::Gap,
         Self::Other,
     ];
 }
@@ -211,30 +218,21 @@ impl Script {
 /// the core holds, so all that a decision of the core can compare with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Held {
-    /// What is marked at the cursor.
+    /// What is marked in the document UIKit works on.
     Marked,
-    /// The old composition UIKit still puts in front of that.
-    Prefix,
-    /// A composition that is over, what UIKit put in front of it, and what
-    /// it had behind it.
-    Settled,
-    Front,
-    Behind,
-    /// A composition whose place was left, and what it had behind it.
-    Leaving,
-    LeavingBehind,
+    /// What UIKit still has marked and is over here. It puts that in front.
+    Over,
     /// What was marked behind the text inserted last.
     Rest,
-    /// The accent of a dead key that waits for the next key.
-    Dead,
-    /// The accent a press may bring. A text ends with it.
+    /// On a Mac: the accent of the dead key UIKit was given first. A text
+    /// begins with it.
     Accent,
-    /// What a key repeats whose place was left.
-    Muted,
     /// The part of a Korean word the program has, from the caret on.
     Given,
+    /// All that is marked, without the gaps between syllables.
+    Bare,
     /// What is marked, but for the gaps between syllables, and shorter: a
-    /// Delete. The gaps move.
+    /// Delete. The gaps move, and are not counted.
     Shorter,
     /// The jamo that UIKit took back, and more of them are to come. The count
     /// is in jamo.
@@ -245,19 +243,13 @@ pub enum Held {
 }
 
 impl Held {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 9] = [
         Self::Marked,
-        Self::Prefix,
-        Self::Settled,
-        Self::Front,
-        Self::Behind,
-        Self::Leaving,
-        Self::LeavingBehind,
+        Self::Over,
         Self::Rest,
-        Self::Dead,
         Self::Accent,
-        Self::Muted,
         Self::Given,
+        Self::Bare,
         Self::Shorter,
         Self::Took,
         Self::Old,
@@ -267,7 +259,7 @@ impl Held {
 /// A part of a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Piece {
-    /// The first characters of something the core holds.
+    /// The first characters of something the core holds, gaps not counted.
     Same(Held, Count),
     /// Characters that nothing it holds has there.
     New(Script, Count),
@@ -290,7 +282,9 @@ pub struct Said {
 }
 
 impl Said {
-    pub const PIECES: usize = 4;
+    /// An old text, an accent, and what is there; then letters, gaps and
+    /// letters that are new.
+    pub const PIECES: usize = 6;
     /// The new characters of one text that are counted.
     pub const LONGEST: usize = 99;
     pub fn is_empty(&self) -> bool {
@@ -358,9 +352,6 @@ pub enum Word {
     Tap(Key),
     /// `Core::ime_press`; whether Option was down.
     ImePress(bool),
-    /// `Core::forwarded_press`; whether it was a repeat.
-    Forwarded(bool),
-    ControlDown,
     Latch(Mods),
     ClearLatch,
     /// `Core::keep_syllables`: how many of a Korean word can be read back.
@@ -371,12 +362,16 @@ pub enum Word {
     /// Range, text, and the start and length of the selection in the text.
     Mark(Span, Said, Option<(Count, Count)>),
     Unmark,
+    /// `Core::select`: UIKit moves its caret.
     Select(Span),
     /// `Core::observe`: first responder, and hardware keys down.
     See(bool, Count),
     Inactive,
+    // The block of `Effect::AskQuiet`, in this order. The answer of the first
+    // and the last is whether the app tells UIKit that the text changed.
     Drains,
-    Quiet(Quiet),
+    Quiet,
+    Tells,
 
     // The app's own.
     Focus(Id),
@@ -388,6 +383,9 @@ pub enum Word {
     PasteText(Id, Said),
     /// `Core::set_text`.
     Fill(Id, Said),
+    /// `Core::select_in`: the app moves the caret of a field. Start and
+    /// length.
+    SelectIn(Id, Count, Count),
     /// No call: the composition UIKit spoke of last before the trace begins.
     Before(Said),
 

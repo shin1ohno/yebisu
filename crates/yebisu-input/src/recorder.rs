@@ -15,7 +15,7 @@ use crate::{
         tape::{self, Keep, Listener, Tape},
         word::{Count, Routes, Word},
     },
-    world::{FieldId, Quiet, World},
+    world::{FieldId, World},
 };
 
 type Out<T, C> = Vec<Effect<T, C>>;
@@ -169,15 +169,6 @@ impl<T: Clone + PartialEq, K: Keep<T>> Recorder<T, K> {
             |core, keys| (None, core.tap(stroke, keys)),
         )
     }
-    pub fn control_down(&mut self) {
-        self.call::<()>(
-            |_, _| Word::ControlDown,
-            |core| {
-                core.control_down();
-                (None, Vec::new())
-            },
-        );
-    }
     pub fn toggle_latch<C>(&mut self, mods: Mods) -> (Mods, Out<T, C>) {
         let out = self.call(
             |_, _| Word::Latch(mods),
@@ -215,12 +206,6 @@ impl<T: Clone + PartialEq, K: Keep<T>> Recorder<T, K> {
             },
         );
         (first, out)
-    }
-    pub fn forwarded_press<C>(&mut self, repeat: bool) -> Out<T, C> {
-        self.call(
-            |_, _| Word::Forwarded(repeat),
-            |core| (None, core.forwarded_press(repeat)),
-        )
     }
 
     pub fn insert<M: Keymap>(
@@ -281,6 +266,16 @@ impl<T: Clone + PartialEq, K: Keep<T>> Recorder<T, K> {
             },
         );
     }
+    pub fn select_in<C>(&mut self, id: FieldId, range: Range<usize>) -> Out<T, C> {
+        self.call(
+            |_, tape| {
+                let len = Count::new(range.end.saturating_sub(range.start));
+                Word::SelectIn(tape.field(id), Count::new(range.start), len)
+            },
+            |core| (None, core.select_in(id, range.clone())),
+        )
+    }
+
     pub fn drains(&mut self) -> bool {
         let mut drains = false;
         self.call::<()>(
@@ -292,12 +287,23 @@ impl<T: Clone + PartialEq, K: Keep<T>> Recorder<T, K> {
         );
         drains
     }
-    pub fn quiet<M: Keymap>(&mut self, app: Quiet, keys: &mut M) -> Out<T, M::Command> {
+    pub fn quiet<M: Keymap>(&mut self, keys: &mut M) -> Out<T, M::Command> {
         self.keyed(
             keys,
-            |_, _| Word::Quiet(app),
-            |core, keys| (None, core.quiet(app, keys)),
+            |_, _| Word::Quiet,
+            |core, keys| (None, core.quiet(keys)),
         )
+    }
+    pub fn tells(&mut self) -> bool {
+        let mut tells = false;
+        self.call::<()>(
+            |_, _| Word::Tells,
+            |core| {
+                tells = core.tells();
+                (Some(tells), Vec::new())
+            },
+        );
+        tells
     }
 
     pub fn focus<M: Keymap>(&mut self, field: FieldId, keys: &mut M) -> Out<T, M::Command> {

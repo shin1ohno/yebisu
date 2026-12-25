@@ -32,17 +32,13 @@ pub enum Timing {
     /// The text comes from a block on the main queue, as in an iPad app on
     /// a Mac. Each key event finds the main queue empty.
     Queued,
-    /// As `Queued`, after a stall: several key events come before the main
-    /// queue runs. herdr-uikit announces every press it hands to UIKit, which
-    /// it does not do today.
-    Announced,
 }
 
 impl Timing {
     /// herdr-uikit holds Control chords back itself, as in an iPad app on a
     /// Mac.
     pub fn is_mac(self) -> bool {
-        matches!(self, Self::Queued | Self::Announced)
+        matches!(self, Self::Queued)
     }
 }
 
@@ -66,8 +62,6 @@ pub enum Job {
     Tapped,
     /// Its Return key.
     TappedReturn,
-    /// A Delete whose place was left since.
-    OldDelete,
     /// A Control chord, which herdr-uikit holds back behind typed text.
     Chord(Key),
     ChordUp(Key),
@@ -105,7 +99,15 @@ pub struct UiKit {
     pub whole: bool,
     /// The Korean syllable it inserted last and still works on.
     pub open: String,
+    /// The syllables of the same word before it, by their letters. A Delete
+    /// that takes the last letter of one goes on with the one before.
+    pub word: Vec<String>,
+    /// The text before the caret as its own calls should have left it, with
+    /// the word at the end. Empty without a word.
+    pub read: String,
     pub accent: Option<char>,
+    /// Where that accent was typed.
+    pub accent_spot: Option<Spot>,
     /// The key translation of an iPad holds an accent for the next key,
     /// whatever that is and wherever the cursor is then.
     pub dead: bool,
@@ -159,7 +161,10 @@ impl UiKit {
             marked: String::new(),
             whole: false,
             open: String::new(),
+            word: Vec::new(),
+            read: String::new(),
             accent: None,
+            accent_spot: None,
             dead: false,
             accented: false,
             told_early: false,
@@ -190,6 +195,18 @@ impl UiKit {
         } else {
             Step::Turn
         }
+    }
+    /// The next letter begins a syllable, whatever stands before it.
+    pub fn forget_word(&mut self) {
+        self.open.clear();
+        self.word.clear();
+        self.read.clear();
+    }
+    /// herdr-uikit gave UIKit a Delete that is still down: what UIKit deletes
+    /// now is for that press, and is not offered to the app as a key.
+    pub fn has_delete_down(&self) -> bool {
+        let mut down = self.down.iter();
+        down.any(|down| down.key == Key::Delete && down.route == Route::UiKit)
     }
     /// Whether a key waits on the main queue.
     pub fn types(&self) -> bool {

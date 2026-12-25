@@ -239,7 +239,7 @@ impl<M: Machine> Side<M> {
             let source = self.sim.uikit.source;
             if typed.itself {
                 // As in a layout that composes nothing. It ends the syllable.
-                self.sim.uikit.open.clear();
+                self.sim.uikit.forget_word();
                 self.sim.uikit.source = Source::Plain;
             }
             self.sim.next = typed.char;

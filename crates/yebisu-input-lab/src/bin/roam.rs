@@ -32,12 +32,11 @@ struct Order {
     count: usize,
 }
 
-const TIMINGS: [(&str, Timing); 5] = [
+const TIMINGS: [(&str, Timing); 4] = [
     ("ipad", Timing::Pad),
     ("fast", Timing::Fast),
     ("stall", Timing::Stalled),
     ("mac", Timing::Queued),
-    ("burst", Timing::Announced),
 ];
 
 fn main() -> ExitCode {

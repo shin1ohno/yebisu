@@ -5,7 +5,7 @@ use std::{
 };
 
 use yebisu_input::{
-    Accept, Dest, Field, FieldId, Keymap, Layer, LayerId, Mods, Native, NoKeys, Options, Quiet,
+    Accept, Arrival, Dest, Field, FieldId, Keymap, Layer, LayerId, Mods, Native, NoKeys, Options,
     Recorder, Route, Stroke, Where, World,
     trace::{Record, word::Gap},
 };
@@ -23,6 +23,8 @@ struct Secrets {
     part: &'static str,
     emoji: &'static str,
     phrase: &'static str,
+    /// Two syllables of Pinyin.
+    pinyin: [&'static str; 2],
     terminals: [&'static str; 2],
 }
 
@@ -37,6 +39,7 @@ const ONE: Secrets = Secrets {
     part: "붸",
     emoji: "🦀",
     phrase: "ζηθЖぬ鬱🦀ď",
+    pinyin: ["ňĩ", "ĥæő"],
     terminals: ["ホスト:ψ1", "ホスト:ψ2"],
 };
 /// The same structure and nothing else in common. ASCII, as most is.
@@ -51,6 +54,7 @@ const OTHER: Secrets = Secrets {
     part: "과",
     emoji: "😀",
     phrase: "pa sケ山😀d",
+    pinyin: ["ni", "hao"],
     terminals: ["gate.example.com pane 9", "gate.example.com pane 3"],
 };
 
@@ -118,7 +122,8 @@ fn see(core: &mut Core, responder: bool, keys_down: usize) {
 fn quiet(core: &mut Core) {
     for _ in 0..3 {
         core.drains();
-        core.quiet(Quiet::Delivered, &mut NoKeys);
+        core.quiet(&mut NoKeys);
+        core.tells();
     }
 }
 
@@ -142,7 +147,6 @@ fn type_everything(secrets: &Secrets) -> Core {
         }
         core.tap(&stroke, keys);
     }
-    core.control_down();
     core.toggle_latch::<()>(Mods::CONTROL);
     core.key_down(&Stroke::typing(three, three), false, keys);
     core.key_up::<()>("never pressed");
@@ -157,7 +161,6 @@ fn type_everything(secrets: &Secrets) -> Core {
         let longer = format!("{text}{four}");
         core.mark(None, &longer, None, keys);
         core.mark(None, text, None, keys);
-        core.forwarded_press::<()>(true);
         core.mark(None, two, None, keys);
         let marked = core.document().and_then(|document| document.marked());
         core.insert(marked, text, keys);
@@ -174,25 +177,49 @@ fn type_everything(secrets: &Secrets) -> Core {
             for typed in [None, Some(secrets.accent), Some(behind.as_str())] {
                 see(&mut core, true, 0);
                 see(&mut core, true, 1);
-                let mut stroke = Stroke::new(typed.map_or(secrets.accent, |_| key), Mods::NONE);
+                let dead = typed.is_none_or(|text| text == secrets.accent);
+                let key = if dead { secrets.accent } else { key };
+                let mut stroke = Stroke::new(key, Mods::NONE);
                 stroke.text = typed.map(Into::into);
                 core.key_down(&stroke, false, keys);
-                if typed.is_none() {
-                    core.mark(None, secrets.accent, None, keys);
-                    // As it is said again.
-                    core.mark(None, secrets.accent, None, keys);
-                }
                 core.key_up::<()>(&stroke.key);
             }
             quiet(&mut core);
         }
     }
+    // Pinyin, with the gaps that are drawn between its syllables.
+    let [first, second] = secrets.pinyin;
+    let gapped = format!("{first}\u{2006}{second}");
+    let end = first.char_indices().next_back().map_or(0, |(at, _)| at);
+    let moved = format!("{}\u{2006}{}", &first[..end], &first[end..]);
+    for text in [first, &gapped, &moved, &gapped] {
+        core.mark(None, text, None, keys);
+    }
+    core.insert(None, &gapped.replace('\u{2006}', ""), keys);
+    // A latch takes the letter, and UIKit goes on with it.
+    core.toggle_latch::<()>(Mods::CONTROL);
+    core.mark(None, two, None, keys);
+    core.mark(None, &format!("{two}{three}"), None, keys);
+    core.unmark(keys);
+    quiet(&mut core);
+    // A commit in parts.
+    core.mark(None, secrets.phrase, None, keys);
+    let part = secrets.phrase.chars().next().unwrap_or_default();
+    core.insert(None, &part.to_string(), keys);
+    core.mark(None, &secrets.phrase[part.len_utf8()..], None, keys);
+    core.unmark(keys);
+    quiet(&mut core);
     core.keep_syllables(5);
     // Korean, taken back and written again.
     core.insert(None, secrets.hangul, keys);
     core.select(0..1);
     core.insert(Some(0..1), "", keys);
     core.insert(None, secrets.part, keys);
+    core.insert(None, secrets.hangul, keys);
+    // The syllable before it as well, which the program has.
+    core.insert(None, secrets.part, keys);
+    core.select(1..3);
+    core.insert(Some(1..3), "", keys);
     core.insert(None, secrets.hangul, keys);
     // Into a field with a composition open, and back.
     core.mark(None, secrets.phrase, None, keys);
@@ -201,6 +228,7 @@ fn type_everything(secrets: &Secrets) -> Core {
     core.insert(None, secrets.phrase, keys);
     quiet(&mut core);
     core.set_text(NAME, secrets.phrase);
+    core.select_in::<()>(NAME, 2..4);
     core.paste_text::<()>(NAME, secrets.phrase);
     core.key_down(&Stroke::typing(four, four), false, keys);
     core.key_down(&Stroke::new("a", Mods::COMMAND), false, keys);
@@ -244,8 +272,31 @@ fn type_everything(secrets: &Secrets) -> Core {
     core.paste::<()>(4_444_444, true);
     core.paste_failed::<()>(4_444_444);
     core.insert(None, secrets.phrase, keys);
+    // Composed, refused aloud, and said again.
+    core.mark(None, secrets.phrase, None, keys);
     core.sync(World::default(), keys);
     core.insert(None, secrets.phrase, keys);
+    // On a Mac UIKit has the dead key, and brings both at once.
+    core.sync(
+        World {
+            options: Options {
+                arrival: Arrival::NextTurn,
+                ..Options::default()
+            },
+            ..world(secrets)
+        },
+        keys,
+    );
+    quiet(&mut core);
+    let mut dead = Stroke::new(secrets.accent, Mods::NONE);
+    for text in [None, Some(one)] {
+        see(&mut core, true, 0);
+        see(&mut core, true, 1);
+        dead.key = text.unwrap_or(secrets.accent).into();
+        dead.text = text.map(Into::into);
+        core.key_down(&dead, false, keys);
+    }
+    core.insert(None, &format!("{}{one}", secrets.accent), keys);
     core
 }
 
@@ -287,6 +338,8 @@ fn no_secret_and_no_hash_of_one_is_in_the_trace() {
         ONE.part,
         ONE.emoji,
         ONE.phrase,
+        ONE.pinyin[0],
+        ONE.pinyin[1],
         ONE.terminals[0],
         ONE.terminals[1],
     ];
@@ -353,13 +406,12 @@ fn every_call_was_made() {
         "again",
         "answer",
         "blur",
-        "control",
+        "caret",
         "drains",
         "expected",
         "field",
         "fill",
         "focus",
-        "forwarded",
         "keeps",
         "gone",
         "ime",
@@ -383,6 +435,7 @@ fn every_call_was_made() {
         "surface",
         "surfaces",
         "tap",
+        "tells",
         "unlatch",
         "unmark",
         "up",
@@ -390,7 +443,8 @@ fn every_call_was_made() {
     // And so was every way to tell what is there already.
     let text = record.to_string();
     for piece in [
-        "^+", "^^", "letter^=", ":d1", ":t3", ":m1", ":s1", ":o", "+1latin", "+cr", "+nl",
+        "^+", "^^", "letter^=", ":a1+", ":b5", ":c", ":g1", ":m1", ":o", ":r", ":t3", ":v1+",
+        "+1gap+", "+1latin", "+cr", "+nl",
     ] {
         assert!(text.contains(piece), "{piece} in {text}");
     }

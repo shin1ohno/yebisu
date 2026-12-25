@@ -2,7 +2,7 @@
 //! the lab does, which saw what was typed. Every trace here goes through its
 //! text, so nothing but what a person can paste is played.
 use yebisu_input::{
-    Effect, Error, Item, Why,
+    Dest, Effect, Error, Item, NoKeys, Recorder, Why, World,
     trace::{
         Record,
         word::{Count, ENTRIES, Entry, Id, Word},
@@ -89,13 +89,84 @@ fn a_right_run_on_a_mac_is_right_in_its_trace() {
     right_runs_are_right(Timing::Queued, 500, 60);
 }
 
+/// Pinyin draws thin spaces between its syllables, moves them, and the core
+/// does not send them. The lab's input source draws none.
+#[test]
+fn the_gaps_of_pinyin_do_not_part_a_replay() {
+    let world = |target| World {
+        dest: Dest::Live(target),
+        reach: vec!["one", "two"],
+        ..World::default()
+    };
+    let marks: [&[&str]; 4] = [
+        // Typed, a Delete, and typed again.
+        &[
+            "n",
+            "ni",
+            "ni\u{2006}h",
+            "ni",
+            "ni\u{2006}h",
+            "ni\u{2006}ha",
+        ],
+        // The gap moves, and goes with a Delete.
+        &["xi", "xia", "xi\u{2006}an", "xia", "xian", "xi\u{2006}an"],
+        // Two gaps, all at once and one behind the other.
+        &[
+            "da\u{2006}jia\u{2006}h",
+            "da\u{2006}jia",
+            "da\u{2006}jia\u{2006}ha",
+        ],
+        // An apostrophe is no letter to the core.
+        &["xi'", "xi", "xi'an"],
+    ];
+    for texts in marks {
+        let last = texts.last().copied().unwrap_or_default();
+        let bare = last.replace('\u{2006}', "");
+        for end in 0..4 {
+            let mut core: Recorder<&str> = Recorder::default();
+            core.sync(world("one"), &mut NoKeys);
+            for text in texts {
+                core.mark(None, text, None, &mut NoKeys);
+            }
+            let out = match end {
+                0 => core.insert(None, &bare, &mut NoKeys),
+                1 => core.unmark(&mut NoKeys),
+                2 => {
+                    // Told first, and it ends the composition as it is.
+                    core.sync(world("two"), &mut NoKeys);
+                    core.drains();
+                    core.quiet(&mut NoKeys)
+                }
+                _ => {
+                    // Refused aloud once, however it is spelled at last.
+                    core.sync(World::default(), &mut NoKeys);
+                    core.insert(None, &bare, &mut NoKeys)
+                }
+            };
+            let sent = |effect: &Effect<&str, ()>| match effect {
+                Effect::Send(_, Item::Text(text)) => text.chars().count(),
+                _ => 0,
+            };
+            let letters = if end == 3 { 0 } else { bare.chars().count() };
+            assert_eq!(out.iter().map(sent).sum::<usize>(), letters, "{texts:?}");
+            let text = core.trace().record().to_string();
+            let Ok(record) = text.parse::<Record>() else {
+                panic!("{text}");
+            };
+            let report = play(&record);
+            assert_eq!(report.parted, None, "{text}{}", report.lines.join("\n"));
+            assert_eq!(report.wrong, None, "{text}{}", report.lines.join("\n"));
+        }
+    }
+}
+
 /// Longer than a trace: it begins somewhere in the middle, with the state
 /// the core had there.
 #[test]
 fn a_trace_that_lost_its_beginning_is_right_too() {
     let mut cut = 0;
     for seed in 0..60 {
-        let run = random(seed, Timing::Pad, 400);
+        let run = random(seed, Timing::Pad, 900);
         if run.fault.is_some() {
             continue;
         }
@@ -315,7 +386,8 @@ fn any_order_of_words_can_be_played() -> Result<(), Error> {
         words.extend(pasted(&run).entries);
     }
     let odd = [
-        "mark:-:p99+s99+m99+99hangul:999+999",
+        "mark:-:v99+a99+m99+99hangul+9gap+99pair:999+999",
+        "mark:-:b9+c9+t9+o9+g9+r9",
         "mark:999+999:m2+1pair:0+1",
         "insert:back999:g99+99control+cr",
         "insert:0+999:99pair",
@@ -331,7 +403,11 @@ fn any_order_of_words_can_be_played() -> Result<(), Error> {
         "paste-text:f2:99hangul",
         "focus:f65535",
         "see:999:away",
-        "quiet:told",
+        "quiet",
+        "drains",
+        "tells",
+        "caret:f1:3+999",
+        "caret:f9:999+0",
         "answer:r1:t1",
         "answer:r1:t2",
         "tap:delete/cs",

@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|fast|stall|mac|burst|once [seconds] [out.json] [old]`
+//! `cargo run --release -p yebisu-input-lab --bin sweep surfaces size limit ipad|fast|stall|mac|once [seconds] [out.json] [old]`
 //!
 //! Searches every surface with every combination of `size` groups of events,
 //! and reports each fault once with a shortest path to it. The JSON file has
@@ -59,7 +59,6 @@ fn run<M: Machine + Sync>(past_faults: bool) {
         "mac" => Timing::Queued,
         "fast" => Timing::Fast,
         "stall" => Timing::Stalled,
-        "burst" => Timing::Announced,
         "once" => Timing::AtOnce,
         _ => Timing::Pad,
     };
@@ -68,6 +67,10 @@ fn run<M: Machine + Sync>(past_faults: bool) {
     for groups in combinations(size) {
         for surface in Surface::ALL {
             if word(0) != "all" && !word(0).split(',').any(|name| name == surface.name()) {
+                continue;
+            }
+            let fills = (0..surface.fields()).any(|field| surface.opens_with(field).is_some());
+            if groups.contains(&Group::Filled) && !fills {
                 continue;
             }
             let mut surfaces = vec![surface];

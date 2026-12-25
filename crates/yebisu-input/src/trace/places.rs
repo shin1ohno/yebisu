@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use super::{
     held::new_text,
-    word::{Count, Cursor, Id, Span, Spot, Word},
+    word::{Count, Cursor, Id, Said, Span, Spot, Word},
 };
 use crate::{
     core::Core,
@@ -182,9 +182,9 @@ impl<T: Clone + PartialEq> Places<T> {
                 words.push(Word::Fill(field, new_text(document.text())));
                 let end = document.len()..document.len();
                 let selected = document.selected();
-                if core.place == Place::Field(*id) && selected != end {
+                if selected != end {
                     let len = Count::new(selected.end - selected.start);
-                    words.push(Word::Select(Span::At(Count::new(selected.start), len)));
+                    words.push(Word::SelectIn(field, Count::new(selected.start), len));
                 }
             }
         }
@@ -197,10 +197,17 @@ impl<T: Clone + PartialEq> Places<T> {
         {
             words.push(Word::Blur);
         }
-        words.push(Word::See(
-            core.native.responder,
-            Count::new(core.native.keys_down),
-        ));
+        let down = Count::new(core.native.keys_down);
+        let see = Word::See(core.native.responder, down);
+        words.push(see);
+        if down.get() > 0 {
+            // A key that is down already is no press.
+            words.push(see);
+        }
+        if core.busy {
+            // It changes nothing but that UIKit has spoken.
+            words.push(Word::Insert(Span::None, Said::default()));
+        }
         words
     }
 }
