@@ -10,7 +10,7 @@ mod claims;
 mod question;
 mod waits;
 
-pub use claims::{Claim, Claims};
+pub use claims::{Claim, Claims, Search};
 
 use crate::{
     clock::SharedClock,
@@ -22,7 +22,7 @@ use crate::{
     source::{AgentKey, SourceEvent},
     terminals::Terminals,
 };
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, watch},
     task::{Id, JoinSet},
@@ -122,7 +122,7 @@ impl HerdrSource {
 struct Watcher {
     directory: Directory,
     terminals: Terminals,
-    covered: watch::Receiver<claims::Counts>,
+    covered: watch::Receiver<Arc<claims::Counts>>,
     waits: Waits,
     clock: SharedClock,
     events: mpsc::Sender<SourceEvent>,
@@ -142,13 +142,13 @@ impl Watcher {
                 .flat_map(|server| server.agents.iter().cloned())
                 .collect();
             let covered = self.covered.borrow_and_update().clone();
-            let events =
-                self.waits
-                    .update(&agents, |key: &AgentKey| covered.contains_key(key), now);
+            let events = self
+                .waits
+                .update(&agents, |key: &AgentKey| covered.has(key), now);
             if !self.report(events).await {
                 return;
             }
-            for look in self.waits.start_looks(now) {
+            for look in self.waits.start_looks(now, covered.is_searching()) {
                 let task = looks.spawn(question::look(self.terminals.clone(), look.clone()));
                 started.insert(task.id(), look);
             }

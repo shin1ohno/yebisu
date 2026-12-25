@@ -26,6 +26,8 @@ const FOLLOWING: u32 = 3;
 /// wait although the list says so. After that it is asked about anyway.
 const REPEATS: u8 = 3;
 const REPEAT_MS: u64 = 300;
+/// How long a new agent is taken for one that another source is looking for.
+const SEARCH_MS: u64 = 6_000;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Timing {
@@ -227,12 +229,18 @@ impl Waits {
             .min()
     }
 
-    /// The screens to read now.
-    pub(super) fn start_looks(&mut self, now: u64) -> Vec<Look> {
+    /// The screens to read now. While a claimed terminal is being looked for, a
+    /// new one may be the same under another name.
+    pub(super) fn start_looks(&mut self, now: u64, searching: bool) -> Vec<Look> {
         let mut looks = Vec::new();
         for (key, wait) in &mut self.waits {
             let ticket = self.count + 1;
+            let may_be_known = searching && now.saturating_sub(wait.seen_ms) < SEARCH_MS;
             let known = match &mut wait.phase {
+                Phase::Grace { until } if *until <= now && may_be_known => {
+                    *until = now + REPEAT_MS;
+                    continue;
+                }
                 Phase::Grace { until } if *until <= now => {
                     wait.phase = Phase::Reading { ticket };
                     None

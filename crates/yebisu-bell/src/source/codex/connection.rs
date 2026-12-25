@@ -135,6 +135,7 @@ impl Connection {
         });
         self.call("initialize", hello, Asked::Hello).await?;
         let mut last = Instant::now();
+        let mut servers = self.context.directory.subscribe();
         loop {
             let busy = !self.threads.is_empty() || !self.questions.is_empty();
             let sent = |question: &Question| matches!(question.stage, Stage::Sent(_));
@@ -151,6 +152,7 @@ impl Connection {
                 }
                 (id, taken) = flow::taken(&mut self.questions) => self.taken(&id, taken),
                 () = self.context.events.closed() => return Ok(()),
+                Ok(()) = servers.changed() => self.follow_terminals().await,
                 () = sleep_until(tick), if busy => {
                     last = Instant::now();
                     self.tick().await?;

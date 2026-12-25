@@ -31,7 +31,7 @@ use yebisu_bell_core::{
     desk::{Closed, HandOver},
 };
 
-const SOURCE: SourceName = SourceName::Codex;
+pub(super) const SOURCE: SourceName = SourceName::Codex;
 /// The result must be there before the origin gives up, which is after five
 /// seconds.
 pub(super) const RESULT: Duration = Duration::from_millis(4_500);
@@ -91,6 +91,10 @@ pub(super) struct Open {
     /// Those that were there when it was not sure.
     pub doubt: Option<Before>,
     pub since: Instant,
+    /// The thread's folder, as the system names it.
+    pub folder: PathBuf,
+    /// The terminal that was named for it.
+    pub agent: Option<AgentKey>,
     /// Kept until the question is over.
     pub claims: Vec<Claim>,
 }
@@ -109,6 +113,7 @@ pub(super) struct Study {
     pub prepared: Prepared,
     pub seats: Vec<Seat>,
     pub shown: Shown,
+    pub folder: PathBuf,
     pub agent: Option<AgentKey>,
     pub claims: Vec<Claim>,
     pub attended: bool,
@@ -186,6 +191,7 @@ pub(super) async fn study(context: Context, request: Arc<Request>, about: About)
         prepared: prepared.await.ok()?,
         seats,
         shown,
+        folder,
         agent,
         attended,
         lifetime_ms,
@@ -221,6 +227,34 @@ fn panes(context: &Context, thread: &str, folder: &Path) -> Vec<Seen> {
     }
 }
 
+impl Open {
+    /// Follows the terminals of this question when their names have changed: a
+    /// pane was moved, or its server was replaced. Returns the new name of the
+    /// one that was named for it.
+    pub(super) fn follow(&mut self, context: &Context, thread: &str) -> Option<AgentKey> {
+        let panes = panes(context, thread, &self.folder);
+        if panes.is_empty() {
+            // Its server may be back in a moment.
+            return None;
+        }
+        self.claims
+            .retain(|claim| panes.iter().any(|pane| pane.key == *claim.key()));
+        for pane in &panes {
+            if self.claims.iter().all(|claim| *claim.key() != pane.key) {
+                self.claims.push(context.claims.claim(pane.key.clone()));
+            }
+        }
+        let agent = self.agent.as_ref()?;
+        match panes.as_slice() {
+            [only] if only.key != *agent => {
+                self.agent = Some(only.key.clone());
+                self.agent.clone()
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Study {
     /// The events that make the question known, and what is kept of it.
     /// Without a terminal that surely shows it, or without words that fit, it
@@ -242,7 +276,7 @@ impl Study {
         let asked = SourceEvent::Asked {
             source: SOURCE,
             episode,
-            agent: self.agent,
+            agent: self.agent.clone(),
             ask: Box::new(self.prepared.ask),
             channel,
             seen_mono_ms,
@@ -265,6 +299,8 @@ impl Study {
             seats,
             doubt,
             since: Instant::now(),
+            folder: self.folder,
+            agent: self.agent,
             claims: self.claims,
         };
         ([asked, folder], open)

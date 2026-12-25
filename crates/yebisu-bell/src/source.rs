@@ -116,6 +116,13 @@ pub enum SourceEvent {
         episode: Episode,
         result: Proof,
     },
+    /// The terminal of an open episode goes by another name now: its pane was
+    /// moved, or its server was replaced while it went on.
+    Moved {
+        source: SourceName,
+        episode: Episode,
+        agent: AgentKey,
+    },
     /// The complete list of this source's agents; replaces the last one.
     Agents {
         source: SourceName,

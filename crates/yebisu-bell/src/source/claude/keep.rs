@@ -14,11 +14,11 @@ use crate::{
         self,
         wire::{Left, Note, Order},
     },
-    source::{Channel, Episode, HandOff, SourceEvent, SourceName},
+    source::{AgentKey, Channel, Episode, HandOff, SourceEvent, SourceName},
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
-    sync::{OwnedSemaphorePermit, oneshot},
+    sync::{OwnedSemaphorePermit, oneshot, watch},
     task::spawn_blocking,
     time::{Instant, sleep, sleep_until},
 };
@@ -137,6 +137,7 @@ impl Open {
     /// Waits until the agent shows that nobody is being asked any more, or is
     /// no longer there itself.
     async fn over(&mut self) -> Closed {
+        let mut moves = self.place.as_ref().and_then(|place| place.moves.clone());
         loop {
             tokio::select! {
                 biased;
@@ -145,6 +146,15 @@ impl Open {
                     Some(News::SessionOver) | None => return Closed::Withdrawn,
                     Some(News::Look) => {}
                 },
+                agent = moved(&mut moves) => {
+                    let moved = SourceEvent::Moved {
+                        source: SOURCE,
+                        episode: self.episode,
+                        agent,
+                    };
+                    let _ = self.shared.context.events.send(moved).await;
+                    continue;
+                }
                 () = sleep(self.watch.pause()) => {}
                 () = sleep_until(self.until) => return Closed::Expired,
             }
@@ -162,6 +172,16 @@ impl Open {
             }
         }
     }
+}
+
+/// The next name of a terminal; never, when it cannot have another one.
+async fn moved(moves: &mut Option<watch::Receiver<AgentKey>>) -> AgentKey {
+    if let Some(moves) = moves
+        && moves.changed().await.is_ok()
+    {
+        return moves.borrow_and_update().clone();
+    }
+    std::future::pending().await
 }
 
 /// A question whose client waits for the answer. `hidden` is set when the

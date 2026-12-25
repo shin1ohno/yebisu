@@ -62,7 +62,7 @@ pub(super) async fn look_up(name: &str, group: SocketAddr) -> Vec<IpAddr> {
 fn question(name: &str) -> Option<Vec<u8>> {
     let labels: Vec<&str> = name.trim_end_matches('.').split('.').collect();
     let fits = |label: &&str| (1..=63).contains(&label.len());
-    if labels.len() < 2 || !labels.iter().all(|label| fits(&label)) {
+    if labels.len() < 2 || !labels.iter().all(fits) {
         return None;
     }
     // Number and flags are zero; two questions and nothing else.

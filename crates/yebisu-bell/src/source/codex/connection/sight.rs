@@ -12,6 +12,7 @@ use super::{
     },
     Connection, Done,
 };
+use crate::source::SourceEvent;
 use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use yebisu_bell_core::desk::Closed;
@@ -118,6 +119,25 @@ impl Connection {
                 old
             };
             self.study(&id, Some(before));
+        }
+    }
+
+    /// The terminal servers list something else than before.
+    pub(super) async fn follow_terminals(&mut self) {
+        let mut moved = Vec::new();
+        for question in self.questions.values_mut() {
+            if let Stage::Open(open) = &mut question.stage
+                && let Some(agent) = open.follow(&self.context, &question.request.thread)
+            {
+                moved.push(SourceEvent::Moved {
+                    source: question::SOURCE,
+                    episode: question.episode,
+                    agent,
+                });
+            }
+        }
+        for event in moved {
+            self.tell(event).await;
         }
     }
 

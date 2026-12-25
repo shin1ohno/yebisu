@@ -75,7 +75,7 @@ use std::{
 };
 use tokio::{
     net::{UnixListener, UnixStream},
-    sync::{Semaphore, mpsc},
+    sync::{Semaphore, mpsc, watch::Receiver},
     task::JoinSet,
 };
 use yebisu_bell_core::{ask::Ask, desk::Commit};
@@ -124,6 +124,8 @@ pub struct Place {
     /// Kept until the question is over. A source that only sees the terminal
     /// uses it to stay silent about what this one asks better.
     pub claim: Box<dyn Any + Send + Sync>,
+    /// The terminal's present name, when that can change while the agent runs.
+    pub moves: Option<Receiver<AgentKey>>,
 }
 
 /// Finds the terminal that a hook's `HERDR_*` and `HC_*` variables name. The

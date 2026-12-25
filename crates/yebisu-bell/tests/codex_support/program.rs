@@ -68,7 +68,7 @@ fn heard(event: SourceEvent, open: &mut Open) {
         SourceEvent::Gap { .. } => say(json!({"ev": "gap"})),
         // Codex's end of a call says at once who decided it.
         SourceEvent::Proved { episode, .. } => say(json!({"ev": "proved", "episode": episode.0})),
-        SourceEvent::Agents { .. } => {}
+        SourceEvent::Moved { .. } | SourceEvent::Agents { .. } => {}
     }
 }
 

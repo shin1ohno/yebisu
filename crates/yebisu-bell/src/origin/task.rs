@@ -331,6 +331,16 @@ impl Owner {
                 episode,
                 result,
             } => self.proved((source, episode), result).await,
+            SourceEvent::Moved {
+                source,
+                episode,
+                agent,
+            } => {
+                if let Some(live) = self.questions.find_mut((source, episode)) {
+                    live.place.agent = Some(agent);
+                    self.merge_agents();
+                }
+            }
             SourceEvent::Agents { source, agents } => {
                 self.agents.observe(source, agents);
                 self.merge_agents();
