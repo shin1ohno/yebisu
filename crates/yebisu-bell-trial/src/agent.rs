@@ -321,7 +321,17 @@ impl Agent {
                 let event = pending.place.session(&pending.prompt).interrupt();
                 pending.place.report(&event, &pending.book).await?;
             }
-            Terminal::Kill => self.order(|done| Order::Kill(done)).await,
+            Terminal::Kill => {
+                self.order(|done| Order::Kill(done)).await;
+                // Claude Code ends no question without writing down what became
+                // of its call; an open one would be mixed up with equal ones.
+                pending
+                    .place
+                    .transcript
+                    .person_refused(pending.call())
+                    .await?;
+                pending.written();
+            }
             Terminal::Close => self.order(|done| Order::Close(done)).await,
             Terminal::NewPrompt => {}
         }
