@@ -228,8 +228,9 @@ public final class TermTyping {
             let (hub, pace) = (hub, pace)
             let arrived = try await withThrowingTaskGroup(of: Bool.self) { group in
                 group.addTask {
-                    _ = try await hub.call(call)
-                    return true
+                    // `probablyTyped`: iOS cancelled the request, it was sent again,
+                    // and the hub had the first one already.
+                    try await hub.call(call) == .typed
                 }
                 group.addTask {
                     try await pace.sleep(Self.limit)
@@ -241,10 +242,6 @@ public final class TermTyping {
             return arrived ? nil : .unanswered
         } catch let refusal as HubRefusal where refusal.word == "needs_presence" {
             return .expired
-        } catch let refusal as HubRefusal where refusal.word == "repeated" {
-            // iOS cancelled the request and it was sent again; the first one had
-            // arrived all the same.
-            return .unanswered
         } catch let refusal as HubRefusal where refusal.status >= 500 && refusal.status != 503 {
             // It broke on the way behind the hub.
             return .unanswered
