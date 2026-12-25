@@ -51,6 +51,12 @@ fn a_machine_connected_here_too_lists_its_terminals_once() {
 }
 
 #[test]
+fn a_machines_name_draws_no_controls_and_reorders_nothing() {
+    let row = terminal("pro-dev", "space-1\0bo\u{1b}[31mss\u{202e}/t\n1");
+    assert_eq!(row.name(), "boss/t 1");
+}
+
+#[test]
 fn a_long_list_stays_short_in_the_sidebar_and_says_how_many_more() {
     let addresses = (0..9).map(|n| format!("boss/t{n}")).collect::<Vec<_>>();
     let many = addresses.iter().map(String::as_str).collect::<Vec<_>>();

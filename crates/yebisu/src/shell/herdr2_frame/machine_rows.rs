@@ -6,12 +6,13 @@
 //! and a terminal that is open in a tab here has that tab instead of a row.
 use super::{
     CoreStatus,
-    session::{one_line, split_pane_identity},
+    session::split_pane_identity,
     sidebar::{CoreRow, Processes},
 };
 use crate::{
     app::Smoke,
     core::other_machine,
+    host_text::excerpt,
     shell::{
         HerdrKind, filter,
         sidebar::{
@@ -44,7 +45,7 @@ pub(crate) struct MachineTerminal {
 impl MachineTerminal {
     /// `boss/t51`: what `hc ls` on the host calls it.
     pub(crate) fn name(&self) -> String {
-        one_line(split_pane_identity(&self.pane).1)
+        excerpt(split_pane_identity(&self.pane).1.as_bytes())
     }
 
     pub(crate) fn matches(&self, query: &str) -> bool {
@@ -63,7 +64,7 @@ pub(super) fn plain(
         host: entry.host.clone(),
         boot: entry.boot.clone(),
         generation: entry.generation,
-        machine: one_line(machine),
+        machine: excerpt(machine.as_bytes()),
         pane,
     })
 }
