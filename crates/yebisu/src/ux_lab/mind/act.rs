@@ -666,7 +666,9 @@ impl Mind<'_> {
                 && let Some(before) = before
             {
                 self.look()?;
-                if self.pic.all_words() == before {
+                // The host's echo takes a moment.
+                let appears = |p: &Picture| p.all_words() != before;
+                if !appears(&self.pic) && !self.watch(0.8, "the text", appears)? {
                     self.note_since(start, "type", text.into());
                     return Ok(false);
                 }

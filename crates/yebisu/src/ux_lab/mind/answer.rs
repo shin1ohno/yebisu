@@ -72,6 +72,10 @@ impl Mind<'_> {
                 self.think("how to answer")?;
             }
             knows = self.serve(meant)?;
+            // One agent can ask twice; nobody is left then.
+            if !knows && self.given >= count && self.went_through()? {
+                return Ok(());
+            }
         }
     }
 
@@ -802,10 +806,13 @@ impl Mind<'_> {
     fn handled(&mut self, who: Who, question: String, card: Option<String>) {
         self.note("answered", who.to_string());
         let at = self.now();
-        // A second answer to the same question is not a second agent.
+        // A second answer to the same question is not a second agent. A card
+        // and the terminal word one question differently.
+        self.given += 1;
         self.handled.retain(|h| {
             let same = h.who.is(&who) || (card.is_some() && h.card == card);
-            !(same && question::same_question(&h.question, &question))
+            let elsewhere = h.card.is_some() != card.is_some();
+            !(same && (elsewhere || question::same_question(&h.question, &question)))
         });
         let known = self
             .waiting

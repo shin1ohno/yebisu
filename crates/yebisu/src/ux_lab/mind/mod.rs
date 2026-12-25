@@ -78,6 +78,8 @@ pub(crate) struct Mind<'a> {
     places: HashMap<String, ((f32, f32), u32)>,
     /// Who was answered, in order.
     handled: Vec<Handled>,
+    /// How many answers were given in all.
+    given: usize,
     /// How often a card held the whole question, against how often it was read.
     cards: (f64, f64),
     /// Seconds from a tap on an agent to its question, as experienced.
@@ -177,6 +179,7 @@ pub(crate) fn pursue(screen: &mut Screen, person: &mut Person, goal: &Goal, limi
         pic: Picture::default(),
         places: HashMap::new(),
         handled: Vec::new(),
+        given: 0,
         cards: (2.0, 2.5),
         opening: 0.6,
         pad: None,
