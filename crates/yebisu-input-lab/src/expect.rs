@@ -291,7 +291,11 @@ impl<M: Machine> Sim<M> {
         let marked = !self.input.marked(&self.app).is_empty();
         let here = |char: &char| {
             let mut tokens = self.ghost.tokens.iter();
-            tokens.any(|token| token.what == What::Char(*char) && token.spot == cursor)
+            let it = |token: &Token| {
+                let there = token.spot == cursor && token.state != State::Void;
+                there && token.what == What::Char(*char)
+            };
+            !self.uikit.ended.contains(*char) && tokens.any(it)
         };
         let shown = self.uikit.marked.chars().filter(|_| marked).filter(here);
         self.coming(cursor, shown.collect())

@@ -6,6 +6,7 @@ use yebisu_input::{Answer, Mods};
 
 use crate::{
     app::Spot,
+    behind::is_sources,
     ghost::{Fault, PASTED, State, Token, What},
     letters::{COMMA, converted},
     machine::{Did, Machine, Out},
@@ -42,6 +43,8 @@ impl<M: Machine> Sim<M> {
     }
 
     pub(crate) fn press(&mut self, key: Key, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        // The composition is what it is for, also once UIKit marked all of it.
+        let for_it = self.settle_behind(key);
         let cursor = self.place_to_be();
         let char = match key {
             Key::Letter | Key::Second => match self.letter() {
@@ -79,6 +82,7 @@ impl<M: Machine> Sim<M> {
             String::new()
         };
         let left = self.composition_left(cursor);
+        let coming = if for_it { left.clone() } else { coming };
         // A Delete that is on its way ends the composition as well. What is
         // pressed behind it waits for that and is no key of the input source.
         let app_marked = marked && !(composes && left.is_empty());
@@ -205,7 +209,8 @@ impl<M: Machine> Sim<M> {
             Key::Delete if dead && self.ghost.accent_at(takes_accent(cursor)) => {
                 self.ghost.void(ACCENT);
             }
-            Key::Return if app_marked => {}
+            // It waits for the letters behind the marked ones (F74).
+            Key::Return if app_marked => accepts = self.uikit.has_letters(),
             Key::Escape if zhuyin && composes && !left.is_empty() => {
                 accepts = true;
             }
@@ -215,7 +220,7 @@ impl<M: Machine> Sim<M> {
                 if self.may_not_be_here(&coming, cursor) {
                     self.either(|sim| sim.expect_key("enter", cursor, control));
                 }
-                self.uikit.ended.push_str(&coming);
+                accepts = true;
             }
             Key::Escape if !coming.is_empty() => {
                 if self.may_not_be_here(&coming, cursor) {
@@ -226,7 +231,13 @@ impl<M: Machine> Sim<M> {
             }
             Key::Return => self.expect_key("enter", cursor, control),
             Key::Escape => self.expect_key("escape", cursor, control),
-            Key::Delete => self.expect_delete(cursor, control),
+            Key::Delete => {
+                self.expect_delete(cursor, control);
+                if for_it {
+                    // UIKit does not hear of it.
+                    self.uikit.ended.extend(left.chars().next_back());
+                }
+            }
             Key::Arrow => self.expect_key("left", cursor, control),
             Key::Tab => self.expect_key("tab", cursor, control),
             Key::Function => self.expect_key("f1", cursor, control),
@@ -265,7 +276,10 @@ impl<M: Machine> Sim<M> {
         if !waits && !matches!(key, Key::Open(_) | Key::Paste | Key::Accent) {
             self.typed_nowhere(cursor);
         }
-        accepts |= chord && key != Key::Interrupt && !(app_marked && key == Key::Control);
+        accepts |= chord && key != Key::Interrupt && !(key == Key::Control && !waits);
+        if composes && is_sources(key, cursor) && !(app_marked || waits || self.latched) {
+            self.uikit.behind.clone_from(&left);
+        }
         for char in left.chars().filter(|_| accepts) {
             // It ended the composition before it.
             if !self.uikit.ended.contains(char) {

@@ -6,7 +6,7 @@ use yebisu_input::{Item, Mods, Stroke};
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{FILLED, Fault, Ghost, State, Way, What, Word},
-    letters::{GAP, Letters, letters, marked},
+    letters::{GAP, Letters, letters, shown},
     machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
@@ -475,7 +475,7 @@ impl<M: Machine> Sim<M> {
                         self.tell(events, faults);
                     }
                     self.close_syllable();
-                    let shown = marked(&self.says());
+                    let shown = shown(self.app.tongue, &self.says());
                     let text = std::mem::take(&mut self.uikit.marked);
                     match reset {
                         Reset::Forgets => {}

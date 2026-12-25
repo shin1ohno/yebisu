@@ -192,11 +192,11 @@ impl<M: Machine> Sim<M> {
                 < self.field()
             && self.ahead() < self.most_ahead()
             && self.uikit.marked.chars().count() < self.field();
-        let keys_waiting = self
-            .ghost
-            .tokens
-            .iter()
-            .any(|token| matches!(token.what, What::Key(_)));
+        let waits = |token: &&Token| matches!(token.what, What::Key(_));
+        let waiting = self.ghost.tokens.iter().filter(waits).count();
+        let keys_waiting = waiting > 0;
+        // What an arrow behind a letter does shows with the key after it.
+        let behind = waiting == 1 && !self.uikit.behind.is_empty();
         let composing = !self.uikit.marked.is_empty();
         if app.hardware && self.uikit.down.len() < 2 {
             let free = |key: Key| !self.uikit.down.iter().any(|down| down.key == key);
@@ -218,6 +218,10 @@ impl<M: Machine> Sim<M> {
             }
             if self.input.strict() {
                 self.new_keys(room, !keys_waiting, steps);
+            }
+            if self.ahead() < self.most_ahead() && behind {
+                let keys = [Key::Return, Key::Escape, Key::Delete];
+                steps.extend(keys.into_iter().filter(|key| free(*key)).map(Step::Press));
             }
             if self.ahead() < self.most_ahead() && !keys_waiting {
                 let keys = [

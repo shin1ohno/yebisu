@@ -131,6 +131,8 @@ pub struct UiKit {
     /// Letters on their way whose composition a Return or an Escape behind
     /// them ends: the next key finds none.
     pub ended: String,
+    /// Letters that a key of the input source waits behind (behind.rs).
+    pub behind: String,
     /// Several keys are down, or were since one was.
     pub mixed: bool,
     /// A repeat of a held key is on its way.
@@ -176,6 +178,7 @@ impl UiKit {
             told_early: false,
             moved: false,
             ended: String::new(),
+            behind: String::new(),
             mixed: false,
             again: false,
             queue: VecDeque::new(),
