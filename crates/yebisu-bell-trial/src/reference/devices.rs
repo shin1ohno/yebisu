@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use yebisu_bell_trial::Result;
+use yebisu_bell_trial::pairing::six_digits;
 use yebisu_bell_trial::wire::frame::{Frame, b64, hex, unb64, unhex};
 use yebisu_bell_trial::wire::keys::{random, verify};
 
@@ -17,10 +18,13 @@ use crate::mutant::Mutant;
 pub struct Device {
     pub id: String,
     pub name: String,
+    pub kind: String,
     pub everyday: String,
     pub presence: Option<String>,
     pub seal: String,
     pub token: Option<String>,
+    /// Apple called the last one gone.
+    pub token_was_lost: bool,
     pub revoked: bool,
 }
 
@@ -33,7 +37,8 @@ pub struct Offer {
 #[derive(Clone)]
 pub struct Claim {
     pub id: String,
-    pub digits: String,
+    pub code: String,
+    pub nonce: String,
     pub device: Device,
     pub state: &'static str,
 }
@@ -42,7 +47,8 @@ pub struct Claim {
 struct Inner {
     devices: BTreeMap<String, Device>,
     sessions: BTreeMap<String, String>,
-    challenges: BTreeMap<String, String>,
+    /// The nonce and the device of each challenge.
+    challenges: BTreeMap<String, (String, String)>,
     offer: Option<Offer>,
 }
 
@@ -82,11 +88,10 @@ impl Devices {
             .filter(|device| !device.revoked || self.mutant.is("accepts-revoked"))
     }
 
-    /// Devices that get pushes.
+    /// Devices that are to hear of questions, with a push token or without.
     pub fn listening(&self) -> Vec<Device> {
         self.with(|inner| inner.devices.values().cloned().collect::<Vec<_>>())
             .into_iter()
-            .filter(|device| device.token.is_some())
             .filter(|device| !device.revoked || self.mutant.is("pushes-to-revoked"))
             .collect()
     }
@@ -99,6 +104,7 @@ impl Devices {
                 && (device.token.as_deref() == Some(refused) || self.mutant.is("drops-any-token"))
             {
                 device.token = None;
+                device.token_was_lost = true;
             }
         });
         self.save()
@@ -108,6 +114,7 @@ impl Devices {
         self.with(|inner| {
             if let Some(device) = inner.devices.get_mut(id) {
                 device.token = token;
+                device.token_was_lost = false;
             }
         });
         self.save()
@@ -128,21 +135,20 @@ impl Devices {
         Ok(found)
     }
 
-    pub fn challenge(&self, device: &str) -> Result<String> {
-        let challenge = b64(&random::<32>()?);
+    /// Name and nonce of a new challenge.
+    pub fn challenge(&self, device: &str) -> Result<(String, String)> {
+        let (name, nonce) = (b64(&random::<16>()?), b64(&random::<32>()?));
         self.with(|inner| {
-            inner
-                .challenges
-                .insert(challenge.clone(), device.to_owned())
+            let known = (nonce.clone(), device.to_owned());
+            inner.challenges.insert(name.clone(), known)
         });
-        Ok(challenge)
+        Ok((name, nonce))
     }
 
     /// A session token when the signature over the challenge is right.
     pub fn open_session(
         &self,
         hub: &[u8; 32],
-        device: &str,
         challenge: &str,
         signature: &str,
     ) -> Result<Option<String>> {
@@ -153,23 +159,24 @@ impl Devices {
                 inner.challenges.remove(challenge)
             }
         });
+        let Some((nonce, device)) = known else {
+            return Ok(None);
+        };
         let genuine = || {
-            let id: [u8; 16] = unhex(device)?;
+            let id: [u8; 16] = unhex(&device)?;
             let bytes = Frame::new("yebisu-bell-session-v1")
                 .bytes(hub)
                 .bytes(&id)
-                .bytes(&unb64(challenge)?)
+                .bytes(&unb64(&nonce)?)
                 .done();
-            let key = unb64(&self.get(device)?.everyday)?;
+            let key = unb64(&self.get(&device)?.everyday)?;
             Some(verify(&key, &bytes, &unb64(signature)?))
         };
-        if known.as_deref() != Some(device)
-            || (genuine() != Some(true) && !self.mutant.is("session-unsigned"))
-        {
+        if genuine() != Some(true) && !self.mutant.is("session-unsigned") {
             return Ok(None);
         }
         let token = b64(&random::<32>()?);
-        self.with(|inner| inner.sessions.insert(token.clone(), device.to_owned()));
+        self.with(|inner| inner.sessions.insert(token.clone(), device));
         Ok(Some(token))
     }
 
@@ -179,7 +186,7 @@ impl Devices {
     }
 
     pub fn offer(&self) -> Result<String> {
-        let token = b64(&random::<16>()?);
+        let token = b64(&random::<32>()?);
         self.with(|inner| {
             inner.offer = Some(Offer {
                 token: token.clone(),
@@ -192,18 +199,29 @@ impl Devices {
 
     pub fn claim(&self, token: &str, device: Device) -> Result<Option<Claim>> {
         let id = hex(&random::<16>()?);
-        let [a, b, c, d] = random::<4>()?;
-        let digits = format!("{:06}", u32::from_be_bytes([a, b, c, d]) % 1_000_000);
+        let nonce = random::<32>()?;
+        let key = |text: &str| unb64(text).unwrap_or_default();
+        let presence = device.presence.as_deref().unwrap_or_default();
+        let keys = [key(&device.everyday), key(presence), key(&device.seal)];
+        let mut code = six_digits(&key(token), &keys, &nonce);
+        if self.mutant.is("shows-other-digits") {
+            code = "123456".to_owned();
+        }
         Ok(self.with(|inner| {
             let offer = inner.offer.as_mut()?;
             let again = offer.claim.is_some() && !self.mutant.is("reuses-pairing-token");
+            if again && let Some(claim) = &mut offer.claim {
+                // Somebody else has the code, too: nobody gets in.
+                claim.state = "denied";
+            }
             let guessed = offer.token != token && !self.mutant.is("accepts-any-pairing-token");
             if guessed || again || offer.until < Instant::now() {
                 return None;
             }
             let claim = Claim {
                 id,
-                digits,
+                code,
+                nonce: b64(&nonce),
                 device,
                 state: "waiting",
             };
@@ -220,9 +238,9 @@ impl Devices {
     }
 
     pub fn decide(&self, yes: bool) -> Result<Option<Device>> {
-        let yes = yes || self.mutant.is("pairs-without-consent");
         let device = self.with(|inner| {
             let claim = inner.offer.as_mut()?.claim.as_mut()?;
+            let yes = yes && claim.state == "waiting";
             claim.state = if yes { "approved" } else { "denied" };
             let device = claim.device.clone();
             if !yes {

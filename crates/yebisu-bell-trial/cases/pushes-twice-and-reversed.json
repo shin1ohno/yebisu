@@ -9,18 +9,18 @@
   "steps": [
     {"do": "hold", "device": "watch"},
     {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"},
     {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
     {"do": "release", "device": "watch", "order": "reversed"},
-    {"do": "press", "press": "p2", "device": "watch", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p2", "device": "watch", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p2"},
     {"do": "hold", "device": "watch"},
-    {"do": "press", "press": "p3", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p3"},
     {"do": "ask", "question": "q3", "prompt": {"tool": "bash", "command": "echo {mark}"}},
     {"do": "release", "device": "watch", "order": "twice"},
-    {"do": "press", "press": "p4", "device": "watch", "question": "q3", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p4", "device": "watch", "question": "q3", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p4"},
     {"do": "receipts", "device": "watch", "how": "send"}
   ]

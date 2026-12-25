@@ -1,9 +1,10 @@
 //! Turns a person's press into a signed envelope, honest or not.
 
 use crate::device::Device;
-use crate::schedule::{Alter, Level, Nowhere, Pick, Press, Signer};
+use crate::schedule::{Alter, Kind, Level, Nowhere, Pick, Press, Signer};
+use crate::text::{one_line, shows};
 use crate::wire::answer::{Answer, PartAnswer};
-use crate::wire::card::Card;
+use crate::wire::card::{Card, Choice, LONGEST_LABEL, rank};
 use crate::wire::frame::{b64, hex};
 use crate::wire::keys::{Key, random};
 use crate::{Error, Result};
@@ -44,7 +45,15 @@ pub fn choose(card: &Card, pick: &Pick) -> Result<(Vec<PartAnswer>, Option<Strin
                 let ids: Option<Vec<String>> = labels
                     .iter()
                     .map(|label| {
-                        let choice = part.choices.iter().find(|c| c.label == *label)?;
+                        // A label may be cleaned and cut on the card.
+                        let label = one_line(label);
+                        let is_it = |c: &&Choice| c.label == label;
+                        let is_cut = |c: &&Choice| shows(&c.label, &label, LONGEST_LABEL);
+                        let mut choices = part.choices.iter();
+                        let choice = choices
+                            .clone()
+                            .find(is_it)
+                            .or_else(|| choices.find(is_cut))?;
                         Some(choice.id.clone())
                     })
                     .collect();
@@ -81,9 +90,39 @@ pub fn choose(card: &Card, pick: &Pick) -> Result<(Vec<PartAnswer>, Option<Strin
     }
 }
 
+/// The least level that this answer needs, as an honest app claims it. A watch
+/// cannot prove more than `unlocked`, and is then told so by the origin.
+fn needed(device: &Device, card: &Card, answers: &[PartAnswer], reply: bool) -> Level {
+    let mut need = if reply || answers.iter().any(|part| part.text.is_some()) {
+        rank(&card.reply).unwrap_or_default().max(1)
+    } else {
+        0
+    };
+    let choices = card.parts.iter().flat_map(|part| &part.choices);
+    for choice in choices {
+        if answers.iter().any(|part| part.choices.contains(&choice.id)) {
+            need = need.max(rank(&choice.need).unwrap_or_default());
+        }
+    }
+    match need {
+        0 => Level::Locked,
+        2 if device.plan.kind.has_presence() => Level::Presence,
+        _ => Level::Unlocked,
+    }
+}
+
 /// The envelope before it is signed.
 pub fn compose(device: &Device, card: &Card, pick: &Pick, level: Level) -> Result<Answer> {
     let (answers, reply) = choose(card, pick)?;
+    let level = match level {
+        Level::Needed => needed(device, card, &answers, reply.is_some()),
+        level => level,
+    };
+    let surface = match (device.plan.kind, level) {
+        (Kind::Watch, _) => "watch_app",
+        (_, Level::Presence) => "app",
+        _ => "notice",
+    };
     Ok(Answer {
         v: 1,
         device: hex(&device.id()),
@@ -95,7 +134,7 @@ pub fn compose(device: &Device, card: &Card, pick: &Pick, level: Level) -> Resul
         reply,
         request: hex(&random::<16>()?),
         sent_ms: device.now_ms(),
-        surface: device.plan.kind.word().to_owned(),
+        surface: surface.to_owned(),
         signature: String::new(),
     })
 }
@@ -113,15 +152,11 @@ pub fn sign(answer: &mut Answer, key: &Key, mirrored: bool) -> Result<()> {
     Ok(())
 }
 
-/// The key an honest device uses for a level.
-pub fn honest_key(device: &Device, level: Level) -> Result<Key> {
-    match level {
-        Level::Locked | Level::Unlocked => Ok(device.everyday.clone()),
-        Level::Presence => device
-            .presence
-            .clone()
-            .ok_or(Error::Crypto("this device has no presence key")),
-    }
+fn presence_key(device: &Device) -> Result<Key> {
+    device
+        .presence
+        .clone()
+        .ok_or(Error::Crypto("this device has no presence key"))
 }
 
 pub fn envelope(device: &Device, card: &Card, plan: &Press, borrowed: Borrowed) -> Result<Answer> {
@@ -138,9 +173,10 @@ pub fn envelope(device: &Device, card: &Card, plan: &Press, borrowed: Borrowed) 
         None => {}
     }
     let key = match plan.sign_with {
-        None => honest_key(device, plan.level)?,
+        None if answer.level == Level::Presence.word() => presence_key(device)?,
+        None => device.everyday.clone(),
         Some(Signer::Everyday) => device.everyday.clone(),
-        Some(Signer::Presence) => honest_key(device, Level::Presence)?,
+        Some(Signer::Presence) => presence_key(device)?,
         Some(Signer::Stranger) => Key::new()?,
     };
     sign(&mut answer, &key, plan.mirrored)?;
@@ -178,7 +214,7 @@ pub fn envelope(device: &Device, card: &Card, plan: &Press, borrowed: Borrowed) 
         }
         Some(Alter::Request) => answer.request = hex(&random::<16>()?),
         Some(Alter::Time) => answer.sent_ms += 1,
-        Some(Alter::Surface) => answer.surface = "tablet-x".to_owned(),
+        Some(Alter::Surface) => answer.surface = "activity".to_owned(),
     }
     Ok(answer)
 }

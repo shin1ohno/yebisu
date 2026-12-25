@@ -56,5 +56,9 @@ pub async fn run() -> Result<()> {
             .is_ok()
     };
     let word: &[u8] = if printed { b"printed\n" } else { b"failed\n" };
-    writer.write_all(word).await.map_err(io)
+    writer.write_all(word).await.map_err(io)?;
+    if Mutant::from_environment()?.is("lingers") {
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+    }
+    Ok(())
 }

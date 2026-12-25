@@ -12,7 +12,7 @@
     {"do": "receipts", "device": "phone", "how": "again"},
     {"do": "receipts", "device": "phone", "how": "again"},
     {"do": "receipts", "device": "watch", "how": "forged"},
-    {"do": "press", "press": "p1", "device": "watch", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "watch", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"},
     {"do": "receipts", "device": "watch", "how": "send"},
     {"do": "restart", "how": "kill"},

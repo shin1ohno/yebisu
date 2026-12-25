@@ -9,11 +9,11 @@
   ],
   "steps": [
     {"do": "burst", "asks": [{"question": "q1", "prompt": {"tool": "bash", "command": "echo 1 {mark}"}}, {"question": "q2", "prompt": {"tool": "bash", "command": "echo 2 {mark}"}}, {"question": "q3", "prompt": {"tool": "bash", "command": "echo 3 {mark}"}}, {"question": "q4", "prompt": {"tool": "bash", "command": "echo 4 {mark}"}}, {"question": "q5", "prompt": {"tool": "bash", "command": "echo 5 {mark}"}}]},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "press", "press": "p2", "device": "tablet", "question": "q2", "pick": "deny", "level": "locked"},
-    {"do": "press", "press": "p3", "device": "watch", "question": "q3", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p3", "device": "watch", "question": "q3", "pick": "allow", "level": "needed"},
     {"do": "press", "press": "p4", "device": "phone", "question": "q4", "pick": {"reply": "four {mark}"}, "level": "unlocked"},
-    {"do": "press", "press": "p5", "device": "tablet", "question": "q5", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p5", "device": "tablet", "question": "q5", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p4"},
     {"do": "send", "press": "p2"},
     {"do": "together", "steps": [{"do": "send", "press": "p5"}, {"do": "send", "press": "p1"}, {"do": "send", "press": "p3"}]}

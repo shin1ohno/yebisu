@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "name": "dangerous",
+  "about": "Calls that the built-in rules or the owner's own pattern call dangerous, or whose end is out of sight, need presence.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "sudo rm -rf /srv/{mark}"}},
+    {"do": "press", "press": "p1", "device": "watch", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p1"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q1", "pick": "allow", "level": "presence"},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "Trial-Launch   {mark} NOW"}},
+    {"do": "press", "press": "p4", "device": "watch", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p4"},
+    {"do": "press", "press": "p5", "device": "watch", "question": "q2", "pick": "deny", "level": "locked"},
+    {"do": "send", "press": "p5"},
+    {"do": "ask", "question": "q3", "prompt": {"tool": "bash", "command": "echo {mark}                                                            ; echo unseen"}},
+    {"do": "press", "press": "p6", "device": "phone", "question": "q3", "pick": "allow", "level": "unlocked"},
+    {"do": "send", "press": "p6"},
+    {"do": "press", "press": "p7", "device": "phone", "question": "q3", "pick": "allow", "level": "presence"},
+    {"do": "send", "press": "p7"}
+  ]
+}

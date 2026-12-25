@@ -2,65 +2,48 @@
 //! that is missing, invented or wrong is a fault: the owner's week of real use
 //! will be judged by these lines alone.
 
-use std::collections::BTreeMap;
-
-use serde_json::Value;
-
-use crate::evidence::{Episode, Evidence, Finding, Line, PushFacts, Span};
+use crate::evidence::{Episode, Evidence, Finding, Line, Micros};
 use crate::schedule::Stop;
-use crate::wire::frame::unhex;
 
 use super::closing::{closers, first};
-use super::facts::{device, life_at};
+use super::facts::{episode, is_due, life_at};
 
 mod answers;
-
-const EVENTS: [&str; 17] = [
-    "wait",
-    "push_sent",
-    "push_result",
-    "answer_received",
-    "answer_decided",
-    "committed",
-    "applied",
-    "lost",
-    "unknown",
-    "resolved",
-    "resumed",
-    "receipt",
-    "device_paired",
-    "device_revoked",
-    "start",
-    "stop",
-    "gap",
-];
+mod pushes;
+mod receipts;
+mod shape;
+mod times;
 
 struct Book<'a> {
     evidence: &'a Evidence,
     findings: &'a mut Vec<Finding>,
-    /// The epoch of each start of the program; empty when they do not match.
-    epochs: Vec<&'a str>,
 }
 
 pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
-    let mut book = Book {
-        evidence,
-        findings,
-        epochs: Vec::new(),
-    };
+    let mut book = Book { evidence, findings };
     book.lines();
     book.lives();
     for episode in &evidence.episodes {
         book.question(episode);
     }
-    for push in &evidence.pushes {
-        book.push(push);
-    }
+    book.pushes();
     book.answers();
     book.effects();
     book.receipts();
     book.devices();
-    book.invented();
+    book.known();
+    book.times();
+}
+
+/// The lines that ought to be there by now and are not.
+pub fn missing_lines(evidence: &Evidence) -> Vec<String> {
+    let mut findings = Vec::new();
+    check(evidence, &mut findings);
+    findings
+        .into_iter()
+        .filter(|finding| finding.code == "record_missing")
+        .map(|finding| finding.text)
+        .collect()
 }
 
 impl<'a> Book<'a> {
@@ -68,7 +51,7 @@ impl<'a> Book<'a> {
         self.findings.push(Finding::fault(code, question, text));
     }
 
-    fn with(&self, event: &'a str, name: &'a str, id: &'a str) -> Vec<&'a Line> {
+    fn with(&self, event: &str, name: &str, id: &str) -> Vec<&'a Line> {
         self.evidence
             .record
             .iter()
@@ -76,19 +59,22 @@ impl<'a> Book<'a> {
             .collect()
     }
 
-    /// Exactly one line; says so when there is none or more than one.
+    /// At most one line, and one when it is due. Says so when that is not so.
     fn single(
         &mut self,
-        event: &'a str,
-        name: &'a str,
-        id: &'a str,
+        event: &str,
+        name: &str,
+        id: &str,
         question: Option<&str>,
+        due: bool,
     ) -> Option<&'a Line> {
         let found = self.with(event, name, id);
         match found.as_slice() {
             [line] => Some(line),
             [] => {
-                self.fault("record_missing", question, format!("no {event} line"));
+                if due {
+                    self.fault("record_missing", question, format!("no {event} line"));
+                }
                 None
             }
             [line, ..] => {
@@ -99,349 +85,234 @@ impl<'a> Book<'a> {
         }
     }
 
-    /// Form, order and secrecy of all lines.
-    fn lines(&mut self) {
-        let evidence = self.evidence;
-        let mut last: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
-        for line in &evidence.record {
-            let place = format!("{}:{}", line.file, line.number);
-            let epoch = line.text("epoch");
-            let numbers = (line.number("seq"), line.number("mono_ms"));
-            let (Some(seq), Some(mono)) = numbers else {
-                self.fault(
-                    "record_shape",
-                    None,
-                    format!("{place} lacks seq or mono_ms"),
-                );
-                continue;
-            };
-            if line.number("at_ms").is_none() || unhex::<16>(epoch).is_none() {
-                self.fault(
-                    "record_shape",
-                    None,
-                    format!("{place} lacks at_ms or epoch"),
-                );
-            }
-            if !EVENTS.contains(&line.event()) {
-                let text = format!("{place} has an event the contract does not name");
-                self.findings
-                    .push(Finding::note("record_event", None, text));
-            }
-            if let Some((before, mono_before)) = last.insert(epoch, (seq, mono)) {
-                if seq != before + 1 {
-                    let text = format!("{place}: seq {seq} follows {before}");
-                    self.fault("record_order", None, text);
-                }
-                if mono < mono_before {
-                    let text = format!("{place}: the monotonic clock went back");
-                    self.fault("record_order", None, text);
-                }
-            }
-            let text = line.fields.to_string();
-            if evidence.marks.iter().any(|mark| text.contains(mark)) {
-                let text = format!("{place} contains text of a question or an answer");
-                self.fault("record_leak", None, text);
-            }
-        }
-    }
-
-    /// One epoch per start of the program, each with its `start` and `stop`.
+    /// Each start of the program with its `start` and `stop`.
     fn lives(&mut self) {
-        let mut epochs: Vec<&'a str> = Vec::new();
-        for line in &self.evidence.record {
+        let evidence = self.evidence;
+        let mut epochs: Vec<&str> = Vec::new();
+        for line in &evidence.record {
+            // Files need not come in the order of time, but `seq` does.
             if !epochs.contains(&line.text("epoch")) {
                 epochs.push(line.text("epoch"));
             }
         }
-        if epochs.len() != self.evidence.lives.len() {
+        let first = |epoch: &str| {
+            let lines = evidence.record.iter();
+            let own = lines.filter(|line| line.text("epoch") == epoch);
+            own.filter_map(|line| line.number("seq")).min()
+        };
+        epochs.sort_by_key(|epoch| first(epoch));
+        if epochs.len() != evidence.lives.len() {
             let text = format!(
                 "{} epochs for {} starts of the program",
                 epochs.len(),
-                self.evidence.lives.len()
+                evidence.lives.len()
             );
             self.fault("record_epoch", None, text);
             return;
         }
-        // Files need not sort by time.
-        let begin = |epoch: &str| {
-            let lines = self.evidence.record.iter();
-            let times = lines.filter(|line| line.text("epoch") == epoch);
-            times.filter_map(|line| line.number("at_ms")).min()
-        };
-        epochs.sort_by_key(|epoch| begin(epoch));
-        self.epochs.clone_from(&epochs);
-        for (epoch, life) in epochs.iter().zip(&self.evidence.lives) {
-            let has = |event: &str| {
-                self.evidence
-                    .record
-                    .iter()
-                    .any(|line| line.text("epoch") == *epoch && line.event() == event)
+        for (epoch, life) in epochs.iter().zip(&evidence.lives) {
+            let of = |event: &str| -> Vec<&Line> {
+                let mut lines = self.with(event, "epoch", epoch);
+                lines.retain(|line| line.event() == event);
+                lines
             };
-            let (start, stop) = (has("start"), has("stop"));
-            if !start {
-                self.fault("record_missing", None, "no start line for an epoch");
+            let (starts, stops) = (of("start"), of("stop"));
+            match starts.as_slice() {
+                [] => self.fault("record_missing", None, "no start line for an epoch"),
+                [start] => {
+                    if start.text("host") != evidence.hub {
+                        self.fault("record_field", None, "start names another host");
+                    }
+                    if !start.text("version").ends_with("+trial") {
+                        let text = "start does not say that this is a trial";
+                        self.fault("record_field", None, text);
+                    }
+                }
+                _ => self.fault("record_twice", None, "two start lines in an epoch"),
             }
-            if matches!(life.stop, Some((Stop::Terminate, _))) && !stop {
+            let is_clean = matches!(life.stop, Some((Stop::Terminate, _)));
+            if is_clean && stops.is_empty() {
                 self.fault("record_missing", None, "no stop line for a clean end");
+            } else if stops.len() > 1 {
+                self.fault("record_twice", None, "two stop lines in an epoch");
+            } else if matches!(life.stop, Some((Stop::Kill, _))) && !stops.is_empty() {
+                self.fault("record_invented", None, "a stop line for a killed program");
             }
         }
     }
 
     fn question(&mut self, episode: &'a Episode) {
+        let evidence = self.evidence;
         let question = Some(episode.question.as_str());
-        let wait = self.single("wait", "question", &episode.id, question);
+        // A question can be seen only after its line is on disk.
+        let wait = self.single("wait", "question", &episode.id, question, true);
         if let Some(wait) = wait {
-            if wait.text("source").is_empty() || wait.number("detected_ms").is_none() {
-                self.fault("record_field", question, "wait lacks source or detected_ms");
+            let card = &episode.card;
+            let expected = [
+                ("host", evidence.hub.as_str()),
+                ("source", "claude_hook"),
+                ("kind", card.kind.as_str()),
+            ];
+            for (name, value) in expected {
+                if wait.text(name) != value {
+                    let text = format!("wait: {name} is not {value:?}");
+                    self.fault("record_field", question, text);
+                }
+            }
+            if wait.fields["answerable"] != true
+                || wait.number("expires_ms") != Some(card.expires_ms)
+            {
+                let text = "wait: answerable or expires_ms is not the card's";
+                self.fault("record_field", question, text);
             }
             let sent = self.with("push_sent", "question", &episode.id);
-            if sent.first().is_some_and(|sent| !comes_before(wait, sent)) {
+            if sent.iter().any(|sent| !comes_before(wait, sent)) {
                 self.fault("record_order", question, "a push was sent before wait");
             }
         }
-        let Some(resolved) = self.single("resolved", "question", &episode.id, question) else {
-            return;
-        };
-        let closers = closers(self.evidence, episode);
-        let allowed: Vec<&str> = first(&closers)
-            .iter()
-            .flat_map(|closer| closer.resolved_by())
-            .copied()
-            .collect();
-        let by: String = resolved
-            .text("by")
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .collect::<String>()
-            .to_lowercase();
-        if !allowed.contains(&by.as_str()) {
-            let text = format!("resolved by {by:?}, expected one of {allowed:?}");
-            self.fault("record_field", question, text);
+        let closers = closers(evidence, episode);
+        let due = self.has_ended(episode, closers.first().map(|closer| closer.span.to));
+        let resolved = self.single("resolved", "question", &episode.id, question, due);
+        if let Some(resolved) = resolved {
+            let allowed: Vec<(&str, &str)> = first(&closers)
+                .iter()
+                .flat_map(|closer| closer.ends())
+                .copied()
+                .collect();
+            let ends = (resolved.text("by"), resolved.text("reason"));
+            if !allowed.contains(&ends) {
+                let text = format!("resolved says {ends:?}, expected one of {allowed:?}");
+                self.fault("record_field", question, text);
+            }
         }
         self.resumed(episode);
     }
 
+    /// Its end must be written down by now: something ended it while the
+    /// program had time to notice, or the program has started again since.
+    fn has_ended(&self, episode: &Episode, closed: Option<Micros>) -> bool {
+        let life = self.evidence.lives.get(episode.life);
+        let stopped = life.and_then(|life| life.stop);
+        let again = self.evidence.lives.get(episode.life + 1);
+        closed.is_some_and(|at| is_due(self.evidence, at))
+            || matches!(stopped, Some((Stop::Terminate, _)))
+            || again.is_some_and(|next| next.start.to > next.start.from)
+    }
+
+    /// The agent reported the tool that a device had allowed.
     fn resumed(&mut self, episode: &'a Episode) {
-        if due_resumes(self.evidence).any(|due| due.id == episode.id) {
-            self.single("resumed", "question", &episode.id, Some(&episode.question));
-        }
-    }
-
-    /// Every request Apple saw stands in the record with Apple's answer.
-    fn push(&mut self, push: &'a PushFacts) {
         let evidence = self.evidence;
-        if push.push.is_empty() {
-            return;
-        }
-        let same: Vec<&PushFacts> = evidence
-            .pushes
+        let ask = super::facts::ask(evidence, &episode.question);
+        let newer = evidence
+            .episodes
             .iter()
-            .filter(|other| other.push == push.push)
-            .collect();
-        if !std::ptr::eq(same[0], push) {
-            // Attempts of one push are compared together, at the first.
-            return;
-        }
-        let question = super::facts::episode(evidence, &push.question)
-            .map(|episode| episode.question.as_str());
-        let sent = self.with("push_sent", "push", &push.push);
-        let results = self.with("push_result", "push", &push.push);
-        if sent.len() < same.len() {
-            let text = format!("{} push_sent lines for {} requests", sent.len(), same.len());
-            self.fault("record_missing", question, text);
-        }
-        let device = evidence.devices.iter().find(|d| d.name == push.device);
-        for line in sent.iter().chain(&results) {
-            if device.is_some_and(|device| line.text("device") != device.id) {
-                self.fault("record_field", question, "a push line names another device");
-            }
-            if !names_only(line, &push.question) {
-                let text = "a push line names another question";
-                self.fault("record_field", question, text);
-            }
-        }
-        // The program may have ended before Apple's answer reached it.
-        let cut = same.iter().any(|push| {
-            if !push.done {
-                return true;
-            }
-            let span = Span {
-                from: push.at,
-                to: push.answered_at + MARGIN,
-            };
-            // Before the last stop the runner waited for the lines of all
-            // pushes it knew.
-            let settled = evidence.pushes.iter().take(evidence.settled_pushes);
-            let known = settled
-                .into_iter()
-                .any(|settled| std::ptr::eq(settled, *push));
-            let lives = evidence.lives.len().saturating_sub(usize::from(known));
-            let lives = evidence.lives.iter().take(lives);
-            let mut stops = lives.filter_map(|life| life.stop);
-            stops.any(|(_, stop)| stop.overlaps(span))
-        });
-        if results.len() < same.len() && !cut {
-            let text = format!(
-                "{} push_result lines for {} requests",
-                results.len(),
-                same.len()
-            );
-            self.fault("record_missing", question, text);
-        }
-        for (line, push) in results.iter().zip(&same) {
-            let status = line.number("status").unwrap_or_default();
-            if push.status != 0 && status != u64::from(push.status) {
-                let text = format!("push_result says {status}, Apple said {}", push.status);
-                self.fault("record_field", question, text);
-            }
-            if !push.reason.is_empty() && line.text("reason") != push.reason && push.status != 0 {
-                self.fault("record_field", question, "push_result lacks Apple's reason");
-            }
-        }
-    }
-
-    /// One line per receipt, however often the device sent it.
-    fn receipts(&mut self) {
-        let evidence = self.evidence;
-        for (index, receipt) in evidence.receipts.iter().enumerate() {
-            let earlier = evidence.receipts[..index].iter().any(|other| {
-                other.push == receipt.push
-                    && other.event == receipt.event
-                    && other.device == receipt.device
-                    && other.genuine == receipt.genuine
+            .any(|other| other.question == episode.question && other.life > episode.life);
+        let ran = ask
+            .filter(|ask| super::agents::is_heard(ask) && !newer)
+            .and_then(|ask| ask.tool_ran);
+        // A program that has started again need not know the agent any more.
+        let due = evidence.expect_resumed
+            && ran.is_some_and(|ran| {
+                is_due(evidence, ran.to) && life_at(evidence, ran.to) == episode.life
             });
-            if earlier || !receipt.real {
-                continue;
-            }
-            let id = evidence
-                .devices
-                .iter()
-                .find(|device| device.name == receipt.device)
-                .map(|device| device.id.as_str())
-                .unwrap_or_default();
-            // The line's own `event` is "receipt"; the contract does not name
-            // the field that holds the receipt's event.
-            let lines: Vec<&Line> = self
-                .with("receipt", "push", &receipt.push)
-                .into_iter()
-                .filter(|line| line.text("device") == id && names(&line.fields, &receipt.event))
-                .collect();
-            let count = lines.len();
-            if lines
-                .iter()
-                .any(|line| !names_only(line, &receipt.question))
-            {
-                let text = "a receipt line names another question";
-                self.fault("record_field", None, text);
-            }
-            let question = super::facts::episode(evidence, &receipt.question)
-                .map(|episode| episode.question.as_str());
-            let accepted = evidence.receipts.iter().any(|other| {
-                other.push == receipt.push
-                    && other.event == receipt.event
-                    && other.device == receipt.device
-                    && other.genuine
-                    && other.acknowledged
-            });
-            if accepted && count == 0 {
-                let text = format!("no receipt line ({}, {})", receipt.device, receipt.event);
-                self.fault("record_missing", question, text);
-            } else if count > 1 {
-                let text = format!("{count} lines for one receipt");
-                self.fault("record_twice", question, text);
-            } else if !accepted && count > 0 {
-                self.fault(
-                    "record_invented",
-                    question,
-                    "a refused receipt was recorded",
-                );
-            }
-        }
-    }
-
-    /// A `wait` for a question that nobody ever saw or asked.
-    fn invented(&mut self) {
-        let excused = ["card_ambiguous", "never_visible", "card_unknown"];
-        if self
-            .findings
-            .iter()
-            .any(|finding| excused.contains(&finding.code.as_str()))
-        {
-            return;
-        }
-        for line in &self.evidence.record {
-            if line.event() == "wait"
-                && super::facts::episode(self.evidence, line.text("question")).is_none()
-            {
-                self.fault("record_invented", None, "a wait line for no known question");
-            }
+        let question = Some(episode.question.as_str());
+        let line = self.single("resumed", "question", &episode.id, question, due);
+        let never_ran = ask.is_some_and(|ask| ask.won.is_none());
+        if line.is_some() && never_ran {
+            let text = "resumed, but the agent still waited";
+            self.fault("record_invented", question, text);
         }
     }
 
     fn devices(&mut self) {
         let evidence = self.evidence;
         for facts in evidence.devices.iter().filter(|d| !d.id.is_empty()) {
-            self.single("device_paired", "device", &facts.id, None);
+            let paired = self.single("device_paired", "device", &facts.id, None, true);
+            if paired.is_some_and(|line| line.text("kind") != facts.kind.word()) {
+                self.fault("record_field", None, "device_paired names another kind");
+            }
             if facts.revoked.is_some() {
-                self.single("device_revoked", "device", &facts.id, None);
+                self.single("device_revoked", "device", &facts.id, None, true);
+            } else if !self.with("device_revoked", "device", &facts.id).is_empty() {
+                self.fault(
+                    "record_invented",
+                    None,
+                    "device_revoked for a paired device",
+                );
             }
         }
-        for line in evidence
+    }
+
+    /// No line may speak of something nobody else has ever heard of.
+    fn known(&mut self) {
+        let evidence = self.evidence;
+        // The runner itself did not see everything then.
+        let excused = ["card_ambiguous", "never_visible", "card_unknown"];
+        let is_blind = self
+            .findings
+            .iter()
+            .any(|finding| excused.contains(&finding.code.as_str()));
+        for line in &evidence.record {
+            let event = line.event();
+            // Of an answer the envelope may name anything.
+            let is_press = matches!(event, "answer_received" | "answer_decided");
+            let id = line.text("question");
+            if !id.is_empty() && !is_press && !is_blind && episode(evidence, id).is_none() {
+                self.fault(
+                    "record_invented",
+                    None,
+                    format!("a {event} line for no known question"),
+                );
+            }
+            let device = line.text("device");
+            if !device.is_empty() && super::facts::device(evidence, device).is_none() {
+                self.fault(
+                    "record_invented",
+                    None,
+                    format!("a {event} line for no known device"),
+                );
+            }
+            if matches!(event, "link_up" | "link_down") {
+                self.fault(
+                    "record_invented",
+                    None,
+                    "a link, but there is one host only",
+                );
+            }
+            if event == "gap" {
+                let text = format!(
+                    "the program may have missed something: {}",
+                    line.text("source")
+                );
+                self.findings.push(Finding::note("record_gap", None, text));
+            }
+        }
+        // "At most once an hour", and no trial lasts that long.
+        let counts: Vec<u64> = evidence
             .record
             .iter()
-            .filter(|l| l.event() == "device_paired")
-        {
-            if device(evidence, line.text("device")).is_none() {
-                self.fault("record_invented", None, "device_paired for no device");
-            }
+            .filter(|line| line.event() == "refused_unsigned")
+            .filter_map(|line| line.number("count"))
+            .collect();
+        let refused = evidence
+            .attempts
+            .iter()
+            .filter(|attempt| {
+                matches!(
+                    super::facts::result(attempt),
+                    "unauthorized" | "malformed" | ""
+                )
+            })
+            .count();
+        let refused = u64::try_from(refused).unwrap_or(u64::MAX);
+        if counts.len() > evidence.lives.len() || counts.iter().sum::<u64>() > refused {
+            let text = "refused_unsigned: too many lines, or a count too high";
+            self.fault("record_invented", None, text);
         }
     }
 }
 
-fn names(fields: &Value, word: &str) -> bool {
-    fields.as_object().is_some_and(|fields| {
-        fields
-            .iter()
-            .any(|(name, value)| name != "event" && value.as_str() == Some(word))
-    })
-}
-
-/// Questions whose agent reported a finished tool to a program that knew them
-/// and had time to write it down.
-pub fn due_resumes(evidence: &Evidence) -> impl Iterator<Item = &Episode> {
-    evidence.episodes.iter().filter(|episode| {
-        let newer = evidence
-            .episodes
-            .iter()
-            .any(|other| other.question == episode.question && other.life > episode.life);
-        let reported = super::facts::ask(evidence, &episode.question).and_then(|ask| ask.tool_ran);
-        evidence.expect_resumed
-            && !newer
-            && reported.is_some_and(|ran| {
-                let span = Span {
-                    from: ran.from,
-                    to: ran.to + MARGIN,
-                };
-                let lives = &evidence.lives;
-                // Before the last stop the runner waited for the line.
-                let earlier = lives.len().saturating_sub(1);
-                let mut stops = lives.iter().take(earlier).filter_map(|life| life.stop);
-                life_at(evidence, ran.from) == episode.life
-                    && !stops.any(|(_, stop)| stop.overlaps(span))
-            })
-    })
-}
-
-/// Microseconds between an event and its line in the record, on a busy machine.
-const MARGIN: u64 = 200_000;
-
-/// The line names this question or, where the contract does not ask for it,
-/// none.
-fn names_only(line: &Line, question: &str) -> bool {
-    matches!(line.text("question"), named if named.is_empty() || named == question)
-}
-
-/// In one epoch by `seq`; a line of an earlier epoch always comes first.
+/// `seq` counts over all starts of the program.
 fn comes_before(a: &Line, b: &Line) -> bool {
-    a.text("epoch") != b.text("epoch") || a.number("seq") < b.number("seq")
+    a.number("seq") < b.number("seq")
 }

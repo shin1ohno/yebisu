@@ -98,6 +98,9 @@ impl Card {
     }
 }
 
+/// Bytes of a label.
+pub const LONGEST_LABEL: usize = 96;
+
 /// The trust levels in rising order; `None` for a word that is not a level.
 pub fn rank(level: &str) -> Option<u8> {
     match level {

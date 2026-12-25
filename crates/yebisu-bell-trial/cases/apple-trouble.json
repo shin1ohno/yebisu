@@ -10,17 +10,17 @@
     {"do": "apple", "device": "phone", "answers": [{"status": 503, "reason": "ServiceUnavailable"}, {"status": 200, "delay_ms": 200}]},
     {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
     {"do": "arrive", "device": "phone", "question": "q1"},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"},
     {"do": "apple", "device": "phone", "answers": [{"status": 403, "reason": "ExpiredProviderToken"}]},
     {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
     {"do": "arrive", "device": "phone", "question": "q2"},
-    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p2"},
     {"do": "apple", "device": "phone", "answers": [{"status": 0}]},
     {"do": "ask", "question": "q3", "prompt": {"tool": "bash", "command": "echo {mark}"}},
     {"do": "arrive", "device": "phone", "question": "q3"},
-    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p3"}
   ]
 }

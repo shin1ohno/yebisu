@@ -7,7 +7,7 @@
   ],
   "steps": [
     {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark} ‮gnp.exe‬ ​hidden\u0007 ⁦x⁩"}},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"}
   ]
 }

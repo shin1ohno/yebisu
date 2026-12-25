@@ -25,11 +25,14 @@ pub struct Provider {
 pub struct Push {
     /// From `apns-id`, as 32 hex digits.
     pub id: String,
+    /// The same number beside `sealed`.
+    pub outer: String,
     pub sealed: Vec<u8>,
     pub kind: String,
     pub question: String,
     pub seq: u64,
     pub card: Option<Card>,
+    pub is_brief: bool,
     plain: Option<Value>,
     payload: Option<Value>,
 }
@@ -54,6 +57,14 @@ impl Push {
             id: from_uuid(header(headers, "apns-id"))
                 .map(|id| hex(&id))
                 .unwrap_or_default(),
+            outer: payload
+                .as_ref()
+                .and_then(|payload| payload["push"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            is_brief: plain
+                .as_ref()
+                .is_some_and(|plain| plain["brief"].is_object()),
             sealed,
             kind: text("type"),
             question: text("question"),
@@ -69,7 +80,7 @@ impl Push {
         }
     }
 
-    /// Where the push differs from the contract's section "Alert push".
+    /// Where the push differs from the contract's section "Alerts".
     pub fn problems(&self, headers: &HeaderMap, body: &[u8]) -> Vec<Finding> {
         let mut found = Vec::new();
         let mut fault = |code: &str, text: String| found.push(Finding::fault(code, None, text));
@@ -83,55 +94,76 @@ impl Push {
         if body.len() > 4096 {
             fault("push_size", format!("{} bytes", body.len()));
         }
-        if plain["v"] != 1 || plain["push"].as_str() != Some(&self.id) || self.id.is_empty() {
+        let is_same = plain["push"].as_str() == Some(&self.id) && self.outer == self.id;
+        if plain["v"] != 1 || !is_same || self.id.is_empty() {
             fault(
                 "push_plain",
-                "v or push number differ from the apns-id header".into(),
+                "v is not 1, or apns-id and the two push numbers differ".into(),
             );
         }
         let question = unhex::<16>(&self.question);
-        let mut wanted = vec![
+        let wanted = [
             ("apns-push-type", "alert".to_owned()),
+            ("apns-priority", "10".to_owned()),
             (
                 "apns-collapse-id",
                 question.as_ref().map(collapse_id).unwrap_or_default(),
             ),
         ];
-        let aps = &payload["aps"];
+        let expiration = header(headers, "apns-expiration").parse::<u64>().ok();
+        let aps = |body: &str, level: &str| {
+            json!({
+                "alert": { "title": "yebisu", "body": body }, "mutable-content": 1,
+                "thread-id": "yebisu", "interruption-level": level,
+            })
+        };
         match self.kind.as_str() {
             "ask" => {
-                wanted.push(("apns-priority", "10".to_owned()));
-                let expected = json!({
-                    "alert": { "title": "yebisu", "body": "エージェントが待っています" },
-                    "mutable-content": 1, "thread-id": "yebisu",
-                    "interruption-level": "time-sensitive", "sound": "default",
-                });
-                if *aps != expected {
+                let mut expected = aps("エージェントが待っています", "time-sensitive");
+                expected["sound"] = json!("default");
+                if payload["aps"] != expected {
                     fault("push_aps", "aps of a question differs".into());
                 }
-                match &self.card {
-                    None => fault("push_plain", "a question without a readable card".into()),
-                    Some(card) => {
-                        let sent = header(headers, "apns-expiration").parse::<u64>();
-                        let expiry = card.expires_ms / 1000;
-                        if sent.ok().is_none_or(|sent| sent.abs_diff(expiry) > 1) {
-                            fault(
-                                "push_header",
-                                "apns-expiration is not the question's expiry".into(),
-                            );
-                        }
-                        if card.question != self.question || !card.is_genuine() {
-                            fault("card_digest", "card and digest do not match".into());
-                        }
+                if self.card.is_some() == self.is_brief {
+                    fault("push_plain", "not exactly one of card and brief".into());
+                }
+                if let Some(card) = &self.card {
+                    let expiry = card.expires_ms / 1000;
+                    if expiration.is_none_or(|sent| sent.abs_diff(expiry) > 1) {
+                        fault(
+                            "push_header",
+                            "apns-expiration is not the question's expiry".into(),
+                        );
                     }
+                    if card.question != self.question || !card.is_genuine() {
+                        fault("card_digest", "card and digest do not match".into());
+                    }
+                }
+                if !plain["result"].is_null() || plain["open"].as_u64().is_none_or(|n| n == 0) {
+                    fault(
+                        "push_plain",
+                        "result or the number of open questions".into(),
+                    );
                 }
             }
             "gone" => {
-                if aps["interruption-level"] != "passive"
-                    || aps.get("sound").is_some()
-                    || aps.get("category").is_some()
-                {
-                    fault("push_aps", "a gone notice must be passive and mute".into());
+                if payload["aps"] != aps("更新があります", "passive") {
+                    fault("push_aps", "aps of an ended question differs".into());
+                }
+                // At least a day: the phone may be off for the night.
+                let day = unix_ms() / 1000 + 86_400;
+                if expiration.is_none_or(|sent| sent + 60 < day) {
+                    fault("push_header", "a gone push expires within a day".into());
+                }
+                let reasons = [
+                    "answered",
+                    "answered_at_terminal",
+                    "expired",
+                    "withdrawn",
+                    "unknown_question",
+                ];
+                if !reasons.iter().any(|reason| plain["result"] == *reason) || self.card.is_some() {
+                    fault("push_plain", "a gone push has no reason, or a card".into());
                 }
             }
             other => fault("push_plain", format!("unknown type {other:?}")),
@@ -149,11 +181,11 @@ impl Push {
         let clear = payload.as_object().map(|fields| {
             fields
                 .keys()
-                .filter(|key| !matches!(key.as_str(), "aps" | "sealed"))
+                .filter(|key| !matches!(key.as_str(), "aps" | "push" | "sealed"))
                 .count()
         });
         if clear != Some(0) {
-            fault("push_clear", "fields outside aps and sealed".into());
+            fault("push_clear", "fields beside aps, push and sealed".into());
         }
         found
     }

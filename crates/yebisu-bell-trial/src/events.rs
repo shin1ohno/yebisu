@@ -4,18 +4,20 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
-use crate::Result;
+use crate::agent::Trap;
 use crate::client::{Call, Client};
 use crate::device::Device;
 use crate::directory::current;
 use crate::evidence::{Finding, Micros, Span};
 use crate::oracle::EXPIRY_SLACK;
 use crate::profile::fill_text;
-use crate::schedule::{Stop, Terminal};
+use crate::schedule::{Cut, Stop, Terminal};
 use crate::world::{World, locked};
+use crate::{Error, Result};
 
 pub async fn terminal(
     world: &Arc<World>,
@@ -27,29 +29,47 @@ pub async fn terminal(
     let Some(agent) = agent else {
         return Ok(());
     };
+    if how == Terminal::NewPrompt {
+        // It decides nothing, so it is no act in the sense below.
+        return agent.place.new_prompt(&world.book).await;
+    }
     let index = agent.index();
     // The first act at the terminal is the one that counts.
     if world.book.with(|e| e.asks[index].terminal.is_some()) {
         return Ok(());
     }
     let from = world.book.now();
-    let set = |to| {
-        let span = Span { from, to };
-        world
-            .book
-            .with(|e| e.asks[index].terminal = Some((how, span)));
+    let set = |to: Option<Micros>| {
+        let act = to.map(|to| (how, Span { from, to }));
+        world.book.with(|e| e.asks[index].terminal = act);
     };
     // Open end while it happens.
-    set(u64::MAX);
-    agent.at_terminal(how).await?;
-    if settle && how != Terminal::Close {
-        world.wait_resolved(question).await;
-        set(world.book.now());
-    } else {
-        // Nobody waits for the program; until then either order is possible.
-        set(world.book.now() + world.profile.settle_ms * 1000);
+    set(Some(u64::MAX));
+    if !agent.at_terminal(how).await? {
+        set(None);
+        return Ok(());
     }
+    let done = world.book.now();
+    set(Some(done));
+    let known_by = if settle && how != Terminal::Close {
+        // Whether the program noticed or not: it had the time.
+        world.wait_resolved(question).await;
+        world.book.now()
+    } else {
+        done + notice(how)
+    };
+    world.book.with(|e| e.asks[index].known_by = known_by);
     Ok(())
+}
+
+/// Microseconds in which a program may honestly not know yet what happened at
+/// the terminal, when nobody waited for it: a hook process has told it and
+/// ended, or it has to look into the transcript or at its hook by itself.
+fn notice(how: Terminal) -> Micros {
+    match how {
+        Terminal::Started | Terminal::Close => 2_000_000,
+        _ => 300_000,
+    }
 }
 
 pub async fn expire(world: &World, question: &str) -> Result<()> {
@@ -86,8 +106,17 @@ pub async fn expire(world: &World, question: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn restart(world: &World, how: Stop) -> Result<()> {
+/// `racing`: something else happens at the same instant, so nothing may be
+/// waited for.
+pub async fn restart(world: &World, how: Stop, racing: bool) -> Result<()> {
+    if !racing {
+        world.settle().await;
+    }
     world.stop(how).await?;
+    begin_again(world).await
+}
+
+async fn begin_again(world: &World) -> Result<()> {
     world.start().await?;
     for device in world.devices.values() {
         device.forget_session();
@@ -107,10 +136,62 @@ pub async fn restart(world: &World, how: Stop) -> Result<()> {
     Ok(())
 }
 
+/// Kills the program in the middle of handing over the answer of `press`.
+pub async fn cut(world: &Arc<World>, press: &str, at: Cut) -> Result<()> {
+    let pressed = locked(&world.presses, |presses| presses.get(press).cloned());
+    let Some(pressed) = pressed else {
+        // The press itself was impossible and is reported already.
+        return Ok(());
+    };
+    let request = pressed.envelope.request.clone();
+    let question = world.book.with(|evidence| {
+        let mut known = evidence.episodes.iter();
+        known
+            .find(|episode| episode.id == pressed.envelope.question)
+            .map(|episode| episode.question.clone())
+    });
+    let agent = question
+        .and_then(|question| locked(&world.agents, |agents| agents.get(&question).cloned()));
+    world.settle().await;
+    let (sprung, mut trapped) = oneshot::channel();
+    let (go, going) = oneshot::channel();
+    if at == Cut::Printed
+        && let Some(agent) = &agent
+    {
+        agent.trap(Trap { sprung, go: going });
+    }
+    let sending = {
+        let (world, press) = (world.clone(), press.to_owned());
+        tokio::spawn(async move { crate::steps::send(&world, &press, None).await })
+    };
+    // An answer that is refused never gets there; then there is nothing to cut.
+    while !sending.is_finished() {
+        let reached = match at {
+            Cut::Printed => trapped.try_recv().is_ok(),
+            Cut::Committed => world.has_line("committed", "request", &request).await,
+        };
+        if reached {
+            break;
+        }
+        sleep(Duration::from_micros(200)).await;
+    }
+    world.stop(Stop::Kill).await?;
+    // Nobody waits when the trap was never sprung.
+    let _ = go.send(());
+    sending.await.map_err(|_| Error::Task)??;
+    if let Some(agent) = agent {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && !agent.has_ended() {
+            sleep(Duration::from_millis(2)).await;
+        }
+    }
+    begin_again(world).await
+}
+
 /// Asks for news that will not come, and gives the program a moment to start
 /// waiting.
 async fn long_poll(device: &Arc<Device>, token: String) -> Result<JoinHandle<()>> {
-    let now = Call::get("/v1/state?since=0&wait=0").bearer(Some(&token));
+    let now = Call::get("/v1/state").bearer(Some(&token));
     let state = device.client()?.call(now).await?.json().unwrap_or_default();
     let path = format!("/v1/state?since={}&wait=25", state["rev"]);
     let client = Client::new(device.client()?.address(), None, Duration::from_secs(30))?;

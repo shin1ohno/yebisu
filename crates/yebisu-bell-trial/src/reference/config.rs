@@ -13,6 +13,8 @@ pub struct Config {
     pub name: String,
     pub listen: SocketAddr,
     pub lifetime: Duration,
+    pub handover: Duration,
+    pub high_risk: Vec<String>,
     pub apns: SocketAddr,
     pub key_id: String,
     pub team_id: String,
@@ -72,6 +74,8 @@ impl Config {
                 .parse()
                 .map_err(|_| Error::Shape("listen"))?,
             lifetime,
+            handover: handover()?,
+            high_risk: serde_json::from_str(&need("high_risk")?)?,
             apns: endpoint
                 .trim_start_matches("http://")
                 .parse()
@@ -83,6 +87,16 @@ impl Config {
             state,
         })
     }
+}
+
+/// How long to look for the agent's proof: 5 s, or less for quick trials.
+fn handover() -> Result<Duration> {
+    let Ok(text) = std::env::var("BELL_REFERENCE_HANDOVER_MS") else {
+        return Ok(Duration::from_secs(5));
+    };
+    text.parse()
+        .map(Duration::from_millis)
+        .map_err(|_| Error::Usage("BELL_REFERENCE_HANDOVER_MS is no number".to_owned()))
 }
 
 /// Reads a private key file, or makes one on the first start.
@@ -102,9 +116,14 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
         source,
     };
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(error)?;
+        private_directory(parent).map_err(error)?;
     }
     std::fs::write(path, bytes)
         .and_then(|()| std::fs::set_permissions(path, Permissions::from_mode(0o600)))
         .map_err(error)
+}
+
+pub fn private_directory(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    std::fs::set_permissions(path, Permissions::from_mode(0o700))
 }

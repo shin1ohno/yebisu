@@ -8,13 +8,15 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::json;
 use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep};
 
 use crate::client::{Call, Client};
-use crate::profile::{Profile, fill};
+use crate::profile::Profile;
 use crate::schedule::Stop;
 use crate::wire::frame::hex;
 use crate::wire::keys::random;
@@ -144,6 +146,9 @@ pub struct Setup {
 }
 
 pub struct Program {
+    /// `config.toml` with `{address}` where the address belongs.
+    config: String,
+    sandbox: Arc<Sandbox>,
     launcher: Launcher,
     arguments: Vec<String>,
     /// The program's own output, kept to look for texts that leak.
@@ -151,37 +156,35 @@ pub struct Program {
     address: SocketAddr,
     ready: Duration,
     child: Option<Child>,
+    /// It has not run yet, so its log holds no text of a question.
+    is_new: bool,
 }
 
 impl Program {
     /// Writes the configuration; `start` runs it.
     pub fn new(
         launcher: Launcher,
-        sandbox: &Sandbox,
+        sandbox: &Arc<Sandbox>,
         profile: &Profile,
-        setup: &Setup,
+        setup: Setup,
     ) -> Result<Self> {
-        let address = free_port()?;
         let Setup { name, apple, .. } = setup;
-        let minutes = profile.lifetime_ms(setup.lifetime_ms).div_ceil(60_000);
+        let minutes = setup.lifetime_ms.div_ceil(60_000).clamp(1, 10_080);
+        let risks = serde_json::to_string(&profile.high_risk)?;
         let mut config = format!(
-            "role = \"hub\"\nname = \"{name}\"\nlisten = \"{address}\"\n\n\
+            "role = \"hub\"\nname = \"{name}\"\nlisten = \"{{address}}\"\n\n\
              [policy]\nallow = \"unlocked\"\nlifetime_minutes = {minutes}\n\
-             screen_channel = false\nhigh_risk = []\n\n\
+             high_risk = {risks}\n\n\
              [trial]\napns_endpoint = \"http://{apple}\"\n"
         );
         if let Some(key) = &profile.lifetime_key {
             config.push_str(&format!("{key} = {}\n", setup.lifetime_ms));
         }
-        sandbox.write("config.toml", config.as_bytes())?;
         sandbox.write("apns/AuthKey.p8", setup.key_pem.as_bytes())?;
-        let names = [
-            ("key_id", setup.key_id.as_str()),
-            ("team_id", setup.team_id.as_str()),
-            ("topic", profile.topic.as_str()),
-        ];
-        let apns = serde_json::to_vec_pretty(&fill(&profile.apns_config, &names))?;
-        sandbox.write("apns/config.json", &apns)?;
+        let apns = json!({
+            "key_id": setup.key_id, "team_id": setup.team_id, "topic": profile.topic,
+        });
+        sandbox.write("apns/config.json", &serde_json::to_vec_pretty(&apns)?)?;
         let path = sandbox.log();
         let log = File::options()
             .create(true)
@@ -192,14 +195,26 @@ impl Program {
                 path,
                 source,
             })?;
-        Ok(Self {
+        let mut program = Self {
+            config,
+            sandbox: sandbox.clone(),
             launcher,
             arguments: profile.serve.clone(),
             log,
-            address,
+            address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
             ready: Duration::from_millis(profile.ready_ms),
             child: None,
-        })
+            is_new: true,
+        };
+        program.move_port()?;
+        Ok(program)
+    }
+
+    /// Writes the configuration with another free port.
+    pub fn move_port(&mut self) -> Result<()> {
+        self.address = free_port()?;
+        let config = self.config.replace("{address}", &self.address.to_string());
+        self.sandbox.write("config.toml", config.as_bytes())
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -225,7 +240,19 @@ impl Program {
                 source,
             })?;
         self.child = Some(child);
-        self.wait_ready().await
+        self.wait_ready().await?;
+        self.is_new = false;
+        Ok(())
+    }
+
+    fn not_ready(&self, why: &'static str) -> Error {
+        let log = crate::record::read_text(&self.sandbox.log()).unwrap_or_default();
+        let last = log.lines().rfind(|line| !line.trim().is_empty());
+        let last = last.filter(|_| self.is_new).unwrap_or("not shown");
+        Error::NotReady {
+            why,
+            log: crate::text::one_line(last).chars().take(300).collect(),
+        }
     }
 
     async fn wait_ready(&mut self) -> Result<()> {
@@ -234,7 +261,7 @@ impl Program {
         let deadline = Instant::now() + self.ready;
         while Instant::now() < deadline {
             if !self.is_running() {
-                return Err(Error::NotReady("it ended at once; see serve.log"));
+                return Err(self.not_ready("it ended at once"));
             }
             if client
                 .call(Call::get("/v1/ping"))
@@ -245,7 +272,7 @@ impl Program {
             }
             sleep(Duration::from_millis(10)).await;
         }
-        Err(Error::NotReady("no answer to GET /v1/ping"))
+        Err(self.not_ready("no answer to GET /v1/ping"))
     }
 
     pub fn is_running(&mut self) -> bool {
@@ -286,7 +313,7 @@ impl Program {
 }
 
 /// `kill` instead of a system call: this workspace forbids unsafe code.
-async fn terminate(id: u32) -> Result<()> {
+pub async fn terminate(id: u32) -> Result<()> {
     Command::new("kill")
         .args(["-TERM", &id.to_string()])
         .stdin(Stdio::null())
@@ -301,13 +328,26 @@ async fn terminate(id: u32) -> Result<()> {
         })
 }
 
-/// The port is free now and is taken a moment later; the short gap is accepted
-/// because the program cannot tell which port it chose by itself.
+/// A port outside the range from which the system serves outgoing connections,
+/// so that a schedule running beside this one cannot take it by accident. The
+/// program cannot say which port it chose by itself, so a short gap remains.
 fn free_port() -> Result<SocketAddr> {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|listener| listener.local_addr())
-        .map_err(|source| Error::Io {
-            action: "find a free port",
-            source,
-        })
+    let mut last = std::io::ErrorKind::AddrInUse.into();
+    for _ in 0..64 {
+        let [high, low] = random::<2>()?;
+        let port = 20_000 + u16::from_be_bytes([high, low]) % 12_000;
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+            Ok(listener) => {
+                return listener.local_addr().map_err(|source| Error::Io {
+                    action: "find a free port",
+                    source,
+                });
+            }
+            Err(error) => last = error,
+        }
+    }
+    Err(Error::Io {
+        action: "find a free port",
+        source: last,
+    })
 }

@@ -10,8 +10,15 @@ pub const EXPIRY_SLACK: Micros = 1_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
+    /// A press the agent was seen to follow.
     Device,
+    /// A press that was too late: somebody at the terminal was faster.
+    Overtaken,
+    /// A press of which nobody knows what became.
+    Unproven,
     Terminal,
+    /// The agent itself is gone.
+    Gone,
     Expiry,
     Stop,
     /// The runner ended the agent to clean up.
@@ -19,6 +26,14 @@ pub enum Cause {
     /// The hook ended and nobody had a reason.
     Abandoned,
 }
+
+/// The words `by` and `reason` of a `resolved` line.
+type Ends = &'static [(&'static str, &'static str)];
+
+const ANSWERED: (&str, &str) = ("device", "answered");
+const TERMINAL: (&str, &str) = ("terminal", "answered_at_terminal");
+const EXPIRED: (&str, &str) = ("expiry", "expired");
+const WITHDRAWN: (&str, &str) = ("agent_gone", "withdrawn");
 
 pub struct Closer<'a> {
     pub span: Span,
@@ -32,25 +47,41 @@ impl Closer<'_> {
     pub fn reasons(&self) -> &'static [&'static str] {
         match self.cause {
             Cause::Device => &["answered"],
-            // The contract does not say which of the two a vanished hook is.
-            Cause::Terminal => &["answered_at_terminal", "withdrawn"],
+            // While the press is handed over, others hear `answered`.
+            Cause::Overtaken => &["answered_at_terminal", "answered"],
+            Cause::Unproven => &["withdrawn", "answered"],
+            Cause::Terminal => &["answered_at_terminal"],
+            Cause::Gone => &["withdrawn", "answered_at_terminal"],
             Cause::Expiry => &["expired"],
-            Cause::Stop => &["expired", "unknown_question"],
+            Cause::Stop => &["unknown_question", "withdrawn"],
             Cause::Sweep | Cause::Abandoned => {
                 &["withdrawn", "answered_at_terminal", "expired", "answered"]
             }
         }
     }
 
-    /// Words of the record's `by` for this cause.
-    pub fn resolved_by(&self) -> &'static [&'static str] {
+    pub fn ends(&self) -> Ends {
         match self.cause {
-            Cause::Device => &["device"],
-            Cause::Terminal | Cause::Sweep => &["terminal", "agentgone"],
-            Cause::Expiry => &["expiry", "expired"],
-            Cause::Stop => &["expiry", "expired", "agentgone", "restart"],
-            Cause::Abandoned => &["terminal", "agentgone", "expiry", "expired"],
+            Cause::Device => &[ANSWERED],
+            Cause::Overtaken | Cause::Terminal => &[TERMINAL],
+            Cause::Unproven | Cause::Stop => &[WITHDRAWN],
+            Cause::Expiry => &[EXPIRED],
+            // From outside, a hook that is killed because its agent is gone
+            // looks like one that Claude Code ended.
+            Cause::Gone | Cause::Sweep => &[WITHDRAWN, TERMINAL],
+            Cause::Abandoned => &[WITHDRAWN, TERMINAL, EXPIRED],
         }
+    }
+}
+
+fn cause_of(how: Terminal) -> Option<Cause> {
+    match how {
+        Terminal::Kill | Terminal::ToolRan | Terminal::Started | Terminal::Refuse => {
+            Some(Cause::Terminal)
+        }
+        Terminal::Close => Some(Cause::Gone),
+        // The dialog can still be open.
+        Terminal::NewPrompt => None,
     }
 }
 
@@ -62,7 +93,8 @@ pub fn closers<'a>(evidence: &'a Evidence, episode: &'a Episode) -> Vec<Closer<'
             found.push(Closer {
                 span: attempt.span,
                 cause: match result(attempt) {
-                    "lost" => Cause::Terminal,
+                    "lost" => Cause::Overtaken,
+                    "unknown" => Cause::Unproven,
                     _ => Cause::Device,
                 },
                 by: Some(attempt),
@@ -79,27 +111,10 @@ pub fn closers<'a>(evidence: &'a Evidence, episode: &'a Episode) -> Vec<Closer<'
             by: None,
         });
     };
-    for other in evidence
-        .asks
-        .iter()
-        .filter(|other| other.agent == ask.agent)
+    if let Some((how, span)) = ask.terminal
+        && let Some(cause) = cause_of(how)
     {
-        // A new prompt ends everything its session waited for; a finished tool
-        // ends the question about it, and nobody can tell two equal ones apart.
-        let ends = match other.terminal {
-            Some((Terminal::Kill, _)) => other.question == ask.question,
-            Some((Terminal::ToolRan, _)) => {
-                other.tool_name == ask.tool_name && other.tool_input == ask.tool_input
-            }
-            Some((Terminal::NewPrompt, _)) => true,
-            Some((Terminal::Close, _)) | None => false,
-        };
-        if let Some((_, span)) = other.terminal
-            && ends
-            && span.from >= ask.asked
-        {
-            close(span, Cause::Terminal);
-        }
+        close(span, cause);
     }
     let lifetime = evidence.lifetime_ms * 1000;
     // The question was made between the hook's start and its first card. A
@@ -170,7 +185,9 @@ pub fn ended(evidence: &Evidence, ask: &AskFacts) -> &'static str {
     let closers = closers(evidence, episode);
     match first(&closers).first().map(|closer| closer.cause) {
         Some(Cause::Device) => "answered",
-        Some(Cause::Terminal) => "answered at the terminal",
+        Some(Cause::Unproven) => "answered, without a proof",
+        Some(Cause::Terminal | Cause::Overtaken) => "answered at the terminal",
+        Some(Cause::Gone) => "the agent was gone",
         Some(Cause::Expiry) => "expired",
         Some(Cause::Stop) => "ended by a restart",
         Some(Cause::Sweep) => "still open at the end",

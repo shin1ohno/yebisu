@@ -18,6 +18,7 @@ mod hook;
 mod http;
 mod mutant;
 mod origin;
+mod proof;
 mod push;
 mod record;
 mod serve;

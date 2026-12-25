@@ -16,13 +16,15 @@
     {"do": "malformed", "device": "phone", "question": "q1", "how": "short_id"},
     {"do": "malformed", "device": "phone", "question": "q1", "how": "time_as_text"},
     {"do": "malformed", "device": "phone", "question": "q1", "how": "long_reply"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "blank_reply"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "same_choice_twice"},
     {"do": "malformed", "device": "phone", "question": "q1", "how": "control_reply"},
-    {"do": "malformed", "device": "phone", "question": "q1", "how": "decomposed_reply"},
+    {"do": "malformed", "device": "phone", "question": "q1", "how": "hidden_reply"},
     {"do": "malformed", "device": "phone", "question": "q1", "how": "answers_and_reply"},
     {"do": "malformed", "device": "phone", "question": "q1", "how": "extra_part"},
     {"do": "malformed", "device": "phone", "question": "q1", "how": "no_part"},
     {"do": "malformed", "device": "phone", "question": "q1", "how": "der_signature"},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"}
   ]
 }

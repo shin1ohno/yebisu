@@ -14,7 +14,8 @@ use tokio::net::{TcpListener, UnixListener, UnixStream};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 use tokio_rustls::TlsAcceptor;
-use yebisu_bell_trial::wire::frame::{b64, hex, sha256};
+use yebisu_bell_trial::evidence::Line;
+use yebisu_bell_trial::wire::frame::{hex, sha256};
 use yebisu_bell_trial::wire::keys::random;
 use yebisu_bell_trial::{Error, Result};
 
@@ -22,7 +23,7 @@ use crate::config::{Config, key_file};
 use crate::devices::Devices;
 use crate::http::{self, Hub};
 use crate::mutant::Mutant;
-use crate::origin::{Link, Message, Origin};
+use crate::origin::{Link, Message, Origin, Presses, Settings};
 use crate::push::{Access, Pusher};
 use crate::record::Record;
 use crate::{control, der};
@@ -43,18 +44,29 @@ pub async fn run() -> Result<()> {
     let identity = key_file(&state.join("identity.key"))?;
     let host = sha256(&identity.public());
     let epoch = hex(&random::<16>()?);
-    let left = unresolved(&state)?;
+    let (lines, _) = yebisu_bell_trial::record::read(&state)?;
     let receipts = if mutant.is("forgets-old-receipts") {
         BTreeSet::new()
     } else {
-        known_receipts(&state)?
+        known_receipts(&lines)
     };
-    let record = Arc::new(Record::open(&state, epoch, mutant)?);
-    record.write("start", json!({}))?;
+    let presses = if mutant.is("forgets-old-presses") {
+        Presses::default()
+    } else {
+        Presses::read(&lines)
+    };
+    let last = lines.iter().filter_map(|line| line.number("seq")).max();
+    let last = last.filter(|_| !mutant.is("counts-anew")).unwrap_or(0);
+    let record = Arc::new(Record::open(&state, epoch.clone(), last, mutant)?);
+    let start = json!({ "host": hex(&host), "version": "0.0.0-reference+trial" });
+    record.write("start", start)?;
     if !mutant.is("forgets-the-old-epoch") {
         // Before the first new question, every old one is over.
-        for question in left {
-            record.write("resolved", json!({ "question": question, "by": "expiry" }))?;
+        for question in unresolved(&lines) {
+            let line = json!({
+                "question": question, "by": "agent_gone", "reason": "withdrawn",
+            });
+            record.write("resolved", line)?;
         }
     }
     let devices = Arc::new(Devices::load(state.join("devices.json"), mutant));
@@ -66,19 +78,21 @@ pub async fn run() -> Result<()> {
         topic: config.topic.clone(),
     };
     let pusher = Arc::new(Pusher::new(access, devices.clone(), record.clone(), mutant));
-    let origin = Origin::new(
+    let settings = Settings {
         host,
-        config.name.clone(),
-        config.lifetime,
-        record.clone(),
-        devices.clone(),
-        pusher,
+        name: config.name.clone(),
+        lifetime: config.lifetime,
+        handover: config.handover,
+        high_risk: config.high_risk.clone(),
         mutant,
-    );
+    };
+    let origin = Origin::new(settings, presses, record.clone(), devices.clone(), pusher);
     let (sender, inbox) = mpsc::channel(WAITING);
     let mut owner = tokio::spawn(origin.run(inbox));
     let hub = Arc::new(Hub {
         host,
+        name: config.name.clone(),
+        epoch,
         devices,
         record,
         origin: sender.clone(),
@@ -92,7 +106,7 @@ pub async fn run() -> Result<()> {
     let url = format!(
         "https://{}/pair#t=TOKEN&fp={}",
         config.listen,
-        b64(&sha256(&chain.authority))
+        hex(&sha256(&chain.authority))
     );
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let tls = rustls::ServerConfig::builder_with_provider(provider)
@@ -122,10 +136,9 @@ pub async fn run() -> Result<()> {
 }
 
 /// Questions that an earlier start of the program never resolved.
-fn unresolved(state: &Path) -> Result<BTreeSet<String>> {
-    let (lines, _) = yebisu_bell_trial::record::read(state)?;
+fn unresolved(lines: &[Line]) -> BTreeSet<String> {
     let mut open = BTreeSet::new();
-    for line in &lines {
+    for line in lines {
         match line.event() {
             "wait" => {
                 open.insert(line.text("question").to_owned());
@@ -136,19 +149,18 @@ fn unresolved(state: &Path) -> Result<BTreeSet<String>> {
             _ => {}
         }
     }
-    Ok(open)
+    open
 }
 
 /// Receipts stay known across restarts, else a repeated batch would count
 /// twice.
-fn known_receipts(state: &Path) -> Result<BTreeSet<(String, String, String)>> {
-    let (lines, _) = yebisu_bell_trial::record::read(state)?;
-    let of = |line: &yebisu_bell_trial::evidence::Line, name| line.text(name).to_owned();
-    Ok(lines
+fn known_receipts(lines: &[Line]) -> BTreeSet<(String, String, String)> {
+    let of = |line: &Line, name| line.text(name).to_owned();
+    lines
         .iter()
         .filter(|line| line.event() == "receipt")
-        .map(|line| (of(line, "device"), of(line, "push"), of(line, "receipt")))
-        .collect())
+        .map(|line| (of(line, "device"), of(line, "push"), of(line, "seen")))
+        .collect()
 }
 
 fn socket(path: &Path) -> Result<UnixListener> {

@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::evidence::Evidence;
+use crate::prompts::{Heard, hear};
 
-use super::facts::{effects_on, result};
+use super::agents::is_heard;
+use super::truth::winner;
 
 /// Milliseconds measured in the test, on one machine and without Apple. They
 /// say nothing about the times a person will see.
@@ -10,7 +12,8 @@ use super::facts::{effects_on, result};
 pub struct Times {
     /// From the start of the agent's hook to the first push at the fake Apple.
     pub wait_to_push_ms: Vec<f64>,
-    /// From the start of the answering call to the agent's first byte.
+    /// From the start of the answering call until the hook has ended: only
+    /// then does the agent go on.
     pub answer_to_agent_ms: Vec<f64>,
 }
 
@@ -55,13 +58,15 @@ pub fn times(evidence: &Evidence) -> Times {
         if let Some(push) = push {
             times.wait_to_push_ms.push(millis(ask.asked, push.at));
         }
-        let winner = effects_on(evidence, &ask.question)
-            .filter(|attempt| result(attempt) == "applied")
-            .min_by_key(|attempt| attempt.span.from);
-        if let (Some(winner), Some(output)) = (winner, ask.output_at) {
+        if let Heard::Decision(decision) = hear(&ask.output)
+            && is_heard(ask)
+            && let Ok(winner) = winner(evidence, ask, &decision)
+            && let Some(ended) = ask.ended_at
+        {
+            let ended = ended.saturating_sub(ask.held);
             times
                 .answer_to_agent_ms
-                .push(millis(winner.span.from, output));
+                .push(millis(winner.span.from, ended));
         }
     }
     times

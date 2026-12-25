@@ -1,40 +1,29 @@
 //! Sends sealed pushes, one worker per device so that one slow device cannot
 //! hold up another and the order per device stays.
 
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use http_body_util::{BodyExt as _, Full};
-use hyper::Request;
-use hyper::body::Bytes;
-use hyper::client::conn::http2;
-use hyper_util::rt::{TokioExecutor, TokioIo};
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
+use yebisu_bell_trial::Result;
 use yebisu_bell_trial::book::unix_ms;
-use yebisu_bell_trial::wire::card::{Card, collapse_id};
-use yebisu_bell_trial::wire::frame::{b64, hex, unb64, unhex, uuid};
-use yebisu_bell_trial::wire::keys::{Key, random};
-use yebisu_bell_trial::wire::seal::{ALERT, seal};
-use yebisu_bell_trial::{Error, Result};
+use yebisu_bell_trial::wire::card::Card;
+use yebisu_bell_trial::wire::frame::hex;
+use yebisu_bell_trial::wire::keys::random;
 
-use crate::devices::Devices;
+use crate::devices::{Device, Devices};
 use crate::mutant::Mutant;
 use crate::record::Record;
 
-const WAITING: usize = 64;
-const ATTEMPTS: usize = 4;
+mod request;
 
-pub struct Access {
-    pub address: SocketAddr,
-    pub key: Key,
-    pub key_id: String,
-    pub team_id: String,
-    pub topic: String,
-}
+pub use request::Access;
+use request::{Sender, request};
+
+const WAITING: usize = 64;
+const ATTEMPTS: u32 = 3;
 
 #[derive(Clone)]
 struct Job {
@@ -50,23 +39,50 @@ pub struct Pusher {
 }
 
 struct Shared {
-    access: Access,
+    sender: Sender,
     devices: Arc<Devices>,
     record: Arc<Record>,
     mutant: Mutant,
-    /// The provider token; Apple wants it reused for a while.
-    token: Mutex<Option<String>>,
+}
+
+/// What came back for one attempt, in the record's words.
+struct Answer {
+    status: &'static str,
+    reason: Option<String>,
+}
+
+impl Answer {
+    fn new(status: &'static str, reason: &str) -> Self {
+        Self {
+            status,
+            reason: (!reason.is_empty()).then(|| reason.to_owned()),
+        }
+    }
+
+    fn of_apple(status: u16, reason: &str) -> Self {
+        let word = match status {
+            200 => "accepted",
+            410 => "gone",
+            429 => "limited",
+            _ => "rejected",
+        };
+        let reason = match (status, reason) {
+            (200, _) => String::new(),
+            (status, "") => format!("http{status}"),
+            (_, reason) => reason.to_owned(),
+        };
+        Self::new(word, &reason)
+    }
 }
 
 impl Pusher {
     pub fn new(access: Access, devices: Arc<Devices>, record: Arc<Record>, mutant: Mutant) -> Self {
         Self {
             shared: Arc::new(Shared {
-                access,
+                sender: Sender::new(access, mutant),
                 devices,
                 record,
                 mutant,
-                token: Mutex::default(),
             }),
             workers: Mutex::default(),
         }
@@ -101,145 +117,149 @@ impl Pusher {
 
 async fn work(shared: Arc<Shared>, device: String, mut inbox: mpsc::Receiver<Job>) {
     // Later than any number an earlier start of the program can have used.
-    let mut seq = unix_ms();
+    let mut seq = if shared.mutant.is("restarts-seq") {
+        0
+    } else {
+        unix_ms()
+    };
+    // Questions that this device may show.
+    let mut told: BTreeSet<String> = BTreeSet::new();
     while let Some(job) = inbox.recv().await {
         if !shared.mutant.is("repeats-seq") {
             seq += 1;
         }
-        if let Err(error) = push(&shared, &device, &job, seq).await {
-            eprintln!("push failed: {error}");
+        let question = job.card.question.clone();
+        if job.kind == "gone" && !told.contains(&question) {
+            continue;
+        }
+        match push(&shared, &device, &job, seq).await {
+            Ok(true) => {
+                told.insert(question);
+            }
+            Ok(false) => {}
+            Err(error) => eprintln!("push failed: {error}"),
         }
     }
 }
 
-async fn push(shared: &Shared, id: &str, job: &Job, seq: u64) -> Result<()> {
+impl Shared {
+    fn sent(&self, push: &str, job: &Job, device: &str, attempt: u32) -> Result<()> {
+        let line = json!({
+            "push": push, "purpose": job.kind, "question": job.card.question,
+            "device": device, "attempt": attempt,
+        });
+        self.record.write("push_sent", line)
+    }
+
+    fn answered(
+        &self,
+        push: &str,
+        device: &str,
+        attempt: u32,
+        answer: &Answer,
+        took: Duration,
+    ) -> Result<()> {
+        let line = json!({
+            "push": push, "device": device, "attempt": attempt, "status": answer.status,
+            "reason": answer.reason, "took_ms": u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
+        });
+        self.record.write("push_result", line)
+    }
+
+    /// A push that cannot leave is in the record all the same.
+    fn unsent(&self, push: &str, job: &Job, device: &Device) -> Result<()> {
+        if job.kind != "ask" || self.mutant.is("hides-deaf-devices") {
+            return Ok(());
+        }
+        let reason = if device.token_was_lost {
+            "token_gone"
+        } else if device.kind == "watch" {
+            return Ok(());
+        } else {
+            "no_token"
+        };
+        self.sent(push, job, &device.id, 0)?;
+        let answer = Answer::new("gone", reason);
+        self.answered(push, &device.id, 0, &answer, Duration::ZERO)
+    }
+}
+
+/// Returns whether the push may have arrived.
+async fn push(shared: &Shared, id: &str, job: &Job, seq: u64) -> Result<bool> {
     let number: [u8; 16] = random()?;
+    let name = hex(&number);
+    if shared.mutant.is("invents-a-push") && job.kind == "gone" {
+        let invented = hex(&random::<16>()?);
+        shared.sent(&invented, job, id, 1)?;
+        let answer = Answer::new("accepted", "");
+        shared.answered(&invented, id, 1, &answer, Duration::ZERO)?;
+    }
     let mut pause = Duration::from_millis(100);
-    for _ in 0..ATTEMPTS {
+    let mut maybe = false;
+    for attempt in 1..=ATTEMPTS {
         // Looked up for every attempt: the device may be revoked or have a new
         // token by now.
         let Some(device) = shared.devices.listening().into_iter().find(|d| d.id == id) else {
-            return Ok(());
+            return Ok(maybe);
         };
         let Some(token) = device.token.clone() else {
-            return Ok(());
-        };
-        let line = json!({
-            "push": hex(&number), "device": id, "question": job.card.question, "type": job.kind,
-        });
-        shared.record.write("push_sent", line.clone())?;
-        let request = request(shared, &token, &device.seal, job, seq, &number)?;
-        let answer = exchange(shared.access.address, request).await;
-        let (status, reason) = answer.unwrap_or((0, "no answer".to_owned()));
-        let mut result = line;
-        result["status"] = json!(status);
-        result["reason"] = json!(reason);
-        shared.record.write("push_result", result)?;
-        match (status, reason.as_str()) {
-            (200, _) => return Ok(()),
-            (410, _) => return shared.devices.drop_token(id, &token),
-            (403, "ExpiredProviderToken") => {
-                *shared.token.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            if attempt == 1 {
+                shared.unsent(&name, job, &device)?;
             }
-            (0 | 429 | 500..=599, _) if !shared.mutant.is("never-retries") => {
+            return Ok(maybe);
+        };
+        shared.sent(&name, job, id, attempt)?;
+        let request = request(&shared.sender, &token, &device.seal, job, seq, &number)?;
+        let begin = Instant::now();
+        let answer = shared.sender.exchange(request).await;
+        let took = begin.elapsed();
+        let (status, said) = match &answer {
+            Ok((status, reason)) => (*status, Answer::of_apple(*status, reason)),
+            Err(_) => (0, Answer::new("unreachable", "closed")),
+        };
+        shared.answered(&name, id, attempt, &said, took)?;
+        maybe |= matches!(status, 0 | 200);
+        match status {
+            200 => return Ok(true),
+            410 => {
+                shared.devices.drop_token(id, &token)?;
+                return Ok(maybe);
+            }
+            403 if said.reason.as_deref() == Some("ExpiredProviderToken") => {
+                shared.sender.forget_token();
+            }
+            0 | 429 | 500..=599 if !shared.mutant.is("never-retries") => {
                 tokio::time::sleep(pause).await;
                 pause *= 2;
             }
-            _ => return Ok(()),
+            _ => return Ok(maybe),
         }
     }
-    Ok(())
+    Ok(maybe)
 }
 
-fn request(
-    shared: &Shared,
-    token: &str,
-    device: &str,
-    job: &Job,
-    seq: u64,
-    number: &[u8; 16],
-) -> Result<Request<Full<Bytes>>> {
-    let mutant = shared.mutant;
+/// The text before the seal is put on it.
+fn plain(job: &Job, seq: u64, push: &str, brief: bool) -> Value {
     let ask = job.kind == "ask";
-    let plain = json!({
-        "v": 1, "push": hex(number), "seq": seq, "type": job.kind,
-        "card": ask.then_some(&job.card), "question": job.card.question,
+    let mut plain = json!({
+        "v": 1, "push": push, "seq": seq, "type": job.kind,
+        "card": (ask && !brief).then_some(&job.card), "question": job.card.question,
         "result": job.result, "open": job.open, "now_ms": unix_ms(),
     });
-    let public = unb64(device).ok_or(Error::Crypto("sealing key"))?;
-    let info = if mutant.is("seals-for-activity") {
-        yebisu_bell_trial::wire::seal::ACTIVITY
-    } else {
-        ALERT
-    };
-    let sealed = seal(&public, info, &serde_json::to_vec(&plain)?)?;
-    let mut alert = json!({ "title": "yebisu", "body": "エージェントが待っています" });
-    if mutant.is("shows-the-text-to-apple") {
-        alert["subtitle"] = json!(job.card.body);
+    if brief || !ask {
+        let card = &job.card;
+        let mut body: String = card
+            .parts
+            .iter()
+            .map(|part| format!("【{}】{}\n", part.header, part.text))
+            .collect();
+        body.push_str(&card.body);
+        let short: String = body.chars().take(400).collect();
+        let more = if short.len() < body.len() { "…" } else { "" };
+        plain["brief"] = json!({
+            "title": card.title, "body": format!("{short}{more}"),
+            "host_name": card.host_name, "agent": card.agent, "place": card.place,
+        });
     }
-    let mut aps = json!({ "alert": alert, "mutable-content": 1, "thread-id": "yebisu" });
-    if ask {
-        aps["interruption-level"] = json!("time-sensitive");
-        aps["sound"] = json!("default");
-    } else {
-        aps["interruption-level"] = json!("passive");
-    }
-    let body = serde_json::to_vec(&json!({ "aps": aps, "sealed": b64(&sealed) }))?;
-    let question = unhex(&job.card.question).ok_or(Error::Crypto("question"))?;
-    let collapse = if mutant.is("wrong-collapse") {
-        "yebisu".to_owned()
-    } else {
-        collapse_id(&question)
-    };
-    Ok(Request::builder()
-        .method("POST")
-        .uri(format!("http://{}/3/device/{token}", shared.access.address))
-        .header("authorization", format!("bearer {}", provider(shared)?))
-        .header("apns-topic", &shared.access.topic)
-        .header("apns-push-type", "alert")
-        .header("apns-priority", "10")
-        .header("apns-id", uuid(number))
-        .header("apns-expiration", (job.card.expires_ms / 1000).to_string())
-        .header("apns-collapse-id", collapse)
-        .body(Full::new(Bytes::from(body)))?)
-}
-
-/// The JSON web token that Apple calls the provider token.
-fn provider(shared: &Shared) -> Result<String> {
-    let mut token = shared.token.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(token) = token.as_ref() {
-        return Ok(token.clone());
-    }
-    let head = json!({ "alg": "ES256", "kid": shared.access.key_id });
-    let claims = json!({ "iss": shared.access.team_id, "iat": unix_ms() / 1000 });
-    let part = |value: &Value| b64(value.to_string().as_bytes());
-    let signed = format!("{}.{}", part(&head), part(&claims));
-    let signature = b64(&shared.access.key.sign(signed.as_bytes()));
-    let fresh = format!("{signed}.{signature}");
-    *token = Some(fresh.clone());
-    Ok(fresh)
-}
-
-/// HTTP/2 without TLS, as the trial's fake Apple expects it.
-async fn exchange(address: SocketAddr, request: Request<Full<Bytes>>) -> Result<(u16, String)> {
-    let work = async {
-        let stream = TcpStream::connect(address)
-            .await
-            .map_err(|source| Error::Io {
-                action: "connect to Apple",
-                source,
-            })?;
-        let (mut sender, connection) =
-            http2::handshake(TokioExecutor::new(), TokioIo::new(stream)).await?;
-        let driver = tokio::spawn(connection);
-        let response = sender.send_request(request).await?;
-        let status = response.status().as_u16();
-        let body = response.into_body().collect().await?.to_bytes();
-        driver.abort();
-        let reason = serde_json::from_slice::<Value>(&body)
-            .ok()
-            .and_then(|body| body["reason"].as_str().map(str::to_owned));
-        Ok((status, reason.unwrap_or_default()))
-    };
-    yebisu_bell_trial::client::within(Duration::from_secs(5), "a push", work).await
+    plain
 }

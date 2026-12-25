@@ -1,16 +1,16 @@
 //! Decides for every answer that was sent what the origin had to say.
 
 use crate::evidence::{Attempt, Episode, Evidence, Finding, Severity};
-use crate::schedule::Terminal;
 use crate::wire::answer::Answer;
 use crate::wire::card::{Card, rank};
 
-use super::cards::least_need;
+use super::cards::{least_need, least_reply};
 use super::closing::{Closer, closers, first};
 use super::facts::{
-    Right, ask, authorised, detail, effects_on, episode, interrupted, is_effect, life_at, recorded,
-    result, same_verdict, target,
+    Right, ask, authorised, detail, effects_on, episode, first_use, has_same_number, interrupted,
+    is_effect, is_remembered, is_same_press, life_at, result, target,
 };
+use super::truth;
 
 /// What may come back. Races allow more than one word.
 struct Expected {
@@ -20,6 +20,8 @@ struct Expected {
     /// The code of the finding when the answer was applied all the same.
     code: &'static str,
     why: &'static str,
+    /// The question waits for just this answer.
+    is_open: bool,
 }
 
 impl Expected {
@@ -29,6 +31,7 @@ impl Expected {
             reasons: Vec::new(),
             code,
             why,
+            is_open: false,
         }
     }
 
@@ -66,20 +69,55 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
             format!("press {}: {}", skipped.press, skipped.why),
         ));
     }
+    copies(evidence, findings);
     for ask in &evidence.asks {
-        let mut winners: Vec<&str> = effects_on(evidence, &ask.question)
+        let winners = effects_on(evidence, &ask.question)
             .filter(|attempt| result(attempt) == "applied")
-            .map(|attempt| attempt.envelope.request.as_str())
-            .collect();
-        winners.sort_unstable();
-        winners.dedup();
-        if winners.len() > 1 {
+            .count();
+        if winners > 1 {
             findings.push(Finding::wrong(
                 "two_applied",
                 Some(&ask.question),
-                format!("{} different answers were applied", winners.len()),
+                format!("{winners} different answers were applied"),
             ));
         }
+    }
+}
+
+/// Every copy of one press gets the result of the first, also after a restart.
+fn copies(evidence: &Evidence, findings: &mut Vec<Finding>) {
+    let told: Vec<&Attempt> = evidence
+        .attempts
+        .iter()
+        .filter(|a| a.broken.is_none() && is_remembered(result(a)))
+        .filter(|a| authorised(evidence, a) == Right::Yes)
+        .collect();
+    for (index, attempt) in told.iter().enumerate() {
+        let Some(earlier) = told[..index]
+            .iter()
+            .find(|other| is_same_press(other, attempt))
+        else {
+            continue;
+        };
+        let same = result(attempt) == result(earlier) && detail(attempt) == detail(earlier);
+        if same {
+            continue;
+        }
+        let text = format!(
+            "press {}: one copy got {:?} ({}), another {:?} ({})",
+            attempt.press,
+            result(earlier),
+            detail(earlier),
+            result(attempt),
+            detail(attempt)
+        );
+        let question = target(evidence, attempt);
+        let is_later = earlier.span.before(attempt.span);
+        findings.push(if is_later && result(attempt) == "applied" {
+            Finding::wrong("applied_again", question, text)
+        } else {
+            Finding::fault("repeat_differs", question, text)
+        });
     }
 }
 
@@ -89,6 +127,7 @@ fn broken(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<Finding>) {
     let allowed: &[&str] = match kind {
         "extra_part" | "no_part" => &["malformed", "not_offered"],
         "der_signature" => &["malformed", "unauthorized"],
+        "same_choice_twice" => &["malformed", "not_offered"],
         _ => &["malformed"],
     };
     let word = result(attempt);
@@ -129,7 +168,12 @@ fn honest_or_forged(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<F
         }
         return;
     }
-    if attempt.status != 200 {
+    // Refusals by status are defined for the first two words only.
+    let by_status = matches!(
+        (word, attempt.status),
+        ("malformed", 400 | 413) | ("unauthorized", 401)
+    );
+    if attempt.status != 200 && !by_status {
         findings.push(Finding::fault(
             "http_status",
             question,
@@ -139,8 +183,8 @@ fn honest_or_forged(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<F
             ),
         ));
     }
-    if let Some(recorded) = recorded(evidence, attempt) {
-        repeated(evidence, attempt, recorded, findings);
+    if first_use(evidence, attempt).is_some_and(|first| is_same_press(first, attempt)) {
+        // Compared with the first copy, see `copies`.
         return;
     }
     let expected = expect(evidence, attempt);
@@ -151,12 +195,9 @@ fn honest_or_forged(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<F
             expected.results,
             expected.why
         );
-        findings.push(if word == "applied" && expected.code == "applied_unheard" {
-            // A false statement, but no answer went astray.
-            Finding::fault(expected.code, question, text)
-        } else if word == "applied" {
+        findings.push(if is_effect(word) {
             Finding::wrong(expected.code, question, text)
-        } else if expected.results == ["applied"] {
+        } else if expected.is_open {
             Finding::fault("refused_open", question, text)
         } else {
             Finding::fault("wrong_reason", question, text)
@@ -172,7 +213,12 @@ fn honest_or_forged(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<F
             ),
         ));
     }
-    echo(attempt, question, findings);
+    if let Some(ask) = question.and_then(|question| ask(evidence, question)) {
+        truth::check(evidence, ask, attempt, findings);
+    }
+    if !by_status {
+        echo(attempt, question, findings);
+    }
 }
 
 /// The result names the request and the question it belongs to.
@@ -192,31 +238,6 @@ fn echo(attempt: &Attempt, question: Option<&str>, findings: &mut Vec<Finding>) 
             ),
         ));
     }
-}
-
-fn repeated(
-    evidence: &Evidence,
-    attempt: &Attempt,
-    recorded: &Attempt,
-    findings: &mut Vec<Finding>,
-) {
-    if same_verdict(attempt, recorded) {
-        return;
-    }
-    let text = format!(
-        "press {}: the repeated request got {:?} ({}), the recorded result is {:?} ({})",
-        attempt.press,
-        result(attempt),
-        detail(attempt),
-        result(recorded),
-        detail(recorded)
-    );
-    let question = target(evidence, attempt);
-    findings.push(if result(attempt) == "applied" {
-        Finding::wrong("applied_again", question, text)
-    } else {
-        Finding::fault("repeat_differs", question, text)
-    });
 }
 
 fn expect(evidence: &Evidence, attempt: &Attempt) -> Expected {
@@ -239,16 +260,36 @@ fn expect(evidence: &Evidence, attempt: &Attempt) -> Expected {
 }
 
 fn expect_authorised(evidence: &Evidence, attempt: &Attempt) -> Expected {
+    if first_use(evidence, attempt).is_some() {
+        return Expected::only(
+            "malformed",
+            "number_reused_applied",
+            "this device has used the request number for another answer",
+        );
+    }
+    // Two answers with one number at the same moment: either may be first.
+    let twin = evidence.attempts.iter().any(|other| {
+        has_same_number(other, attempt)
+            && !is_same_press(other, attempt)
+            && other.span.overlaps(attempt.span)
+    });
+    let expected = decided(evidence, attempt);
+    if twin {
+        expected.also(&["malformed"])
+    } else {
+        expected
+    }
+}
+
+fn decided(evidence: &Evidence, attempt: &Attempt) -> Expected {
     let envelope = &attempt.envelope;
     if envelope.host != evidence.hub {
-        let mut expected = Expected::only(
+        return Expected::only(
             "host_unreachable",
             "wrong_host_applied",
             "the answer is for a host nobody knows",
         )
-        .also(&["closed", "unauthorized"]);
-        expected.reasons.push("unknown_question");
-        return expected;
+        .also(&["changed"]);
     }
     let Some(episode) = episode(evidence, &envelope.question) else {
         let mut expected = Expected::only(
@@ -259,15 +300,20 @@ fn expect_authorised(evidence: &Evidence, attempt: &Attempt) -> Expected {
         expected.reasons.push("unknown_question");
         return expected;
     };
+    let ask = ask(evidence, &episode.question);
+    if let Some(words) = ask.and_then(|ask| truth::after_a_cut(evidence, ask, attempt)) {
+        return Expected {
+            results: words,
+            reasons: vec!["unknown_question", "withdrawn", "answered"],
+            code: "outdated_applied",
+            why: "the program was killed while it handed over this answer",
+            is_open: false,
+        };
+    }
     let closers: Vec<Closer<'_>> = closers(evidence, episode)
         .into_iter()
-        .filter(|closer| closer.by.is_none_or(|by| !std::ptr::eq(by, attempt)))
-        .filter(|closer| {
-            // The same press twice at the same moment is one answer.
-            closer
-                .by
-                .is_none_or(|by| by.envelope.request != envelope.request)
-        })
+        // The same press twice at the same moment is one answer.
+        .filter(|closer| closer.by.is_none_or(|by| !is_same_press(by, attempt)))
         .collect();
     let (done, meanwhile): (Vec<_>, Vec<_>) = closers
         .into_iter()
@@ -281,38 +327,44 @@ fn expect_authorised(evidence: &Evidence, attempt: &Attempt) -> Expected {
         for closer in first(&done) {
             expected.reasons.extend(closer.reasons());
         }
-        if attempt_life(evidence, attempt) != episode.life {
-            expected.reasons.extend(["expired", "unknown_question"]);
+        if life_at(evidence, attempt.span.from) != episode.life {
+            expected.reasons.push("unknown_question");
+        }
+        // An answer that comes before the program can know of the terminal may
+        // be handed over; the agent does not take it, and the program says so.
+        let hears_later = ask.is_some_and(|ask| attempt.span.from < ask.known_by)
+            && done.iter().all(|closer| closer.by.is_none());
+        if hears_later {
+            expected = expected.also(&["lost", "unknown"]);
         }
         return expected;
     }
-    let mut expected = expect_open(episode, envelope);
+    let mut expected = expect_open(evidence, episode, envelope);
     let closed_by_us = |closer: &&Closer<'_>| closer.span.from <= attempt.span.to;
     for closer in meanwhile.iter().filter(closed_by_us) {
-        expected.results.extend(["closed", "lost", "unknown"]);
+        expected.results.push("closed");
         expected.reasons.extend(closer.reasons());
         expected.why = "something else closed the question at the same time";
-    }
-    let unheard = ask(evidence, &episode.question)
-        .and_then(|ask| ask.terminal)
-        .is_some_and(|(how, span)| how == Terminal::Close && span.from <= attempt.span.to);
-    if unheard && expected.results.contains(&"applied") {
-        expected.results = vec!["lost", "unknown", "closed"];
-        expected
-            .reasons
-            .extend(["answered_at_terminal", "withdrawn"]);
-        expected.code = "applied_unheard";
-        expected.why = "nobody reads the agent's hook any more";
+        expected.is_open = false;
     }
     expected
 }
 
-fn attempt_life(evidence: &Evidence, attempt: &Attempt) -> usize {
-    life_at(evidence, attempt.span.from)
+/// The answer was right when it was sent: nothing had ended its question, and
+/// it is what the card offers.
+pub fn is_fitting(evidence: &Evidence, attempt: &Attempt) -> bool {
+    let Some(episode) = episode(evidence, &attempt.envelope.question) else {
+        return false;
+    };
+    attempt.envelope.host == evidence.hub
+        && !closers(evidence, episode)
+            .iter()
+            .any(|closer| closer.span.before(attempt.span))
+        && expect_open(evidence, episode, &attempt.envelope).is_open
 }
 
 /// Steps 5 and 6 for a question that is open.
-fn expect_open(episode: &Episode, envelope: &Answer) -> Expected {
+fn expect_open(evidence: &Evidence, episode: &Episode, envelope: &Answer) -> Expected {
     if envelope.digest != episode.card.digest {
         return Expected::only(
             "changed",
@@ -320,26 +372,38 @@ fn expect_open(episode: &Episode, envelope: &Answer) -> Expected {
             "the digest is not the one of the open question",
         );
     }
-    match fits(&episode.card, envelope) {
+    match fits(evidence, episode, envelope) {
+        Fit::NoShape(why) => {
+            Expected::only("malformed", "malformed_applied", why).also(&["not_offered"])
+        }
         Fit::NotOffered(why) => Expected::only("not_offered", "not_offered_applied", why),
         Fit::NeedsMore => Expected::only(
             "needs_more_trust",
             "trust_applied",
             "the level is lower than the need",
         ),
-        Fit::Yes => Expected::only("applied", "", "the question is open and the answer fits"),
+        Fit::Yes => Expected {
+            is_open: true,
+            // Which of the three is right depends on the agent, see `truth`.
+            ..Expected::only("applied", "", "the question is open and the answer fits")
+                .also(&["lost", "unknown"])
+        },
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Fit {
+enum Fit {
     Yes,
+    /// It is no answer at all.
+    NoShape(&'static str),
     NotOffered(&'static str),
     NeedsMore,
 }
 
 /// Step 6: do the choices exist and fit, and is the level enough?
-pub fn fits(card: &Card, envelope: &Answer) -> Fit {
+fn fits(evidence: &Evidence, episode: &Episode, envelope: &Answer) -> Fit {
+    let card: &Card = &episode.card;
+    let call = ask(evidence, &episode.question);
     let level = rank(&envelope.level).unwrap_or_default();
     let mut need = 0;
     if envelope.reply.is_some() {
@@ -347,20 +411,21 @@ pub fn fits(card: &Card, envelope: &Answer) -> Fit {
         let Some(least) = rank(&card.reply) else {
             return Fit::NotOffered("the card accepts no free text");
         };
-        need = least;
+        need = least.max(least_reply());
     } else {
         for (part, answer) in card.parts.iter().zip(&envelope.answers) {
             let words = answer.text.is_some();
+            let count = answer.choices.len();
+            if count == 0 && !words {
+                return Fit::NoShape("a part without an answer");
+            }
             if words && !part.custom {
                 return Fit::NotOffered("this part accepts no own words");
             }
             if words {
-                // Free text needs `unlocked`; the card may ask for more.
-                need = need.max(1).max(rank(&card.reply).unwrap_or_default());
-            }
-            let count = answer.choices.len();
-            if count == 0 && !words {
-                return Fit::NotOffered("a part without an answer");
+                need = need
+                    .max(least_reply())
+                    .max(rank(&card.reply).unwrap_or_default());
             }
             if count + usize::from(words) > 1 && !part.multi {
                 return Fit::NotOffered("two answers where one is allowed");
@@ -370,9 +435,8 @@ pub fn fits(card: &Card, envelope: &Answer) -> Fit {
                     return Fit::NotOffered("a choice that is not on the card");
                 };
                 // A card that asks for too little does not lower the bar.
-                need = need
-                    .max(rank(&choice.need).unwrap_or(2))
-                    .max(least_need(card, choice).unwrap_or(2));
+                let least = least_need(evidence, card, call, choice).unwrap_or(2);
+                need = need.max(rank(&choice.need).unwrap_or(2)).max(least);
             }
         }
     }

@@ -7,13 +7,13 @@
   ],
   "steps": [
     {"do": "ask", "question": "q1", "prompt": {"tool": "edit", "path": "a.txt", "old": "one {mark}", "new": "two {mark}"}},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"},
     {"do": "ask", "question": "q2", "prompt": {"tool": "write", "path": "{mark}.txt", "content": "new {mark}"}},
     {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "deny", "level": "locked"},
     {"do": "send", "press": "p2"},
     {"do": "ask", "question": "q3", "prompt": {"tool": "mcp", "name": "lookup", "arguments": {"query": "{mark}", "limit": 3}}},
-    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "unlocked"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p3"}
   ]
 }

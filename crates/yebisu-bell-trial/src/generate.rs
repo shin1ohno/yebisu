@@ -96,7 +96,8 @@ impl Draw {
         match self.rng.below(100) {
             0..=17 => self.ask(),
             18..=21 => self.burst(),
-            22..=41 => {
+            22..=23 => self.cut(),
+            24..=41 => {
                 if let Some(press) = self.honest() {
                     self.send(press);
                 }
@@ -138,12 +139,19 @@ impl Draw {
             pad_to,
         };
         let options = |count: usize| {
-            ["Left", "右側", "Both", "None of them"][..count]
+            [
+                "Left",
+                "右側",
+                "Both, but only if that is as easy to change later as it is to do now, and not \
+                 otherwise (最後まで読んでください)",
+                "None of them",
+            ][..count]
                 .iter()
                 .map(|label| (*label).to_owned())
                 .collect::<Vec<_>>()
         };
         match self.rng.below(12) {
+            0 if self.rng.chance(40) => bash("git push --force origin {mark}", None),
             0 => bash("echo {mark}", Some(1500)),
             1 => bash("printf '\u{202e}{mark}\u{200b}'", None),
             2 => Prompt::Edit {
@@ -218,6 +226,7 @@ impl Draw {
             agent: Some(agent),
             mark: Some(mark),
             slow_report: false,
+            overtaken: self.rng.chance(6),
             prompt,
         }
     }
@@ -275,13 +284,12 @@ impl Draw {
 
     fn press(&mut self, at: usize, device: &DevicePlan, change: impl FnOnce(&mut Press)) -> String {
         let name = self.new_press();
-        let (pick, need) = self.choice(at);
+        let pick = self.choice(at);
         let level = match self.rng.below(10) {
             0 => Level::Locked,
             1 => Level::Unlocked,
             2 if device.kind.has_presence() => Level::Presence,
-            _ if need == Level::Presence && !device.kind.has_presence() => Level::Unlocked,
-            _ => need,
+            _ => Level::Needed,
         };
         let mut press = Press {
             press: name.clone(),
@@ -303,13 +311,13 @@ impl Draw {
         name
     }
 
-    /// Something the card offers, and the level it needs.
-    fn choice(&mut self, at: usize) -> (Pick, Level) {
+    /// Something the card offers.
+    fn choice(&mut self, at: usize) -> Pick {
         let prompt = self.questions[at].prompt.clone();
         if let Prompt::Choose { questions } = prompt {
             if self.rng.chance(20) {
                 let words = questions.iter().map(|_| "自分の言葉 {mark}".to_owned());
-                return (Pick::Words(words.collect()), Level::Unlocked);
+                return Pick::Words(words.collect());
             }
             let labels = questions
                 .iter()
@@ -326,23 +334,12 @@ impl Draw {
                     labels
                 })
                 .collect();
-            return (Pick::Options(labels), Level::Locked);
+            return Pick::Options(labels);
         }
-        let cut = matches!(
-            prompt,
-            Prompt::Bash {
-                pad_to: Some(_),
-                ..
-            }
-        );
         match self.rng.below(10) {
-            0..=5 if cut => (Pick::Allow, Level::Presence),
-            0..=5 => (Pick::Allow, Level::Unlocked),
-            6..=7 => (Pick::Deny, Level::Locked),
-            _ => (
-                Pick::Reply("まず {mark} を見て".to_owned()),
-                Level::Unlocked,
-            ),
+            0..=5 => Pick::Allow,
+            6..=7 => Pick::Deny,
+            _ => Pick::Reply("まず {mark} を見て".to_owned()),
         }
     }
 

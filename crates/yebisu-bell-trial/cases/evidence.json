@@ -10,7 +10,15 @@
     {"do": "read", "device": "phone", "question": "q1"},
     {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}", "pad_to": 3000}},
     {"do": "read", "device": "phone", "question": "q2"},
-    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "unlocked"},
+    {"do": "ask", "question": "q3", "prompt": {"tool": "edit", "path": "a.txt", "old": "one {mark}\n    two", "new": "one {mark}\n    three"}},
+    {"do": "read", "device": "phone", "question": "q3"},
+    {"do": "ask", "question": "q4", "prompt": {"tool": "write", "path": "{mark}.txt", "content": "first {mark}\n\tsecond"}},
+    {"do": "read", "device": "phone", "question": "q4"},
+    {"do": "ask", "question": "q5", "prompt": {"tool": "mcp", "name": "lookup", "arguments": {"query": "{mark}", "limit": 3}}},
+    {"do": "read", "device": "phone", "question": "q5"},
+    {"do": "ask", "question": "q6", "prompt": {"tool": "plan", "plan": "# {mark}\n\n1. First\n2. Then"}},
+    {"do": "read", "device": "phone", "question": "q6"},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "send", "press": "p1"}
   ]
 }

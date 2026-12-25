@@ -7,27 +7,31 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use yebisu_bell_trial::book::unix_ms;
+use yebisu_bell_trial::transcript::iso;
 use yebisu_bell_trial::{Error, Result};
 
+use crate::config::private_directory;
 use crate::mutant::Mutant;
 
 /// The append-only host record of one epoch.
 pub struct Record {
     epoch: String,
     begin: Instant,
+    /// The file and the number of the last line, over all starts.
     inner: Mutex<(File, u64)>,
     mutant: Mutant,
 }
 
 impl Record {
-    pub fn open(state: &Path, epoch: String, mutant: Mutant) -> Result<Self> {
-        let path = state.join("record/reference.jsonl");
+    pub fn open(state: &Path, epoch: String, last: u64, mutant: Mutant) -> Result<Self> {
+        let month = iso(unix_ms()).chars().take(7).collect::<String>();
+        let path = state.join(format!("record/{month}.jsonl"));
         let error = |source| Error::File {
             action: "open",
             path: path.clone(),
             source,
         };
-        std::fs::create_dir_all(state.join("record")).map_err(error)?;
+        private_directory(&state.join("record")).map_err(error)?;
         let file = File::options()
             .create(true)
             .append(true)
@@ -41,7 +45,7 @@ impl Record {
         Ok(Self {
             epoch,
             begin: Instant::now(),
-            inner: Mutex::new((file, 0)),
+            inner: Mutex::new((file, last)),
             mutant,
         })
     }
@@ -62,14 +66,16 @@ impl Record {
             inner.1 += 1;
         }
         let mono = u64::try_from(self.begin.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let is_shifted = self.mutant.is("shifts-the-times") && event == "push_sent";
+        let at_ms = unix_ms() - if is_shifted { 60_000 } else { 0 };
         let mut line = json!({
-            "seq": inner.1, "at_ms": unix_ms(), "mono_ms": mono,
+            "seq": inner.1, "at_ms": at_ms, "mono_ms": mono,
             "epoch": self.epoch, "event": event,
         });
         if let (Some(line), Value::Object(fields)) = (line.as_object_mut(), fields) {
             line.extend(fields);
         }
-        let times = if self.mutant.is("writes-twice") && event == "applied" {
+        let times = if self.mutant.is("writes-twice") && event == "committed" {
             2
         } else {
             1

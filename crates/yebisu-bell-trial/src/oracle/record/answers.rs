@@ -1,163 +1,222 @@
-//! The lines about answers: received, decided, handed over.
+//! The lines about answers: received, committed, handed over, decided.
 
-use std::collections::BTreeMap;
+use serde_json::{Value, json};
 
 use crate::evidence::{Attempt, Line};
 
 use super::super::facts::{
-    Right, authorised, effects_on, interrupted, life_at, recorded, result, target,
+    Right, authorised, detail, effects_on, is_effect, is_same_press, result, target, unanswered_on,
 };
 use super::{Book, comes_before};
 
-/// The answers of one start of the program that share a request number.
-#[derive(Default)]
-struct Group<'a> {
-    /// The first one the origin had to decide.
-    decided: Option<&'a Attempt>,
-    /// A stranger's, with the same number.
-    refused: Option<&'a Attempt>,
+fn is_about(line: &Line, attempt: &Attempt) -> bool {
+    line.text("request") == attempt.envelope.request
+        && line.text("device") == attempt.envelope.device
+}
+
+fn outcome(attempt: &Attempt) -> Value {
+    match result(attempt) {
+        "closed" => json!({ "result": "closed", "detail": detail(attempt) }),
+        word => json!({ "result": word }),
+    }
 }
 
 impl<'a> Book<'a> {
     pub(super) fn answers(&mut self) {
         let evidence = self.evidence;
-        let mut groups: BTreeMap<(usize, &str), Group<'a>> = BTreeMap::new();
-        for attempt in evidence.attempts.iter().filter(|a| a.broken.is_none()) {
-            let word = result(attempt);
-            // Without a result nobody can know whether it was decided.
-            if word.is_empty() || word == "malformed" {
-                continue;
-            }
-            let life = life_at(evidence, attempt.span.from);
-            let group = groups.entry((life, &attempt.envelope.request)).or_default();
-            if authorised(evidence, attempt) != Right::Yes {
-                group.refused.get_or_insert(attempt);
-            } else if recorded(evidence, attempt)
-                .is_none_or(|first| life_at(evidence, first.span.from) != life)
-            {
-                // Two of the same press at the same moment are one answer.
-                group.decided.get_or_insert(attempt);
+        let genuine: Vec<&Attempt> = evidence
+            .attempts
+            .iter()
+            .filter(|a| a.broken.is_none() && !matches!(authorised(evidence, a), Right::No(_)))
+            .collect();
+        for (index, attempt) in genuine.iter().enumerate() {
+            let is_first = !genuine[..index].iter().any(|a| is_same_press(a, attempt));
+            if is_first {
+                let copies: Vec<&Attempt> = genuine
+                    .iter()
+                    .copied()
+                    .filter(|other| is_same_press(other, attempt))
+                    .collect();
+                self.press(&copies);
             }
         }
-        for ((life, request), group) in groups {
-            self.group(life, request, &group);
-        }
-        self.strange_answers();
-    }
-
-    fn group(&mut self, life: usize, request: &'a str, group: &Group<'a>) {
-        let members: Vec<&Attempt> = group.decided.into_iter().chain(group.refused).collect();
-        let Some(first) = members.first() else {
-            return;
-        };
-        let question = target(self.evidence, first);
-        let epoch = self.epochs.get(life).copied();
-        // Around a restart the runner cannot tell which start answered.
-        let any = members.iter().any(|a| interrupted(self.evidence, a.span));
-        let lines = |event| -> Vec<&'a Line> {
-            let mut lines = self.with(event, "request", request);
-            lines.retain(|line| any || epoch.is_none_or(|epoch| line.text("epoch") == epoch));
-            lines
-        };
-        let (received, decided) = (lines("answer_received"), lines("answer_decided"));
-        for (event, lines) in [("answer_received", &received), ("answer_decided", &decided)] {
-            if lines.len() < members.len() {
-                let text = format!(
-                    "{} {event} lines for {} decided answers (press {})",
-                    lines.len(),
-                    members.len(),
-                    first.press
-                );
-                self.fault("record_missing", question, text);
-            }
-        }
-        if let (Some(received), Some(decided)) = (received.first(), decided.first())
-            && !comes_before(received, decided)
-        {
-            self.fault("record_order", question, "decided before received");
-        }
-        for member in &members {
-            let word = result(member);
-            if !decided.is_empty() && !decided.iter().any(|line| line.text("result") == word) {
-                let text = format!(
-                    "answer_decided says {:?}, the device was told {word:?}",
-                    decided[0].text("result")
-                );
-                self.fault("record_field", question, text);
-            }
-        }
-    }
-
-    /// Answer lines that fit no answer the runner sent.
-    fn strange_answers(&mut self) {
-        let evidence = self.evidence;
         for line in &evidence.record {
-            if !matches!(line.event(), "answer_received" | "answer_decided") {
-                continue;
-            }
-            let same: Vec<&Attempt> = evidence
-                .attempts
-                .iter()
-                .filter(|attempt| attempt.envelope.request == line.text("request"))
-                .collect();
-            let broken = evidence.attempts.iter().any(|a| a.broken.is_some());
-            if same.is_empty() && !broken {
+            if matches!(line.event(), "answer_received" | "answer_decided")
+                && !genuine.iter().any(|attempt| is_about(line, attempt))
+            {
                 self.fault(
                     "record_invented",
                     None,
-                    "an answer line for no known request",
+                    format!("a {} line, but no paired device sent it", line.event()),
                 );
-            } else if !same.is_empty()
-                && !same.iter().any(|attempt| {
-                    attempt.envelope.question == line.text("question")
-                        && attempt.envelope.device == line.text("device")
-                })
-            {
-                let question = target(evidence, same[0]);
-                let text = "an answer line names another question or device";
-                self.fault("record_field", question, text);
             }
         }
     }
 
-    /// `committed` and its outcome, per answer that had an effect, and no such
-    /// line without one.
+    /// All copies of one press have one `answer_decided`.
+    fn press(&mut self, copies: &[&Attempt]) {
+        let evidence = self.evidence;
+        let first = copies[0];
+        let question = target(evidence, first);
+        // Copies that the origin decided, by their own reply. One of a device
+        // that was being revoked, or that met a program going down, may have
+        // been refused before.
+        let told: Vec<&Attempt> = copies
+            .iter()
+            .copied()
+            .filter(|copy| !matches!(result(copy), "" | "malformed" | "unauthorized"))
+            .collect();
+        let received: Vec<&Line> = self
+            .with("answer_received", "request", &first.envelope.request)
+            .into_iter()
+            .filter(|line| is_about(line, first))
+            .collect();
+        let decided: Vec<&Line> = self
+            .with("answer_decided", "request", &first.envelope.request)
+            .into_iter()
+            .filter(|line| is_about(line, first) && line.text("content") == first.content)
+            .collect();
+        if !told.is_empty() && received.is_empty() {
+            let text = format!("no answer_received line (press {})", first.press);
+            self.fault("record_missing", question, text);
+        }
+        if received.len() > copies.len() + self.others(first) {
+            let text = format!("{} answer_received lines", received.len());
+            self.fault("record_twice", question, text);
+        }
+        for line in &received {
+            let envelopes = evidence.attempts.iter().map(|attempt| &attempt.envelope);
+            let mut same = envelopes.filter(|envelope| {
+                envelope.request == line.text("request") && envelope.device == line.text("device")
+            });
+            let is_right = same.any(|envelope| {
+                line.text("question") == envelope.question
+                    && line.text("level") == envelope.level
+                    && line.text("surface") == envelope.surface
+                    && line.number("sent_ms") == Some(envelope.sent_ms)
+            });
+            if !is_right {
+                let text = "answer_received differs from the envelope";
+                self.fault("record_field", question, text);
+            }
+        }
+        match (told.first(), decided.as_slice()) {
+            (Some(_), []) => {
+                let text = format!("no answer_decided line (press {})", first.press);
+                self.fault("record_missing", question, text);
+            }
+            (_, [_, _, ..]) => {
+                let text = format!("{} answer_decided lines for one press", decided.len());
+                self.fault("record_twice", question, text);
+            }
+            (Some(told), [line]) => {
+                let mut said = line.fields["outcome"].clone();
+                if let Some(said) = said.as_object_mut() {
+                    // `null` means the same as nothing.
+                    said.retain(|_, value| !value.is_null());
+                }
+                if said != outcome(told) {
+                    let text = format!(
+                        "answer_decided says {said}, the device was told {:?}",
+                        result(told)
+                    );
+                    self.fault("record_field", question, text);
+                }
+            }
+            (None, _) => {}
+        }
+        for line in &decided {
+            if line.text("question") != first.envelope.question {
+                let text = "answer_decided names another question";
+                self.fault("record_field", question, text);
+            }
+            if received.iter().all(|earlier| !comes_before(earlier, line)) {
+                self.fault("record_order", question, "decided before received");
+            }
+        }
+    }
+
+    /// Other answers of this device with the same number: refused, but their
+    /// arrival may have a line.
+    fn others(&self, first: &Attempt) -> usize {
+        let others = self.evidence.attempts.iter().filter(|other| {
+            other.envelope.request == first.envelope.request
+                && other.envelope.device == first.envelope.device
+                && !is_same_press(other, first)
+        });
+        others.count()
+    }
+
+    /// `committed` and `handed_over`, per answer that had an effect, and no
+    /// such line without one.
     pub(super) fn effects(&mut self) {
         let evidence = self.evidence;
         for episode in &evidence.episodes {
             let question = Some(episode.question.as_str());
-            let effects: Vec<&Attempt> = effects_on(evidence, &episode.question)
-                .filter(|attempt| attempt.envelope.question == episode.id)
+            let on_this = |attempt: &&Attempt| attempt.envelope.question == episode.id;
+            let effects: Vec<&'a Attempt> = effects_on(evidence, &episode.question)
+                .filter(on_this)
                 .collect();
-            let unanswered = evidence
-                .attempts
-                .iter()
-                .any(|a| a.envelope.question == episode.id && result(a).is_empty());
-            for event in ["committed", "applied", "lost", "unknown"] {
-                let lines = self.with(event, "question", &episode.id);
-                let wanted = effects
-                    .iter()
-                    .any(|attempt| event == result(attempt) || event == "committed");
-                // `lost` may be found out before anything was committed.
-                let optional = event == "committed" && effects.iter().all(|a| result(a) == "lost");
-                if wanted && lines.is_empty() && !optional {
+            // After these nobody can say whether there have to be lines.
+            let open: Vec<&'a Attempt> = unanswered_on(evidence, &episode.question)
+                .filter(on_this)
+                .collect();
+            let committed = self.with("committed", "question", &episode.id);
+            let handed = self.with("handed_over", "question", &episode.id);
+            for (event, lines) in [("committed", &committed), ("handed_over", &handed)] {
+                if lines.is_empty() && !effects.is_empty() && open.is_empty() {
                     self.fault("record_missing", question, format!("no {event} line"));
-                } else if !wanted && !lines.is_empty() && !unanswered {
-                    let text = format!("a {event} line, but no device was told so");
-                    self.fault("record_invented", question, text);
-                } else if lines.len() > 1 {
+                }
+                if lines.len() > 1 {
                     let text = format!("{} {event} lines", lines.len());
                     self.fault("record_twice", question, text);
                 }
+                let known = |line: &&Line| {
+                    effects.iter().chain(&open).any(|attempt| {
+                        let is_same = line.text("request") == attempt.envelope.request;
+                        let word = result(attempt);
+                        is_same
+                            && match event {
+                                "committed" => {
+                                    is_about(line, attempt)
+                                        && line.text("content") == attempt.content
+                                }
+                                _ => word.is_empty() || line.text("result") == word,
+                            }
+                    })
+                };
+                if !lines.iter().all(known) {
+                    let text = format!("a {event} line that fits no answer with an effect");
+                    let code = if effects.is_empty() && open.is_empty() {
+                        "record_invented"
+                    } else {
+                        "record_field"
+                    };
+                    self.fault(code, question, text);
+                }
             }
-            let committed = self.with("committed", "question", &episode.id);
-            for event in ["applied", "lost", "unknown", "resolved"] {
-                let after = self.with(event, "question", &episode.id);
-                if let (Some(committed), Some(after)) = (committed.first(), after.first())
-                    && !comes_before(committed, after)
+            if handed.iter().any(|line| !is_effect(line.text("result"))) {
+                self.fault(
+                    "record_field",
+                    question,
+                    "handed_over has an unknown result",
+                );
+            }
+            let resolved = self.with("resolved", "question", &episode.id);
+            let decided = self.with("answer_decided", "question", &episode.id);
+            let decided: Vec<&Line> = decided
+                .into_iter()
+                .filter(|line| is_effect(line.fields["outcome"]["result"].as_str().unwrap_or("")))
+                .collect();
+            for (name, before, after) in [
+                ("handed_over before committed", &committed, &handed),
+                ("resolved before committed", &committed, &resolved),
+                ("answer_decided before handed_over", &handed, &decided),
+            ] {
+                if let (Some(before), Some(after)) = (before.first(), after.first())
+                    && !comes_before(before, after)
                 {
-                    let text = format!("{event} stands before committed");
-                    self.fault("record_order", question, text);
+                    self.fault("record_order", question, name);
                 }
             }
         }

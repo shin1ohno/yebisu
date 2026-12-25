@@ -25,7 +25,7 @@ pub async fn run(world: &Arc<World>, schedule: &Schedule) -> Result<()> {
     for step in &schedule.steps {
         match step {
             Step::Together { steps } => together(world, steps).await?,
-            step => single(world, step, None).await?,
+            step => single(world, step, None, false).await?,
         }
         world.revive().await?;
     }
@@ -34,6 +34,14 @@ pub async fn run(world: &Arc<World>, schedule: &Schedule) -> Result<()> {
 
 /// Every step waits at one gate; connections are opened before it.
 async fn together(world: &Arc<World>, steps: &[Step]) -> Result<()> {
+    if steps
+        .iter()
+        .any(|step| matches!(step, Step::Restart { .. }))
+    {
+        // What happened before the race must be in the record; only the race
+        // itself is open.
+        world.settle().await;
+    }
     let gate = Arc::new(Barrier::new(steps.len()));
     let mut running = JoinSet::new();
     for step in steps {
@@ -44,13 +52,17 @@ async fn together(world: &Arc<World>, steps: &[Step]) -> Result<()> {
                 _ => None,
             };
             gate.wait().await;
-            single(&world, &step, ready).await
+            single(&world, &step, ready, true).await
         });
     }
+    // All of them end before a failure is reported: an answer that is under way
+    // must not be forgotten.
+    let mut outcome = Ok(());
     while let Some(done) = running.join_next().await {
-        done.map_err(|_| Error::Task)??;
+        let done = done.map_err(|_| Error::Task).flatten();
+        outcome = outcome.and(done);
     }
-    Ok(())
+    outcome
 }
 
 async fn connect(world: &World, press: &str) -> Option<Ready> {
@@ -59,7 +71,7 @@ async fn connect(world: &World, press: &str) -> Option<Ready> {
     device.client().ok()?.ready().await.ok()
 }
 
-async fn single(world: &Arc<World>, step: &Step, ready: Option<Ready>) -> Result<()> {
+async fn single(world: &Arc<World>, step: &Step, ready: Option<Ready>, racing: bool) -> Result<()> {
     match step {
         // Checked by `Schedule::check`: groups do not nest.
         Step::Together { .. } => Err(Error::Shape("a schedule without nested groups")),
@@ -102,7 +114,8 @@ async fn single(world: &Arc<World>, step: &Step, ready: Option<Ready>) -> Result
             Ok(())
         }
         Step::Expire { question } => events::expire(world, question).await,
-        Step::Restart { how } => events::restart(world, *how).await,
+        Step::Restart { how } => events::restart(world, *how, racing).await,
+        Step::Cut { press, at } => events::cut(world, press, *at).await,
         Step::Revoke { device, by_itself } => events::revoke(world, device, *by_itself).await,
         Step::Pair { device, confirm } => world.pair(device, *confirm).await,
         Step::Hold { device } => {
@@ -197,7 +210,7 @@ async fn start(world: &Arc<World>, ask: &Ask) -> Result<()> {
         agents.values().filter(same).cloned().collect()
     });
     let limit = Instant::now() + Duration::from_millis(world.profile.settle_ms);
-    while Instant::now() < limit && earlier.iter().any(|agent| agent.is_answered(&world.book)) {
+    while Instant::now() < limit && earlier.iter().any(|agent| agent.is_answered()) {
         sleep(Duration::from_millis(2)).await;
     }
     drop(earlier);
@@ -207,7 +220,8 @@ async fn start(world: &Arc<World>, ask: &Ask) -> Result<()> {
         question: &ask.question,
         agent: name,
         mark: &mark,
-        slow_report: ask.slow_report,
+        slow: ask.slow_report,
+        overtaken: ask.overtaken,
     };
     let agent = Agent::ask(place, built, named, world.book.clone()).await?;
     locked(&world.agents, |agents| {
@@ -346,7 +360,7 @@ async fn press(world: &World, plan: &Press) -> Result<()> {
     }
     match envelope(&device, &card, &plan, borrowed) {
         Ok(envelope) => {
-            device.pressed(&card.question);
+            device.note(&card.question, "pressed");
             let pressed = Pressed {
                 device: plan.device.clone(),
                 envelope,
@@ -370,7 +384,7 @@ fn mark_words(pick: &Pick, mark: &str) -> Pick {
     }
 }
 
-async fn send(world: &World, press: &str, ready: Option<Ready>) -> Result<()> {
+pub async fn send(world: &World, press: &str, ready: Option<Ready>) -> Result<()> {
     let Some(pressed) = locked(&world.presses, |presses| presses.get(press).cloned()) else {
         // The press itself was impossible and is reported already.
         return Ok(());
@@ -407,14 +421,24 @@ pub async fn post_answer(
     let client = world.device(sent.device)?.client()?;
     let call = Call::post("/v1/answer", body).bearer(sent.bearer);
     let from = world.book.now();
-    let reply = match ready {
-        Some(ready) => ready.call(call).await,
-        None => client.call(call).await,
+    let mut reply = match ready {
+        Some(ready) => ready.call(call.clone()).await,
+        None => client.call(call.clone()).await,
     };
+    // The same bytes again, as the contract tells a device to do. The program
+    // sees one press.
+    for _ in 0..3 {
+        let Some(pause) = reply.as_ref().ok().and_then(Reply::pause) else {
+            break;
+        };
+        sleep(pause).await;
+        reply = client.call(call.clone()).await;
+    }
     let to = world.book.now();
     let reply = reply.unwrap_or(Reply {
         status: 0,
         body: Vec::new(),
+        retry_after: None,
     });
     world.book.with(|evidence| {
         evidence.attempts.push(Attempt {
@@ -423,6 +447,7 @@ pub async fn post_answer(
             envelope: sent.envelope.clone(),
             broken: sent.broken.map(str::to_owned),
             genuine: None,
+            content: String::new(),
             span: Span { from, to },
             status: reply.status,
             verdict: serde_json::from_slice::<Verdict>(&reply.body).ok(),

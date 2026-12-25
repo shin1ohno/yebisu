@@ -14,7 +14,8 @@ use crate::client::{Call, Client, Reply};
 use crate::device::Device;
 use crate::profile::Profile;
 use crate::program::Launcher;
-use crate::wire::frame::{b64, unb64, unhex};
+use crate::wire::frame::{Frame, b64, unb64, unhex};
+use crate::wire::keys::Key;
 use crate::{Error, Result};
 
 const LONGEST_OUTPUT: usize = 256 * 1024;
@@ -23,11 +24,8 @@ const LONGEST_OUTPUT: usize = 256 * 1024;
 pub struct Offer {
     child: Child,
     input: Option<ChildStdin>,
-    output: Arc<Mutex<String>>,
     pub token: String,
     pub pin: [u8; 32],
-    /// Output before this position belongs to the code, not to the digits.
-    seen: usize,
 }
 
 pub enum Outcome {
@@ -68,10 +66,8 @@ impl Offer {
                 return Ok(Self {
                     child,
                     input,
-                    output,
                     token,
                     pin,
-                    seen: text.len(),
                 });
             }
             if Instant::now() > deadline {
@@ -94,13 +90,27 @@ impl Offer {
             "keys": keys,
             "seal": b64(&device.seal.public()),
         });
-        client
-            .call(Call::post("/v1/pair/claim", serde_json::to_vec(&body)?))
-            .await
+        let body = serde_json::to_vec(&body)?;
+        client.patient(Call::post("/v1/pair/claim", body)).await
     }
 
-    /// Compares the digits as a person does and answers at the hub, then waits
-    /// for what the device learns.
+    /// Whether the hub's six digits are those of the keys this device sent.
+    pub fn is_code(&self, device: &Device, claimed: &Value) -> bool {
+        let token = unb64(&self.token);
+        let nonce = claimed["nonce"].as_str().and_then(unb64);
+        token.zip(nonce).is_some_and(|(token, nonce)| {
+            let presence = device.presence.as_ref().map(Key::public);
+            let keys = [
+                device.everyday.public(),
+                presence.unwrap_or_default(),
+                device.seal.public(),
+            ];
+            claimed["code"] == six_digits(&token, &keys, &nonce).as_str()
+        })
+    }
+
+    /// Types the device's digits at the hub, or others, then waits for what the
+    /// device learns.
     pub async fn settle(
         mut self,
         profile: &Profile,
@@ -113,27 +123,17 @@ impl Offer {
             .json()
             .filter(|_| claimed.is_success())
             .ok_or(Error::Pairing("the claim was refused"))?;
-        let claim = body[&profile.claim_field]
-            .as_str()
-            .ok_or(Error::Pairing("the claim has no number"))?
-            .to_owned();
-        let shown = self.wait_for_digits(Duration::from_secs(2)).await;
-        let digits = body[&profile.digits_field].as_str().map(str::to_owned);
-        if let (Some(hub), Some(phone)) = (&shown, &digits)
-            && hub != phone
-        {
-            return Err(Error::Pairing("hub and device show different digits"));
+        let text = |name: &str| body[name].as_str().map(str::to_owned);
+        let claim = text("claim").ok_or(Error::Pairing("the claim has no number"))?;
+        let mut digits = text("code").ok_or(Error::Pairing("the claim has no digits"))?;
+        if !confirm {
+            let last = if digits.ends_with('1') { '2' } else { '1' };
+            digits.pop();
+            digits.push(last);
         }
-        // A hub that shows the digits asks whether they are equal; a hub that
-        // shows none wants them typed in.
-        let line = match (confirm, shown, digits) {
-            (false, ..) => "no\n".to_owned(),
-            (true, None, Some(digits)) => format!("{digits}\n"),
-            (true, ..) => "yes\n".to_owned(),
-        };
         if let Some(input) = &mut self.input {
             // If the command has ended, the claim's state below tells why.
-            let _ = input.write_all(line.as_bytes()).await;
+            let _ = input.write_all(format!("{digits}\n").as_bytes()).await;
             let _ = input.flush().await;
         }
         let outcome = wait_for_decision(client, &claim, limit).await;
@@ -141,18 +141,16 @@ impl Offer {
         let _ = tokio::time::timeout(Duration::from_secs(3), self.child.wait()).await;
         outcome
     }
+}
 
-    async fn wait_for_digits(&self, limit: Duration) -> Option<String> {
-        let deadline = Instant::now() + limit;
-        while Instant::now() < deadline {
-            let text = snapshot(&self.output);
-            if let Some(digits) = text.get(self.seen..).and_then(find_digits) {
-                return Some(digits);
-            }
-            sleep(Duration::from_millis(5)).await;
-        }
-        None
+/// `keys`: everyday, presence or empty, seal.
+pub fn six_digits(token: &[u8], keys: &[Vec<u8>; 3], nonce: &[u8]) -> String {
+    let mut frame = Frame::new("yebisu-bell-pair-v1").bytes(token);
+    for key in keys {
+        frame = frame.bytes(key);
     }
+    let [a, b, c, d, ..] = frame.bytes(nonce).sha256();
+    format!("{:06}", u32::from_be_bytes([a, b, c, d]) % 1_000_000)
 }
 
 async fn wait_for_decision(client: &Client, claim: &str, limit: Duration) -> Result<Outcome> {
@@ -161,7 +159,7 @@ async fn wait_for_decision(client: &Client, claim: &str, limit: Duration) -> Res
     while Instant::now() < deadline {
         let reply = client.call(Call::get(&path)).await?;
         let body = reply.json().unwrap_or_default();
-        match word(&body, &["waiting", "approved", "denied", "expired"]) {
+        match body["state"].as_str() {
             Some("approved") => {
                 let device = body["device"]
                     .as_str()
@@ -175,15 +173,6 @@ async fn wait_for_decision(client: &Client, claim: &str, limit: Duration) -> Res
         }
     }
     Err(Error::Pairing("the claim was never decided"))
-}
-
-/// The contract names these words but not the field they stand in.
-fn word<'a>(body: &Value, words: &[&'a str]) -> Option<&'a str> {
-    let fields = body.as_object()?;
-    words
-        .iter()
-        .find(|word| fields.values().any(|value| value.as_str() == Some(word)))
-        .copied()
 }
 
 fn snapshot(output: &Mutex<String>) -> String {
@@ -211,31 +200,5 @@ pub fn find_code(text: &str) -> Option<(String, [u8; 32])> {
             .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
             .map(str::to_owned)
     };
-    let pin = field("fp")?;
-    let pin = unhex(&pin.replace(':', "").to_ascii_lowercase())
-        .or_else(|| unb64(&pin)?.try_into().ok())?;
-    Some((field("t")?, pin))
-}
-
-/// Six digits that stand alone, also when written as `123 456`.
-pub fn find_digits(text: &str) -> Option<String> {
-    let mut run = String::new();
-    let mut gap = false;
-    for c in text.chars().chain(['\n']) {
-        match c {
-            '0'..='9' => {
-                run.push(c);
-                gap = false;
-            }
-            ' ' if run.len() == 3 && !gap => gap = true,
-            _ => {
-                if run.len() == 6 && !c.is_alphanumeric() {
-                    return Some(run);
-                }
-                run.clear();
-                gap = false;
-            }
-        }
-    }
-    None
+    Some((field("t")?, unhex(&field("fp")?)?))
 }

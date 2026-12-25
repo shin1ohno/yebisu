@@ -1,9 +1,23 @@
 //! Small questions about the evidence that several checks ask.
 
-use crate::evidence::{AskFacts, Attempt, DeviceFacts, Episode, Evidence, Span};
+use crate::evidence::{AskFacts, Attempt, DeviceFacts, Episode, Evidence, Micros, Span};
 use crate::wire::answer::Answer;
 use crate::wire::frame::unb64;
 use crate::wire::keys::verify;
+
+/// Works out once what is asked for often.
+pub fn prepare(evidence: &mut Evidence) {
+    let devices = evidence.devices.clone();
+    for attempt in &mut evidence.attempts {
+        let envelope = &attempt.envelope;
+        attempt.content = envelope.content().unwrap_or_default();
+        attempt.genuine = Some(
+            devices
+                .iter()
+                .any(|device| device.id == envelope.device && is_genuine(device, envelope)),
+        );
+    }
+}
 
 pub fn episode<'a>(evidence: &'a Evidence, id: &str) -> Option<&'a Episode> {
     evidence.episodes.iter().find(|episode| episode.id == id)
@@ -52,47 +66,62 @@ pub fn is_effect(word: &str) -> bool {
     matches!(word, "applied" | "unknown" | "lost")
 }
 
-/// Answers on this question that did something, by the program's own words. A
-/// repeated request only repeats a word; it does nothing.
+/// One press of a person: its copies share every signed byte.
+pub fn is_same_press(one: &Attempt, other: &Attempt) -> bool {
+    has_same_number(one, other) && one.content == other.content
+}
+
+pub fn has_same_number(one: &Attempt, other: &Attempt) -> bool {
+    one.envelope.request == other.envelope.request && one.envelope.device == other.envelope.device
+}
+
+/// Answers on this question that did something, by the program's own words. Of
+/// several copies of one press only the first: the others repeat its result.
 pub fn effects_on<'a>(
     evidence: &'a Evidence,
     question: &'a str,
 ) -> impl Iterator<Item = &'a Attempt> {
     attempts_on(evidence, question)
         .filter(|attempt| is_effect(result(attempt)))
-        .filter(|attempt| recorded(evidence, attempt).is_none())
+        .filter(|attempt| {
+            let earlier = |other: &Attempt| {
+                is_effect(result(other))
+                    && is_same_press(other, attempt)
+                    && (other.span.to, std::ptr::from_ref(other))
+                        < (attempt.span.to, std::ptr::from_ref(*attempt))
+            };
+            !evidence.attempts.iter().any(earlier)
+        })
 }
 
-/// An earlier, finished answer with the same request number, whose result has
-/// to come back unchanged. Refusals before step 3 are not remembered: else an
-/// attacker could spend the numbers of a real device.
-///
-/// The contract leaves two things open: whether another device may use the same
-/// number, and whether the memory survives a restart. In these cases the
-/// program may do either, and what it answered shows what it did.
-pub fn recorded<'a>(evidence: &'a Evidence, attempt: &Attempt) -> Option<&'a Attempt> {
-    if authorised(evidence, attempt) != Right::Yes {
-        return None;
-    }
-    evidence.attempts.iter().find(|other| {
-        other.broken.is_none()
-            && other.envelope.request == attempt.envelope.request
-            && other.span.before(attempt.span)
-            && !matches!(result(other), "" | "malformed" | "unauthorized")
-            && authorised(evidence, other) == Right::Yes
-            && (must_remember(evidence, other, attempt) || same_verdict(other, attempt))
+/// Answers whose reply never came because the program was killed meanwhile.
+/// Nobody was told what became of them; the agent may have taken one.
+pub fn unanswered_on<'a>(
+    evidence: &'a Evidence,
+    question: &'a str,
+) -> impl Iterator<Item = &'a Attempt> {
+    attempts_on(evidence, question).filter(|attempt| {
+        attempt.broken.is_none()
+            && result(attempt).is_empty()
+            && matches!(authorised(evidence, attempt), Right::Yes | Right::Perhaps)
     })
 }
 
-fn must_remember(evidence: &Evidence, first: &Attempt, again: &Attempt) -> bool {
-    first.envelope.device == again.envelope.device
-        && life_at(evidence, first.span.from) == life_at(evidence, again.span.from)
+/// An answer that was decided before with the same number of the same device.
+/// Results that say nobody looked at a question are not remembered: else a
+/// stranger could use up the numbers of a real device.
+pub fn first_use<'a>(evidence: &'a Evidence, attempt: &Attempt) -> Option<&'a Attempt> {
+    evidence.attempts.iter().find(|other| {
+        other.broken.is_none()
+            && has_same_number(other, attempt)
+            && other.span.before(attempt.span)
+            && is_remembered(result(other))
+            && authorised(evidence, other) == Right::Yes
+    })
 }
 
-/// The same words about the same question.
-pub fn same_verdict(one: &Attempt, other: &Attempt) -> bool {
-    let place = |attempt: &Attempt| attempt.verdict.as_ref().and_then(|v| v.question.clone());
-    result(one) == result(other) && detail(one) == detail(other) && place(one) == place(other)
+pub fn is_remembered(word: &str) -> bool {
+    !matches!(word, "" | "malformed" | "unauthorized" | "host_unreachable")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,10 +180,22 @@ pub fn interrupted(evidence: &Evidence, span: Span) -> bool {
 }
 
 /// Which start of the program was running at this time.
-pub fn life_at(evidence: &Evidence, at: u64) -> usize {
+pub fn life_at(evidence: &Evidence, at: Micros) -> usize {
     evidence
         .lives
         .iter()
         .rposition(|life| life.start.from <= at)
         .unwrap_or_default()
+}
+
+/// The program ran at this time, and then had the time to write down what it
+/// had learned: the runner waited for it. What happens in a race with a
+/// restart, or after the runner last waited, may be missing.
+pub fn is_due(evidence: &Evidence, at: Micros) -> bool {
+    evidence
+        .lives
+        .get(life_at(evidence, at))
+        .is_some_and(|life| {
+            life.start.to <= at && life.settled.is_some_and(|settled| at <= settled)
+        })
 }

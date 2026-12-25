@@ -5,17 +5,16 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hyper::Method;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::apple::Parcel;
 use crate::book::{Book, unix_ms};
 use crate::client::{Call, Client, Reply};
 use crate::directory;
-use crate::evidence::{Finding, ReceiptFacts};
-use crate::profile::{Profile, fill};
-use crate::schedule::{DevicePlan, Order};
+use crate::evidence::{Finding, ReceiptFacts, Span};
+use crate::schedule::{DevicePlan, Kind, Order};
 use crate::wire::card::Card;
-use crate::wire::frame::{Frame, b64, hex, unb64, unhex};
+use crate::wire::frame::{Frame, b64, hex, unb64};
 use crate::wire::keys::Key;
 use crate::wire::receipt::{Clock, Receipt, signed_bytes};
 use crate::wire::seal::{ALERT, open};
@@ -27,7 +26,6 @@ pub struct Device {
     pub presence: Option<Key>,
     pub seal: Key,
     book: Arc<Book>,
-    profile: Arc<Profile>,
     state: Mutex<State>,
 }
 
@@ -46,6 +44,8 @@ struct State {
     pending: Vec<(Receipt, bool)>,
     last_batch: Vec<(Receipt, bool)>,
     session: Option<String>,
+    /// Identifiers of agents in the last state, those with a terminal first.
+    agents: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -55,7 +55,7 @@ struct Shown {
 }
 
 impl Device {
-    pub fn new(plan: DevicePlan, book: Arc<Book>, profile: Arc<Profile>) -> Result<Self> {
+    pub fn new(plan: DevicePlan, book: Arc<Book>) -> Result<Self> {
         let presence = plan.kind.has_presence().then(Key::new).transpose()?;
         let clock_ms = plan.clock_ms;
         Ok(Self {
@@ -64,7 +64,6 @@ impl Device {
             presence,
             seal: Key::new()?,
             book,
-            profile,
             state: Mutex::new(State {
                 clock_ms,
                 ..State::default()
@@ -148,11 +147,11 @@ impl Device {
         }) {
             return;
         }
-        let Some(plain) = open(&self.seal, ALERT, &parcel.sealed)
+        let plain = open(&self.seal, ALERT, &parcel.sealed)
             .and_then(|plain| serde_json::from_slice::<Value>(&plain).ok())
-        else {
-            // Without the content the device knows no push number, so there is
-            // nothing it could write into a receipt.
+            .filter(|plain| plain["push"] == parcel.push.as_str());
+        let Some(plain) = plain else {
+            self.receipt(&parcel.push, None, "received", parcel.real);
             if parcel.real {
                 self.book.find(Finding::fault(
                     "push_sealed",
@@ -163,43 +162,44 @@ impl Device {
             return;
         };
         let text = |name: &str| plain[name].as_str().unwrap_or_default().to_owned();
-        let (push, question) = (text("push"), text("question"));
+        let question = text("question");
         let seq = plain["seq"].as_u64().unwrap_or_default();
         let card: Option<Card> = serde_json::from_value(plain["card"].clone()).ok();
-        let opened = card.as_ref().is_none_or(Card::is_genuine);
-        self.receipt(&push, &question, "received", opened, parcel.real);
+        let is_good = card.as_ref().is_none_or(Card::is_genuine);
+        let named = is_good.then_some(question.as_str());
+        self.receipt(&parcel.push, named, "received", parcel.real);
         let first = self.with(|state| {
             let newest = state.handled.entry(question.clone()).or_default();
             let is_new = seq > *newest;
             *newest = seq.max(*newest);
             is_new
         });
-        let Some(card) = card.filter(|_| opened) else {
+        // Without a card, as after a `brief`, the app loads it when it opens.
+        let Some(card) = card.filter(|_| is_good) else {
             return;
         };
         if !parcel.real {
             self.with(|state| state.fooled.insert(question, card));
         } else if first && text("type") == "ask" {
-            self.with(|state| {
-                state.shown.insert(
-                    question,
-                    Shown {
-                        card,
-                        push: Some(push),
-                    },
-                )
-            });
+            let push = Some(parcel.push);
+            self.with(|state| state.shown.insert(question, Shown { card, push }));
         }
     }
 
-    fn receipt(&self, push: &str, question: &str, event: &str, opened: bool, real: bool) {
+    /// `question` is `None` when the push did not open.
+    fn receipt(&self, push: &str, question: Option<&str>, event: &str, real: bool) {
+        let surface = match (event, self.plan.kind) {
+            ("received", _) => "extension",
+            (_, Kind::Watch) => "watch_app",
+            _ => "app",
+        };
         let receipt = Receipt {
             push: push.to_owned(),
-            question: question.to_owned(),
+            question: question.map(str::to_owned),
             event: event.to_owned(),
             at_ms: self.now_ms(),
-            opened,
-            surface: self.plan.kind.word().to_owned(),
+            opened: question.is_some(),
+            surface: surface.to_owned(),
         };
         self.with(|state| state.pending.push((receipt, real)));
     }
@@ -220,7 +220,9 @@ impl Device {
         })
     }
 
-    pub fn pressed(&self, question: &str) {
+    /// The app showed this question, or a person answered it there. One that
+    /// the device knows only from the state has no push and gets no receipt.
+    pub fn note(&self, question: &str, event: &str) {
         let push = self.with(|state| {
             state
                 .shown
@@ -228,7 +230,7 @@ impl Device {
                 .and_then(|shown| shown.push.clone())
         });
         if let Some(push) = push {
-            self.receipt(&push, question, "pressed", true, true);
+            self.receipt(&push, Some(question), event, true);
         }
     }
 
@@ -239,53 +241,31 @@ impl Device {
         Ok(reply
             .json()
             .filter(|_| reply.is_success())
-            .and_then(|body| body[&self.profile.token_field].as_str().map(str::to_owned)))
+            .and_then(|body| body["token"].as_str().map(str::to_owned)))
     }
 
-    pub async fn challenge(&self) -> Result<String> {
-        let body = fill(
-            &self.profile.challenge_body,
-            &[("device", &hex(&self.id()))],
-        );
-        let reply = self
-            .client()?
-            .call(Call::post(
-                "/v1/session/challenge",
-                serde_json::to_vec(&body)?,
-            ))
-            .await?;
-        reply
-            .json()
-            .and_then(|body| {
-                body[&self.profile.challenge_field]
-                    .as_str()
-                    .map(str::to_owned)
-            })
+    pub async fn challenge(&self) -> Result<Challenge> {
+        let body = serde_json::to_vec(&json!({ "device": hex(&self.id()) }))?;
+        let call = Call::post("/v1/session/challenge", body);
+        let reply = self.client()?.patient(call).await?;
+        let body = reply.json().unwrap_or_default();
+        let text = |name: &str| body[name].as_str().map(str::to_owned);
+        text("challenge")
+            .zip(text("nonce").and_then(|nonce| unb64(&nonce)))
+            .map(|(name, nonce)| Challenge { name, nonce })
             .ok_or(Error::Shape("the session challenge"))
     }
 
-    pub async fn answer_challenge(&self, key: &Key, challenge: &str) -> Result<Reply> {
-        let mut frame = Frame::new("yebisu-bell-session-v1");
-        for field in &self.profile.session_signed {
-            frame = match field.as_str() {
-                "hub" => frame.bytes(&self.hub()),
-                "device" => frame.bytes(&self.id()),
-                "challenge" => frame.bytes(&decoded(challenge)?),
-                "challenge_text" => frame.text(challenge),
-                other => return Err(Error::Usage(format!("unknown session field {other}"))),
-            };
-        }
-        let body = fill(
-            &self.profile.session_body,
-            &[
-                ("device", &hex(&self.id())),
-                ("challenge", challenge),
-                ("signature", &b64(&key.sign(&frame.done()))),
-            ],
-        );
-        self.client()?
-            .call(Call::post("/v1/session", serde_json::to_vec(&body)?))
-            .await
+    pub async fn answer_challenge(&self, key: &Key, challenge: &Challenge) -> Result<Reply> {
+        let frame = Frame::new("yebisu-bell-session-v1")
+            .bytes(&self.hub())
+            .bytes(&self.id())
+            .bytes(&challenge.nonce);
+        let body = json!({
+            "challenge": challenge.name, "signature": b64(&key.sign(&frame.done())),
+        });
+        let call = Call::post("/v1/session", serde_json::to_vec(&body)?);
+        self.client()?.patient(call).await
     }
 
     /// The token of this device's session; opens one when there is none.
@@ -305,9 +285,10 @@ impl Device {
         self.with(|state| state.session = None);
     }
 
-    pub async fn register_push(&self, body: &Value) -> Result<()> {
+    pub async fn register_push(&self, alert: &str) -> Result<()> {
         let token = self.bearer().await?;
-        let call = Call::send(Method::PUT, "/v1/push", serde_json::to_vec(body)?);
+        let body = json!({ "environment": "production", "alert": alert });
+        let call = Call::send(Method::PUT, "/v1/push", serde_json::to_vec(&body)?);
         let reply = self.client()?.call(call.bearer(Some(&token))).await?;
         if reply.is_success() {
             Ok(())
@@ -331,8 +312,9 @@ impl Device {
             .json()
             .filter(|_| reply.is_success())
             .ok_or(Error::Shape("GET /v1/state"))?;
-        let mut cards = Vec::new();
-        collect_cards(&state, &mut cards);
+        self.agents(&state);
+        let cards: Vec<Card> = serde_json::from_value(state["cards"].clone())
+            .map_err(|_| Error::Shape("the cards of GET /v1/state"))?;
         for card in &cards {
             directory::observe(&self.book, card);
             if card.is_genuine() {
@@ -354,8 +336,32 @@ impl Device {
         Ok(cards.into_iter().map(|card| card.question).collect())
     }
 
+    /// The agents of the last state, for typing into one of them.
+    fn agents(&self, state: &Value) {
+        let mut found = Vec::new();
+        collect_agents(state, &mut found);
+        self.with(|state| state.agents = found);
+    }
+
+    pub fn known_agent(&self) -> Option<String> {
+        self.with(|state| state.agents.first().cloned())
+    }
+
+    async fn compare_clocks(&self) -> Result<Clock> {
+        let sent_ms = self.now_ms();
+        let begin = std::time::Instant::now();
+        let reply = self.client()?.call(Call::get("/v1/ping")).await?;
+        let round_trip_ms = u64::try_from(begin.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let hub_ms = reply.json().and_then(|body| body["now_ms"].as_u64());
+        Ok(Clock {
+            sent_ms,
+            hub_ms: hub_ms.ok_or(Error::Shape("GET /v1/ping"))?,
+            round_trip_ms,
+        })
+    }
+
     async fn state(&self, token: &str) -> Result<Reply> {
-        let call = Call::get("/v1/state?since=0&wait=0").bearer(Some(token));
+        let call = Call::get("/v1/state").bearer(Some(token));
         self.client()?.call(call).await
     }
 
@@ -376,35 +382,36 @@ impl Device {
         let receipts = serde_json::to_string(&receipts)?;
         let (hub, device) = (self.hub(), self.id());
         let signature = b64(&key.sign(&signed_bytes(&hub, &device, receipts.as_bytes())));
-        let now = self.now_ms();
-        let clock = serde_json::to_string(&Clock {
-            sent_ms: now,
-            hub_ms: unix_ms(),
-            round_trip_ms: 1,
-        })?;
+        let clock = self.compare_clocks().await?;
+        let from = self.book.now();
         // Written by hand so that the signed array stands in the body exactly
         // as it was hashed.
         let body = format!(
-            "{{\"v\":1,\"device\":\"{}\",\"receipts\":{receipts},\"clock\":{clock},\
+            "{{\"v\":1,\"device\":\"{}\",\"receipts\":{receipts},\"clock\":{},\
              \"signature\":\"{signature}\"}}",
-            hex(&device)
+            hex(&device),
+            serde_json::to_string(&clock)?
         );
-        let reply = self
-            .client()?
-            .call(Call::post("/v1/receipts", body.into_bytes()))
-            .await?;
-        // A refusal may be a 200 with the word in the body, as for answers.
-        let acknowledged = reply.is_success()
-            && reply
-                .json()
-                .is_none_or(|body| body["result"] != "unauthorized");
+        let call = Call::post("/v1/receipts", body.into_bytes());
+        let reply = self.client()?.patient(call).await?;
+        let sent = Span {
+            from,
+            to: self.book.now(),
+        };
+        let acknowledged = reply.is_success();
         self.book.with(|evidence| {
             for (receipt, real) in &batch {
                 evidence.receipts.push(ReceiptFacts {
                     device: self.plan.name.clone(),
                     push: receipt.push.clone(),
-                    question: receipt.question.clone(),
+                    question: receipt.question.clone().unwrap_or_default(),
                     event: receipt.event.clone(),
+                    device_ms: receipt.at_ms,
+                    opened: receipt.opened,
+                    surface: receipt.surface.clone(),
+                    offset_ms: clock.offset_ms(),
+                    error_ms: clock.error_ms(),
+                    sent,
                     real: *real,
                     genuine,
                     acknowledged,
@@ -423,31 +430,29 @@ impl Device {
     }
 }
 
-/// The contract's rule for binary values, or hex as for identifiers.
-fn decoded(challenge: &str) -> Result<Vec<u8>> {
-    unhex::<32>(challenge)
-        .map(Vec::from)
-        .or_else(|| unhex::<16>(challenge).map(Vec::from))
-        .or_else(|| unb64(challenge))
-        .ok_or(Error::Shape("the session challenge"))
+/// A nonce to sign, and the name it goes by.
+pub struct Challenge {
+    name: String,
+    nonce: Vec<u8>,
 }
 
-/// Every object that looks like a card, wherever it stands: the contract does
-/// not name the fields of `GET /v1/state`.
-fn collect_cards(value: &Value, found: &mut Vec<Card>) {
+/// The agents of a state, wherever its hosts list them.
+fn collect_agents(value: &Value, found: &mut Vec<String>) {
     match value {
         Value::Object(fields) => {
-            if fields.contains_key("digest") && fields.contains_key("parts") {
-                if let Ok(card) = serde_json::from_value::<Card>(value.clone())
-                    && unhex::<16>(&card.question).is_some()
-                {
-                    found.push(card);
+            let agents = fields.get("agents").and_then(Value::as_array);
+            for agent in agents.into_iter().flatten() {
+                if let Some(id) = agent["id"].as_str() {
+                    let has_terminal = agent["terminal"] == true;
+                    let at = if has_terminal { 0 } else { found.len() };
+                    found.insert(at, id.to_owned());
                 }
-            } else {
-                fields.values().for_each(|item| collect_cards(item, found));
+            }
+            for item in fields.values() {
+                collect_agents(item, found);
             }
         }
-        Value::Array(items) => items.iter().for_each(|item| collect_cards(item, found)),
+        Value::Array(items) => items.iter().for_each(|item| collect_agents(item, found)),
         _ => {}
     }
 }

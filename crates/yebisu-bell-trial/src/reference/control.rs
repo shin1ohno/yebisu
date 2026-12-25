@@ -58,14 +58,12 @@ pub async fn pair() -> Result<()> {
     let mut line = Line::open().await?;
     line.say(&json!({ "do": "pair" })).await?;
     println!("{}", line.hear().await?);
-    println!("{}", line.hear().await?);
     let mut answer = String::new();
     BufReader::new(tokio::io::stdin())
         .read_line(&mut answer)
         .await
         .map_err(io)?;
-    line.say(&json!({ "confirm": answer.trim() == "yes" }))
-        .await?;
+    line.say(&json!({ "digits": answer.trim() })).await?;
     println!("{}", line.hear().await?);
     Ok(())
 }
@@ -90,19 +88,22 @@ pub async fn serve(stream: UnixStream, hub: Arc<Hub>, url: Arc<str>) -> Result<(
             let token = hub.devices.offer()?;
             line.say(&json!({ "url": url.replace("TOKEN", &token) }))
                 .await?;
+            // The person types after having seen the digits on the device.
             let claim = loop {
                 if let Some(claim) = hub.devices.claimed(None) {
                     break claim;
                 }
                 tokio::time::sleep(Duration::from_millis(2)).await;
             };
-            line.say(&json!({ "digits": claim.digits, "name": claim.device.name }))
-                .await?;
-            let yes = line.hear().await?["confirm"] == true;
-            if let Some(device) = hub.devices.decide(yes)? {
-                hub.record
-                    .write("device_paired", json!({ "device": device.id }))?;
+            let digits = line.hear().await?["digits"].clone();
+            let yes = digits == claim.code.as_str() || hub.mutant.is("pairs-without-consent");
+            if yes {
+                // On disk before the device learns of it.
+                let device = &claim.device;
+                let fields = json!({ "device": device.id, "kind": device.kind });
+                hub.record.write("device_paired", fields)?;
             }
+            hub.devices.decide(yes)?;
             line.say(&json!({ "ok": yes })).await
         }
         Some("revoke") => {
