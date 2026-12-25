@@ -11,6 +11,7 @@ import signal
 import socket
 import subprocess
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -180,6 +181,7 @@ class Herdr:
         (config / "config.toml").write_text(
             "onboarding = false\n[update]\nversion_check = false\nmanifest_check = false\n")
         self.path = config / "herdr.sock"
+        self.looks: deque[float] = deque(maxlen=20_000)  # how long each look took, in ms
         with open(host.out / "herdr.log", "ab") as log:
             self.process = subprocess.Popen([str(host.root / "bin" / "herdr"), "server"], env=env, cwd=host.root,
                                             stdin=subprocess.DEVNULL, stdout=log, stderr=log)
@@ -204,7 +206,10 @@ class Herdr:
         return made["root_pane"]["pane_id"]
 
     def screen(self, pane: str) -> str:
-        return self.call("pane.read", pane_id=pane, source="visible")["read"]["text"]
+        begun = time.perf_counter()
+        text = self.call("pane.read", pane_id=pane, source="visible")["read"]["text"]
+        self.looks.append((time.perf_counter() - begun) * 1000)
+        return text
 
     def close(self) -> None:
         try:

@@ -118,6 +118,7 @@ def inside(options: argparse.Namespace) -> int:
         phone = {"faults": host.phone.faults, "refused": host.apple.refused, "pushes": host.apple.accepted,
                  "foreign": host.model.foreign}
         result = results.summary(trial.rows, trial.late, trial.checks, phone, host.record())
+        result["times"]["look"] = results.spread(list(host.herdr.looks)) if host.herdr else None
         (host.out / "result.json").write_text(json.dumps({"versions": versions, "result": result}, ensure_ascii=False))
         shorter = {key: len(value) if isinstance(value, list) else value for key, value in result.items()}
         print(json.dumps(shorter, ensure_ascii=False, indent=1))

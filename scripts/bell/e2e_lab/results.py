@@ -108,6 +108,11 @@ def _cells(*cells: Any) -> str:
     return "| " + " | ".join(str(cell) for cell in cells) + " |"
 
 
+def _look(result: Json) -> str:
+    look = result["times"].get("look")
+    return f"{look['median']:.1f} ms, at most {look['p95']:.1f} ms in 95 of 100 cases" if look else "no time"
+
+
 def table(result: Json) -> list[str]:
     names = [(name, text) for name, text, _, _ in TIMES]
     names.insert(3, ("received_resumed", "Answer in the host record -> its result is at the model"))
@@ -152,8 +157,8 @@ def page(about: Json, result: Json) -> str:
         "tool wrote or left alone, not by what yebisu-bell says about itself.", "",
         "## Times", "", *table(result), "",
         "- The times run from the last byte of the model's message, from the first look at the",
-        "  screen that shows the dialog (one look every 4 ms and the time to read it), and from the",
-        "  first byte of the phone's request on an open connection.",
+        f"  screen that shows the dialog (a pause of 4 ms between looks; one took {_look(result)}),",
+        "  and from the first byte of the phone's request on an open connection.",
         "- A result is at the model after the tool has run, so the small command is included.",
         "- A negative time means that the push was first. The first question after typing is left",
         "  out there, because Claude Code holds its dialog back for half a second after a key.",
