@@ -283,6 +283,11 @@ fn a_photo_on_its_way_keeps_the_tab_it_is_for() -> Outcome {
         reply,
     })?;
     wait("the photo on its way", || probe.lock().puts.len() == 1);
+    // The size that was taken has arrived: the computer's comes after it.
+    wait("the iPad's size", || {
+        let resizes = fixture.host.viewers().resizes();
+        resizes.last().is_some_and(|(_, size)| *size == HERE)
+    });
     fixture.host.viewers().size_elsewhere("t1", THERE);
     fixture.settle();
     let put = serde_json::json!({"path": "/state/paste-0.png", "bytes": 3});
