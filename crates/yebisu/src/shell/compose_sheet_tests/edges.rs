@@ -1,0 +1,204 @@
+//! What a hurried person does: holds a key, taps twice, sends while the
+//! connection comes back, or opens the sheet from a place that is in use.
+use super::*;
+use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, VisualTestContext};
+
+fn stroke(keys: &'static str) -> Keystroke {
+    Keystroke::parse(keys).unwrap_or_else(|error| panic!("{keys}: {error}"))
+}
+
+/// A key that stays down long enough to repeat, and its release.
+fn hold(cx: &mut VisualTestContext, keys: &'static str) {
+    let keystroke = stroke(keys);
+    for repeat in 0..4 {
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: repeat > 0,
+            prefer_character_input: false,
+        });
+        cx.run_until_parked();
+    }
+    cx.simulate_event(KeyUpEvent { keystroke });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_held_command_return_sends_once_and_no_return_follows(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, peer) = connected(cx, core);
+        open(&view, cx);
+        type_text(&view, cx, "once");
+        press_return(&view, cx, true);
+        hold(cx, "cmd-enter");
+        assert_eq!(
+            peer.wait(&view, cx, 2),
+            ["paste:once", "key:enter"],
+            "core {core}"
+        );
+        // The next press of the key is the person's own.
+        cx.simulate_keystrokes("enter");
+        assert_eq!(peer.wait(&view, cx, 1), ["key:enter"], "core {core}");
+    }
+}
+
+/// Command can go up before Return does.
+#[gpui::test]
+fn a_return_that_is_still_down_after_send_is_not_typed(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    open(&view, cx);
+    type_text(&view, cx, "once");
+    press_return(&view, cx, true);
+    cx.simulate_keystrokes("cmd-enter");
+    for _ in 0..3 {
+        cx.simulate_event(KeyDownEvent {
+            keystroke: stroke("enter"),
+            is_held: true,
+            prefer_character_input: false,
+        });
+    }
+    assert_eq!(peer.wait(&view, cx, 2), ["paste:once", "key:enter"]);
+}
+
+#[gpui::test]
+fn a_held_escape_closes_the_sheet_and_interrupts_no_agent(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    open(&view, cx);
+    type_text(&view, cx, "later");
+    cx.simulate_event(KeyDownEvent {
+        keystroke: stroke("escape"),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |this, _| this.compose_open()));
+    // UIKit retired the old text client while the key is still down.
+    view.update(cx, |this, _| this.terminal.input.fresh_gesture());
+    cx.simulate_event(KeyDownEvent {
+        keystroke: stroke("escape"),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+    cx.simulate_event(KeyUpEvent {
+        keystroke: stroke("escape"),
+    });
+    cx.simulate_keystrokes("escape");
+    assert_eq!(peer.wait(&view, cx, 1), ["key:esc"], "a new press");
+}
+
+#[gpui::test]
+fn a_held_shortcut_opens_the_sheet_once(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    hold(cx, "cmd-e");
+    assert!(view.read_with(cx, |this, _| this.compose_open()));
+    assert_eq!(text(&view, cx), "");
+    hold(cx, "cmd-e");
+    assert!(!view.read_with(cx, |this, _| this.compose_open()));
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+}
+
+/// The app comes back from the background, and the person taps Send before
+/// the connection is there again.
+#[gpui::test]
+fn a_message_sent_while_the_connection_comes_back_goes_to_its_pane(cx: &mut TestAppContext) {
+    let (view, cx, _old) = connected(cx, false);
+    open(&view, cx);
+    type_text(&view, cx, "still me");
+    press_return(&view, cx, false);
+    let generation = view.update(cx, |this, _| {
+        let generation = this.terminal.link.reset();
+        this.terminal.live.connected = false;
+        generation
+    });
+    tap(cx, "compose-send");
+    tick(&view, cx);
+    let (client, messages) =
+        crate::mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("peer: {error}"));
+    view.update(cx, |this, _| {
+        this.terminal.link.install(generation, Ok(client));
+    });
+    let peer = Peer::new(Wire::Legacy(messages));
+    assert_eq!(peer.wait(&view, cx, 1), ["paste:still me"]);
+    settle(&view, cx);
+    assert!(view.read_with(cx, |this, _| this.shell.compose.desk.drafts().is_empty()));
+}
+
+/// Find is the only other field that leaves the button in reach.
+#[gpui::test]
+fn the_button_works_while_find_is_open(cx: &mut TestAppContext) {
+    let (client, messages) = crate::find::peer::connect().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx, peer) = connected_by(cx, client, messages);
+    until(&view, cx, |this| {
+        crate::find_view::available(&this.terminal)
+    });
+    view.update_in(cx, |this, window, cx| this.open_find(window, cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |this, _| this.find.is_some()));
+    tap(cx, "shell-compose");
+    until(&view, cx, |this| this.compose_open());
+    assert!(view.read_with(cx, |this, _| this.find.is_none()));
+    type_text(&view, cx, "found it");
+    press_return(&view, cx, false);
+    tap(cx, "compose-send");
+    // UIKit replaces the text view of the search field.
+    view.update_in(cx, |this, window, _| {
+        this.refresh_terminal_input();
+        this.controlled_find_retirement(window);
+    });
+    assert_eq!(peer.wait(&view, cx, 1), ["paste:found it"]);
+}
+
+#[gpui::test]
+fn settings_open_in_place_of_the_sheet_and_keep_the_draft(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    view.update(cx, |this, _| this.actions.herdr_prefix = true);
+    open(&view, cx);
+    type_text(&view, cx, "half");
+    cx.simulate_keystrokes("cmd-,");
+    view.read_with(cx, |this, _| {
+        assert!(this.settings_modal);
+        assert!(!this.compose_open(), "two sheets at once");
+        assert_eq!(this.shell.compose.desk.drafts().len(), 1);
+    });
+    view.update_in(cx, |this, window, cx| this.end_settings_modal(window, cx));
+    cx.run_until_parked();
+    open(&view, cx);
+    assert_eq!(text(&view, cx), "half");
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+}
+
+/// A second tap on Send comes when the sheet is gone. What is under the
+/// finger then is Return, or another button of the status line.
+#[gpui::test]
+fn a_double_tap_on_send_presses_nothing_under_the_sheet(cx: &mut TestAppContext) {
+    for width in [340., 834., 1200.] {
+        let (view, cx, peer) = connected(cx, false);
+        cx.simulate_resize(size(px(width), px(1000.)));
+        cx.run_until_parked();
+        open(&view, cx);
+        type_text(&view, cx, "once");
+        press_return(&view, cx, true);
+        let send = cx
+            .debug_bounds("compose-send")
+            .unwrap_or_else(|| panic!("no Send"));
+        for corner in [send.center(), send.origin + point(px(3.), px(41.))] {
+            if view.read_with(cx, |this, _| this.compose_open()) {
+                tap(cx, "compose-send");
+            }
+            cx.simulate_click(corner, Modifiers::default());
+        }
+        view.read_with(cx, |this, _| {
+            assert!(!this.actions.palette.is_open(), "{width}");
+            assert!(!this.compose_open(), "{width}");
+            assert!(!this.shell.frame.overflow_open, "{width}");
+        });
+        assert_eq!(
+            peer.wait(&view, cx, 2),
+            ["paste:once", "key:enter"],
+            "{width}"
+        );
+        // A tap after that is a new one.
+        tap(cx, "shell-compose");
+        assert!(view.read_with(cx, |this, _| this.compose_open()), "{width}");
+    }
+}

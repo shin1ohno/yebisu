@@ -8,7 +8,7 @@ use crate::{
         herdr_doc_sync::{DocPlan, DocSource},
         status::{PollPlan, StatusSource},
     },
-    core_mock::Host,
+    core_mock::{Host, paste::Probe},
     live::Live,
     shell::single_pane::Mailbox,
 };
@@ -20,6 +20,9 @@ use std::{
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
+
+#[path = "keep_tests/edges.rs"]
+mod edges;
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 type Wire = Receiver<(u32, Vec<u8>)>;
@@ -55,8 +58,9 @@ fn session(
     inbox: &Arc<Mutex<Live>>,
     generation: u64,
     column: Mailbox,
+    probe: Probe,
 ) -> Result<(Session, Wire), Box<dyn std::error::Error>> {
-    let (backend, wire) = host.recorded(false)?;
+    let (backend, wire) = host.with_paste(false, probe)?;
     let session = Session::start_worker(
         SessionTarget {
             host: name.into(),
@@ -104,9 +108,19 @@ impl Fixture {
         keep: bool,
         there: (u16, u16),
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::with(host, name, (keep, there), Probe::default())
+    }
+
+    /// `probe` answers the files that are put on the host.
+    fn with(
+        host: Host,
+        name: &str,
+        (keep, there): (bool, (u16, u16)),
+        probe: Probe,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         rule(name).store(keep, Ordering::Release);
         let inbox = Arc::new(Mutex::new(Live::default()));
-        let (session, wire) = session(&host, name, &inbox, 1, Mailbox::detached())?;
+        let (session, wire) = session(&host, name, &inbox, 1, Mailbox::detached(), probe)?;
         let fixture = Self {
             host,
             session,
@@ -357,7 +371,8 @@ fn issue_2141_a_one_column_terminal_can_be_opened_and_reached() -> Outcome {
     }
     rule("keep-one").store(false, Ordering::Release);
     let inbox = Arc::new(Mutex::new(Live::default()));
-    let (session, wire) = session(&host, "keep-one", &inbox, 1, Mailbox::detached())?;
+    let probe = Probe::default();
+    let (session, wire) = session(&host, "keep-one", &inbox, 1, Mailbox::detached(), probe)?;
     let fixture = Fixture {
         host,
         session,
@@ -530,6 +545,7 @@ fn the_computers_tab_is_drawn_whole_and_one_tap_fits_it(cx: &mut TestAppContext)
             &this.terminal.link.inbox.clone(),
             generation,
             column,
+            Probe::default(),
         );
         let (session, wire) = started.unwrap_or_else(|e| panic!("session: {e}"));
         this.terminal.core = Some(session);

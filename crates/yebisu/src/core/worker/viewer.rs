@@ -10,6 +10,8 @@
 use super::Active;
 use crate::{
     core::{
+        history,
+        observer::{Attached, Observer},
         other_machine, screen,
         status::{Seen, StatusMailbox},
         store::Saved,
@@ -31,11 +33,11 @@ const MAX_WAIT: Duration = Duration::from_secs(60);
 /// terminal is gone; it closes after that, as it does with no list at all.
 pub(super) const CONFIRM: Duration = Duration::from_secs(5);
 
-type Attempt = mpsc::Receiver<Result<CoreTerminal>>;
+type Attempt = mpsc::Receiver<Result<Attached>>;
 
 pub(in crate::core) struct Viewer {
     /// `None` for a terminal that could not be attached.
-    terminal: Option<CoreTerminal>,
+    terminal: Option<Attached>,
     attached: Instant,
     /// When the stream ended, or the last attach failed.
     stopped: Option<Instant>,
@@ -45,9 +47,9 @@ pub(in crate::core) struct Viewer {
 }
 
 impl Viewer {
-    pub(super) fn new(terminal: CoreTerminal) -> Self {
+    pub(super) fn new(terminal: impl Into<Attached>) -> Self {
         Self {
-            terminal: Some(terminal),
+            terminal: Some(terminal.into()),
             tries: 0,
             ..Self::absent()
         }
@@ -64,8 +66,17 @@ impl Viewer {
         }
     }
 
-    pub(super) fn attached(&mut self) -> Option<&mut CoreTerminal> {
+    fn attached(&mut self) -> Option<&mut Attached> {
         self.terminal.as_mut()
+    }
+
+    /// The terminal when this iPad can type in it.
+    pub(super) fn own(&mut self) -> Option<&mut CoreTerminal> {
+        self.attached()?.own()
+    }
+
+    pub(super) fn watched(&mut self) -> Option<&mut Observer> {
+        self.attached()?.watched()
     }
 
     /// When this ended pane's stream stopped: `now` when first asked.
@@ -122,14 +133,24 @@ fn wait(tries: u32) -> Duration {
     }
 }
 
-fn attach_apart(backend: &CoreBackend, id: &TerminalId, size: Size, role: Role) -> Option<Attempt> {
+fn attach_apart(
+    backend: &CoreBackend,
+    id: &TerminalId,
+    size: Size,
+    watching: bool,
+) -> Option<Attempt> {
     let (backend, id) = (backend.clone(), id.clone());
     let (send, attempt) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("yebisu-core-attach".into())
         .spawn(move || {
             // A pane closed meanwhile drops the receiver: this detaches.
-            let _ = send.send(backend.attach(&id, size, role));
+            let _ = send.send(if watching {
+                let lines = history::CORE_ATTACH_HISTORY_LINES;
+                Observer::attach(&backend, id.as_str(), size, lines).map(Attached::from)
+            } else {
+                backend.attach(&id, size, Role::Active).map(Attached::from)
+            });
         })
         .inspect_err(|error| tracing::warn!(%error, "Herdr 2 attach thread"))
         .ok()
@@ -147,11 +168,7 @@ pub(super) fn rejoin(
 ) -> crate::Result<bool> {
     // A tab that keeps the computer's size is only watched, as when it was
     // attached: a pane that comes back must not size the terminal there.
-    let role = if active.watching() {
-        Role::Observer
-    } else {
-        Role::Active
-    };
+    let watching = active.watching();
     let mut back = false;
     let mut driven = active.driven;
     let panes = active.terminals.iter_mut().zip(&mut active.screens);
@@ -180,7 +197,7 @@ pub(super) fn rejoin(
         {
             let sizes = screen::sizes(size, saved, column)?;
             let initial = sizes.get(index).copied().flatten().unwrap_or(size);
-            viewer.attempt = attach_apart(backend, id, initial, role);
+            viewer.attempt = attach_apart(backend, id, initial, watching);
             if viewer.attempt.is_none() {
                 viewer.failed(now);
             }

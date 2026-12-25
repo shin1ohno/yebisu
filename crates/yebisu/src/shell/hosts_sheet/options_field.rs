@@ -32,6 +32,10 @@ pub(crate) enum FieldKind {
 }
 
 impl FieldKind {
+    const fn is_key_editors(self) -> bool {
+        matches!(self, Self::KeyLabel | Self::KeyName | Self::KeyText)
+    }
+
     const fn id(self) -> &'static str {
         match self {
             Self::SshOptions => "host-options-field",
@@ -212,6 +216,8 @@ impl OptionsField {
                     _ => {}
                 }
             }
+            // The key editor's: it closes, also for a hardware keyboard.
+            (false, "escape") if self.kind.is_key_editors() => return,
             (false, "enter" | "escape") => window.dismiss_virtual_keyboard(),
             _ => return,
         }

@@ -51,7 +51,9 @@ The key bar has a file of its own, `yebisu-key-rows.json`, on the same thread an
 under the same rules (`settings/key_rows.rs`): the settings file is refused above
 4096 bytes, by older builds too, and snippets can be longer. It is written only
 after a person changes a key; without it the default keys show. Key names, actions
-and fields of a later build at the same version are kept and written back. A file
+and fields of a later build at the same version are kept and written back. A changed
+bar also keeps the names of the keys that it was offered (`offered`), so that the
+page can tell which ones a later build added. A file
 that cannot be read is replaced only by the button in Settings › Key bar. Snippets
 are plain text in the app container, so the key editor says not to save a password.
 

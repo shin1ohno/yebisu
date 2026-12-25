@@ -220,6 +220,17 @@ impl Outbox {
         }
     }
 
+    /// Goes on with the same pane after a new connection. Only a message that
+    /// did not begin its paste follows: `front` is another terminal for the
+    /// Return of a paste that went out through the old connection.
+    pub fn follow(&mut self, front: &Target) {
+        if matches!(self.state, State::Waiting(_) | State::Uploading)
+            && front.same_pane(&self.target)
+        {
+            self.target = front.clone();
+        }
+    }
+
     /// Stops the message. When its text is out already, the draft does not
     /// come back, but Return is not pressed.
     pub fn cancel(&mut self) {

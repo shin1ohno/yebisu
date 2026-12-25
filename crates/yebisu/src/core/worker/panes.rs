@@ -116,7 +116,7 @@ impl Panes<'_> {
             .copied()
             .flatten()
             .unwrap_or(self.size);
-        let (terminal, screen) = match self.backend.attach(&info.id, initial, Role::Active) {
+        let pane = match self.backend.attach(&info.id, initial, Role::Active) {
             Ok(terminal) => (Viewer::new(terminal), Screen::default()),
             Err(error) if failure::one_pane(info.id.as_str(), &error) => {
                 (Viewer::absent(), Screen::absent(info.id.as_str(), initial))
@@ -124,8 +124,7 @@ impl Panes<'_> {
             Err(error) => return Err(error.into()),
         };
         *saved = next;
-        active.terminals.insert(saved.active, terminal);
-        active.screens.insert(saved.active, screen);
+        active.insert(saved.active, pane, initial);
         Ok(match written {
             Ok(()) => Done::Changed,
             // The pane runs; the document did not take it (yet).
@@ -189,8 +188,7 @@ impl Panes<'_> {
             }
         }
         let before = saved.ids.get(saved.active).cloned();
-        active.terminals.remove(index);
-        active.screens.remove(index);
+        active.remove(index);
         ended::remove_pane(saved, index);
         if saved.ids.get(saved.active) != before.as_ref()
             && let (Some(screen), Some(terminal)) = (

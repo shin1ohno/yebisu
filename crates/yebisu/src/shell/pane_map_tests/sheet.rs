@@ -19,7 +19,7 @@ use std::time::Duration;
 const MAP: &str = "shell-tab-map-0";
 
 /// One finger down and up at the middle of `selector`.
-fn tap(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn tap(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
     let at = cx
         .debug_bounds(selector)
@@ -37,7 +37,7 @@ fn tap(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
-fn draw(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn draw(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         view.update(cx, |this, cx| {
             this.poll_terminal(cx);
@@ -48,7 +48,7 @@ fn draw(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     }
 }
 
-fn focused(this: &Smoke) -> Option<String> {
+pub(super) fn focused(this: &Smoke) -> Option<String> {
     crate::board::snapshot(&this.terminal.live)?
         .focused_pane_id
         .clone()
@@ -64,7 +64,7 @@ fn run(view: &Entity<Smoke>, cx: &mut VisualTestContext, command: Command) {
 /// A Herdr 2 host whose first tab is a split of `t1` and the pane it spawned,
 /// and whose second tab holds `t2`; the first tab is on the screen. Returns
 /// the id of the spawned pane.
-fn herdr2<'a>(
+pub(super) fn herdr2<'a>(
     cx: &'a mut TestAppContext,
     host: &Host,
     width: f32,

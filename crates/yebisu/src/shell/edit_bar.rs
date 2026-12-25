@@ -257,7 +257,7 @@ impl Smoke {
     pub(crate) fn end_selection(&mut self) {
         self.handoff.passive_highlight = false;
         self.handoff.select_mode = false;
-        self.handoff.cancel();
+        self.handoff.yield_to_touch();
         self.terminal.input.detach();
         self.handoff.selection = None;
         if !self.find_handoff.paused {

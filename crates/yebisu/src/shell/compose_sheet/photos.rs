@@ -30,6 +30,12 @@ impl Photos {
     pub(super) fn get(&self, id: AttachmentId) -> Option<&Photo> {
         self.ready.get(&id)
     }
+
+    /// How many photos are in memory. Tests only.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.ready.len()
+    }
 }
 
 impl Smoke {

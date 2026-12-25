@@ -10,7 +10,7 @@ use super::{
     vacate::{self, Removal},
 };
 use crate::{live::Live, shell::single_pane::Mailbox};
-use sheprd_backend::{Size, Terminal as _};
+use sheprd_backend::Size;
 use sheprd_core_client::{CoreBackend, wire::Terminal as ListedTerminal};
 use std::{
     path::{Path, PathBuf},
@@ -342,16 +342,8 @@ pub(super) fn run(
                         let index = saved.active;
                         let room = (size, column.latest());
                         let target = (index, &event);
-                        changed |= keep::before_input(
-                            &backend,
-                            &mut workspace,
-                            &mut active,
-                            target,
-                            room,
-                        )?;
-                        if let Some(terminal) = active.terminals.get_mut(index) {
-                            terminal.input(&event)?;
-                        }
+                        changed |=
+                            keep::input(&backend, &mut workspace, &mut active, target, room)?;
                     }
                 }
                 Command::Wheel {
@@ -382,16 +374,8 @@ pub(super) fn run(
                     {
                         let room = (size, column.latest());
                         let target = (index, &event);
-                        changed |= keep::before_input(
-                            &backend,
-                            &mut workspace,
-                            &mut active,
-                            target,
-                            room,
-                        )?;
-                        if let Some(terminal) = active.terminals.get_mut(index) {
-                            terminal.input(&event)?;
-                        }
+                        changed |=
+                            keep::input(&backend, &mut workspace, &mut active, target, room)?;
                     }
                 }
                 Command::SendEscape { address, reply } => {
@@ -718,7 +702,11 @@ pub(super) fn run(
             }
         }
         let room = (size, column.latest());
-        if !qa_active && keep::follow(&backend, &mut workspace, &mut active, &listing, room)? {
+        // Not while a paste waits for its files: it is typed at this size.
+        if !qa_active
+            && !uploads.waiting()
+            && keep::follow(&backend, &mut workspace, &mut active, &listing, room)?
+        {
             changed = true;
         }
         let saving = (root.as_deref(), host.as_str(), name.as_str());
@@ -835,15 +823,12 @@ pub(super) fn run(
             let destination = (!active.screens[saved.active].ended)
                 .then(|| crate::terminal_input::destination(&current, generation))
                 .flatten();
-            // A pane without an attachment has no destination either.
-            if let Some(terminal) = active.attached_or_any(saved.active) {
-                uploads.drain(
-                    destination.as_ref(),
-                    saved.ids[saved.active].as_str(),
-                    terminal,
-                    stop.load(Ordering::Acquire),
-                );
-            }
+            uploads.drain(
+                destination.as_ref(),
+                saved.ids[saved.active].as_str(),
+                active.terminals[saved.active].own(),
+                stop.load(Ordering::Acquire),
+            );
         }
         if active.screens.iter().all(|screen| screen.ended) {
             std::thread::sleep(Duration::from_millis(16));

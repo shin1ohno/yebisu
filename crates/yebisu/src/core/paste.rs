@@ -39,6 +39,20 @@ impl Upload {
 }
 
 impl Render {
+    /// Whether the terminal in front is still the one of the paste. A sheet
+    /// that opens starts a new input epoch, so that nothing typed before it
+    /// arrives late. A message was sent on purpose and goes on.
+    fn takes(&self, now: &Destination, then: &Destination) -> bool {
+        match self {
+            Self::Path => now == then,
+            Self::Message(_) => {
+                now.generation == then.generation
+                    && now.boot == then.boot
+                    && now.target == then.target
+            }
+        }
+    }
+
     fn text(&self, paths: &[String]) -> Result<String, PasteError> {
         let unsafe_path = || {
             PasteError::new(
@@ -87,6 +101,11 @@ impl Default for Uploads {
     }
 }
 impl Uploads {
+    /// Whether a paste still waits for its files.
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub fn start(
         &mut self,
         backend: &CoreBackend,
@@ -178,7 +197,7 @@ impl Uploads {
         &mut self,
         current: Option<&Destination>,
         address: &str,
-        terminal: &mut CoreTerminal,
+        mut terminal: Option<&mut CoreTerminal>,
         stopped: bool,
     ) {
         for (serial, result) in self.receive.try_iter() {
@@ -195,9 +214,15 @@ impl Uploads {
                 }
                 let paths: Vec<String> = puts.into_iter().map(|put| put.path).collect();
                 let text = pending.render.text(&paths)?;
-                if stopped || current != Some(&pending.destination) || address != pending.address {
+                let here =
+                    current.is_some_and(|now| pending.render.takes(now, &pending.destination));
+                if stopped || !here || address != pending.address {
                     return Err(PasteError::changed("Paste cancelled: target changed"));
                 }
+                // A tab that is only watched types nothing.
+                let Some(terminal) = terminal.as_mut() else {
+                    return Err(PasteError::changed("Paste cancelled: target changed"));
+                };
                 #[cfg(test)]
                 pending.ticket.test.before_input.pass();
                 pending.ticket.queue(|| {
