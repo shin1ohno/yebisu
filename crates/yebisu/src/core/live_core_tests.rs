@@ -127,7 +127,7 @@ impl Sandbox {
         ours.set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap_or_else(|e| panic!("write timeout: {e}"));
         let core = sheprd_core_client::Core::over(ours).unwrap_or_else(|e| panic!("hello: {e}"));
-        sheprd_core_client::CoreBackend::new(core, 10000)
+        history::backend(core)
     }
 
     /// The network drops: the bridges this test started end; the core and
@@ -154,7 +154,7 @@ impl Sandbox {
     }
 
     /// A second, independent client: what `hc ls` would show.
-    fn list(&self) -> Vec<sheprd_core_client::wire::Terminal> {
+    pub(super) fn list(&self) -> Vec<sheprd_core_client::wire::Terminal> {
         let endpoint = sheprd_core_client::Endpoint::resolve(|name| {
             self.vars
                 .iter()

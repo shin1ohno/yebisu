@@ -4,6 +4,7 @@
 use super::{
     find::{FIRST_READ, QUIET, TICK, observe, rows},
     history::{CORE_ATTACH_HISTORY_LINES, CORE_SCROLLBACK_LINES},
+    replay::Replay,
 };
 use crate::{
     find::rows::text,
@@ -71,7 +72,7 @@ pub(super) fn start(backend: &CoreBackend, ask: Ask) {
 fn read(backend: &CoreBackend, ask: &Ask) -> crate::Result<Option<Outcome>> {
     let (attachment, _) = observe(backend, &ask.pane, ask.size, CORE_ATTACH_HISTORY_LINES)?;
     let mut emulator = Emulator::new(ask.size, CORE_SCROLLBACK_LINES);
-    let mut replayed = Replay::new(ask.size.rows());
+    let mut replayed = Replay::new(ask.size);
     let started = Instant::now();
     let mut heard: Option<Instant> = None;
     loop {
@@ -86,7 +87,7 @@ fn read(backend: &CoreBackend, ask: &Ask) -> crate::Result<Option<Outcome>> {
         }
         // The number of rows says nothing: the history is scrolled out before
         // the screen is painted, so the last rows are there and still empty.
-        let painting = replayed.seam.is_some() && ask.rows > u64::from(ask.size.rows());
+        let painting = replayed.awaits_screen() && ask.rows > u64::from(ask.size.rows());
         let pause = if painting { STALL } else { QUIET };
         if chunk.end.is_some() || heard.is_some_and(|at| at.elapsed() >= pause) {
             break;
@@ -123,80 +124,8 @@ fn read(backend: &CoreBackend, ask: &Ask) -> crate::Result<Option<Outcome>> {
     ))
 }
 
-/// The bytes a core attaches with, without two empty rows that are not the
-/// terminal's: it clears a screen that is clear, which leaves a row above the
-/// history, and it scrolls the history out by a whole screen, one row more
-/// than there is.
-struct Replay {
-    clear: Option<Vec<u8>>,
-    seam: Option<Vec<u8>>,
-    /// The end of what came, which may be the start of either.
-    held: Vec<u8>,
-}
-
 /// The rows `Replay` leaves out, which the drawn pane may have.
 const OWN_ROWS: u64 = 2;
-const CLEAR: &[u8] = b"\x1b[H\x1b[2J";
-
-impl Replay {
-    fn new(rows: u16) -> Self {
-        let mut seam = vec![b'\n'; usize::from(rows)];
-        seam.extend(CLEAR);
-        Self {
-            clear: Some(CLEAR.to_vec()),
-            seam: Some(seam),
-            held: Vec::new(),
-        }
-    }
-
-    /// What of `bytes` and those before can be shown now.
-    fn next(&mut self, bytes: &[u8]) -> Vec<u8> {
-        let mut all = std::mem::take(&mut self.held);
-        all.extend(bytes);
-        let mut shown = Vec::new();
-        if let Some(clear) = &self.clear {
-            let Some(at) = find(&all, clear) else {
-                return self.hold(shown, all, CLEAR.len());
-            };
-            let after = all.split_off(at + clear.len());
-            all.truncate(at);
-            shown = all;
-            all = after;
-            self.clear = None;
-        }
-        let Some(seam) = &self.seam else {
-            shown.extend(all);
-            return shown;
-        };
-        let Some(at) = find(&all, seam) else {
-            let length = seam.len();
-            return self.hold(shown, all, length);
-        };
-        all.remove(at);
-        shown.extend(all);
-        self.seam = None;
-        shown
-    }
-
-    /// Keeps the last bytes that may begin a pattern of `length`.
-    fn hold(&mut self, mut shown: Vec<u8>, mut all: Vec<u8>, length: usize) -> Vec<u8> {
-        self.held = all.split_off(all.len().saturating_sub(length - 1));
-        shown.extend(all);
-        shown
-    }
-
-    /// What was held back, once nothing more comes.
-    fn rest(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.held)
-    }
-}
-
-fn find(bytes: &[u8], pattern: &[u8]) -> Option<usize> {
-    bytes
-        .windows(pattern.len())
-        .position(|window| window == pattern)
-}
-
 /// How long the link may pause before the screen is painted.
 const STALL: Duration = Duration::from_secs(2);
 /// The longest wait for the screen; `select_all.rs` waits a little more.
