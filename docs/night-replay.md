@@ -11,21 +11,29 @@ or this file changes in the same commit.
 
 | Crate | Runs on | Responsibility |
 | --- | --- | --- |
-| `yebisu-recall` | host, iPad, WebAssembly | The formats and everything computed from a recording: masking, replay, text, search index, report. No sockets, no threads, no clock, no GPUI. |
+| `yebisu-recall` | host, iPad, WebAssembly | The formats and everything computed from a recording: masking, replay, text, search index, report. No sockets, no threads, no clock, no GPUI. For WebAssembly, `web/recall/build.py` replaces `alacritty_terminal` by a copy without its PTY and event loop; without that the crate does not build for wasm32. |
 | `yebisu-recorder` | host (Linux, macOS) | Watches herdr-core, writes recordings, serves them over stdio, installs itself as a user service. |
-| `yebisu-recall-web` | WebAssembly | A thin C interface over `yebisu-recall` for the public try-it page, so the page runs the shipped code. |
+| `yebisu-recall-web` (`web/recall`) | WebAssembly | A thin C interface over `yebisu-recall` for the owner's try-it page, so the page runs the shipped code. |
 | `yebisu` (`recordings`, `shell/night`) | iPad | Pulls recordings over SSH, keeps them, and draws the report, the player and the search. |
-| `yebisu-seal` | a host the working agents do not use | Sets real nights aside, keeps questions and answers, returns scores only. |
+| `yebisu-seal` (`scripts/recall-seal`) | the recorded host, from a copy outside the checkout; its data is sealed with words only the owner types | Collects its own truth beside the recorder, sets real nights aside, keeps questions and answers, returns scores only. See [night-replay-seal.md](night-replay-seal.md). |
 
 ## Rules that hold everywhere
 
 1. **Observe only.** The recorder attaches with `observe: true`. It never sends DATA,
    RESIZE, FOCUS or FACTS, never calls a method that changes a terminal, and never
-   starts a core: it connects only to sockets that already answer.
+   starts a core: it connects only to sockets that already answer. No terminal changes its size
+   because of the recorder, whether it stops, crashes, is killed or is refused a write.
 2. **A gap is a fact.** When bytes may be missing the recorder writes a `Gap` with its
    cause and bounds. Silence about a possible loss is the worst defect this system can have.
+   A gap is no wider than the possible loss: when nothing failed, at most 0.1% of the time and of
+   the output lies in gaps. One in which nothing can be missing says `lines: 0`. The cause `Paused`
+   is written only when the owner paused the terminal.
+   A gap is written when it is over, and the audit's only when the terminal ends. A player therefore
+   knows every gap at a moment only after it has read all later segments; until then it says that this
+   is not known yet, never that nothing is missing.
 3. **Masked before stored.** No secret value reaches a disk, on the host or the iPad.
-4. **Evidence or nothing.** A report line whose evidence does not replay is not shown.
+4. **Evidence or nothing.** A report line whose evidence does not replay is not shown. A place replays
+   only if its own entry was read and applied; the nearest screen is not evidence.
 5. **Untrusted input.** Terminal bytes, core messages, session records and files from a
    host are all untrusted: every length is bounded before it is allocated.
 6. **Deletion deletes.** Forgetting a terminal destroys its key and its files, rewrites
@@ -35,10 +43,16 @@ or this file changes in the same commit.
 
 - A **terminal** is `TerminalUid`: the first 16 bytes of SHA-256 over the recorder's host id,
   the core id, the address and the creation time. An address reused after `hc rm` is another uid.
+  For a session record the address is its path below Claude's project directory, or the Codex thread
+  id, and the creation time is its first date, or its file's date when it has none.
 - A **moment** is milliseconds since the Unix epoch on the recording host. When the wall clock
-  steps back, the recorder keeps the last value and writes a `Clock` event.
+  steps back, the recorder keeps the last value and writes a `Clock` event. It is at most 1 second off
+  for 99 of 100 outputs, and never more than 5. How long something has waited is measured with a clock that
+  nobody can set.
 - An **event** has a sequence number that starts at 0 per terminal and grows by one. The
-  numbers have no holes: a missing number is a damaged recording, not a gap.
+  numbers have no holes: a missing number is a damaged recording, not a gap. Imported session records are
+  the exception: the number of a line is the byte offset of its line in the record's file. These numbers
+  grow but have holes, and several lines can share one.
 - A **place** is `(uid, moment, seq)`. Search hits, report evidence and the player all use it.
 
 ## Recorder
@@ -54,17 +68,20 @@ Addresses with `/` belong to another machine and are left to that machine's reco
 
 ### Attaching without a trace
 
-herdr-core 0.1.13 applies the size rule when an observer attaches or leaves (`viewers.rs:75`). A
-terminal whose size is not the configured `headless` size and that has no typing viewer, which
-happens only after the core restarted, would be resized by an observer. Therefore:
+herdr-core 0.1.13 applies its size rule whenever a viewer comes or goes, an observer included: the size
+of the last active typing viewer, or `headless` when there is none. So an observer joins a terminal only
+when its size is `headless`, or when this core has sized it since it started and the settings have not
+changed since; then coming and going moves nothing. Cores that offer `size_control`, or from 0.1.23 on,
+may always be observed.
 
-| Core | Record size | Attach |
-| --- | --- | --- |
-| offers `size_control`, or the 0.1.23 rule (only a typing viewer claims size) | any | `observe: true` |
-| older | equals `headless` | `observe: true` |
-| older | differs | `observe: false, resumed: true`, the record's own size, no display facts. Nothing is ever sent on it. When a `size` event shows that somebody else leads, or the size equals `headless`, it is replaced by an observer. |
+Any other terminal is not attached at all: its screen is read with `terminal.read lines: 0` every 2 to 30
+seconds, and everything in between is a gap, until a `size` event comes or the size equals `headless`.
+A person who returns at the same size after the core restarted sends no event, so that terminal stays
+aside until its size changes or they leave.
 
-`headless` comes from `~/.config/herdr-core/config.toml`, default `200x120`.
+One case remains: when the owner changes `headless` while a core runs, the end of the recorder applies the
+new size to terminals it observes. `headless` comes from the settings file of the core itself, default
+`200x120`.
 
 ### Staying complete
 
@@ -75,27 +92,41 @@ happens only after the core restarted, would be resized by an observer. Therefor
 - A terminal that finished before it could be attached is read once with `terminal.read`. One
   that is already gone (`--rm`) is recorded as existing with a `Gap`.
 - `terminal.read` is called with `lines: 0` only, except for a finished terminal: with lines it
-  scrolls a live full-screen program.
+  scrolls a live full-screen program. For a finished one more than 1000 lines are asked for, or a cut
+  text is called complete.
+- A new terminal has no gap only when it was attached within 10 ms of being made and no row had left
+  its screen, or when its screen is blank and its program has written nothing. Otherwise a
+  `BeforeRecording` gap runs from its creation to the attach.
+- While an interruption is open, only its gap may be written; other events wait behind it.
+- One `Output` event holds less than a screen of lines, so that every line stands on the screen of some
+  place.
 
-These are possible losses. Each leads to a `Paint` and, unless the recorder proves that nothing is
-missing, to a `Gap`:
+Each of these is a `Gap`. `lines: Some(0)` means that certainly nothing was printed: the kernel says that
+the terminal was not written to, the core shows the same screen, whole, once and with nothing after it,
+and its count of lines does not disagree. An overlap of the history alone proves nothing: it does not show
+what was drawn and wiped, and a core that restarted under load may have a hole in its own history. It only
+keeps rows from being recorded twice. Where the system does not tell (macOS), every interruption stays
+open.
 
 | Sign | Proof that nothing is missing |
 | --- | --- |
-| The connection ends (core restart or crash) | The history replayed after attaching again overlaps the last lines known |
-| The 160-byte paint prefix inside a stream, followed by the core's own `?9001` trailer | The same, by attaching again with history |
+| The connection ends (core restart or crash) | The terminal was not written to, and its screen is the same |
+| The 160-byte paint prefix inside a stream, followed by the core's own `?9001` trailer | None |
 | `missed` on the event channel | The snapshot in it accounts for every terminal and state |
-| The recorder itself restarts | The same overlap, from the last recorded screen |
+| The recorder itself restarts | The same as for a connection that ends |
+| The first paint is above 4 MiB and never comes | None |
 | Newlines counted differ from `printed` in the core's `terminals.json` when a terminal finishes | None: an `Unexplained` gap |
-| The recorder's screen differs from `terminal.read lines: 0` | None: an `Unexplained` gap and a fresh paint |
+| The recorder's screen differs from the core's drawing of it, taken by a second attach with history 0 (`terminal.read lines: 0` once it has ended) | None: an `Unexplained` gap and a fresh paint. After a resize, rows that are only cut otherwise are drawn again without a gap |
 
 The last two are audits. They read private or live state, so they may be unavailable; the recording
-then says that it was not audited, never that it is complete.
+then says that it was not audited, never that it is complete. A screen that changes and could not be
+compared for three intervals gets `Compared` with 0 rows.
 
 ### Effect on the host
 
-Budget with 20 terminals at agent rates: at most 2% of one core and 200 MB of memory, and no
-measurable change in the programs. A program printing flat out runs 19 to 34% longer with any
+Budget with 20 terminals: at most 2% of one core at 2 KiB/s for each, 200 MB of memory, and no measurable
+change in the programs. Measured at 8 KiB/s for each: 2.1 to 3.2% of a core, most of it for the masks. An open
+terminal of 200x120 takes about 3 MB; the service may use a quarter of the host's memory. A program printing flat out runs 19 to 34% longer with any
 viewer attached to 0.1.13, the recorder included (measured, 53 MB of output); at 64 KB/s for each of
 20 terminals the core's extra work was 0.06 CPU seconds in 8 seconds.
 
@@ -109,12 +140,21 @@ character of the same width and byte length (`*`, or `＊` for a wide one).
    (soft wraps joined, box frames stripped for program-made wraps) goes through the rules.
 3. Output waits in memory until every line it touched has settled, at most 10 seconds. Then the marks
    are applied to all of it, the drafts of a growing secret included, and only then is it stored.
-4. A value found by a rule with a known shape is remembered in memory, so that its fragments are
-   masked wherever they appear later.
+4. A value found by a rule with a known shape is remembered in memory, so that its fragments, and its copies
+   in base64 and hex, are masked wherever they appear later.
 
-Rules are `ccs-redact` r1 of `session-search`, used as a pinned dependency, plus our own set `t1` for
-what terminals show and session records do not. The rule set's name is stored in every segment.
+Rules are `ccs-redact` r1 of `session-search`, used as a pinned dependency, plus our own set for
+what terminals show and session records do not. The name of both, now `r1+t2`, is stored in every segment;
+`r1+t1` marks recordings of an earlier set that let some secrets through.
+
+Not found by any rule, and stored as shown: a random word of up to 19 letters without a label, a token with a
+blank between all its letters, `pwgen` lists whose command is not visible, Japanese passphrases that read like a
+remark, `od` and `hexdump` in their default word order.
+
 Titles, status messages, working directories, arguments and hyperlinks are masked as text.
+A mask on anything but a secret hides what somebody will search for: at most 0.1% of the output.
+The name of Claude's project directory is never stored or told: it spells the working directory with
+other signs, in which the rules do not find a secret.
 Clipboard writes (OSC 52) are dropped. Keystrokes are never recorded.
 
 Without the HMAC key the recorder refuses to record: it never stores unmasked output.
@@ -124,7 +164,7 @@ Without the HMAC key the recorder refuses to record: it never stores unmasked ou
 Root: `${XDG_STATE_HOME:-~/.local/state}/yebisu-recorder/`, mode 0700, every file 0600.
 
 ```
-host.json                 host id, format version
+host.json                 host id, format version; the write lock is held on it
 key                       32 random bytes, base64; wraps the terminal keys
 mask.key                  HMAC key of the masking tags
 config.toml               retention, size limit, excluded paths, names and sessions
@@ -132,10 +172,15 @@ terminals/<uid>/key       this terminal's random key, wrapped by `key`
 terminals/<uid>/meta      its record and state, sealed
 terminals/<uid>/<n>.seg   sealed segments, n = 0, 1, 2 ...
 terminals/<uid>/live      the unfinished segment: sealed blocks, appended
-text/<span>.idx           search index files, sealed with `key`
+terminals/<uid>.<moment>.damaged/   what did not read; kept for `replay_days`, forgotten with its terminal
+changes                   the list of files that `list` answers from
+text/<from>-<to>-<id>.idx search index files, sealed with `key`
 journal                   the recorder's own life: starts, stops, heartbeats, losses, deletions
 control.sock              for `status`, `pause`, `resume`, `forget`
 ```
+
+The import keeps its own state file and a lock file beside it, both 0600 and never inside `.claude` or
+`.codex`. The state holds masked titles, directories and commands, and digests in place of paths.
 
 A **segment** is a stretch of one terminal that replays on its own.
 
@@ -153,36 +198,59 @@ body   one zstd frame of entries (`event_code`); the first is a `Record`, the se
   salt, the block number and a last-block flag bound in, so blocks can be read alone and none can be
   dropped, swapped or cut off unnoticed.
 - `live` is sealed in appended blocks of up to 64 KiB. One that is damaged, missing or moved shows, and
-  costs its own append alone: what is intact before and behind it still reads. **Whole appends missing at
+  costs its own append alone: each carries its position, and what is intact before and behind it still reads,
+  with a `Gap` of cause `unexplained` and a blank screen between. **Whole appends missing at
   the end do not show**, and a crash of the host can leave just that. Therefore every restart leads to a
-  `Gap` up to the restart, also when `live` is undamaged; the overlap of the history alone can say that
-  nothing is missing. The gap starts at the last moment read, or at a later one up to which the journal
-  says that everything was synced. When `live` is damaged the journal's word does not count.
-- What is recorded is in `live` within 1 second and synced within 5. The journal names the moment up to
-  which that is done.
+  `Gap` up to the restart, also when `live` is undamaged; only the proof above can say that nothing is
+  missing. The gap starts at the last moment read. The journal's later signs of life do not shorten it,
+  because they do not say that the recorder was still connected to this terminal's core.
+- What is recorded is in `live` within 1 second and synced within 5. After a restart or a gap nothing is
+  written until the gap and the drawing after it are complete, because entries without them would look
+  whole. The masks can hold that drawing for up to 10 seconds. `status` names the last moment that can be
+  read.
+- After each opening keyframe a segment repeats the status, the title and the foreground program that hold
+  at that moment.
+- A keyframe is plain ANSI behind a private header, `ESC _ yebisu-keyframe;{json} ESC \`, which only our
+  code reads and only in a `Paint { Keyframe }`. Addresses of hyperlinks are not part of a screen. One that
+  would exceed 16 MiB holds the text alone, without history, colours and combining marks. None is written
+  while a synchronized update is open: its 150 ms would begin anew.
+- After an entry or a segment that does not read, the last screen before it stays and is marked as damaged
+  up to the next keyframe that reads. Playing on and jumping show the same.
 - The head read without the body is a claim. With the body, its positions, keys and raw bytes are checked.
 - A record, a status or a foreground program is at most 1 MiB of JSON. A longer one is shortened, never
   refused: a text that was cut ends in `…`, and `…+3` stands for three arguments or labels left out.
-- Forgetting a terminal removes `key` first. Everything sealed with it is unreadable from then on.
+- Forgetting a terminal removes `key` first. Everything sealed with it is unreadable from then on. An
+  imported record can be forgotten also after its file is gone, or before it was found, and is never read
+  again. Forgetting a session forgets its sub-agents and tool outputs. Journal and file list say it before
+  anything slow begins; what is interrupted is finished by the recorder or its next start.
+- Excluded paths apply to session records line by line, by the directory each line was written in. A tool
+  output in a file of its own is left out when its session worked in an excluded path, and a record whose
+  directory nobody knows is left out while any path is excluded.
 
 Defaults until the owner chooses: keep 400 days of text, 30 days of replay, at most 50 GB per host.
 When the limit is reached the oldest replay goes first, then the oldest text, and the journal says so.
+A clock more than a day ahead of what is expected removes nothing by age until it has held for 24 hours of
+running. A segment that no index file covers yet stays as long as text does, unless the size limit takes it;
+the journal says so.
 
 ## Command line
+
+`python3 scripts/recorder/install.py` in a checkout is the one command for a host: it builds the recorder alone,
+without the app's dependencies, and runs `install`. Running it again brings a new version in.
 
 | Command | Does |
 | --- | --- |
 | `run` | The daemon. |
-| `install [--dry-run]`, `uninstall [--forget-everything]` | The user service, keys and safe defaults; one command, no root. |
-| `status [--json]` | What is recorded, how much is stored, the losses of the last 24 hours. |
+| `install [--dry-run]`, `uninstall [--forget-everything]` | The user service, keys and safe defaults; one command, no root. `uninstall` refuses while a recorder still runs. |
+| `status [--json]` | What is recorded, how much is stored, the losses of the last 24 hours. The JSON has `recording` and the daemon's `pid`. |
 | `pause`, `resume`, `forget` `<terminal>` | One terminal, by address, name or uid. |
-| `terminals [--from T] [--to T] --json` | One line each: uid, record, first and last moment, segments, gaps. |
+| `terminals [--from T] [--to T] --json` | One line each: uid, record, first and last moment, segments, gaps. `record` has `core`, `address` and `created`; `gaps` is a list of `{cause, from, to, lines}`. A terminal known only by a gap is listed too. |
 | `report --from T --to T [--json]` | The report, as text or as JSON. |
 | `search [--limit N] --json -- <words>` | One line per hit: `uid, at, seq, until, text, from, to`. |
 | `screen <uid> <at> [<seq>]` | The replayed screen at that place, as text. |
-| `export <uid> <dir>` | Segments in the clear, for tests and for the public page. |
+| `export <uid> <dir>` | Segments in the clear, the unfinished one included, for tests and for the try-it page. |
 | `verify [--json]` | Reads everything: digests, missing numbers, undeclared holes. |
-| `import [--dry-run]` | Takes in existing session records now instead of in the background. |
+| `import [--dry-run]` | Takes in existing session records now instead of in the background. Only one process imports at a time; a second one is refused with a reason. |
 | `serve` | The sync service on stdin and stdout. |
 
 `T` is milliseconds since the epoch or `YYYY-MM-DDTHH:MM`. JSON output is one object per line and only
@@ -193,17 +261,36 @@ grows fields. Exit code 0 is success, 1 a refusal with a reason on stderr, 2 a w
 `extract` turns a recording into **lines a person saw**: once, in order, whole, with the place they first
 appeared.
 
-- A line is written when it scrolls away, is erased or overwritten, or has stood still for a second.
-- Soft-wrapped rows are one line. Rows a program wrapped itself stay rows; search joins them.
-- A line that grew (`Hel`, `Hello wo`, `Hello world`) is written once, at its last form.
-- A redraw of lines already written, in the same order, writes nothing.
-- A line that changes only in its numbers and spinner is written at each distinct wording while it
-  stood; every wording that was on screen long enough to be read stays findable.
+- What stood on the screen for 100 ms is written. What stood for 20 to 100 ms is written while its kind of
+  row (the row without its digits) has credit: 600 lines, and 5 more each second.
+- A row is decided when it scrolls away, is erased or overwritten, or has stood still for a second (three
+  where the text keeps changing). Lines leave when nothing was added to their neighbours for 15 s, after
+  60 s, or at 64 KiB. `publish` hands out at once what is decided and keeps back a line that is growing;
+  `flush` ends a recording and writes everything.
+- Soft-wrapped rows are one line if they stood on the screen together, up to 16 KiB; otherwise they are
+  parts. `joins_next` says that the next line stood directly below: search joins the two without a break,
+  and puts a break between all others. The place of a match across lines is the latest of their places.
+- A line that grew (`Hel`, `Hello wo`, `Hello world`) is written once, at its last form. One that paused for
+  a second, was handed out and then grew is written again, whole.
+- A redraw of lines already written writes nothing. Words that come back are news and are written again with
+  their own place: below all other rows of the normal screen, or after they were away for a quarter of a
+  second there and for 10 s on the alternate screen, where a person pages to and fro. The same words come
+  back 32 times, then once every 10 s.
+- `until` is the last moment a line is known to have been on the screen. If it equals the time of `place`,
+  the line ran through between two reads and no moment of the replay shows it.
+- A row can be written twice with the same place, so that it stays beside its neighbours. The same place and
+  text are one appearance.
+- In full-screen programs rows are read whole, and what a vertical line parts is also read alone where its
+  text runs on in the row below. Once one side was seen to scroll alone, the sides are panes and are read
+  only one after the other. On the normal screen a sentence wrapped inside a table cell is written once more
+  by itself.
 
-`normal` maps both text and query before they meet: NFKC, case folding, then every blank, line break,
-box-drawing character and prompt gutter removed. A phrase broken across rows is found because
-the break is not in the text. A hit is checked against the text itself, so matches are exact substrings
-of what was shown.
+`normal` maps both text and query before they meet: NFKC and case folding; then blanks, line breaks,
+control and invisible characters, box-drawing, blocks, geometric shapes such as `○`, braille, bullets,
+prompt arrows, spinner asterisks and private-use icons are removed, and the signs `>` and `|` wherever they
+stand. None of these can be searched for by itself. A phrase broken across rows is found because the break
+is not in the text. A match is an exact substring of the folded text; `signs_agree` tells whether it also
+has `>` and `|` where the query has them, and those hits come first.
 
 ## Search
 
@@ -214,25 +301,41 @@ file and files merge in the background on the host; the iPad only receives and r
 - Budget: 100 ms per keystroke with a year of text on the iPad, at most 300 MB of memory.
 - Imported session records (Claude Code, Codex) are text with origin `claude_record` or `codex_record`.
   They open as text, not as a replay. When a terminal recording shows the same words, it comes first.
+  At most 1 GiB of one record file, unpacked, and 16 MiB of one line are read. What is missing from a known
+  record is an `Unread` fact at its place; directories that could not be looked at, and files removed before
+  they were read to the end, are in the journal. An edit of a record is followed when its file did not grow
+  or was replaced. An edit in the middle that comes together with new lines is not noticed.
 
 ## Report
 
 `report::night(from, to)` reads events and text and returns rows. A row is
-`(outcome, task, sentence, place, evidence)`.
+`(outcome, task, terminal, from, until, facts)`. A fact is structured data with evidence of its own; the
+first fact is the reason for the outcome.
 
 | Outcome | From |
 | --- | --- |
-| waits for you | a `blocked` status that was not followed by work; an unanswered dialog on the last screen |
-| failed | exit code other than 0; an `error` status; a last turn that ends in a failed build, test or limit message |
-| finished | exit code 0; a `done` or `idle` status after work, with commits, pull requests or passed tests in its text |
-| stopped | work that ended without any of the above, and terminals that ended by signal |
-| still working | the rest |
+| waits for you | a `blocked` status that was not followed by work; an unanswered dialog on the last screen; closing words that leave a decision to the reader |
+| failed | exit code other than 0 of a program that ended by itself, but not of a shell, which passes on that of its last command; an `error` status; a test or build that failed and that no later run of the same or a wider scope made good, whatever the agent says; an agent's limit message; closing words that say the work is not done |
+| finished | exit code 0 of a command; a `done` status; an `idle` status with closing words or a visible result |
+| stopped | a program ended by a signal; an agent that was interrupted, or closed before its turn was over, also with exit code 0 |
+| ended | a command under a shell gave the prompt back, or an agent went idle, and nothing shows how it went |
+| still working | the rest, up to the last recorded moment; when the recording stopped earlier, the row says since when nothing is known and is counted apart |
+
+A failed run whose repetition was not seen stays failed, unless the agent says that the tests pass; the row
+then shows both. Commits and pull requests count only when a command of the task made them or its agent says
+that it did. What happened inside a gap is given as a range.
 
 - **Supervision**: a terminal that started others is their supervisor. When it shows nothing for 30 minutes
   while one of them works, that stretch is a row of its own, above all others.
-- **Recording gaps** are shown in the report, never left out.
-- Evidence is `(place, quote)`. Before a row leaves the host the place is replayed and the quote must be on
-  that screen. A row that fails is dropped and counted in the report's foot.
+- **Recording gaps** are shown in the report, never left out. Gaps of under a second at the start of a
+  terminal share one line that says how many there are and how long the longest is.
+- **Evidence** is `(place, quote, by)`. Before a row leaves the host the place is replayed. With `by: screen`
+  the quote must be on that screen and must contain the words of the fact. Exit codes, a program's own status
+  and silence are on no screen: `by` names that source, and the quote, which may be empty, only shows what
+  stood there. A statement that fails is dropped; a row whose first statement fails is dropped and counted in
+  the report's foot.
+- **Size**: at most 60 KiB of JSON. Finished rows go first and rows that wait for a person go last; rows left
+  out are counted in `omitted` and stay in the counts.
 
 ## Sync
 
@@ -266,12 +369,28 @@ polls each `herdr.sock` four times a second at most and reads only what changed.
 
 - `pane.copy_motion` gives a content revision that moves with every read of the program's output. A
   pane whose revision stands still is left alone.
-- New history comes from `pane.selection.read` by absolute row, starting 80 rows before the last known
-  one. The last five stored lines must be found in it; if they are not, a `Gap` is written.
-- The screen comes from `pane.read` with `source: recent`, `format: ansi` and at most the visible
-  rows, and is stored as a `Paint { Redrawn }`, or as the difference to the last one.
+- New history comes from `pane.selection.read` by absolute row, starting up to 80 rows before the last known
+  one. Every one of these rows must be where it was; if not, the whole history is read and compared line by
+  line with what is recorded.
+- The end of a history does not prove its middle. When a program wrote enough to have drawn its history again,
+  the whole of it is read again as the budget allows; what is new is recorded, with a `Gap`.
+- The screen comes from `pane.read` with `source: visible`, `format: ansi` and at most the visible rows
+  (`recent` only while the owner has scrolled back), and is stored as a `Paint { Redrawn }`, or as the
+  difference to the last one.
+- One `events.subscribe` connection per server names new panes. A pane that is gone before it was read is
+  recorded as existing with a `Gap`.
+- When rows were replaced between two looks and lines may have run through unseen, a `Gap` is written. Opening
+  or closing a full-screen program, or `clear`, can therefore cost a gap of one poll. Losses less than 2
+  seconds apart are one gap.
+- `Some(0)` speaks of the history alone. A full-screen program that came and went during an interruption is not
+  in it.
+- An exclusion ends with `Gap { Paused, lines: None }`. Lines the pane still has from that time are never
+  recorded, also when a program draws them again or the recorder restarts; they show as blank rows.
+- When the recorder stops it looks once more at every pane, for at most 2.5 seconds; a pane it could not read
+  gets a `Gap` from its last look.
 - **`pane.read` with `format: text` and more rows than the screen types mouse input into an agent.**
   The recorder never sends it, never calls `agent.read`, never attaches as a client and never
   controls a terminal session: each of these can type into, resize or refocus a pane.
-- What Herdr 1 cannot give is said once per terminal: no exit codes, screens between two polls are
-  not kept, and the output between the last poll and the end of a pane is unverified.
+- What Herdr 1 cannot give is said once per terminal: no exit codes, no popups, and the output after the last
+  look at a pane that ended is unverified. Not declared, because nothing shows it: lines that came and went
+  between two looks when the pane then looks as if it had only grown, and up to three replaced rows.
