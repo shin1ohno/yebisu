@@ -87,6 +87,10 @@ struct View {
     generation: u16,
     /// What the reader published last, as the destination it names.
     published: Option<Term>,
+    /// The host named another pane and its surface has not come: the reader
+    /// keeps the last pair that belongs together (live.rs:222-316), and this
+    /// is the pane it names.
+    behind: Option<Term>,
     /// The mailbox is dirty: the next poll takes it.
     dirty: bool,
     /// `size`: whether a frame asked for the window's size since the dial.
@@ -107,6 +111,7 @@ impl View {
             epoch: 1,
             generation: 1,
             published: None,
+            behind: None,
             dirty: true,
             sized: false,
             asked: true,
@@ -170,6 +175,9 @@ pub struct Legacy {
     keyboard: bool,
     /// `App::small` as of the last call.
     small: bool,
+    /// The window's size changed and no frame has come for it. `App::waiting`
+    /// also stands for the frame after a switch.
+    resized: bool,
     band: Band,
     /// Foreground tasks and SDK events that wait on the main queue. The lab
     /// runs one per marker (`Machine::quiet`).
@@ -190,10 +198,14 @@ impl Legacy {
         &mut self.view_mut().input
     }
 
+    fn front(&self, app: &App) -> Option<Term> {
+        self.view().behind.or_else(|| app.front())
+    }
+
     /// terminal_input.rs:20-39 `destination`, of the state the app shows. The
     /// reader's mailbox and the drawn copy are one here (README.md).
     fn destination(&self, app: &App) -> Option<Destination> {
-        app.front().map(|term| Destination {
+        self.front(app).map(|term| Destination {
             term,
             epoch: self.view().epoch,
         })
@@ -316,6 +328,7 @@ impl Machine for Legacy {
             clicking: None,
             keyboard: true,
             small: app.small,
+            resized: app.waiting,
             band: Band::default(),
             tasks: VecDeque::new(),
         };
