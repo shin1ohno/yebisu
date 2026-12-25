@@ -109,6 +109,17 @@ final class ScreenshotTests: PageTestCase {
         keepScreenshot("delivery")
     }
 
+    /// A new iPad waits; one press vouches for it, because the sample asks nobody.
+    @MainActor
+    func testDevices() {
+        let app = open("devices")
+        see(QA.acceptDevice, in: app)
+        read("鍵の確認番号", in: app)
+        keepScreenshot("devices")
+        reach(QA.acceptDevice, in: app).tap()
+        read("「iPad」を承認しました。", in: app)
+    }
+
     @MainActor
     func testTerminal() {
         let app = open("terminal")

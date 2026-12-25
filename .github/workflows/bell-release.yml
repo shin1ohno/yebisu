@@ -1,11 +1,14 @@
 name: Bell release
 # yebisu-bell for the owner's hosts (docs/bell-release.md): builds, tests and
 # attests the program of three systems and leaves a draft release. Started by hand
-# on main; nothing is public until the owner publishes the draft. A pull request
-# that changes how a release is made builds and tests it, without the last job.
+# on main; nothing is public until the owner publishes the draft. A push that
+# changes how a release is made builds and tests it, without the last job. Not on
+# pull_request: its path filter looks at the whole request, so every later push
+# would hold a Mac for an hour.
 on:
   workflow_dispatch:
-  pull_request:
+  push:
+    branches-ignore: [main]
     paths:
       - '.github/workflows/bell-release.yml'
       - 'scripts/bell/build.sh'
@@ -15,7 +18,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   # Linked statically against musl: a build on this image against glibc asks for
   # a newer glibc (2.34) than Debian 11, Ubuntu 20.04 and RHEL 8 have. Each processor

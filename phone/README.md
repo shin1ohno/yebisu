@@ -32,6 +32,11 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 ## Rules that are easy to break
 
 - An answer leaves through `AnswerService`, from wherever it was pressed. Nothing else signs.
+- After a lost reply only the hub can say that an answer did not arrive. `AnswerDesk` keeps the
+  envelope, sends nothing new for the question until a later state lists it, and never lets a try
+  that got nowhere take "may have arrived" back.
+- Every token of Apple goes through `TokenPost`. iOS starts the closed app for a token and stops it
+  right after, so whatever waits for a window comes too late.
 - Keys for a terminal go through `TermTyping`. They are no answer, so it refuses whenever it is
   not sure that the person sees the present screen, and it never repeats a request.
 - `Bell.shared` works without a window. Code that a press on a notice reaches must not touch
@@ -39,11 +44,16 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 - One process writes the inbox: the app, through `HubSession`. The extension adds a push with
   `QuestionStore.add`, readers use `QuestionStore.current(keys:)`.
 - The Live Activity shows a button that picks or allows only beside the whole text of its
-  question: nobody can scroll there. `FleetSubject` measures that.
+  question: nobody can scroll there. `FleetSubject` measures that. Each button carries since when
+  its question is there (`ActivitySight`), and a press within the first second is not sent.
 - The watch app sends with `sendMessageData` and nothing else. The other ways of
   WatchConnectivity deliver later, and an answer must not. After a lost reply only the same
   envelope may go out again.
+- The watch app opens a question without a tap when no other waits (`WatchOpening`). Its buttons
+  therefore take presses only after a second, and none that answers is the target of a double tap.
 - No `WKNotificationScene`: with one, watchOS was seen to lose the text of a reply.
+- A device vouches for a new one with `HubClient.endorse`. The format, the two calls and the digits
+  that the person compares are in `BellKit/Pairing/Endorsement.swift` and nowhere else.
 - A button that answers holds the card it was drawn for, never "the current one", and takes
   presses only after that card has been on the screen for half a second (`QuestionScreen`).
 - Text of an agent is drawn with `Text(verbatim:)`: it is never markup. The page of a question
@@ -51,13 +61,25 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 - A new file API or `UserDefaults` in a target needs a line in that target's
   `PrivacyInfo.xcprivacy`.
 
+## To check on a real device
+
+No test here proves these. Write down the device, its iOS version and what happened.
+
+- [ ] The app was swiped away and no activity runs. A question starts the Live Activity, and it
+      follows the next question without the app being opened.
+- [ ] An activity of this morning still runs when a push starts a new one: the new one stays.
+- [ ] On the watch, dictate a reply without sending it and tap the notice of another question: its
+      page is empty.
+- [ ] A question is allowed from the Live Activity in airplane mode, and then denied there: a notice
+      says that nothing arrived.
+
 ## Launch arguments (debug builds)
 
 `-sample SCENE` shows fixed data and never uses a network; the scenes are the cases of
 `SampleScene`. The hub behind it is `SampleHub`, which speaks the real API, so everything above
 the transport runs as it does for the owner. The watch app knows the same scenes.
 `-pairLink URL` pairs at once.
-the transport runs as it does for the owner. `-pairLink URL` pairs at once.
+`-pushToken BASE64` stands in for Apple's token, so a test's own push service gets the pushes.
 
 ## UI tests
 
@@ -70,4 +92,18 @@ xcodebuild test -project YebisuPhone.xcodeproj -scheme YebisuPhone \
 xcrun xcresulttool export attachments --path out.xcresult --output-path screenshots
 ```
 
-They say nothing about a real host, Face ID, a real input method or the camera.
+They say nothing about Face ID, a real input method or the camera.
+
+`HostTests` is the one that needs a host. It is skipped unless `scripts/bell/phone_e2e.py` leads it:
+
+```sh
+cargo build -p yebisu-bell
+python3 scripts/bell/phone_e2e.py --bell target/debug/yebisu-bell --work DIR            # a Mac
+python3 scripts/bell/phone_e2e.py --bell target/debug/yebisu-bell --work DIR --pretend  # anywhere
+```
+
+The app in the Simulator pairs with the real program, and answers real `yebisu-bell hook claude`
+processes there. What the hooks print and the host record decide, never the page. An order that the
+script gives has the same name in `HostTests.swift` and in `scripts/bell/phone_lab/pretend.py`, the
+pretended app of `--pretend`. This build is signed for the Simulator (`SIGNED` in the script):
+without a signature an app has no Keychain, and pairing fails.

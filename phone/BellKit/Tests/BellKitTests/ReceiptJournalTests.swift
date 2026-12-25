@@ -26,7 +26,7 @@ struct ReceiptJournalTests {
         #expect(try await batch(journal, at: start + 10) == nil)
         try journal.finish(byte(1), question: byte(5), opened: true, at: start + 90)
         let sent = try await batch(journal, at: start + 100)
-        #expect(try receipts(sent) == [Receipt(push: byte(1), question: byte(5), event: .received, atMs: start, opened: true, surface: .notice)])
+        #expect(try receipts(sent) == [Receipt(push: byte(1), question: byte(5), event: .received, atMs: start, opened: true, surface: .extension)])
         journal.acknowledge(try #require(sent))
         #expect(journal.waiting == 0)
         #expect(try await batch(journal) == nil)

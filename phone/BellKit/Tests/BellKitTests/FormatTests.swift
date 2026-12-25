@@ -75,10 +75,10 @@ struct FormatTests {
             try call.value(of: HubReply(status: 200, body: Data(repeating: 32, count: BoundedJSON.body + 1)))
         }
         let refusal = HubRefusal(HubReply(status: 429, body: Data(#"{"error":"slow_down"}"#.utf8), retryAfter: 9_999_999))
-        #expect(refusal.word == "slow_down" && refusal.isTemporary && refusal.retryAfter == 3_600)
+        #expect(refusal.word == .slowDown && refusal.isTemporary && refusal.retryAfter == 3_600)
         // What a hub says is no text for the screen.
-        #expect(HubRefusal(HubReply(status: 500, body: Data(#"{"error":"Tap <b>here</b>"}"#.utf8))).word.isEmpty)
-        #expect(HubRefusal(HubReply(status: 502, body: Data("<html>".utf8))).word.isEmpty)
+        #expect(HubRefusal(HubReply(status: 500, body: Data(#"{"error":"Tap <b>here</b>"}"#.utf8))).word == nil)
+        #expect(HubRefusal(HubReply(status: 502, body: Data("<html>".utf8))).word == nil)
     }
 
     @Test func evidenceCountsOnlyWhenItIsTheCards() throws {

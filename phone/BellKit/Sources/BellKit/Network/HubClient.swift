@@ -46,7 +46,7 @@ public actor HubClient {
     private var clockLead = 0.0
 
     private var book: AddressBook
-    private let signer: any AnswerSigner
+    let signer: any AnswerSigner
     private let transport: any HubTransport
     private let pace: Pace
     private let race: OriginRace

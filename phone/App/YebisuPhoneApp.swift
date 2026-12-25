@@ -9,6 +9,8 @@ import SwiftUI
 struct YebisuPhoneApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    init() { _ = Launch.atMs }
+
     var body: some Scene {
         WindowGroup { Front(delegate: delegate) }
     }

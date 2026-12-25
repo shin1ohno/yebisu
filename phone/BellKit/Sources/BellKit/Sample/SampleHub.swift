@@ -21,6 +21,8 @@ public final class SampleHub: HubTransport {
         var claims = 0
         var screenRev: UInt64 = 1
         var typed = ""
+        /// Whether somebody has vouched for the new iPad.
+        var endorsed = false
     }
 
     public let scene: SampleScene
@@ -46,7 +48,8 @@ public final class SampleHub: HubTransport {
         let fingerprint = Fingerprint(certificate: Data("sample".utf8))
         try stores.hub.pair(PairedHub(
             hub: SampleWorld.hub, device: SampleWorld.device, fingerprint: fingerprint,
-            addresses: AddressBook(["https://100.64.0.10:7444", "https://192.168.1.10:7444"])
+            addresses: AddressBook(["https://100.64.0.10:7444", "https://192.168.1.10:7444"]),
+            keyCheck: "1F0C 77A2 9E3B 5D84"
         ))
         try stores.hub.save(ClockSample(sentMs: nowMs, hubMs: nowMs, roundTripMs: 40), for: SampleWorld.device)
         let day: UInt64 = 24 * 60 * 60 * 1_000
@@ -77,6 +80,10 @@ public final class SampleHub: HubTransport {
             return done(["token": Self.secret(3), "expires_ms": .number(pace.wallMs() + 43_200_000)])
         case (.post, "/v1/elevate"): return done(["until_ms": .number(pace.wallMs() + 300_000)])
         case (.put, "/v1/push"), (.post, "/v1/receipts"), (.delete, "/v1/devices/self"): return done()
+        case (.get, "/v1/endorsements"): return done(["devices": .list(waiting())])
+        case (.post, "/v1/endorse"):
+            state.withLock { $0.endorsed = true }
+            return done()
         case (.post, "/v1/pair/claim"): return try claim(request)
         case (.get, _) where path.hasPrefix("/v1/pair/claim/"): return claimState()
         case (.post, "/v1/answer"): return try answer(request)
@@ -123,6 +130,22 @@ public final class SampleHub: HubTransport {
             "state": "approved", "device": .text(SampleWorld.device.hex), "hub": .text(SampleWorld.hub.hex),
             "addresses": .list([]), "hosts": .list([.object(["host": .text(SampleWorld.hub.hex), "name": "pro-dev"])]),
         ])
+    }
+
+    /// The new iPad of the scene `devices`. Its keys are made from fixed bytes, so its
+    /// digits are the same in every run.
+    private func waiting() -> [JSONValue] {
+        guard scene == .devices, !state.withLock({ $0.endorsed }) else { return [] }
+        let point = { (byte: UInt8) -> JSONValue? in
+            let key = try? P256.Signing.PrivateKey(rawRepresentation: Data(repeating: byte, count: 32))
+            return key.map { .text(Base64URL.encode($0.publicKey.x963Representation)) }
+        }
+        guard let everyday = point(21), let presence = point(22), let seal = point(23) else { return [] }
+        return [.object([
+            "device": .text((SampleWorld.id("iPad") as DeviceId).hex), "name": "iPad", "kind": "tablet",
+            "keys": .object(["everyday": everyday, "presence": presence]), "seal": seal,
+            "paired_ms": .number(pace.wallMs() - 180_000), "hosts": .list(["mini", "air"]),
+        ])]
     }
 
     // MARK: Questions

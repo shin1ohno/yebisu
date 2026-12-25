@@ -13,11 +13,23 @@ public struct PushRegistration: Codable, Hashable, Sendable {
     }
 }
 
+/// What Apple just told this app about its tokens.
+public enum PushNews: Hashable, Sendable {
+    /// For notices.
+    case alert(Data)
+    /// Lets the hub start the Live Activity while the app is closed.
+    case activityStart(Data)
+    /// Lets the hub update the activity that runs; `nil` when none runs. Say so also
+    /// when the app starts and finds none.
+    case activity(Data?)
+}
+
 /// Brings this device's push tokens to the hub.
 ///
 /// They come one by one, at any time after launch, also before the device is
 /// paired, while each registration replaces all of the last one. So all tokens
-/// are remembered, also over a restart, and always sent together.
+/// are always sent together, and each is on disk as soon as it has come: iOS may
+/// not say it again, and the hub may be out of reach until the process ends.
 public actor PushRegistrar {
     /// Between the attempts of one registration. The next launch, the next token
     /// and the next time the app opens try again.
@@ -30,6 +42,7 @@ public actor PushRegistrar {
     private let pace: Pace
     private var client: HubClient?
     private var store: HubStore?
+    private var kept: TokenStore?
     private var running: Task<Void, Never>?
     /// Whether this process knows which activity runs, if any.
     private var knowsActivity = false
@@ -37,6 +50,16 @@ public actor PushRegistrar {
     public init(environment: PushTokens.Environment, pace: Pace = .system) {
         registration = PushRegistration(tokens: PushTokens(environment: environment))
         self.pace = pace
+    }
+
+    /// Where the tokens stay between two runs of the app. Call it before anything
+    /// else; only the first call counts.
+    public func keep(in store: TokenStore) {
+        guard kept == nil else { return }
+        kept = store
+        if let known = store.tokens() { fill(from: known) }
+        // iOS may have been faster than whoever calls this.
+        if registration.tokens != PushTokens(environment: registration.tokens.environment) { save() }
     }
 
     /// The hub to register with; `nil` after unpairing. Tokens belong to the app,
@@ -47,40 +70,45 @@ public actor PushRegistrar {
         registration.registeredMs = nil
         problem = nil
         guard let client, let known = store?.registration(of: client.device) else { return }
-        // What iOS has already said in this process is newer than the file.
+        // What this app keeps is newer than what it could register.
+        if kept?.tokens() == nil { fill(from: known.tokens) }
+        if registration.tokens == known.tokens { registration.registeredMs = known.registeredMs }
+        save()
+    }
+
+    /// Takes over what iOS has not said in this process yet.
+    private func fill(from known: PushTokens) {
         var tokens = registration.tokens
-        if tokens.environment == known.tokens.environment {
-            tokens.alert = tokens.alert ?? known.tokens.alert
-            tokens.activityStart = tokens.activityStart ?? known.tokens.activityStart
-            // Until ActivityKit has spoken, the last activity counts as running:
-            // the hub dates an activity by its token and must not lose it.
-            if !knowsActivity { tokens.activity = known.tokens.activity }
+        // A build for the other service of Apple cannot use any of them.
+        guard tokens.environment == known.environment else { return }
+        tokens.alert = tokens.alert ?? known.alert
+        tokens.activityStart = tokens.activityStart ?? known.activityStart
+        // Until ActivityKit has spoken, the last activity counts as running:
+        // the hub dates an activity by its token and must not lose it.
+        if !knowsActivity { tokens.activity = known.activity }
+        if tokens != registration.tokens { registration = PushRegistration(tokens: tokens) }
+    }
+
+    /// Before the first unlock nothing can be written; the next change tries again.
+    private func save() {
+        guard let kept, kept.tokens() != registration.tokens else { return }
+        try? kept.save(registration.tokens)
+    }
+
+    /// Remembers what Apple said. It does not wait for the network, so that whoever
+    /// has several to tell can keep their order; `registerNew` sends them.
+    public func note(_ news: PushNews) {
+        var tokens = registration.tokens
+        switch news {
+        case let .alert(token): tokens.alert = Hex.encode(token)
+        case let .activityStart(token): tokens.activityStart = Hex.encode(token)
+        case let .activity(token):
+            knowsActivity = true
+            tokens.activity = token.map { Hex.encode($0) }
         }
-        registration = PushRegistration(tokens: tokens, registeredMs: tokens == known.tokens ? known.registeredMs : nil)
-    }
-
-    public func take(alert token: Data) async {
-        await change { $0.alert = Hex.encode(token) }
-    }
-
-    /// Lets the hub start the Live Activity while the app is closed.
-    public func take(activityStart token: Data) async {
-        await change { $0.activityStart = Hex.encode(token) }
-    }
-
-    /// Lets the hub update the activity that runs; `nil` when none runs. Call it
-    /// also when the app starts and finds none.
-    public func take(activity token: Data?) async {
-        knowsActivity = true
-        await change { $0.activity = token.map { Hex.encode($0) } }
-    }
-
-    private func change(_ edit: (inout PushTokens) -> Void) async {
-        var tokens = registration.tokens
-        edit(&tokens)
         guard tokens != registration.tokens else { return }
         registration = PushRegistration(tokens: tokens)
-        await register()
+        save()
     }
 
     /// Sends the tokens when the hub does not have exactly these.

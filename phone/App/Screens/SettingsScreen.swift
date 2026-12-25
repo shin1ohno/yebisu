@@ -19,6 +19,10 @@ struct SettingsScreen: View {
                     LabeledContent(Strings.deviceNumber) {
                         Text(verbatim: number(hub)).font(.body.monospaced())
                     }
+                    if let digits = hub.keyCheck { KeyCheckRow(digits: digits) }
+                    NavigationLink(value: AppState.Route.devices) {
+                        LabeledContent(Strings.waitingDevices, value: Strings.devices(state.waitingDevices.count))
+                    }
                 } header: {
                     Text(verbatim: Strings.thisDevice)
                 } footer: {
@@ -109,10 +113,7 @@ private struct NoticeSection: View {
         } header: {
             Text(verbatim: Strings.notices)
         } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: Strings.previewHint)
-                Text(verbatim: Strings.summaryHint)
-            }
+            PermissionHints(permissions: permissions)
         }
         // Also when the person comes back from the system's settings.
         .task(id: phase) { if phase == .active { await look() } }
@@ -120,6 +121,23 @@ private struct NoticeSection: View {
 
     private func look() async {
         permissions = state.scene == nil ? await NoticePermissions.current() : .sample
+    }
+}
+
+/// What to change so that the exact words of a question can be read on the Lock
+/// Screen. iOS tells an app about previews and the scheduled summary, but not
+/// whether it rewrites the app's notices, so that hint is always there.
+struct PermissionHints: View {
+    /// `nil` while they are not known.
+    let permissions: NoticePermissions?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: Strings.previewHint)
+            if permissions?.summary == true { Text(verbatim: Strings.scheduledHint) }
+            Text(verbatim: Strings.summaryHint)
+            if UIDevice.current.userInterfaceIdiom == .phone { Text(verbatim: Strings.watchHint) }
+        }
     }
 }
 

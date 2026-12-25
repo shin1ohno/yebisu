@@ -58,6 +58,8 @@ public enum FeedNotice: Hashable, Sendable {
     case refused(Int)
     /// Questions the hub has announced and this device has not loaded.
     case missing
+    /// More waits than one state can hold. What is missing loads when it is opened.
+    case tooMany
 
     public init?(_ inbox: QuestionInbox, status: HubFeed.Status, hubNowMs: UInt64) {
         let age = inbox.ageMs(hubNowMs: hubNowMs)
@@ -66,6 +68,7 @@ public enum FeedNotice: Hashable, Sendable {
         case .offline: self = .offline(ageMs: age)
         case .connecting: self = .connecting(ageMs: age)
         case .online where inbox.refusedCards > 0: self = .refused(inbox.refusedCards)
+        case .online where inbox.isCut: self = .tooMany
         case .online where inbox.missesSome: self = .missing
         case .online: return nil
         }

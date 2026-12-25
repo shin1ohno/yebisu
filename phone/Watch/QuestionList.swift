@@ -8,7 +8,10 @@ struct WatchRoot: View {
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $model.path) {
-            QuestionList().navigationDestination(for: Card.self) { QuestionPage(card: $0) }
+            // The identity keeps what belongs to one question, such as dictated words
+            // and picked options, away from the next one: a tap on a notice puts that in
+            // the same place.
+            QuestionList().navigationDestination(for: Card.self) { QuestionPage(card: $0).id($0.digest) }
         }
         .fullScreenCover(item: $model.ended) { ResultPage(result: $0.result) }
         .sheet(isPresented: $model.showsEnrolment) { EnrolmentPage() }

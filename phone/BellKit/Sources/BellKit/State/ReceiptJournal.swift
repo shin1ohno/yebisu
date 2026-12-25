@@ -30,7 +30,7 @@ public struct ReceiptJournal: Sendable {
 
     /// The extension's first act: the push arrived.
     public func begin(_ push: PushId, at nowMs: UInt64) throws {
-        let receipt = Receipt(push: push, question: nil, event: .received, atMs: nowMs, opened: false, surface: .notice)
+        let receipt = Receipt(push: push, question: nil, event: .received, atMs: nowMs, opened: false, surface: .extension)
         try add(Entry(receipt: receipt, finished: false))
     }
 
@@ -41,14 +41,14 @@ public struct ReceiptJournal: Sendable {
         guard begun?.finished != true else { return }
         let receipt = Receipt(
             push: push, question: question, event: .received, atMs: begun?.receipt.atMs ?? nowMs,
-            opened: opened, surface: .notice
+            opened: opened, surface: .extension
         )
         try folder.write(BoundedJSON.encode(Entry(receipt: receipt, finished: true)), to: name)
     }
 
     /// The app showed a card, or the person pressed or cleared a notice.
     public func note(
-        _ event: Receipt.Event, push: PushId, question: QuestionId?, surface: Surface, at nowMs: UInt64
+        _ event: Receipt.Event, push: PushId, question: QuestionId?, surface: Receipt.Surface, at nowMs: UInt64
     ) throws {
         let receipt = Receipt(
             push: push, question: question, event: event, atMs: nowMs, opened: question != nil, surface: surface
@@ -149,7 +149,10 @@ public struct ReceiptJournal: Sendable {
               let event = Receipt.Event(rawValue: String(fields[1])), let written = folder.written(name)
         else { return nil }
         let atMs = UInt64(max(0, written.timeIntervalSince1970 * 1_000))
-        return Receipt(push: push, question: nil, event: event, atMs: atMs, opened: false, surface: .notice)
+        // Whatever the watch app noticed has no file here.
+        return Receipt(
+            push: push, question: nil, event: event, atMs: atMs, opened: false, surface: event == .received ? .extension : .app
+        )
     }
 
     private static func isRefused(_ name: String) -> Bool { name.hasSuffix(refusedMark) }

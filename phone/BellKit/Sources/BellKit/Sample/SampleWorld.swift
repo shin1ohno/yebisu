@@ -25,7 +25,7 @@ struct SampleWorld: Sendable {
         let all = try makeCards()
         switch scene {
         case .empty, .pairing: cards = []
-        case .list, .delivery, .terminal: cards = all.map(\.card)
+        case .list, .delivery, .terminal, .devices: cards = all.map(\.card)
         default: cards = all.map(\.card).filter { $0.question == scene.question }
         }
         for (card, text) in all { evidence[card.question] = text }

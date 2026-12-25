@@ -12,6 +12,7 @@ enum Strings {
 
     // MARK: A question
 
+    static let back = "一覧に戻る"
     static let reply = "返信"
     static let replyPrompt = "返信を入力"
     static let ownWords = "自分の言葉で答える"

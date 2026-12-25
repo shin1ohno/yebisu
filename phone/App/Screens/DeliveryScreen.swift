@@ -12,7 +12,14 @@ struct DeliveryScreen: View {
             if let delivery = state.delivery {
                 lastPush(delivery)
                 registration(delivery)
-                Section(Strings.notices) { PermissionRows(permissions: delivery.permissions) }
+                Section {
+                    PermissionRows(permissions: delivery.permissions)
+                    Button(Strings.openSettings, systemImage: "gear", action: NoticePermissions.openSettings)
+                } header: {
+                    Text(verbatim: Strings.notices)
+                } footer: {
+                    PermissionHints(permissions: delivery.permissions)
+                }
             } else {
                 ProgressView()
             }

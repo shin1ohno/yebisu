@@ -79,27 +79,3 @@ extension HubTransport {
         return try await send(request, to: address)
     }
 }
-
-/// A reply other than 200, or one that is not what the call promises.
-public struct HubRefusal: Error, Hashable, Sendable {
-    public let status: Int
-    /// The hub's word for it, such as `needs_presence`; empty when it gave none.
-    public let word: String
-    public let retryAfter: Int?
-
-    init(_ reply: HubReply) {
-        struct Refused: Decodable { let error: String }
-        status = reply.status
-        let said = (try? BoundedJSON.decode(Refused.self, from: reply.body))?.error ?? ""
-        let plain = said.utf8.count <= 32 && said.utf8.allSatisfy { $0 == UInt8(ascii: "_") || (0x61...0x7A).contains($0) }
-        word = plain ? said : ""
-        retryAfter = reply.retryAfter.map { max(0, min($0, 3_600)) }
-    }
-
-    /// The hub has had this very request before.
-    var isRepeated: Bool { status == 409 && word == "repeated" }
-    /// The session is over, or the device is not paired any more.
-    public var isUnauthorized: Bool { status == 401 }
-    /// The hub is busy or slow; the same request may be sent again.
-    public var isTemporary: Bool { status == 408 || status == 429 || (500...599).contains(status) }
-}

@@ -11,12 +11,10 @@ import Testing
 enum Vectors {
     private static let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
-    /// The host's file when it is in this checkout, else the copy beside the tests.
+    /// The host's own file, never a copy: a copy could be older than the host.
     static func shared(_ name: String) throws -> [String: Any] {
         let repository = (0..<4).reduce(here) { url, _ in url.deletingLastPathComponent() }
-        let original = repository.appendingPathComponent("crates/yebisu-bell-core/fixtures/vectors/\(name).json")
-        let copy = here.appendingPathComponent("Fixtures/vectors/\(name).json")
-        let file = FileManager.default.fileExists(atPath: original.path) ? original : copy
+        let file = repository.appendingPathComponent("crates/yebisu-bell-core/fixtures/vectors/\(name).json")
         return try object(Data(contentsOf: file))
     }
 

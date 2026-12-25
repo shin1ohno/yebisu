@@ -4,39 +4,8 @@ import CryptoKit
 import Crypto
 #endif
 import Foundation
-import Synchronization
 import Testing
 @testable import BellKit
-
-/// Counts what goes to a hub, and holds or breaks it when a test wants.
-private final class Tap: HubTransport {
-    struct State {
-        var paths: [String] = []
-        var answers: [Data] = []
-        var hold: Duration = .zero
-        var failure: TransportFailure?
-    }
-
-    let hub: SampleHub
-    let time: VirtualTime
-    let state = Mutex(State())
-
-    init(_ hub: SampleHub, _ time: VirtualTime) { (self.hub, self.time) = (hub, time) }
-
-    func send(_ request: HubRequest, to address: String) async throws -> HubReply {
-        let (hold, failure) = state.withLock { state in
-            state.paths.append(String(request.path.prefix { $0 != "?" }))
-            if request.path == "/v1/answer", let body = request.body { state.answers.append(body) }
-            return (state.hold, state.failure)
-        }
-        try await time.sleep(hold)
-        let reply = failure == .notConnected ? nil : try await hub.send(request, to: address)
-        if let failure { throw failure }
-        return try #require(reply)
-    }
-
-    func count(_ path: String) -> Int { state.withLock { $0.paths.count { $0 == path } } }
-}
 
 struct HubSessionTests {
     private let time = VirtualTime()
@@ -60,6 +29,29 @@ struct HubSessionTests {
         let card = try #require(item.card)
         let deny = try #require(card.choices.first { $0.effect == .deny })
         return AnswerDesk.Press(try #require(card.answer(picking: deny.id)), for: card, on: surface, gate: .none, push: push)
+    }
+
+    /// Nothing leaves the device for a button whose question had just appeared.
+    @Test func anActivityPressNeedsAQuestionThatWasThere() async throws {
+        let (session, tap, _) = try await session(.list)
+        try await time.run {
+            let item = try #require(await session.look().inbox.open.first { $0.card?.choices.contains { $0.effect == .deny } == true })
+            let deny = try press(item, on: .activity)
+            let nowMs = time.pace.wallMs()
+            let pressed = { (shownFor: UInt64) in
+                let since = ActivitySight.Since(question: item.question, drawnMs: nowMs - shownFor, madeMs: nowMs - shownFor)
+                return AnswerDesk.Press(
+                    deny.content, for: deny.card, on: .activity, gate: .unlockedDevice,
+                    activity: ActivityPress(since: since, atMs: nowMs, launchedMs: 0)
+                )
+            }
+            #expect(await session.answers.answer(deny).end == .unsigned(.justChanged))
+            #expect(await session.answers.answer(pressed(400)).end == .unsigned(.justChanged))
+            #expect(tap.count("/v1/answer") == 0)
+            #expect(await session.snapshot.inbox.item(item.question)?.standing == .open)
+            #expect(await session.answers.answer(pressed(4_000)).end == .decided(.applied))
+            #expect(tap.count("/v1/answer") == 1)
+        }
     }
 
     @Test func anAppInFrontFollowsTheHub() async throws {
@@ -214,7 +206,11 @@ struct HubSessionTests {
         let card = try #require(item.card)
         let allow = try #require(card.answer(picking: "c1"))
         for surface in [Surface.notice, .activity] {
-            let press = AnswerDesk.Press(allow, for: card, on: surface, gate: .unlockedDevice, push: byte(4))
+            let since = ActivitySight.Since(question: card.question, drawnMs: 0, madeMs: 0)
+            let press = AnswerDesk.Press(
+                allow, for: card, on: surface, gate: .unlockedDevice, push: byte(4),
+                activity: ActivityPress(since: since, atMs: time.pace.wallMs(), launchedMs: 0)
+            )
             let report = try await time.run { await session.answers.answer(press) }
             #expect(report.end == .unsigned(.needsApp))
         }

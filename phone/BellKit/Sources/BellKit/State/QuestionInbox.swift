@@ -106,19 +106,29 @@ public struct QuestionInbox: Codable, Hashable, Sendable {
         hosts = state.hosts
         refusedCards = state.refusedCards
         complete = !state.cut && state.refusedCards == 0
-        announced = state.cards.count
         for card in state.cards { open(card, heard: number) }
+        // A cut state leaves cards out, but its agents still name their questions.
+        // Without their cards they are shown as incomplete and loaded when opened.
+        let named = state.cut ? state.hosts.flatMap(\.agents).flatMap(\.questions) : []
+        for question in named where entries[question] == nil { entries[question] = Entry(heard: number) }
+        for question in named { reopen(question, heard: number) }
+        announced = Set(state.cards.map(\.question) + named).count
         // An outcome that did not end its question says nothing here.
         for recent in state.recent {
             if let reason = recent.outcome.endsQuestion { end(recent.question, reason, at: number, final: true) }
         }
-        let listed = Set(state.cards.map(\.question))
+        let listed = Set(state.cards.map(\.question) + named)
+        let away = state.hosts.filter { !$0.reachable }
+        let silent = Set(away.flatMap(\.agents).flatMap(\.questions))
+            .union(state.cards.filter { card in away.contains { $0.host == card.host } }.map(\.question))
         for (question, entry) in entries {
             if complete, entry.heard < number, !listed.contains(question) {
                 end(question, .withdrawn, at: number, final: false)
             }
-            // The hub has had its say since that press, and still lists it.
-            if entry.press == .undecided, let pressed = entry.pressedAt, pressed < number, listed.contains(question) {
+            // The hub has had its say since that press, and still lists it. Of a host
+            // out of reach it only repeats what it knew before.
+            if entry.press == .undecided, let pressed = entry.pressedAt, pressed < number, listed.contains(question),
+               !silent.contains(question) {
                 entries[question]?.press = nil
             }
         }
@@ -166,7 +176,8 @@ public struct QuestionInbox: Codable, Hashable, Sendable {
     }
 
     /// How that answer ended. After `undecided` a second press could answer
-    /// twice, so the question stays blocked until a later state still lists it.
+    /// twice, so the question stays blocked until a later state still lists it, with
+    /// its host in reach.
     public mutating func took(_ report: AnswerReport, for question: QuestionId) {
         clock += 1
         if case let .decided(outcome) = report.end, let reason = outcome.endsQuestion {
@@ -197,6 +208,9 @@ public struct QuestionInbox: Codable, Hashable, Sendable {
     public var missesSome: Bool {
         missesQuestions || entries.values.contains { $0.ended == nil && $0.card == nil }
     }
+
+    /// The newest state had no room for everything, so asking again brings no more.
+    public var isCut: Bool { stateMs != nil && !complete && refusedCards == 0 }
 
     /// The same for whole questions: this device cannot even count them.
     public var missesQuestions: Bool { announced > entries.values.count { $0.ended == nil } }

@@ -34,9 +34,17 @@ final class WatchModel {
     /// The question whose answer is on its way.
     private(set) var sending: QuestionId?
     /// How the last answer ended, until the person has closed that page.
-    var ended: Ended?
+    var ended: Ended? {
+        // The list is on the screen again, perhaps with a single question left.
+        didSet { if ended == nil, oldValue != nil { Task { await refresh() } } }
+    }
     /// The question on the screen.
-    var path: [Card] = []
+    var path: [Card] = [] {
+        didSet { for card in oldValue where !path.contains(card) { opening.closed(card.question) } }
+    }
+
+    /// Which question opens without a tap.
+    @ObservationIgnored private var opening = WatchOpening()
 
     /// A question that a notice named and that the list does not have yet.
     @ObservationIgnored private var wanted: QuestionId?
@@ -80,6 +88,7 @@ final class WatchModel {
 
     /// Keeps the list new while the app is in front.
     func follow() async {
+        opening.appeared()
         while !Task.isCancelled {
             await refresh()
             try? await Task.sleep(for: .seconds(problem == nil ? 10 : 3))
@@ -93,6 +102,7 @@ final class WatchModel {
             guard now >= askedAt else { return }
             (questions, askedAt, problem) = (news, now, nil)
             openWanted(news)
+            openOnly(news)
         } catch {
             // Closing the app ends the question too, and that is no problem.
             if !Task.isCancelled { problem = error }
@@ -118,6 +128,15 @@ final class WatchModel {
         let entry = news.entries.first { $0.id == wanted }
         if let entry, path.isEmpty { path = [entry.card] }
         if entry != nil || Date().timeIntervalSince(since) > Self.patience { self.wanted = nil }
+    }
+
+    /// Opens the only question that waits, unless the person is busy with something
+    /// else or has just left it.
+    private func openOnly(_ news: WatchQuestions) {
+        guard path.isEmpty, wanted == nil, sending == nil, ended == nil, !showsEnrolment, !needsEnrolment,
+              let card = opening.only(in: news)
+        else { return }
+        path = [card]
     }
 
     enum Standing {

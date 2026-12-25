@@ -4,6 +4,10 @@ import Foundation
 public enum Outcome: Hashable, Sendable {
     /// The agent itself was seen to have taken this answer.
     case applied
+    /// A device allowed this call and the agent was seen starting exactly it. The
+    /// agent names who decided only when the call has ended, so that comes later;
+    /// the allowed work is under way.
+    case started
     /// Somebody at the terminal was faster; the agent dropped the answer.
     case lost
     /// Neither was seen in time. It is never sent to the agent again.
@@ -17,6 +21,10 @@ public enum Outcome: Hashable, Sendable {
     case malformed
     /// The question lives on another host that cannot be reached now.
     case hostUnreachable
+    /// A word of a newer host. It never counts as a success, and not as the end of
+    /// the question either: the person looks at the terminal, and the next state
+    /// says whether the question is still open.
+    case other
 }
 
 extension Outcome: Codable {
@@ -25,6 +33,7 @@ extension Outcome: Codable {
     private var word: String {
         switch self {
         case .applied: "applied"
+        case .started: "started"
         case .lost: "lost"
         case .unknown: "unknown"
         case .closed: "closed"
@@ -34,22 +43,22 @@ extension Outcome: Codable {
         case .unauthorized: "unauthorized"
         case .malformed: "malformed"
         case .hostUnreachable: "host_unreachable"
+        case .other: "other"
         }
     }
 
     private static let plain: [Self] = [
-        .applied, .lost, .unknown, .changed, .notOffered, .needsMoreTrust, .unauthorized, .malformed, .hostUnreachable,
+        .applied, .started, .lost, .unknown, .changed, .notOffered, .needsMoreTrust, .unauthorized, .malformed,
+        .hostUnreachable,
     ]
 
-    /// A word of a newer host reads as `unknown`: this device cannot tell what
-    /// happened, and saying so sends the person to the terminal.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let word = try c.decode(String.self, forKey: .result)
         if word == "closed" {
             self = .closed(try c.decodeIfPresent(ClosedReason.self, forKey: .detail) ?? .withdrawn)
         } else {
-            self = Self.plain.first { $0.word == word } ?? .unknown
+            self = Self.plain.first { $0.word == word } ?? .other
         }
     }
 
@@ -62,11 +71,11 @@ extension Outcome: Codable {
     /// Whether the question can take no other answer after this one.
     public var endsQuestion: ClosedReason? {
         switch self {
-        case .applied: .answered
+        case .applied, .started: .answered
         case .lost: .answeredAtTerminal
         case .unknown: .withdrawn
         case let .closed(reason): reason
-        case .changed, .notOffered, .needsMoreTrust, .unauthorized, .malformed, .hostUnreachable: nil
+        case .changed, .notOffered, .needsMoreTrust, .unauthorized, .malformed, .hostUnreachable, .other: nil
         }
     }
 }

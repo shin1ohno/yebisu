@@ -78,6 +78,7 @@ struct RootScreen: View {
         case .pairing: PairingScreen()
         case .settings: SettingsScreen()
         case .delivery: DeliveryScreen()
+        case .devices: DevicesScreen()
         }
     }
 

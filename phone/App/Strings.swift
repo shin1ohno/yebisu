@@ -15,7 +15,7 @@ enum Strings {
         case let error as PairingLink.Problem: error.message
         case let error as PairingFlow.Failure: error.message
         case let error as SigningFailure: AnswerReport(.unsigned(error)).body
-        case let error as HubRefusal: refusal(error)
+        case let error as HubRefusal: error.message
         case HubClient.Failure.notPaired, Bell.Failure.notPaired:
             "このデバイスは登録されていません。ペアリングをやり直してください。"
         case Bell.Failure.locked: "iPhoneのロックを一度解除してから、もう一度開いてください。"
@@ -26,21 +26,6 @@ enum Strings {
         case is BellError: "ホストの応答を読めません。アプリとホストの版を確認してください。"
         case HubStore.Failure.stillThere: "登録を削除できませんでした。もう一度試してください。"
         default: "うまくいきませんでした。もう一度試してください。"
-        }
-    }
-
-    /// The hub's words are in `crates/yebisu-bell/src/http/reply.rs`.
-    private static func refusal(_ refusal: HubRefusal) -> String {
-        switch refusal.word {
-        case "not_found": "もう終了しています。"
-        case "needs_presence": "本人確認が必要です。"
-        case "host_unreachable": "エージェントのホストに接続できません。"
-        case "too_large": "大きすぎて表示できません。端末で確認してください。"
-        case "undecided": "結果を確認できません。端末で確認してください。"
-        default:
-            refusal.isTemporary
-                ? "ホストが応答できませんでした。少し待ってからもう一度試してください。"
-                : "ホストが受け付けませんでした。アプリとホストの版を確認してください。"
         }
     }
 
@@ -89,6 +74,7 @@ enum Strings {
         case let .offline(age): ("ホストに接続できません", shownAge(age) + "つながると自動で更新します。")
         case let .connecting(age): ("ホストに接続しています", shownAge(age))
         case let .refused(count): ("確認できない質問が\(count)件あります", "内容を確認できないため表示していません。端末で回答し、アプリとホストの版を確認してください。")
+        case .tooMany: ("質問が多いため、一部は内容を省いています", "開くと内容を読み込みます。")
         case .missing: ("まだ表示していない質問があります", "下に引いて更新してください。")
         }
     }
@@ -178,6 +164,34 @@ enum Strings {
     static let thisDevice = "このデバイス"
     static let deviceNumber = "登録番号"
     static let deviceNumberHint = "番号の先頭の8文字です。ホストで「yebisu-bell devices」を実行すると、登録されているデバイスを確認できます。"
+    static let keyCheck = "鍵の確認番号"
+    static let waitingDevices = "承認待ちのデバイス"
+    static let noWaitingDevices = "承認を待っているデバイスはありません。"
+    static let devicesWaitDetail = "承認するまで、一部のホストはそのデバイスからの回答を受け付けません。"
+    static let thisDeviceWaits = "このデバイスは承認待ちです"
+    static let thisDeviceWaitsDetail = "一部のホストには、まだ回答できません。"
+    static let ownDeviceWaits = "このデバイスは承認待ちです。先に登録したiPhoneかiPadのこのアプリで承認するか、各ホストで「yebisu-bell devices accept」を実行してください。"
+    static let deviceName = "名前"
+    static let deviceKind = "種類"
+    static let pairedAt = "登録した時期"
+    static let waitingHosts = "承認を待っているホスト"
+    static let acceptDevice = "このデバイスを承認する"
+
+    static func devices(_ count: Int) -> String { "\(count)台" }
+    static func devicesWait(_ count: Int) -> String { "承認待ちのデバイスが\(count)台あります" }
+    static func deviceAccepted(_ name: String) -> String { "「\(name)」を承認しました。" }
+    static func compareDevice(_ number: String) -> String {
+        "新しいデバイスで「設定」を開き、登録番号と鍵の確認番号がどちらも同じことを確かめてから承認してください。違うときや心当たりがないときは承認せず、ホストで「yebisu-bell revoke \(number)」を実行してください。"
+    }
+
+    static func kind(_ kind: DeviceKind) -> String {
+        switch kind {
+        case .phone: "iPhone"
+        case .tablet: "iPad"
+        case .watch: "Apple Watch"
+        }
+    }
+
     static let watch = "Apple Watch"
     static let watchNone = "このiPhoneとペアリングされているApple Watchはありません。"
     static let watchNoApp = "Apple Watchにこのアプリが入っていません。iPhoneの「Watch」アプリからインストールしてください。"
@@ -193,6 +207,8 @@ enum Strings {
     static let scheduledSummary = "時刻指定要約"
     static let pleaseCheck = "確認が必要"
     static let previewHint = "ロック画面で質問を読むには、「プレビューを表示」を「常に」にしてください。ほかの設定では、ロックを解除するまで質問が隠れます。「常に」にすると、ロック中の画面を見た人も質問を読めます。"
+    static let scheduledHint = "「時刻指定要約」がオンのため、質問が決まった時刻まで届かないことがあります。このアプリを要約の対象から外してください。"
+    static let watchHint = "Apple Watchでは、「タップして通知全体を表示」がオンのとき、タップするまで質問の文が表示されません。iPhoneの「Watch」アプリの「通知」で変更できます。"
     static let summaryHint = "「設定」→「通知」に「通知を要約」があるときは、このアプリをオフにしてください。要約された文は、エージェントの質問と違う意味になることがあります。"
 
     static func onOff(_ isOn: Bool) -> String { isOn ? "オン" : "オフ" }

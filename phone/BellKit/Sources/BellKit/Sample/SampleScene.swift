@@ -27,6 +27,8 @@ public enum SampleScene: String, CaseIterable, Sendable {
     case delivery
     case terminal
     case changes
+    /// A new iPad waits until this device vouches for it.
+    case devices
 
     /// The question that this scene is about and the app opens at once.
     public var question: QuestionId? {
@@ -38,7 +40,7 @@ public enum SampleScene: String, CaseIterable, Sendable {
         case .parts: SampleWorld.id("parts")
         case .plan: SampleWorld.id("plan")
         case .text: SampleWorld.id("text")
-        case .list, .empty, .pairing, .delivery, .terminal: nil
+        case .list, .empty, .pairing, .delivery, .terminal, .devices: nil
         }
     }
 

@@ -99,10 +99,10 @@ public struct AnswerSender: Sendable {
             return .decided(try call.value(of: reply).outcome)
         } catch let refusal as HubRefusal {
             guard refusal.isTemporary else { return .refused(status: refusal.status) }
-            // `undecided` means that the host has it and has not decided yet.
-            // Every other refusal says that nothing was decided.
+            // `undecided` means that the host has it and has not decided yet, and
+            // after a fault of the hub nobody knows.
             sent.withLock {
-                if refusal.word == "undecided" { $0.arrived = true } else { $0.refused = refusal.status }
+                if refusal.didNothing { $0.refused = refusal.status } else { $0.arrived = true }
             }
             throw refusal
         } catch {

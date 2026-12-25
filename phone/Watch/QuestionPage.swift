@@ -6,6 +6,8 @@ import SwiftUI
 struct QuestionPage: View {
     let card: Card
     @Environment(WatchModel.self) private var model
+    /// Whether the page has been there long enough for a press to be meant for it.
+    @State private var isSettled = false
 
     var body: some View {
         let text = CardText(card)
@@ -26,6 +28,11 @@ struct QuestionPage: View {
             .privacySensitive()
         }
         .navigationTitle(Strings.title)
+        .task(id: card.digest) {
+            isSettled = false
+            try? await Task.sleep(for: WatchOpening.settling)
+            isSettled = !Task.isCancelled
+        }
     }
 
     @ViewBuilder
@@ -41,8 +48,11 @@ struct QuestionPage: View {
                 }
                 .accessibilityIdentifier("sending")
             } else {
-                if offers.form { PartsForm(card: card) } else { ChoiceButtons(card: card, buttons: offers.buttons) }
-                if offers.buttons.contains(where: \.isReply) { ReplyField(card: card) }
+                Group {
+                    if offers.form { PartsForm(card: card) } else { ChoiceButtons(card: card, buttons: offers.wristButtons) }
+                    if offers.buttons.contains(where: \.isReply) { ReplyField(card: card) }
+                }
+                .disabled(!isSettled)
             }
             if let note = offers.note { Text(Strings.note(note)).font(.caption2).foregroundStyle(.secondary) }
         }
@@ -55,21 +65,29 @@ private extension Offers.Button {
 
 /// One press is the whole answer. The label is never cut: two options may differ
 /// only in their last word.
+///
+/// A double tap must not answer: it is a movement of the hand and no decision. None
+/// of these is marked as its target (`handGestureShortcut`), and the first of them
+/// never allows anything.
 private struct ChoiceButtons: View {
     let card: Card
-    let buttons: [Offers.Button]
+    let buttons: [Offers.WristButton]
     @Environment(WatchModel.self) private var model
 
     var body: some View {
-        // `open` is the app on the iPhone, which a watch cannot open. The note says so.
         ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
-            if case let .choice(choice) = button {
+            switch button {
+            case .back:
+                Button { model.path = [] } label: { Text(Strings.back).frame(maxWidth: .infinity) }
+                    .accessibilityIdentifier("back-to-list")
+            case let .choice(choice):
                 Button { model.answer(card.answer(picking: choice.id), to: card) } label: {
                     Text(verbatim: choice.label).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(choice.color)
                 .disabled(model.sending != nil)
+                .handGestureShortcut(.primaryAction, isEnabled: false)
                 .accessibilityIdentifier("choice-\(choice.id)")
             }
         }

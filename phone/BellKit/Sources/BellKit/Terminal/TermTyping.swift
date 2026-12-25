@@ -240,7 +240,7 @@ public final class TermTyping {
                 return try await group.next() ?? false
             }
             return arrived ? nil : .unanswered
-        } catch let refusal as HubRefusal where refusal.word == "needs_presence" {
+        } catch let refusal as HubRefusal where refusal.word == .needsPresence {
             return .expired
         } catch let refusal as HubRefusal where refusal.status >= 500 && refusal.status != 503 {
             // It broke on the way behind the hub.

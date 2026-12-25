@@ -41,6 +41,8 @@ public enum SigningFailure: Error, Hashable, Sendable {
     case needsApp
     /// What would be allowed was not shown in full.
     case needsEvidence
+    /// The Live Activity had shown the question for less than a second.
+    case justChanged
     /// The person did not pass Face ID, Touch ID or the code.
     case declined
     /// The key cannot be used now, for example before the first unlock.

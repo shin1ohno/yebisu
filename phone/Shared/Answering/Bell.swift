@@ -54,6 +54,13 @@ actor Bell {
         return real
     }
 
+    /// Remembers a token of Apple, also over a restart, before any hub is asked for.
+    /// `TokenPost` sends it.
+    func note(_ news: PushNews) async {
+        if let stores = try? stores() { await tokens.keep(in: stores.tokens) }
+        await tokens.note(news)
+    }
+
     /// The paired hub. The first call opens it, without using the network.
     func current() async -> Hub {
         if let hub { return hub }
@@ -99,6 +106,7 @@ actor Bell {
             answering: ground.transport(paired.fingerprint, .fresh), stores: ground.stores, keys: ground.sealKeys
         )
         if !ground.isSample {
+            await tokens.keep(in: ground.stores.tokens)
             await tokens.use(session.client, store: ground.stores.hub)
             // Not awaited: a press may be waiting for this session.
             Task { await tokens.registerNew() }

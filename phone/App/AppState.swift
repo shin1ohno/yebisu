@@ -41,7 +41,11 @@ final class AppState {
         case pairing
         case settings
         case delivery
+        case devices
     }
+
+    /// A new device is rare, and the hub does not announce it with its state.
+    private static let newcomersPause: Duration = .seconds(60)
 
     private(set) var pairing: Pairing = .unknown
     private(set) var pairingStep: PairingStep = .idle
@@ -54,6 +58,8 @@ final class AppState {
     private(set) var reports: [QuestionId: AnswerReport] = [:]
     /// What `loadDelivery` found.
     var delivery: Delivery?
+    /// New devices that some hosts do not accept yet (`loadWaitingDevices`).
+    var waitingDevices: [WaitingDevice] = []
 
     /// The page to go to. `RootScreen` follows it and sets it back to `nil`.
     var route: Route?
@@ -68,6 +74,8 @@ final class AppState {
     private var step: Task<Void, Never>?
     private var follower: Task<Void, Never>?
     private var paths: Task<Void, Never>?
+    /// Asks for new devices while the app is in front.
+    private var newcomers: Task<Void, Never>?
     private var pairingTask: Task<Void, Never>?
     private var pendingLink: String?
     private var hasRouted = false
@@ -93,6 +101,13 @@ final class AppState {
             await self?.look()
             await Bell.shared.activate()
         }
+        newcomers = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                if case .paired = pairing, status == .online { await loadWaitingDevices() }
+                // Before the hub is found there is nothing to ask, but soon after.
+                try? await Task.sleep(for: status == .online ? Self.newcomersPause : .seconds(1))
+            }
+        }
         guard scene == nil else { return }
         paths = Task {
             var isFirst = true
@@ -107,6 +122,8 @@ final class AppState {
     func deactivate() {
         guard isActive else { return }
         isActive = false
+        newcomers?.cancel()
+        newcomers = nil
         paths?.cancel()
         paths = nil
         then { await Bell.shared.deactivate() }
@@ -164,6 +181,7 @@ final class AppState {
         switch scene {
         case .list, .empty, .pairing: break
         case .delivery: route = .delivery
+        case .devices: route = .devices
         case .changes: route = scene.question.map { .changes($0) }
         case .terminal:
             let agents = inbox.hosts.flatMap { host in host.agents.map { (host.host, $0) } }
@@ -235,7 +253,7 @@ final class AppState {
                 follower = nil
                 await follow(session)
                 pairingStep = .idle
-                reports = [:]
+                (reports, waitingDevices) = ([:], [])
                 if scene == nil { await NoticePermissions.ask() }
                 if isActive { then { await Bell.shared.activate() } }
             } catch {
@@ -261,7 +279,7 @@ final class AppState {
         let told = try await Bell.shared.unpair()
         follower?.cancel()
         follower = nil
-        (inbox, reports, delivery, clock) = (QuestionInbox(), [:], nil, nil)
+        (inbox, reports, delivery, clock, waitingDevices) = (QuestionInbox(), [:], nil, nil, [])
         pairing = .none
         if scene == nil { await ActivityKeeper.shared.endAll() }
         return told

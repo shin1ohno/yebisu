@@ -189,7 +189,7 @@ public actor HubSession {
 
     /// The person cleared a notice.
     public func didClear(_ push: PushId, question: QuestionId?) {
-        try? stores.receipts.note(.cleared, push: push, question: question, surface: .notice, at: pace.wallMs())
+        try? stores.receipts.note(.cleared, push: push, question: question, surface: .app, at: pace.wallMs())
     }
 
     /// Sends all receipts. They stay on this device until the hub has them.

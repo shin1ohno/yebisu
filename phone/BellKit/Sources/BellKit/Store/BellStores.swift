@@ -10,9 +10,13 @@ public struct BellStores: Sendable {
     public let receipts: ReceiptJournal
     /// Which questions are known to have ended.
     public let ledger: QuestionLedger
+    /// Since when the Live Activity shows its question.
+    public let sight: ActivitySight
+    /// What Apple gave this app. `forget` leaves it: the next hub needs it too.
+    public let tokens: TokenStore
 
     private let root: URL
-    private static let contents = ["questions", "receipts", "ledger"]
+    private static let contents = ["questions", "receipts", "ledger", "activity"]
 
     public init(folder root: URL) throws {
         self.root = root
@@ -21,6 +25,8 @@ public struct BellStores: Sendable {
         questions = try QuestionStore(folder: folder("questions"))
         receipts = try ReceiptJournal(folder: folder("receipts"))
         ledger = try QuestionLedger(folder: folder("ledger"))
+        sight = try ActivitySight(folder: folder("activity"))
+        tokens = try TokenStore(folder: folder("tokens"))
     }
 
     /// Forgets what nobody can ask about any more. The app calls it when it

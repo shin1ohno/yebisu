@@ -25,6 +25,10 @@ struct AnswerArea: View {
                 if let card = page.card {
                     AnswerControls(card: card, offers: offers, reader: reader, isReady: isReady, retry: retry) { press($0, card) }
                 }
+                // The second way only: a device that is paired anew must be accepted too.
+                if page.report?.end == .decided(.unauthorized) {
+                    Button(Strings.pairAgain) { state.show(.pairing) }.font(.footnote)
+                }
             case .unknown:
                 StatusLine(tone: .failure, title: Strings.cannotLoadQuestion, detail: Strings.problem(HubClient.Failure.unreachable))
                 wideButton(Strings.retry, retry)
@@ -39,11 +43,7 @@ struct AnswerArea: View {
                 wideButton(Strings.askAgain, askAgain)
             case .refused:
                 if let report = page.report { ReportLine(report: report) }
-                if page.report?.end == .decided(.unauthorized) {
-                    wideButton(Strings.pairAgain) { state.show(.pairing) }
-                } else {
-                    wideButton(Strings.refreshNow) { Task { await state.refresh() } }
-                }
+                wideButton(Strings.refreshNow) { Task { await state.refresh() } }
             case let .ended(reason):
                 if let report = page.report { ReportLine(report: report) } else {
                     StatusLine(tone: .caution, title: reason.words, detail: Strings.questionOver)
