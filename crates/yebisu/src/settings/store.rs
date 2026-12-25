@@ -43,6 +43,10 @@ pub(super) fn load(root: &Path) -> Result<Values> {
         agent_groups: super::agent_groups::load(&value),
         text_scale: super::text_scale::load(&value),
         look: super::look::load(root, &value),
+        terminal_look: super::terminal_look::TerminalLook {
+            cursor: super::terminal_look::load(&value),
+            ..Default::default()
+        },
         ..Values::default()
     };
     super::input_options::load(&value, &mut values);
@@ -69,7 +73,6 @@ pub(super) fn save(root: &Path, values: &Values) -> Result<()> {
         .map_err(|_| Error::Settings("invalid local settings".into()))?;
     let fields = serde_json::json!({"version":1,"language":"en-US",
             "notifications": values.notifications.encode(),
-            "terminal_font_size":values.font.size,"terminal_font_family":values.font.family,
             "compact":values.compact,"terminal_priority":values.terminal_priority,
             "board_hidden":values.board_hidden,
             "drag_select":values.drag_select,"copy_on_select":values.copy_on_select});
@@ -82,6 +85,7 @@ pub(super) fn save(root: &Path, values: &Values) -> Result<()> {
         super::text_scale::save(document, values.text_scale);
         values.font.save(document);
         super::look::save(document, &values.look);
+        super::terminal_look::save(document, values.terminal_look.cursor);
         crate::theme_picker::ghostty::patch_local(document, &values.host_theme);
     }
     let bytes = serde_json::to_vec(&document)

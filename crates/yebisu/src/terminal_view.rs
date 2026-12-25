@@ -1,5 +1,6 @@
 pub(crate) mod copies;
 mod core_size;
+mod cursor_blink;
 mod empty_state;
 mod host_theme;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -61,6 +62,7 @@ pub(crate) struct TerminalView {
     pub geometry: crate::input_geometry::InputGeometry,
     /// The cell at the font's own size, while the tab is drawn smaller.
     pub(crate) own_size: own_size::OwnSize,
+    pub(crate) blink: cursor_blink::CursorBlink,
     /// What its Herdr 1 server knows of the theme (`host_theme.rs`).
     pub(crate) host_theme: Option<host_theme::Told>,
     pub(crate) canvas_bounds: Option<gpui::Bounds<gpui::Pixels>>,
@@ -404,10 +406,13 @@ impl Smoke {
                     let owns_text = !this.settings_modal && this.terminal_owns_text_input();
                     let keys_elsewhere = this.keys_elsewhere(window, cx);
                     let cursor_active = window.is_window_active() && this.terminal_focus.is_focused(window);
+                    let lit = this.cursor_lit(cursor_active, cx);
                     let theme = this.terminal_theme();
                     let ground = theme.background;
+                    let look = this.terminal_look;
                     let terminal = &mut this.terminal;
                     let (font_size, line_height) = terminal.drawn_font(bounds, (font_size, line_height), &face, window);
+                    terminal.painter.set_look(look, lit);
                     terminal.painter.set_appearance(font_size,line_height,theme);
                     terminal.painter.set_face_options(terminal.font.options());
                     terminal.painter.keys_elsewhere = keys_elsewhere;

@@ -6,6 +6,8 @@ use super::TerminalFont;
 pub(crate) enum Key {
     Size,
     Family,
+    Cjk,
+    LineHeight,
     Weight,
     BoldWeight,
     Features,
@@ -32,6 +34,10 @@ macro_rules! fields {
 const FIELDS: &[Field] = fields![
     Size size,
     Family family,
+    // A list in the file is one choice: a new family leaves none of it.
+    Family fallbacks,
+    Cjk cjk,
+    LineHeight line_height,
     Weight weight,
     BoldWeight bold_weight,
     Features features,
@@ -51,8 +57,9 @@ impl Edits {
     }
 
     pub(crate) fn track(&mut self, old: &TerminalFont, new: &TerminalFont) {
-        for (edited, field) in self.0.iter_mut().zip(FIELDS) {
-            *edited |= (field.differs)(old, new);
+        let differs = FIELDS.iter().filter(|field| (field.differs)(old, new));
+        for field in differs {
+            self.mark(field.key);
         }
     }
 

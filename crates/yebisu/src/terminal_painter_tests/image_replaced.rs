@@ -280,3 +280,39 @@ fn issue_985_strips_of_one_picture_meet_on_the_same_pixel(cx: &mut TestAppContex
         }
     }
 }
+
+/// herdr-app #1166: neither a picture on screen, nor the one held in its place
+/// while the next decodes, nor a strip shows once terminal text is hidden.
+#[gpui::test]
+fn issue_1166_hiding_text_takes_held_pictures_and_strips_away(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Empty);
+    let pane = Pane::new();
+    let hide = |text_hidden| {
+        let look = crate::settings::terminal_look::TerminalLook {
+            text_hidden,
+            ..Default::default()
+        };
+        pane.painter.borrow_mut().set_look(look, true);
+    };
+    let (old, new) = (picture(1, 30, 20), picture(2, 30, 20));
+    let first = set(&[&old]);
+    pane.draw(cx, &first, &[placed(&old, 3, 1)]);
+    cx.run_until_parked();
+    assert_eq!(pane.draw(cx, &first, &[placed(&old, 3, 1)]).len(), 1);
+    let both = set(&[&old, &new]);
+    assert_eq!(pane.draw(cx, &both, &[placed(&new, 3, 1)]).len(), 1, "held");
+    hide(true);
+    assert_eq!(pane.draw(cx, &both, &[placed(&new, 3, 1)]), []);
+    cx.run_until_parked();
+    assert_eq!(pane.draw(cx, &both, &[placed(&new, 3, 1)]), []);
+    let strips: Vec<_> = (0..3)
+        .map(|x| SurfaceGraphicsPlacement {
+            x,
+            logical_placement_id: x as u32 + 1,
+            ..placed(&new, 1, 1)
+        })
+        .collect();
+    assert_eq!(pane.draw(cx, &both, &strips), []);
+    hide(false);
+    assert_eq!(pane.draw(cx, &both, &[placed(&new, 3, 1)]).len(), 1, "back");
+}

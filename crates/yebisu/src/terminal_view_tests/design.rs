@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "cursor_blink.rs"]
+mod cursor_blink;
 #[path = "cursor_focus.rs"]
 mod cursor_focus;
 #[path = "first_row.rs"]
@@ -345,12 +347,23 @@ fn issue_107_coloured_cells_stay_inside_their_panes_frame(cx: &mut TestAppContex
     });
 }
 
+type Peer = crate::Result<(
+    sheprd_client::Client,
+    std::sync::mpsc::Receiver<sheprd_client::protocol::ClientMessage>,
+)>;
+
 fn terminal(cx: &mut TestAppContext) -> (gpui::Entity<Smoke>, &mut VisualTestContext) {
+    terminal_on(cx, mock_peer::connect_recorded(1))
+}
+
+fn terminal_on(
+    cx: &mut TestAppContext,
+    peer: Peer,
+) -> (gpui::Entity<Smoke>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
     cx.update(|window, _| window.activate_window());
-    let (client, _receipts) =
-        mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("peer: {error}"));
+    let (client, _receipts) = peer.unwrap_or_else(|error| panic!("peer: {error}"));
     view.update(cx, |this, _| {
         this.select_host("terminal-design");
         let generation = this.terminal.link.reset();

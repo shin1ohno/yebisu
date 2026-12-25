@@ -155,6 +155,8 @@ pub(crate) struct TerminalPainter {
     cell_width: Option<f32>,
     options: FaceOptions,
     cursor_active: bool,
+    /// The person's choices and the blink, see `cursor.rs`.
+    look: cursor::Look,
     /// Ascent and descent of the terminal face, for every cell's baseline.
     line_metrics: Option<(Pixels, Pixels)>,
     diagnostics: PaintDiagnostics,
@@ -191,6 +193,7 @@ impl Default for TerminalPainter {
             cell_width: None,
             options: FaceOptions::default(),
             cursor_active: true,
+            look: cursor::Look::default(),
             line_metrics: None,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
@@ -315,6 +318,9 @@ impl TerminalPainter {
         rows: &[(u16, std::ops::Range<u16>)],
         window: &mut Window,
     ) {
+        if self.look.text_hidden() {
+            return;
+        }
         let Some(bounds) = link_bounds(frame, rows) else {
             return;
         };
@@ -458,7 +464,11 @@ impl TerminalPainter {
             bars.iter()
                 .any(|r| in_rect(*r, (index % width) as u16, (index / width) as u16))
         };
-        let placed = images.map_or_else(Vec::new, |images| {
+        let text = !self.look.text_hidden();
+        if !text {
+            self.images.release_idle(window);
+        }
+        let placed = images.filter(|_| text).map_or_else(Vec::new, |images| {
             self.images.prepare(
                 images,
                 origin,
@@ -553,7 +563,7 @@ impl TerminalPainter {
                         tint.color(&self.theme),
                     ));
                 }
-                if text_with_backgrounds {
+                if text && text_with_backgrounds {
                     paint_errors += self.paint_text(
                         frame,
                         area,
@@ -570,7 +580,7 @@ impl TerminalPainter {
                 }
             });
         }
-        if !text_with_backgrounds && draws(Layer::Text) {
+        if text && !text_with_backgrounds && draws(Layer::Text) {
             paint_errors += self.paint_images(&below, window);
             window.paint_layer(grid, |window| {
                 paint_errors += self.paint_text(
@@ -597,7 +607,7 @@ impl TerminalPainter {
                     let cell = &frame.cells[index];
                     // Hidden cells draw in their background's color, which
                     // over a backdrop's skipped quad would show.
-                    if in_bar(index) || shows_through(cell) {
+                    if !text || in_bar(index) || shows_through(cell) {
                         continue;
                     }
                     let position = origin
@@ -838,7 +848,7 @@ impl TerminalPainter {
         font: &Font,
         window: &mut Window,
     ) {
-        if text.is_empty() {
+        if text.is_empty() || self.look.text_hidden() {
             return;
         }
         let line = self.shape(font, 0, &composition::drawn(text), window);

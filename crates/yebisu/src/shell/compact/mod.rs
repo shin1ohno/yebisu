@@ -134,7 +134,7 @@ impl Smoke {
     pub(crate) fn terminal_font_setting(&self, window: &Window) -> (f32, f32) {
         let font = &self.terminal.font;
         if font.size.is_none() && self.compact_window_at(window) {
-            (text::BASE, TERMINAL_LINE_HEIGHT)
+            (text::BASE, TERMINAL_LINE_HEIGHT * font.line_height)
         } else {
             font.metrics(self.terminal.compact)
         }

@@ -232,6 +232,8 @@ impl Smoke {
         if self.handoff.blocks_input() {
             return false;
         }
+        // Text of the on-screen keyboard comes with no key press.
+        self.terminal.blink.restart();
         if self.handoff.preparing {
             return self.hold_for_paste(event);
         }
@@ -376,6 +378,7 @@ impl Smoke {
             self.actions.host_keys.clear_press();
             return;
         }
+        self.terminal.blink.restart();
         if self.actions.palette.retiring.is_some()
             && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())
         {

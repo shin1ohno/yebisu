@@ -9,6 +9,7 @@ pub(crate) mod look;
 pub(crate) mod sidebar_density;
 pub(crate) mod sidebar_view;
 mod store;
+pub(crate) mod terminal_look;
 mod text_scale;
 mod theme_file;
 mod worker;
@@ -50,6 +51,7 @@ pub(crate) struct Values {
     pub ask_idle_shell: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
+    pub terminal_look: terminal_look::TerminalLook,
 }
 
 impl Default for Values {
@@ -78,6 +80,7 @@ impl Default for Values {
             ask_idle_shell: true,
             text_scale: Default::default(),
             look: Default::default(),
+            terminal_look: Default::default(),
         }
     }
 }
@@ -89,6 +92,7 @@ struct Edited {
     theme: bool,
     host_theme: bool,
     font: font::Edits,
+    cursor_style: bool,
     compact: bool,
     terminal_priority: bool,
     board_hidden: bool,
@@ -246,6 +250,8 @@ impl SettingsHost {
                 self.edited_before_load
                     .font
                     .track(&self.draft.font, &values.font);
+                self.edited_before_load.cursor_style |=
+                    self.draft.terminal_look.cursor != values.terminal_look.cursor;
                 self.edited_before_load.compact |= self.draft.compact != values.compact;
                 self.edited_before_load.terminal_priority |=
                     self.draft.terminal_priority != values.terminal_priority;
@@ -311,6 +317,9 @@ impl SettingsHost {
                             self.edited_before_load
                                 .font
                                 .merge(&mut self.draft.font, &values.font);
+                            if !self.edited_before_load.cursor_style {
+                                self.draft.terminal_look.cursor = values.terminal_look.cursor;
+                            }
                             if !self.edited_before_load.compact {
                                 self.draft.compact = values.compact;
                             }

@@ -241,3 +241,23 @@ fn issue_1493_a_window_active_again_takes_its_size_back(cx: &mut TestAppContext)
     });
     assert_eq!(host.sizes().sent(&terminal).len(), 1, "asked for once");
 }
+
+/// herdr-app #66: a hidden host's rows follow the line height as they follow
+/// the window, asked for once.
+#[gpui::test]
+fn issue_66_a_hidden_host_takes_the_line_height(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1000.), px(800.)));
+    let (a, _b) = (open(&view, cx, "a"), open(&view, cx, "b"));
+    let old = view.read_with(cx, |this, _| shown(this).1);
+    asked(&a);
+    view.update(cx, |this, cx| {
+        this.terminal.font.line_height = 0.8;
+        cx.notify();
+    });
+    settled(cx);
+    let new = view.read_with(cx, |this, _| shown(this).1);
+    let (new, old) = new.zip(old).unwrap_or_else(|| panic!("no size"));
+    assert!(new.1 > old.1, "{new:?} after {old:?}");
+    assert_eq!(asked(&a), [new]);
+}

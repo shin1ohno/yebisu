@@ -119,6 +119,7 @@ impl Smoke {
             ask_idle_shell: !self.shell.close.shells_at_once,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
+            terminal_look: self.terminal_look,
         }
     }
     /// The Input options and Return read by the key encoder, the toolbar
@@ -195,6 +196,7 @@ impl Smoke {
             self.shell.sidebar.hosts_folded = host.draft.hosts_folded;
             self.text_scale.chosen = host.draft.text_scale;
             self.look = host.draft.look.clone();
+            self.terminal_look = host.draft.terminal_look;
             self.adopt_input_settings(&values);
             cx.notify();
         }
@@ -350,7 +352,14 @@ impl Smoke {
         family: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.change_settings_font(Key::Family, |font| font.family = family, cx);
+        self.change_settings_font(
+            Key::Family,
+            |font| {
+                font.family = family;
+                font.fallbacks.clear();
+            },
+            cx,
+        );
     }
 
     /// An explicit choice of one value of the terminal font.
@@ -400,6 +409,7 @@ impl Smoke {
         self.shell.close.shells_at_once = !values.ask_idle_shell;
         self.text_scale.chosen = values.text_scale;
         self.look = values.look.clone();
+        self.terminal_look = values.terminal_look;
         self.adopt_input_settings(&values);
         if let Some(host) = &mut self.settings {
             host.edit(values);

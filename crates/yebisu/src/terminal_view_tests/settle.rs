@@ -284,3 +284,32 @@ fn issue_1293_hosts_changed_during_the_drag_take_the_last_size(cx: &mut TestAppC
         );
     }
 }
+
+/// herdr-app #66: a new line height is one step, sent at once; while an edge
+/// moves it waits for the size the window ends with.
+#[gpui::test]
+fn issue_66_a_line_height_waits_only_for_a_moving_window(cx: &mut TestAppContext) {
+    let (view, cx, wire) = connected(cx, (1376., 1032.));
+    let set = |line_height, cx: &mut VisualTestContext| {
+        view.update(cx, |this, cx| {
+            this.terminal.font.line_height = line_height;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    let usual = asked(&view, cx);
+    set(1.2, cx);
+    let loose = asked(&view, cx);
+    assert!(loose.rows < usual.rows);
+    assert_eq!(sent(&wire), [loose], "at once");
+    until(&view, cx, "the loose size is drawn", fits);
+
+    step(&view, cx, 1200., 1032.);
+    set(0.8, cx);
+    assert_eq!(sent(&wire), [], "the edge moves");
+    cx.executor().advance_clock(SETTLED);
+    cx.run_until_parked();
+    let last = asked(&view, cx);
+    assert!(last.rows > usual.rows && last.cols < usual.cols);
+    assert_eq!(sent(&wire), [last]);
+}

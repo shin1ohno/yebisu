@@ -29,6 +29,8 @@ mod ink;
 mod long_run;
 // Paint counts are recorded only with the integration-test feature.
 mod link_underline;
+#[path = "../../terminal_view/painter_tests/look.rs"]
+mod look;
 #[path = "../../terminal_view_tests/painted.rs"]
 pub(super) mod painted;
 mod placed_images;

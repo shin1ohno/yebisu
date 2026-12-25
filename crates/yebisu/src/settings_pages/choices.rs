@@ -13,6 +13,8 @@ pub(crate) enum Choice {
     Copy,
     Return,
     IdleShell,
+    CursorBlink,
+    TerminalText,
 }
 
 /// The Input page's rows, in canvas order.
@@ -34,6 +36,9 @@ pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
 /// The Sidebar page's rows under the board's density.
 pub(crate) const CLOSING: [Choice; 1] = [Choice::IdleShell];
 
+/// The Display page's rows, after the font's.
+pub(crate) const DISPLAY: [Choice; 2] = [Choice::CursorBlink, Choice::TerminalText];
+
 impl Choice {
     pub(crate) const fn id(self) -> &'static str {
         match self {
@@ -45,6 +50,8 @@ impl Choice {
             Self::Copy => "copy",
             Self::Return => "return",
             Self::IdleShell => "idle-shell",
+            Self::CursorBlink => "cursor-blink",
+            Self::TerminalText => "terminal-text",
         }
     }
 
@@ -58,6 +65,8 @@ impl Choice {
             Self::Copy => "Copy",
             Self::Return => "Return",
             Self::IdleShell => "Close an idle shell",
+            Self::CursorBlink => "Cursor blinking",
+            Self::TerminalText => "Terminal text",
         }
     }
 
@@ -73,6 +82,10 @@ impl Choice {
             Self::Copy => "Default: copy with the edit bar or ⌘C.",
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
             Self::IdleShell => "Closing anything that runs always asks first.",
+            Self::CursorBlink => "A program that asks for a steady cursor still gets one.",
+            Self::TerminalText => {
+                "Hidden keeps colors and the cursor, for sharing the screen while agents work."
+            }
         }
     }
 
@@ -88,6 +101,8 @@ impl Choice {
             Self::Copy => ["Manual", "On selection"],
             Self::Return => ["Tap", "Automatic"],
             Self::IdleShell => ["At once", "Ask first"],
+            Self::CursorBlink => ["Off", "On"],
+            Self::TerminalText => ["Shown", "Hidden"],
         }
     }
 
@@ -109,6 +124,8 @@ impl Choice {
             Self::Copy => values.copy_on_select,
             Self::Return => values.reconnect_automatic,
             Self::IdleShell => values.ask_idle_shell,
+            Self::CursorBlink => values.terminal_look.cursor_blink,
+            Self::TerminalText => values.terminal_look.text_hidden,
         }
     }
 
@@ -124,6 +141,8 @@ impl Choice {
             Self::Copy => values.copy_on_select = value,
             Self::Return => values.reconnect_automatic = value,
             Self::IdleShell => values.ask_idle_shell = value,
+            Self::CursorBlink => values.terminal_look.cursor_blink = value,
+            Self::TerminalText => values.terminal_look.text_hidden = value,
         }
     }
 }
