@@ -1,3 +1,10 @@
+# Replacing the text view: how it was done until the input core
+
+**Removed.** The app no longer asks herdr-uikit for a new text view, and no
+fence waits for one. [input-core.md](input-core.md) describes what is there
+now. The rest of this file is kept as history; the code, tests and scripts it
+names are gone.
+
 # Consumer adoption at SDK 99d7928 (held-press ledger)
 
 herdr-uikit PR 16 (in the 99d7928 pin) replaced the sticky hardware history with a
