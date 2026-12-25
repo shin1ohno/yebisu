@@ -7,6 +7,9 @@ use gpui::{AnyWindowHandle, Context, Pixels, Point, Window};
 use sheprd_client::protocol::FrameData;
 use std::sync::Arc;
 
+#[path = "edit_menu_target.rs"]
+mod target;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuToken {
     #[cfg(target_os = "ios")]
@@ -121,6 +124,9 @@ impl MenuPresenter for NativePresenter {
 pub(crate) struct EditMenu {
     pub ticket: Option<EditMenuTicket>,
     pub gesture: Option<MenuToken>,
+    /// The pane the menu was opened on, when it is not the focused one.
+    pressed: Option<String>,
+    paste: Option<target::PendingPaste>,
     pub presenter: Box<dyn MenuPresenter>,
     pub activation: Option<gpui::Subscription>,
 }
@@ -129,6 +135,8 @@ impl Default for EditMenu {
         Self {
             ticket: None,
             gesture: None,
+            pressed: None,
+            paste: None,
             presenter: Box::new(NativePresenter),
             activation: None,
         }
@@ -194,6 +202,7 @@ impl Smoke {
         self.terminal_focus.focus(window, cx);
         self.publish_native_edits(window);
         self.dismiss_edit_menu(window);
+        self.edit_menu.pressed = self.unfocused_pane_at(at);
         let token = self
             .edit_menu
             .presenter
@@ -248,6 +257,7 @@ impl Smoke {
         crate::qa_ax::count("native_actions");
         if allowed {
             match action {
+                EditAction::Paste if token.is_some() => self.paste_from_menu(cx),
                 EditAction::Paste => self.start_paste(false, cx),
                 EditAction::Copy | EditAction::Cut => self.copy_selection(cx),
                 EditAction::SelectAll => {}

@@ -14,6 +14,11 @@ Program output that leaves the selected cells as they were (a status line, a
 spinner, the cursor) keeps the selection on the new frame; output over those
 cells or a resize ends it, and the frame that draws the change no longer shows
 the edit bar.
+A sheet, a field, Find or the palette over the terminal hides the selection; it
+comes back with the same destination and unchanged cells, as a highlight that
+Copy reads and that does not pause typing (`terminal_view/kept_selection.rs`,
+issue 1521). Paste from a menu opened over an unfocused pane focuses that pane
+first (`edit_menu_target.rs`, issue 6).
 
 Pastes reserve FIFO order before acquisition. Normal paste prefers text, except
 text that only names the image beside it (one path, file URL, web address or file

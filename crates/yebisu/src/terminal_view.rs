@@ -294,6 +294,7 @@ impl Smoke {
         // L66: Herdr's answer to where a pressed address ends.
         self.poll_link_resolve(cx);
         self.poll_url_card(cx);
+        self.poll_menu_paste(cx);
         let mut pending = self
             .board
             .hidden
