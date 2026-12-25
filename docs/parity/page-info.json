@@ -3,10 +3,10 @@
  "headline": "",
  "asks": [
   {
-   "title": "GitHub アプリの権限（最優先）",
-   "text": "Claude の GitHub App が shin1ohno/yebisu に入っていないため、push が 403 で止まっています。入れていただくと、作業ブランチの push、下書きの PR、macOS と Simulator の検査、TestFlight 版へ進めます。",
-   "url": "https://github.com/apps/claude/installations/select_target",
-   "link": "App を入れる"
+   "title": "PR #376 の確認とマージ",
+   "text": "作業はすべて下書きの PR #376 に載せています。TestFlight 版は main からしか作れないため、iPad で TestFlight 版を試すには、PR のマージと、配布の承認が必要です。マージの時期は、Simulator の検査が通ってからお知らせします。",
+   "url": "https://github.com/shin1ohno/yebisu/pull/376",
+   "link": "PR を見る"
   },
   {
    "title": "herdr-gpui フォークの変更の可否",
