@@ -289,3 +289,19 @@ fn issue_1018_a_saved_margin_is_there_after_a_restart(cx: &mut TestAppContext) {
     drop(view);
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }
+
+/// herdr-app 2131: the folded section is folded again after a relaunch.
+#[gpui::test]
+fn issue_2131_folded_hosts_are_folded_after_a_relaunch(cx: &mut TestAppContext) {
+    let root = store("hosts-folded");
+    let open = || SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(open()));
+    wait_for_save(&view, cx);
+    view.update(cx, |this, _| this.shell.sidebar.hosts_folded = true);
+    wait_for_save(&view, cx);
+    let (again, cx) = open_sheet(cx, Some(open()));
+    again.read_with(cx, |this, _| assert!(!this.shell.sidebar.hosts_folded));
+    wait_for_save(&again, cx);
+    again.read_with(cx, |this, _| assert!(this.shell.sidebar.hosts_folded));
+    let _ = std::fs::remove_dir_all(root);
+}

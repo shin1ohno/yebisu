@@ -133,7 +133,11 @@ fn issue_976_the_current_space_stays_in_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn issue_757_command_b_opens_and_closes_the_compact_drawer(cx: &mut TestAppContext) {
-    let (view, receipts, cx) = peer::terminal_at(cx, "A", 320.);
+    // The window was so narrow that it forced the rail before it was compact.
+    let (view, receipts, cx) = peer::terminal_at(cx, "A", 420.);
+    view.read_with(cx, |this, _| assert!(this.sidebar_forced_rail()));
+    cx.simulate_resize(size(px(320.), px(1000.)));
+    cx.run_until_parked();
     while receipts.try_recv().is_ok() {}
     for open in [true, false] {
         view.update(cx, |this, cx| {
@@ -217,5 +221,11 @@ fn issue_964_the_groups_are_drawn_under_headings(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let first = bounds(cx, "sidebar-agent-group-0");
     let second = bounds(cx, "sidebar-agent-group-1");
-    assert!(first.bottom() <= second.top());
+    // Each heading has its text and stands over its own space's agent.
+    for (heading, agent) in [(first, AGENT), (second, "sidebar-agent-A-w2:p2")] {
+        let text = px(crate::shell::style::text::SMALL);
+        assert!(heading.size.height > text, "{heading:?}");
+        assert!(heading.bottom() <= bounds(cx, agent).top(), "{agent}");
+    }
+    assert!(bounds(cx, AGENT).bottom() <= second.top());
 }
