@@ -97,6 +97,7 @@ const arrive = (side, event, faults) => {
 /** Compares the letters in the open fields with the list. */
 const fields = (side) => {
   const {state} = side;
+  for (const one of side.typed) one.shown = false;
   for (const open of state.open) {
     open.fields.forEach((text, index) => {
       const here = {field: open.surface, index};
@@ -109,6 +110,7 @@ const fields = (side) => {
       for (const one of side.typed) {
         if (!one.char || one.in || !['wait', 'lost'].includes(one.state) || !take(one.char)) continue;
         const right = same(one.spot, here);
+        one.shown = true;
         if (right && count(state.marked, one.char)) continue;
         one.state = right || !side.faults.size ? 'field' : 'wrong';
         one.in = here;
@@ -171,7 +173,7 @@ const follow = (side, step, char, answer) => {
   for (const one of side.typed) {
     if (one.state !== 'wait') continue;
     if (one.char ? holds.includes(one.char) : state.paste || state.asked || state.waiting || state.uikit.queued) continue;
-    if (one.char && state.open.some((open) => open.fields.some((text) => text.includes(one.char)))) continue;
+    if (one.shown) continue;
     const lost = faults.has('lost') || (!one.char && state.stuck.includes('lost'));
     one.state = !one.spot ? 'none' : lost && alive(one.spot, before, state) ? 'lost' : 'gone';
   }
@@ -306,7 +308,8 @@ const draw = () => {
   }
   for (const button of $('timings').children) button.setAttribute('aria-pressed', button.value === timing);
   $('timing-note').textContent = DATA.timing.notes[timing];
-  $('source-note').textContent = DATA.timing.sources[source] + (source === 'ko' && timing === 'mac' ? DATA.timing.sources.ko_mac : '');
+  $('source-note').textContent = DATA.timing.sources[source] + (source === 'ko' && timing === 'mac' ? DATA.timing.sources.ko_mac
+    : source === 'en' && !state.takes_accent && !state.accented ? DATA.timing.sources.en_one : '');
   for (const button of $('keyboard').querySelectorAll('[data-char]')) {
     const jamo = source === 'ko' && LETTERS.JAMO.get(button.dataset.char);
     const shifted = /[A-Z]/.test(button.dataset.char);

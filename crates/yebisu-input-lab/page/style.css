@@ -72,8 +72,8 @@ button[aria-pressed=true]{background:var(--newbg);border-color:var(--new);color:
 #asks{padding-left:1.4em;max-width:52em}
 #asks li{margin-bottom:14px}
 #asks b{display:block}
-#asks ul{margin:4px 0;padding-left:1.3em}
-#asks ul li{margin:0}
+#asks ol{margin:4px 0;padding-left:1.5em}
+#asks ol li{margin:0 0 4px}
 #changes ol{padding-left:1.8em;max-width:52em;margin:0}
 #changes li{margin-bottom:6px}
 table{border-collapse:collapse;width:100%;font-size:14px}

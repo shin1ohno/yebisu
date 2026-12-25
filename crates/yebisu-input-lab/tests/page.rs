@@ -291,6 +291,21 @@ fn a_dead_key_waits_and_goes_with_the_next_letter() {
 }
 
 #[test]
+fn one_accent_is_offered_at_a_time() {
+    let mut page = hand("ipad");
+    page.step("open:find");
+    page.tap("accent");
+    page.type_all("o");
+    page.step("rest");
+    assert_eq!(page.state()["takes_accent"], false);
+    page.step("press:accent");
+    assert_eq!(page.answer["fresh"]["log"], json!([]));
+    page.step("close");
+    assert_eq!(page.state()["takes_accent"], true);
+    page.is_clean();
+}
+
+#[test]
 fn every_other_key_leaves_the_accent_behind() {
     for (key, wire) in [("escape", "escape"), ("arrow", "left"), ("return", "enter")] {
         let mut page = hand("ipad");

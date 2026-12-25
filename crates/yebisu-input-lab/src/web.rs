@@ -324,21 +324,15 @@ impl<M: Machine> Side<M> {
         (late && person).then_some(Step::Told(Reset::Forgets))
     }
 
-    /// Whether a dead key begins an accent. One is open at a time. All accents
-    /// have one name, so the record cannot tell two that are on their way
-    /// apart, and on a Mac none that is in a field (`Sim::typed_accent`).
+    /// Whether a dead key begins an accent. All accents have one name, so the
+    /// record knows one at a time, as the search does (`Sim::typing_steps`).
     fn takes_accent(&self) -> bool {
         let uikit = &self.sim.uikit;
-        let mac = uikit.timing.is_mac();
-        let mut tokens = self.sim.ghost.tokens.iter();
-        let known = tokens.any(|token| {
-            token.what == What::Char('^') && (mac || !matches!(token.state, State::Landed))
-        });
         uikit.source == Source::Plain
             && !uikit.dead
             && !uikit.accented
             && uikit.accent.is_none()
-            && !known
+            && !self.sim.accent_used()
     }
 
     fn possible(&self, step: Step) -> bool {

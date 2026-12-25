@@ -19,7 +19,7 @@ const list = (name, lines) => {
 for (const ask of DATA.asks) {
   const item = element('li');
   item.append(element('b', '', ask.title), ask.text);
-  if (ask.points) item.append(list('ul', ask.points), ask.more, list('ul', ask.left));
+  if (ask.points) item.append(list('ol', ask.points), ask.more);
   $('asks').append(item);
 }
 $('changes').append(element('h2', '', DATA.changes.title), element('p', '', DATA.changes.lead), list('ol', DATA.changes.points));
