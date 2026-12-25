@@ -44,6 +44,16 @@ impl Smoke {
         }
     }
 
+    /// Whether something without a sheet's hold on the keys hides the
+    /// terminal, as for reading an agent (`Smoke::viewed_agents`): a list or
+    /// the mods over it, or a window too small to draw it.
+    fn listed_over_terminal(&self) -> bool {
+        self.compact_panel_open()
+            || self.inbox_drawer_open()
+            || self.shell.fit.mods_open
+            || self.shell.fit.too_small.is_some()
+    }
+
     /// Answers the panes in `asks`, the ones the update just taken names.
     pub(super) fn answer_clipboard_reads(&mut self, mut asks: Vec<String>, cx: &mut Context<Self>) {
         // A zoomed or narrow tab draws one of its panes.
@@ -53,6 +63,7 @@ impl Smoke {
             || !self.clipboard_reads.allowed
             || self.clipboard_reads.app != Copies::Write
             || self.terminal_covered()
+            || self.listed_over_terminal()
             || self.terminal.core.is_none()
             || self
                 .clipboard_reads
