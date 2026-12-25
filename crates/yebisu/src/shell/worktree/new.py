@@ -72,9 +72,16 @@ except OSError as error:
     say(b"error", str(error).encode())
 
 failed = []
+# The branch may hold a link where the main checkout has a folder: a copy
+# through it would land outside the new checkout.
+inside = os.path.join(os.path.realpath(path), b"")
 for file in included(main):
     source, target = os.path.join(main, file), os.path.join(path, file)
     if os.path.lexists(target):
+        continue
+    parent = os.path.join(os.path.realpath(os.path.dirname(target)), b"")
+    if not parent.startswith(inside):
+        failed.append(file)
         continue
     try:
         os.makedirs(os.path.dirname(target), exist_ok=True)

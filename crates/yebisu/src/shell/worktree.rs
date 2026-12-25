@@ -88,7 +88,9 @@ pub(crate) fn parse(output: &[u8]) -> Made {
         fields.collect::<Vec<_>>()
     });
     match fields.as_deref() {
-        Some([ok, folder, missing @ ..]) if ok == "ok" && folder.starts_with('/') => {
+        Some([ok, folder, missing @ ..])
+            if ok == "ok" && folder.starts_with('/') && !folder.contains(char::is_control) =>
+        {
             Made::Worktree {
                 folder: folder.clone(),
                 missing: missing.iter().map(|file| one_line(file)).collect(),

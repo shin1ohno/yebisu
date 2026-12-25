@@ -155,6 +155,39 @@ fn issue_1107_a_file_that_cannot_be_copied_is_named_and_the_worktree_stays() {
     );
 }
 
+/// Someone else's branch may hold a link where the main checkout has a
+/// folder of ignored files: nothing is written through it.
+#[test]
+fn issue_1107_no_file_is_copied_out_of_the_new_checkout() {
+    let host = Host::new("links");
+    let outside = host.home.join("outside");
+    std::fs::create_dir(&outside).unwrap_or_else(|e| panic!("{e}"));
+    host.git(&["checkout", "-q", "-b", "theirs"]);
+    let link = |to: &Path, name: &str| {
+        std::os::unix::fs::symlink(to, host.repo().join(name)).unwrap_or_else(|e| panic!("{e}"));
+    };
+    link(&outside, "local");
+    link(Path::new("../../../../outside"), "near");
+    host.git(&["add", "local", "near"]);
+    host.git(&["commit", "-q", "-m", "links"]);
+    host.git(&["checkout", "-q", "main"]);
+    for folder in ["local/deep", "near"] {
+        std::fs::create_dir_all(host.repo().join(folder)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    for file in ["local/token", "local/deep/token", "near/token"] {
+        host.write(file, "x");
+    }
+    host.write(".gitignore", ".env\nlocal/\nnear/\n");
+    host.write(".worktreeinclude", ".env\nlocal/\nnear/\n");
+    let Made::Worktree { folder, missing } = host.make("theirs") else {
+        panic!("no worktree");
+    };
+    assert_eq!(missing, ["local/deep/token", "local/token", "near/token"]);
+    let mut left = std::fs::read_dir(&outside).unwrap_or_else(|e| panic!("{e}"));
+    assert!(left.next().is_none(), "written outside the checkout");
+    assert_eq!(read(&folder, ".env").as_deref(), Some("A=1"));
+}
+
 #[test]
 fn an_answer_that_is_no_answer_is_a_refusal() {
     for output in [
@@ -164,6 +197,7 @@ fn an_answer_that_is_no_answer_is_a_refusal() {
         "ok\0/a",
         "error\0",
         "motd\0ok\0/a\0",
+        "ok\0/a\u{1b}]0;x\0",
     ] {
         assert!(
             matches!(parse(output.as_bytes()), Made::Refused(_)),
