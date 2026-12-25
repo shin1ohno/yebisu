@@ -46,6 +46,12 @@ KINDS, SEEDS = 12, 5
 ENOUGH = 20
 #: Runs of the baseline that are tried again before a submission runs.
 REPEATS = 3
+#: No number of an answer is higher: three times 2c5fd08's time, or three errors
+#: in each run, is lost by far, and how far would only be room for a message.
+TOLD = 3.0
+#: What counts of a record, and the most that a lab can mean by it.
+COUNTS, MANY, DAY = ('taps', 'keys', 'scrolls', 'missed'), 1000, 86400
+ABOUT = ('program', 'id', *work.SETTING, 'wall', 'retried')
 #: The open task that each kind of goal is weighed like. The weight of a goal
 #: is shared by its situations, so that their number does not change it.
 LIKE = {'answer': 'clear-ten', 'catch_up': 'morning', 'find': 'find-back', 'compare': 'compare', 'start': 'start-agent',
@@ -304,12 +310,27 @@ def make(arguments):
 
 # ---- a run
 
+def checked(record):
+    """What counts of a record. One that no lab writes is a failed run: its
+    numbers would otherwise decide, or carry, whatever their writer likes."""
+    about = {name: record[name] for name in ABOUT if name in record}
+    if 'failed' in record:
+        return {**about, 'done': False, 'failed': record['failed']}
+    counts, errors = {name: record.get(name) for name in COUNTS}, record.get('errors')
+    seconds, idle = record.get('seconds'), record.get('idle_seconds', 0)
+    if (type(record.get('done')) is bool and type(errors) is dict and {type(seconds), type(idle)} <= {int, float}
+            and 0 <= idle <= seconds <= DAY
+            and all(type(count) is int and 0 <= count <= MANY for count in (*counts.values(), *errors.values()))):
+        return {**about, 'done': record['done'], 'seconds': seconds, 'idle_seconds': idle, **counts, 'errors': errors}
+    return {**about, 'done': False, 'failed': 'a record that no lab writes'}
+
+
 def run_all(arguments, programs, folder, jobs, keep=lambda record: None):
     """The records in the order of the jobs."""
     found, at = {}, {work.key_of(one): index for index, one in enumerate(jobs)}
 
     def take(record):
-        record = nights.compact(record)
+        record = checked(record)
         keep(record)
         found[at[work.key_of(record)]] = record
         if len(found) % 20 == 0 or len(found) == len(jobs):
@@ -336,7 +357,7 @@ def ratio(part):
 def rounded(value):
     if isinstance(value, dict):
         return {name: rounded(one) for name, one in value.items()}
-    return round(value, 2) if isinstance(value, float) else value
+    return round(min(value, TOLD), 2) if isinstance(value, float) else value
 
 
 def totals(value, base, records, chance):

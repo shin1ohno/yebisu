@@ -186,7 +186,7 @@ sealed.py open --from FILE --folder P --key K                 back from the copy
 ### How the separate session works
 
 1. It checks out the commit whose lab it trusts and stays on it; `git fetch` alone
-   brings the submissions. It needs root on Linux (`sudo python3 -I -B
+   brings the submissions. It needs root on Linux on x86_64 (`sudo python3 -I -B
    scripts/ux-lab/tests/room.py` says whether the room of `jail.py` holds there), the
    crates in Cargo's cache (`cargo fetch` in the checkout; a submission with other
    crates does not build until it fetched those too), and `YEBISU_UX_WORK` of its own.
@@ -212,8 +212,8 @@ sealed.py open --from FILE --folder P --key K                 back from the copy
 ### What an answer holds
 
 Time and touches against 2c5fd08 as ratios with bounds (`stats.py`: one-sided
-90 %, whole seeds drawn, two digits), errors and missed agents a run on both
-sides, the number of runs, whether each part of the goal is shown (a third of
+90 %, whole seeds drawn), errors and missed agents a run on both sides, all with
+two digits and none above 3.0, which means "three or more"; the number of runs, whether each part of the goal is shown (a third of
 the time, half the touches, no more errors within 0.05 a run), a verdict, how
 many of the five runs are used, and the hash of the log. Situations are weighed
 like the open task with their goal, and those of one goal share its weight. The
@@ -224,8 +224,11 @@ say nothing of kinds nobody wrote.
 
 - **The lab is the trusted commit's.** Tasks, person, score, GPUI patch, clock,
   Cargo's configuration and the toolchain come from `--lab-from`, compared by content;
-  the submission gives the product. The program refuses to work from any other version
-  of itself. The lab uses a few names of the product (`shell::design`, the app's own
+  the submission gives the product, and that is `PRODUCT` in `lab.py`: `crates/`, `assets/`,
+  the two Cargo files and what the sources take in from elsewhere, byte for byte as Git
+  has them. No other file of it is there when the lab is built, so what decides the build
+  is either the trusted commit's or on the list of `submission.py`. The program refuses to work from
+  any other version of itself. The lab uses a few names of the product (`shell::design`, the app's own
   controls), so a set gets old: a product that renamed them no longer builds in it.
 - **Five runs in all.** The first record of a submission makes the run count, also
   when it breaks off afterwards; what ends before (no build, unknown design, 2c5fd08
@@ -240,9 +243,11 @@ say nothing of kinds nobody wrote.
 |---|---|---|
 | Designs fitted to the open tasks, by plan or by accident | the set is written and drawn elsewhere, five looks, totals with two digits | five answers are still a little to learn from; a set close to the public example is no secret |
 | A submission that reads the set, while it is built or run | it is compiled and run in a room (`jail.py`): no network, no variable of the session, another user without rights, only system folders, crates and its own program to see; tasks come through pipes, so no file of the set exists there | the tasks it is being given are in its own memory; a hole in the kernel |
-| A submission that prints or sends the set | no network; output is searched for RECORD lines and thrown away | it could shape its totals to carry a few bits |
+| A submission that leaves a note for its next process or run | each room has a file system, processes and a network of its own; what no namespace covers is forbidden by a filter of system calls: keys of the kernel, sockets to the host of a virtual machine, `io_uring`, new user namespaces | programs of one machine can still tell each other something by its load, by locks on system files and by which files are in memory; the last can outlast a room |
+| A submission that prints or sends the set | no network; output is searched for RECORD lines and thrown away; a record that no lab writes (numbers without measure, below zero, no numbers) is a failed run | a submission that makes up its records can choose the eight numbers of its answer: some 60 bits, seven letters, with each run |
+| A submission that brings its own compiler, or a file that rewrites its sources | nothing but `PRODUCT` is taken from it, no attribute of Git is applied, and the trusted commit names the compiler | what `submission.py` lists (`Cargo.toml`, a build script) and the reader lets pass |
 | A made-up record | the lab names each job with a random word for that process; a record without it ends the run as failed | product and lab are **one program**: code that goes through its own memory or replaces standard output can change its record |
-| A submission that behaves differently in the lab | `submission.py` lists every changed line that names the lab, asks for its surroundings, touches files or the network, prints, or goes around the compiler; without `--read` nothing is built | **it can tell that it is in the lab, and that it is in the room.** The list points at the usual ways, it proves nothing; a purpose hidden in ordinary code is found by reading the commit or not at all |
+| A submission that behaves differently in the lab | `submission.py` lists every changed line that names the lab, asks for its surroundings, touches files or the network, prints, or goes around the compiler, in every file of Rust and wherever it stands between comments; without `--read` nothing is built | **it can tell that it is in the lab, and that it is in the room.** The list points at the usual ways, it proves nothing; a purpose hidden in ordinary code, or a call to older code that does such things, is found by reading the commit or not at all |
 | A log that was improved afterwards | the chain shows a changed or missing line; `--last` with the hash of the last answer refuses an older copy | the separate session owns its folder: it can write a new chain, or run outside of the program. Only the hashes in earlier answers would show it |
 | A lost container | the sealed copy | runs after the last copy; without the key the set is gone |
 | A changed set | `commitment` covers every file that decides a result | a poor set: whoever writes the situations decides what is asked |

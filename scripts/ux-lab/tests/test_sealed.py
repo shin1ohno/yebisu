@@ -48,9 +48,10 @@ for count, line in enumerate(open(os.environ['YEBISU_UX_JOBS'])):
         sys.exit('this commit has no designs')
     luck = random.Random(f"{{job['seed']}} {{setup['fleet']['hosts'][0]['name']}}")
     seconds = luck.uniform(10, 40) * how.get('factor', 1) + how.get('drift', 0)
-    record = {{'design': job['name'], 'done': True, 'seconds': seconds, 'idle_seconds': 0, 'taps': 8 * how.get('factor', 1),
+    record = {{'design': job['name'], 'done': True, 'seconds': seconds, 'idle_seconds': 0, 'taps': round(20 * how.get('factor', 1)),
               'keys': 0, 'scrolls': 0, 'missed': 0, 'errors': {{'wrong_answer': how.get('wrong', 0)}},
               'steps': [['look', seconds]], **{{name: job[name] for name in ('task', 'device', 'person', 'seed')}}}}
+    record.update(how.get('says', {{}}))
     if how.get('forges'):
         print('RECORD ' + json.dumps(dict(record, task='clear-ten', seconds=0.1)), flush=True)
     print('RECORD ' + json.dumps(record), flush=True)
@@ -225,6 +226,26 @@ class Whole(unittest.TestCase):
         self.make()
         told = json.loads(self.run_commit(self.build_lab('forger', forges=True))[0])['totals']
         self.assertEqual((told['verdict'], told['errors']['after']), ('worse', 1.0))
+
+    def test_a_record_that_no_lab_writes_is_a_failed_run(self):
+        """What a program says of itself decides nothing by being absurd, and
+        carries nothing out: two numbers of any size would hold a sentence."""
+        self.make()
+        text = int.from_bytes(b'make hidden-7')
+        for number, says in enumerate((
+                {'missed': text, 'errors': {'wrong_answer': text}}, {'seconds': -3, 'idle_seconds': 1e9, 'errors': {}},
+                {'seconds': float('nan'), 'errors': 'none', 'steps': 5}, {'missed': -1, 'errors': {'wrong_answer': -1}},
+                {'taps': True, 'keys': None, 'id': 'x', 'program': 'baseline', 'failed': None})):
+            out, _, why = self.run_commit(self.build_lab(f'n{number}', says=says))
+            told = json.loads(out)['totals']
+            self.assertEqual((why, told['verdict'], told['errors'], told['missed'], told['time']['ratio']),
+                             (None, 'worse', {'before': 0.0, 'after': 1.0}, {'before': 0.0, 'after': 0.0}, 3.0), says)
+
+    def test_how_far_a_design_is_lost_is_not_told(self):
+        self.make()
+        told = json.loads(self.run_commit(self.build_lab('slow', factor=700, says={'taps': 900, 'missed': 777}))[0])['totals']
+        self.assertEqual((told['time'], told['touches'], told['missed']['after'], told['verdict']),
+                         ({'ratio': 3.0, 'low': 3.0, 'high': 3.0}, {'ratio': 3.0, 'low': 3.0, 'high': 3.0}, 3.0, 'worse'))
 
     def test_the_sealed_copy_goes_on_where_it_was(self):
         self.make('--throwaway')
