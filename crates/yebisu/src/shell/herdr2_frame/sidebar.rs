@@ -389,7 +389,7 @@ impl Smoke {
             self.close_list_over_terminal();
             return Ok(());
         }
-        let expected_core_id = {
+        let (expected_core_id, peek) = {
             let sessions = core.sessions(view.live.input_epoch);
             let row = sessions.iter().find(|row| row.name == session);
             let Some(row) = row else {
@@ -403,7 +403,9 @@ impl Smoke {
             {
                 return Err(crate::Error::Ssh("Stale Herdr 2 agent; tap again".into()));
             }
-            row.core_id.clone()
+            let peek =
+                address.and_then(|address| crate::shell::peek::elsewhere(host, row, address));
+            (row.core_id.clone(), peek)
         };
         self.connect_core_target(
             crate::core::SessionTarget {
@@ -415,6 +417,7 @@ impl Smoke {
             },
             cx,
         )?;
+        self.shell.peek = peek;
         // The new session's queue takes commands before its worker starts.
         match select_space {
             Some(command) => self.try_core_command(command),

@@ -93,7 +93,9 @@ impl Names {
             return;
         }
         let fresh = folders.iter().filter(|folder| {
+            // A NUL parts the folders of a call.
             (1..=MAX_FOLDER).contains(&folder.len())
+                && !folder.contains('\0')
                 && !self.known.contains_key(*folder)
                 && !self.silent.contains(*folder)
                 && !self.later.contains_key(*folder)
@@ -232,12 +234,12 @@ pub(crate) fn display(folder: &str, names: &BTreeMap<String, String>) -> String 
     super::session::one_line(&name)
 }
 
+/// The root has no component and is called by itself.
 fn last_component(path: &str) -> String {
-    path.trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .to_owned()
+    match path.trim_end_matches('/') {
+        "" if !path.is_empty() => "/".to_owned(),
+        path => path.rsplit('/').next().unwrap_or_default().to_owned(),
+    }
 }
 
 /// Asks the host; `None` when ssh or the script failed.

@@ -5,13 +5,15 @@ use crate::{
     app::Smoke,
     shell::{
         inbox::tests as inbox,
-        search::tests::{requests, sent, terminal_at},
+        search::tests::{Receipts, requests, sent, terminal_at},
     },
 };
 use gpui::{
-    EntityInputHandler as _, KeyDownEvent, Keystroke, Modifiers, TestAppContext, point, px, size,
+    Entity, EntityInputHandler as _, KeyDownEvent, Keystroke, Modifiers, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use sheprd_client::protocol::AgentStatus;
+use std::time::{Duration, Instant};
 
 #[gpui::test]
 fn the_same_key_leaves_and_its_repeats_change_nothing(cx: &mut TestAppContext) {
@@ -34,6 +36,16 @@ fn the_same_key_leaves_and_its_repeats_change_nothing(cx: &mut TestAppContext) {
     assert_eq!(sent(&view, &receipts, cx), Vec::<String>::new());
 }
 
+/// The peer gets one key; it reads on a thread of its own.
+fn reached(view: &Entity<Smoke>, receipts: &Receipts, cx: &mut VisualTestContext) {
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut seen = Vec::new();
+    while seen.is_empty() && Instant::now() < end {
+        seen = sent(view, receipts, cx);
+    }
+    assert_eq!(seen.len(), 1, "the terminal's key: {seen:?}");
+}
+
 /// Without the list on screen there is no row to be on.
 #[gpui::test]
 fn a_hidden_list_takes_no_key(cx: &mut TestAppContext) {
@@ -46,14 +58,14 @@ fn a_hidden_list_takes_no_key(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     keys(&view, cx, "down");
-    assert_eq!(sent(&view, &receipts, cx).len(), 1, "the terminal's key");
+    reached(&view, &receipts, cx);
     keys(&view, cx, "cmd-shift-l");
     assert!(view.read_with(cx, |this, _| this.shell.sidebar.cursor.is_none()));
     // In a compact window the drawer has the list, and the tab list has not.
     view.update(cx, |this, _| this.actions.board_hidden = false);
     cx.simulate_resize(size(px(320.), px(834.)));
     cx.run_until_parked();
-    let on = |view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext| {
+    let on = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
         view.read_with(cx, |this, _| this.shell.sidebar.cursor.is_some())
     };
     keys(&view, cx, "cmd-shift-l");
@@ -72,7 +84,7 @@ fn a_hidden_list_takes_no_key(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let _ = sent(&view, &receipts, cx);
     keys(&view, cx, "down");
-    assert_eq!(sent(&view, &receipts, cx).len(), 1, "the terminal's key");
+    reached(&view, &receipts, cx);
 }
 
 /// A press anywhere, and text that no key press announced (the software
@@ -141,7 +153,7 @@ fn rows_with_names_that_join_alike_are_told_apart(cx: &mut TestAppContext) {
 fn the_row_is_in_view_each_time_the_mode_begins(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = terminal_at(cx, "A", 1200.);
     spaces(&view, cx);
-    let bounds = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+    let bounds = |cx: &mut VisualTestContext, id: &'static str| {
         cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"))
     };
     keys(&view, cx, "cmd-shift-l escape");

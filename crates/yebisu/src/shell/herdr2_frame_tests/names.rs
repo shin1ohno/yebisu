@@ -199,3 +199,24 @@ fn issue_857_names_come_in_parts_and_a_failure_is_retried() {
     names.step(&BTreeSet::from(["/w/1".to_owned()]), later, answer);
     assert_eq!(names.known().len(), 1);
 }
+
+/// A folder that can have no answer is not asked about for ever, and holds up
+/// no other: the root has a name, and a NUL would be read as two folders.
+#[test]
+fn a_folder_without_an_answer_holds_up_no_other() {
+    use std::{collections::BTreeSet, time::Instant};
+    let named = parse(b"/home/me\0/\0/\0");
+    assert_eq!(named, BTreeMap::from([("/".to_owned(), "/".to_owned())]));
+    assert_eq!(display("/", &BTreeMap::new()), "/");
+    let folders = BTreeSet::from(["/a\0/b".to_owned(), "/c".to_owned()]);
+    let mut names = super::super::names::Names::default();
+    let mut asked = Vec::new();
+    for _ in 0..3 {
+        names.step(&folders, Instant::now(), |chunk| {
+            asked.extend(chunk.to_vec());
+            let named = chunk.iter().map(|f| (f.replace('\0', ""), "n".to_owned()));
+            Some(named.collect::<BTreeMap<_, _>>())
+        });
+    }
+    assert_eq!(asked, ["/c"]);
+}

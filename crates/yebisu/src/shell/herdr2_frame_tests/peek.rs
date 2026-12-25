@@ -180,3 +180,39 @@ fn a_look_without_its_way_back_never_ends_the_agent(cx: &mut TestAppContext) {
     }
     end_herdr2(&view, cx, &root);
 }
+
+/// Another machine's agent opened in a session that was not on screen is only
+/// looked at too.
+#[gpui::test]
+fn a_look_in_another_session_does_not_end_the_agent(cx: &mut TestAppContext) {
+    use crate::shell::herdr2_frame::sidebar::{CoreRow, herdr2_hosts};
+    let (view, _receipts, root, cx) = herdr2(cx, "peek-session");
+    let core = crate::core_mock::Host::default();
+    core.set_live(&["t1", "box/t7"]);
+    view.update(cx, |this, cx| {
+        let open = this.terminal.core.as_ref();
+        let list = br#"["setup",["c0ffee",[{"address":"t1","state":"live"},{"address":"box/t7","state":"live","status":{"state":"working","app":"codex"}}]]]"#;
+        open.unwrap_or_else(|| panic!("core"))
+            .publish_discovery(Some(&root), "pro-dev", list)
+            .unwrap_or_else(|error| panic!("catalog: {error}"));
+        let mut rows = herdr2_hosts(&this.shell.sidebar, &this.terminal, &this.board.hidden);
+        let row = rows.remove(0);
+        let (peer, _) = core.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+        this.terminal.core_test_backend = Some(peer);
+        let agent = CoreRow::Agent("setup\0box/t7".into());
+        this.open_herdr2_row(&row.host, &row.boot, row.generation, agent, cx)
+            .unwrap_or_else(|error| panic!("open: {error}"));
+    });
+    wait_for(&view, cx, "box/t7 is shown", |this| {
+        focused(this).as_deref() == Some("box/t7")
+    });
+    settle(&view, cx);
+    let at = tabs(&view, cx).iter().position(|tab| tab == &["box/t7"]);
+    let at = at.unwrap_or_else(|| panic!("the tab"));
+    click(cx, format!("shell-tab-close-{at}").leak());
+    wait_for(&view, cx, "the session's own tab", |this| {
+        focused(this).as_deref() == Some("t1")
+    });
+    assert!(core.live().contains(&"box/t7".to_owned()), "it runs on");
+    end_herdr2(&view, cx, &root);
+}

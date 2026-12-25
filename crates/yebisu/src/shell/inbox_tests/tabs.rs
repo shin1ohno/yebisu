@@ -165,3 +165,26 @@ fn issue_505_a_close_does_not_read_what_comes_next(cx: &mut TestAppContext) {
     tap(cx, "sidebar-agent-A-w2:p2");
     assert!(!next(&view, cx), "the person did");
 }
+
+/// The numbers count the rows; a step also visits the agents a tab folded.
+#[gpui::test]
+fn the_steps_visit_the_folded_agents(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, 1200.);
+    says(
+        &view,
+        cx,
+        "a",
+        &[
+            agent("w1:p1", "One", AgentStatus::Blocked, 1),
+            agent("w1:p2", "Two", AgentStatus::Working, 2),
+            agent("w1:p3", "Three", AgentStatus::Working, 3),
+            agent("w1:p4", "Four", AgentStatus::Working, 4),
+        ],
+    );
+    view.update(cx, |this, _| {
+        this.shell.sidebar.view = SidebarView::Inbox;
+        let agents = this.sidebar_rows("").agents;
+        assert_eq!(this.inbox_order(&agents, false).len(), 1);
+        assert_eq!(this.inbox_order(&agents, true).len(), 4);
+    });
+}

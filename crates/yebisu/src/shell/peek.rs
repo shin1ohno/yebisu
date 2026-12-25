@@ -4,7 +4,10 @@
 //! person was and leave the agent running. Esc is the agent's. Going to
 //! another tab or splitting the tab keeps it as a tab of its own. A link that
 //! drops does not: the look is on the core it began on, not on a connection.
-use crate::{app::Smoke, core::Command};
+use crate::{
+    app::Smoke,
+    core::{Command, DocRows, SessionInfo},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Peek {
@@ -17,6 +20,37 @@ pub(crate) struct Peek {
     back: String,
     /// Close was sent; the look is over once its tab is gone.
     leaving: bool,
+}
+
+/// Whether a tab of the session, drawn or in its document, has `address`.
+fn has_tab(row: &SessionInfo, address: &str) -> bool {
+    let holds = |panes: &Vec<String>| panes.iter().any(|pane| pane == address);
+    let in_doc = row.doc.as_ref().is_some_and(|doc| {
+        let spaces = match &doc.state {
+            DocRows::Readable(spaces) => spaces.as_slice(),
+            DocRows::Unreadable => &[],
+        };
+        let mut tabs = spaces.iter().flat_map(|space| &space.tabs);
+        tabs.any(|tab| holds(&tab.panes)) || doc.local.iter().any(holds)
+    });
+    in_doc || row.tabs.iter().any(|tab| holds(&tab.panes))
+}
+
+/// The look that opening `address` starts in the session `row` of `host`,
+/// which is not on screen: it goes back to that session's own tab. A session
+/// without one goes to any other tab it gets.
+pub(crate) fn elsewhere(host: &str, row: &SessionInfo, address: &str) -> Option<Peek> {
+    let front = row.tabs.iter().find(|tab| tab.active);
+    let back = front.and_then(|tab| tab.panes.get(tab.focused_pane));
+    Some(Peek {
+        host: host.to_owned(),
+        session: row.name.clone(),
+        core: row.core_id.clone()?,
+        address: address.to_owned(),
+        back: back.cloned().unwrap_or_default(),
+        leaving: false,
+    })
+    .filter(|_| !has_tab(row, address))
 }
 
 impl Smoke {
@@ -32,16 +66,7 @@ impl Smoke {
         }
         let core = self.terminal.core.as_ref()?;
         let row = crate::actions::current_core_session(&self.terminal)?;
-        let holds = |panes: &Vec<String>| panes.iter().any(|pane| pane == address);
-        let in_doc = row.doc.as_ref().is_some_and(|doc| {
-            let spaces = match &doc.state {
-                crate::core::DocRows::Readable(spaces) => spaces.as_slice(),
-                crate::core::DocRows::Unreadable => &[],
-            };
-            let mut tabs = spaces.iter().flat_map(|space| &space.tabs);
-            tabs.any(|tab| holds(&tab.panes)) || doc.local.iter().any(holds)
-        });
-        if in_doc || row.tabs.iter().any(|tab| holds(&tab.panes)) {
+        if has_tab(&row, address) {
             return None;
         }
         // One look after another goes back to the start of the first.

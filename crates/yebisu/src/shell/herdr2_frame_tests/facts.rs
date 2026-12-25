@@ -255,3 +255,45 @@ fn a_hosts_text_cannot_reorder_the_row() {
         .remove(0);
     assert!(line.spoken(&host).chars().count() < 300);
 }
+
+/// Equal terminal ids on two hosts, and in two sessions of one, keep their own
+/// counts.
+#[test]
+fn equal_ids_do_not_share_their_facts() {
+    let state = SidebarState::default();
+    let listed = |count: &str| {
+        let mut agent = runs("t1", &["claude"], json!({"state": "idle", "app": "claude"}));
+        agent["labels"] = json!({"badge.count": count});
+        let mailbox = StatusMailbox::default();
+        let statuses = mailbox.note_now(&terminals(json!([agent])));
+        (statuses, mailbox.facts())
+    };
+    let counts = |host: &str, sessions: [(&str, &str); 2]| {
+        let lists = sessions.map(|(name, count)| (name, listed(count)));
+        let catalog = lists
+            .iter()
+            .flat_map(|(name, (statuses, _))| {
+                let mut rows = rows::bootstrap_catalog(name, statuses);
+                rows[0].statuses.clone_from(statuses);
+                rows
+            })
+            .collect::<Vec<_>>();
+        let facts = lists
+            .iter()
+            .map(|(name, (_, facts))| ((*name).to_owned(), facts.clone()));
+        let published = rows::Published {
+            current: "yebisu",
+            catalog: &catalog,
+            statuses: &lists[0].1.0,
+            facts: &facts.collect(),
+        };
+        let (_, lines, _) = rows::content((host, 1), published, &state);
+        lines
+            .iter()
+            .map(|line| line.notes.count.map(|count| count.value))
+            .collect::<Vec<_>>()
+    };
+    let a = counts("a", [("yebisu", "1"), ("other", "2")]);
+    let b = counts("b", [("yebisu", "3"), ("other", "4")]);
+    assert_eq!((a, b), (vec![Some(1), Some(2)], vec![Some(3), Some(4)]));
+}
