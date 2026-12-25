@@ -99,7 +99,6 @@ extension WaitingDevice: Decodable {
             presence: points.decodeIfPresent(String.self, forKey: .presence).map { try .init(x963Representation: Self.point($0)) },
             seal: .init(x963Representation: Self.point(c.decode(String.self, forKey: .seal)))
         )
-        guard kind == .watch || keys.presence != nil else { throw BellError.key }
         name = keys.name
         self.keys = DevicePoints(keys)
     }

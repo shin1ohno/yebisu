@@ -98,6 +98,26 @@ struct ApiTests {
         #expect(try HubAPI.ping.value(of: HubReply(status: 200, body: more)).nowMs == 5)
     }
 
+    /// The table of docs/bell-contract.md, "Conventions". The devices refuse a card
+    /// that holds one of these, and the app takes them out of what it signs.
+    @Test func hiddenCharactersAreThoseOfTheContract() throws {
+        let root = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        let text = try String(contentsOf: root.appendingPathComponent("docs/bell-contract.md"), encoding: .utf8)
+        let from = try #require(text.range(of: "```text\nU+00AD")?.lowerBound)
+        let block = text[from...].dropFirst("```text\nU+".count).prefix { $0 != "`" }
+        let ranges = try block.split(whereSeparator: \.isWhitespace).map { word in
+            let ends = try word.split(separator: "-").map { try #require(UInt32($0, radix: 16)) }
+            return try #require(ends.first)...#require(ends.last)
+        }
+        #expect(ranges.count == 19)
+        for scalar in (UInt32(0)...0x10FFFF).lazy.compactMap(Unicode.Scalar.init) {
+            // A line feed is the choice of whoever asks.
+            let isControl = scalar.properties.generalCategory == .control
+            let isHidden = isControl || ranges.contains { $0.contains(scalar.value) }
+            if SafeText.isPlain(scalar) == isHidden { Issue.record("U+\(String(scalar.value, radix: 16))") }
+        }
+    }
+
     // MARK: Results
 
     @Test func startedIsShownLikeApplied() throws {

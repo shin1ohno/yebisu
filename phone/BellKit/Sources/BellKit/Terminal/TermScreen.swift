@@ -6,7 +6,8 @@ public struct TermScreen: Decodable, Hashable, Sendable {
     /// Far above any real window, and low enough to draw.
     static let maxColumns = 1_000
     static let maxRows = 1_000
-    static let maxRuns = 20_000
+    /// The host sends at most 500 KiB of rows, and the shortest run takes 13 bytes.
+    static let maxRuns = 40_000
 
     /// Changes with the screen; hand it back to wait for the next one.
     public var rev: UInt64

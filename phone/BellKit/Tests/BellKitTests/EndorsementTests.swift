@@ -146,9 +146,10 @@ struct EndorsementTests {
             entry["keys"] = [field: value, "presence": try Self.point(2)]
             #expect(throws: (any Error).self) { try Self.read(entry) }
         }
+        // The hub does not refuse a phone without a second key, so it must be visible.
         var phone = try Self.entry("phone")
         phone["keys"] = ["everyday": try Self.point(1)]
-        #expect(throws: BellError.key) { try Self.read(phone) }
+        #expect(try Self.read(phone).keys.presence == nil)
         var watch = try Self.entry("watch")
         watch["keys"] = ["everyday": try Self.point(1), "presence": try Self.point(2)]
         #expect(throws: BellError.key) { try Self.read(watch) }

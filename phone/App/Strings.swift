@@ -207,6 +207,8 @@ enum Strings {
     static let scheduledSummary = "時刻指定要約"
     static let pleaseCheck = "確認が必要"
     static let previewHint = "ロック画面で質問を読むには、「プレビューを表示」を「常に」にしてください。ほかの設定では、ロックを解除するまで質問が隠れます。「常に」にすると、ロック中の画面を見た人も質問を読めます。"
+    static let scheduledHint = "「時刻指定要約」がオンのため、質問が決まった時刻まで届かないことがあります。このアプリを要約の対象から外してください。"
+    static let watchHint = "Apple Watchでは、「タップして通知全体を表示」がオンのとき、タップするまで質問の文が表示されません。iPhoneの「Watch」アプリの「通知」で変更できます。"
     static let summaryHint = "「設定」→「通知」に「通知を要約」があるときは、このアプリをオフにしてください。要約された文は、エージェントの質問と違う意味になることがあります。"
 
     static func onOff(_ isOn: Bool) -> String { isOn ? "オン" : "オフ" }

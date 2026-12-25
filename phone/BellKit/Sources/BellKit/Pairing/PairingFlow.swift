@@ -198,7 +198,8 @@ public struct PairingFlow: Sendable {
         } catch let refusal as HubRefusal {
             switch refusal.word {
             case .pairingUsed: throw .used
-            case .pairingExpired, .pairingInvalid: throw .expired
+            // The hub knows a claim no more after it was restarted.
+            case .pairingExpired, .pairingInvalid, .notFound: throw .expired
             case .slowDown: throw .tooManyTries(refusal)
             case .refused: throw .noRoom(refusal)
             default: throw refusal.status >= 500 ? .unreachable : .refused(status: refusal.status)
