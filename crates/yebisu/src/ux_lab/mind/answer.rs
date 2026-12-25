@@ -179,7 +179,11 @@ impl Mind<'_> {
         }
         let seconds = self.person.react();
         self.spend(seconds, "look", format!("still asks: {who}"))?;
-        self.handled.retain(|h| !h.who.is(&who));
+        // Its name can be out of sight, but it was the last card.
+        if let Some(at) = self.handled.iter().rposition(|h| h.card.is_some()) {
+            self.handled.remove(at);
+            self.given -= 1;
+        }
         let mut known = self.waiting.iter_mut();
         if let Some((_, open)) = known.find(|(known, _)| known.is(&who)) {
             *open = true;
