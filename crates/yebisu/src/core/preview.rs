@@ -8,10 +8,10 @@
 //! The thread owns the attachments. The UI only says what it wants (latest
 //! state) and reads the last screens. A preview that fails stays a plain tile
 //! and never ends the session; nothing is attached while nothing is wanted.
-use super::screen::Screen;
+use super::{observer::Observer, screen::Screen};
 use crate::live::Live;
-use sheprd_backend::{Backend as _, FrameData, Role, Size, Terminal as _, TerminalId};
-use sheprd_core_client::{CoreBackend, CoreTerminal};
+use sheprd_backend::{FrameData, Size, Terminal as _, TerminalId};
+use sheprd_core_client::CoreBackend;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -23,9 +23,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The most terminals watched at once: each observer asks the core for its
-/// size twice a second.
+/// The most terminals watched at once: each one's output crosses the link.
 pub(crate) const WATCHED: usize = 8;
+/// How often the sizes of the watched terminals are listed.
+const SIZES: Duration = Duration::from_millis(500);
 /// The screens are published at most this often.
 const PUBLISH: Duration = Duration::from_millis(250);
 /// Without a new request for this long, nobody looks any more.
@@ -183,7 +184,7 @@ fn same(a: &FrameData, b: &FrameData) -> bool {
 
 /// One watched terminal.
 struct Watched {
-    terminal: CoreTerminal,
+    terminal: Observer,
     screen: Screen,
     /// It has a screen that was not published yet.
     fresh: bool,
@@ -205,8 +206,7 @@ impl PreviewThread {
         inbox: Arc<Mutex<Live>>,
         session_stop: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
-        // No history: a preview is the screen of now.
-        let backend = backend.clone().with_attach_history(0);
+        let backend = backend.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let own = stop.clone();
         let (ended_tx, ended) = mpsc::channel::<()>();
@@ -257,6 +257,7 @@ fn run(
     let mut published = None::<Instant>;
     let mut attaching = false;
     let mut request = 0;
+    let mut listed = Instant::now();
     while !stopped() {
         let busy = attaching || watched.values().any(|preview| !preview.screen.ended);
         let (now, wanted) = mailbox.wanted(busy);
@@ -288,6 +289,10 @@ fn run(
                     redraw(inbox);
                 }
             }
+        }
+        if listed.elapsed() >= SIZES && !watched.is_empty() {
+            follow(backend, &mut watched);
+            listed = Instant::now();
         }
         let mut gone = Vec::new();
         for (address, preview) in &mut watched {
@@ -326,11 +331,32 @@ fn redraw(inbox: &Mutex<Live>) {
     }
 }
 
-/// Attaches as an observer. The size asked for is only the emulator's until
-/// the core says the terminal's own.
-fn watch(backend: &CoreBackend, address: &str) -> crate::Result<CoreTerminal> {
+/// Watches a terminal: the host says its size. No history: a preview is the
+/// screen of now.
+fn watch(backend: &CoreBackend, address: &str) -> crate::Result<Observer> {
     let id = TerminalId::new(address.to_owned())?;
-    Ok(backend.attach(&id, Size::new(80, 24)?, Role::Observer)?)
+    Ok(Observer::attach(
+        backend,
+        id.as_str(),
+        Size::new(80, 24)?,
+        0,
+    )?)
+}
+
+/// One list says the size of every watched terminal. One that failed leaves
+/// them as they are; a lost connection ends the attachments too.
+fn follow(backend: &CoreBackend, watched: &mut BTreeMap<String, Watched>) {
+    let Ok(list) = backend.core().list(false) else {
+        return;
+    };
+    for terminal in &list.terminals {
+        if let Some(preview) = watched.get_mut(&terminal.address)
+            && let Ok(size) = Size::new(terminal.cols, terminal.rows)
+            && let Err(error) = preview.terminal.follow(size)
+        {
+            tracing::debug!(%error, address = %terminal.address, "Herdr 2 preview size");
+        }
+    }
 }
 
 /// Reads what one terminal sent, bounded so that a busy one does not hold

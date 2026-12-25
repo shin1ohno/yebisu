@@ -25,52 +25,12 @@ pub(super) struct Screen {
     pub scroll: Option<ScrollPosition>,
     /// Whether the program reads the mouse, so the wheel reaches it.
     pub mouse_reporting: bool,
-    /// The blank frame a new attachment began with, while `frame` still shows
-    /// what was there before it.
-    pub blank: Option<FrameData>,
 }
 impl Screen {
-    /// Takes what a new attachment says first; true once it painted. Its
-    /// emulator begins blank, which is no screen yet: `frame` stays until the
-    /// host's first rows come, and those are drawn on the blank one. A cell of
-    /// the old screen left under them would stay for good (issue 2155).
-    pub fn attached_anew(&mut self, updates: Vec<SurfaceUpdate>) -> bool {
-        let mut painted = false;
-        for update in updates {
-            match update {
-                SurfaceUpdate::Frame(frame) if frame.cells.iter().all(|c| c.symbol == " ") => {
-                    self.blank = Some(frame);
-                }
-                update => {
-                    painted |= matches!(
-                        update,
-                        SurfaceUpdate::Frame(_)
-                            | SurfaceUpdate::Rows { .. }
-                            | SurfaceUpdate::Ended(_)
-                    );
-                    self.apply(update);
-                }
-            }
-        }
-        painted
-    }
-
-    /// The size of the terminal's screen, before its first rows too.
-    pub fn shape(&self) -> Option<(u16, u16)> {
-        let frame = self.blank.as_ref().or(self.frame.as_ref())?;
-        Some((frame.width, frame.height))
-    }
-
     pub fn apply(&mut self, update: SurfaceUpdate) {
         match update {
-            SurfaceUpdate::Frame(frame) => {
-                self.blank = None;
-                self.frame = Some(frame);
-            }
+            SurfaceUpdate::Frame(frame) => self.frame = Some(frame),
             SurfaceUpdate::Rows { cursor, rows } => {
-                if let Some(blank) = self.blank.take() {
-                    self.frame = Some(blank);
-                }
                 let Some(frame) = &mut self.frame else {
                     return;
                 };

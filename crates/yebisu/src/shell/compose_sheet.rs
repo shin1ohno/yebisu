@@ -36,6 +36,8 @@ pub(crate) const LABEL: &str = "Compose";
 pub(crate) const SHORTCUT: &str = "⌘E";
 /// How long a tap waits for the pane that comes into view.
 const PANE_WAIT_MS: u64 = 3_000;
+/// The start of a draft's host name when it is for Herdr 2.
+const HERDR_2: &str = "2:";
 const NO_TERMINAL: &str = "Compose needs a connected terminal";
 
 /// The open sheet, the drafts and the message on its way.
@@ -73,8 +75,8 @@ struct OpenSheet {
     target: Target,
     /// The agent or the tab that the message goes to.
     name: String,
-    /// Discard was tapped once; the next tap deletes the draft.
-    discarding: bool,
+    /// When Discard was tapped once; the next tap deletes the draft.
+    discarding: Option<Instant>,
     /// Why Paste or a photo did not work.
     notice: Option<String>,
     _events: Subscription,
@@ -159,11 +161,11 @@ impl Smoke {
     fn compose_key(&self, target: &Target) -> DraftKey {
         let connection = ConnectionKey::of(&self.terminal);
         let kind = match connection.kind {
-            HerdrKind::Herdr1 => 1,
-            HerdrKind::Herdr2 => 2,
+            HerdrKind::Herdr1 => "1:",
+            HerdrKind::Herdr2 => HERDR_2,
         };
         DraftKey {
-            host: format!("{kind}:{}", connection.host),
+            host: format!("{kind}{}", connection.host),
             target: target.target.clone(),
         }
     }
@@ -264,7 +266,7 @@ impl Smoke {
             }),
             _changes: cx.observe(&field, |this, _, cx| {
                 if let Some(open) = &mut this.shell.compose.open {
-                    open.discarding = false;
+                    open.discarding = None;
                     open.notice = None;
                 }
                 cx.notify();
@@ -272,7 +274,7 @@ impl Smoke {
             field,
             target,
             name: program.name.unwrap_or_else(|| "the terminal".into()),
-            discarding: false,
+            discarding: None,
             notice: None,
         });
         self.hand_keys_to_compose(&focus, window, cx);
@@ -308,7 +310,7 @@ impl Smoke {
         let Some(field) = self.compose_field() else {
             return;
         };
-        match crate::handoff_clipboard::read(false, cx) {
+        match crate::terminal_controls::clipboard::read(false, cx) {
             Ok(Payload::Text(text)) => {
                 field.update(cx, |field, cx| field.update(Msg::Paste(text), window, cx));
             }
@@ -421,11 +423,17 @@ impl Smoke {
 
     /// The first tap on Discard asks, the second one deletes the draft.
     fn discard_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
         let Some(open) = &mut self.shell.compose.open else {
             return;
         };
-        if !std::mem::replace(&mut open.discarding, true) {
+        let Some(asked) = open.discarding else {
+            open.discarding = Some(now);
             cx.notify();
+            return;
+        };
+        if now.saturating_duration_since(asked) < view::SECOND_TAP {
+            // A double tap did not read the question.
             return;
         }
         let field = open.field.clone();
@@ -433,7 +441,7 @@ impl Smoke {
     }
 
     /// The program that reads the message, when it is sent.
-    fn compose_reader(&self) -> Reader {
+    pub(super) fn compose_reader(&self) -> Reader {
         let Some(destination) = self.compose_destination() else {
             return Reader::default();
         };

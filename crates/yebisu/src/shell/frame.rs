@@ -217,7 +217,6 @@ impl Smoke {
     }
 
     /// A latch applies while its keys show, on the keyboard's bar or the band.
-    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn key_band_can_apply(&self, window: &Window) -> bool {
         self.shell.frame.key_band.is_armed()
             && self.key_surface_now(window) != key_band::bar::Surface::None

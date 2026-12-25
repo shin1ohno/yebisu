@@ -135,7 +135,13 @@ impl Handoff {
             self.join_held();
         }
         if self.held.len() >= EVENT_LIMIT {
-            self.cancel();
+            if self.message {
+                // The message and what was typed first still go. Nothing after
+                // a refused key does.
+                self.refused_tail = true;
+            } else {
+                self.cancel();
+            }
             return false;
         }
         self.held.push_back(event);
