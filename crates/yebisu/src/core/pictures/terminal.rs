@@ -5,7 +5,10 @@
 //! synchronized update are the pinned one's; a terminal that is only looked
 //! at follows the rules of `core/observer.rs` (`watch.rs`).
 use super::{board::Board, missing, scanner, scene::Item};
-use crate::core::history::{CORE_ATTACH_HISTORY_LINES, CORE_SCROLLBACK_LINES};
+use crate::core::{
+    history::{CORE_ATTACH_HISTORY_LINES, CORE_SCROLLBACK_LINES},
+    replay::Replay,
+};
 use sheprd_backend::{
     ClientMouseKind, ClientPaneInputEvent, Exit, KeyReporting, Role, ScrollPosition, Size,
     SurfaceUpdate, TerminalId,
@@ -103,6 +106,8 @@ pub(in crate::core) struct PictureTerminal {
     left: Chunk,
     /// The attach asked for history, so it is tried again without.
     replays: bool,
+    /// Leaves out what the attach brings of its own.
+    replay: Replay,
     /// The key events the program asked for when the view was last told.
     keys: Option<KeyReporting>,
     /// Pictures shown before this attach are missing on its screen.
@@ -158,6 +163,7 @@ pub(in crate::core) fn attach(
         end: None,
         left: Chunk::default(),
         replays: history > 0,
+        replay: Replay::new(size),
         keys: None,
         lacks: false,
         paint: Paint::waiting(false),
@@ -276,6 +282,7 @@ impl PictureTerminal {
         {
             self.emulator.scroll(Scroll::Bottom);
         }
+        self.replay.over();
         bytes
     }
 
@@ -306,6 +313,7 @@ impl PictureTerminal {
         self.cell = None;
         self.keys = None;
         self.left = Chunk::default();
+        self.replay = Replay::new(size);
         self.pictures = Some(Arc::default());
         self.reporting = None;
         self.scroll = None;
@@ -518,10 +526,16 @@ impl sheprd_backend::Terminal for PictureTerminal {
         {
             timeout = timeout.min(left(deadline));
         }
-        if self.left.bytes.is_empty() {
+        let mut found = !self.left.bytes.is_empty();
+        if !found {
             self.left = self.link()?.read(timeout)?;
+            found = !self.left.bytes.is_empty();
+            self.left.bytes = if found {
+                self.replay.next(&self.left.bytes)
+            } else {
+                self.replay.rest()
+            };
         }
-        let found = !self.left.bytes.is_empty();
         if !found
             && self.left.end.is_none()
             && let Paint::Waiting { deadline, retry } = self.paint

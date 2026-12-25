@@ -36,13 +36,19 @@ impl Replay {
         self.seam.is_some()
     }
 
+    /// Somebody types: what comes now is the program's, as it comes. Without
+    /// this, each output that ends with a line break would come a read late.
+    pub(super) fn over(&mut self) {
+        (self.preface, self.seam) = (None, None);
+    }
+
     /// What of `bytes` and those held back is the terminal's.
     pub(super) fn next(&mut self, bytes: &[u8]) -> Vec<u8> {
-        if self.preface.is_none() && self.seam.is_none() {
-            return bytes.to_vec();
-        }
         let mut all = std::mem::take(&mut self.held);
         all.extend(bytes);
+        if self.preface.is_none() && self.seam.is_none() {
+            return all;
+        }
         let mut shown = Vec::new();
         if let Some(left) = self.preface {
             if let Some(at) = find(&all, CLEAR).filter(|at| *at <= left) {

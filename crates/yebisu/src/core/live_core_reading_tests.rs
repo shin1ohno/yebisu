@@ -181,7 +181,8 @@ fn watched(backend: &sheprd_core_client::CoreBackend, size: Size) -> Vec<String>
 }
 
 /// What an attach to a terminal with a history draws: a watched pane has the
-/// terminal's rows and no other; one typed in still has two empty ones.
+/// terminal's rows and no other; one typed in has two empty ones
+/// while pictures are off.
 #[gpui::test]
 #[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
 fn live_core_an_attach_draws_the_terminals_rows(cx: &mut TestAppContext) {
@@ -213,19 +214,24 @@ fn live_core_an_attach_draws_the_terminals_rows(cx: &mut TestAppContext) {
         let numbers: Vec<String> = (1000..=1300).map(|n| n.to_string()).collect();
         assert_eq!(rows[..301], numbers, "{guess:?}");
     }
-    sandbox.cut();
-    join(&view, cx, &mut sandbox);
-    command(&view, cx, crate::core::Command::FocusAddress("t1".into()));
-    until(&view, cx, "the history again", |this| {
-        shown(this).contains("1300")
-    });
-    settle(&view, cx);
-    let (after, _) = pane(&view, cx);
-    // A pane this iPad types in is read by the pinned client crate
-    // (sheprd-core-client, backend/terminal.rs, `CoreTerminal::next`), which
+    // Without pictures the pinned client crate reads a pane this iPad types in
+    // (sheprd-core-client, backend/terminal.rs, `CoreTerminal::next`), and
     // feeds the paint as it comes. Once it leaves the two rows out, so must
     // `OWN_ROWS` in `read_all.rs` go.
-    assert_eq!(after, before + 2, "the pinned client changed");
+    for (pictures, more) in [(true, 0), (false, 2)] {
+        view.update(cx, |this, _| {
+            this.shell.single_pane.pictures().set(pictures);
+        });
+        sandbox.cut();
+        join(&view, cx, &mut sandbox);
+        command(&view, cx, crate::core::Command::FocusAddress("t1".into()));
+        until(&view, cx, "the history again", |this| {
+            shown(this).contains("1300")
+        });
+        settle(&view, cx);
+        let (after, _) = pane(&view, cx);
+        assert_eq!(after, before + more, "pictures {pictures}");
+    }
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });
