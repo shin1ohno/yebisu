@@ -14,6 +14,8 @@ pub(crate) enum Choice {
     Return,
     IdleShell,
     KeyHints,
+    PrefixRepeat,
+    VimMoves,
 }
 
 /// The Input page's rows, in canvas order.
@@ -30,7 +32,8 @@ pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(4).0;
 pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
 
 /// The Shortcuts page's rows, over the list of keys.
-pub(crate) const SHORTCUTS: [Choice; 1] = [Choice::KeyHints];
+pub(crate) const SHORTCUTS: [Choice; 3] =
+    [Choice::KeyHints, Choice::PrefixRepeat, Choice::VimMoves];
 
 /// The Connection page's rows.
 pub(crate) const CONNECTION: [Choice; 1] = [Choice::Return];
@@ -50,6 +53,8 @@ impl Choice {
             Self::Return => "return",
             Self::IdleShell => "idle-shell",
             Self::KeyHints => "key-hints",
+            Self::PrefixRepeat => "prefix-repeat",
+            Self::VimMoves => "vim-moves",
         }
     }
 
@@ -64,6 +69,8 @@ impl Choice {
             Self::Return => "Return",
             Self::IdleShell => "Close an idle shell",
             Self::KeyHints => "Shortcut hints",
+            Self::PrefixRepeat => "After the Herdr prefix",
+            Self::VimMoves => "Pane keys in Vim",
         }
     }
 
@@ -80,6 +87,12 @@ impl Choice {
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
             Self::IdleShell => "Closing anything that runs always asks first.",
             Self::KeyHints => "After a tap, the status bar shows the key that does the same.",
+            Self::PrefixRepeat => {
+                "Repeat keeps the prefix for half a second after a move or resize, so its key works again."
+            }
+            Self::VimMoves => {
+                "Who gets the pane keys your Herdr config binds without the prefix while Vim runs. Herdr 2 only."
+            }
         }
     }
 
@@ -96,6 +109,8 @@ impl Choice {
             Self::Return => ["Tap", "Automatic"],
             Self::IdleShell => ["At once", "Ask first"],
             Self::KeyHints => ["Off", "On"],
+            Self::PrefixRepeat => ["One key", "Repeat"],
+            Self::VimMoves => ["Herdr", "Vim"],
         }
     }
 
@@ -118,6 +133,8 @@ impl Choice {
             Self::Return => values.reconnect_automatic,
             Self::IdleShell => values.ask_idle_shell,
             Self::KeyHints => values.key_hints,
+            Self::PrefixRepeat => values.prefix_repeat,
+            Self::VimMoves => values.vim_moves,
         }
     }
 
@@ -134,6 +151,8 @@ impl Choice {
             Self::Return => values.reconnect_automatic = value,
             Self::IdleShell => values.ask_idle_shell = value,
             Self::KeyHints => values.key_hints = value,
+            Self::PrefixRepeat => values.prefix_repeat = value,
+            Self::VimMoves => values.vim_moves = value,
         }
     }
 }

@@ -29,6 +29,7 @@ pub(crate) mod host_add;
 pub(crate) mod host_menus;
 pub(crate) mod hosts_sheet;
 pub(crate) mod inbox;
+pub(crate) mod jump;
 pub(crate) mod key_band;
 pub(crate) mod key_hint;
 pub(crate) mod menu_hover;

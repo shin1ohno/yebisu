@@ -94,6 +94,24 @@ pub(crate) const KEY_HINTS: Field = Field {
     get: |v| v.key_hints,
     set: |v, on| v.key_hints = on,
 };
+/// Settings › Shortcuts: how long the Herdr prefix lasts (#53).
+pub(crate) const PREFIX_REPEAT: Field = Field {
+    key: "prefix_keys",
+    off: "once",
+    on: "repeat",
+    default: false,
+    get: |v| v.prefix_repeat,
+    set: |v, on| v.prefix_repeat = on,
+};
+/// Settings › Shortcuts: who gets the pane keys in Vim (#679, #745).
+pub(crate) const VIM_MOVES: Field = Field {
+    key: "vim_pane_keys",
+    off: "herdr",
+    on: "vim",
+    default: false,
+    get: |v| v.vim_moves,
+    set: |v, on| v.vim_moves = on,
+};
 
 const SHORTCUT_STYLE: Field = Field {
     key: "shortcut_style",
@@ -143,6 +161,8 @@ pub(crate) const FIELDS: &[&Field] = &[
     &CLOSE_IDLE_SHELL,
     &TERMINAL_MARGIN,
     &KEY_HINTS,
+    &PREFIX_REPEAT,
+    &VIM_MOVES,
 ];
 
 /// Reads every field of `document` into `values`.

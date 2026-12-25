@@ -752,6 +752,10 @@ impl Session {
     pub(crate) fn busy(&self) -> Option<Vec<String>> {
         self.statuses.busy()
     }
+    /// Whether `address` ran Vim in the last list.
+    pub(crate) fn runs_vim(&self, address: &str) -> bool {
+        self.statuses.runs_vim(address)
+    }
     /// The live terminals of the last list, and the ended ones.
     pub(crate) fn lives(&self) -> status::Lives {
         self.statuses.lives()

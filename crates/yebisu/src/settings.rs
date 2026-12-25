@@ -51,6 +51,10 @@ pub(crate) struct Values {
     pub ask_idle_shell: bool,
     /// Settings › Shortcuts: a tap shows the key that does the same.
     pub key_hints: bool,
+    /// Settings › Shortcuts: moves repeat for a moment after the prefix.
+    pub prefix_repeat: bool,
+    /// Settings › Shortcuts: Vim gets the host's pane keys without a prefix.
+    pub vim_moves: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
 }
@@ -80,6 +84,8 @@ impl Default for Values {
             hosts_folded: false,
             ask_idle_shell: true,
             key_hints: true,
+            prefix_repeat: false,
+            vim_moves: false,
             text_scale: Default::default(),
             look: Default::default(),
         }

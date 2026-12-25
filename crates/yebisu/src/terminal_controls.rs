@@ -464,17 +464,7 @@ impl Smoke {
         if self.search_key(event, window, cx) {
             return;
         }
-        let prefix_context = self.herdr_prefix_context();
-        if prefix_context {
-            self.poll_host_keys(cx);
-        }
-        let route = self.actions.host_keys.route(
-            &self.terminal,
-            self.board.selection,
-            prefix_context,
-            self.actions.use_server_keybindings,
-            event,
-        );
+        let route = self.route_host_key(event, cx);
         let command = match route {
             Route::Consume(None) => {
                 self.actions.consumed.insert(event.keystroke.key.clone());
@@ -572,7 +562,7 @@ impl Smoke {
             cx.notify();
         }
     }
-    fn herdr_prefix_context(&self) -> bool {
+    pub(crate) fn herdr_prefix_context(&self) -> bool {
         self.actions.herdr_prefix
             && self.terminal.live.connected
             && !self.terminal.reconnect.suspended
@@ -603,6 +593,13 @@ impl Smoke {
                 {
                     self.terminal.live.status = error.to_string();
                 }
+                true
+            }
+            command if crate::shell::jump::is_jump(command) => {
+                if !held {
+                    self.jump_by_key(command, cx);
+                }
+                window.notify_text_input_changed(&self.terminal_focus);
                 true
             }
             Command::Find => {
@@ -666,22 +663,12 @@ impl Smoke {
             return false;
         }
         self.actions.key_status = None;
-        let prefix_context = self.herdr_prefix_context();
-        if prefix_context {
-            self.poll_host_keys(cx);
-        }
         let event = KeyDownEvent {
             keystroke,
             is_held: false,
             prefer_character_input: false,
         };
-        match self.actions.host_keys.route(
-            &self.terminal,
-            self.board.selection,
-            prefix_context,
-            self.actions.use_server_keybindings,
-            &event,
-        ) {
+        match self.route_host_key(&event, cx) {
             Route::Consume(None) => true,
             Route::Consume(Some(command)) => {
                 self.run_key_command(command, true, false, window, cx);

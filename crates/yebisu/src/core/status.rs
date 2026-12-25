@@ -151,6 +151,8 @@ struct Listing {
     pinned: super::agent_labels::Pinned,
     /// What a tab of each terminal is called (`worker::label`).
     labels: BTreeMap<String, String>,
+    /// The live terminals that run Vim (`running::runs_vim`).
+    vim: BTreeSet<String>,
     /// The live terminals of the last list.
     live: BTreeSet<String>,
     /// Those of them whose program was lost, and is started again.
@@ -262,6 +264,14 @@ impl StatusMailbox {
             .clone()
     }
 
+    pub(crate) fn runs_vim(&self, address: &str) -> bool {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .vim
+            .contains(address)
+    }
+
     pub(crate) fn pids(&self) -> BTreeMap<String, i32> {
         self.listing
             .lock()
@@ -336,6 +346,11 @@ impl StatusMailbox {
         listing.pids = terminals
             .iter()
             .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
+            .collect();
+        listing.vim = terminals
+            .iter()
+            .filter(|terminal| super::running::runs_vim(terminal))
+            .map(|terminal| terminal.address.clone())
             .collect();
         listing.views = super::attach::views(terminals);
         listing.pinned = super::agent_labels::pinned(terminals);

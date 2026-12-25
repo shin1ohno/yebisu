@@ -25,6 +25,7 @@ pub(crate) struct Actions {
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
+    pub key_style: herdr_keys::Style,
     /// Why the last key binding's command did not run. Kept apart from the
     /// live status, which each live update replaces (L57).
     pub key_status: Option<KeyStatus>,
@@ -65,6 +66,7 @@ impl Default for Actions {
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
+            key_style: herdr_keys::Style::default(),
             key_status: None,
         }
     }

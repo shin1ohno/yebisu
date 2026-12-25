@@ -381,6 +381,7 @@ impl Smoke {
                             .child(selection),
                     )
                 })
+                .children(self.render_prefix_chip())
                 .children(self.render_key_hint())
                 .when_some(detail.filter(|_| show_details), |bar, detail| {
                     bar.child(deferred(
