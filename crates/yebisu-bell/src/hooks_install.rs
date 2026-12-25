@@ -21,7 +21,13 @@ use text::{Kind, Layout, New, Node};
 pub use status::{Outcome, State, Status};
 
 /// Every event that is reported, and whether it names a tool.
-const EVENTS: [(&str, bool); 8] = [
+///
+/// `Interrupt` (Esc at a dialog) is left out on purpose. Claude Code knows it
+/// since 2.1.335, and a version that finds an event it does not know in this
+/// file stops at a warning whenever it starts (measured with a made-up event
+/// and 2.1.358). Nothing is lost: Esc also ends the waiting hook, and the
+/// transcript records the refusal.
+const EVENTS: [(&str, bool); 7] = [
     ("PermissionRequest", true),
     ("PostToolUse", true),
     ("PostToolUseFailure", true),
@@ -29,9 +35,6 @@ const EVENTS: [(&str, bool); 8] = [
     ("Stop", false),
     ("SubagentStop", false),
     ("SessionEnd", false),
-    // Esc at a dialog. Needs Claude Code 2.1.335; an older one warns about an
-    // unknown event and keeps the rest.
-    ("Interrupt", false),
 ];
 /// The end of every command written here, a comment to the shell. Entries are
 /// recognised by it, wherever the program was installed at the time.
