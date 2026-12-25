@@ -2,7 +2,11 @@
 use super::wire;
 use crate::app::Smoke;
 use gpui::{Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, Window};
+use std::time::Duration;
 use yebisu_input::{Answer, Mods, Stroke};
+
+/// How long a repeat waits for a release that was missed.
+const FRAME: Duration = Duration::from_millis(16);
 
 /// The app has the event: UIKit does not get it.
 fn take(window: &mut Window, cx: &mut Context<Smoke>) {
@@ -23,21 +27,24 @@ impl Smoke {
             // A key GPUI has no name for: it is nobody's here.
             return;
         }
+        self.input_port.events += 1;
         self.before_input(window, cx);
         if self.native_edit(event, window, cx) {
             return;
         }
-        let card = self.terminal.url_actions.card.is_some() && !event.is_held;
-        if !event.is_held {
-            // A new key ends an earlier key binding's failure reason (L57).
-            self.actions.key_status = None;
-            if self.herdr_prefix_context() {
-                self.poll_host_keys(cx);
-            }
-        }
         let stroke = wire::stroke(&event.keystroke);
-        let held = event.is_held;
-        let (answer, effects) = self.with_core(|core, keys| core.key_down(&stroke, held, keys));
+        if event.is_held {
+            // Only a key the app has is repeated by herdr-uikit.
+            take(window, cx);
+            return self.repeat_if_held(stroke, window, cx);
+        }
+        let card = self.terminal.url_actions.card.is_some();
+        // A new key ends an earlier key binding's failure reason (L57).
+        self.actions.key_status = None;
+        if self.herdr_prefix_context() {
+            self.poll_host_keys(cx);
+        }
+        let (answer, effects) = self.with_core(|core, keys| core.key_down(&stroke, false, keys));
         self.carry_out(effects, Some(window), cx);
         self.press_over(window, cx);
         if card {
@@ -50,6 +57,40 @@ impl Smoke {
         cx.notify();
     }
 
+    /// herdr-uikit repeats a key by a timer. After a stall that fires before
+    /// the release that waits behind it is seen: a letter that was down for
+    /// 60 ms was typed three times. So a repeat waits for a frame, and counts
+    /// only if nothing else came from the keyboard and the key is still down.
+    fn repeat_if_held(&mut self, stroke: Stroke, window: &Window, cx: &mut Context<Self>) {
+        let events = self.input_port.events;
+        let frame = cx.background_executor().timer(FRAME);
+        cx.spawn_in(window, async move |this, cx| {
+            frame.await;
+            this.update_in(cx, |this, window, cx| {
+                if this.input_port.events == events {
+                    this.repeat_key(&stroke, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn repeat_key(&mut self, stroke: &Stroke, window: &mut Window, cx: &mut Context<Self>) {
+        self.before_input(window, cx);
+        if self
+            .input_port
+            .seen
+            .is_some_and(|native| native.keys_down == 0)
+        {
+            return;
+        }
+        let (_, effects) = self.with_core(|core, keys| core.key_down(stroke, true, keys));
+        self.carry_out(effects, Some(window), cx);
+        self.press_over(window, cx);
+        cx.notify();
+    }
+
     pub(crate) fn input_key_up(
         &mut self,
         event: &KeyUpEvent,
@@ -58,6 +99,7 @@ impl Smoke {
     ) {
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
         self.observe_key("up");
+        self.input_port.events += 1;
         self.before_input(window, cx);
         let effects = self.input_port.core.key_up(&event.keystroke.key);
         self.carry_out(effects, Some(window), cx);
@@ -70,12 +112,6 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         self.before_input(window, cx);
-        // On a Mac a Control chord comes behind the text typed before it.
-        let control = event.modifiers.control;
-        if control && !std::mem::replace(&mut self.input_port.control, control) {
-            self.input_port.core.control_down();
-        }
-        self.input_port.control = control;
         if self.terminal_has_keys() {
             self.link_hover_modifiers(event, cx);
         }

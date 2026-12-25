@@ -29,6 +29,7 @@ impl Smoke {
         cx: &mut Context<Self>,
         give: impl FnOnce(&mut Core<Target>, &mut Keys<'_>) -> Effects,
     ) {
+        self.input_port.events += 1;
         let told = self.actions.key_status.take();
         self.before_input(window, cx);
         let composing = self.composing_at_terminal();
@@ -83,7 +84,10 @@ impl Smoke {
         let (selected, all) = (document.selected(), 0..document.len());
         let text = document.selected_text().map(str::to_owned);
         match (action, text) {
-            (EditAction::SelectAll, _) => core.select(all),
+            (EditAction::SelectAll, _) => {
+                let effects = core.select_in(id, all);
+                self.carry_out(effects, Some(window), cx);
+            }
             (_, None) => {}
             (_, Some(text)) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -210,8 +214,12 @@ impl EntityInputHandler for Smoke {
     ) -> Option<Bounds<Pixels>> {
         let document = self.input_port.core.document()?;
         if let Place::Field(id) = self.input_port.core.place() {
+            // UIKit can still have the document of the place that was left:
+            // its candidates go where the cursor is drawn now.
             let painted = self.input_port.painted.get(id)?;
-            return painted.bounds_for_range(document, range);
+            return painted
+                .bounds_for_range(document, range)
+                .or_else(|| painted.caret());
         }
         let view = &self.terminal;
         // UIKit counts from the start of its document; what the program has

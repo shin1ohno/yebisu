@@ -158,7 +158,7 @@ impl Smoke {
             self.set_host_text(&typed);
             if Target::parse(&typed).is_err() && self.field_has_cursor(field::HOST) {
                 // The user name goes before the address.
-                self.input_port.core.select(0..0);
+                self.select_in_field(field::HOST, 0..0, cx);
             }
             self.hosts_sync_field();
             self.setup.pending = None;

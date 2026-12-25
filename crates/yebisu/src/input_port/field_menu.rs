@@ -58,7 +58,8 @@ impl Smoke {
             (!kept).then_some(offset)
         });
         if let Some(caret) = caret {
-            port.core.select(caret..caret);
+            let effects = port.core.select_in(id, caret..caret);
+            self.carry_out(effects, Some(window), cx);
         }
         self.dismiss_edit_menu(window);
         self.hide_field_menu(window);

@@ -108,7 +108,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         match event {
-            FieldEvent::Changed => self.name_changed(),
+            FieldEvent::Changed => self.name_changed(cx),
             FieldEvent::Submit(_) => self.commit_rename(window, cx),
             FieldEvent::Cancel => self.close_rename(window, cx),
             FieldEvent::Up | FieldEvent::Down | FieldEvent::Paste => {}
@@ -117,7 +117,7 @@ impl Smoke {
 
     /// A name longer than a name can be loses the end of what just went in.
     /// The input source owns its text until the composition is over.
-    fn name_changed(&mut self) {
+    fn name_changed(&mut self, cx: &mut Context<Self>) {
         let Some(document) = self.input_port.core.field(field::RENAME) else {
             return;
         };
@@ -135,7 +135,7 @@ impl Smoke {
             let after: String = after.chars().take(MAX_CHARS).collect();
             let caret = before.encode_utf16().count();
             self.set_field_text(field::RENAME, &format!("{before}{after}"));
-            self.input_port.core.select(caret..caret);
+            self.select_in_field(field::RENAME, caret..caret, cx);
             hint = Some(Hint::Length);
         } else if (hint == Some(Hint::Empty) && !empty)
             || (hint == Some(Hint::Length) && count < MAX_CHARS)

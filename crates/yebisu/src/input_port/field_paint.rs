@@ -20,6 +20,8 @@ pub(super) struct FieldPaint {
     /// key, drawn at the caret until the next key takes it.
     accent: Range<usize>,
     bounds: Bounds<Pixels>,
+    /// Where the caret is, or the end of the selection.
+    caret: Bounds<Pixels>,
 }
 
 /// How a field looks, from the surface it is in.
@@ -152,7 +154,15 @@ impl FieldPaint {
             text: document.text().to_owned(),
             accent,
             bounds: drawn,
+            caret: Bounds::new(
+                drawn.origin + point(to, px(0.)),
+                size(px(1.), bounds.size.height),
+            ),
         }
+    }
+
+    pub(super) fn caret(&self) -> Option<Bounds<Pixels>> {
+        Some(self.caret)
     }
 
     pub(super) fn bounds(&self) -> Option<Bounds<Pixels>> {
