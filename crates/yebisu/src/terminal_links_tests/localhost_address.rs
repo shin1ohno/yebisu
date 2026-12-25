@@ -47,6 +47,11 @@ fn an_address_a_browser_reads_as_the_machine_itself_is_loopback_too() {
         "127.0.0.1.",
         "[::ffff:127.0.0.1]",
         "[::ffff:0:0]",
+        "%6cocalhost",
+        "127%2e0.0.1",
+        "１２７.0.0.1",
+        "127。0。0。1",
+        "ｌｏｃａｌｈｏｓｔ",
     ] {
         assert_eq!(port(&format!("http://{host}:3000/a")), Some(3000), "{host}");
     }

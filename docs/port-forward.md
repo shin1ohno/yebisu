@@ -25,7 +25,9 @@ its own SSH connection and needs only `sshd`.
   them, such as `127.1`) opens through the forward of the host whose terminal,
   or a mod in it, showed it, with its path, query and fragment. Without that
   forward the sheet opens with the port filled in, and its button is **Forward
-  and open**. An `https` page may warn: its certificate names `localhost`.
+  and open**. An `https` page may warn: its certificate names `localhost`. In a
+  terminal of another machine, which a Herdr 2 core added, it opens nothing:
+  `Not opened: port 5173 is on box · forward it from there`.
 - Each forward is a row under its host in the sidebar, also when the host is
   collapsed: `⇄ 3000 → 127.0.0.1:3000`, `⇄ 5173 · connecting…`,
   `⇄ 4000 · paused`, `⇄ 8080 · ended` with the reason below. A tap on a
