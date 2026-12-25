@@ -173,7 +173,7 @@ impl Event {
             Kind::Custom => "New notification",
         }
     }
-    fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         self.boot == other.boot
             && self.pane == other.pane
             && self.tab == other.tab

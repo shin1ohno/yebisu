@@ -1,4 +1,5 @@
 //! Container-local endpoint persistence; host fingerprints are always read from pins.
+pub(crate) mod accounts;
 pub(crate) mod commit;
 mod delete;
 mod display;
@@ -131,6 +132,8 @@ fn parse(target: &str) -> Result<Target> {
     Target::parse(target).map_err(|e| Error::Ssh(e.to_string()))
 }
 
+#[cfg(all(test, not(target_os = "ios")))]
+mod accounts_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 mod commit_order_tests;
 #[cfg(all(test, not(target_os = "ios")))]

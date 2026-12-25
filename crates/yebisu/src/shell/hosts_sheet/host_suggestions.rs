@@ -1,14 +1,13 @@
-//! Add host: machines the connected hosts know (`hosts/suggestions.rs`). A
-//! host is asked only by the button that names it. A row fills the Host field,
-//! as a Bonjour row does, or opens a terminal through the host that was asked.
-use super::view::button;
+//! Add host: what the Herdr and the tailnet of a connected host know
+//! (`hosts/suggestions.rs`), as a second part of a look (`suggest.rs`). An
+//! address becomes a row like any other source's. A machine that only the
+//! host's Herdr can reach opens a terminal through that host.
 use crate::{
     app::Smoke,
     core::{Command, running_only, tab_program::TabProgram},
     hosts::suggestions::{self, Reach, Source, Suggestion},
     shell::{
         HerdrKind,
-        add_host::SheetMode,
         style::{color, metric, text},
         text_size::TextPoints as _,
     },
@@ -19,233 +18,168 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use yebisu_parity::machines::{self, Address, SshTarget};
+use yebisu_parity::machines::{self, Address, Candidate, SshTarget};
 
-const NOTE: &str =
-    "Reads Herdr's machine list and Tailscale's devices there. Nothing is added or trusted.";
-/// Hosts asked with one tap.
-const HOSTS: usize = 3;
 const ROW_HEIGHT: f32 = 56.;
 
-/// One connected host to ask, and the Herdr 2 session it is connected to.
+/// A connected host, and the Herdr 2 session it is connected to.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Asker {
+pub(super) struct Asker {
     host: String,
     session: Option<String>,
     generation: u64,
 }
 
+/// A machine that opens through the host that knows it.
 #[derive(Clone, Debug)]
-struct Row {
+pub(super) struct Through {
     asker: Asker,
-    found: Suggestion,
+    machine: String,
+    online: Option<bool>,
 }
 
+/// Runs the script on the host, in a test's place of SSH.
 #[cfg(test)]
 pub(super) type Runner =
-    dyn Fn(&str, &str, &Arc<AtomicBool>) -> crate::Result<Vec<u8>> + Send + Sync;
+    Arc<dyn Fn(&str, &str, &Arc<AtomicBool>) -> crate::Result<Vec<u8>> + Send + Sync>;
 
-#[derive(Default)]
-pub(super) struct Asked {
-    /// The stop flag of the ask that runs.
-    running: Option<Arc<AtomicBool>>,
-    /// The answer: the rows, and one line per host with its result.
-    answer: Option<(Vec<Row>, Vec<String>)>,
-    /// Bumped with each sheet and each Cancel, so a late reply is dropped.
-    epoch: u64,
-    /// How long a test's answer is on its way.
-    #[cfg(test)]
-    pub(super) delay: std::time::Duration,
-    #[cfg(test)]
-    pub(super) runner: Option<Arc<Runner>>,
-}
-
-impl std::fmt::Debug for Asked {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Asked")
-            .field("running", &self.running)
-            .field("answer", &self.answer)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Asked {
-    /// Ends the ask that runs, if any, and forgets its answer.
-    pub(super) fn reset(&mut self) {
-        if let Some(stop) = self.running.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
-        self.answer = None;
-        self.epoch = self.epoch.wrapping_add(1);
-    }
+/// What a connected host answered.
+#[derive(Debug, Default)]
+pub(super) struct Known {
+    /// Whether its Herdr 2 runs, when it is connected to one.
+    pub(super) running: bool,
+    pub(super) answered: bool,
+    /// The addresses its Herdr dials; their names are the person's own.
+    pub(super) herdr: Vec<Candidate>,
+    pub(super) tailnet: Vec<Candidate>,
+    /// Host, name and state of each address that came with one.
+    pub(super) online: Vec<(String, String, bool)>,
+    pub(super) through: Vec<Through>,
 }
 
 /// One host's result in a few words.
-fn result_line(host: &str, running: bool, machines: Option<usize>) -> String {
+pub(super) fn result_line(host: &str, running: bool, machines: usize) -> String {
     let count = match machines {
-        None => return format!("{host}: no answer"),
-        Some(0) => "no machines".to_owned(),
-        Some(1) => "1 machine".to_owned(),
-        Some(count) => format!("{count} machines"),
+        0 => "no machines".to_owned(),
+        1 => "1 machine".to_owned(),
+        count => format!("{count} machines"),
     };
     match (running, machines) {
         (true, _) => format!("{host}: {count}"),
-        (false, Some(0)) => format!("{host}: Herdr 2 is not running"),
+        (false, 0) => format!("{host}: Herdr 2 is not running"),
         (false, _) => format!("{host}: Herdr 2 is not running, {count}"),
     }
 }
 
 #[cfg(target_os = "ios")]
-fn run(host: &str, script: &str, stop: &Arc<AtomicBool>) -> crate::Result<Vec<u8>> {
+fn run(host: &str, script: &str, stop: &AtomicBool) -> crate::Result<Vec<u8>> {
     let timeout = crate::core::remote_env::with_shell(std::time::Duration::from_secs(8));
-    let stopped = || stop.load(Ordering::Relaxed);
+    let stopped = || stop.load(Ordering::Acquire);
     crate::core::remote::run_ssh_command(host, script, timeout, suggestions::OUTPUT_LIMIT, stopped)
         .map(|(_, output)| output)
         .map_err(|error| crate::Error::Ssh(error.to_string()))
 }
 
 #[cfg(not(target_os = "ios"))]
-fn run(host: &str, _: &str, _: &Arc<AtomicBool>) -> crate::Result<Vec<u8>> {
-    Err(crate::Error::Ssh(format!("no SSH here: {host}")))
+fn run(host: &str, _: &str, stop: &AtomicBool) -> crate::Result<Vec<u8>> {
+    let stopped = stop.load(Ordering::Acquire);
+    Err(crate::Error::Ssh(format!("no SSH here: {host}, {stopped}")))
 }
 
-impl Smoke {
-    /// The connected hosts, the shown one first, each once.
-    fn connected_askers(&self) -> Vec<Asker> {
-        let shown = (&self.terminal.reconnect.target, &self.terminal);
-        let mut askers: Vec<Asker> = Vec::new();
-        let views = std::iter::once(shown)
-            .chain(&self.board.hidden_core)
-            .chain(&self.board.hidden);
-        for (host, view) in views {
-            if !view.live.connected || !self.setup.hosts.contains(host) {
-                continue;
-            }
-            let session = view.core.as_ref().map(|core| core.name().to_owned());
-            match askers.iter_mut().find(|asker| asker.host == *host) {
-                Some(asker) if asker.session.is_none() && session.is_some() => {
-                    asker.session = session;
-                    asker.generation = view.link.generation;
-                }
-                Some(_) => {}
-                None => askers.push(Asker {
-                    host: host.clone(),
-                    session,
-                    generation: view.link.generation,
-                }),
-            }
+/// Asks the host for its Herdr's machines and its tailnet. Blocks.
+pub(super) fn ask(
+    asker: &Asker,
+    saved: &[String],
+    stop: &Arc<AtomicBool>,
+    #[cfg(test)] runner: Option<&Runner>,
+) -> Known {
+    // `hc` may start a server that stopped under its connection: a host that
+    // takes only a running one is checked first, and else asked for its
+    // tailnet alone (herdr-app#2076).
+    let mut session = asker.session.as_deref();
+    let mut known = Known {
+        running: true,
+        ..Known::default()
+    };
+    match session.map_or(Ok(()), |name| running_only::admit(&asker.host, name)) {
+        Ok(()) => {}
+        Err(crate::Error::SpaceNotRunning { .. }) => {
+            session = None;
+            known.running = false;
         }
-        askers.truncate(HOSTS);
-        askers
+        Err(_) => return known,
     }
-
-    fn ask_hosts(&mut self, cx: &mut Context<Self>) {
-        let askers = self.connected_askers();
-        let asked = &mut self.shell.hosts_sheet.suggestions;
-        if asked.running.is_some() || askers.is_empty() {
-            return;
+    if stop.load(Ordering::Acquire) {
+        return known;
+    }
+    let output = suggestions::script(session).and_then(|script| {
+        #[cfg(test)]
+        if let Some(runner) = runner {
+            return runner(&asker.host, &script, stop);
         }
-        let stop = Arc::new(AtomicBool::new(false));
-        asked.running = Some(stop.clone());
-        asked.answer = None;
-        let epoch = asked.epoch;
-        #[cfg(test)]
-        let runner = asked.runner.clone();
-        #[cfg(test)]
-        let late = cx.background_executor().timer(asked.delay);
-        let work = cx.background_executor().spawn(async move {
-            // Whether the host's Herdr 2 runs, and what it printed.
-            let ask = |asker: &Asker| -> (bool, crate::Result<Vec<u8>>) {
-                // `hc` may start a server that stopped under its connection:
-                // a host that takes only a running one is checked first, and
-                // else asked for its tailnet alone (herdr-app#2076).
-                let mut session = asker.session.as_deref();
-                match session.map_or(Ok(()), |name| running_only::admit(&asker.host, name)) {
-                    Ok(()) => {}
-                    Err(crate::Error::SpaceNotRunning { .. }) => session = None,
-                    Err(error) => return (true, Err(error)),
-                }
-                let running = session.is_some() || asker.session.is_none();
-                let output = suggestions::script(session).and_then(|script| {
-                    #[cfg(test)]
-                    if let Some(runner) = &runner {
-                        return runner(&asker.host, &script, &stop);
-                    }
-                    run(&asker.host, &script, &stop)
-                });
-                (running, output)
-            };
-            let answers = askers
-                .into_iter()
-                .take_while(|_| !stop.load(Ordering::Relaxed))
-                .map(|asker| (ask(&asker), asker))
-                .collect::<Vec<_>>();
-            #[cfg(test)]
-            late.await;
-            answers
-        });
-        cx.spawn(async move |weak, cx| {
-            let answers = work.await;
-            let _ = weak.update(cx, |this, cx| {
-                if this.shell.hosts_sheet.suggestions.epoch != epoch {
-                    return;
-                }
-                let mut rows: Vec<Row> = Vec::new();
-                let mut results = Vec::new();
-                for ((running, answer), asker) in answers {
-                    let found = answer
-                        .ok()
-                        .map(|output| suggestions::parse(&output, &this.setup.hosts));
-                    let host = this.setup.host_name(&asker.host);
-                    let count = found.as_ref().map(Vec::len);
-                    results.push(result_line(host.display(), running, count));
-                    for found in found.into_iter().flatten() {
-                        // Two hosts of one tailnet list the same machines.
-                        let known = matches!(found.reach, Reach::Ssh(_))
-                            && rows.iter().any(|row| row.found.reach == found.reach);
-                        if !known {
-                            let asker = asker.clone();
-                            rows.push(Row { asker, found });
-                        }
-                    }
-                }
-                let asked = &mut this.shell.hosts_sheet.suggestions;
-                asked.running = None;
-                asked.answer = Some((rows, results));
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        run(&asker.host, &script, stop)
+    });
+    if let Ok(output) = output {
+        known.answered = true;
+        for found in suggestions::parse(&output, saved) {
+            known.take(asker, found);
+        }
     }
+    known
+}
 
-    fn take_suggestion(&mut self, index: usize, cx: &mut Context<Self>) {
-        let answer = self.shell.hosts_sheet.suggestions.answer.as_ref();
-        let Some(row) = answer.and_then(|(rows, _)| rows.get(index)).cloned() else {
-            return;
+impl Known {
+    fn take(&mut self, asker: &Asker, found: Suggestion) {
+        let (source, list) = match found.source {
+            Source::Herdr => (machines::Source::Herdr, &mut self.herdr),
+            Source::Tailscale => (machines::Source::Tailscale, &mut self.tailnet),
         };
-        match row.found.reach {
+        match found.reach {
+            // Only what the Host field takes becomes a row.
             Reach::Ssh(target) => {
-                // Only what the Host field takes becomes a row (`parsed`).
                 let Ok(address) = Address::parse(&target) else {
                     return;
                 };
-                let source = match row.found.source {
-                    Source::Herdr => machines::Source::Herdr,
-                    Source::Tailscale => machines::Source::Tailscale,
-                };
-                let machine = machines::Suggestion {
-                    name: row.found.name,
-                    address,
-                    jumps: Vec::new(),
-                    key_alias: None,
-                    seen_on: SshTarget::parse(&row.asker.host).ok(),
-                    sources: vec![source],
-                };
-                self.take_machine(&machine, cx);
+                if let Some(online) = found.online {
+                    let host = address.host().to_owned();
+                    self.online.push((host, found.name.clone(), online));
+                }
+                list.push(Candidate {
+                    seen_on: SshTarget::parse(&asker.host).ok(),
+                    ..Candidate::new(source, &found.name, address)
+                });
             }
-            Reach::Through(machine) => self.open_on_machine(&row.asker, machine, cx),
+            Reach::Through(machine) => self.through.push(Through {
+                asker: asker.clone(),
+                machine,
+                online: found.online,
+            }),
         }
+    }
+}
+
+pub(super) fn state(online: Option<bool>) -> &'static str {
+    match online {
+        Some(true) => " · online",
+        Some(false) => " · offline",
+        None => "",
+    }
+}
+
+impl Smoke {
+    /// `host` with its connection, a Herdr 2 one first; `None` when it is not
+    /// connected.
+    pub(super) fn connected_asker(&self, host: &str) -> Option<Asker> {
+        let views = [HerdrKind::Herdr2, HerdrKind::Herdr1];
+        let mut views = views
+            .iter()
+            .filter_map(|kind| self.terminal_for(host, *kind));
+        let view = views.find(|view| view.live.connected)?;
+        Some(Asker {
+            host: host.to_owned(),
+            session: view.core.as_ref().map(|core| core.name().to_owned()),
+            generation: view.link.generation,
+        })
     }
 
     /// A new terminal on `machine`, in the session that listed it.
@@ -259,7 +193,7 @@ impl Smoke {
             .terminal_for(&asker.host, HerdrKind::Herdr2)
             .is_some_and(current);
         if !listed {
-            self.shell.hosts_sheet.suggestions.answer = None;
+            self.shell.hosts_sheet.sources.forget_through(&asker.host);
             cx.notify();
             return;
         }
@@ -275,84 +209,35 @@ impl Smoke {
         cx.notify();
     }
 
-    pub(super) fn suggestions_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.shell.hosts_sheet.add.as_ref()?.mode != SheetMode::Add {
-            return None;
+    fn take_through(&mut self, index: usize, cx: &mut Context<Self>) {
+        let row = self.shell.hosts_sheet.sources.through().nth(index).cloned();
+        if let Some(row) = row.filter(|_| self.nearby_editable()) {
+            self.open_on_machine(&row.asker, row.machine, cx);
         }
-        let askers = self.connected_askers();
-        let asked = &self.shell.hosts_sheet.suggestions;
-        if askers.is_empty() && asked.answer.is_none() {
-            return None;
-        }
-        let names = askers
-            .iter()
-            .map(|asker| self.setup.host_name(&asker.host).display().to_owned())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let running = asked.running.is_some();
-        let (label, note) = if running {
-            ("Cancel".to_owned(), format!("Asking {names}\u{2026}"))
-        } else {
-            (format!("Ask {names} for machines"), NOTE.to_owned())
-        };
-        let enabled = running || (!askers.is_empty() && self.nearby_editable());
-        let mut block = div()
-            .flex()
-            .flex_col()
-            .gap(px(metric::INLINE_GAP))
-            .child(
-                button("host-suggestions-ask", label, enabled, false).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        if running {
-                            this.shell.hosts_sheet.suggestions.reset();
-                            cx.notify();
-                        } else if this.nearby_editable() {
-                            this.ask_hosts(cx);
-                        }
-                    },
-                )),
-            )
-            .child(div().text_color(rgb(color::MUTED)).child(note));
-        if let Some((rows, results)) = &asked.answer {
-            block = block.children(results.iter().enumerate().map(|(index, line)| {
-                div()
-                    .debug_selector(move || format!("host-suggestions-result-{index}"))
-                    .text_color(rgb(color::MUTED))
-                    .child(line.clone())
-            }));
-            let list = rows.iter().enumerate();
-            block = block.children(list.map(|(index, row)| self.suggestion_row(index, row, cx)));
-        }
-        Some(block.into_any_element())
     }
 
-    fn suggestion_row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
-        let found = &row.found;
+    /// The rows of the machines that open through a host.
+    pub(super) fn through_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let rows = self.shell.hosts_sheet.sources.through().enumerate();
+        rows.map(|(index, row)| self.through_row(index, row, cx))
+            .collect()
+    }
+
+    fn through_row(&self, index: usize, row: &Through, cx: &mut Context<Self>) -> AnyElement {
         let host = self.setup.host_name(&row.asker.host);
-        let source = match found.source {
-            Source::Herdr => "Herdr",
-            Source::Tailscale => "Tailscale",
-        };
-        let state = match found.online {
-            Some(true) => " · online",
-            Some(false) => " · offline",
-            None => "",
-        };
-        let detail = match &found.reach {
-            Reach::Ssh(address) => format!("{address} · {source}{state}"),
-            Reach::Through(_) => format!("Open a terminal through {host}{state}"),
-        };
+        let detail = format!("Open a terminal through {host}{}", state(row.online));
         div()
             .id(("host-suggestion", index))
             .debug_selector(move || format!("host-suggestion-{index}"))
             .role(Role::Button)
-            .aria_label(format!("{}, {detail}", found.name))
+            .aria_label(format!("{}, {detail}", row.machine))
             .min_h(px(ROW_HEIGHT))
             .px(px(metric::INLINE_GAP))
             .flex()
             .flex_col()
             .justify_center()
-            .child(div().truncate().child(found.name.clone()))
+            .text_color(rgb(color::TEXT))
+            .child(div().truncate().child(row.machine.clone()))
             .child(
                 div()
                     .truncate()
@@ -360,7 +245,7 @@ impl Smoke {
                     .text_color(rgb(color::MUTED))
                     .child(detail),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.take_suggestion(index, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.take_through(index, cx)))
             .into_any_element()
     }
 }

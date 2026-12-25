@@ -53,3 +53,20 @@ fn issue_817_a_host_with_only_herdr_core_is_found_and_dialed() -> Result<()> {
     assert_eq!(found, (Some(0), "installed\0".into()));
     Ok(())
 }
+
+/// Herdr 2 is offered whatever becomes of the check for Herdr 1; a host with
+/// neither answer offers nothing.
+#[test]
+fn a_failed_check_for_herdr_1_does_not_hide_herdr_2() -> Result<()> {
+    let both = |herdr2: Option<bool>, herdr1: Option<bool>| {
+        let answer = |found: Option<bool>| found.ok_or_else(|| refused(Some(255), b"away"));
+        found_by(answer(herdr2), || answer(herdr1))
+    };
+    let found = |herdr1, herdr2| Found { herdr1, herdr2 };
+    assert_eq!(both(Some(true), None)?, found(false, true));
+    assert_eq!(both(Some(false), Some(true))?, found(true, false));
+    assert_eq!(both(Some(false), Some(false))?, Found::default());
+    assert!(both(Some(false), None).is_err());
+    assert!(both(None, Some(true)).is_err());
+    Ok(())
+}

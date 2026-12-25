@@ -21,9 +21,17 @@ fn next_generation() -> u64 {
     NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
+fn trust_now() -> Option<u64> {
+    let revisions = crate::host_settings::authority::owner().revisions();
+    revisions.ok().map(|(_, trust)| trust)
+}
+
 pub(crate) struct Link {
     pub notification_active: Arc<AtomicBool>,
     pub generation: u64,
+    /// The trust revision before this connection was dialed: the pins it is
+    /// checked against are those or newer ones. `None`: unknown.
+    pub trust: Option<u64>,
     pub stop_reason: Arc<OnceLock<sheprd_client::VersionMismatch>>,
     pub reader: Option<JoinHandle<()>>,
     retired_readers: Vec<JoinHandle<()>>,
@@ -44,6 +52,7 @@ impl Default for Link {
         Self {
             notification_active: Arc::new(AtomicBool::new(true)),
             generation: 0,
+            trust: trust_now(),
             stop_reason: live.version_mismatch.clone(),
             published_epoch: live.published_epoch.clone(),
             reader: None,
@@ -88,6 +97,7 @@ impl Link {
             self.retired_readers.push(reader);
         } // Never join on the UI thread.
         self.generation = next_generation();
+        self.trust = trust_now();
         let mut live = Live::default();
         live.version_mismatch = self.stop_reason.clone();
         self.published_epoch = live.published_epoch.clone();

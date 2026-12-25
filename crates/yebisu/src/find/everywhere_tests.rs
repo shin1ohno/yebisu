@@ -237,3 +237,74 @@ fn issue_1633_other_sessions_of_a_host_are_named(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// herdr-app#1987: a machine that is connected under two addresses is
+/// searched over the one that leads; another session of it is searched too.
+#[cfg(not(target_os = "ios"))]
+#[gpui::test]
+fn issue_1987_a_machine_under_two_addresses_is_searched_once(cx: &mut TestAppContext) {
+    use crate::{
+        core::{Session, SessionTarget},
+        hosts::pin_support::{K1, accounts},
+        terminal_view::TerminalView,
+    };
+    const LAN: &str = "me@192.0.2.10:22";
+    const WAN: &str = "me@198.51.100.10:2222";
+    for (session, hosts) in [("yebisu", &[LAN][..]), ("space-1", &[LAN, WAN])] {
+        let host = host();
+        let (view, _wire, cx) = printed(cx, &host, 300);
+        let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("{e}"));
+        view.update(cx, |this, _| {
+            this.terminal.reconnect.target = LAN.into();
+            this.setup.accounts =
+                accounts(&[(LAN, K1), (WAN, K1)]).unwrap_or_else(|e| panic!("{e}"));
+            let mut hidden = TerminalView::default();
+            hidden.reconnect.target = WAN.into();
+            hidden.core_mode = true;
+            let generation = hidden.link.reset_for_core();
+            // Dialed after both were trusted.
+            this.terminal.link.trust = hidden.link.trust;
+            let target = SessionTarget {
+                host: WAN.into(),
+                name: session.into(),
+                focus: None,
+                expected_core_id: None,
+                initial_doc_selection: None,
+            };
+            let started = Session::start_named(
+                target,
+                generation,
+                hidden.link.inbox.clone(),
+                move || Ok(backend),
+                None,
+                crate::shell::single_pane::Mailbox::detached(),
+                Default::default(),
+            );
+            hidden.core = Some(started.unwrap_or_else(|e| panic!("{e}")));
+            this.board.hidden_core.insert(WAN.into(), hidden);
+            // Both list the two sessions, as the discovery of a device does;
+            // the test's core has one id for each.
+            let listed = b"\n\"begin\"\n[\"yebisu\",[\"c0ffee\",[]]]\n[\"space-1\",[\"c0ffee\",[]]]\n\"end\"\n";
+            for view in this.board.terminals(&this.terminal) {
+                if let Some(core) = &view.core {
+                    let read = core.publish_discovery(None, "none.invalid", listed);
+                    read.unwrap_or_else(|e| panic!("{e}"));
+                }
+            }
+        });
+        wait(&view, cx, "the other address", |this| {
+            let hidden = &this.board.hidden_core[WAN];
+            hidden.live.connected && !hidden.listed.rows.is_empty()
+        });
+        find(cx);
+        type_query(&view, cx, "t2:000001");
+        settle(&view, cx);
+        click(cx, "search-everywhere");
+        wait(&view, cx, "every terminal searched", searched);
+        view.read_with(cx, |this, _| {
+            let list = list(this).unwrap_or_else(|| panic!("no list"));
+            let found = list.lines().into_iter().map(|(host, ..)| host);
+            assert_eq!(found.collect::<Vec<_>>(), hosts, "{session}");
+        });
+    }
+}

@@ -1,6 +1,7 @@
 //! UI reservation and completion for Herdr 2 pastes of an image or a file.
 use crate::{
     app::Smoke,
+    clipboard_file::CANCELLED,
     core::{Command, PasteOutcome, Upload},
     handoff::{CORE_IMAGE_LIMIT, Payload, Prepared},
     handoff_ticket::{Cancellation, PasteTicket, Queued},
@@ -62,7 +63,7 @@ pub(crate) fn await_outcome(
 
 impl Smoke {
     pub(crate) fn start_core_image(&mut self, payload: Payload, cx: &mut Context<Self>) {
-        let upload = move || {
+        let upload = move |_: &PasteTicket| {
             let prepared = crate::handoff::prepare(payload, CORE_IMAGE_LIMIT);
             match prepared.map_err(paste_error)? {
                 Prepared::Image(bytes) => Ok(Upload::image(bytes)),
@@ -76,7 +77,7 @@ impl Smoke {
     pub(crate) fn start_core_upload(
         &mut self,
         status: &str,
-        prepare: impl FnOnce() -> Result<Upload, String> + Send + 'static,
+        prepare: impl FnOnce(&PasteTicket) -> Result<Upload, String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(stamp) = self.handoff.stamp.clone() else {
@@ -94,7 +95,10 @@ impl Smoke {
         self.handoff.preparing = true;
         self.terminal.live.status = status.into();
         self.handoff.workers += 1;
-        let work = cx.background_executor().spawn(async move { prepare() });
+        let wanted = ticket.clone();
+        let work = cx
+            .background_executor()
+            .spawn(async move { prepare(&wanted) });
         #[cfg(test)]
         let completion_gate = self.handoff.completion_gate.take();
         #[cfg(test)]
@@ -160,6 +164,10 @@ impl Smoke {
                 cx.notify();
                 this.sync_handoff();
                 if this.handoff.serial != serial {
+                    // One that had gone out before is no news.
+                    if result.is_err() {
+                        this.refuse_paste(CANCELLED, cx);
+                    }
                     return;
                 }
                 this.handoff.preparing = false;

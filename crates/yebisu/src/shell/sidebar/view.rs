@@ -258,6 +258,7 @@ impl Smoke {
     /// and the AGENTS lines. The search panel builds its results from the
     /// same rows (`search::results::build`).
     pub(in crate::shell) fn sidebar_rows(&mut self, query: &str) -> SidebarRows {
+        let folds = self.same_host_folds();
         let state = &mut self.shell.sidebar;
         state.notice_selected_host(&self.terminal.reconnect.target);
         let mut hosts = sources(
@@ -268,16 +269,9 @@ impl Smoke {
             ),
             herdr2_hosts(state, &self.terminal, &self.board.hidden_core),
         );
+        folds.apply(&mut hosts);
         let saved = &self.setup.hosts;
-        for host in saved {
-            if !hosts.iter().any(|entry| entry.host == *host) {
-                hosts.push(HostEntry::new(
-                    host,
-                    HerdrKind::Herdr1,
-                    HostLink::Offline(OfflineReason::NotConnected),
-                ));
-            }
-        }
+        folds.add_saved(&mut hosts, saved);
         if state.host_order.is_empty() {
             order_hosts(&mut hosts, saved);
         } else {
@@ -287,7 +281,7 @@ impl Smoke {
         let agents = filter::filter_lines(all.clone(), &hosts, query);
         let families = family_rows::families(&hosts, all, query, &self.shell.sidebar);
         let merged = with_machines(merge(&hosts, &self.setup), &hosts);
-        let rows: Vec<ListRow> = with_forwards(merged, &self.forwards)
+        let rows: Vec<ListRow> = with_forwards(merged, &self.forwards, &folds)
             .into_iter()
             .filter(|row| match row {
                 ListRow::Host(_) | ListRow::Group(_) => true,

@@ -47,6 +47,8 @@ pub(in crate::shell::hosts_sheet) struct Found {
     pub(in crate::shell::hosts_sheet) candidates: Vec<Candidate>,
     /// Short lines: what was found, and what was left out and why.
     pub(in crate::shell::hosts_sheet) notes: Vec<String>,
+    /// A host's answer was read; its first note counts the machines.
+    pub(in crate::shell::hosts_sheet) read: bool,
 }
 
 /// The machines in a config a person pasted.
@@ -107,6 +109,7 @@ pub(in crate::shell::hosts_sheet) fn answered(host: &str, name: &str, output: &[
             .notes
             .push("The list was too long; some machines are missing.".into());
     }
+    found.read = true;
     let count = machines(found.candidates.len());
     found.notes.insert(0, format!("Looked on {name}: {count}."));
     found

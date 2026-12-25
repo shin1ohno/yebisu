@@ -388,7 +388,8 @@ impl Smoke {
                         });
                         let key = key(&machine);
                         let target = self.filled(&machine).host;
-                        let sources = machine.sources_text();
+                        let state = self.shell.hosts_sheet.sources.state(&machine);
+                        let sources = format!("{}{state}", machine.sources_text());
                         let name = machine.name.clone();
                         let name_width = text_width(&name, weight::REGULAR, window);
                         div()
