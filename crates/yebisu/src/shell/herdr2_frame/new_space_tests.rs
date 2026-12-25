@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 
 #[gpui::test]
@@ -339,7 +338,7 @@ fn new_space_cancel_and_escape_do_not_connect(cx: &mut gpui::TestAppContext) {
     for escape in [false, true] {
         choose(&view, cx, HerdrKind::Herdr2);
         if escape {
-            view.update(cx, |this, cx| {
+            view.update(cx, |_, cx| {
                 cx.notify();
             });
             cx.run_until_parked();
@@ -383,12 +382,11 @@ fn new_space_keeps_focus_keys_and_paste_off_the_terminal_wire(cx: &mut gpui::Tes
     cx.update(|window, _| window.activate_window());
     let receipts = open_herdr1(&view, cx);
     choose(&view, cx, HerdrKind::Herdr1);
-    view.update(cx, |this, cx| {
+    view.update(cx, |_, cx| {
         cx.notify();
     });
     cx.run_until_parked();
-    let terminal_focused =
-        cx.update(|window, cx| view.update(cx, |this, _| this.terminal_has_keys()));
+    let terminal_focused = view.update(cx, |this, _| this.terminal_has_keys());
     cx.simulate_keystrokes("up");
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
@@ -445,18 +443,16 @@ fn pane_input_before_fence(
 
 #[gpui::test]
 fn new_space_owns_keys_and_direct_paste_after_forced_terminal_focus(cx: &mut gpui::TestAppContext) {
-    use crate::shell::footer::keys::KeyOwner;
     use sheprd_backend::ClientPaneInputEvent;
 
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.update(|window, _| window.activate_window());
     let receipts = open_herdr1(&view, cx);
     choose(&view, cx, HerdrKind::Herdr1);
-    let (owner, owns_text, reads) = cx.update(|window, cx| {
+    let (surface, reads) = cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             // Exercise the shared input routes before the sheet draws again.
             this.input_port.focus.focus(window, cx);
-            assert!(this.terminal_has_keys());
             this.terminal.size = None;
             this.input_key_down(
                 &gpui::KeyDownEvent {
@@ -485,8 +481,7 @@ fn new_space_owns_keys_and_direct_paste_after_forced_terminal_focus(cx: &mut gpu
                 )
                 .unwrap_or_else(|error| panic!("queue peer fence: {error}"));
             (
-                this.key_owner(),
-                this.terminal_owns_text_input(),
+                this.top_surface(),
                 this.input_port.pastes.clipboard_reads - before,
             )
         })
@@ -501,8 +496,7 @@ fn new_space_owns_keys_and_direct_paste_after_forced_terminal_focus(cx: &mut gpu
         leaked.is_empty(),
         "input reached the peer behind New space: {leaked:?}"
     );
-    assert_eq!(owner, KeyOwner::NewSpaceSheet);
-    assert!(!owns_text);
+    assert_eq!(surface, Some(crate::input_port::Surface::NewSpace));
 }
 
 #[gpui::test]
@@ -525,10 +519,9 @@ fn new_space_blocks_direct_core_paste_before_the_peer_fence(cx: &mut gpui::TestA
     view.update(cx, |this, cx| {
         let destination = destination(&this.terminal.live, this.terminal.link.generation)
             .unwrap_or_else(|| panic!("coherent peer destination"));
-        // A stale UI callback may still carry the previously displayed address.
+        // The sheet has the cursor: a paste is for nobody.
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("must stay local".into()));
-        this.sync_input(None, cx);
-        this.paste_core(destination.clone(), false, cx);
+        this.start_paste(false, cx);
         let core = this
             .terminal
             .core

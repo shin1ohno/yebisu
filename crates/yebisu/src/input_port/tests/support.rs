@@ -41,7 +41,29 @@ pub(crate) fn terminal_on(
     });
     desk.install(client);
     desk.fit();
+    desk.until("the terminal at its size", Smoke::typing_is_live);
     desk
+}
+
+/// Gives the window the size in which the terminal has the peer's 80 by 24
+/// cells: the peer keeps its size whatever it is asked for.
+pub(crate) fn fit(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    let mut window = cx.update(|window, _| window.viewport_size());
+    for _ in 0..6 {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let (asked, g) = view.update(cx, |this, _| (this.terminal.size, this.terminal.geometry));
+        let Some(asked) = asked.map(|options| options.surface_size) else {
+            panic!("the window asked for no size");
+        };
+        if (asked.cols, asked.rows) == (80, 24) {
+            return;
+        }
+        window.width += px((80. - f32::from(asked.cols)) * g.cell_width);
+        window.height += px((24. - f32::from(asked.rows)) * g.cell_height);
+        cx.simulate_resize(window);
+    }
+    panic!("no window of {window:?} fits the peer's terminal");
 }
 
 impl Desk<'_> {
@@ -55,27 +77,8 @@ impl Desk<'_> {
             this.terminal.destination().is_some()
         });
     }
-    /// Gives the window the size in which the terminal has the peer's 80 by 24
-    /// cells: the peer keeps its size whatever it is asked for.
     pub(crate) fn fit(&mut self) {
-        let mut window = size(px(1200.), px(1000.));
-        for _ in 0..4 {
-            self.frames();
-            let (asked, g) = self.view.update(self.cx, |this, _| {
-                (this.terminal.size, this.terminal.geometry)
-            });
-            let Some(asked) = asked.map(|options| options.surface_size) else {
-                panic!("the window asked for no size");
-            };
-            if (asked.cols, asked.rows) == (80, 24) {
-                self.until("the terminal at its size", |this| this.typing_is_live());
-                return;
-            }
-            window.width += px((80. - f32::from(asked.cols)) * g.cell_width);
-            window.height += px((24. - f32::from(asked.rows)) * g.cell_height);
-            self.cx.simulate_resize(window);
-        }
-        panic!("no window of {window:?} fits the peer's terminal");
+        fit(&self.view, self.cx);
     }
     /// The peer the shown view dials next; its wire is read from then on.
     pub(crate) fn next_peer(&mut self) -> Client {

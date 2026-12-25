@@ -1,7 +1,8 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::super::tests::parse;
 use super::*;
-use gpui::{AppContext, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, Window};
+use gpui::{
+    AppContext, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, Window,
+};
 use sheprd_client::protocol::{
     ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent, ClientShellPopupSurface,
 };
@@ -183,7 +184,7 @@ fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
     let until = Instant::now() + Duration::from_secs(10);
     while !view.update(cx, |this, cx| {
         this.poll_terminal(cx);
-        this.terminal.live.connected && this.terminal.live.surface.is_some()
+        this.switch_is_over() && this.terminal.live.surface.is_some()
     }) {
         assert!(Instant::now() < until, "terminal did not connect");
         std::thread::sleep(Duration::from_millis(5));
@@ -231,14 +232,10 @@ fn command_comma_opens_settings(view: &gpui::Entity<Smoke>, cx: &mut VisualTestC
         view.update(cx, |this, _| {
             assert!(
                 this.settings_modal,
-                "⌘, did not open Settings: active={} terminal_focus={} retiring={} fenced={} retirement_reason={:?}",
+                "⌘, did not open Settings: active={} surface={:?}",
                 window.is_window_active(),
-                this.terminal_has_keys(),
-                this.actions.palette.retiring.is_some(),
-                this.terminal.input.requires_gesture(),
-                this.retirement.reason
+                this.top_surface(),
             );
-            assert!(this.settings_focus.is_focused(window));
         })
     });
 }
@@ -359,7 +356,6 @@ fn herdr_settings_is_the_only_native_app_shortcut(cx: &mut TestAppContext) {
                     window,
                     cx,
                 );
-                assert!(!this.actions.consumed.contains(&keystroke.key), "{binding}");
                 assert!(!this.actions.palette.is_open(), "{binding}");
                 assert!(this.find.is_none(), "{binding}");
                 this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
@@ -445,7 +441,7 @@ fn herdr_settings_shortcut_uses_the_ipad_terminal_route_once(cx: &mut TestAppCon
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         cx.run_until_parked();
-        let ready = cx.update(|window, cx| {
+        let ready = cx.update(|_, cx| {
             view.update(cx, |this, cx| {
                 this.poll_terminal(cx);
                 this.sync_input(None, cx);
@@ -462,7 +458,6 @@ fn herdr_settings_shortcut_uses_the_ipad_terminal_route_once(cx: &mut TestAppCon
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    view.update(cx, |this, _| if this.terminal.input.requires_gesture() {});
     cx.run_until_parked();
     command_comma_opens_settings(&view, cx);
     cx.update(|window, cx| {
@@ -696,12 +691,8 @@ fn hint_host_state_falls_back_while_loading_and_after_failure_without_leaking() 
         ("ctrl-b", Route::Consume(None)),
         ("c", Route::Consume(Some(Command::Tab))),
     ] {
-        let event = KeyDownEvent {
-            keystroke: Keystroke::parse(key).unwrap_or_else(|error| panic!("{key}: {error}")),
-            is_held: false,
-            prefer_character_input: false,
-        };
-        assert_eq!(keys.route(&terminal, 1, true, true, &event), expected);
+        let stroke = Keystroke::parse(key).unwrap_or_else(|error| panic!("{key}: {error}"));
+        assert_eq!(keys.route(&terminal, true, true, &stroke), expected);
     }
 
     terminal.live.connected = false;

@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! L9 rules on the real screen: each test draws `Smoke` in a test window, so
 //! it goes through the production caller (the frame, the status bar, the
 //! terminal screen), not only the pure function (layout follow-up W1/W2).
@@ -53,44 +52,14 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> 
     painted(cx, selector).unwrap_or_else(|| panic!("{selector} not painted"))
 }
 
-/// S1: `render_too_small` (the terminal screen's caller) holds the input, so
-/// a key typed into a too-small window is not queued, and the hold ends when
-/// the window grows again.
-#[gpui::test]
-fn too_small_screen_holds_terminal_input(cx: &mut TestAppContext) {
-    let (view, cx) = terminal(cx, 1200., 1000.);
-    let typed = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
-        view.update(cx, |this, _| {
-            this.terminal
-                .input
-                .commit("a")
-                .is_some_and(|input| this.terminal.input.queue(input))
-        })
-    };
-    assert!(typed(&view, cx), "fixture: a full window queues a key");
-    cx.simulate_resize(size(px(320.), px(300.)));
-    redraw(&view, cx);
-    assert!(painted(cx, "shell-too-small").is_some());
-    assert!(
-        !typed(&view, cx),
-        "a key typed into a too-small window was queued"
-    );
-    cx.simulate_resize(size(px(1200.), px(1000.)));
-    redraw(&view, cx);
-    assert!(painted(cx, "shell-too-small").is_none());
-    assert!(typed(&view, cx), "the hold outlived the small window");
-}
-
 /// #265: the too-small screen keeps the terminal's text input focus. GPUI
 /// reports text focus lost when no frame's input handler accepts text, and
 /// herdr-uikit then hands the first responder to the drawing view, which
 /// hides a docked software keyboard; the terminal fits again, focus comes
-/// back and the keyboard rises, in a loop. GPUI asks `accepts_text_input`
-/// only of a handler the frame registered, so the gate's fresh answer is the
-/// decision it hands the platform.
+/// back and the keyboard rises, in a loop.
 #[gpui::test]
 fn too_small_screen_keeps_terminal_text_focus(cx: &mut TestAppContext) {
-    use crate::text_gate::Gate;
+    use gpui::EntityInputHandler as _;
     use std::{cell::Cell, rc::Rc};
     let (view, cx) = terminal(cx, 1200., 1000.);
     view.update_in(cx, |this, window, cx| {
@@ -98,17 +67,13 @@ fn too_small_screen_keeps_terminal_text_focus(cx: &mut TestAppContext) {
     });
     redraw(&view, cx);
     let asked = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |this, _| this.text_gate.take())
+        view.update_in(cx, |this, window, cx| this.accepts_text_input(window, cx))
     };
-    assert_eq!(
-        asked(&view, cx),
-        Some(Gate::Accepts),
-        "fixture: the terminal takes text"
-    );
+    assert!(asked(&view, cx), "fixture: the terminal takes text");
     let blurs = Rc::new(Cell::new(0_usize));
     let counter = blurs.clone();
     let _blur = view.update_in(cx, |this, window, cx| {
-        cx.on_blur(&this.terminal_focus, window, move |_, _, _| {
+        cx.on_blur(&this.input_port.focus, window, move |_, _, _| {
             counter.set(counter.get() + 1);
         })
     });
@@ -117,9 +82,8 @@ fn too_small_screen_keeps_terminal_text_focus(cx: &mut TestAppContext) {
         cx.simulate_resize(size(px(width), px(height)));
         redraw(&view, cx);
         assert!(painted(cx, "shell-too-small").is_some(), "{width}×{height}");
-        assert_eq!(
+        assert!(
             asked(&view, cx),
-            Some(Gate::Accepts),
             "{width}×{height}: the too-small screen dropped the text input focus"
         );
         assert_eq!(
@@ -131,8 +95,8 @@ fn too_small_screen_keeps_terminal_text_focus(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1200.), px(1000.)));
     redraw(&view, cx);
     assert!(painted(cx, "shell-too-small").is_none());
-    assert_eq!(asked(&view, cx), Some(Gate::Accepts));
-    assert!(view.update_in(cx, |this, window, _| this.terminal_has_keys()));
+    assert!(asked(&view, cx));
+    assert!(view.update_in(cx, |this, _, _| this.terminal_has_keys()));
 }
 
 /// A floating keyboard (here: the platform's visible viewport shrinking

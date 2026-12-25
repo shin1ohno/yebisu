@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Rule: a narrow column with a two-pane tab sends Zoom, once.
 use super::support::{connected, measure, ready, show_zoomed, snapshot, zoom_requests};
 use gpui::TestAppContext;
@@ -27,7 +26,7 @@ fn herdr1_narrow_column_requests_zoom_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn herdr1_zoom_waits_while_input_would_be_discarded(cx: &mut TestAppContext) {
+fn herdr1_zoom_waits_for_surfaces_selections_and_compositions(cx: &mut TestAppContext) {
     let peer = connected(cx);
     // Drive the zoom policy without a concurrent root paint.
     let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
@@ -43,10 +42,10 @@ fn herdr1_zoom_waits_while_input_would_be_discarded(cx: &mut TestAppContext) {
             this.handoff.select_mode = true;
             this.enforce_herdr1(400.0);
             this.handoff.select_mode = false;
-            this.terminal.input.mark("かな", None);
+            this.compose("かな", cx);
             this.enforce_herdr1(400.0);
             // The Hosts sheet over the terminal takes the typing (review S1).
-            this.terminal.input.discard();
+            this.compose("", cx);
             this.shell.hosts_sheet.open_list();
             assert!(this.hosts_sheet_modal());
             this.enforce_herdr1(400.0);
@@ -54,17 +53,16 @@ fn herdr1_zoom_waits_while_input_would_be_discarded(cx: &mut TestAppContext) {
         })
     });
     assert!(zoom_requests(&peer).is_empty(), "nothing is sent meanwhile");
-    // Keys typed while the surface is still resizing wait in the input queue.
+    // The surface is still resizing.
     peer.view.update(cx, |this, _| {
-        this.terminal.input.discard();
-        this.terminal.at_size() = false;
+        this.terminal.size = Some(sheprd_client::ConnectOptions::default());
+        assert!(!this.terminal.at_size());
         this.enforce_herdr1(400.0);
     });
-    assert!(zoom_requests(&peer).is_empty(), "held input is not dropped");
+    assert!(zoom_requests(&peer).is_empty(), "sent during a resize");
     // The first free frame sends it.
     peer.view.update(cx, |this, _| {
-        this.terminal.input.discard();
-        this.terminal.at_size() = true;
+        this.terminal.size = None;
         this.enforce_herdr1(400.0);
     });
     assert_eq!(zoom_requests(&peer).len(), 1);
