@@ -114,7 +114,7 @@ fn waiting(evidence: &Evidence, ask: &AskFacts, findings: &mut Vec<Finding>) {
     };
     let closers = closers(evidence, last);
     let first = first(&closers);
-    if ask.swept && first.first().is_some_and(|f| f.cause != Cause::Sweep) {
+    if ask.swept.is_some() && first.first().is_some_and(|f| f.cause != Cause::Sweep) {
         findings.push(Finding::fault(
             "agent_left_waiting",
             question,
@@ -136,7 +136,7 @@ fn manners(ask: &AskFacts, findings: &mut Vec<Finding>) {
         ask.terminal,
         Some((Terminal::Kill | Terminal::Close | Terminal::Refuse, _))
     );
-    if ask.ended_at.is_some() && !ask.swept && !ended_by_agent && ask.exit != Some(0) {
+    if ask.ended_at.is_some() && ask.swept.is_none() && !ended_by_agent && ask.exit != Some(0) {
         findings.push(Finding::fault(
             "hook_exit",
             question,

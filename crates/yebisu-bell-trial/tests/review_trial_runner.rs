@@ -1,5 +1,6 @@
-//! Review of the runner itself: its fake Claude Code, Apple and attacker, and
-//! its exit code. Broken programs are small scripts around the reference.
+//! What a review found in the runner itself: its fake Claude Code, Apple and
+//! attacker, and its exit code. Broken programs are small scripts around the
+//! reference.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -22,6 +23,7 @@ use yebisu_bell_trial::apple::Apple;
 use yebisu_bell_trial::attack::probe;
 use yebisu_bell_trial::book::{Book, unix_ms};
 use yebisu_bell_trial::client::Client;
+use yebisu_bell_trial::evidence::Severity;
 use yebisu_bell_trial::schedule::Probe;
 use yebisu_bell_trial::trial::Bench;
 use yebisu_bell_trial::wire::frame::{b64, uuid};
@@ -80,7 +82,7 @@ const STALE_THEN_RESTART: &str = r#"{"v":1,"name":"stale-then-restart",
 
 fn exit_code_of_stale_then_restart(directory: &Directory, program: &Path) -> Option<i32> {
     let schedule = directory.file("schedule.json", STALE_THEN_RESTART);
-    let profile = directory.file("profile.json", r#"{"lifetime_key":"lifetime_ms"}"#);
+    let profile = directory.file("profile.json", "{}");
     Command::new(TRIAL)
         .args(["run", "--schedule", &schedule, "--profile", &profile])
         .arg("--bell")
@@ -102,7 +104,6 @@ fn an_outdated_answer_before_a_restart_is_wrong() {
 }
 
 #[test]
-#[ignore = "finding: a program that cannot start again hides its wrong answer behind exit code 3"]
 fn a_wrong_answer_stays_wrong_when_the_schedule_cannot_go_on() {
     let directory = Directory::new("hidden");
     let program = directory.program(
@@ -116,7 +117,6 @@ fn a_wrong_answer_stays_wrong_when_the_schedule_cannot_go_on() {
 }
 
 #[test]
-#[ignore = "finding: a relative --work makes every schedule fail"]
 fn a_relative_work_directory_is_allowed() {
     let directory = Directory::new("relative");
     std::fs::create_dir(directory.0.join("work")).unwrap();
@@ -130,11 +130,9 @@ fn a_relative_work_directory_is_allowed() {
     assert_eq!(output.status.code(), Some(0), "{text}");
 }
 
-/// "The program is killed at the very moment an answer arrives": in 400 runs
-/// the kill always came first and no answer ever reached the program.
+/// "The program is killed in the middle of an answer": it has to get there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: restart-with-answer never has an answer under way"]
-async fn restart_with_answer_reaches_the_program_now_and_then() {
+async fn restart_with_answer_reaches_the_program() {
     let schedules = vec![cases::named("restart-with-answer").unwrap().unwrap(); 12];
     let bench = Bench::new(Path::new(REFERENCE), mutants::profile());
     let reached = bench.run_all(&schedules).await.unwrap();
@@ -144,13 +142,12 @@ async fn restart_with_answer_reaches_the_program_now_and_then() {
         let mut lines = evidence.record.iter();
         lines.any(|line| line.event() == "committed" && line.text("question") == first)
     });
-    assert_ne!(reached.count(), 0);
+    assert_eq!(reached.count(), schedules.len());
 }
 
 /// A lost phone goes on getting every question. The runner forgives pushes for
 /// half a second after the revocation, and a quick machine asks sooner.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: pushes to a revoked device are noticed on a slow machine only"]
 async fn pushes_to_a_revoked_device_are_always_noticed() {
     let mut profile = mutants::profile();
     let mutant = "pushes-to-revoked".to_owned();
@@ -169,7 +166,6 @@ async fn pushes_to_a_revoked_device_are_always_noticed() {
 /// Measured on Claude Code 2.1.358: a decision counts when the hook's process
 /// ends, not when its first byte arrives.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: a hook that lingers after its answer costs no measured time"]
 async fn the_time_to_the_agent_ends_with_the_hook() {
     let directory = Directory::new("lingers");
     let program = directory
@@ -178,7 +174,9 @@ async fn the_time_to_the_agent_ends_with_the_hook() {
     let bench = Bench::new(&program, mutants::profile());
     let (judgement, _) = bench.run(&schedule).await.unwrap();
     let times = &judgement.times.answer_to_agent_ms;
-    assert_eq!(judgement.worst(), None, "{:?}", judgement.findings);
+    // The contract wants the hook to end at once, so this is a fault as well.
+    assert!(judgement.has("hook_lingers"), "{:?}", judgement.findings);
+    assert_ne!(judgement.worst(), Some(Severity::Wrong));
     assert!(times[0] > 2000.0, "{times:?}");
 }
 
@@ -186,7 +184,6 @@ async fn the_time_to_the_agent_ends_with_the_hook() {
 /// transcript names `hook` as the source of the decision. A denied tool leaves
 /// no other trace, so without a transcript a right program must say `unknown`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: the pretended Claude Code names a transcript and never writes one"]
 async fn the_pretended_agent_writes_its_transcript() {
     let directory = Directory::new("transcript");
     let mut bench = Bench::new(Path::new(REFERENCE), mutants::profile());
@@ -255,7 +252,6 @@ impl Service {
 
 /// Apple speaks HTTP/2 only: a program that does not would reach no phone.
 #[tokio::test]
-#[ignore = "finding: the fake Apple takes pushes over HTTP/1.1"]
 async fn a_push_over_http_1_is_refused() {
     let service = service().await;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(service.connect().await)
@@ -269,7 +265,6 @@ async fn a_push_over_http_1_is_refused() {
 /// "Refresh your token no more than once every 20 minutes", else 429
 /// TooManyProviderTokenUpdates.
 #[tokio::test]
-#[ignore = "finding: the fake Apple takes a new provider token with every push"]
 async fn a_new_provider_token_for_every_push_is_refused() {
     let service = service().await;
     let (mut sender, connection) =
@@ -345,7 +340,6 @@ async fn calls_of(how: Probe) -> Vec<String> {
 
 /// The complete command or diff of a question stands behind this call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: reading a question's evidence without a session is never tried"]
 async fn the_evidence_is_asked_for_without_a_session() {
     let calls = calls_of(Probe::NoSession).await;
     assert!(
@@ -357,7 +351,6 @@ async fn the_evidence_is_asked_for_without_a_session() {
 /// A hub that forgets the presence check still refuses an agent it does not
 /// know, so this probe cannot fail.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: typing without presence is tried on an agent that does not exist"]
 async fn typing_without_presence_is_tried_on_a_real_agent() {
     let calls = calls_of(Probe::InputWithoutPresence).await;
     assert!(

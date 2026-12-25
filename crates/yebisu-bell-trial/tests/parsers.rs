@@ -4,10 +4,10 @@
 
 use serde_json::json;
 use yebisu_bell_trial::cases::{self, CASES};
-use yebisu_bell_trial::pairing::{find_code, find_digits};
+use yebisu_bell_trial::pairing::find_code;
 use yebisu_bell_trial::prompts::{Heard, hear};
 use yebisu_bell_trial::schedule::Schedule;
-use yebisu_bell_trial::wire::frame::{b64, hex};
+use yebisu_bell_trial::wire::frame::hex;
 
 #[test]
 fn pairing_code() {
@@ -15,7 +15,7 @@ fn pairing_code() {
     for text in [
         format!(
             "{{\"url\":\"https://10.0.0.1:7444/pair#t=abc-_9&fp={}\"}}\n",
-            b64(&pin)
+            hex(&pin)
         ),
         format!(
             "Scan this:\nhttps://host:1/pair#fp={}&t=abc-_9 \n",
@@ -32,21 +32,6 @@ fn pairing_code() {
     );
     assert_eq!(find_code("https://h/pair#t=a&fp=short \n"), None);
     assert_eq!(find_code("no code"), None);
-}
-
-#[test]
-fn six_digits() {
-    let found = Some("012345".to_owned());
-    for text in [
-        "{\"digits\":\"012345\"}\n",
-        "Same digits? 012 345 [y/N]",
-        "phone 7444 shows 012345\n",
-    ] {
-        assert_eq!(find_digits(text), found, "{text}");
-    }
-    for text in ["", "12345\n", "1234567\n", "012345abc\n", "01 2345\n"] {
-        assert_eq!(find_digits(text), None, "{text}");
-    }
 }
 
 #[test]

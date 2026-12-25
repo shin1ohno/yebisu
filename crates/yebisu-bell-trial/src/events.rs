@@ -33,6 +33,26 @@ pub async fn terminal(
         // It decides nothing, so it is no act in the sense below.
         return agent.place.new_prompt(&world.book).await;
     }
+    if how == Terminal::Refuse {
+        // Esc ends the whole turn, and with it all that the session waits for.
+        let others: Vec<String> = locked(&world.agents, |agents| {
+            let same = agents.iter().filter(|(name, other)| {
+                *name != question && Arc::ptr_eq(&other.place, &agent.place) && !other.has_ended()
+            });
+            same.map(|(name, _)| name.clone()).collect()
+        });
+        for other in others {
+            act(world, &other, Terminal::Kill, false).await?;
+        }
+    }
+    act(world, question, how, settle).await
+}
+
+async fn act(world: &Arc<World>, question: &str, how: Terminal, settle: bool) -> Result<()> {
+    let agent = locked(&world.agents, |agents| agents.get(question).cloned());
+    let Some(agent) = agent else {
+        return Ok(());
+    };
     let index = agent.index();
     // The first act at the terminal is the one that counts.
     if world.book.with(|e| e.asks[index].terminal.is_some()) {

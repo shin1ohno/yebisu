@@ -39,6 +39,13 @@ impl Draw {
         {
             steps.push(Step::Send { press, times: 1 });
         }
+        if self.restarts < 2 && self.rng.chance(10) {
+            self.restarts += 1;
+            steps.push(Step::Restart { how: Stop::Kill });
+            for question in &mut self.questions {
+                question.open = false;
+            }
+        }
         if !steps.is_empty() {
             self.steps.push(Step::Together { steps });
         }

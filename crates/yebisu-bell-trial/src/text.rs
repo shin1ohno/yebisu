@@ -74,9 +74,10 @@ pub fn shows(shown: &str, original: &str, longest: usize) -> bool {
 
 /// How much of the end of `text` is the start of `original`, in bytes.
 fn longest_start(text: &str, original: &str) -> usize {
-    let starts = text.char_indices().map(|(at, _)| &text[at..]);
-    let mut fitting = starts.filter(|piece| original.starts_with(piece));
-    fitting.next().map_or(0, str::len)
+    let mut starts = text.char_indices().map(|(at, _)| &text[at..]);
+    starts
+        .find(|piece| original.starts_with(piece))
+        .map_or(0, str::len)
 }
 
 /// How much of the start of `text` is the end of `original`, in bytes.
@@ -84,8 +85,9 @@ fn longest_end(text: &str, original: &str) -> usize {
     let ends = text
         .char_indices()
         .map(|(at, c)| &text[..at + c.len_utf8()]);
-    let fitting = ends.filter(|piece| original.ends_with(piece));
-    fitting.last().map_or(0, str::len)
+    ends.rev()
+        .find(|piece| original.ends_with(piece))
+        .map_or(0, str::len)
 }
 
 /// The end of such a text can be out of sight, so a call that has one needs

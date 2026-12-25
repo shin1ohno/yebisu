@@ -330,13 +330,6 @@ fn decided(evidence: &Evidence, attempt: &Attempt) -> Expected {
         if life_at(evidence, attempt.span.from) != episode.life {
             expected.reasons.push("unknown_question");
         }
-        // An answer that comes before the program can know of the terminal may
-        // be handed over; the agent does not take it, and the program says so.
-        let hears_later = ask.is_some_and(|ask| attempt.span.from < ask.known_by)
-            && done.iter().all(|closer| closer.by.is_none());
-        if hears_later {
-            expected = expected.also(&["lost", "unknown"]);
-        }
         return expected;
     }
     let mut expected = expect_open(evidence, episode, envelope);

@@ -137,7 +137,12 @@ impl Options {
             bench.jobs = jobs;
         }
         if let Some(work) = &self.work {
-            bench.parent = work.clone();
+            // The hooks run in other directories.
+            bench.parent = std::path::absolute(work).map_err(|source| Error::File {
+                action: "find",
+                path: work.clone(),
+                source,
+            })?;
         }
         Ok(bench)
     }

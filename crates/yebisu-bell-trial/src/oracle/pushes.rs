@@ -16,7 +16,7 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
             continue;
         }
         for name in unpushed(evidence, episode) {
-            if !was_called_back(evidence, episode, name) {
+            if !was_unsent(evidence, episode, name) {
                 findings.push(Finding::fault(
                     "never_pushed",
                     Some(&episode.question),
@@ -48,23 +48,29 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
     }
 }
 
-/// The record says that the question had ended before its push left.
-fn was_called_back(evidence: &Evidence, episode: &Episode, name: &str) -> bool {
-    let id = evidence.devices.iter().find(|device| device.name == name);
-    let sent = |line: &&crate::evidence::Line| {
-        line.event() == "push_sent"
-            && line.number("attempt") == Some(0)
-            && line.text("question") == episode.id
-            && id.is_some_and(|device| device.id == line.text("device"))
+/// The record says why no push left, and that is true: the question had ended
+/// before, or Apple had called this device's last token dead.
+fn was_unsent(evidence: &Evidence, episode: &Episode, name: &str) -> bool {
+    let Some(device) = evidence.devices.iter().find(|device| device.name == name) else {
+        return false;
     };
-    let mut sent = evidence.record.iter().filter(sent);
-    sent.any(|sent| {
-        evidence.record.iter().any(|line| {
-            line.event() == "push_result"
-                && line.text("push") == sent.text("push")
-                && line.text("status") == "skipped"
+    let is_dead = evidence
+        .pushes
+        .iter()
+        .any(|push| push.device == name && push.status == 410 && Some(push.at) > device.push_since);
+    let of = |event: &'static str, id: &'static str, value: &str| {
+        let value = value.to_owned();
+        evidence
+            .record
+            .iter()
+            .filter(move |line| line.event() == event && line.text(id) == value)
+    };
+    of("push_sent", "question", &episode.id)
+        .filter(|sent| sent.number("attempt") == Some(0) && sent.text("device") == device.id)
+        .flat_map(|sent| of("push_result", "push", sent.text("push")))
+        .any(|result| {
+            result.text("status") == "skipped" || (is_dead && result.text("reason") == "token_gone")
         })
-    })
 }
 
 /// A lost phone must not go on hearing. What the program learned after the
