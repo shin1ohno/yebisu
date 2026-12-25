@@ -9,9 +9,10 @@
 //! and the UI thread only swaps in the latest scene (AGENTS.md mailbox rule).
 mod draw;
 mod events;
-mod fixtures;
+pub(crate) mod fixtures;
 mod markdown;
 mod notice;
+pub(crate) mod pictures;
 mod scene;
 mod selection;
 mod tables;
@@ -19,8 +20,10 @@ mod tables;
 pub(crate) use draw::{Hit, Route, deliver, slot};
 pub(crate) use events::{EventKind, EventQueue, ModEvent};
 pub(crate) use fixtures::Fixture;
+#[cfg(test)]
+pub(crate) use fixtures::Session;
 pub(crate) use notice::CODES;
-pub(crate) use scene::{Kind, Scene, SceneNode, Style, TextView};
+pub(crate) use scene::{Kind, ModWindow, Scene, SceneNode, Style, TextView};
 pub(crate) use selection::{Selection, TextHit};
 pub(crate) use tables::tables;
 
@@ -76,6 +79,9 @@ pub(crate) struct ModViewState {
     retired: Option<wire::Id128>,
     /// The refusals already in the diagnostics log, at most one per code.
     logged: Vec<&'static str>,
+    /// A pointer is used, which can hover; a finger cannot.
+    pub(crate) pointer: bool,
+    pub(crate) pictures: pictures::Pictures,
 }
 
 impl ModViewState {
@@ -165,6 +171,10 @@ impl ModViewState {
     /// Routes one hit from the drawn region. Returns whether an event was
     /// queued for the runner.
     pub(crate) fn hit(&mut self, hit: Hit) -> bool {
+        if let Hit::Pointer(now) = hit {
+            let before = std::mem::replace(&mut self.pointer, now);
+            return before != now;
+        }
         if self.inert() {
             return false;
         }
@@ -174,7 +184,7 @@ impl ModViewState {
         match hit {
             Hit::Text(index, hit) => self.select(&scene, index, hit),
             // The owner of the region opens it.
-            Hit::Link(_) => false,
+            Hit::Link(_) | Hit::Pointer(_) => false,
             Hit::Key(key) if key == COPY && self.copy(&scene) => true,
             Hit::Tap(index) => {
                 let Some(node) = scene.node(index) else {
@@ -218,6 +228,16 @@ impl ModViewState {
 #[cfg(test)]
 #[path = "mod_view/scene_tests.rs"]
 mod scene_tests;
+
+#[cfg(test)]
+#[path = "mod_view/picture_tests.rs"]
+#[allow(clippy::unwrap_used)]
+mod picture_tests;
+
+#[cfg(test)]
+#[path = "mod_view/look_tests.rs"]
+#[allow(clippy::unwrap_used)]
+mod look_tests;
 
 #[cfg(test)]
 #[path = "mod_view/list_tests.rs"]

@@ -11,20 +11,20 @@ fn words(name: Option<&str>, reason: &str) -> String {
 
 #[test]
 fn issue_2112_the_refused_method_is_named_from_the_bytes_of_the_runner() -> Result<()> {
-    let group = Op::Method {
-        name: "group".into(),
+    let shimmer = Op::Method {
+        name: "shimmer".into(),
         args: vec![],
     };
-    let publish = publication(1, 1, vec![with(Component::Div, None, &[], vec![group])])?;
+    let publish = publication(1, 1, vec![with(Component::Div, None, &[], vec![shimmer])])?;
     let mut session = Session::new()?;
     let mut theirs = tables();
-    theirs.methods.insert("group".into());
+    theirs.methods.insert("shimmer".into());
     let bytes = session.encode_with(publish, &theirs)?;
     let mut state = ModViewState::default();
     state.install(session.adopt_bytes(&bytes));
     assert_eq!(
         state.notice().as_deref(),
-        Some("group is not supported yet")
+        Some("shimmer is not supported yet")
     );
     Ok(())
 }

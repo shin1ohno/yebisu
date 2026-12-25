@@ -2,26 +2,40 @@
 //! prototype draws. GPUI-free, so it is built on a background task.
 mod field;
 mod list;
+mod look;
 mod merge;
+mod picture;
+mod shape;
 mod source;
 mod style;
 mod text;
+mod tint;
+mod window;
 
 pub(crate) use field::Field;
 pub(crate) use list::List;
+pub(crate) use look::{Look, unknown};
 pub(crate) use merge::Run;
+pub(crate) use picture::{Asset, Picture};
+pub(crate) use shape::{Shape, Spot, Step};
 pub(crate) use source::Source;
 pub(crate) use style::Style;
 pub(crate) use text::TextView;
+#[cfg(test)]
+pub(crate) use tint::{VISIBLE, over};
+pub(crate) use window::ModWindow;
 
 use super::{
     Error, Result,
     markdown::{Budget, Document},
-    tables::{CONTENT, ON_CLICK, ON_KEY_DOWN, SCROLL_X, SCROLL_Y, SCROLLABLE, TRIGGER},
+    tables::{
+        CONTENT, GROUP_HOVER, ON_CLICK, ON_KEY_DOWN, OVERLAY_WINDOW, SCROLL_X, SCROLL_Y,
+        SCROLLABLE, TRIGGER,
+    },
 };
 use yebisu_mod_wire as wire;
 
-/// The components the prototype draws; every other one is refused.
+/// What the prototype draws of a component; the others are placeholders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Div,
@@ -41,6 +55,15 @@ pub(crate) enum Kind {
     /// its own would not take the trigger's flex size. The card itself is
     /// not drawn yet.
     HoverCard,
+    /// A picture of the mod ([`Look::picture`]).
+    Image,
+    /// A picture in the text colour around it.
+    Svg,
+    /// Lines and filled areas ([`Look::shape`]).
+    Path,
+    /// A component yebisu cannot draw: its name stands in its place, and the
+    /// rest of the view stays.
+    Unknown(wire::Component),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +84,7 @@ pub(crate) struct SceneNode {
     /// Callback IDs; the event's target is the node index (`Action.target`).
     pub(crate) click: Option<u64>,
     pub(crate) key: Option<u64>,
+    pub(crate) look: Look,
     pub(crate) children: Vec<usize>,
 }
 
@@ -81,6 +105,8 @@ pub(crate) struct Scene {
     pub(crate) pub_rev: u64,
     pub(crate) root: usize,
     pub(crate) nodes: Vec<SceneNode>,
+    /// The windows the mod opened over the terminal.
+    pub(crate) windows: Vec<ModWindow>,
 }
 
 impl Scene {
@@ -89,26 +115,38 @@ impl Scene {
     /// checked indices, cycles and limits.
     pub(crate) fn from_publish(source: Source, publish: &wire::Publish) -> Result<Self> {
         let view = publish.views_full.first().ok_or(Error::NoView)?;
+        let mut scene = Self::of_view(source, publish, view)?;
+        scene.windows = window::windows(&scene.source, publish)?;
+        Ok(scene)
+    }
+
+    fn of_view(source: Source, publish: &wire::Publish, view: &wire::ViewSnapshot) -> Result<Self> {
         let entities = publish.entities_full.iter();
         let mut reader = Reader {
             generation: view.generation,
             manifests: &publish.list_manifests,
             entities: entities.map(|entity| (entity.r#ref.id, entity)).collect(),
             budget: Budget::default(),
+            assets: &publish.asset_manifests,
+            steps: shape::STEPS,
         };
         let mut nodes = view
             .nodes
             .iter()
             .map(|wire| reader.node(wire))
             .collect::<Result<Vec<_>>>()?;
-        merge::texts(&mut nodes);
-        Ok(Self {
+        shape::batches(&mut nodes);
+        let mut scene = Self {
             source,
             generation: view.generation.0,
             pub_rev: publish.pub_rev.0,
             root: view.root,
             nodes,
-        })
+            windows: Vec::new(),
+        };
+        tint::diff_rows(&mut scene);
+        merge::texts(&mut scene.nodes);
+        Ok(scene)
     }
 
     pub(crate) fn node(&self, index: usize) -> Option<&SceneNode> {
@@ -129,8 +167,8 @@ impl Scene {
     }
 }
 
-fn kind(component: wire::Component) -> Result<Kind> {
-    Ok(match component {
+fn kind(component: wire::Component) -> Kind {
+    match component {
         wire::Component::Div => Kind::Div,
         wire::Component::HFlex => Kind::Row,
         wire::Component::VFlex => Kind::Column,
@@ -142,8 +180,11 @@ fn kind(component: wire::Component) -> Result<Kind> {
             Kind::Field
         }
         wire::Component::HoverCard => Kind::HoverCard,
-        other => return Err(Error::UnsupportedComponent(other)),
-    })
+        wire::Component::Image => Kind::Image,
+        wire::Component::Svg => Kind::Svg,
+        wire::Component::Path => Kind::Path,
+        other => Kind::Unknown(other),
+    }
 }
 
 /// Reads the nodes of one view.
@@ -153,11 +194,14 @@ struct Reader<'a> {
     entities: field::Entities<'a>,
     /// What the text of all its views may still take.
     budget: Budget,
+    assets: &'a [wire::AssetManifest],
+    /// What the shapes may still take.
+    steps: usize,
 }
 
 impl Reader<'_> {
     fn node(&mut self, wire: &wire::Node) -> Result<SceneNode> {
-        let kind = kind(wire.component)?;
+        let kind = kind(wire.component);
         let list = (kind == Kind::List)
             .then(|| List::of(wire, self.generation, self.manifests))
             .transpose()?;
@@ -175,12 +219,23 @@ impl Reader<'_> {
             trigger: None,
             click: None,
             key: None,
+            look: Look {
+                picture: matches!(kind, Kind::Image | Kind::Svg)
+                    .then(|| Picture::of(wire, self.assets)),
+                shape: (kind == Kind::Path).then(Shape::default),
+                ..Look::default()
+            },
             children: wire.children.clone(),
         };
         let mut text = text::TextOps::default();
         for op in &wire.ops {
-            apply(&mut out, &mut text, op)?;
+            match apply(&mut out, &mut text, op) {
+                // Its name is drawn, whatever it was told to look like.
+                Err(_) if matches!(kind, Kind::Unknown(_)) => {}
+                applied => applied?,
+            }
         }
+        shape::finish(&mut out, &mut self.steps);
         text.read(wire, &mut out, &mut self.budget);
         if kind == Kind::HoverCard {
             out.trigger = out.trigger.or(out.children.first().copied());
@@ -207,8 +262,15 @@ fn apply(node: &mut SceneNode, text: &mut text::TextOps, op: &wire::Op) -> Resul
                 SCROLL_Y => node.style.scroll_y = true,
                 SCROLLABLE => node.style.scroll_y = text::flag(name, args)?,
                 other if text.method(other, args)? => {}
+                other if node.look.method(other, args)? => {}
+                // Read with the root of its view (`window::windows`).
+                OVERLAY_WINDOW => {}
                 other => return Err(Error::UnsupportedOp(other.into())),
             }
+            Ok(())
+        }
+        wire::Op::Slot { name, node: style } if name == GROUP_HOVER => {
+            node.look.group_hover = Some(*style);
             Ok(())
         }
         wire::Op::Slot { name, node: slot } if node.kind == Kind::HoverCard => {
@@ -222,6 +284,9 @@ fn apply(node: &mut SceneNode, text: &mut text::TextOps, op: &wire::Op) -> Resul
         wire::Op::ActionCallback { name, .. } | wire::Op::Slot { name, .. } => {
             Err(Error::UnsupportedOp(name.clone()))
         }
-        wire::Op::StateStyle { name, .. } => Err(Error::UnsupportedOp(format!("{name:?}"))),
+        wire::Op::StateStyle { name, node: style } => {
+            node.look.state(*name, *style);
+            Ok(())
+        }
     }
 }

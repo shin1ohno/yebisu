@@ -4,15 +4,21 @@
 mod document;
 mod field;
 mod list;
+mod look;
+mod picture;
 mod pointer;
+mod shape;
 mod table;
 mod text;
+
+#[cfg(test)]
+pub(crate) use look::fill;
 
 use super::{Kind, ModViewState, Scene, SceneNode, Selection, Style, TextHit, TextView, notice};
 use crate::shell::{style::text::BASE, text_size::TextPoints};
 use gpui::{
-    AnyElement, App, ClipboardItem, Div, FocusHandle, Keystroke, OperatingSystem, Role, Stateful,
-    Window, div, prelude::*, px, rgba,
+    AnyElement, App, ClipboardItem, Div, FocusHandle, Keystroke, OperatingSystem, Stateful, Window,
+    div, prelude::*, px,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -27,6 +33,8 @@ pub(crate) enum Hit {
     Text(usize, TextHit),
     /// A tap on a link in a text; the address passed the link check.
     Link(String),
+    /// A pointer came over the window, or a finger is used instead.
+    Pointer(bool),
 }
 
 /// The owner's handler; it decides whether a hit becomes an event.
@@ -55,9 +63,14 @@ const FADED_OPACITY: f32 = 0.4;
 pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> AnyElement {
     let inert = state.inert();
     let scene = state.scene.as_deref();
+    if let Some(scene) = &state.scene {
+        state.pictures.follow(scene);
+    }
+    let watch = look::watch(state, route.clone());
     let root = scene.and_then(|scene| {
         let painter = Painter {
             scene,
+            state,
             inert,
             focus,
             route: &route,
@@ -93,6 +106,7 @@ pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> A
                 .children(root),
         )
         .children(notice)
+        .child(watch)
         .into_any_element()
 }
 
@@ -166,6 +180,7 @@ impl Room {
 
 struct Painter<'a> {
     scene: &'a Scene,
+    state: &'a ModViewState,
     inert: bool,
     focus: &'a FocusHandle,
     route: &'a Route,
@@ -188,13 +203,13 @@ impl Painter<'_> {
         element = match node.kind {
             Kind::Row => element.flex().flex_row(),
             Kind::Column => element.flex().flex_col(),
-            Kind::Button => element
-                .role(Role::Button)
-                .aria_label(node.text.clone().unwrap_or_default()),
             _ => element,
         };
         element = styled(element, &node.style);
-        if let Some(text) = &node.text {
+        element = look::node(element, index, self.scene, node, self.state);
+        if let Some(text) = &node.text
+            && !matches!(node.kind, Kind::Image | Kind::Svg | Kind::Unknown(_))
+        {
             element = element.child(text::line(text, &node.runs));
         }
         if let Some(view) = &node.view {
@@ -210,9 +225,11 @@ impl Painter<'_> {
                 caret.then_some(self.focus),
             );
         }
+        let whole = !matches!(node.kind, Kind::Unknown(_));
         let children = node
             .children
             .iter()
+            .filter(|_| whole)
             .map(|&child| self.node(child, room.inside(node)));
         element = match &node.list {
             Some(list) => list::rows(element, index, list, &node.style, room, children),
@@ -299,12 +316,6 @@ fn styled(mut element: Stateful<Div>, style: &Style) -> Stateful<Div> {
     }
     if style.gap > 0.0 {
         element = element.gap(px(style.gap));
-    }
-    if let Some(background) = style.background {
-        element = element.bg(rgba(background));
-    }
-    if let Some(color) = style.color {
-        element = element.text_color(rgba(color));
     }
     element
 }

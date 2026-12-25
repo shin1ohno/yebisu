@@ -75,15 +75,13 @@ fn r1_a_name_outside_the_reflection_tables_is_refused_by_the_renderer() -> Resul
 }
 
 #[test]
-fn r2_a_component_the_prototype_cannot_draw_refuses_the_scene() {
-    let result = adopt(vec![
+fn r2_a_component_the_prototype_cannot_draw_is_a_placeholder() -> Result<()> {
+    let scene = adopt(vec![
         with(Component::VFlex, None, &[1], vec![]),
         with(Component::Progress, None, &[], vec![]),
-    ]);
-    assert_eq!(
-        result,
-        Err(Error::UnsupportedComponent(Component::Progress))
-    );
+    ])?;
+    assert_eq!(scene.nodes[1].kind, Kind::Unknown(Component::Progress));
+    Ok(())
 }
 
 #[test]
@@ -176,15 +174,16 @@ fn r2_a_refused_publication_keeps_the_last_scene_without_input() {
     state.install(Fixture::Counter.adopt());
     state.focused = Some(3);
     assert!(state.scene.is_some());
-    let refused = adopt(vec![with(Component::Progress, None, &[], vec![])]);
+    let wide = Op::ParamStyle {
+        name: "w".into(),
+        args: vec![Argument::Text("wide".into())],
+    };
+    let refused = adopt(vec![with(Component::Div, None, &[], vec![wide])]);
     let drawn = state.scene.clone();
     state.install(refused);
     assert_eq!(state.scene, drawn);
     assert_eq!(state.focused, None);
-    assert_eq!(
-        state.error,
-        Some(Error::UnsupportedComponent(Component::Progress))
-    );
+    assert_eq!(state.error, Some(Error::StyleArgument("w".into())));
     assert!(!state.hit(Hit::Tap(3)));
     assert_eq!(state.events.len(), 0);
 }

@@ -225,6 +225,24 @@ impl Document {
         a == b || !cell
     }
 
+    /// The words alone, a line for each piece, at most `limit` bytes or so.
+    pub(crate) fn words(&self, limit: usize) -> String {
+        let mut words = String::new();
+        for piece in &self.pieces {
+            if words.len() >= limit {
+                break;
+            }
+            if !words.is_empty() {
+                words.push('\n');
+            }
+            let end = piece
+                .text
+                .floor_char_boundary(limit - words.len().min(limit));
+            words.push_str(piece.text.get(..end).unwrap_or_default());
+        }
+        words
+    }
+
     pub(crate) fn has_links(&self) -> bool {
         self.pieces.iter().any(|piece| !piece.links.is_empty())
     }

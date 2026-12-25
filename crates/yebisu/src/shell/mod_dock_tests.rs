@@ -12,6 +12,8 @@ use sheprd_client::{Client, protocol::ClientMessage};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+#[path = "mod_dock_tests/gallery.rs"]
+mod gallery;
 #[path = "mod_dock_tests/input.rs"]
 mod input;
 #[path = "mod_dock_tests/look.rs"]

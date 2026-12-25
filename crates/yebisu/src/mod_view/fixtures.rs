@@ -1,6 +1,15 @@
 //! Fixture publications for the spike. Each one is encoded and adopted by the
 //! real `CopyReceiver`, so only what the renderer's receiving rules accept is
 //! ever drawn. `YEBISU_MOD_FIXTURE` picks one in a running app (QA).
+mod files;
+mod gallery;
+
+pub(crate) use files::fetch;
+#[cfg(test)]
+pub(crate) use files::{manifest, picture};
+#[cfg(test)]
+pub(crate) use gallery::{overlay_window, shape};
+
 use super::{Error, Result, Scene, scene::Source, tables};
 use yebisu_mod_renderer::{ClientHandshake, CopyReceiver, SharedScopes};
 use yebisu_mod_wire as wire;
@@ -24,6 +33,8 @@ pub(crate) enum Fixture {
     List,
     /// Markdown the person can select and copy.
     Text,
+    /// Pictures, styles under the pointer, shapes and a window.
+    Gallery,
 }
 
 /// What [`Fixture::Text`] draws.
@@ -47,13 +58,14 @@ let answer = 42; // a long line scrolls inside its own block
 ";
 
 impl Fixture {
-    pub(crate) const ALL: [Fixture; 6] = [
+    pub(crate) const ALL: [Fixture; 7] = [
         Fixture::Counter,
         Fixture::Status,
         Fixture::Form,
         Fixture::Nested,
         Fixture::List,
         Fixture::Text,
+        Fixture::Gallery,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -64,6 +76,7 @@ impl Fixture {
             Fixture::Nested => "nested",
             Fixture::List => "list",
             Fixture::Text => "text",
+            Fixture::Gallery => "gallery",
         }
     }
 
@@ -180,6 +193,7 @@ impl Fixture {
                 text.text_format = Some(wire::TextFormat::Markdown);
                 vec![text]
             }
+            Fixture::Gallery => gallery::nodes()?,
         })
     }
 
@@ -194,6 +208,7 @@ impl Fixture {
                 LIST_ROWS,
                 wire::ListSizes::Estimate(LIST_ROW),
             ),
+            Fixture::Gallery => gallery::finish(publish),
             _ => Ok(publish),
         }
     }
@@ -484,7 +499,7 @@ pub(crate) fn with(
     }
 }
 
-fn button(label: &str, width: f64, height: f64, click: u64) -> wire::Node {
+pub(super) fn button(label: &str, width: f64, height: f64, click: u64) -> wire::Node {
     with(
         Component::Button,
         Some(label),
@@ -525,7 +540,7 @@ pub(crate) fn dim(name: &str, value: f64) -> Op {
     }
 }
 
-fn rgb(name: &str, value: u32) -> Op {
+pub(crate) fn rgb(name: &str, value: u32) -> Op {
     Op::ParamStyle {
         name: name.into(),
         args: vec![Argument::Number(f64::from(value))],

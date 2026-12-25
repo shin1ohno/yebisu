@@ -1,6 +1,6 @@
 //! Many coloured pieces of one line as one text. A diff sends 10 to 30 text
 //! nodes per line; drawing an element for each makes scrolling slow.
-use super::{Kind, SceneNode, Style};
+use super::{Kind, Look, SceneNode, Style};
 use yebisu_mod_wire::limits::STRINGS_BYTES;
 
 /// A coloured part of a merged text. Colours are 0xRRGGBBAA.
@@ -80,6 +80,7 @@ fn is_plain(node: &SceneNode) -> bool {
         && node.key.is_none()
         && node.children.is_empty()
         && node.view.is_none()
+        && node.look == Look::default()
         && node.style == only_colours
         && node.text.as_ref().is_some_and(|text| !text.contains('\n'))
 }
