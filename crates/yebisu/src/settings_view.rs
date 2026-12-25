@@ -121,6 +121,15 @@ impl Smoke {
             look: self.look.clone(),
         }
     }
+    /// The choices the shell keeps. The first load and every edit both take
+    /// them here: one left out of the load would be saved back as its default.
+    fn adopt_shell_settings(&mut self, values: &Values) {
+        self.shell.sidebar.density = values.sidebar_density;
+        self.shell.sidebar.view = values.sidebar_view;
+        self.shell.sidebar.agent_groups = values.agent_groups;
+        self.shell.sidebar.hosts_folded = values.hosts_folded;
+        self.shell.close.shells_at_once = !values.ask_idle_shell;
+    }
     /// The Input options and Return read by the key encoder, the toolbar
     /// and reconnect (SH1-157 L1) in the selected view: the same fields the
     /// sheet edits. Hidden views take them in `sync_input_settings`.
@@ -189,12 +198,9 @@ impl Smoke {
             self.actions.board_hidden = host.draft.board_hidden;
             self.handoff.drag_select = host.draft.drag_select;
             self.handoff.copy_on_select = host.draft.copy_on_select;
-            self.shell.sidebar.density = host.draft.sidebar_density;
-            self.shell.sidebar.view = host.draft.sidebar_view;
-            self.shell.sidebar.agent_groups = host.draft.agent_groups;
-            self.shell.sidebar.hosts_folded = host.draft.hosts_folded;
             self.text_scale.chosen = host.draft.text_scale;
             self.look = host.draft.look.clone();
+            self.adopt_shell_settings(&values);
             self.adopt_input_settings(&values);
             cx.notify();
         }
@@ -393,11 +399,7 @@ impl Smoke {
         self.actions.board_hidden = values.board_hidden;
         self.handoff.drag_select = values.drag_select;
         self.handoff.copy_on_select = values.copy_on_select;
-        self.shell.sidebar.density = values.sidebar_density;
-        self.shell.sidebar.view = values.sidebar_view;
-        self.shell.sidebar.agent_groups = values.agent_groups;
-        self.shell.sidebar.hosts_folded = values.hosts_folded;
-        self.shell.close.shells_at_once = !values.ask_idle_shell;
+        self.adopt_shell_settings(&values);
         self.text_scale.chosen = values.text_scale;
         self.look = values.look.clone();
         self.adopt_input_settings(&values);
