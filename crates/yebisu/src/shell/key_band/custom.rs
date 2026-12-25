@@ -101,7 +101,13 @@ impl Smoke {
                 }
                 Effect::Commit(text) => self.type_snippet(&text, window, cx),
                 Effect::Paste(text) => self.paste_snippet(&text),
-                Effect::Enter => self.press_chord("enter", Modifiers::default(), window, cx),
+                Effect::Enter => {
+                    // Codex would take the Return as a part of the text (issue 491).
+                    if self.compose_reader().key_first() {
+                        self.press_chord("right", Modifiers::default(), window, cx);
+                    }
+                    self.press_chord("enter", Modifiers::default(), window, cx)
+                }
                 // What only a built-in key does (`press_key_band`).
                 Effect::Prefix
                 | Effect::SystemPaste

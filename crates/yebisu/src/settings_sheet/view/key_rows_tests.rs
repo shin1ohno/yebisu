@@ -520,3 +520,36 @@ fn issue_889_the_page_offers_the_keys_that_came_since(cx: &mut TestAppContext) {
     assert!(keys(&view, cx, Zone::Keys).contains(&builtin("page-up")));
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }
+
+/// Control is pressed and then taken off the row. No key shows it any more,
+/// so the next key must be a plain one.
+#[gpui::test]
+fn a_latch_ends_when_the_keys_change(cx: &mut TestAppContext) {
+    let root = directory("latch");
+    let (view, cx, replies) = opened(cx, &root);
+    // A compact window keeps its row and its latch without a keyboard.
+    band::set_insets(&view, cx, 0., false);
+    cx.simulate_resize(gpui::size(px(340.), px(1032.)));
+    cx.run_until_parked();
+    let latched = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed())
+    };
+    let tap_key = |cx: &mut VisualTestContext, id: &'static str| {
+        let key = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+        cx.simulate_click(key.center(), Default::default());
+        cx.run_until_parked();
+    };
+    tap_key(cx, "key-band-ctrl");
+    assert!(latched(cx), "fixture");
+    edit_keys(&view, cx);
+    let list = view.read_with(cx, |app, _| {
+        app.shell.indicators.settings_content.handle().bounds()
+    });
+    tap_in(cx, "key-rows-surface-compact", list);
+    tap_in(cx, "key-rows-key-ctrl", list);
+    tap_in(cx, "key-rows-remove", list);
+    close(cx);
+    assert!(cx.debug_bounds("key-band-ctrl").is_none(), "fixture");
+    assert!(!latched(cx));
+    let _ = (replies, std::fs::remove_dir_all(root));
+}
