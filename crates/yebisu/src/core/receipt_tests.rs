@@ -93,6 +93,23 @@ fn a_failed_request_proves_nothing() {
     assert_eq!(bench.published(), (0, false));
 }
 
+/// The network stalls for longer than a request waits, and no key follows:
+/// the question is asked again, or the key would look unanswered for good.
+#[test]
+fn a_request_without_an_answer_in_time_is_repeated() {
+    let bench = bench();
+    bench.receipts.sent(1, "t1");
+    let first = bench.core.request(Method::TerminalGet);
+    // The client gives a request 10 s.
+    std::thread::sleep(Duration::from_millis(10_200));
+    bench.core.answer(&first, fake_core::terminal("t1"));
+    let second = bench.core.request(Method::TerminalGet);
+    assert_eq!(bench.published(), (0, false), "a late answer is dropped");
+    bench.core.answer(&second, fake_core::terminal("t1"));
+    bench.wait(1);
+    bench.quiet();
+}
+
 #[test]
 fn a_core_without_the_method_and_a_test_that_did_not_ask_get_none() {
     let methods = Method::ALL.iter().copied();

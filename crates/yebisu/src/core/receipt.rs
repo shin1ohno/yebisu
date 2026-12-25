@@ -68,6 +68,13 @@ impl Shared {
         state.asked = state.inputs;
         Some((state.inputs, state.address.clone()))
     }
+
+    /// The last request got no answer in time, on a connection that may
+    /// still live: the same inputs are due again, also when no key follows.
+    fn again(&self) {
+        let received = self.received.load(Ordering::Acquire);
+        self.state().asked = received;
+    }
 }
 
 /// The worker's end. Dropping it ends the thread once its request, if one is
@@ -90,6 +97,12 @@ impl Receipts {
                         Ok(_) => {}
                         // The terminal may have ended under the key.
                         Err(error) if answered(&error) => {}
+                        // A stall outlasted the request, and the late answer
+                        // is dropped. Each one waits its full time first.
+                        Err(sheprd_core_client::Error::Timeout(_)) => {
+                            thread.again();
+                            continue;
+                        }
                         // Nothing is proven; the next key asks again.
                         Err(_) => continue,
                     }
