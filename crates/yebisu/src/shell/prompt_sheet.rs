@@ -6,7 +6,7 @@ use super::{
     hosts_sheet::options_field::{FieldKind, OptionsField},
     own_commands::{Menu, OwnCommand},
     style::{color, metric, radius, shadow, text, tint, weight},
-    worktree::Origin,
+    worktree::{Origin, Planned},
 };
 use crate::app::Smoke;
 use crate::shell::text_size::TextPoints as _;
@@ -28,12 +28,23 @@ pub(crate) enum Ask {
     Worktree(Origin),
 }
 
+/// What the host said a worktree would be, for the branch then typed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Plan {
+    #[default]
+    None,
+    /// The question with this number is on its way.
+    Asked(u64),
+    Shown(Planned),
+}
+
 pub(crate) struct Prompt {
     ask: Ask,
     /// Each field with its label.
     fields: Vec<(&'static str, Entity<OptionsField>)>,
     /// The menu an own command goes into.
     menu: Menu,
+    pub(crate) plan: Plan,
     pub(crate) error: Option<String>,
 }
 
@@ -73,6 +84,7 @@ impl Prompt {
             ask,
             fields,
             menu,
+            plan: Plan::None,
             error: None,
         }
     }
@@ -86,11 +98,35 @@ impl Prompt {
         }
     }
 
-    fn done(&self) -> &'static str {
+    /// The space a worktree is asked for.
+    pub(crate) fn origin(&self) -> Option<&Origin> {
+        match &self.ask {
+            Ask::Worktree(origin) => Some(origin),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn typed(&self, index: usize, cx: &gpui::App) -> String {
+        let field = self.fields.get(index);
+        let text = field.map(|(_, field)| field.read(cx).text().trim().to_owned());
+        text.unwrap_or_default()
+    }
+
+    /// The worktree shown, while the branch it is for is still the typed one.
+    pub(crate) fn planned(&self, cx: &gpui::App) -> Option<&Planned> {
+        match &self.plan {
+            Plan::Shown(planned) if planned.branch == self.typed(0, cx) => Some(planned),
+            _ => None,
+        }
+    }
+
+    fn done(&self, cx: &gpui::App) -> &'static str {
         match self.ask {
             Ask::NamedTab => "Open",
             Ask::Command(..) => "Save",
-            Ask::Worktree(_) => "Make",
+            Ask::Worktree(_) if self.planned(cx).is_some() => "Make",
+            Ask::Worktree(_) if matches!(self.plan, Plan::Asked(_)) => "Checking…",
+            Ask::Worktree(_) => "Check",
         }
     }
 
@@ -136,17 +172,23 @@ impl Smoke {
         cx.notify();
     }
 
-    /// Done: does what was asked and closes, or says why not.
-    pub(crate) fn submit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Done, by its button or Return: does what was asked and closes, or
+    /// says why not.
+    pub(crate) fn submit_prompt(
+        &mut self,
+        button: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let worktree = self.shell.prompt.as_ref().and_then(Prompt::origin);
+        if worktree.is_some() {
+            return self.submit_worktree(button, window, cx);
+        }
         let Some(prompt) = self.shell.prompt.take() else {
             return;
         };
-        let typed = |index: usize| {
-            let field = prompt.fields.get(index);
-            field.map(|(_, field)| field.read(cx).text().trim().to_owned())
-        };
-        let name = typed(0).unwrap_or_default();
-        let argv = crate::core::words(&typed(1).unwrap_or_default());
+        let name = prompt.typed(0, cx);
+        let argv = crate::core::words(&prompt.typed(1, cx));
         // The sheet is gone while its answer is used: a command to the core
         // is refused under any sheet.
         let result = match (&prompt.ask, argv) {
@@ -155,7 +197,7 @@ impl Smoke {
                 let started = self.start_tab(&name, argv);
                 started.map_err(|error| error.to_string())
             }
-            (Ask::Worktree(origin), Some(_)) => self.make_worktree(origin.clone(), &name, cx),
+            (Ask::Worktree(_), Some(_)) => Ok(()),
             (Ask::Command(place, _), Some(argv)) => {
                 match OwnCommand::new(prompt.menu, &name, argv) {
                     None => Err("Write a name and a command".to_owned()),
@@ -226,7 +268,21 @@ impl Smoke {
             );
         }
         let edits = matches!(prompt.ask, Ask::Command(Some(_), _));
-        let done = prompt.done();
+        let done = prompt.done(cx);
+        if let Some(planned) = prompt.planned(cx) {
+            for (label, id, text) in [
+                ("Makes this folder", "prompt-folder", planned.folder.clone()),
+                ("Runs on the host", "prompt-runs", planned.line()),
+            ] {
+                body = body.child(muted(label)).child(
+                    div()
+                        .debug_selector(move || id.into())
+                        .w_full()
+                        .min_w_0()
+                        .child(text),
+                );
+            }
+        }
         body = body
             .child(muted(prompt.note()).text_points(text::SECONDARY))
             .children(prompt.error.clone().map(|why| {
@@ -255,7 +311,7 @@ impl Smoke {
                         )),
                     )
                     .child(button("prompt-done", done, true).on_click(
-                        cx.listener(|this, _, window, cx| this.submit_prompt(window, cx)),
+                        cx.listener(|this, _, window, cx| this.submit_prompt(true, window, cx)),
                     )),
             );
         let area = window.fully_visible_bounds();
@@ -276,7 +332,9 @@ impl Smoke {
             // Return and Esc finish the sheet, before the field's own use.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
-                    "enter" if !this.prompt_composing(cx) => this.submit_prompt(window, cx),
+                    "enter" if !this.prompt_composing(cx) => {
+                        this.submit_prompt(false, window, cx);
+                    }
                     "escape" if !this.prompt_composing(cx) => this.close_prompt(window, cx),
                     _ => return,
                 }

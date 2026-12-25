@@ -77,8 +77,20 @@ impl Host {
         done.unwrap_or_else(|e| panic!("sh: {e}")).stdout
     }
 
+    fn plan(&self, folder: &str, branch: &str) -> Result<Planned, String> {
+        parse_plan(&self.run(&command(folder, branch, None)), branch)
+    }
+
+    /// Asks, then makes what was answered.
+    fn make_in(&self, folder: &str, branch: &str) -> Made {
+        match self.plan(folder, branch) {
+            Ok(planned) => parse(&self.run(&command(folder, branch, Some(&planned)))),
+            Err(why) => Made::Refused(why),
+        }
+    }
+
     fn make(&self, branch: &str) -> Made {
-        parse(&self.run(&command(&self.repo().to_string_lossy(), branch)))
+        self.make_in(&self.repo().to_string_lossy(), branch)
     }
 }
 
@@ -111,7 +123,7 @@ fn issue_1107_a_new_worktree_gets_the_ignored_files_it_names() {
     assert_eq!(read(&folder, "notes"), None);
     // From inside a worktree the main checkout is still the source, and a
     // branch that is not there yet is made.
-    let made = parse(&host.run(&command(&folder, "new")));
+    let made = host.make_in(&folder, "new");
     let Made::Worktree { folder: second, .. } = made else {
         panic!("{made:?}");
     };
@@ -121,7 +133,7 @@ fn issue_1107_a_new_worktree_gets_the_ignored_files_it_names() {
     for made in [
         host.make("new"),
         host.make("-f"),
-        parse(&host.run(&command(&host.home.to_string_lossy(), "x"))),
+        host.make_in(&host.home.to_string_lossy(), "x"),
     ] {
         assert!(
             matches!(&made, Made::Refused(why) if !why.is_empty()),
@@ -207,24 +219,82 @@ fn an_answer_that_is_no_answer_is_a_refusal() {
     assert_eq!(folder_name("feat/a b"), "feat-a-b");
     assert_eq!(folder_name("機能/日本語入力"), "機能-日本語入力");
     assert_eq!(folder_name("../.."), "branch");
-    let hostile = command("/it's $(x)", "`y`");
+    let hostile = command("/it's $(x)", "`y`", None);
     assert!(!hostile.contains("$(x)") && !hostile.contains("`y`"));
 }
 
-/// From the space's menu to the open space, with what was not copied.
-#[gpui::test]
-fn issue_1107_new_worktree_opens_as_a_space(cx: &mut TestAppContext) {
-    let host = "worktree-host";
+/// The question makes nothing, the answer is what is then made, and a
+/// repository that changed in between is asked about again.
+#[test]
+fn issue_1107_the_host_says_what_it_would_make_and_makes_only_that() {
+    let host = Host::new("plan");
+    let repo = host.repo().to_string_lossy().into_owned();
+    let made = host.home.join(".herdr");
+    let known = host
+        .plan(&repo, "fix/ime")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let new = host.plan(&repo, "new").unwrap_or_else(|e| panic!("{e}"));
+    assert!(!made.exists(), "a question makes no folder");
+    let at = |name: &str| {
+        let at = made.join("worktrees/app").join(name);
+        at.to_string_lossy().into_owned()
+    };
+    assert_eq!(known.folder, at("fix-ime"));
+    let git = format!("git -C {repo} worktree add");
+    assert_eq!(known.line(), format!("{git} {} fix/ime", at("fix-ime")));
+    assert_eq!(new.line(), format!("{git} -b new {}", at("new")));
+    // Someone makes the branch meanwhile: the command shown is not the one
+    // that would run.
+    host.git(&["branch", "new"]);
+    let refused = parse(&host.run(&command(&repo, "new", Some(&new))));
+    assert_eq!(
+        refused,
+        Made::Refused("The repository changed; check again".into())
+    );
+    assert!(!made.exists());
+    // What the sheet could not show whole is no plan.
+    for answer in [
+        "plan\0/src/app\0/w/\u{202e}ppa\0new\0",
+        "plan\0/src/app\0/w/a\nb\0new\0",
+        "plan\0src\0/w/a\0new\0",
+        "plan\0/src/app\0/w/a\0",
+        "ok\0/w/a\0",
+        "",
+    ] {
+        assert!(parse_plan(answer.as_bytes(), "new").is_err(), "{answer:?}");
+    }
+    assert!(parse_plan(b"plan\0/src\0/w/a\0new\0", "a\u{200b}b").is_err());
+}
+
+type Asked = Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+const MADE: &str = "/home/me/.herdr/worktrees/app/fix";
+
+fn planned() -> Planned {
+    let answer = format!("plan\0/src/app\0{MADE}\0new\0");
+    parse_plan(answer.as_bytes(), "fix").unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A window on the space `app`, its host answering `made` when asked to
+/// make, and New worktree… open from the space's menu.
+fn sheet<'a>(
+    cx: &'a mut TestAppContext,
+    host: &str,
+    made: Result<Vec<u8>, String>,
+) -> (Shared, Asked, &'a mut gpui::VisualTestContext) {
     let doc = json!({"spaces": [{"id": "s1", "name": "app", "folder": "/src/app",
         "tabs": [tab("tb1", "row", vec![block("t1")])]}]});
     let (shared, cx) = Shared::open(cx, host, doc, &["t1"]);
-    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let asked = Asked::default();
     let record = asked.clone();
     shared.view.update(cx, |this, cx| {
-        this.shell.worktree.run = Some(Arc::new(move |host, command| {
+        this.shell.worktree.run = Some(Arc::new(move |host, line| {
             let mut asked = record.lock().map_err(|e| e.to_string())?;
-            asked.push((host.to_owned(), command.to_owned()));
-            Ok(b"ok\0/home/me/.herdr/worktrees/app/fix\0.env\0".to_vec())
+            asked.push((host.to_owned(), line.to_owned()));
+            if line == command("/src/app", "fix", Some(&planned())) {
+                return made.clone();
+            }
+            Ok(format!("plan\0/src/app\0{MADE}\0new\0").into_bytes())
         }));
         let row = PressedRow::Space {
             host: host.into(),
@@ -234,32 +304,140 @@ fn issue_1107_new_worktree_opens_as_a_space(cx: &mut TestAppContext) {
         this.sidebar_long_press(row, point(px(60.), px(60.)));
         cx.notify();
     });
+    click(cx, "space-new-worktree");
+    (shared, asked, cx)
+}
+
+fn click(cx: &mut gpui::VisualTestContext, id: &'static str) {
     redraw(cx);
-    let item = cx.debug_bounds("space-new-worktree");
-    let item = item.unwrap_or_else(|| panic!("New worktree is not in the menu"));
-    cx.simulate_click(item.center(), Modifiers::none());
+    let at = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+    cx.simulate_click(at.center(), Modifiers::none());
     cx.run_until_parked();
-    shared.view.update_in(cx, |this, window, cx| {
-        this.submit_prompt(window, cx);
-        assert!(this.input_modal(), "a branch is needed");
-        this.type_in_prompt(0, "fix", cx);
-        this.submit_prompt(window, cx);
-        assert!(!this.input_modal());
-    });
+    redraw(cx);
+}
+
+fn count(asked: &Asked) -> usize {
+    asked.lock().map(|asked| asked.len()).unwrap_or_default()
+}
+
+/// From the space's menu to the open space, with what was not copied. The
+/// command and the folder are shown first, and only the button makes them.
+#[gpui::test]
+fn issue_1107_new_worktree_opens_as_a_space(cx: &mut TestAppContext) {
+    let host = "worktree-host";
+    let made = format!("ok\0{MADE}\0.env\0").into_bytes();
+    let (shared, asked, cx) = sheet(cx, host, Ok(made));
+    click(cx, "prompt-done");
+    assert_eq!(count(&asked), 0, "a branch is needed");
+    let kind = |cx: &mut gpui::VisualTestContext, branch: &str| {
+        shared
+            .view
+            .update(cx, |this, cx| this.type_in_prompt(0, branch, cx));
+        redraw(cx);
+    };
+    kind(cx, "fix");
+    assert!(cx.debug_bounds("prompt-runs").is_none());
+    click(cx, "prompt-done");
+    let question = (host.to_owned(), command("/src/app", "fix", None));
+    assert_eq!(
+        asked.lock().map(|a| a.clone()).unwrap_or_default(),
+        [question.clone()]
+    );
+    // Both are on the sheet, whole.
+    for id in ["prompt-folder", "prompt-runs"] {
+        assert!(cx.debug_bounds(id).is_some(), "{id}");
+    }
+    assert_eq!(planned().folder, MADE);
+    assert_eq!(
+        planned().line(),
+        format!("git -C /src/app worktree add -b fix {MADE}")
+    );
+    // Another branch is another question; Return makes nothing.
+    kind(cx, "fixes");
+    assert!(cx.debug_bounds("prompt-runs").is_none(), "not for this one");
+    kind(cx, "fix");
+    cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    let sent = asked.lock().map(|asked| asked.clone()).unwrap_or_default();
-    assert_eq!(sent, [(host.to_owned(), command("/src/app", "fix"))]);
+    assert_eq!(count(&asked), 1);
+    assert!(shared.view.read_with(cx, |this, _| this.input_modal()));
+    click(cx, "prompt-done");
+    assert!(!shared.view.read_with(cx, |this, _| this.input_modal()));
+    let make = command("/src/app", "fix", Some(&planned()));
+    assert_eq!(
+        asked.lock().map(|a| a.clone()).unwrap_or_default(),
+        [question, (host.to_owned(), make)]
+    );
     shared.until(cx, "the space", |_| {
         shared.doc()["spaces"].as_array().map(Vec::len) == Some(2)
     });
-    assert_eq!(
-        shared.doc()["spaces"][1]["folder"],
-        json!("/home/me/.herdr/worktrees/app/fix")
-    );
+    assert_eq!(shared.doc()["spaces"][1]["folder"], json!(MADE));
     shared.view.read_with(cx, |this, _| {
         let said = this
             .notifications
             .visible_status_at(std::time::Instant::now());
         assert!(said.contains("not copied: .env"), "{said}");
     });
+}
+
+/// A failed or lost answer is told; the host is never asked again for it,
+/// and nothing opens after a reconnect.
+#[gpui::test]
+fn issue_1107_a_worktree_is_never_made_again_on_its_own(cx: &mut TestAppContext) {
+    let (shared, asked, cx) = sheet(cx, "worktree-once", Err("The connection ended".into()));
+    let check = |cx: &mut gpui::VisualTestContext| {
+        shared
+            .view
+            .update(cx, |this, cx| this.type_in_prompt(0, "fix", cx));
+        click(cx, "prompt-done");
+        assert!(cx.debug_bounds("prompt-runs").is_some());
+    };
+    check(cx);
+    click(cx, "prompt-done");
+    let said = |cx: &mut gpui::VisualTestContext| {
+        shared.view.read_with(cx, |this, _| {
+            let now = std::time::Instant::now();
+            this.notifications.visible_status_at(now).to_string()
+        })
+    };
+    assert!(said(cx).contains("The connection ended"));
+    let after = |cx: &mut gpui::VisualTestContext, count_before: usize| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        shared.until(cx, "a read", |_| true);
+        cx.run_until_parked();
+        assert_eq!(count(&asked), count_before);
+        assert_eq!(shared.doc()["spaces"].as_array().map(Vec::len), Some(1));
+    };
+    after(cx, 2);
+    // The connection is another one before the answer is there.
+    shared.view.update(cx, |this, _| {
+        let origin = Origin {
+            host: "worktree-once".into(),
+            generation: this.terminal.link.generation.wrapping_sub(1),
+            folder: "/src/app".into(),
+        };
+        let made = Made::Worktree {
+            folder: MADE.into(),
+            missing: Vec::new(),
+        };
+        this.worktree_made(&origin, made);
+    });
+    assert!(said(cx).contains(MADE), "it says where the worktree is");
+    after(cx, 2);
+    // What was shown for the old connection is not made on the new one.
+    shared.view.update_in(cx, |this, window, cx| {
+        let origin = Origin {
+            host: "worktree-once".into(),
+            generation: this.terminal.link.generation.wrapping_sub(1),
+            folder: "/src/app".into(),
+        };
+        this.ask_worktree(origin, window, cx);
+        this.type_in_prompt(0, "fix", cx);
+        if let Some(prompt) = &mut this.shell.prompt {
+            prompt.plan = Plan::Shown(planned());
+        }
+        this.submit_prompt(true, window, cx);
+        let error = this.shell.prompt.as_ref().and_then(|p| p.error.clone());
+        assert_eq!(error.as_deref(), Some(LOST));
+    });
+    after(cx, 2);
 }

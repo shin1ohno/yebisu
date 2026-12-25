@@ -5,6 +5,11 @@ the new folder's name, NUL-separated and hex-encoded, so no text from the
 document or the person reaches the shell. The checkout goes where the
 official app puts it: ~/.herdr/worktrees/<repository>/<name>.
 
+With these three alone nothing is made: the output is `plan`, the main
+checkout, the folder it would make and `known` or `new` for the branch. The
+sheet shows that, and its button sends the same three with that answer: the
+worktree is made only while the answer is still the same.
+
 Files that git ignores and that .worktreeinclude of the main checkout names
 (gitignore syntax) are copied after `git worktree add`. A file the new
 checkout already has is kept, and a copy that fails leaves the worktree in
@@ -16,7 +21,7 @@ import shutil
 import subprocess
 import sys
 
-folder, branch, name = bytes.fromhex(REQUEST).split(b"\0")
+folder, branch, name, *shown = bytes.fromhex(REQUEST).split(b"\0")
 
 
 def say(*fields):
@@ -62,8 +67,13 @@ try:
     path = os.path.join(
         home, b".herdr", b"worktrees", os.path.basename(main), name
     )
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     known = git(main, "show-ref", "--verify", "--quiet", b"refs/heads/" + branch)[0] == 0
+    plan = [main, path, b"known" if known else b"new"]
+    if not shown:
+        say(b"plan", *plan)
+    if shown != plan:
+        say(b"error", b"The repository changed; check again")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     words = [path, branch] if known else ["-b", branch, path]
     code, _, why = git(main, "worktree", "add", *words)
     if code != 0:
