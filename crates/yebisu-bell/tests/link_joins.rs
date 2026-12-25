@@ -35,7 +35,11 @@ async fn a_host_joins_once_with_a_code_and_leaves_for_good() {
     let (mut linking, code) = link_new(&hub);
     let second = hub.host.run("link new");
     assert!(stderr(&second).contains("another join code is open"));
-    let joined = mini.host.run(&format!("join {code}"));
+    // The code never stands among the arguments of a program. What follows it does
+    // not matter.
+    let nothing = mini.host.run("join -");
+    assert!(!nothing.status.success() && stderr(&nothing).contains("join code"));
+    let joined = mini.host.run_with("join -", &format!(" {code} \nyes\n"));
     let text = String::from_utf8(joined.stdout.clone()).unwrap();
     assert!(
         text.contains("Joined hub") && text.contains("iPhone 1 (phone)"),

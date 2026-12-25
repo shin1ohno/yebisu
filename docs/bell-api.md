@@ -106,7 +106,7 @@ purpose ([Framed bytes](bell-contract.md#framed-bytes)) and sends `{"challenge":
 A session lasts 12 hours, in the hub's memory only; after 401 the device signs in again. `addresses` replaces what it
 knew. An elevation belongs to this one session and lasts 5 minutes. Time while the hub sleeps counts.
 
-**Watch.** The iPhone sends the public keys of the watch, signed with its own `presence` key; `name` is signed as sent:
+**Watch.** The iPhone sends the public keys of the watch, signed with its own `presence` key; `name` is signed as sent, and one of more than 64 bytes is `malformed`:
 `{"name":"Apple Watch","keys":{"everyday":"base64url"},"seal":"base64url","challenge":"base64url","signature":"base64url"}`.
 The reply is that of an approved claim without `state`, and `device` is the watch. From then on the watch signs in and
 answers with its own key, over any carrier. Revoking a device ends its sessions, long polls and pushes at once, and

@@ -157,7 +157,7 @@ the sandbox. What they cannot read counts as risky, too.
 | `yebisu-bell pair` | show the QR code, then take the six digits that the device shows |
 | `yebisu-bell devices`, `revoke DEVICE` | list, remove |
 | `yebisu-bell link new`, `links`, `unlink HOST` | on the hub: let another host join, list, take out |
-| `yebisu-bell join CODE`, `unlink` | on the other host: join the hub, forget it |
+| `yebisu-bell join -`, `unlink` | on the other host: join the hub with the code on the standard input, forget it |
 | `yebisu-bell devices accept DEVICE` | on a joined host: a device that was paired after it joined may answer here too. `DEVICE`: its sixteen digits, identifier or name |
 | `yebisu-bell apns check` | ask Apple whether the key, team and topic are accepted |
 | `yebisu-bell ask-test` | a harmless question through the whole path; the report leaves it out |
@@ -178,10 +178,12 @@ asked for; other agents are silent, and no terminal opens in the app.
 
 ### Another host
 
-1. On the hub: `yebisu-bell link new`. It shows a command with a code and waits.
-2. On the other host: run that command. It names the devices that may answer for
-   this host from now on; if one is not yours, run `yebisu-bell unlink`. Without a `config.toml` it also writes
-   `role = "satellite"`.
+1. On the hub: `yebisu-bell link new`. It shows a code and waits.
+2. On the other host: `yebisu-bell join -`, then paste the code and press Enter. It
+   names the devices that may answer for this host from now on; if one is not yours,
+   run `yebisu-bell unlink`. Without a `config.toml` it also writes `role = "satellite"`.
+   `yebisu-bell join CODE` does the same, but every user of that host can read the
+   arguments of a program, and whoever is faster joins with the code.
 3. There: `yebisu-bell service install` and `yebisu-bell hooks install`, then
    `yebisu-bell ask-test`.
 

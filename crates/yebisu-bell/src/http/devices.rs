@@ -263,6 +263,11 @@ pub(super) async fn enrol_watch(
 ) -> Reply {
     let work = async {
         let body: WatchBody = app.json(body).await?;
+        // It cannot be cut like another name: the hub keeps it as it was signed,
+        // and a few long ones would make its list too large to be read again.
+        if body.name.len() > MAX_DEVICE_NAME {
+            return Err(Refusal::MALFORMED);
+        }
         let watch = Claimant {
             // Signed as it was sent, and cleaned only then.
             name: body.name,

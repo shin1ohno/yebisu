@@ -41,7 +41,7 @@ pub(super) fn started(status: &Status) -> String {
 }
 
 const NOT_JOINED: &str = "hub            NONE: run `yebisu-bell link new` on the hub and \
-                          `yebisu-bell join` here\n";
+                          `yebisu-bell join -` here\n";
 
 fn hub(out: &mut String, status: &Status) {
     let since = |ms: &u64| ago(status.now_ms, *ms);

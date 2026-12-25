@@ -6,9 +6,9 @@ in [bell.md](bell.md), "Another host".
 
 ## The join code
 
-`yebisu-bell link new` on the hub shows it, `yebisu-bell join CODE` on the other
-host uses it. It is one word without a character a shell takes for itself, works
-once and for ten minutes, and `link new` names the host that used it.
+`yebisu-bell link new` on the hub shows it, `yebisu-bell join -` on the other host
+reads it from its standard input. It is one word without a character a shell takes for
+itself, works once and for ten minutes, and `link new` names the host that used it.
 
 ```text
 yb1.base64url(token(32) || fingerprint(32) || "HOST:PORT HOST:PORT ...")

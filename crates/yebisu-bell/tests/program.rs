@@ -130,7 +130,7 @@ fn a_satellite_without_a_hub_runs_and_says_so() {
     assert!(!well);
     let text = String::from_utf8(host.run("status").stdout).unwrap();
     assert!(
-        text.contains("yebisu-bell join") && !text.contains("push key"),
+        text.contains("yebisu-bell join -") && !text.contains("push key"),
         "{text}"
     );
     assert_eq!(host.json("devices").0, json!([]));

@@ -113,7 +113,7 @@ fn within(state: &StateDir, command: Command, out: &Out) -> Result<bool> {
         Command::LinkNew => link::new(state, out),
         Command::Links => link::list(state, out),
         Command::Unlink { host } => link::unlink(state, host.as_deref(), out),
-        Command::Join { code } => link::join(state, &code, out),
+        Command::Join { code } => link::join(state, code, out),
         Command::Accept { device } => link::accept(state, &device, out),
     }
 }
