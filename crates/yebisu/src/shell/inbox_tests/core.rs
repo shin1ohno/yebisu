@@ -72,3 +72,22 @@ fn a_herdr2_row_says_what_the_agent_waits_for(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds(H2_ROW).is_some(), "drawn in the Inbox");
     end_herdr2(&view, cx, &root);
 }
+
+/// #505 for one terminal of Herdr 2, closed from its question.
+#[gpui::test]
+fn issue_505_a_closed_herdr2_terminal_reads_nothing_after_it(cx: &mut TestAppContext) {
+    let (view, _receipts, root, cx) = herdr2(cx, "inbox-close");
+    view.update(cx, |this, cx| {
+        let shown = this.close_shown();
+        this.ask_close_terminal(shown, "t2", "agent", None)
+            .unwrap_or_else(|error| panic!("{error}"));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |this, _| {
+        assert!(this.shell.close.ask.is_none(), "answered");
+        assert!(this.shell.inbox.unasked, "the close came after the key");
+    });
+    end_herdr2(&view, cx, &root);
+}

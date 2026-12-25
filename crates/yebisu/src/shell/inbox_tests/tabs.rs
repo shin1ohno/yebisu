@@ -160,6 +160,13 @@ fn issue_505_a_close_does_not_read_what_comes_next(cx: &mut TestAppContext) {
         this.terminal.navigating = None;
     });
     assert!(next(&view, cx), "nobody looked at it yet");
+    // The question's answer is a key of the person's; the close it sends is not.
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |this, _| {
+        assert!(this.shell.close.ask.is_none(), "answered");
+        assert!(this.shell.inbox.unasked, "the close came after the key");
+    });
     tap(cx, "sidebar-agent-A-w2:p2");
     assert!(!next(&view, cx), "the person did");
 }
