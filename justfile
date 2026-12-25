@@ -19,9 +19,13 @@ lint-ios:
     python3 scripts/guarded.py bash scripts/ios/lint.sh
     # P13's opt-in Simulator query probe, so its QA code compiles at the exact head.
     python3 scripts/guarded.py bash -c 'source scripts/ios/lib.sh && ios_export_deployment_target && cargo clippy --locked --package yebisu --all-targets --target aarch64-apple-ios-sim --features p13-native-probe -- -D warnings'
+    # The host's gallery, which is only in builds that ask for it (docs/remote-scene.md).
+    python3 scripts/guarded.py bash -c 'source scripts/ios/lib.sh && ios_export_deployment_target && cargo clippy --locked --package yebisu --all-targets --target aarch64-apple-ios --features gallery-list -- -D warnings'
 
 test:
     python3 scripts/guarded.py cargo test --locked --workspace
+    # The host's gallery and the window it lies on, in the build that has it.
+    python3 scripts/guarded.py cargo test --locked --package yebisu --features gallery-list -- gallery remote_
     # The same unittest discovery, one process per test module in parallel.
     python3 -I -B scripts/run-python-tests.py scripts/tests scripts/ios
 
@@ -51,6 +55,10 @@ ios-p2:
 
 ipad:
     python3 scripts/guarded.py env CARGO_INCREMENTAL=1 bash scripts/ios/device.sh --device M5 --bundle-id com.shin1ohno.yebisu --team AL9567565U
+
+# The same with the gallery of the host: for the owner's own iPad, never for the App Store.
+ipad-gallery:
+    python3 scripts/guarded.py env CARGO_INCREMENTAL=1 bash scripts/ios/device.sh --device M5 --bundle-id com.shin1ohno.yebisu --team AL9567565U --features gallery-list
 
 ipad-history $RUN_ID:
     python3 scripts/guarded.py python3 scripts/ios/history-device.py install --root "$PWD/target/history-runs" --run-id "$RUN_ID" --device "${HERDR_IOS_DEVICE:-M5}" --team "${HERDR_IOS_TEAM:-AL9567565U}"
