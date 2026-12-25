@@ -17,7 +17,11 @@ use support::{
 use yebisu_scene_client::{Error, Fault, MAX_WAITING_EVENTS, MAX_WAITING_INPUT, Status, Timing};
 use yebisu_scene_wire::{
     Button, ClientControl, ClientMessage, FrameEncoder, HostControl, Mods, Notes, ResyncReason,
+    limits::MAX_UNACKNOWLEDGED,
 };
+
+/// So many small pictures may be on their way.
+const AHEAD: u8 = MAX_UNACKNOWLEDGED as u8;
 
 /// `u32 length, u8 version, u8 type, u16 flags, u32 epoch`, body.
 fn envelope(kind: u8, epoch: u32, body: &[u8]) -> Vec<u8> {
@@ -78,20 +82,20 @@ fn a_ui_that_sleeps_stops_the_host_and_wakes_to_the_newest_picture() -> Outcome 
     ui.until(|ui| ui.news.windows.len() == 1)?;
     for round in 0..20 {
         // As much as the host may send, while the UI does nothing at all.
-        for at in 1..=2 {
-            host.show(&picture(1, VIEWPORT, round * 2 + at, 50))?;
+        for at in 1..=AHEAD {
+            host.show(&picture(1, VIEWPORT, round * AHEAD + at, 50))?;
         }
         assert!(!host.encoder.as_ref().is_some_and(FrameEncoder::is_ready));
         host.say(&notify(round.into()))?;
         // Until the reader has everything.
         thread::sleep(Duration::from_millis(5));
-        let newest = round * 2 + 2;
+        let newest = round * AHEAD + AHEAD;
         ui.until_shade(newest)?;
-        // One acknowledgement for both, now that one is painted.
+        // One acknowledgement for all, now that one is painted.
         let id = u32::from(newest);
         while host.next()? != ClientMessage::Ack(id) {}
     }
-    println!("taken of 40 pictures: {:?}", ui.taken);
+    println!("taken of {} pictures: {:?}", 20 * AHEAD, ui.taken);
     assert!(ui.taken.is_sorted());
     assert_eq!(ui.news.connection, 1);
     Ok(())
@@ -102,16 +106,16 @@ fn a_window_that_closes_unseen_holds_nothing_up() -> Outcome {
     let (mut ui, mut host, _hosts) = connected()?;
     ui.paints = false;
     host.open(2, false)?;
-    // Both frames that may be on their way are of a window that goes away.
-    for at in 1..=2 {
+    // All frames that may be on their way are of a window that goes away.
+    for at in 1..=AHEAD {
         host.show(&picture(2, VIEWPORT, at, 5))?;
     }
-    ui.until_shade(2)?;
+    ui.until_shade(AHEAD)?;
     host.say(&HostControl::Closed { win: 2 })?;
     ui.until(|ui| ui.news.windows.len() == 1)?;
     host.wait_ready()?;
-    host.show(&picture(1, VIEWPORT, 9, 5))?;
-    ui.until_shade(9)?;
+    host.show(&picture(1, VIEWPORT, 99, 5))?;
+    ui.until_shade(99)?;
     // The same when the UI has not even taken them.
     host.open(3, false)?;
     host.show(&picture(3, VIEWPORT, 3, 5))?;
@@ -123,7 +127,7 @@ fn a_window_that_closes_unseen_holds_nothing_up() -> Outcome {
 fn a_host_that_does_not_wait_is_stopped() -> Outcome {
     let (mut ui, mut host, hosts) = connected()?;
     ui.paints = false;
-    // Fifty pictures at once where two are allowed, three times.
+    // Fifty pictures at once where eight are allowed, three times.
     for round in 0..3 {
         host.write(&unasked(host.epoch, 50)?)?;
         if round < 2 {
@@ -134,9 +138,9 @@ fn a_host_that_does_not_wait_is_stopped() -> Outcome {
     next.greet()?;
     ui.until(|ui| ui.news.connection == 2 && ui.status == Status::Online)?;
     assert_eq!(ui.link.uplink().map(|uplink| uplink.connection()), Some(2));
-    // No epoch gave more than its first two pictures.
+    // No epoch gave more than its first eight pictures.
     println!("pictures taken from the flood: {:?}", ui.taken);
-    assert!(ui.taken.iter().all(|at| *at <= 2));
+    assert!(ui.taken.iter().all(|at| *at <= AHEAD));
     Ok(())
 }
 

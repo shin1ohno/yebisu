@@ -12,7 +12,7 @@ use crate::{KeyWindow, Uplink};
 /// It is acknowledged when it is [`painted`](Self::painted), or dropped without
 /// that, as when its window closed. One that a newer frame of its window
 /// replaces stays silent: the newer one's acknowledgement covers it. So a
-/// screen that stands still stops the host after two frames, instead of asking
+/// screen that stands still stops the host after a few frames, instead of asking
 /// for one after another that nobody sees.
 #[derive(Debug)]
 pub struct Shown {

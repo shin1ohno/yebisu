@@ -27,10 +27,20 @@ pub const MIN_SCALE: f32 = 0.5;
 pub const MAX_SCALE: f32 = 8.0;
 /// Windows open at once.
 pub const MAX_WINDOWS: usize = 16;
-/// Frames on their way or not yet acknowledged, over all windows.
-pub const MAX_UNACKNOWLEDGED: usize = 2;
+/// Frames on their way or not yet acknowledged, over all windows. On a line with
+/// a long way so many are needed for a list that moves with the finger.
+pub const MAX_UNACKNOWLEDGED: usize = 8;
+/// So many of them may go whatever they weigh, more only while they are light:
+/// see [`MAX_BYTES_AHEAD`] and [`MAX_KEPT_OPERATIONS`].
+pub const UNACKNOWLEDGED_AT_ANY_WEIGHT: usize = 2;
+/// From so many bytes on their way on, the host waits. A thin line would only
+/// fill with pictures that are old when they arrive.
+pub const MAX_BYTES_AHEAD: usize = 16 << 10;
 /// Lists the receiver keeps per window as a base for the next frame.
 pub const KEPT_LISTS: usize = MAX_UNACKNOWLEDGED;
+/// Operations in the lists that the receiver keeps of a window. Above this it
+/// keeps only the last two.
+pub const MAX_KEPT_OPERATIONS: usize = 2 * MAX_OPERATIONS;
 
 pub const MAX_TILE_SIDE: u16 = 4096;
 pub const MAX_TILE_PIXELS: usize = 4 << 20;

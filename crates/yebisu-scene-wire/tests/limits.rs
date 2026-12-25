@@ -339,12 +339,31 @@ fn frame_heads() -> Outcome {
         &frame(head(1, 0)),
         "frame 1 does not follow 1",
     )?;
-    // Only the last two lists of a window are kept.
-    for id in 2..=4 {
+    // Only the last lists of a window are kept.
+    let last = 2 + KEPT_LISTS as u32;
+    for id in 2..=last {
         apply(&mut decoder, &frame(head(id, 0)))?;
     }
-    refuses(&mut decoder, &frame(head(5, 2)), "base frame 2")?;
-    apply(&mut decoder, &frame(head(5, 3)))?;
+    let next = |base: u32| frame(head(last + 1, base));
+    refuses(&mut decoder, &next(2), "base frame 2")?;
+    apply(&mut decoder, &next(3))?;
+    Ok(())
+}
+
+#[test]
+fn heavy_lists_do_not_pile_up() -> Outcome {
+    let mut decoder = client()?;
+    let long = |id: u32| {
+        let ops = bytes().times(MAX_OPERATIONS, |body, _| body.put(&fill().0));
+        keyframe(id, MAX_OPERATIONS as u32, ops)
+    };
+    for id in 1..=3 {
+        apply(&mut decoder, &long(id))?;
+    }
+    // Two of them are as much as is kept.
+    let next = |base: u32| message(FRAME, one_mask(head(4, base)).u16(0));
+    refuses(&mut decoder, &next(1), "base frame 1")?;
+    apply(&mut decoder, &next(2))?;
     Ok(())
 }
 

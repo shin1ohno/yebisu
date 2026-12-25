@@ -74,8 +74,8 @@ The byte layouts are in the module comments of `yebisu-scene-wire` (`frame_body.
 `path.rs`, `notes.rs`, `message.rs`). What they decide beyond the table:
 
 - **Ids** of tiles, paths and frames ascend within an epoch and are shared by all windows.
-- **Deltas** refer to the last acknowledged frame of the same window and size. The client keeps the last two lists
-  of a window. `ACK` also acknowledges every earlier frame.
+- **Deltas** refer to the last acknowledged frame of the same window and size. The client keeps the last eight lists
+  of a window, or two if they are very long. `ACK` also acknowledges every earlier frame.
 - **Masks** are a table per frame that starts as the base's; runs replace entries. A copied operation keeps its mask
   index and moves by whole pixels, so scrolling sends one copy and the new row.
 - **Groups.** An operation can start a draw-order group. A painter that sorts within a group (GPUI does, by kind)
@@ -204,10 +204,12 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 
 ## Flow and time
 
-- At most two unacknowledged frames, over all windows. After that the host keeps only the newest scene. The client
-  acknowledges a frame when it has painted it, when nobody will paint it because its window is covered or closed, and
-  not when a newer one takes its place: the `ACK` of the newer one covers it. So a screen that stands still stops the
-  host after two frames. A third unacknowledged frame is a violation.
+- At most eight unacknowledged frames, over all windows, and more than two only while all of them together are below
+  16 KiB. So a list follows a finger without gaps where the way is long, and a thin line does not fill with old pictures.
+  After that the host keeps only the newest scene. The client acknowledges a frame when it has painted it, when nobody
+  will paint it because its window is covered or closed, and not when a newer one takes its place: the `ACK` of the newer
+  one covers it. So a screen that stands still stops the host after a few frames. A ninth unacknowledged frame is a
+  violation.
 - No picture is made of a window that no client shows, and `is_active` follows the client. A terminal that a desktop
   shows too has the size for the window that was opened, resized or typed in last. Painting one that nobody looks at
   does not change it.

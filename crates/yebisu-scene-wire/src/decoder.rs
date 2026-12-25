@@ -14,7 +14,8 @@ use crate::{
     frame_body::{Base, FrameHead, List, read_head, read_list},
     geometry::Area,
     limits::{
-        KEPT_LISTS, MAX_LIVE_PATH_SEGMENTS, MAX_PATHS, MAX_TILE_BYTES, MAX_TILES, MAX_WINDOWS,
+        KEPT_LISTS, MAX_KEPT_OPERATIONS, MAX_LIVE_PATH_SEGMENTS, MAX_PATHS, MAX_TILE_BYTES,
+        MAX_TILES, MAX_WINDOWS, UNACKNOWLEDGED_AT_ANY_WEIGHT,
     },
     message::Dropped,
     notes::{NotesMessage, read_notes, window_of},
@@ -75,11 +76,22 @@ struct Held {
 /// One window.
 #[derive(Clone, Default)]
 struct Shown {
-    /// Newest last; the older one may still be the next base.
+    /// Newest last; an older one may still be the next base.
     recent: VecDeque<Recent>,
     notes: Arc<Notes>,
     /// Notes that came ahead of their frame.
     ahead: Option<(u32, Arc<Notes>)>,
+}
+
+impl Shown {
+    /// Whether the oldest list has to go before one more of so many operations.
+    fn is_full(&self, more: usize) -> bool {
+        let kept = self.recent.iter().map(|recent| recent.scene.ops.len());
+        let operations = kept.sum::<usize>() + more;
+        self.recent.len() >= KEPT_LISTS
+            || (self.recent.len() >= UNACKNOWLEDGED_AT_ANY_WEIGHT
+                && operations > MAX_KEPT_OPERATIONS)
+    }
 }
 
 #[derive(Clone)]
@@ -282,7 +294,7 @@ impl FrameDecoder {
         let shown = self.shown.entry(head.window).or_default();
         shown.ahead = None;
         shown.notes = notes.clone();
-        while shown.recent.len() >= KEPT_LISTS {
+        while shown.is_full(scene.ops.len()) {
             shown.recent.pop_front();
         }
         shown.recent.push_back(Recent {

@@ -60,7 +60,7 @@ pub enum Error {
     #[error("frame has another size or scale than asked for")]
     Viewport,
     /// Too many frames wait for an acknowledgement; keep the newest scene.
-    #[error("two frames wait for an acknowledgement")]
+    #[error("too many frames wait for an acknowledgement")]
     Busy,
     /// The stream failed.
     #[error("stream error: {0}")]

@@ -9,8 +9,9 @@ use crate::{
     error::at_most,
     frame_body::{FrameHead, List, Segment, put_frame},
     limits::{
-        MAX_LIVE_PATH_SEGMENTS, MAX_MASKS, MAX_OPERATIONS, MAX_PATHS, MAX_TILE_BYTES, MAX_TILES,
-        MAX_UNACKNOWLEDGED, MAX_WINDOWS,
+        MAX_BYTES_AHEAD, MAX_KEPT_OPERATIONS, MAX_LIVE_PATH_SEGMENTS, MAX_MASKS, MAX_OPERATIONS,
+        MAX_PATHS, MAX_TILE_BYTES, MAX_TILES, MAX_UNACKNOWLEDGED, MAX_WINDOWS,
+        UNACKNOWLEDGED_AT_ANY_WEIGHT,
     },
     message::Dropped,
     op::{Paint, Resources},
@@ -83,7 +84,8 @@ pub struct FrameEncoder {
     budget: Budget,
     last_frame: u32,
     acknowledged: u32,
-    waiting: VecDeque<u32>,
+    /// Frames without an acknowledgement, and what each weighed.
+    waiting: VecDeque<(u32, usize)>,
     windows: HashMap<u32, Sent>,
     client: Shelves,
     sealer: Sealer,
@@ -165,7 +167,21 @@ impl FrameEncoder {
 
     /// Whether a frame may be sent now. If not, keep only the newest scene.
     pub fn is_ready(&self) -> bool {
-        self.waiting.len() < MAX_UNACKNOWLEDGED
+        let most = if self.is_light() {
+            MAX_UNACKNOWLEDGED
+        } else {
+            UNACKNOWLEDGED_AT_ANY_WEIGHT
+        };
+        self.waiting.len() < most
+    }
+
+    /// Whether what is on its way fits a thin line, and the lists since the last
+    /// acknowledged ones are all still kept by the client.
+    fn is_light(&self) -> bool {
+        let ahead: usize = self.waiting.iter().map(|(_, bytes)| bytes).sum();
+        let lists = self.windows.values().flat_map(|sent| &sent.lists);
+        let operations: usize = lists.map(|(_, keyed)| keyed.list.ops.len()).sum();
+        ahead < MAX_BYTES_AHEAD && operations <= MAX_KEPT_OPERATIONS
     }
 
     /// Whether the client has taken every frame. Then only the lists it holds
@@ -190,7 +206,7 @@ impl FrameEncoder {
         let acknowledged = self.acknowledged;
         while self
             .waiting
-            .pop_front_if(|id| *id <= acknowledged)
+            .pop_front_if(|(id, _)| *id <= acknowledged)
             .is_some()
         {}
         for sent in self.windows.values_mut() {
@@ -269,7 +285,7 @@ impl FrameEncoder {
         let list = self.put_list(&mut encoded, scene.window, viewport, frame, ops, &keys)?;
         encoded.frame = Some(frame);
         self.last_frame = frame;
-        self.waiting.push_back(frame);
+        self.waiting.push_back((frame, encoded.bytes.len()));
         let sent = self.windows.entry(scene.window).or_insert_with(|| Sent {
             viewport,
             lists: VecDeque::new(),

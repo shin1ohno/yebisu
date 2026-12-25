@@ -3,7 +3,7 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
 use support::{
     Failure, Outcome, Pair,
@@ -12,8 +12,8 @@ use support::{
     receive,
 };
 use yebisu_scene_wire::{
-    Area, Budget, Error, Frame, FrameDecoder, FrameEncoder, Notes, Op, Paint, PathShape, Rect,
-    ResyncReason, Rgba, Scene, Tile, Update, Viewport,
+    Area, Budget, Error, Fix, Frame, FrameDecoder, FrameEncoder, Notes, Op, Paint, PathShape, Rect,
+    ResyncReason, Rgba, Scene, Tile, TileFormat, Update, Viewport, limits::MAX_UNACKNOWLEDGED,
 };
 
 const WIDTH: u16 = 160;
@@ -76,8 +76,8 @@ fn operations_far_outside_the_window_keep_their_place() -> Outcome {
         rect,
         background: yebisu_scene_wire::Background::Solid(Rgba::new(9, 9, 9, 255)),
         border: Rgba::new(1, 2, 3, 255),
-        radii: [yebisu_scene_wire::Fix::ZERO; 4],
-        widths: [yebisu_scene_wire::Fix::from_px(1.0); 4],
+        radii: [Fix::ZERO; 4],
+        widths: [Fix::from_px(1.0); 4],
         dashed: false,
     };
     for rect in [
@@ -159,12 +159,6 @@ fn a_delta_refers_to_the_last_acknowledged_frame() -> Outcome {
     edit(&mut random, &mut scene);
     let (encoded, second) = pair.send(&scene, &notes)?.ok_or("second")?;
     assert!(encoded.keyframe);
-    assert!(!pair.encoder.is_ready());
-    edit(&mut random, &mut scene);
-    assert!(matches!(
-        pair.encoder.encode(&scene, &notes),
-        Err(Error::Busy)
-    ));
     // The older one is acknowledged while the newer one is on its way.
     let first = first.ok_or("first")?;
     pair.encoder.acknowledge(1, first.id)?;
@@ -181,6 +175,132 @@ fn a_delta_refers_to_the_last_acknowledged_frame() -> Outcome {
         pair.encoder.acknowledge(1, frame.id - 1)?;
     }
     assert!(second.is_some());
+    Ok(())
+}
+
+/// Shows every picture although their acknowledgements come `late` pictures late.
+fn late(pair: &mut Pair, scenes: &[Scene], late: usize) -> Outcome<usize> {
+    let mut waiting = VecDeque::new();
+    let mut keyframes = 0;
+    for scene in scenes {
+        if waiting.len() > late {
+            let oldest = waiting.pop_front().ok_or("none waits")?;
+            pair.encoder.acknowledge(1, oldest)?;
+        }
+        let sent = pair.send(scene, &Notes::default())?;
+        let Some((encoded, Some(frame))) = sent else {
+            continue;
+        };
+        let alone = keyframe_of(scene, &Notes::default())?.ok_or("alone")?;
+        assert!(resolved(&frame.scene) == resolved(&alone.scene));
+        keyframes += usize::from(encoded.keyframe);
+        waiting.push_back(frame.id);
+    }
+    Ok(keyframes)
+}
+
+/// Pictures that follow each other by small changes.
+fn film(random: &mut Random, mut scene: Scene, count: usize) -> Vec<Scene> {
+    let next = |_| {
+        edit(random, &mut scene);
+        scene.clone()
+    };
+    (0..count).map(next).collect()
+}
+
+#[test]
+fn light_frames_go_ahead_of_their_acknowledgements() -> Outcome {
+    let mut random = Random(29);
+    let scene = generate::scene(&mut random, WIDTH, HEIGHT, 100)?;
+    let mut pair = Pair::for_scene(&scene)?;
+    let scenes = film(&mut random, scene, 400);
+    let first = scenes.first().ok_or("no scene")?;
+    pair.show(first, &Notes::default())?;
+    let keyframes = late(&mut pair, &scenes, MAX_UNACKNOWLEDGED - 1)?;
+    // Eight changes on, now and then little is left of the base.
+    assert!(keyframes < 40, "{keyframes} of 400 stand alone");
+    // One more than that has to wait, and is refused.
+    let mut pair = Pair::for_scene(first)?;
+    let mut sent = 0;
+    for scene in &scenes {
+        if !pair.encoder.is_ready() {
+            let refused = pair.encoder.encode(scene, &Notes::default());
+            assert!(matches!(refused, Err(Error::Busy)));
+            break;
+        }
+        let shown = pair.send(scene, &Notes::default())?;
+        sent += usize::from(shown.is_some());
+    }
+    assert_eq!(sent, MAX_UNACKNOWLEDGED);
+    Ok(())
+}
+
+#[test]
+fn heavy_frames_wait_after_two() -> Outcome {
+    // Heavy by bytes: a new picture each time that deflate cannot shrink.
+    let mut random = Random(31);
+    let mut scene = generate::stage(&mut random, 200, 200)?;
+    let mut pair = Pair::for_scene(&scene)?;
+    let window = Area::window(200, 200);
+    let mut sent = 0;
+    while pair.encoder.is_ready() {
+        let id = 100 + sent;
+        let noise: Vec<u8> = (0..80 * 80 * 4).map(|_| random.next() as u8).collect();
+        let tile = Tile::new(TileFormat::Bgra, 80, 80, noise)?;
+        scene.tiles.insert(id, Arc::new(tile));
+        scene.ops = vec![Op {
+            clip: window,
+            group: false,
+            paint: Paint::Image {
+                tile: id,
+                rect: window.rect(),
+                source: None,
+                radii: [Fix::ZERO; 4],
+                opacity: 255,
+                gray: false,
+            },
+        }];
+        pair.send(&scene, &Notes::default())?.ok_or("nothing new")?;
+        sent += 1;
+    }
+    assert_eq!(sent, 2);
+
+    // Heavy by what the client keeps: few bytes, very many operations.
+    let mut scene = empty(800, 600);
+    let fill = |at: usize| Op {
+        clip: Area::window(800, 600),
+        group: false,
+        paint: Paint::Fill {
+            rect: Rect {
+                x: (at % 799) as i32,
+                y: (at / 799) as i32,
+                w: 1,
+                h: 1,
+            },
+            color: Rgba::new(at as u8, (at >> 8) as u8, 3, 255),
+        },
+    };
+    scene.ops = (0..50_000).map(fill).collect();
+    let mut pair = Pair::for_scene(&scene)?;
+    pair.show(&scene, &Notes::default())?;
+    let mut scenes = Vec::new();
+    for at in 0..12 {
+        scene.ops.rotate_left(1);
+        scene.ops.truncate(50_000 - at);
+        scenes.push(scene.clone());
+    }
+    let mut small = 0;
+    for next in scenes.iter().take(2) {
+        assert!(pair.encoder.is_ready());
+        let (encoded, _) = pair.send(next, &Notes::default())?.ok_or("nothing new")?;
+        small = small.max(encoded.bytes.len());
+    }
+    assert!(small < 1000, "{small} bytes");
+    assert!(!pair.encoder.is_ready());
+    // The client still has every base that comes.
+    pair.encoder.acknowledge(1, 3)?;
+    let keyframes = late(&mut pair, scenes.get(2..).ok_or("no more")?, 1)?;
+    assert_eq!(keyframes, 0);
     Ok(())
 }
 
@@ -314,7 +434,7 @@ fn old_tiles_leave_when_the_budget_is_used_up() -> Outcome {
         // Five new tiles and a new path in every frame, five from the last one.
         for id in step * 5..step * 5 + 10 {
             let bytes: Vec<u8> = id.to_le_bytes().repeat(16);
-            let format = yebisu_scene_wire::TileFormat::Coverage;
+            let format = TileFormat::Coverage;
             scene
                 .tiles
                 .insert(id, Arc::new(Tile::new(format, 8, 8, bytes)?));
@@ -387,7 +507,7 @@ fn tiles_that_any_window_shows_stay() -> Outcome {
             ..empty(WIDTH, HEIGHT)
         };
         for id in ids {
-            let format = yebisu_scene_wire::TileFormat::Coverage;
+            let format = TileFormat::Coverage;
             let bytes: Vec<u8> = id.to_le_bytes().to_vec();
             let tile = Tile::new(format, 2, 2, bytes)?;
             scene.tiles.insert(id, Arc::new(tile));

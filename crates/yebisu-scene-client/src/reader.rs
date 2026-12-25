@@ -145,7 +145,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// A host may have two frames on their way. The client knows of its
+    /// A host may have a few frames on their way. The client knows of its
     /// acknowledgements before the host does, so an honest host never fails
     /// here; one that does not wait would cost the iPad its battery.
     fn count(&mut self, frame: &Frame, epoch: u32) -> Result<(), WireError> {
