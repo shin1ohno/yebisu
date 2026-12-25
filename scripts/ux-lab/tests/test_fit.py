@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy
 
@@ -105,6 +106,29 @@ class Files(unittest.TestCase):
                 self.assertLessEqual(set(number), {'value', 'sd', 'source'})
         self.assertIn('O1', person['sources'])
 
+    def test_a_person_file_is_judged_on_runs_no_fit_has_seen(self):
+        table, theta = gaps.load_table(), [0.0, 0.0, -0.5, 0.6, 0.0]
+        fitted = fit.fit(fit.Data(play(theta, 6, table, 2), table), PUBLIC, SPREAD)
+        person = fit.person_of(fitted, PUBLIC, PRIORS, 'desk_expert', 'a test', '2026-12-25')
+        self.assertTrue(numpy.allclose(fit.numbers_of(person, 'owner', PUBLIC), fitted.theta, atol=2e-3))
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / 'owner.json'
+            file.write_text(json.dumps(person), encoding='utf-8')
+            said = fit.judge(file, play(theta, 3, table, 77), table).splitlines()
+        within = [int(line.split('runs within ')[1].split(' ')[0]) for line in said[1:]]
+        self.assertLess(within[1], within[0], said)
+
+    def test_a_table_for_other_questions_is_told(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / 'fleets.js'
+            with mock.patch.object(gaps, 'FLEETS', page):
+                self.assertFalse(gaps.is_stale({'fleets': 'x'}), 'no page here')
+                page.write_text('one', encoding='utf-8')
+                known = {'fleets': gaps.digest_of(page)}
+                self.assertFalse(gaps.is_stale(known))
+                page.write_text('two', encoding='utf-8')
+                self.assertTrue(gaps.is_stale(known))
+
     def test_a_person_does_not_go_into_a_repository(self):
         self.assertTrue(fit.in_repository(HERE / 'owner.json'))
         with tempfile.TemporaryDirectory() as folder:
@@ -123,6 +147,14 @@ class Files(unittest.TestCase):
 
 
 class Gaps(unittest.TestCase):
+    def test_every_step_of_the_third_task_has_a_row_of_its_own(self):
+        table = gaps.load_table()
+        for one in ('start', 'open', 'scroll'):
+            for two in ('open', 'scroll'):
+                key, row = gaps.row_for(table, gaps.Gap(1.0, f'{one}>{two}', run=('failed', 'old', 1)))
+                self.assertEqual((key, row['n']), (f'failed/{one}>{two}', 0))
+        self.assertEqual(gaps.row_for(table, gaps.Gap(1.0, 'key>key', run=('ten', 'old', 1))), (None, None))
+
     def test_noticing_begins_with_the_question(self):
         run = {'job': 'one', 'which': 'old', 'round': 1, 'touches': [
             [1000, 'scroll', 150, 400, ''], [4000, 'asked', None, None, 'a/t1'],
@@ -144,6 +176,37 @@ class Gaps(unittest.TestCase):
         self.assertAlmostEqual(second.bits, 2.0)
         self.assertIsNone(third.bits)
         self.assertIsNone(last.bits)
+
+    def recording(self, touches, changes=()):
+        return {'what': gaps.RECORDING, 'window': [1376, 1032], 'parts': [[0, 20000], [30000, 90000]],
+                'touches': touches, 'changes': list(changes), 'pauses': []}
+
+    def test_real_work_has_no_names_and_says_how_far_off_it_is(self):
+        found = gaps.gaps_at_work(self.recording(
+            [[1000, 'tap', 150, None, 'sidebar', 0, 120, 516], [5000, 'key', None, None, 'keyboard', 0, 30, 0],
+             [31000, 'tap', 150, 300, 'sidebar', 1, 17, 2], [34000, 'tap', 150, 388, 'sidebar', 1, 17, 2]],
+            [[1300, 100, 'terminal', 60, 900, 70]]))
+        self.assertEqual([(gap.kind, gap.seconds, gap.run) for gap in found],
+                         [('open>key', 4.0, None), ('open>open', 3.0, None)])
+        self.assertAlmostEqual(found[0].wait, 0.4 + gaps.REACTION)
+        self.assertAlmostEqual(found[0].blur, 0.1237, places=3)
+        self.assertEqual((found[0].bits, round(found[1].bits, 2)), (None, 1.58))
+
+    def test_a_row_that_changed_by_itself_was_noticed(self):
+        found = gaps.gaps_at_work(self.recording(
+            [[1000, 'scroll', 150, 400, 'terminal', 1, 17, 2], [9000, 'tap', 150, 300, 'sidebar', 1, 17, 2]],
+            [[6000, 40, 'sidebar', 280, 320, 1], [3000, 40, 'sidebar', 480, 520, 1]]))
+        self.assertEqual([(gap.kind, gap.seconds) for gap in found], [('asked>open', 3.0)])
+
+    def test_real_work_moves_the_numbers_less_than_the_page(self):
+        table = gaps.load_table()
+        slow = play([0.0, 0.0, -0.4, 0.5, 0.0], 4, table, 3)
+        page = fit.fit(fit.Data(slow, table), PUBLIC, SPREAD)
+        for gap in slow:
+            gap.run = None
+        work = fit.fit(fit.Data(slow, table), PUBLIC, SPREAD)
+        self.assertLess(abs(work.theta[3]), abs(page.theta[3]))
+        self.assertGreater(work.sd[3], page.sd[3])
 
 
 if __name__ == '__main__':

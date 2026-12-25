@@ -11,6 +11,7 @@ A run is a record of the comparison page: `touches` holds
 `asked`, `answered`, `answered-wrong`. `recording.py` writes the same list
 for a screen recording, with a region of the app in place of the name.
 """
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -18,6 +19,7 @@ from pathlib import Path
 # What recording.py calls its files.
 RECORDING = 'yebisu touch timings'
 TABLE = Path(__file__).with_name('gaps.json')
+FLEETS = Path(__file__).with_name('web') / 'site/fleets.js'
 ACTS = ('tap', 'key', 'scroll')
 PARTS = ('wait', 'read', 'search', 'think', 'notice')
 PUBLIC = Path(__file__).resolve().parents[2] / 'crates/yebisu/src/ux_lab/person/priors.json'
@@ -29,18 +31,19 @@ ANSWERS = ('attention-answer-', 'pad-answer-')
 # The smaller side of what is touched, points: rows and buttons of the app.
 SIZE = {'open': 44.0, 'answer': 40.0, 'key': 60.0, 'scroll': 200.0, 'other': 44.0}
 # Gaps the lab's person never made on the page's tasks: written by hand from
-# the same parts, and trusted less.
+# the same parts, and trusted less. Nobody in the lab plays `failed`.
 BY_HAND = {
+    'failed/start>open': {'wait': 0.3, 'read': 0.0, 'search': 0.7, 'think': 1.0, 'notice': 0.0, 'bits': 3.0},
+    'failed/start>scroll': {'wait': 0.3, 'read': 0.0, 'search': 0.9, 'think': 1.0, 'notice': 0.0, 'bits': 3.0},
+    'failed/open>open': {'wait': 0.65, 'read': 0.0, 'search': 0.7, 'think': 1.0, 'notice': 0.0, 'bits': 1.7},
+    'failed/open>scroll': {'wait': 0.65, 'read': 0.0, 'search': 0.9, 'think': 0.5, 'notice': 0.0, 'bits': 1.0},
+    'failed/scroll>open': {'wait': 0.7, 'read': 0.0, 'search': 0.7, 'think': 0.3, 'notice': 0.0, 'bits': 1.7},
+    'failed/scroll>scroll': {'wait': 0.7, 'read': 0.0, 'search': 0.9, 'think': 0.0, 'notice': 0.0, 'bits': 0.5},
+    'answer>open': {'wait': 0.5, 'read': 0.0, 'search': 0.4, 'think': 0.5, 'notice': 0.0, 'bits': 1.5},
     'asked>open': {'wait': 1.3, 'read': 0.0, 'search': 0.4, 'think': 1.9, 'notice': 2.3, 'bits': 3.0},
     'open>answer': {'wait': 0.6, 'read': 2.1, 'search': 0.4, 'think': 1.0, 'notice': 0.0, 'bits': 2.6},
     'open>other': {'wait': 0.6, 'read': 1.5, 'search': 0.1, 'think': 0.6, 'notice': 0.0, 'bits': 2.6},
     'other>key': {'wait': 0.4, 'read': 0.6, 'search': 0.0, 'think': 0.4, 'notice': 0.0, 'bits': 2.6},
-    'answer>open': {'wait': 0.5, 'read': 0.0, 'search': 0.4, 'think': 0.5, 'notice': 0.0, 'bits': 1.5},
-    'start>open': {'wait': 0.3, 'read': 0.0, 'search': 0.7, 'think': 1.0, 'notice': 0.0, 'bits': 3.0},
-    'open>open': {'wait': 0.65, 'read': 0.0, 'search': 0.7, 'think': 1.0, 'notice': 0.0, 'bits': 1.7},
-    'open>scroll': {'wait': 0.65, 'read': 0.0, 'search': 0.9, 'think': 0.5, 'notice': 0.0, 'bits': 1.0},
-    'scroll>open': {'wait': 0.7, 'read': 0.0, 'search': 0.7, 'think': 0.3, 'notice': 0.0, 'bits': 1.7},
-    'scroll>scroll': {'wait': 0.7, 'read': 0.0, 'search': 0.9, 'think': 0.0, 'notice': 0.0, 'bits': 0.5},
 }
 HAND_LOG, HAND_SD = -0.08, 0.5
 # Longer gaps are not the app's: somebody spoke, or the iPad lay there.
@@ -64,17 +67,11 @@ def act_of(kind, name):
     return 'answer' if name.startswith(ANSWERS) else 'other'
 
 
-def points_per_mm(size):
-    """An iPad mini is the only one with smaller points."""
-    return 6.417 if sorted(size) == [744, 1133] else 5.197
-
-
-def bits_between(a, b, act, mm):
+def bits_between(a, b, act):
     """Fitts' bits of the finger's way; `None` when a place is not known."""
     if None in a or None in b:
         return None
-    far = math.hypot(b[0] - a[0], b[1] - a[1])
-    return math.log2(far / SIZE[act] + 1.0) if mm else None
+    return math.log2(math.hypot(b[0] - a[0], b[1] - a[1]) / SIZE[act] + 1.0)
 
 
 def events_of(record):
@@ -89,8 +86,6 @@ def events_of(record):
 def gaps_of(record):
     """The gaps of one run. The first begins with the task or, when the task
     is to notice an agent, with its question."""
-    size = [float(side) for side in str(record.get('size', '1376x1032')).split('x')]
-    mm = points_per_mm(size)
     found, last, last_act, place, idle = [], 0.0, 'start', (None, None), record.get('job') == 'one'
     run = (record.get('job'), record.get('which'), record.get('round'))
     for event in events_of(record):
@@ -105,7 +100,7 @@ def gaps_of(record):
         act = act_of(kind, name)
         seconds = ms / 1000 - last
         if not idle and 0.02 < seconds < LONGEST:
-            bits = bits_between(place, (x, y), act, mm)
+            bits = bits_between(place, (x, y), act)
             found.append(Gap(seconds, f'{last_act}>{act}', bits, run, last))
         last, last_act = ms / 1000, act
         if x is not None:
@@ -115,19 +110,35 @@ def gaps_of(record):
     return found
 
 
+def keys_of(gap):
+    """The rows a gap may have, the closest first."""
+    job, which, round_ = gap.run or (None, None, None)
+    return (f'{job}/{which}/{round_}/{gap.kind}', f'{job}/{which}/{gap.kind}', f'{job}/{gap.kind}', gap.kind)
+
+
 def load_table(path=TABLE):
     return json.loads(Path(path).read_text(encoding='utf-8'))
 
 
+def digest_of(path):
+    """Which questions the page asks: the table was made for these."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+
+
+def is_stale(table):
+    """Whether the page of this checkout asks others than the table knows."""
+    return FLEETS.exists() and digest_of(FLEETS) != table['fleets']
+
+
 def row_for(table, gap):
-    """What the gap is made of: for this very task and design, else for the
-    task, else for any; `None` when nobody knows."""
-    job, which, _ = gap.run or (None, None, None)
-    for key in (f'{job}/{which}/{gap.kind}', f'{job}/{gap.kind}', gap.kind):
+    """What the gap is made of: for this very round of a task, whose questions
+    the page always asks the same, else for the design, for the task, or for
+    any; `None` when nobody knows."""
+    for key in keys_of(gap):
         if key in table['kinds']:
             return key, table['kinds'][key]
-    if gap.kind in BY_HAND:
-        return gap.kind, {**BY_HAND[gap.kind], 'taps': 1, 'log': HAND_LOG, 'sd': HAND_SD, 'n': 0}
+        if key in BY_HAND:
+            return key, {**BY_HAND[key], 'taps': 1, 'log': HAND_LOG, 'sd': HAND_SD, 'n': 0}
     return None, None
 
 
@@ -190,8 +201,7 @@ def tabulate(runs, public):
             parts = parts_of(gap, own, asked)
             if parts is None:
                 continue
-            job, which, _ = gap.run
-            for key in (f'{job}/{which}/{gap.kind}', f'{job}/{gap.kind}', gap.kind):
+            for key in keys_of(gap):
                 kinds.setdefault(key, []).append((gap, parts))
     table = {}
     for key, seen in sorted(kinds.items()):
@@ -200,9 +210,11 @@ def tabulate(runs, public):
         mean = {part: sum(parts[part] for _, parts in seen) / len(seen) for part in (*PARTS, 'hand')}
         row = {part: round(mean[part], 3) for part in PARTS}
         row.update(taps=1, bits=round(max(0.0, (mean['hand'] - a) / b), 2))
-        logs = [math.log(gap.seconds / seconds(row, gap.bits, a, b)) for gap, _ in seen]
-        middle = sorted(logs)[len(logs) // 2]
-        spread = sorted(abs(log - middle) for log in logs)[len(logs) // 2] * 1.4826
+        logs = sorted(math.log(gap.seconds / seconds(row, gap.bits, a, b)) for gap, _ in seen)
+        middle = logs[len(logs) // 2]
+        # Four gaps of five lie between the tenths; the rest are the tails.
+        tenth = len(logs) // 10
+        spread = (logs[-1 - tenth] - logs[tenth]) / 2.563
         # A few gaps that happen to agree do not make a steady kind.
         spread = math.sqrt((len(seen) * spread ** 2 + USUAL_WEIGHT * USUAL ** 2) / (len(seen) + USUAL_WEIGHT))
         table[key] = {**row, 'log': round(middle, 3), 'sd': round(spread, 3), 'n': len(seen)}
@@ -227,7 +239,6 @@ def gaps_at_work(recording):
     """The gaps between the touches of a recording, and from a change of a row
     of the sidebar to a touch on that row: somebody noticed it."""
     touches, changes, found = recording['touches'], recording['changes'], []
-    mm = points_per_mm([float(side) for side in recording['window']])
     for begin, end in recording['parts']:
         here = [touch for touch in touches if begin <= touch[0] < end]
         for one, two in zip(here, here[1:]):
@@ -236,7 +247,7 @@ def gaps_at_work(recording):
                 continue
             acts = ['scroll' if touch[1] == 'scroll' else AT_WORK.get(touch[4], 'other') for touch in (one, two)]
             blur = math.hypot(one[6], two[6]) / 1000
-            bits = bits_between(one[2:4], two[2:4], acts[1], mm) if max(one[7], two[7]) <= 40 else None
+            bits = bits_between(one[2:4], two[2:4], acts[1]) if max(one[7], two[7]) <= 40 else None
             noticed = noticing(changes, one, two) if acts[1] == 'open' else None
             if noticed is not None:
                 found.append(Gap(seconds - noticed, 'asked>open', bits, None, one[0] / 1000, None, blur))

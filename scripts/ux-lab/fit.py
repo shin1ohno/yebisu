@@ -2,6 +2,7 @@
 """The lab's person, fitted to one real person (docs/ux-lab.md, "Fitting to the owner").
 
   fit.py FILE ... --out owner.json [--like desk_expert]
+  fit.py FILE ... --judge owner.json     how well that person foretells files no fit has seen
 
 FILE is either a list of runs of the comparison page (JSON, or one record a
 line) or what recording.py wrote. Five numbers are fitted: the hand (a and b of
@@ -22,9 +23,12 @@ import math
 from pathlib import Path
 import sys
 
-import numpy
-
 import gaps
+
+try:
+    import numpy
+except ImportError:  # told in main(), after --help
+    numpy = None
 
 NAMES = ('a', 'b', 'eyes', 'mental', 'notice')
 TOLD = {'a': 'hand, start (s)', 'b': 'hand, way (s a bit)', 'eyes': 'eyes, speed (public = 1)',
@@ -35,10 +39,13 @@ NOTICE_SPREAD = 0.35
 # log: on the page's tasks, in gaps written by hand, and in real work, whose
 # questions the page's do not resemble.
 KIND, KIND_BY_HAND, KIND_AT_WORK = 0.12, 0.4, 0.7
-# Gaps in which something else happened as well, by source.
-ASTRAY, ASTRAY_AT_WORK = 0.05, 0.3
+# Gaps in which something else happened as well: on the page, in real work, and
+# from a question on, which some people do not see before they look around.
+ASTRAY, ASTRAY_AT_WORK, ASTRAY_UNSEEN = 0.05, 0.3, 0.3
 FREEDOM = 4.0
 Z90 = 1.645
+# The type whose numbers the table was made with.
+LIKE = 'desk_expert'
 
 
 class Data:
@@ -54,9 +61,10 @@ class Data:
             work = gap.run is None
             limit = KIND_AT_WORK if work else KIND_BY_HAND if not row['n'] else KIND
             rows.append((gap, row))
-            self.kinds.append(('work ' if work else '') + gap.kind)
+            self.kinds.append('work ' + gap.kind if work else gap.kind if row['n'] else 'by hand ' + key)
             spread.append(limit)
-            astray.append(ASTRAY_AT_WORK if work else ASTRAY)
+            unseen = gap.kind.startswith('asked')
+            astray.append(ASTRAY_AT_WORK if work else ASTRAY_UNSEEN if unseen else ASTRAY)
         self.gaps = [gap for gap, _ in rows]
 
         def column(get):
@@ -233,6 +241,31 @@ def person_of(fitted, public, priors, like, origin, today):
     return priors
 
 
+def numbers_of(priors, name, public):
+    """The five numbers of a type of a person file, as logs against `public`."""
+    kind, own = priors['types'][name], public_of(priors, name)
+    base = json.loads(gaps.PUBLIC.read_text(encoding='utf-8'))
+    own['eyes'] = kind['read_jp_cpm']['value'] / base['types'][LIKE]['read_jp_cpm']['value']
+    own['notice'] = priors['shared']['t_notice_colour_s']['value'] / base['shared']['t_notice_colour_s']['value']
+    return rescale(own, public)
+
+
+def judge(person, found, table):
+    """Totals only: this is also what the sealed runner says of held-back files."""
+    priors = json.loads(Path(person).read_text(encoding='utf-8'))
+    public, data = public_of(json.loads(gaps.PUBLIC.read_text(encoding='utf-8')), LIKE), Data(found, table)
+    if not len(data):
+        sys.exit('no gap between touches in these files: nothing to foretell')
+    lines = [f'{len(data)} gaps']
+    for name, theta in (('public', numpy.zeros(len(NAMES))), ('fitted', numbers_of(priors, 'owner', public))):
+        foretold = predict(data, theta, public)
+        gap = numpy.median(numpy.abs(numpy.log(foretold) - data.y))
+        runs = runs_of(data, foretold)
+        line = f'{name} person: half of the gaps foretold within {100 * gap:.0f} %'
+        lines.append(line + (f', {len(runs)} runs within {100 * errors(runs)[0]:.0f} %' if runs else ''))
+    return '\n'.join(lines)
+
+
 def load(paths):
     """The gaps of every file, and what they came from."""
     found, runs, minutes, seen = [], 0, 0.0, set()
@@ -286,16 +319,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('files', nargs='+', help='runs of the page, or the output of recording.py')
     parser.add_argument('--out', help='the person file to write')
-    parser.add_argument('--like', default='desk_expert', help='the public type to start from')
+    parser.add_argument('--judge', metavar='PERSON', help='a person file to try instead of fitting one')
+    parser.add_argument('--like', default=LIKE, help='the public type to start from')
     parser.add_argument('--into-repository', action='store_true')
     arguments = parser.parse_args()
+    if numpy is None:
+        sys.exit('needs numpy: brew install numpy')
     if arguments.out and in_repository(arguments.out) and not arguments.into_repository:
         sys.exit(f'{arguments.out} is in a repository, and the file describes a person: choose another place')
     priors, table = json.loads(gaps.PUBLIC.read_text(encoding='utf-8')), gaps.load_table()
     if arguments.like not in priors['types']:
         sys.exit(f'no type {arguments.like}: {", ".join(priors["types"])}')
+    if gaps.is_stale(table):
+        print('gaps.json was made for other questions than the page asks now: run owners.py table', file=sys.stderr)
     found, runs, minutes = load(arguments.files)
-    base = public_of(priors, table['person'])
+    if arguments.judge:
+        print(judge(arguments.judge, found, table))
+        return
+    base = public_of(priors, LIKE)
     public, spread = public_of(priors, arguments.like), spread_of(priors, arguments.like)
     start = rescale(public, base)
     data = Data(found, table)

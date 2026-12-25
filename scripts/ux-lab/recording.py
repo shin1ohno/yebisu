@@ -16,6 +16,7 @@ file with one entry a line; read it before you send it.
   pauses    [ms, ms]: from and until when nothing moved for two seconds
   parts     the parts of the recording this file covers, in ms
 
+Work with yebisu over the whole screen: places are read by its known layout.
 Regions are the parts of the app: sidebar, tabs, terminal, status, keyboard,
 screen. File name, date, device and sound are not looked at.
 
@@ -27,10 +28,14 @@ import argparse
 import json
 import math
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
-import numpy
+try:
+    import numpy
+except ImportError:  # told in main(), after --help
+    numpy = None
 
 WHAT = 'yebisu touch timings'
 ABOUT = 'Times and places of touches and of changes of the screen. No text, no pictures.'
@@ -192,6 +197,8 @@ def main():
     parser.add_argument('--from', dest='begin', type=float, default=0.0, help='seconds; leave out what came before')
     parser.add_argument('--to', dest='end', type=float, help='seconds')
     arguments = parser.parse_args()
+    if numpy is None or not all(map(shutil.which, ('ffmpeg', 'ffprobe'))):
+        sys.exit('needs ffmpeg and numpy: brew install ffmpeg numpy')
     outputs = [Path(path) for path in (arguments.out, arguments.sealed) if path]
     for path in outputs:
         if path.suffix != '.json' or path.exists():

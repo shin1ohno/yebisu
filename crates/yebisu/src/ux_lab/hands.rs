@@ -1,7 +1,7 @@
 //! A person's hands on the complete app: touches, the software keyboard as
 //! iPadOS shows it, its Japanese input, a hardware keyboard, and the keys on
 //! UIKit's own accessory row.
-use super::trace::{Below, Film, Trace};
+use super::trace::{Below, Film, Trace, drawing};
 use crate::{
     app::Smoke,
     edit_menu::{Availability, EditAction, MenuPresenter, MenuToken},
@@ -239,12 +239,20 @@ impl Hands {
             height: self.keyboard.height,
         };
         let (cx, window) = (&mut self.cx, self.window);
-        let film = self.film.as_mut();
+        let drawing = cx
+            .update_window(window, |_, window, _| drawing(window))
+            .unwrap_or_else(|error| panic!("film: {error}"));
+        let Some(film) = &mut self.film else {
+            return;
+        };
         super::screen::outside(|| {
-            let picture = cx
-                .capture_screenshot(window)
-                .unwrap_or_else(|error| panic!("film: {error}"));
-            film.map_or(Ok(()), |film| film.show(&picture, &below, now))
+            if film.is_new(drawing) {
+                let picture = cx
+                    .capture_screenshot(window)
+                    .unwrap_or_else(|error| panic!("film: {error}"));
+                film.draw(drawing, &picture);
+            }
+            film.show(&below, now)
         })
         .unwrap_or_else(|error| panic!("film: {error}"));
     }

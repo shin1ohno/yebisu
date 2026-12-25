@@ -3,6 +3,7 @@
 
   owners.py table --lab DIR --site DIR            what the lab's person does between two touches
   owners.py test --lab DIR --site DIR --owners N  draw owners, let them play the page's tasks, fit them
+  owners.py replay --runs FILE --lab DIR ...      do the fitted ones need the owners' times in the lab?
   owners.py film --lab DIR --out DIR              a screen film with known touches, for recording.py
 
 The comparison page's own tasks (`web/site/fleets.js`, read with node) are
@@ -27,7 +28,6 @@ import lab
 
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 WARM_UP = 3.0
-BASE = 'desk_expert'
 # The challenger the page showed when this was written.
 NEW = {'inbox': 'sidebar', 'answer_on_card': True, 'next_bar': True, 'question_lines': 3}
 
@@ -124,7 +124,7 @@ def person_file(path, factors, exact=True):
     priors = json.loads(gaps.PUBLIC.read_text(encoding='utf-8'))
     theta = fit.numpy.array([math.log(factors.get(name, 1.0)) for name in fit.NAMES])
     known = fit.Fitted(theta, fit.numpy.diag([1e-9] * len(theta)), {}, 1.0, fit.numpy.ones(len(theta)), 0)
-    priors = fit.person_of(known, None, priors, BASE, 'made up', '2026-12-25')
+    priors = fit.person_of(known, None, priors, fit.LIKE, 'made up', '2026-12-25')
     if exact:
         for number in priors['types']['owner'].values():
             if isinstance(number, dict):
@@ -152,17 +152,19 @@ def make_table(arguments, designs):
         program = Lab(arguments.lab, arguments.workers)
         with tempfile.TemporaryDirectory(prefix='ux-table-') as folder:
             owner = person_file(Path(folder) / 'typical.json', {})
-            first, count = 101, arguments.rounds
-            runs = played(program, folder, arguments.site, owner, 1, range(first, first + count), designs)
-            # A run of `one` has few gaps, and only it has the noticing.
-            runs += played(program, folder, arguments.site, owner, 2, range(first + count, first + 5 * count), designs,
-                           ('one',))
+            runs, rounds = [], range(1, 1 + arguments.rounds)
+            # The page asks the same in the same round, so the table knows the
+            # rounds one by one. A run of `one` has few gaps, and only it has
+            # the noticing.
+            for seed, names in enumerate([('one', 'ten')] * 3 + [('one',)] * 5, start=1):
+                runs += played(program, folder, arguments.site, owner, seed, rounds, designs, names)
     if arguments.out:
         Path(arguments.out).write_text(json.dumps(runs), encoding='utf-8')
-    public = json.loads(gaps.PUBLIC.read_text(encoding='utf-8'))['types'][BASE]
+    public = json.loads(gaps.PUBLIC.read_text(encoding='utf-8'))['types'][fit.LIKE]
     table = {'about': 'What the lab\'s typical person does between two touches of the page\'s tasks, in seconds: '
                       'owners.py table. No data of a real person.',
-             'person': BASE, 'runs': len(runs), 'kinds': gaps.tabulate(runs, public)}
+             'person': fit.LIKE, 'runs': len(runs), 'fleets': gaps.digest_of(Path(arguments.site) / 'fleets.js'),
+             'kinds': gaps.tabulate(runs, public)}
     rows = ',\n'.join(f'  {json.dumps(key)}: {json.dumps(row)}' for key, row in table.pop('kinds').items())
     head = json.dumps(table, indent=1)[:-2]
     gaps.TABLE.write_text(f'{head},\n "kinds": {{\n{rows}\n }}\n}}\n', encoding='utf-8')
@@ -179,7 +181,7 @@ def test(arguments, designs):
     """Draws owners, lets them play, fits them, and says how far off the fit
     is and how often its 90 % intervals hold the truth."""
     priors, table = json.loads(gaps.PUBLIC.read_text(encoding='utf-8')), gaps.load_table()
-    public, spread = fit.public_of(priors, BASE), fit.spread_of(priors, BASE)
+    public, spread = fit.public_of(priors, fit.LIKE), fit.spread_of(priors, fit.LIKE)
     owners = []
     if arguments.runs:
         owners = [json.loads(line) for line in Path(arguments.runs).read_text(encoding='utf-8').splitlines()]
@@ -260,14 +262,49 @@ def judged(owners, table, public, spread, filmed=False):
     return '\n'.join(lines)
 
 
+def replay(arguments, designs):
+    """The whole way round: the person files of fitted owners (--runs) play the
+    tasks in the lab, with other luck; do they need the owners' times?"""
+    priors, table = json.loads(gaps.PUBLIC.read_text(encoding='utf-8')), gaps.load_table()
+    public, spread = fit.public_of(priors, fit.LIKE), fit.spread_of(priors, fit.LIKE)
+    owners = [json.loads(line) for line in Path(arguments.runs).read_text(encoding='utf-8').splitlines()]
+    program, rounds = Lab(arguments.lab, arguments.workers, batch=4), range(1, 1 + arguments.rounds)
+
+    def seconds(records):
+        """Each task on each design, as a mean of logs."""
+        cells = {}
+        for record in records:
+            cells.setdefault((record['job'], record['which']), []).append(math.log(record['seconds']))
+        return {cell: sum(logs) / len(logs) for cell, logs in cells.items()}
+
+    with tempfile.TemporaryDirectory(prefix='ux-replay-') as folder:
+        file = person_file(Path(folder) / 'public.json', {})
+        typical = seconds([record for seed in (901, 902) for record, _ in
+                           played(program, folder, arguments.site, file, seed, rounds, designs)])
+        sizes = []
+        for index, owner in enumerate(owners[:arguments.owners]):
+            data = fit.Data([gap for record in owner['runs'] for gap in gaps.gaps_of(record)], table)
+            theta = fit.fit(data, public, spread).theta
+            file = person_file(Path(folder) / 'fitted.json', dict(zip(fit.NAMES, map(math.exp, theta))))
+            again = seconds([record for record, _ in
+                             played(program, folder, arguments.site, file, 800 + index, rounds, designs)])
+            real = seconds(owner['runs'])
+            cells = [cell for cell in real if cell in again and cell in typical]
+            sizes.append([sum(abs(one[cell] - real[cell]) for cell in cells) / len(cells) for one in (again, typical)])
+            print(f'owner {index + 1}: fitted person off by {100 * sizes[-1][0]:.0f} %, '
+                  f'public by {100 * sizes[-1][1]:.0f} %', flush=True)
+    mine, others = (100 * sum(column) / len(column) for column in zip(*sizes))
+    print(f'{len(sizes)} owners: fitted person off by {mine:.0f} %, public by {others:.0f} %')
+
+
 def film(arguments, designs):
-    """A run of each task and design as a screen film, with the finger shown and
-    without, and the touches that really happened beside it."""
+    """Round --rounds of each task and design as a screen film, with the finger
+    shown and without, and the touches that really happened beside it."""
     out = Path(arguments.out or '.').resolve()
     out.mkdir(parents=True, exist_ok=True)
     program = Lab(arguments.lab, 1)
     owner = person_file(out / 'typical.json', {})
-    for index, job in enumerate(plan(out, arguments.site, [1], designs)):
+    for index, job in enumerate(plan(out, arguments.site, [arguments.rounds], designs)):
         if arguments.only and not job['task'].startswith(arguments.only):
             continue
         for dots in (True, False):
@@ -280,7 +317,7 @@ def film(arguments, designs):
                  '-i', str(pipe), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
                  str(out / f'{name}.mp4')], stdin=subprocess.DEVNULL)
             record = program.run([{**job, 'person': 'owner', 'person_file': owner, 'device': 'pro13',
-                                   'seed': 7000 + index, 'film': {'path': str(pipe), 'dots': dots}}])
+                                   'seed': 7000 + 10 * arguments.rounds + index, 'film': {'path': str(pipe), 'dots': dots}}])
             encoder.wait()
             pipe.unlink()
             (out / f'{name}.truth.json').write_text(json.dumps(record), encoding='utf-8')
@@ -289,7 +326,7 @@ def film(arguments, designs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('act', choices=('table', 'test', 'film'))
+    parser.add_argument('act', choices=('table', 'test', 'replay', 'film'))
     parser.add_argument('--lab', help='the folder of a built lab')
     parser.add_argument('--site', default=str(Path(__file__).with_name('web') / 'site'), help='the page\'s folder')
     parser.add_argument('--new', default=json.dumps(NEW), help='the page\'s new design, as JSON')
@@ -301,7 +338,7 @@ def main():
     parser.add_argument('--out')
     arguments = parser.parse_args()
     designs = {'old': None, 'new': json.loads(arguments.new)}
-    {'table': make_table, 'test': test, 'film': film}[arguments.act](arguments, designs)
+    {'table': make_table, 'test': test, 'replay': replay, 'film': film}[arguments.act](arguments, designs)
 
 
 if __name__ == '__main__':

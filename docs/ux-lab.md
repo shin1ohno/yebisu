@@ -182,16 +182,16 @@ design that wins here but not there is out.
 `person/` starts from `ux_lab/person/priors.json` (each value with its source).
 Until the owner has played, every report says "public timing data".
 
-What the owner does, 1 to 3 being enough to begin with:
+What the owner does. The first line is what counts; the recording is extra:
 
-1. On the iPad used every day, open the comparison page and play its three tasks twice on both designs: ten minutes. The page keeps the touches; there is nothing to send.
-2. For real work: turn on a Focus, so that no message is filmed, and start Screen Recording from Control Center with the microphone off.
-3. Open yebisu, work as always for 30 minutes, and stop at the red mark in the status bar.
+1. On the iPad used every day, open the comparison page and play its three tasks twice or more on both designs: ten minutes. The page keeps the touches; there is nothing to send.
+2. For a recording of real work: turn on a Focus, so that no message is filmed, and start Screen Recording from Control Center with the microphone off.
+3. Open yebisu over the whole screen, work as always for 30 minutes, and stop at the red mark in the status bar.
 4. Send the video to the Mac by AirDrop. It shows terminal text: it goes nowhere else.
 5. On the Mac, once: `brew install ffmpeg numpy` (numpy brings the python3 to use).
-6. `python3 scripts/ux-lab/recording.py VIDEO --out work.json --hold-back 0.25 --sealed held.json`
-7. Read `work.json` (times and places only), send it, give `held.json` to the sealed runner, and delete the video.
-8. Or fit at home: `python3 scripts/ux-lab/fit.py runs.json work.json --out ~/owner.json`
+6. `python3 scripts/ux-lab/recording.py VIDEO --out ~/work.json --hold-back 0.25 --sealed ~/held.json`
+7. Read `work.json` (times and places only), send it, give `held.json` to the sealed runner alone, and delete the video.
+8. Or fit at home: `python3 scripts/ux-lab/fit.py runs.json ~/work.json --out ~/owner.json`
 
 **The finger is not in the video.** iPadOS has no switch for it: none was found up to
 iPadOS 27 (December 2026). AssistiveTouch draws only gestures replayed from its
@@ -211,21 +211,45 @@ row have no height, and with a hardware keyboard no key is seen.
 
 **Method.** The time between two touches is the sum of what the lab's person
 does in such a gap (`gaps.json`): the app's wait, search and reading, thought,
-noticing, and the finger's way by Fitts. `fit.py` scales five of these to the
-person: `a` and `b` of the hand, the speed of the eyes, the time of a thought,
-the time to notice. The public value and the published spread between people
-are the prior (empirical Bayes with the spread taken from the studies), so a
-number moves as far as the runs support and no further. Errors are heavy-tailed,
-a share of the gaps may be anything, and each kind of gap may differ from the
-lab's by some 12 % (in real work by half, as nobody knows what was read). The
-intervals are the curvature at the best point. Slips, typing, scrolling and the
-scatter of the finger stay public.
+noticing, and the finger's way by Fitts. The page asks the same in the same
+round, so the table knows each round by itself; it carries the hash of
+`fleets.js` and must be made again when that file changes. `fit.py` scales five
+numbers to the person: `a` and `b` of the hand, the speed of the eyes, the time
+of a thought, the time to notice. The public value and the published spread
+between people are the prior (empirical Bayes, the spread taken from the
+studies), so a number moves as far as the runs support and no further. Errors
+are heavy-tailed, a share of the gaps may be anything, and each kind of gap may
+differ from the lab's by some 12 %; in real work by half and more, as nobody
+knows what was read. The intervals are the curvature at the best point. Slips,
+typing, scrolling and the scatter of the finger stay public. After a change of
+`priors.json` fit again: the file holds all of its fields.
 
-**Check.** Each task in turn is left out and foretold by a fit of the others;
-`fit.py` prints that error beside the public person's, and says so when the fit
-is not better. `owners.py test` does the same with made-up owners the lab plays:
+**Check.** Each task in turn is left out and foretold by a fit of the others,
+then each round; `fit.py` prints that error beside the public person's, and
+says so when the fit is not better. `--judge` tries a finished person file on
+files no fit has seen, the sealed runner's part. `owners.py test` plays made-up
+owners with known numbers:
 
-RESULTS
+| 16 made-up owners, 8 runs each (2 rounds of `one` and `ten` on both designs) | Error of the fit | Of the public person |
+|---|---|---|
+| speed of the eyes (log) | 0.11 | 0.22 |
+| time of a thought (log) | 0.26 | 0.41 |
+| time to notice (log) | 0.35 | 0.42 |
+| `a` and `b` of the hand (log) | 0.19, 0.16 | 0.21, 0.17 |
+| seconds of a run of `ten`, fitted without `ten` | 8 % (the true numbers: 5 %) | 14 % |
+| seconds of a run of `one`, fitted without `one` | 23 % (22 %) | 25 % |
+
+The 90 % intervals held the truth in 81 to 100 % of the owners. The page hardly
+shows the hand: a gap of seconds holds less than half a second of finger. A
+recording of real work alone teaches these numbers next to nothing, however
+long, because it does not say what was read; its use is to show how real days
+look and to be the sealed runner's share.
+
+`recording.py` on films of the lab (four runs, 4.5 minutes): with the finger
+drawn it found 50 of 50 touches, none too many, within 33 ms and 2 points;
+without it 38 of 40 on today's design within 75 ms, the two missed being taps
+that changed nothing, but only 1 of 10 answers on cards. No real iPad video has
+been read yet.
 
 ## Contract between tasks, person and screen
 

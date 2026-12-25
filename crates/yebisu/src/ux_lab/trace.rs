@@ -9,7 +9,12 @@ use super::{
 };
 use gpui::{Pixels, Point};
 use serde_json::{Value, json};
-use std::{fs::File, io::Write as _};
+use std::{
+    fmt::Write as _,
+    fs::File,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    io::Write as _,
+};
 
 /// A finger that travelled this far scrolls: the page's own rule, points.
 const TAP: f32 = 10.0;
@@ -143,6 +148,29 @@ pub(crate) struct Film {
     finger: Option<((f32, f32), Option<f64>)>,
     /// The key pressed last, and when.
     key: Option<(char, f64)>,
+    /// What the last picture was made of, and the app's part of it.
+    drawn: (u64, Vec<u8>),
+}
+
+/// Tells two drawings apart: taking a picture costs far more than drawing.
+pub(super) fn drawing(window: &gpui::Window) -> u64 {
+    let scene = window.drawn_scene();
+    let mut all = String::new();
+    // Writing to a string cannot fail.
+    let _ = write!(
+        all,
+        "{:?}{:?}{:?}{:?}{:?}{:?}{}",
+        scene.quads,
+        scene.shadows,
+        scene.underlines,
+        scene.monochrome_sprites,
+        scene.subpixel_sprites,
+        scene.polychrome_sprites,
+        scene.paths.len()
+    );
+    let mut hasher = DefaultHasher::new();
+    all.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The software keyboard, which the app itself never draws: the size of the
@@ -162,6 +190,7 @@ impl Film {
             count: 0,
             finger: None,
             key: None,
+            drawn: (0, Vec::new()),
         })
     }
 
@@ -180,27 +209,34 @@ impl Film {
         (self.count % EVERY == 1).then(|| self.clock.now())
     }
 
-    /// Writes one picture; `now` is read beforehand, because taking it runs
-    /// outside the simulated clock.
-    pub(super) fn show(
-        &mut self,
-        picture: &image::RgbaImage,
-        below: &Below,
-        now: f64,
-    ) -> std::io::Result<()> {
-        let (width, height) = (picture.width() / 2, picture.height() / 2);
+    /// Whether the app has drawn something else since the last picture.
+    pub(super) fn is_new(&self, drawing: u64) -> bool {
+        self.drawn.0 != drawing || self.drawn.1.is_empty()
+    }
+
+    /// Takes the app's part of the next pictures, at one pixel a point.
+    pub(super) fn draw(&mut self, drawing: u64, picture: &image::RgbaImage) {
+        let (width, height) = (picture.width() as usize / 2, picture.height() as usize / 2);
         let row = picture.width() as usize * 4;
         let raw = picture.as_raw();
-        let mut frame = vec![0_u8; (width * height * 3) as usize];
+        let mut frame = vec![0_u8; width * height * 3];
         for (index, pixel) in frame.chunks_exact_mut(3).enumerate() {
-            let (x, y) = (index % width as usize, index / width as usize);
-            let from = 2 * y * row + 8 * x;
+            let from = 2 * (index / width) * row + 8 * (index % width);
             for (colour, out) in pixel.iter_mut().enumerate() {
                 let four = [0, 4, row, row + 4].map(|at| u16::from(raw[from + at + colour]));
                 *out = (four.iter().sum::<u16>() / 4) as u8;
             }
         }
-        let mut canvas = Canvas { frame, width };
+        self.drawn = (drawing, frame);
+    }
+
+    /// Writes one picture of the film; `now` is read beforehand, because this
+    /// runs outside the simulated clock.
+    pub(super) fn show(&mut self, below: &Below, now: f64) -> std::io::Result<()> {
+        let mut canvas = Canvas {
+            frame: self.drawn.1.clone(),
+            width: below.window.0 as u32,
+        };
         if below.inset > 0.0 {
             let top = below.window.1 - below.inset;
             canvas.fill(

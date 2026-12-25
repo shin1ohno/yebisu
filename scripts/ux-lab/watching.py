@@ -85,6 +85,27 @@ def shift(before, after, most=70):
     return way if way and best < 0.45 * still else None
 
 
+def keyboard_top(picture):
+    """Where the software keyboard begins, points: an edge between two strips
+    that are each of one grey from side to side, the app's status bar and the
+    keyboard. The bar's own upper edge can look the same; it lies 44 points
+    above the real one, or too low for a keyboard."""
+    height, thick = picture.shape[0], 3
+    start, end = int(height * 0.45), int(height * 0.9)
+
+    def plain(rows):
+        middle = numpy.median(rows)
+        return middle, (numpy.abs(rows - middle) <= 4).mean() >= 0.9
+    edges = []
+    for y in range(start, end):
+        (above, one), (below, two) = plain(picture[y - thick - 1:y - 1]), plain(picture[y + 1:y + 1 + thick])
+        if one and two and abs(above - below) > 5 and (not edges or y - edges[-1] > 4):
+            edges.append(y)
+    bar = (STATUS - 20) // P
+    edges = [y for y in edges if not any(abs(other - y - bar) <= 2 for other in edges)]
+    return edges[0] * P if edges else None
+
+
 class Watch:
     """Follows one part of a recording from picture to picture."""
 
@@ -93,7 +114,7 @@ class Watch:
         self.last, self.count = None, 0
         self.side = 0  # the width of the sidebar, points
         self.keyboard = None  # the keyboard's top, points
-        self.dot, self.radii = None, []
+        self.dot, self.gone = None, None  # a drawn finger, and where the last one was
         self.seen, self.guessed = [], []
         self.open, self.changes, self.moved = [], [], []
         self.rolling, self.keys = {}, []
@@ -117,14 +138,7 @@ class Watch:
         """Finds the sidebar's edge and the keyboard's top by their lines."""
         height, width = picture.shape
         was = (self.side, self.keyboard)
-        # The keyboard: a step in the grey that crosses the whole screen. The
-        # app's own rules cross it too, but have the same grey on both sides.
-        start, reach = int(height * 0.45), 5
-        rows = picture[start:int(height * 0.9)]
-        step = rows[2 * reach:] - rows[:-2 * reach]
-        whole = numpy.maximum((step > 5).mean(axis=1), (step < -5).mean(axis=1))
-        same = numpy.convolve(whole > 0.8, numpy.ones(reach + 2), 'valid') > reach + 1.5
-        self.keyboard = (start + int(numpy.argmax(same)) + 2 * reach) * P if same.any() else None
+        self.keyboard = keyboard_top(picture)
         body = picture[TOP // P:min(height * 5 // 6, (self.keyboard or 9999) // P - STATUS // P)]
         for side in (SIDEBAR, RAIL):
             at = side // P
@@ -156,8 +170,13 @@ class Watch:
         found = pieces(tiles)
         found = self.fingers(now, picture, last, changed, numpy.sign(change), found)
         self.lists(now, picture, last, tiles)
-        for piece in found:
-            self.piece(now, piece, picture, last)
+        keys = [self.is_key(piece) for piece in found]
+        for piece, key in zip(found, keys):
+            # One finger darkens one key, and may open a sign over it.
+            if key and sum(keys) <= 2:
+                self.key(now, (piece[1] + piece[3]) / 2 * TILE * P, (piece[0] + piece[2]) / 2 * TILE * P)
+            else:
+                self.piece(now, piece, picture, last)
         if tiles.mean() > 0.12:
             self.look_around(picture)
         self.settle(now)
@@ -171,7 +190,7 @@ class Watch:
             if abs(here) < 0.4 * abs(strength) or now - at > 3.0:
                 self.dot = None
                 self.gone = (x, y, radius, now)
-        near = self.dot[:3] + (now,) if self.dot else getattr(self, 'gone', None)
+        near = (*self.dot[:3], now) if self.dot else self.gone
         rest = []
         for piece in found:
             middle_x, middle_y = (piece[1] + piece[3]) / 2 * TILE, (piece[0] + piece[2]) / 2 * TILE
@@ -180,7 +199,7 @@ class Watch:
                     and numpy.hypot(middle_x - near[0], middle_y - near[1]) < near[2] * 1.6:
                 continue
             circle = None if self.dot else disc(changed, sign, piece)
-            if circle and self.fits(circle[2]):
+            if circle:
                 x, y, radius, way = circle
                 before, inside = self.patch(last, x, y, radius)
                 strength = (self.patch(picture, x, y, radius)[0] - before)[inside].mean()
@@ -190,11 +209,6 @@ class Watch:
                 continue
             rest.append(piece)
         return rest
-
-    def fits(self, radius):
-        """Every drawn finger has one size."""
-        self.radii.append(radius)
-        return True
 
     @staticmethod
     def patch(picture, x, y, radius):
@@ -231,15 +245,18 @@ class Watch:
             self.rolling[name] = (now, 0.5 * usual + 0.5 * abs(way), flicked)
             self.moved.append((now, name))
 
+    def is_key(self, piece):
+        """Whether a change has the size and the place of a key."""
+        top, left, bottom, right = (side * TILE * P for side in piece[:4])
+        return self.keyboard is not None and top >= self.keyboard and 24 <= right - left <= 700 \
+            and 24 <= bottom - top <= 110
+
     def piece(self, now, piece, picture, last):
         """One change: what it says of a touch, and where it belongs."""
         top, left, bottom, right = (side * TILE * P for side in piece[:4])
         x, y = (left + right) / 2, (top + bottom) / 2
         whole = piece[4] * (TILE * P) ** 2 / (self.window[0] * self.window[1])
         region = 'screen' if whole > 0.7 else self.region(x, y)
-        if region == 'keyboard' and right - left <= 700 and bottom - top <= 110:
-            self.key(now, x, y)
-            return
         if region == 'sidebar' and right - left >= self.side * 0.6 and 24 <= bottom - top <= 96 \
                 and now - self.rolling.get('sidebar', (-9.0,))[0] > 0.3 and self.marked(piece, picture, last):
             self.opened(now, y, int((bottom - top) / 2))
