@@ -19,6 +19,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from bench import Bench, BenchError, say  # noqa: E402
+import callbacks  # noqa: E402
 from fixture_host import Log, Machine, check_tools  # noqa: E402
 from herdr1_host import Herdr1Machine  # noqa: E402
 import play  # noqa: E402
@@ -62,6 +63,8 @@ def play_one(bench, machines, log, scenario, trace):
         with trace.open("a", encoding="utf-8") as stream:
             for entry in sorted([*log.entries, *log.notes], key=lambda entry: entry["t"]):
                 stream.write(json.dumps({"scenario": scenario["id"], "try": number, **entry}) + "\n")
+        kept = bench.callbacks(f"{scenario['id']}-{number}")
+        result["marked"] = callbacks.marked_at(callbacks.read(kept)) if kept else None
         tries.append(result)
         say(f"{result['verdict'].upper():7} {scenario['id']} ({result['seconds']} s)", *result["problems"])
         if result["verdict"] == "pass":

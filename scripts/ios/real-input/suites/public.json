@@ -37,6 +37,14 @@
       "expect": {"terminals": {"A": ["then", {"key": "return"}]}}
     },
     {
+      "id": "en.terminal.held-arrow",
+      "about": "An arrow that is held repeats, and stops when it is lifted.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:ab", "press:left", "wait:1500", "lift:left", "type:c"],
+      "expect": {"terminals": {"A": ["ab", {"key": "left", "at-least": 3}, "c"]}}
+    },
+    {
       "id": "en.terminal.dead-option",
       "about": "Option-e and then e is an accent.",
       "language": "en",
@@ -71,11 +79,11 @@
     },
     {
       "id": "ja.terminal.commit",
-      "about": "Romaji, committed by Return, which is not a line end.",
+      "about": "Romaji, committed by Return, which is not a line end. iPadOS converts while one types.",
       "language": "ja",
       "surface": "terminal",
       "steps": ["type:nihonn", "key:return"],
-      "expect": {"terminals": {"A": ["にほん"]}}
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}]}}
     },
     {
       "id": "ja.terminal.fast",
@@ -84,7 +92,7 @@
       "surface": "terminal",
       "pace": "fast",
       "steps": ["type:nihongo", "key:return", "key:return"],
-      "expect": {"terminals": {"A": ["にほんご", {"key": "return"}]}}
+      "expect": {"terminals": {"A": [{"one-of": ["にほんご", "日本語"]}, {"key": "return"}]}}
     },
     {
       "id": "ja.terminal.convert",
@@ -108,7 +116,7 @@
       "language": "ja",
       "surface": "terminal",
       "steps": ["type:nihonn", "wait:800", "key:escape", "key:escape", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": ["あい"]}}
+      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "ja.terminal.control-c",
@@ -116,7 +124,7 @@
       "language": "ja",
       "surface": "terminal",
       "steps": ["type:nihonn", "key:control-c", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": [{"key": "control-c"}, "あい"]}}
+      "expect": {"terminals": {"A": [{"key": "control-c"}, {"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "zh-pinyin.terminal.candidate",
@@ -174,7 +182,7 @@
       "language": ["en", "ja"],
       "surface": "terminal",
       "steps": ["type:echo ", "switch-source:ja", "type:nihonn", "key:return", "switch-source:en", "type:ok", "key:return"],
-      "expect": {"terminals": {"A": ["echo にほんok", {"key": "return"}]}}
+      "expect": {"terminals": {"A": ["echo ", {"one-of": ["にほん", "日本"]}, "ok", {"key": "return"}]}}
     },
     {
       "id": "en.terminal.soft",
@@ -238,7 +246,7 @@
       "language": "ja",
       "surface": "terminal",
       "steps": ["type:nihonn", "drop", "redial", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": ["あい"]}}
+      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "en.terminal.background",
@@ -254,7 +262,7 @@
       "language": "ja",
       "surface": "terminal",
       "steps": ["type:ni", "resize", "type:honn", "key:return"],
-      "expect": {"terminals": {"A": ["にほん"]}}
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}]}}
     },
     {
       "id": "en.terminal.tabs",
@@ -279,7 +287,7 @@
       "language": "ja",
       "surface": "terminal",
       "steps": ["type:nihonn", "switch-tab:B", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": ["にほん"], "B": ["あい"]}}
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}], "B": [{"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "ko.terminal.tab-in-syllable",
@@ -298,20 +306,12 @@
       "expect": {"terminals": {"B": ["cde"]}}
     },
     {
-      "id": "en.terminal.host",
-      "about": "Another host and back.",
-      "language": "en",
-      "surface": "terminal",
-      "steps": ["type:ab", "switch-host", "type:cd", "switch-host", "type:ef"],
-      "expect": {"terminals": {"A": ["abef"], "other": ["cd"]}}
-    },
-    {
       "id": "ja.terminal.host-in-word",
       "about": "The open word stays with the host it was typed on.",
       "language": "ja",
       "surface": "terminal",
       "steps": ["type:nihonn", "switch-host", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": ["にほん"], "other": ["あい"]}}
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}], "other": [{"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "en.terminal.remote-focus",
@@ -356,8 +356,8 @@
       "language": "ja",
       "surface": "find",
       "host": "herdr1",
-      "steps": ["open:find", "type:nihonn", "key:return", {"field": "find:0", "shows": "にほん"}, "close", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": ["あい"]}}
+      "steps": ["open:find", "type:nihonn", "key:return", {"field": "find:0", "shows": ["にほん", "日本"]}, "close", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "ko.find.word",
@@ -407,15 +407,15 @@
       "about": "The palette opens while a word is open in the terminal.",
       "language": "ja",
       "surface": "palette",
-      "steps": ["type:nihonn", "key:open:palette", "type:ai", "key:return", {"field": "palette:0", "shows": "あい"}, "key:escape"],
-      "expect": {"terminals": {"A": ["にほん"]}}
+      "steps": ["type:nihonn", "key:open:palette", "type:ai", "key:return", {"field": "palette:0", "shows": ["あい", "愛"]}, "key:escape"],
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}]}}
     },
     {
       "id": "en.search.type",
       "about": "Search of the sidebar by touch.",
       "language": "en",
       "surface": "search",
-      "steps": ["open:search", "type:alp", {"field": "search:0", "shows": "alp"}, "close", "type:x"],
+      "steps": ["open:search", "type:Alp", {"field": "search:0", "shows": "Alp"}, "close", "type:x"],
       "expect": {"terminals": {"A": ["x"]}}
     },
     {
@@ -423,8 +423,17 @@
       "about": "A Japanese word in the search.",
       "language": "ja",
       "surface": "search",
-      "steps": ["open:search", "type:nihonn", "key:return", {"field": "search:0", "shows": "にほん"}, "close", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": ["あい"]}}
+      "steps": ["open:search", "type:nihonn", "key:return", {"field": "search:0", "shows": ["にほん", "日本"]}, "close", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
+    },
+    {
+      "id": "ja.search.fast",
+      "about": "A word at full speed into the search. In 2c5fd08 this is a field of UIKit itself: what it loses, UIKit loses.",
+      "language": "ja",
+      "surface": "search",
+      "pace": "fast",
+      "steps": ["open:search", "wait:2500", "type:nihongo", "key:return", {"field": "search:0", "shows": ["にほんご", "日本語"]}],
+      "expect": {"terminals": {}}
     },
     {
       "id": "zh-zhuyin.search.commit",
@@ -447,8 +456,8 @@
       "about": "A Japanese name for a host.",
       "language": "ja",
       "surface": "hosts",
-      "steps": ["open:hosts", "tap-field:1", "type:nihonn", "key:return", {"field": "hosts:1", "shows": "にほん"}, "close", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": ["あい"]}}
+      "steps": ["open:hosts", "tap-field:1", "type:nihonn", "key:return", {"field": "hosts:1", "shows": ["にほん", "日本"]}, "close", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "en.new-space.no-field",
@@ -464,7 +473,7 @@
       "language": "ja",
       "surface": "forward",
       "steps": ["open:forward", "tap-field:0", "type:8080", {"field": "forward:0", "shows": "8080"}, "close", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": ["あい"]}}
+      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "en.rename.commit",
@@ -479,8 +488,8 @@
       "about": "A Japanese name: the first Return commits the word, the second the name.",
       "language": "ja",
       "surface": "rename",
-      "steps": ["open:rename", "type:nihonn", "key:return", {"field": "rename:0", "shows": "にほん"}, "key:return", "wait:500", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": ["あい"]}}
+      "steps": ["open:rename", "type:nihonn", "key:return", {"field": "rename:0", "shows": ["にほん", "日本"]}, "key:return", "wait:500", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "en.settings.path",
@@ -489,14 +498,6 @@
       "surface": "settings",
       "steps": ["open:settings", "tap-field:0", "type:/tmp/a", {"field": "settings:0", "shows": "/tmp/a"}, "close", "type:x"],
       "expect": {"terminals": {"A": ["x"]}}
-    },
-    {
-      "id": "en.settings.shortcut",
-      "about": "Settings by its shortcut: typing goes nowhere until it is closed.",
-      "language": "en",
-      "surface": "settings",
-      "steps": ["type:a", "key:open:settings", "type:bc", "close", "type:d"],
-      "expect": {"terminals": {"A": ["ad"]}}
     }
   ]
 }

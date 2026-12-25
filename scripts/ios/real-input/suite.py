@@ -129,6 +129,7 @@ class Checker:
             return self.add(where, "`steps` has to be a list with at least one step")
         self.steps(where, steps, languages, entry.get("host", "herdr2"))
         self.one_keyboard(where, steps)
+        self.one_copy(where, steps)
         self.expect(where, entry.get("expect"))
 
     def choice(self, where, entry, key, allowed, default):
@@ -160,6 +161,11 @@ class Checker:
             if host == "herdr2" and (verb in ("remote-focus", "popup", "popup-gone")
                                      or step in ("open:find", "press:open:find", "key:open:find")):
                 self.add(spot, f"{step!r} needs `\"host\": \"herdr1\"`: Herdr 2 has none")
+
+    def one_copy(self, where, steps):
+        copies = [step for step in steps if isinstance(step, str) and step.startswith("clipboard:")]
+        if len(copies) > 1:
+            self.add(where, "one scenario has one `clipboard:`: the app gets the text when it starts")
 
     def one_keyboard(self, where, steps):
         verbs = {step.partition(":")[0] for step in steps if isinstance(step, str)}
@@ -200,8 +206,8 @@ class Checker:
         found = FIELD.match(name) if isinstance(name, str) else None
         if not found or int(found[2]) >= SURFACES.get(found[1], 0):
             self.add(where, f"no field {name!r}; a field is `find:0`, `hosts:1`")
-        if not isinstance(text, str):
-            self.add(where, f"what {name!r} shows has to be a string")
+        if not isinstance(text, str) and not is_choice(text):
+            self.add(where, f"what {name!r} shows has to be a string, or a list of the strings that are right")
 
     def expect(self, where, expect):
         if not isinstance(expect, dict):
@@ -225,10 +231,19 @@ class Checker:
             return True
         if not isinstance(item, dict):
             return False
+        if set(item) == {"one-of"}:
+            return is_choice(item["one-of"])
         if set(item) == {"paste"}:
             return isinstance(item["paste"], str)
+        if "at-least" in item:
+            return set(item) == {"key", "at-least"} and isinstance(item["key"], str) \
+                and isinstance(item["at-least"], int) and item["at-least"] > 0
         return set(item) in ({"key"}, {"key", "state"}) and isinstance(item["key"], str) and \
             item.get("state", "repeat") in ("repeat", "lift")
+
+
+def is_choice(value):
+    return isinstance(value, list) and 2 <= len(value) <= 6 and all(isinstance(text, str) for text in value)
 
 
 def languages_of(entry):

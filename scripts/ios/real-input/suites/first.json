@@ -9,7 +9,7 @@
       "language": "ja",
       "surface": "terminal",
       "steps": ["type:nihonn", "press:return", "lift:return"],
-      "expect": {"terminals": {"A": ["にほん"]}}
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}]}}
     },
     {
       "id": "en.terminal.hello",
