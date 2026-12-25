@@ -108,15 +108,17 @@ fn issue_2154_only_what_lies_too_deep_moves() {
     };
     assert_eq!(drawn(&line(LEVELS)), line(LEVELS));
 
-    // Two nodes too many; the last one is also the root's second child, with
-    // a child of its own.
+    // Two nodes too many. The last one, which has a child of its own, is also
+    // in a second box of the root, two levels down.
     let last = LEVELS + 1;
+    let (own, short) = (last + 1, last + 2);
     let mut lists = line(last + 1);
-    lists[0].push(last);
-    lists[last].push(last + 1);
-    lists.push(Vec::new());
+    lists[0] = vec![short, 1];
+    lists[last].push(own);
+    lists.extend([vec![], vec![last]]);
     let drawn = drawn(&lists);
-    assert_eq!(drawn[0], [1, last, last + 1]);
-    assert_eq!(drawn[LEVELS - 1], [LEVELS, last, last + 1]);
-    assert!(drawn[LEVELS..].iter().all(Vec::is_empty));
+    assert_eq!(drawn[0], [short, 1]);
+    assert_eq!(drawn[short], [last, own]);
+    assert_eq!(drawn[LEVELS - 1], [LEVELS, last, own]);
+    assert!(drawn[LEVELS..short].iter().all(Vec::is_empty));
 }
