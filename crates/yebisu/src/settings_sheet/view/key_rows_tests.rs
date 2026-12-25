@@ -306,13 +306,14 @@ fn escape_closes_the_editor_first_and_nothing_is_saved(cx: &mut TestAppContext) 
     tap(cx, "key-rows-new");
     tap(cx, "key-editor-text");
     type_into(&view, cx, 2, "hunter2");
-    view.update_in(cx, |app, window, cx| app.settings_escape(window, cx));
+    // A hardware keyboard's Escape, which the field with the focus sees first.
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     view.read_with(cx, |app, _| {
         assert!(app.settings_modal && app.shell.key_rows.page.editor.is_none());
     });
     cx.simulate_input("x");
-    view.update_in(cx, |app, window, cx| app.settings_escape(window, cx));
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!view.read_with(cx, |app, _| app.settings_modal));
     assert!(!root.join("yebisu-key-rows.json").exists());

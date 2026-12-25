@@ -259,6 +259,24 @@ fn issue_2082_a_swipe_on_the_arrow_key_sends_that_arrow(cx: &mut TestAppContext)
     assert_eq!(sent(&view, cx, &replies), []);
 }
 
+/// A trackpad's click has no swipe: it presses the arrow under it, once.
+#[gpui::test]
+fn a_click_presses_the_arrow_under_the_pointer(cx: &mut TestAppContext) {
+    let (view, cx, replies) = bare(cx, 1376.);
+    for (id, code) in [
+        ("status-key-up", ClientKeyCode::Up),
+        ("status-key-down", ClientKeyCode::Down),
+        ("status-key-left", ClientKeyCode::Left),
+        ("status-key-right", ClientKeyCode::Right),
+        ("status-key-enter", ClientKeyCode::Enter),
+    ] {
+        let at = bounds(cx, id).center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(sent(&view, cx, &replies), [down(code, 0)], "{id}");
+    }
+}
+
 /// Issue 2082: held, it repeats; lifted, it stops.
 #[gpui::test]
 fn issue_2082_a_held_arrow_repeats_until_the_lift(cx: &mut TestAppContext) {
