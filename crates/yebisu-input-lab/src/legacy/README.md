@@ -17,11 +17,13 @@ compared:
 
 - whether the app took a press, and whether the input source sees it first;
 - everything the peer received, in order, with pane and connection;
-- the text of every field, the marked text, the composition;
+- the text of every field, the marked text, the text before the caret, the
+  composition;
 - `accepts_text_input`, the focused element, the destination, `ready`;
 - the fence, tap hold, Find's `paused` and `needs_request`, the closing press,
   `palette.retiring`, `retirement.reason`, `navigating`, `restore_keys`,
   `needs_focus`, `consumed`, `preparing`, the status line;
+- what waits behind a paste or a size, and the latch of the key band;
 - requests for the software keyboard and for a new text view.
 
 The iOS-only code ran too: native_retirement.rs, the iOS half of
@@ -30,13 +32,18 @@ host against a stand-in for the two retirement calls of herdr-uikit.
 
 | Runs | Agree | Calls compared |
 |---|---|---|
-| A shortest run to each distinct outcome of a search, and to each fault at a person's pace, all on `Timing::Pad` | 3629 of 3629 | 34075 |
-| Random, 4 to 25 steps, on a seed the port was not corrected with; 2671 on `Pad`, 635 on `Queued`, 694 on `AtOnce` | 3999 of 4000 | 112607 |
+| A shortest run to each distinct outcome of a search, and to each fault at a person's pace, all on `Timing::Pad` | 3922 of 3922 | 36167 |
+| Random, 4 to 25 steps, on a seed the port was not corrected with; 2675 on `Pad`, 658 on `Queued`, 667 on `AtOnce` | 3998 of 4000 | 113110 |
 
-The one that differs holds Command-V while Find opens: the application pastes
-into Find with each repeat, and the lab has no paste into a field.
+The two that differ:
 
-`legacy walks <count> <seed> <longest>` and `legacy outcomes <limit>` print the
+- Command-V is held while the palette opens. The application pastes into its
+  field with each repeat, and the lab has no paste into a field.
+- Two resizes while the window has no room for the terminal. A resize in the
+  lab always gives a new size; the test's window has two heights and came back
+  to the first, which the host knew. With one or three resizes they agree.
+
+`legacy record <steps>`, `legacy walks <count> <seed> <longest>` and `legacy outcomes <limit>` print the
 runs (4000 4711 20, and 30000). The checkout is not part of the repository.
 
 @MUTANTS@
@@ -53,6 +60,11 @@ runs (4000 4711 20, and 30000). The checkout is not part of the repository.
   on one. UIKit inserts such a text for Return after a dead key.
 - A window too small for the terminal asks the host for no size.
 
+Two mistakes of the lab made this version look wrong or right where it is not,
+and are repaired: `Letters` offered the key band although a hardware keyboard
+hides it, and `Machine::drains` makes UIKit deliver what it holds unless a
+version says no. Nothing in 2c5fd08 does that.
+
 ## What the comparison cannot show
 
 A wrong assumption that the port and the test share passes unseen. One did: both
@@ -64,6 +76,10 @@ They still share these:
   only while a key is held, or, for Find, inside a callback; it never reports a
   stale press ledger or a request interrupted by another callback, and the
   release of a held key always reaches GPUI.
+- **Korean.** 2c5fd08 keeps no text of the terminal, so UIKit finds no syllable
+  before the caret. In the lab herdr-uikit then sends Backspace to the program
+  and the longer syllable after it (F23, F24). That is right wherever the
+  program deletes one character for a Backspace.
 - **Frames settle.** Between two steps several frames are drawn and the 33 ms
   poll has run. What happens inside those 10 to 50 ms is not shown: the reader
   and the drawn copy disagreeing, Find's one or two frames until its

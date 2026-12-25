@@ -35,6 +35,7 @@ fn app(app: &App) -> Value {
         "open": app.open.iter().map(|open| open.surface.name()).collect::<Vec<_>>(),
         "background": app.background,
         "small": app.small,
+        "hardware": app.hardware,
     })
 }
 
