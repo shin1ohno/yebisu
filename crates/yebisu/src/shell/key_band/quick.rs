@@ -10,6 +10,7 @@ use crate::{
         style::{color, metric, radius, text, tint},
         text_size::TextPoints as _,
     },
+    terminal_input::Destination,
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, HitboxBehavior, MouseButton, Pixels, Role,
@@ -29,9 +30,21 @@ const ARROW_COLUMN: f32 = 24.0;
 #[derive(Debug, Default)]
 pub(crate) struct QuickState {
     flick: Flick,
-    /// The key's size and where the finger is on it.
-    finger: Option<((f32, f32), (f32, f32))>,
+    /// `None` between two touches, and for the rest of a touch that lost its
+    /// key or its terminal.
+    finger: Option<Finger>,
     timer: Option<Task<()>>,
+}
+
+#[derive(Clone, Debug)]
+struct Finger {
+    /// The key's size.
+    size: (f32, f32),
+    /// Where the finger is on it.
+    at: (f32, f32),
+    /// The terminal that it presses for: the first one there since the
+    /// finger landed (none between two frames).
+    destination: Option<Destination>,
 }
 
 impl Smoke {
@@ -203,22 +216,56 @@ impl Smoke {
         let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let at = event.position - bounds.origin;
         let at = (f32::from(at.x), f32::from(at.y));
-        match event.phase {
-            TouchPhase::Started | TouchPhase::Moved => {
-                let timer = self.shell.frame.quick.flick.touch(size, at);
-                self.shell.frame.quick.finger = Some((size, at));
-                self.set_flick_timer(timer, window, cx);
+        let now = self.quick_destination();
+        let destination = match event.phase {
+            TouchPhase::Started => now,
+            TouchPhase::Moved | TouchPhase::Ended if self.still_aimed(&now) => {
+                let finger = self.shell.frame.quick.finger.take();
+                finger.and_then(|finger| finger.destination)
             }
-            TouchPhase::Ended => {
-                let arrow = self.shell.frame.quick.flick.release(size, at);
+            _ => {
                 self.shell.frame.quick = QuickState::default();
-                if let Some(arrow) = arrow {
-                    self.press_quick_key(arrow.id(), window, cx);
-                }
+                cx.notify();
+                return;
             }
-            TouchPhase::Cancelled => self.shell.frame.quick = QuickState::default(),
+        };
+        if event.phase == TouchPhase::Ended {
+            let arrow = self.shell.frame.quick.flick.release(size, at);
+            self.shell.frame.quick = QuickState::default();
+            if let Some(arrow) = arrow {
+                self.press_quick_key(arrow.id(), window, cx);
+            }
+        } else {
+            let timer = self.shell.frame.quick.flick.touch(size, at);
+            self.shell.frame.quick.finger = Some(Finger {
+                size,
+                at,
+                destination,
+            });
+            self.set_flick_timer(timer, window, cx);
         }
         cx.notify();
+    }
+
+    fn quick_destination(&mut self) -> Option<Destination> {
+        self.input_transition(|app| {
+            app.refresh_terminal_input();
+            app.terminal.input.destination.clone()
+        })
+    }
+
+    /// Whether a finger is on the arrow key and `now` is the terminal that it
+    /// began to press for: a held arrow must not move the choice in a
+    /// question that came up under the finger.
+    fn still_aimed(&mut self, now: &Option<Destination>) -> bool {
+        let Some(finger) = &mut self.shell.frame.quick.finger else {
+            return false;
+        };
+        if finger.destination.is_none() {
+            finger.destination.clone_from(now);
+            return true;
+        }
+        now.is_none() || *now == finger.destination
     }
 
     fn set_flick_timer(&mut self, timer: Timer, window: &mut Window, cx: &mut Context<Self>) {
@@ -235,13 +282,14 @@ impl Smoke {
     }
 
     fn repeat_flick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((size, at)) = self.shell.frame.quick.finger else {
-            return;
-        };
-        if !self.quick_keys_usable() {
+        let now = self.quick_destination();
+        if !self.quick_keys_usable() || !self.still_aimed(&now) {
             self.shell.frame.quick = QuickState::default();
             return;
         }
+        let Some(Finger { size, at, .. }) = self.shell.frame.quick.finger.clone() else {
+            return;
+        };
         let (arrow, timer) = self.shell.frame.quick.flick.fire(size, at);
         if let Some(arrow) = arrow {
             self.press_quick_key(arrow.id(), window, cx);
