@@ -1,22 +1,13 @@
-//! What a Herdr 1 server hears of the colors terminals are drawn with.
-use crate::{app::Smoke, mock_peer, settings::SettingsHost, theme_picker::Palette};
+//! A Herdr 1 server hears nothing of the colors terminals are drawn with. The
+//! pinned protocol does not say whether it keeps them for each client, so
+//! looking at a host from here could change the colors on another screen.
+use crate::{app::Smoke, mock_peer, theme_picker::Palette};
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use sheprd_client::protocol::{
-    ClientHostAppearance, ClientHostColor, ClientHostDefaultColorKind as Kind,
-    ClientHostThemeUpdate as Update, ClientMessage,
-};
+use sheprd_client::protocol::{ClientHostThemeUpdate as Update, ClientMessage};
 use std::{
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
-
-const fn rgb(r: u8, g: u8, b: u8) -> ClientHostColor {
-    ClientHostColor { r, g, b }
-}
-
-fn default(kind: Kind, color: ClientHostColor) -> Update {
-    Update::DefaultColor { kind, color }
-}
 
 fn poll(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
@@ -74,85 +65,13 @@ fn connect(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Receiver<ClientM
     wire
 }
 
-/// herdr-app #122 and #285: programs in a pane hear the background, and
-/// light or dark, from the server, which knows only what the client says.
+/// herdr-app #122 and #285, until the server is known to keep them apart.
 #[gpui::test]
-fn issue_122_a_server_hears_the_colors_and_each_change(cx: &mut TestAppContext) {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../target/host-theme-{}", std::process::id()));
-    let settings = SettingsHost::open(root.clone()).unwrap_or_else(|e| panic!("{e}"));
+fn issue_122_looking_at_a_shared_host_sends_it_no_colors(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    view.update(cx, |this, _| {
-        this.settings = Some(settings);
-        this.select_host("host-theme");
-    });
+    view.update(cx, |this, _| this.select_host("host-theme"));
     let wire = connect(&view, cx);
-    let first = updates(&view, cx, &wire);
-    assert_eq!(
-        first[..3],
-        [
-            Update::Appearance(ClientHostAppearance::Dark),
-            default(Kind::Foreground, rgb(0xd8, 0xde, 0xe9)),
-            default(Kind::Background, rgb(0x10, 0x14, 0x19)),
-        ]
-    );
-    let [_, _, _, Update::PaletteColors(palette)] = &first[..] else {
-        panic!("one palette after the defaults: {first:?}");
-    };
-    assert_eq!(palette.len(), 256);
-    assert_eq!(palette[1], (1, rgb(0xbf, 0x61, 0x6a)));
-
-    let choose = |cx: &mut VisualTestContext, palette| {
-        view.update(cx, |this, cx| this.choose_local_theme(palette, cx));
-    };
-    choose(cx, Palette::HighContrast);
-    let black = [
-        default(Kind::Foreground, rgb(0xff, 0xff, 0xff)),
-        default(Kind::Background, rgb(0, 0, 0)),
-    ];
-    assert_eq!(updates(&view, cx, &wire), black);
-    choose(cx, Palette::HighContrast);
-    assert_eq!(updates(&view, cx, &wire), [], "the same again");
-
-    // A new connection knows nothing yet.
-    let wire = connect(&view, cx);
-    let again = updates(&view, cx, &wire);
-    assert_eq!(again.len(), 4, "{again:?}");
-    assert_eq!(again[1..3], black);
-    drop(view);
-    // Nothing polls the settings here, so nothing may have been written.
-    let _ = std::fs::remove_dir_all(root);
-}
-
-/// A host in the sidebar, not on screen, has running programs too.
-#[gpui::test]
-fn issue_285_a_host_off_screen_hears_a_change(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    view.update(cx, |this, _| this.select_host("host-theme-hidden"));
-    let wire = connect(&view, cx);
-    assert_eq!(updates(&view, cx, &wire).len(), 4);
-    let handle = view.update(cx, |this, _| {
-        let handle = this.terminal.link.handle.clone();
-        this.select_host("host-theme-shown");
-        this.local_theme = Palette::HighContrast;
-        handle.unwrap_or_else(|| panic!("handle"))
-    });
-    for _ in 0..3 {
-        poll(&view, cx);
-    }
-    handle
-        .set_focus("boot-v1", false)
-        .unwrap_or_else(|e| panic!("sentinel: {e}"));
-    let mut heard = 0;
-    loop {
-        match wire
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap_or_else(|e| panic!("wire: {e}"))
-        {
-            ClientMessage::ClientShellHostTheme { .. } => heard += 1,
-            ClientMessage::ClientShellFocus { focused: false } if heard > 0 => break,
-            _ => {}
-        }
-    }
-    assert_eq!(heard, 2, "foreground and background");
+    assert_eq!(updates(&view, cx, &wire), []);
+    view.update(cx, |this, _| this.local_theme = Palette::HighContrast);
+    assert_eq!(updates(&view, cx, &wire), [], "after a change of theme");
 }

@@ -2,7 +2,6 @@ pub(crate) mod copies;
 mod core_size;
 mod cursor_blink;
 mod empty_state;
-mod host_theme;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
 mod loading;
@@ -63,8 +62,6 @@ pub(crate) struct TerminalView {
     /// The cell at the font's own size, while the tab is drawn smaller.
     pub(crate) own_size: own_size::OwnSize,
     pub(crate) blink: cursor_blink::CursorBlink,
-    /// What its Herdr 1 server knows of the theme (`host_theme.rs`).
-    pub(crate) host_theme: Option<host_theme::Told>,
     pub(crate) canvas_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     /// Where each pane's name was painted last, on its border and above it.
     pub(crate) name_bounds: Vec<(String, gpui::Bounds<gpui::Pixels>)>,
@@ -331,7 +328,6 @@ impl Smoke {
         for hidden in self.board.hidden.values_mut() {
             hidden.report_surface_focus(false);
         }
-        self.report_host_themes();
         self.sync_handoff();
         if self.terminal.reconnect.suspended {
             return;
@@ -771,6 +767,9 @@ impl Smoke {
 #[path = "terminal_view_tests/design.rs"]
 mod design_tests;
 
+#[cfg(test)]
+#[path = "terminal_view_tests/host_theme.rs"]
+mod host_theme_tests;
 #[cfg(test)]
 #[path = "terminal_view_tests/loading.rs"]
 mod loading_tests;
