@@ -93,6 +93,8 @@ pub struct Token {
     /// The program wanted releases when it was typed.
     pub release: bool,
     pub undone: Undone,
+    /// It is to stand in one character with the letter before it.
+    pub joins: bool,
 }
 
 impl Token {
@@ -101,6 +103,16 @@ impl Token {
     fn is_a_place(&self) -> bool {
         matches!(self.what, What::Key(_)) && self.undone == Undone::With
     }
+}
+
+/// Where a Korean word stands. Two letters make a syllable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Word {
+    /// Something else happened since: UIKit may go on with it or not.
+    Unknown,
+    #[default]
+    Begins,
+    First,
 }
 
 /// Whether a Delete took a character back before it arrived.
@@ -128,6 +140,8 @@ pub struct Ghost {
     /// Fields in which an arrow moved the caret: what is typed next stands
     /// anywhere.
     pub moved: Vec<Spot>,
+    /// How many letters of a Korean syllable are typed here.
+    pub word: Word,
     /// A field whose text is selected: what is typed next takes its place.
     pub selected: Vec<Spot>,
 }
@@ -236,6 +250,7 @@ impl Ghost {
             control,
             composes: false,
             undone: Undone::No,
+            joins: false,
             // A character has no release.
             release: self.asks && (control || matches!(what, What::Key(_))),
         });
@@ -255,6 +270,31 @@ impl Ghost {
     pub fn composes(&mut self) {
         if let Some(token) = self.tokens.last_mut() {
             token.composes = true;
+        }
+    }
+
+    /// A Korean letter is typed. The second of a syllable is to join the first.
+    pub fn joins(&mut self) {
+        self.word = match self.word {
+            Word::Unknown => Word::Unknown,
+            Word::Begins => Word::First,
+            Word::First => {
+                if let Some(token) = self.tokens.last_mut() {
+                    token.joins = true;
+                }
+                Word::Begins
+            }
+        };
+    }
+
+    /// The input source got the letter. `alone`: it begins a syllable.
+    pub fn joined(&mut self, char: char, alone: bool, faults: &mut Vec<Fault>) {
+        let mut tokens = self.tokens.iter_mut();
+        if let Some(token) = tokens.find(|token| token.what == What::Char(char))
+            && std::mem::take(&mut token.joins)
+            && alone
+        {
+            faults.push(Fault::Raw);
         }
     }
 
@@ -513,6 +553,7 @@ impl Ghost {
                 control: false,
                 composes: false,
                 undone: Undone::No,
+                joins: false,
                 release: false,
             });
         }

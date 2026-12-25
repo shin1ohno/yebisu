@@ -5,7 +5,7 @@ use yebisu_input::{Item, Mods, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
-    ghost::{FILLED, Fault, Ghost, State, Way, What},
+    ghost::{FILLED, Fault, Ghost, State, Way, What, Word},
     letters::{GAP, Letters, letters, marked},
     machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
@@ -145,6 +145,16 @@ impl<M: Machine> Sim<M> {
         let mut events = Vec::new();
         let mut faults = Vec::new();
         let before = self.app.cursor();
+        let types = |key: Key| key.is_letter();
+        if !matches!(step, Step::Lift(_) | Step::SoftLetter)
+            && !matches!(step, Step::Press(key) if types(key))
+            && (step.is_by_hand() || step == Step::Resign || matches!(step, Step::Told(_)))
+        {
+            self.ghost.word = match step {
+                Step::SwitchSource | Step::SwitchKorean => Word::Begins,
+                _ => Word::Unknown,
+            };
+        }
         if step.is_by_hand() && !matches!(step, Step::Lift(_)) {
             self.uikit.overdue = self.uikit.tell || self.untold();
         }
@@ -184,6 +194,9 @@ impl<M: Machine> Sim<M> {
                     *place = cursor;
                 }
             }
+        }
+        if !stays(before) {
+            self.ghost.word = Word::Begins;
         }
         if !stays(before) {
             self.maybe_armed = self.prefix_waits;
@@ -331,6 +344,9 @@ impl<M: Machine> Sim<M> {
                 self.typed_accent();
                 if !self.soft_chord(cursor, char, control) {
                     self.ghost.typed_with(What::Char(char), cursor, control);
+                }
+                if self.uikit.source == Source::Syllables && !control {
+                    self.ghost.joins();
                 }
                 self.typed_nowhere(cursor);
                 self.latched &= composing;
