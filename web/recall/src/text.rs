@@ -1,35 +1,18 @@
-//! Finding words: in the lines of the night, and on the screen being shown.
+//! Finding words: in the night's index files, and on the screen being shown.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use std::{ops::Range, sync::Arc};
 use yebisu_recall::{
+    Result,
+    index::{Hit, Source},
     model::{Moment, Place, TerminalUid},
     normal::{fold, normalize},
     screen::Screen,
 };
 
-/// A line as the file stores it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Line {
-    pub at: u64,
-    pub seq: u64,
-    pub until: u64,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub joins: bool,
-}
-
-/// All lines of one terminal, folded into one text.
-pub struct Text {
-    uid: TerminalUid,
-    lines: Vec<Line>,
-    folded: String,
-    /// Where each line begins in `folded`.
-    starts: Vec<usize>,
-}
-
 /// A line of the answer; `from` and `to` count UTF-16 units, as the page does.
 #[derive(Debug, Serialize)]
-pub struct Hit {
+pub struct Shown {
     pub uid: TerminalUid,
     pub at: Moment,
     pub seq: u64,
@@ -37,61 +20,50 @@ pub struct Hit {
     pub text: String,
     pub from: usize,
     pub to: usize,
+    /// Whether the line goes on before and behind `text`.
+    pub cut: (bool, bool),
 }
 
-impl Text {
-    pub fn new(uid: TerminalUid, lines: Vec<Line>) -> Self {
-        let mut folded = String::new();
-        let mut starts = Vec::with_capacity(lines.len());
-        for line in &lines {
-            starts.push(folded.len());
-            fold(&line.text, &mut folded);
-        }
-        Self { uid, lines, folded, starts }
-    }
-
-    /// Calls `found` with every line that has the folded `words`, each once.
-    pub fn find(&self, words: &str, mut found: impl FnMut(Hit)) {
-        let mut from = 0;
-        while let Some(at) = self.folded.get(from..).and_then(|rest| rest.find(words)) {
-            let (begin, end) = (from + at, from + at + words.len());
-            let first = self.starts.partition_point(|start| *start <= begin) - 1;
-            let last = self.starts.partition_point(|start| *start < end) - 1;
-            let joined = self.lines[first..last].iter().all(|line| line.joins);
-            if joined {
-                found(self.hit(first, last, begin, end));
-                // One hit a line is enough: go on behind it.
-                from = self.starts.get(last + 1).copied().unwrap_or(self.folded.len());
-            } else {
-                from = begin + self.folded[begin..].chars().next().map_or(1, char::len_utf8);
-            }
+impl From<&Hit> for Shown {
+    fn from(hit: &Hit) -> Self {
+        let Place { uid, at, seq } = hit.place();
+        let units = |to: usize| {
+            let before = hit.text.get(..to).unwrap_or_default();
+            before.encode_utf16().count()
+        };
+        Self {
+            uid,
+            at,
+            seq,
+            until: hit.until,
+            from: units(hit.found.start),
+            to: units(hit.found.end),
+            text: hit.text.clone(),
+            cut: hit.cut,
         }
     }
+}
 
-    fn hit(&self, first: usize, last: usize, begin: usize, end: usize) -> Hit {
-        // The whole match was on the screen when its latest line was.
-        let latest = (first..=last).max_by_key(|at| (self.lines[*at].at, self.lines[*at].seq));
-        let line = &self.lines[latest.unwrap_or(first)];
-        let mut text = String::new();
-        for line in &self.lines[first..=last] {
-            text.push_str(&line.text);
-            text.push(' ');
-        }
-        text.pop();
-        let skip = begin - self.starts[first];
-        let span = normalize(&text)
-            .source(skip..skip + (end - begin))
-            .unwrap_or(0..0);
-        let units = |text: &str| text.encode_utf16().count();
-        Hit {
-            uid: self.uid,
-            at: Moment(line.at),
-            seq: line.seq,
-            until: Moment(line.until),
-            from: units(&text[..span.start]),
-            to: units(&text[..span.end]),
-            text,
-        }
+/// An index file inside the night's bytes.
+pub struct Inside {
+    bytes: Arc<[u8]>,
+    part: Range<usize>,
+}
+
+impl Inside {
+    pub fn new(bytes: &Arc<[u8]>, part: Range<usize>) -> Self {
+        let bytes = bytes.clone();
+        Self { bytes, part }
+    }
+}
+
+impl Source for Inside {
+    fn len(&self) -> u64 {
+        self.bytes[self.part.clone()].len() as u64
+    }
+
+    fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<()> {
+        self.bytes[self.part.clone()].read_at(offset, out)
     }
 }
 

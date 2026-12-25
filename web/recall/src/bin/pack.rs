@@ -3,11 +3,12 @@
 //!
 //! ```text
 //! pack OUT.bin [--from MS] [--to MS] [--host NAME] [--offset MINUTES]
-//!      [--without TERMINAL]... FOLDER...
+//!      [--without TERMINAL]... [--lines FILE] FOLDER...
 //! ```
 //!
 //! Prints the report as text. The recordings are not encrypted in the file:
-//! whoever opens the page can read all of them.
+//! whoever opens the page can read all of them. FILE gets every line of text
+//! that is in them, to be read before the page is shown to anybody.
 
 use std::{
     error::Error,
@@ -19,6 +20,7 @@ use std::{
 use yebisu_recall::{
     Result,
     extract::{Extractor, Line},
+    index::Builder,
     model::{Entry, Event, Moment, Place, Record, TerminalUid},
     replay::{Loaded, Player},
     report::{self, Known, plain},
@@ -51,7 +53,7 @@ fn main() -> ExitCode {
 
 fn run() -> std::result::Result<(), Box<dyn Error>> {
     let (mut from, mut to, mut host, mut offset) = (None, None, String::new(), 0);
-    let mut without = Vec::new();
+    let (mut without, mut read_first) = (Vec::new(), None);
     let mut paths = Vec::new();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -61,6 +63,7 @@ fn run() -> std::result::Result<(), Box<dyn Error>> {
             "--to" => to = Some(Moment(value()?.parse()?)),
             "--host" => host = value()?,
             "--without" => without.push(value()?),
+            "--lines" => read_first = Some(value()?),
             "--offset" => offset = value()?.parse()?,
             _ => paths.push(PathBuf::from(argument)),
         }
@@ -99,6 +102,14 @@ fn run() -> std::result::Result<(), Box<dyn Error>> {
     let report = report::night(&mut night, from, to)?;
     print!("{}", plain::render(&report, offset));
 
+    if let Some(path) = read_first {
+        let lines = night.tapes.iter().flat_map(|tape| {
+            let name = tape.known.record.name.as_deref().unwrap_or_default();
+            tape.lines.iter().map(move |line| format!("{name}\t{}\n", line.text))
+        });
+        fs::write(path, lines.collect::<String>())?;
+    }
+
     let mut parts = Vec::new();
     let mut part = |bytes: &[u8]| {
         let at = parts.len() as u64;
@@ -106,7 +117,7 @@ fn run() -> std::result::Result<(), Box<dyn Error>> {
         Part(at, bytes.len() as u64)
     };
     let mut terminals = Vec::new();
-    let mut text = Vec::new();
+    let (mut index, mut files) = (Builder::new()?, Vec::new());
     for tape in &night.tapes {
         let Known { uid, record, .. } = &tape.known;
         terminals.push(Shown {
@@ -117,16 +128,19 @@ fn run() -> std::result::Result<(), Box<dyn Error>> {
             }),
             segments: tape.files.iter().map(|file| part(file)).collect(),
         });
-        let lines = tape.lines.iter().map(|line| {
-            serde_json::json!({
-                "at": line.place.at, "seq": line.place.seq, "until": line.until,
-                "text": line.text, "joins": line.joins_next,
-            })
-        });
-        let lines: Vec<_> = lines.collect();
-        text.push((*uid, lines));
+        let origin = record.origin;
+        for (at, line) in tape.lines.iter().enumerate() {
+            index.push(origin, line)?;
+            // Lines that belong together stay in one file.
+            if index.is_full() && !line.joins_next && at + 1 < tape.lines.len() {
+                files.push(std::mem::replace(&mut index, Builder::new()?).finish()?);
+            }
+        }
     }
-    let text = part(&serde_json::to_vec(&text)?);
+    if !index.is_empty() {
+        files.push(index.finish()?);
+    }
+    let text = files.iter().map(|file| part(file)).collect();
     let count: usize = night.tapes.iter().map(|tape| tape.lines.len()).sum();
     let file = write(&Head { report, terminals, text }, &parts)?;
     fs::write(out, &file)?;
@@ -171,7 +185,6 @@ fn read(folder: &Path, host: &str) -> std::result::Result<Tape, Box<dyn Error>> 
     if let Some(mut extractor) = extractor {
         extractor.flush(last, &mut |line| tape.lines.push(line));
     }
-    tape.lines.sort_by_key(|line| line.place);
     Ok(tape)
 }
 

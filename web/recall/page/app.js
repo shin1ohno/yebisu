@@ -7,7 +7,7 @@
   const GROUPS = [["unwatched", "見張りが止まった時間", "failed"], ["waits", "あなたの返事待ち", "wait"], ["failed", "失敗", "failed"], ["stopped", "途中で止まった", "failed"], ["ended", "終わったが結果は不明", "other"], ["finished", "完了", "finished"], ["working", "作業中", "other"], ["other", "その他", "other"]];
   const COUNTS = [["waits", "返事待ち", "wait"], ["failed", "失敗", "failed"], ["finished", "完了", "finished"]];
   const STATES = { working: "作業中", waits: "返事待ち", idle: "待機", failed: "失敗", ended: "終了", gap: "記録なし" };
-  const DAMAGE = { gap: "この時刻の出力は、すべては記録できていない可能性があります", unreadable: "この時刻の記録は読めません" };
+  const DAMAGE = { gap: "この時刻の出力は、すべては記録できていない可能性があります", unreadable: "この時刻の記録は読めません", unread: "この時刻に欠けがあるかどうかは、まだ分かりません" };
   let night, report, now = { uid: null, at: 0, span: [0, 0] }, playing = false, speed = 8, texts = [], painter;
 
   const terminal = (uid) => night.terminals.find((one) => one.uid === uid);
@@ -104,10 +104,10 @@
     const words = $("q").value.trim(), out = $("found");
     if (!words) { out.textContent = ""; return morning(); }
     const start = performance.now(), answer = Engine.call("search", { words, limit: 200 }), took = performance.now() - start;
-    out.textContent = `${answer.more ? "200 件以上" : `${answer.hits.length} 件`}・${took < 1 ? "1 ミリ秒未満" : `${took.toFixed(took < 10 ? 1 : 0)} ミリ秒`}`;
+    out.textContent = `${answer.more ? `${answer.counted ? "" : "約 "}${(answer.hits.length + answer.more).toLocaleString("ja")} 件のうち新しい ${answer.hits.length} 件` : `${answer.hits.length} 件`}・${took < 1 ? "1 ミリ秒未満" : `${took.toFixed(took < 10 ? 1 : 0)} ミリ秒`}`;
     $("list").replaceChildren(...answer.hits.map((hit) => {
       const line = element("q"), from = Math.max(0, hit.from - 60);
-      line.append((from ? "…" : "") + hit.text.slice(from, hit.from), element("mark", { textContent: hit.text.slice(hit.from, hit.to) }), hit.text.slice(hit.to, hit.to + 160));
+      line.append((from || hit.cut[0] ? "…" : "") + hit.text.slice(from, hit.from), element("mark", { textContent: hit.text.slice(hit.from, hit.to) }), hit.text.slice(hit.to, hit.to + 160));
       return opens(element("button", { className: "row" }, element("time", { textContent: clock(hit.at) }), element("span", {}, element("b", { textContent: terminal(hit.uid).name }), line)), hit, words);
     }));
     if (!answer.hits.length) $("list").append(element("p", { className: "none", textContent: "この記録の画面には出ていません。" }));

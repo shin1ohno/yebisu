@@ -4,14 +4,14 @@
 use crate::{
     bundle::{self, Head},
     cells,
-    text::{self, Hit, Line, Mark, Text},
+    text::{self, Inside, Mark},
 };
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, sync::Arc};
 use yebisu_recall::{
     Error, Result,
+    index::{Hunt, IndexFile, Limits, Query},
     model::{Moment, TerminalUid},
-    normal::fold,
     replay::{Known, Player, Source},
     segment::{self, Segment},
 };
@@ -70,8 +70,10 @@ struct Shown<'a> {
 
 #[derive(Serialize)]
 struct Found {
-    hits: Vec<Hit>,
-    more: bool,
+    hits: Vec<text::Shown>,
+    /// Hits that are not listed; an estimate unless `counted`.
+    more: u64,
+    counted: bool,
 }
 
 /// One terminal's segments, inside the night's bytes.
@@ -124,7 +126,7 @@ pub struct Engine {
     start: usize,
     head: Head,
     playing: Option<(TerminalUid, Player<Tape>)>,
-    text: Vec<Text>,
+    text: Vec<IndexFile<Inside>>,
     cells: Vec<u32>,
     texts: Vec<String>,
 }
@@ -135,13 +137,14 @@ impl Engine {
         for part in head.terminals.iter().flat_map(|one| &one.segments) {
             bundle::place(*part, start, bytes.len())?;
         }
-        let lines = &bytes[bundle::place(head.text, start, bytes.len())?];
-        let lines: Vec<(TerminalUid, Vec<Line>)> =
-            serde_json::from_slice(lines).map_err(|_| Error::Invalid("text"))?;
-        let text = lines
-            .into_iter()
-            .map(|(uid, lines)| Text::new(uid, lines))
-            .collect();
+        let text = head
+            .text
+            .iter()
+            .map(|part| {
+                let part = bundle::place(*part, start, bytes.len())?;
+                IndexFile::open(Inside::new(&bytes, part))
+            })
+            .collect::<Result<_>>()?;
         Ok(Self {
             bytes,
             start,
@@ -194,7 +197,6 @@ impl Engine {
             }
             Ask::Activity { uid, buckets } => {
                 let player = self.player(uid)?;
-                while player.survey_next() {}
                 let parts = player.activity(buckets.clamp(1, 4096));
                 let values: Vec<(u64, bool)> = parts
                     .iter()
@@ -210,7 +212,7 @@ impl Engine {
                 let marks: Vec<Mark> = text::locate(self.current()?.screen(), &words);
                 json(&marks)
             }
-            Ask::Search { words, limit } => json(&self.search(&words, limit.min(MAX_HITS))),
+            Ask::Search { words, limit } => json(&self.search(&words, limit.min(MAX_HITS))?),
         }
     }
 
@@ -223,7 +225,10 @@ impl Engine {
                 .iter()
                 .map(|part| bundle::place(*part, self.start, self.bytes.len()))
                 .collect::<Result<_>>()?;
-            self.playing = Some((uid, Player::new(Tape::open(&self.bytes, parts)?)?));
+            let mut player = Player::new(Tape::open(&self.bytes, parts)?)?;
+            // A gap is told by a later segment, so all are read once.
+            while player.survey_next() {}
+            self.playing = Some((uid, player));
         }
         self.current()
     }
@@ -246,7 +251,11 @@ impl Engine {
         let damage = if player.damage().is_some() {
             Some("unreadable")
         } else {
-            player.gap().map(|_| "gap")
+            match player.gap() {
+                Some(_) => Some("gap"),
+                None if player.gaps_known() => None,
+                None => Some("unread"),
+            }
         };
         let at = player.now();
         json(&Shown {
@@ -263,7 +272,6 @@ impl Engine {
     /// person would look next.
     fn event(&mut self, way: Way) -> Result<Option<Moment>> {
         let player = self.current()?;
-        while player.survey_next() {}
         let now = player.now();
         let mut stops: Vec<Moment> = player.idle(2000).iter().map(|quiet| quiet.to).collect();
         stops.extend(player.gaps().map(|gap| gap.to));
@@ -275,20 +283,21 @@ impl Engine {
         })
     }
 
-    fn search(&self, words: &str, limit: usize) -> Found {
-        let mut wanted = String::new();
-        fold(words, &mut wanted);
-        let mut hits = Vec::new();
-        if !wanted.is_empty() {
-            for text in &self.text {
-                text.find(&wanted, |hit| hits.push(hit));
-            }
+    /// Newest first. A browser gives the page one thread, so the files are
+    /// searched one after the other.
+    fn search(&self, words: &str, limit: usize) -> Result<Found> {
+        let Some(query) = Query::new(words) else {
+            return Ok(Found { hits: Vec::new(), more: 0, counted: true });
+        };
+        let files = self.text.iter().zip(0..).map(|(file, id)| file.extent(id));
+        let mut hunt = Hunt::new(query, files, &Limits::new(limit));
+        while let Some(task) = hunt.next_task() {
+            let file = usize::try_from(task.file()).ok().and_then(|id| self.text.get(id));
+            hunt.done(task.run(file.ok_or(Error::Invalid("index file"))?)?);
         }
-        // The newest first.
-        hits.sort_by_key(|hit| std::cmp::Reverse((hit.at, hit.seq)));
-        let more = hits.len() > limit;
-        hits.truncate(limit);
-        Found { hits, more }
+        let (more, counted) = hunt.more();
+        let hits = hunt.hits().iter().map(text::Shown::from).collect();
+        Ok(Found { hits, more, counted })
     }
 }
 

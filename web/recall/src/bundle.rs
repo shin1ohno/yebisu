@@ -1,10 +1,10 @@
 //! One night in one file: the report, and the recordings that prove it.
 //!
 //! ```text
-//! "YRNB" version=1
+//! "YRNB" version=2
 //! u32    length of the head
 //! head   JSON: Head
-//! ...    segments as the recorder exports them, then text, by offset
+//! ...    segments as the recorder exports them, then index files, by offset
 //! ```
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use std::ops::Range;
 use yebisu_recall::{Error, Result, model::TerminalUid, report::Report};
 
 pub const MAGIC: &[u8; 4] = b"YRNB";
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 const BEFORE_HEAD: usize = 9;
 
 /// A stretch of the file, from the end of the head.
@@ -31,8 +31,8 @@ pub struct Shown {
 pub struct Head {
     pub report: Report,
     pub terminals: Vec<Shown>,
-    /// Lines as JSON; see `text`.
-    pub text: Part,
+    /// Index files, the oldest first.
+    pub text: Vec<Part>,
 }
 
 /// Reads the head, and says where the parts begin.
