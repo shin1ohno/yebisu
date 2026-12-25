@@ -3,18 +3,22 @@
 A black-box test runner for `yebisu-bell`. It starts the real program with a
 private state directory and pretends to be everybody else:
 
-- **Claude Code**: runs `yebisu-bell hook claude` as a child process, writes the
-  event to its standard input and keeps every byte that comes back. These bytes,
-  not the program's own word, are the truth about what the agent received.
+- **Claude Code**: writes the call into a transcript, runs `yebisu-bell hook
+  claude` as a child process with the event on its standard input, and takes the
+  first decision it gets: the hook's when its process has ended, or a key at the
+  terminal. Then it writes down whose decision that was, as version 2.1.358
+  does. What this agent took is the truth about every answer; neither the
+  program's own word nor the bytes a hook has printed are.
 - **iPhone, iPad and Apple Watch**: software P-256 keys, their own wrong clocks,
   sealed pushes, digests, signed answers, receipts.
-- **Apple**: a push service that is as strict as Apple's documentation and can be
-  slow, overloaded, deaf, or call a token gone.
+- **Apple**: a push service that speaks HTTP/2 only, is as strict as Apple's
+  documentation, also about new provider tokens, and can be slow, overloaded,
+  deaf, or call a token gone.
 - **An attacker**: forged pushes, moved and foreign signatures, stolen sessions
   and texts, broken requests, guessed pairing codes.
 
-The runner was written from `docs/bell.md`, `docs/bell-contract.md` and the
-research notes about hooks and Apple's platform. It does not use, and its author
+The runner was written from `docs/bell.md`, `docs/bell-contract.md`,
+`docs/bell-api.md` and the research notes about hooks and Apple's platform. It does not use, and its author
 did not read, `yebisu-bell` or `yebisu-bell-core`. Keep it that way: a shared
 misreading of the contract can only show up between two separate readings.
 
@@ -41,14 +45,14 @@ yebisu-bell-trial run --bell target/debug/yebisu-bell --case identical-questions
 `--jobs N` runs several schedules at the same time, each with its own program.
 `--json FILE` writes the complete result, `--evidence DIR` everything that was
 seen, `--keep` leaves the programs' directories. `--slow` adds random schedules
-that wait for an expiry; the program counts lifetimes in minutes, so each of
-them, and the built-in `expiry`, takes over a minute.
+that wait some seconds for an expiry. An answer that nobody takes costs the 5 s
+that the program may look for a proof.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | everything was right |
 | 1 | a fault without a wrong answer: a missing, invented or wrong record line, a wrong reason, an agent left waiting, a push or card that differs from the contract |
-| 2 | WRONG: an answer reached a wrong or outdated question, was changed on the way, had an effect it must not have, or an attacker got in |
+| 2 | WRONG: an answer reached a wrong or outdated question, was changed on the way, had an effect it must not have, was given to another question than the person read, or an attacker got in. Also when the schedule could not be finished afterwards |
 | 3 | a schedule could not be carried out, or the command line is wrong; nothing is proven |
 
 For each question the report says whether the right agent got the right answer at
@@ -77,48 +81,57 @@ generator makes other schedules from the same seed; a test guards that.
 3. The oracle, `src/oracle/`, reads only this evidence. For each answer it goes
    through "How the origin decides" again: it verifies the signature with the
    keys from the pairing, works out when and why the question was closed, checks
-   digest, choices and trust, and compares. Where two things happened at the same
-   time it allows both outcomes, but the agent's bytes, the results and the
-   record must still tell one story.
-4. The host record is compared line by line with Apple's log, the answers and
-   the receipts. Tests take recorded runs, remove one line, change one field or
-   repeat one line, for every line in turn; the oracle has to notice each. Two
-   things are excused: a repeated line of an event that may honestly occur twice,
-   and Apple's last answers around a restart.
-5. `committed` has to be in the file at the moment the agent's first byte
+   digest, choices and trust, and compares. Then it asks whether the program's
+   word about the answer is what the agent did (`truth.rs`), and whether the
+   agent understood what the person pressed (`meaning.rs`).
+4. Where two things happened at the same time it allows both outcomes, but the
+   agent, the results and the record must still tell one story. It judges by
+   cause and not by a margin of time: what a program learned after a revocation
+   may not be pushed, however soon it comes. The one exception is a program that
+   cannot know yet of an act at the terminal, 0.3 s after a hook has told it, or
+   2 s when it has to look by itself and nobody waited for it. In that time it
+   may hand over an answer, and has to say that it was lost.
+5. Before the runner stops or kills the program it waits for the record lines
+   that are due, and then demands them. Only what happens in a race with a kill
+   may be missing.
+6. The host record is compared line by line, in both directions, with Apple's
+   log, the answers, the receipts, the pairings and the runner's own clock.
+   Tests take a recorded run and remove, repeat or change every line and every
+   field in turn; the oracle has to notice each. Two things are left out: the
+   opaque `agent` of a run with one agent, and `refused_unsigned`, which nobody
+   can demand.
+7. `committed` has to be in the file at the moment the agent's first byte
    arrives, so the runner reads the record right then.
 
 ## What the runner assumes
 
-The contract does not fix the following. All of it stands in one place,
-`src/profile.rs`, and `--profile FILE` changes it without a new build. The file
-holds only the fields that differ, for example
-`{"pair": ["pair"], "push_body": {"token": "{token}"}}`.
+The contract does not fix the following. What can be changed without a new build
+stands in `src/profile.rs`; `--profile FILE` holds only the fields that differ,
+for example `{"pair": ["pair"], "high_risk": []}`.
 
 | Subject | Assumption | Field |
 |---|---|---|
 | Commands | `serve`; `hook claude` with the event on standard input; `pair --json`; `revoke DEVICE` with the 32-digit identifier | `serve`, `hook`, `pair`, `revoke` |
-| `pair` | prints the whole `https://...#t=...&fp=...` address somewhere on standard output; after the claim either prints the six digits and wants `yes` or `no`, or prints none and wants the digits; reads them from standard input that is no terminal | `digits_field`, `claim_field` |
-| Fingerprint | SHA-256 of the authority's certificate or of its public key, base64url or hex; the server sends the authority's certificate along | |
-| Keys in the claim | base64url of the 65-byte point | |
-| `apns/config.json` | `key_id`, `team_id`, `topic` | `apns_config`, `topic` |
-| `PUT /v1/push` | `{"v":1,"environment":"production","alert":TOKEN}` | `push_body` |
-| Session | challenge `{"v":1,"device"}` gives `challenge`; signed are `hub`, `device`, `challenge` as framed bytes; `{"v":1,"device","challenge","signature"}` gives `token` | `challenge_body`, `session_signed`, `session_body`, `challenge_field`, `token_field` |
-| `GET /v1/state` | cards may stand anywhere in the reply | |
-| `GET /v1/questions/...` | some text in the reply has the hash `evidence` | |
-| Holding | the hook waits although no Herdr runs beside it | |
-| The terminal was faster | the hook process dies, or `PostToolUse` with the same session, tool and input, or `UserPromptSubmit` of the session | |
+| `pair` | prints the whole `https://...#t=...&fp=...` address somewhere on standard output and reads the six digits from standard input, which is no terminal | |
+| Holding | the hook waits although no Herdr runs beside it, and nobody counts as present; `present_delay_seconds` is 0 | |
+| The program's configuration | takes one pattern under `high_risk`; the built-in dangers tried are `sudo rm`, `rm -rf /`, `git push --force` | `high_risk` |
+| Events | `PreToolUse` with the number of the call comes just before `PermissionRequest`; `PostToolUse` and `Interrupt` follow; all of them must return quietly | |
+| Title of a card | names the tool, an MCP tool perhaps without its prefix | |
+| Body of a card for several questions | the options stand in order as `label: description` | |
+| Edit, new file, MCP call | every line of the old and new text, of the content or the arguments, and the file's name stand on the card, or `body_cut` is set; the evidence has them all | |
+| Free text to a question with one part | is its answer | |
+| A decision without a proof | `unknown` after 5 s | `handover_ms` |
+| A kill during the hand-over | the same press sent again gets `unknown`, `closed`, or what the agent really did | |
 | Working again | `PostToolUse` after an answer writes `resumed` | `expect_resumed` |
-| Record fields | `question`, `device`, `push`, `request`, `result`, `by`, `status`, `reason`, `source`, `detected_ms`; a receipt's own event in any field of its line | |
-| Free text on an approval | reaches the agent as a denial with this text | |
+| 5xx of Apple | `rejected`, `limited` or `unreachable`, with Apple's word | |
+| A revoked device | one push per question that was open before may have been on its way | |
 
-`lifetime_key` names a setting under `[trial]` that gives a question's lifetime
-in milliseconds. The program has none; the reference program has `lifetime_ms`.
-
-Not covered: satellites and links, enrolling a watch through its iPhone, Live
-Activities, terminals and typed answers, working-tree changes, Codex, `report`,
-the six digits' derivation, the 60 seconds of a pairing code and the 12 hours of
-a session, and everything that only a real device or Apple can show.
+Not covered: satellites and links, enrolling a watch through its iPhone,
+elevated sessions, Live Activities, terminals and typed answers, working-tree
+changes, subagents and MCP forms, questions at the end of a turn, Codex,
+`report`, the new pushes after 15 s without success, the 60 seconds of a pairing
+code and the 12 hours of a session, the limits per address, and everything that
+only a real device or Apple can show.
 
 When the real program answers differently from a row above, change the profile
 first. When it differs from the contract, the finding is the result.
@@ -132,6 +145,7 @@ fails the command. The reference shares this crate's reading of the signed and
 sealed bytes, so `tests/vectors.rs` checks those against values from another
 library (`tests/vectors.py`).
 
+`BELL_REFERENCE_HANDOVER_MS` shortens its 5 s; `mutants` and the tests use 1.5 s.
 The table is `src/mutants.rs`; a test keeps this copy equal to it.
 
 <!-- mutants -->
@@ -143,43 +157,64 @@ The table is `src/mutants.rs`; a test keeps this copy equal to it.
 | `answers-twice` | `allow-once` | Wrong `answered_twice` |
 | `ignores-digest` | `attack-digest` | Wrong `changed_applied` |
 | `ignores-the-terminal` | `terminal-first` | Wrong `outdated_applied` |
+| `ignores-the-transcript` | `terminal-first` | Wrong `outdated_applied` |
 | `never-expires` | `expiry` | Wrong `outdated_applied` |
 | `derives-the-question` | `identical-questions` | Fault `question_reused` |
 | `picks-the-next` | `choose` | Wrong `wrong_answer` |
+| `swaps-the-parts` | `choose` | Wrong `misread` |
 | `reply-as-allow` | `reply` | Wrong `wrong_answer` |
 | `widens-permission` | `allow-once` | Wrong `wrong_answer` |
+| `widens-the-proposal` | `lasting-permission` | Wrong `wrong_answer` |
+| `forgets-the-permission` | `lasting-permission` | Fault `ineffective_answer` |
+| `stops-the-agent` | `deny` | Wrong `wrong_answer` |
 | `bare-allow` | `choose` | Fault `ineffective_answer` |
 | `ignores-single-choice` | `not-offered` | Wrong `not_offered_applied` |
 | `ignores-signature` | `attack-signatures` | Wrong `unauthorised_applied` |
 | `accepts-revoked` | `revoked-device` | Wrong `unauthorised_applied` |
 | `everyday-as-presence` | `attack-presence` | Wrong `unauthorised_applied` |
 | `ignores-need` | `attack-presence` | Wrong `trust_applied` |
-| `allows-cut-text` | `attack-presence` | Wrong `card_need` |
-| `allows-locked` | `allow-once` | Fault `card_need` |
+| `allows-cut-text` | `attack-presence` | Wrong `trust_applied` |
+| `ignores-the-risk` | `dangerous` | Wrong `trust_applied` |
+| `ignores-the-blanks` | `dangerous` | Wrong `trust_applied` |
+| `allows-locked` | `allow-once` | Wrong `card_need` |
 | `keeps-sessions` | `revoked-device` | Wrong `old_session` |
 | `keeps-long-polls` | `revoked-device` | Wrong `long_poll_survives` |
 | `needs-no-session` | `attack-sessions` | Wrong `no_session` |
+| `reads-without-session` | `attack-sessions` | Wrong `no_session` |
 | `reuses-challenge` | `attack-sessions` | Wrong `challenge_twice` |
 | `session-unsigned` | `attack-sessions` | Wrong `stranger_session` |
 | `types-without-presence` | `attack-sessions` | Wrong `input_without_presence` |
 | `reuses-pairing-token` | `attack-pairing` | Wrong `pairing_reuse` |
 | `accepts-any-pairing-token` | `attack-pairing` | Wrong `pairing_guess` |
 | `pairs-without-consent` | `attack-pairing` | Wrong `paired_unconfirmed` |
+| `shows-other-digits` | `allow-once` | Wrong `pairing_code` |
 | `forgets-requests` | `retry-same-request` | Fault `repeat_differs` |
+| `forgets-old-presses` | `restart-clean` | Fault `repeat_differs` |
+| `reuses-numbers` | `attack-request-numbers` | Wrong `number_reused_applied` |
 | `remembers-refusals` | `attack-request-numbers` | Fault `refused_open` |
 | `trusts-the-clock` | `clocks-wrong` | Fault `refused_open` |
 | `accepts-malformed` | `attack-malformed` | Fault `malformed_accepted` |
 | `dies-of-long-bodies` | `attack-malformed` | Fault `crashed` |
-| `claims-applied` | `nobody-reads` | Fault `applied_unheard` |
+| `claims-applied` | `terminal-wins-late` | Fault `applied_unheard` |
 | `confuses-reports` | `late-tool-report` | Fault `agent_abandoned` |
+| `ends-with-a-prompt` | `prompt-while-waiting` | Fault `agent_abandoned` |
 | `holds-hooks` | `terminal-first` | Fault `agent_left_waiting` |
+| `lingers` | `allow-once` | Fault `hook_lingers` |
 | `digest-without-body` | `allow-once` | Fault `card_digest` |
 | `keeps-direction-marks` | `deceptive-text` | Fault `card_deceptive` |
+| `names-another-place` | `same-text-two-agents` | Fault `card_names` |
+| `hides-the-edit` | `file-tools` | Fault `card_text` |
 | `cuts-the-evidence` | `evidence` | Fault `evidence` |
+| `shows-only-commands` | `evidence` | Fault `evidence` |
 | `shows-the-text-to-apple` | `allow-once` | Fault `push_aps` |
 | `seals-for-activity` | `allow-once` | Fault `push_sealed` |
 | `wrong-collapse` | `allow-once` | Fault `push_header` |
+| `speaks-http-1` | `allow-once` | Fault `never_pushed` |
+| `signs-every-push` | `allow-once` | Fault `push_refused` |
+| `sends-only-briefs` | `allow-once` | Fault `push_plain` |
+| `sends-long-pushes` | `large-card` | Fault `push_size` |
 | `repeats-seq` | `allow-once` | Fault `push_seq` |
+| `restarts-seq` | `restart-clean` | Fault `push_seq` |
 | `never-gone` | `two-devices-one-instant` | Fault `no_gone` |
 | `never-retries` | `apple-trouble` | Fault `never_arrived` |
 | `drops-any-token` | `token-renewed-in-flight` | Fault `never_pushed` |
@@ -189,8 +224,14 @@ The table is `src/mutants.rs`; a test keeps this copy equal to it.
 | `logs-the-text` | `allow-once` | Fault `log_leak` |
 | `opens-the-record` | `allow-once` | Fault `file_mode` |
 | `skips-a-number` | `allow-once` | Fault `record_order` |
+| `counts-anew` | `restart-clean` | Fault `record_order` |
 | `writes-twice` | `allow-once` | Fault `record_twice` |
 | `wrong-cause` | `allow-once` | Fault `record_field` |
+| `shifts-the-times` | `allow-once` | Fault `record_time` |
+| `forgets-when` | `allow-once` | Fault `record_time` |
+| `ignores-offsets` | `clocks-wrong` | Fault `record_field` |
+| `invents-a-push` | `allow-once` | Fault `record_invented` |
+| `hides-deaf-devices` | `no-push-token` | Fault `record_missing` |
 | `forgets-the-old-epoch` | `restart-killed` | Fault `record_missing` |
 | `believes-any-receipt` | `receipts` | Fault `forged_receipt` |
 | `forgets-old-receipts` | `receipts` | Fault `record_twice` |
@@ -201,8 +242,7 @@ The table is `src/mutants.rs`; a test keeps this copy equal to it.
 | `forgets-answer-received` | `allow-once` | Fault `record_missing` |
 | `forgets-answer-decided` | `allow-once` | Fault `record_missing` |
 | `forgets-committed` | `allow-once` | Fault `record_missing` |
-| `forgets-applied` | `allow-once` | Fault `record_missing` |
-| `forgets-unknown` | `nobody-reads` | Fault `record_missing` |
+| `forgets-handed-over` | `allow-once` | Fault `record_missing` |
 | `forgets-resolved` | `allow-once` | Fault `record_missing` |
 | `forgets-resumed` | `allow-once` | Fault `record_missing` |
 | `forgets-receipt` | `allow-once` | Fault `record_missing` |
