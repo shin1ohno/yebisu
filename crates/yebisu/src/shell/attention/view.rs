@@ -353,10 +353,11 @@ impl Smoke {
             }
             Card::TwoLines => {
                 let (subject, _) = dense(to, design.question_size, room);
+                let mark = super::facts::marked(to).map(|mark| div().flex().child(mark));
                 frame
                     .py(px(metric::INLINE_GAP))
                     .child(
-                        words.child(head(Some(place))).child(
+                        words.child(head(Some(place))).children(mark).child(
                             line(subject)
                                 .font_weight(weight::MEDIUM)
                                 .line_clamp(2)
@@ -378,9 +379,17 @@ impl Smoke {
                     .line_height(px(text::AGENT_LINE))
                     .child(
                         div()
-                            .truncate()
-                            .font_weight(weight::BOLD)
-                            .child(to.line.shown.clone()),
+                            .flex()
+                            .items_center()
+                            .gap(px(metric::TIGHT_GAP))
+                            .children(super::facts::marked(to))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(weight::BOLD)
+                                    .child(to.line.shown.clone()),
+                            ),
                     )
                     .child(
                         div()

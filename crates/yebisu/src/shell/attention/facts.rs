@@ -30,13 +30,15 @@ pub(super) fn of(to: &Waiting) -> Option<Facts> {
     to.ask.as_ref()?.facts()
 }
 
+/// The mark of a dangerous command, for a card that shows it in a line.
+pub(super) fn marked(to: &Waiting) -> Option<Div> {
+    let risk = of(to)?.risk().filter(|_| design::current().risk_mark);
+    risk.map(mark)
+}
+
 /// What the facts say as lines of text, the most telling first.
 pub(super) fn told(facts: &Facts) -> Vec<String> {
-    let mut lines = Vec::new();
-    if let Some(risk) = facts.risk().filter(|_| design::current().risk_mark) {
-        lines.push(risk.words().to_owned());
-    }
-    lines.push(facts.subject.join(" "));
+    let mut lines = vec![facts.subject.join(" ")];
     lines.extend(facts.place.iter().map(|folder| format!("in {folder}")));
     lines.extend(facts.notes.iter().map(|note| {
         let (Note::Why(words) | Note::Change(words) | Note::Told(words)) = note;

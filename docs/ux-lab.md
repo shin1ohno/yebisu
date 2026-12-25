@@ -223,6 +223,12 @@ Gemini CLI, all of December 2026. `core/ask/prompts/` holds the screens the
 reader is tested with. When a program changes its prompts, the reader takes
 them for unknown and shows them whole until both are brought up to date.
 
+In a low terminal Claude Code closes its empty rows, then leaves out lines at
+the top and says how many. A question of which the terminal hides a part has no
+answers on a card. With the facts form the dock keeps 160 points of the terminal
+free above the software keyboard: it takes one line there, and what does not fit
+it puts the keyboard away.
+
 `lab.py build --tests` keeps the app's own tests in the lab's program; run it
 without the virtual clock. `ux_lab/cards.rs` and `ux_lab/facts.rs` test the
 cards against hosts.
