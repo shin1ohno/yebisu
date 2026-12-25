@@ -8,7 +8,8 @@ a discovery poll finds on the host (`core/discovery.rs`, `catalog_sessions`).
 The sessions of one host share one connection for it (`core/discovery_feed.rs`).
 Every such script runs in the environment `core/remote_env.rs` builds: `PATH`
 and the places of Herdr's files as the login shell has them, without an agent's
-or the SSH link's own variables.
+variables. The SSH link's stay: herdr-core reads them at its start and keeps them
+from its programs itself.
 Before 2026-11-24 a space whose last tab closed stayed listed at 0 tabs and its
 server kept running, and a saved layout whose server was gone stayed listed as
 `Session unconfirmed` for good.

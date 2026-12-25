@@ -107,7 +107,7 @@ fn issue_873_a_core_gets_the_login_shells_path() -> crate::Result<()> {
 }
 
 #[test]
-fn issue_1065_a_core_yebisu_starts_gets_no_agents_or_links_variables() -> crate::Result<()> {
+fn issue_1065_a_core_yebisu_starts_gets_no_agents_variables() -> crate::Result<()> {
     let host = Host::new("agent")?;
     host.core(".local/bin/hc")?;
     let (first, env) = host.connect(
@@ -121,7 +121,7 @@ fn issue_1065_a_core_yebisu_starts_gets_no_agents_or_links_variables() -> crate:
             ("HERDR_PANE_ID", "p1"),
             ("HERDR_TAB_ID", "t1"),
             ("HERDR_WORKSPACE_ID", "w1"),
-            ("SSH_CONNECTION", "1 2 3 4"),
+            ("SSH_ORIGINAL_COMMAND", "x"),
             ("LANG", "ja_JP.UTF-8"),
             ("CLAUDE_CONFIG_DIR", "/etc/claude"),
         ],
@@ -130,7 +130,7 @@ fn issue_1065_a_core_yebisu_starts_gets_no_agents_or_links_variables() -> crate:
     for name in env.keys() {
         let left = name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR";
         assert!(
-            !left && !name.starts_with("HERDR_") && !name.starts_with("SSH_"),
+            !left && !name.starts_with("HERDR_") && name != "SSH_ORIGINAL_COMMAND",
             "{name} reached the core"
         );
         assert!(!name.starts_with("yebisu"), "{name} reached the core");
@@ -150,9 +150,6 @@ fn issue_490_a_core_yebisu_starts_gets_no_antigravity_variables() -> crate::Resu
         "space-1",
         "/bin/sh",
         &[
-            ("SSH_CONNECTION", "1 2 3 4"),
-            ("SSH_CLIENT", "1 2 3"),
-            ("SSH_TTY", "/dev/pts/1"),
             ("ANTIGRAVITY_AGENT", "1"),
             ("ANTIGRAVITY_AGENTAPI_EXE", "/x/agy"),
         ],
@@ -160,10 +157,44 @@ fn issue_490_a_core_yebisu_starts_gets_no_antigravity_variables() -> crate::Resu
     assert_eq!(first, "connect --session space-1");
     assert!(env.contains_key("HOME"));
     for name in env.keys() {
-        assert!(
-            !name.starts_with("SSH_") && !name.starts_with("ANTIGRAVITY_"),
-            "{name} reached the core"
-        );
+        assert!(!name.starts_with("ANTIGRAVITY_"), "{name} reached the core");
+    }
+    Ok(())
+}
+
+/// herdr-core keeps these from its programs itself, and 0.1.21 and 0.1.22 load
+/// the login profile's exports on Linux only when one of them is set: without
+/// them the panes would lose every variable of the profile but `PATH`.
+#[test]
+fn issue_873_a_core_still_sees_that_ssh_started_it() -> crate::Result<()> {
+    let host = Host::new("ssh")?;
+    host.core(".local/bin/hc")?;
+    let marks = [
+        ("SSH_CONNECTION", "1 2 3 4"),
+        ("SSH_CLIENT", "1 2 3"),
+        ("SSH_TTY", "/dev/pts/1"),
+    ];
+    let (_, env) = host.connect("space-1", "/bin/sh", &marks)?;
+    for (name, value) in marks {
+        assert_eq!(env.get(name).map(String::as_str), Some(value), "{name}");
+    }
+    Ok(())
+}
+
+/// A profile that sets `PATH` anew must not leave the scripts and a core
+/// without the system's own programs.
+#[test]
+fn issue_873_a_profile_cannot_lose_the_standard_folders() -> crate::Result<()> {
+    let host = Host::new("lost")?;
+    host.core(".local/bin/hc")?;
+    for (profile, wanted) in [
+        ("PATH=/only\n", "/only:/usr/bin:/bin"),
+        ("PATH=/bin:/only\n", "/bin:/only:/usr/bin"),
+        ("PATH=\n", "/usr/bin:/bin"),
+    ] {
+        fs::write(host.0.join(".profile"), profile)?;
+        let (_, env) = host.connect("default", "/bin/sh", &[])?;
+        assert_eq!(env.get("PATH").map(String::as_str), Some(wanted));
     }
     Ok(())
 }
@@ -195,7 +226,12 @@ fn issue_873_a_login_shell_that_does_not_answer_stops_no_connection() -> crate::
     let bad = [
         (
             "hangs",
-            format!("echo $$ > {}\nsleep 600", started.display()),
+            // What waits is a program of a program, and ends for no signal
+            // that it can ignore.
+            format!(
+                "trap '' TERM HUP\nsh -c 'sh -c \"echo \\$\\$ > {}; sleep 600; :\"; :'\n:",
+                started.display()
+            ),
         ),
         ("fails", "echo no; exit 3".into()),
         ("silent", "exit 0".into()),
@@ -209,7 +245,7 @@ fn issue_873_a_login_shell_that_does_not_answer_stops_no_connection() -> crate::
         assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin:/bin"));
         assert!(start.elapsed() < BOUND * 3, "{name}: {:?}", start.elapsed());
     }
-    // The one that hung is gone, and so is the program it waited for.
+    // What the one that hung waited for is gone.
     let pid = fs::read_to_string(&started)?;
     let gone = |pid: &str| {
         fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
@@ -222,12 +258,23 @@ fn issue_873_a_login_shell_that_does_not_answer_stops_no_connection() -> crate::
         let (first, _) = host.connect("default", shell, &[])?;
         assert_eq!(first, "connect --session default", "{shell}");
     }
-    // One that leaves a program with its output open does not hold it up.
-    fs::write(host.0.join(".profile"), "sleep 20 &\nPATH=\"/a:$PATH\"\n")?;
+    // One that leaves a program with its output open does not hold it up, and
+    // the program goes with it: each connection would leave one more.
+    fs::write(
+        host.0.join(".profile"),
+        format!(
+            "sleep 20 &\necho $! > {}\nPATH=\"/a:$PATH\"\n",
+            started.display()
+        ),
+    )?;
     let start = Instant::now();
     let (_, env) = host.connect("default", "/bin/sh", &[])?;
     assert!(env.get("PATH").is_some_and(|path| path.starts_with("/a:")));
     assert!(start.elapsed() < BOUND, "{:?}", start.elapsed());
+    let pid = fs::read_to_string(&started)?;
+    if cfg!(target_os = "linux") {
+        assert!(gone(&pid), "{pid} still runs");
+    }
     Ok(())
 }
 
