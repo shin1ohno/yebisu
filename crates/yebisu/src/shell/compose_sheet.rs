@@ -19,12 +19,13 @@ use field::FieldEvent;
 
 use crate::{
     app::Smoke,
+    find::closing_press::ClosingPress,
     handoff::Payload,
     shell::{HerdrKind, herdr2_frame::ConnectionKey, sidebar::agent_icon::AgentIcon},
     terminal::InputTarget,
     terminal_input::Destination,
 };
-use gpui::{AppContext as _, Context, Entity, Keystroke, Subscription, Window};
+use gpui::{AppContext as _, Context, Entity, KeyDownEvent, Keystroke, Subscription, Window};
 use sheprd_client::protocol::AgentStatus;
 use sheprd_core_client::wire::StatusState;
 use std::{collections::BTreeMap, time::Instant};
@@ -56,6 +57,12 @@ pub(crate) struct ComposeState {
     /// Where the times that the desk gets begin.
     clock: Option<Instant>,
     keys: Option<Subscription>,
+    /// How high the sheet's parts were in the last frame.
+    drawn: view::Drawn,
+    /// When a tap sent or closed the sheet.
+    gone: Option<Instant>,
+    /// The shortcut came, and nobody took it yet.
+    shortcut: bool,
     /// Compose was tapped at this time, while the pane changed.
     wanted: Option<u64>,
 }
@@ -215,12 +222,14 @@ impl Smoke {
         u64::try_from(now.saturating_duration_since(start).as_millis()).unwrap_or(u64::MAX)
     }
 
-    /// Opens the sheet for the terminal in front, with its draft. Another
-    /// sheet, a search or no terminal opens nothing.
+    /// Opens the sheet for the terminal in front, with its draft. It takes the
+    /// place of Find; another sheet, a search or no terminal opens nothing.
     pub(crate) fn open_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.input_modal() || self.find.is_some() || self.search_open() || self.rename_open() {
+        if self.input_modal() || self.search_open() || self.rename_open() {
             return;
         }
+        self.find_open_retry = None;
+        self.retire_find(cx);
         self.shell.compose.wanted = None;
         if self.terminal.open && self.terminal.navigating.is_some() {
             // The message is for the pane that comes, not for the one that goes.
@@ -327,16 +336,64 @@ impl Smoke {
 
     /// The sheet closed: its text stays as the draft of its pane.
     fn keep_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = self.compose_field() else {
+            return;
+        };
+        let composed = field.read(cx).composed();
+        self.put_compose_away(cx);
+        self.keep_closing_press(&field, window, cx);
+        self.leave_compose(composed, window, cx);
+    }
+
+    /// Takes the sheet away and keeps its draft. The keys go to whatever comes
+    /// in its place, for example Settings.
+    pub(crate) fn put_compose_away(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.shell.compose.open.take() else {
             return;
         };
-        let field = open.field.read(cx);
-        if let Err(error) = self.shell.compose.desk.keep(field.composer()) {
+        let composes = open.field.read(cx).composer().view().marked.is_some();
+        if composes {
+            // As in `leave_compose`: the message has this text already.
+            self.terminal.input.reject_mark("composition");
+        }
+        // Nobody hears the field any more, so its effects end here.
+        open.field.update(cx, |field, _| {
+            field.composer_mut().update(Msg::Close);
+        });
+        if let Err(error) = self.shell.compose.desk.keep(open.field.read(cx).composer()) {
             self.notifications.set_status(format!("Compose: {error}"));
         }
-        let composed = field.composed();
+        if self.shell.compose.dictating.take().is_some() {
+            self.shell.compose.services.speech.cancel();
+        }
         self.leave_media();
-        self.leave_compose(composed, window, cx);
+        self.drop_unused_photos(cx);
+        cx.notify();
+    }
+
+    /// The key that ended the sheet is still down. Its repeats are not for the
+    /// terminal: a held Escape would interrupt the agent there, and a held
+    /// Return would run what comes next. The same goes for a second tap.
+    fn keep_closing_press(
+        &mut self,
+        field: &Entity<ComposeField>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(key) = field.read(cx).ended_by() {
+            return self.hold_closing_key(key, window);
+        }
+        self.shell.compose.gone = Some(cx.background_executor().now());
+        cx.spawn(async |weak, cx| {
+            cx.background_executor().timer(view::SECOND_TAP).await;
+            let _ = weak.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    fn hold_closing_key(&mut self, key: &str, window: &Window) {
+        let press = ClosingPress::new(key, window.window_handle());
+        self.find_handoff.closing_press = Some(press);
     }
 
     /// Gives the terminal its keys back.
@@ -384,7 +441,9 @@ impl Smoke {
         Reader::new(program.app, program.asks)
     }
 
-    /// ⌘E opens and closes the sheet, wherever the focus is.
+    /// ⌘E opens and closes the sheet, wherever the focus is: an interceptor
+    /// sees every key, but not whether it repeats. `compose_key_down` knows
+    /// that; it takes the key unless nothing on the screen has the focus.
     pub(crate) fn install_compose_key(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.shell.compose.keys.is_some() {
             return;
@@ -395,21 +454,58 @@ impl Smoke {
             if window.window_handle() != owner || !is_shortcut(&event.keystroke) {
                 return;
             }
-            let _ = view.update(app, |this, cx| {
-                if this.compose_open() {
-                    this.close_compose(window, cx);
-                } else if this.input_modal()
-                    || !this.terminal.open
-                    || this.terminal_claims_command_keys(window)
-                {
-                    return;
-                } else {
-                    this.open_compose(window, cx);
-                }
-                cx.stop_propagation();
-                window.prevent_default();
+            let _ = view.update(app, |this, _| this.shell.compose.shortcut = true);
+            let view = view.clone();
+            window.defer(app, move |window, app| {
+                let _ = view.update(app, |this, cx| {
+                    if std::mem::take(&mut this.shell.compose.shortcut) {
+                        this.press_compose_shortcut(false, window, cx);
+                    }
+                });
             });
         }));
+    }
+
+    /// Every KeyDown on its way to the element with the focus.
+    pub(crate) fn compose_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if std::mem::take(&mut self.shell.compose.shortcut)
+            && self.press_compose_shortcut(event.is_held, window, cx)
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+        }
+    }
+
+    /// True when the shortcut is for the sheet. A held key does it once.
+    fn press_compose_shortcut(
+        &mut self,
+        held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let open = self.compose_open();
+        if !open
+            && (self.input_modal()
+                || !self.terminal.open
+                || self.terminal_claims_command_keys(window))
+        {
+            return false;
+        }
+        if held {
+            return true;
+        }
+        if open {
+            self.close_compose(window, cx);
+            self.hold_closing_key("e", window);
+        } else {
+            self.open_compose(window, cx);
+        }
+        true
     }
 
     /// `qa.state`'s `compose`: sizes and states, never the text.

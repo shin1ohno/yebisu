@@ -23,6 +23,13 @@ pub(super) struct Peer {
 }
 
 impl Peer {
+    pub(super) fn new(wire: Wire) -> Self {
+        Self {
+            wire,
+            seen: Cell::new(0),
+        }
+    }
+
     /// The input since the last call: `paste:`, `key:` or `text:`.
     pub(super) fn received(&self, view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<String> {
         for _ in 0..8 {
@@ -45,8 +52,12 @@ impl Peer {
             received.extend(self.drain());
             assert!(
                 Instant::now() < deadline,
-                "received {received:?}, status {:?}",
-                view.read_with(cx, |this, _| this.terminal.live.status.clone())
+                "received {received:?}, {:?}",
+                view.read_with(cx, |this, _| (
+                    this.terminal.live.status.clone(),
+                    failure(this),
+                    this.shell.compose.desk.sending().map(|(.., phase)| phase),
+                ))
             );
         }
         received.extend(self.received(view, cx));
@@ -79,6 +90,12 @@ impl Peer {
             }
         }
     }
+}
+
+/// Why the draft of the terminal in front was not sent.
+pub(super) fn failure(this: &Smoke) -> Option<yebisu_parity::compose::SendFailure> {
+    let mut drafts = this.shell.compose.desk.drafts().iter();
+    drafts.next().and_then(|(_, draft)| draft.failure)
 }
 
 /// Names the bytes that Herdr 2 wrote to a program with bracketed paste on.
@@ -146,28 +163,45 @@ pub(super) fn connected_to(
     core: bool,
     probe: core_mock::paste::Probe,
 ) -> (Entity<Smoke>, &mut VisualTestContext, Peer) {
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    cx.simulate_resize(size(px(1200.), px(1000.)));
-    let wire = if core {
-        let (backend, _) = core_mock::Host::default()
-            .with_paste(false, probe.clone())
-            .unwrap_or_else(|error| panic!("core peer: {error}"));
-        view.update(cx, |this, cx| {
-            this.select_host("compose-core");
-            this.connect_core_using(cx, move |_| Ok(backend));
-        });
-        Wire::Core(probe)
-    } else {
+    if !core {
         let (client, messages) =
             mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("peer: {error}"));
-        view.update(cx, |this, _| {
-            this.select_host("compose");
-            let generation = this.terminal.link.reset();
-            this.terminal.link.install(generation, Ok(client));
-            this.terminal.open = true;
-        });
-        Wire::Legacy(messages)
-    };
+        return connected_by(cx, client, messages);
+    }
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let (backend, _) = core_mock::Host::default()
+        .with_paste(false, probe.clone())
+        .unwrap_or_else(|error| panic!("core peer: {error}"));
+    view.update(cx, |this, cx| {
+        this.select_host("compose-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    ready(view, cx, Wire::Core(probe))
+}
+
+/// The app with this connection to a Herdr 1 host.
+pub(super) fn connected_by(
+    cx: &mut TestAppContext,
+    client: sheprd_client::Client,
+    messages: mpsc::Receiver<ClientMessage>,
+) -> (Entity<Smoke>, &mut VisualTestContext, Peer) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    view.update(cx, |this, _| {
+        this.select_host("compose");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+    });
+    ready(view, cx, Wire::Legacy(messages))
+}
+
+fn ready(
+    view: Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    wire: Wire,
+) -> (Entity<Smoke>, &mut VisualTestContext, Peer) {
     cx.update(|window, _| window.activate_window());
     until(&view, cx, |this| {
         this.refresh_terminal_input();
@@ -179,15 +213,14 @@ pub(super) fn connected_to(
             this.terminal.input.fresh_gesture();
         })
     });
-    let peer = Peer {
-        wire,
-        seen: Cell::new(0),
-    };
+    let peer = Peer::new(wire);
     peer.received(&view, cx);
     (view, cx, peer)
 }
 
+/// Taps a control, no faster after the last tap than a person does.
 pub(super) fn tap(cx: &mut VisualTestContext, name: &'static str) {
+    cx.executor().advance_clock(Duration::from_millis(400));
     cx.run_until_parked();
     let at = cx
         .debug_bounds(name)

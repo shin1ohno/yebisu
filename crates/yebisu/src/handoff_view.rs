@@ -239,7 +239,7 @@ impl Smoke {
     fn toggle_selection_inner(&mut self) {
         self.handoff.passive_highlight = false;
         self.handoff.select_mode ^= true;
-        self.handoff.cancel();
+        self.handoff.yield_to_touch();
         self.terminal.input.detach();
         if !self.handoff.select_mode {
             self.handoff.selection = None;
@@ -290,7 +290,7 @@ impl Smoke {
             // A press released on its own cell without Select is a tap, which
             // the status line asks for: selection_up turns it into typing.
             self.handoff.tap_to_type = tap;
-            self.handoff.cancel();
+            self.handoff.yield_to_touch();
             self.terminal.input.detach();
             let Some(surface) = &self.terminal.live.surface else {
                 return;

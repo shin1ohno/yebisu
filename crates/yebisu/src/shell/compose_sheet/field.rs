@@ -44,6 +44,10 @@ pub(crate) struct ComposeField {
     pub(super) room: f32,
     /// The IME still composed when the sheet was sent or closed.
     composed: bool,
+    /// The key of the KeyDown that is handled now.
+    pressed: Option<String>,
+    /// The key that sent or closed the sheet, and can still be down.
+    ended_by: Option<String>,
 }
 
 impl EventEmitter<FieldEvent> for ComposeField {}
@@ -73,6 +77,8 @@ impl ComposeField {
             column: None,
             room: MAX_ROWS,
             composed: false,
+            pressed: None,
+            ended_by: None,
         }
     }
 
@@ -82,6 +88,11 @@ impl ComposeField {
 
     pub(super) fn composed(&self) -> bool {
         self.composed
+    }
+
+    /// The key that sent or closed the sheet; `None` for a tap.
+    pub(super) fn ended_by(&self) -> Option<&str> {
+        self.ended_by.as_deref()
     }
 
     pub(crate) fn composer(&self) -> &Composer {
@@ -105,6 +116,7 @@ impl ComposeField {
         for effect in self.composer.update(msg) {
             if matches!(effect, Effect::Send | Effect::Close) {
                 self.composed = composes;
+                self.ended_by = self.pressed.clone();
             }
             cx.emit(FieldEvent::Effect(effect));
         }
@@ -275,10 +287,12 @@ impl ComposeField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pressed = Some(event.keystroke.key.clone());
         if self.run_key(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
         }
+        self.pressed = None;
     }
 
     /// True when the key is done; text and the keys of an IME stay with UIKit.

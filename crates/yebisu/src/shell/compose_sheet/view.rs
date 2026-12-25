@@ -14,21 +14,22 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, Context, Div, MouseButton, Rgba, Role, Stateful, Toggled, Window, div, prelude::*,
-    px, rgb,
+    AnyElement, Context, Div, MouseButton, Pixels, Rgba, Role, Stateful, Toggled, Window, canvas,
+    div, prelude::*, px, rgb,
 };
+use std::time::Duration;
 use yebisu_parity::compose::{Attachment, AttachmentState, Dictating, Msg, Phase};
 
 pub(super) const WIDTH: f32 = 720.;
 pub(super) const SIDE_MARGIN: f32 = 32.;
 /// Between the panel and the keyboard or the window's edge.
 const BOTTOM_GAP: f32 = 8.;
-/// The header, the tool row and the padding around the field.
-const CHROME: f32 = 2. * metric::TOUCH + 4. * metric::SMALL_INSET + 2. * PADDING;
-/// Room for the line that says why a message was not sent.
-const NOTICE: f32 = 40.;
+/// The header, and the padding around it, the field and the tools.
+const CHROME: f32 = metric::TOUCH + 4. * metric::SMALL_INSET + 2. * PADDING;
 const ROW: f32 = 22.;
 const HEADER_SIDE: f32 = 96.;
+/// How soon after the first tap a second one belongs to it.
+pub(super) const SECOND_TAP: Duration = Duration::from_millis(350);
 /// A photo's card, its longest side in it, and the cross on it.
 pub(super) const CARD: f32 = 88.;
 const PICTURE: f32 = 80.;
@@ -41,11 +42,28 @@ pub(super) fn thumbnail_size(width: u32, height: u32) -> (f32, f32) {
     (width * scale, height * scale)
 }
 
-/// The rows of text that fit in a window with `height` above the keyboard.
-pub(super) fn rows_in(height: f32, below: f32) -> f32 {
-    ((height - CHROME - below - BOTTOM_GAP) / ROW)
+/// The rows of text that fit in a window with `height` above the keyboard,
+/// beside `rest`: the tools, the photos and the line that says what is wrong.
+pub(super) fn rows_in(height: f32, rest: f32) -> f32 {
+    ((height - CHROME - rest - BOTTOM_GAP) / ROW)
         .floor()
         .clamp(1., MAX_ROWS)
+}
+
+/// How high the parts were drawn whose lines wrap in a narrow window.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Drawn {
+    tools: Pixels,
+    notice: Pixels,
+}
+
+impl Default for Drawn {
+    fn default() -> Self {
+        Self {
+            tools: px(metric::TOUCH),
+            notice: px(metric::TOUCH),
+        }
+    }
 }
 
 /// The panel's width in a window `width` wide.
@@ -61,7 +79,9 @@ impl Smoke {
     ) -> Option<AnyElement> {
         self.install_compose_key(window, cx);
         self.open_wanted_compose(window, cx);
-        let field = self.compose_field()?;
+        let Some(field) = self.compose_field() else {
+            return self.compose_second_tap(cx);
+        };
         if std::mem::take(&mut self.shell.compose.refocus) {
             let focus = field.read(cx).focus_handle();
             focus.focus(window, cx);
@@ -69,15 +89,16 @@ impl Smoke {
         }
         let available = window.fully_visible_bounds();
         let notice = self.compose_notice(cx);
-        let below = if notice.is_some() { NOTICE } else { 0. };
         let photos = self.compose_photos(cx);
-        let below = below
-            + if photos.is_some() {
-                CARD + metric::SMALL_INSET
-            } else {
-                0.
-            };
-        let rows = rows_in(available.size.height.into(), below);
+        let drawn = self.shell.compose.drawn;
+        let mut rest = f32::from(drawn.tools);
+        if notice.is_some() {
+            rest += f32::from(drawn.notice) + metric::SMALL_INSET;
+        }
+        if photos.is_some() {
+            rest += CARD + metric::SMALL_INSET;
+        }
+        let rows = rows_in(available.size.height.into(), rest);
         field.update(cx, |field, _| field.room = rows);
         let width = sheet_width(available.size.width.into());
         let bottom = window.viewport_size().height - available.bottom() + px(BOTTOM_GAP);
@@ -88,6 +109,8 @@ impl Smoke {
             .left(available.left() + (available.size.width - px(width)) / 2.)
             .bottom(bottom)
             .w(px(width))
+            // With no room left the photos give way, never a button.
+            .max_h(available.size.height - px(BOTTOM_GAP))
             .flex()
             .flex_col()
             .gap(px(metric::SMALL_INSET))
@@ -104,14 +127,18 @@ impl Smoke {
             .children(notice.map(|notice| {
                 div()
                     .debug_selector(|| "compose-notice".into())
+                    .relative()
+                    .flex_none()
                     .px(px(metric::SMALL_INSET))
                     .text_color(rgb(color::YELLOW))
                     .child(notice)
+                    .child(measured(cx, |drawn| &mut drawn.notice))
             }))
             .children(photos)
             .child(
                 div()
                     .relative()
+                    .flex_none()
                     .w_full()
                     .child(field)
                     .children(qa_ax::mark(ids::COMPOSE_FIELD, "Message")),
@@ -135,6 +162,25 @@ impl Smoke {
                 )
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .child(panel)
+                .into_any_element(),
+        )
+    }
+
+    /// The sheet went away under a finger. For a moment nothing below it takes
+    /// a tap: the second one of a double tap on Send would press a key.
+    fn compose_second_tap(&mut self, cx: &Context<Self>) -> Option<AnyElement> {
+        let gone = self.shell.compose.gone?;
+        if cx.background_executor().now().duration_since(gone) >= SECOND_TAP {
+            self.shell.compose.gone = None;
+            return None;
+        }
+        Some(
+            div()
+                .id("compose-gone")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .into_any_element(),
         )
     }
@@ -166,8 +212,8 @@ impl Smoke {
                 .id("compose-photos")
                 .debug_selector(|| "compose-photos".into())
                 .h(px(CARD))
+                .min_h_0()
                 .flex()
-                .flex_none()
                 .overflow_x_scroll()
                 .gap(px(metric::INLINE_GAP))
                 .children(photos),
@@ -261,6 +307,7 @@ impl Smoke {
         div()
             .h(px(metric::TOUCH))
             .flex()
+            .flex_none()
             .items_center()
             .child(side().children(written.then(|| {
                 let label = if discarding { "Discard?" } else { "Discard" };
@@ -313,9 +360,12 @@ impl Smoke {
             "Send"
         };
         div()
+            .relative()
             .min_h(px(metric::TOUCH))
             .flex()
+            .flex_none()
             .flex_wrap()
+            .child(measured(cx, |drawn| &mut drawn.tools))
             .items_center()
             .gap(px(metric::INLINE_GAP))
             .child(
@@ -411,6 +461,7 @@ impl Smoke {
         } else {
             color::MUTED
         };
+        let sends = self.compose_phase() == Some(Phase::Uploading);
         text_button("shell-compose", if icon { "" } else { label })
             .aria_label(label)
             .flex_none()
@@ -421,7 +472,15 @@ impl Smoke {
                     .w(px(metric::TOUCH))
                     .px_0()
                     .justify_center()
-                    .child(Icon::Compose.element(ink))
+                    .child(if sends {
+                        // A tap stops the upload.
+                        div()
+                            .debug_selector(|| "shell-compose-cancel".into())
+                            .child(Icon::Cancel.element(ink))
+                            .into_any_element()
+                    } else {
+                        Icon::Compose.element(ink)
+                    })
             })
             .children(qa_ax::mark(ids::COMPOSE_OPEN, LABEL))
             .on_click(cx.listener(|this, _, window, cx| this.tap_compose(window, cx)))
@@ -446,6 +505,27 @@ impl Smoke {
             self.open_compose(window, cx);
         }
     }
+}
+
+/// Notes the height of its parent; the next frame gives the field the rest.
+fn measured(cx: &Context<Smoke>, of: fn(&mut Drawn) -> &mut Pixels) -> impl IntoElement + use<> {
+    let entity = cx.entity();
+    canvas(
+        move |bounds, _, cx| {
+            let height = bounds.size.height;
+            cx.defer(move |cx| {
+                entity.update(cx, |this, cx| {
+                    let drawn = of(&mut this.shell.compose.drawn);
+                    if std::mem::replace(drawn, height) != height {
+                        cx.notify();
+                    }
+                });
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn text_button(id: &'static str, label: &'static str) -> Stateful<Div> {

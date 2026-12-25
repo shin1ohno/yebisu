@@ -62,6 +62,9 @@ pub(crate) struct Handoff {
     pub cancellation: Option<ClipboardImageCancellation>,
     pub held: VecDeque<GeneratedInput>,
     pub refused_tail: bool,
+    /// `preparing` is for a message of the compose sheet, which ends by its
+    /// own rules (shell/compose_sheet/send.rs).
+    pub message: bool,
 }
 impl Handoff {
     pub fn sync(&mut self, stamp: Option<Stamp>) {
@@ -101,8 +104,19 @@ impl Handoff {
         }
         self.serial = self.serial.wrapping_add(1);
         self.preparing = false;
+        self.message = false;
         self.refused_tail = false;
         self.held.clear();
+    }
+    /// A tap or a selection takes the terminal: it ends a paste, but not a
+    /// message of the compose sheet and the keys typed behind it.
+    pub fn yield_to_touch(&mut self) {
+        if self.message {
+            self.touch_owner = None;
+            self.hold = None;
+        } else {
+            self.cancel();
+        }
     }
     pub fn hold(&mut self, event: GeneratedInput) -> bool {
         if self.refused_tail {

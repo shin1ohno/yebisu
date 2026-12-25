@@ -33,6 +33,9 @@ use yebisu_parity::compose::{
 
 /// How long a paste that is being written can take to end.
 const SETTLE: Duration = Duration::from_secs(6);
+/// How long a connection takes to come to the next place in its FIFO, unless
+/// it waits for an answer of the host. One that ended is known long before.
+const NEXT_PLACE: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_millis(5);
 /// The desk never asks for more steps than this in one turn.
 const STEPS: usize = 8;
@@ -109,6 +112,7 @@ impl Smoke {
         };
         self.shell.compose.open = None;
         self.leave_media();
+        self.keep_closing_press(&field, window, cx);
         self.shell.compose.sending = Some(Sending {
             id,
             target,
@@ -133,10 +137,12 @@ impl Smoke {
         let front = target_of(&self.handoff.stamp.as_ref()?.destination);
         let serial = self.handoff.serial;
         let sending = self.shell.compose.sending.as_mut()?;
-        if front != sending.target {
+        if !front.same_pane(&sending.target) {
             return Some(front);
         }
-        if sending.work.is_none() && sending.serial != Some(serial) {
+        // The connection can be a new one, after a time in the background.
+        self.shell.compose.desk.follow(&front);
+        if sending.serial != Some(serial) {
             // Another paste has the terminal: this message waits behind it. A
             // cancelled one, whose worker still runs, sends nothing more.
             let ticket = self.handoff.core_ticket.as_ref();
@@ -150,8 +156,10 @@ impl Smoke {
             // From here on, typed keys wait behind the message.
             sending.serial = Some(serial);
             self.handoff.preparing = true;
+            self.handoff.message = true;
         }
-        self.terminal.input.ready.then_some(front)
+        // Return waits for the end of a tap or a drag that selects.
+        (self.terminal.input.ready && !self.handoff.blocks_input()).then_some(front)
     }
 
     fn step_compose(&mut self, cx: &mut Context<Self>) {
@@ -196,7 +204,9 @@ impl Smoke {
     }
 
     /// Starts the one paste of the message: `text`, or on Herdr 2 also the
-    /// upload of its photos. A thread waits for the end, never the UI.
+    /// upload of its photos. A thread waits for the end, never the UI. Only
+    /// the desk stops it (`stop_message`), not a `Handoff::cancel`: a tap on
+    /// the terminal is no reason to drop a message.
     fn start_message(&mut self, text: Option<String>, cx: &mut Context<Self>) {
         // What was typed before Send goes first.
         self.flush_terminal();
@@ -239,7 +249,6 @@ impl Smoke {
                 spawn(tell, move || core_end(&receive, &watched, limit)).inspect_err(|_| {
                     ticket.cancel();
                 })?;
-                self.handoff.core_ticket = Some(ticket.clone());
                 Ok(Stop::Core(ticket))
             })
         } else {
@@ -361,7 +370,6 @@ impl Smoke {
                 Err(failure) => Report::Failed(failure),
             }
         })?;
-        self.handoff.cancellation = Some(cancellation.clone());
         Ok(Stop::Bridge(cancellation))
     }
 
@@ -371,26 +379,13 @@ impl Smoke {
             return;
         };
         let Some(work) = &sending.work else { return };
-        let mut report = match work.answer.try_recv() {
+        let report = match work.answer.try_recv() {
             Ok(report) => report,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Report::Failed(SendFailure::MaybeSent),
         };
-        let current = sending.serial == Some(self.handoff.serial);
-        let bridge = matches!(work.stop, Stop::Bridge(_));
         sending.work = None;
         self.handoff.workers = self.handoff.workers.saturating_sub(1);
-        // A changed pane cancelled the paste. Herdr 2 says that nothing left;
-        // the Herdr 1 connection says only that the place in its FIFO is gone.
-        if !current && self.terminal.live.connected {
-            match report {
-                Report::Failed(SendFailure::Disconnected) => {
-                    report = Report::Failed(SendFailure::TargetChanged);
-                }
-                Report::Pasted if bridge => report = Report::Failed(SendFailure::MaybeSent),
-                _ => {}
-            }
-        }
         self.report_compose(report, cx);
     }
 
@@ -485,6 +480,7 @@ impl Smoke {
             sending.serial
         });
         let current = serial == Some(self.handoff.serial);
+        self.handoff.message = false;
         match end {
             Ok(sent) => {
                 if current {
@@ -557,16 +553,18 @@ impl Bridge {
             }
         }
         publish(slot).map_err(|_| SendFailure::Refused)?;
-        let end = Instant::now() + SETTLE;
-        while !watched.is_finished() {
-            if Instant::now() >= end {
-                // The place closes, and its text can be half written.
-                watched.cancel();
-                return Err(SendFailure::MaybeSent);
-            }
-            std::thread::sleep(POLL);
+        if !finished_in(&watched, SETTLE) {
+            // The place closes, and its text can be half written.
+            watched.cancel();
+            return Err(SendFailure::MaybeSent);
         }
-        Ok(())
+        // The place also goes away with the connection. Only a connection that
+        // comes to the next place in its FIFO has written this one.
+        let next = self.slot().map_err(|_| SendFailure::MaybeSent)?;
+        let passed = next.cancellation_handle();
+        drop(next);
+        finished_in(&passed, NEXT_PLACE);
+        self.slot().map(drop).map_err(|_| SendFailure::MaybeSent)
     }
 
     /// Every photo by itself, then the text.
@@ -600,6 +598,18 @@ impl Bridge {
             Err(failure) => Report::Failed(failure),
         }
     }
+}
+
+/// Waits until a place in the FIFO is gone; false after `limit`.
+fn finished_in(place: &ClipboardImageCancellation, limit: Duration) -> bool {
+    let end = Instant::now() + limit;
+    while !place.is_finished() {
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(POLL);
+    }
+    true
 }
 
 fn pasted(sent: bool) -> Report {

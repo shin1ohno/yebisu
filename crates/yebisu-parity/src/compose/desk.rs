@@ -128,6 +128,13 @@ impl Desk {
         result
     }
 
+    /// The terminal in front is on a new connection; see `Outbox::follow`.
+    pub fn follow(&mut self, front: &Target) {
+        if let Some((_, outbox)) = &mut self.sending {
+            outbox.follow(front);
+        }
+    }
+
     /// Says what to do at `now_ms`; see `Outbox::step`.
     pub fn step(&mut self, now_ms: u64, front: Option<&Target>) -> Step {
         let Some((key, outbox)) = &mut self.sending else {
