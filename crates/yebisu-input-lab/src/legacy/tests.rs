@@ -217,3 +217,12 @@ fn a_hardware_keyboard_hides_the_key_band() {
     assert!(offered(false));
     assert!(!offered(true));
 }
+
+/// live.rs:254-277: a snapshot that names another pane drops the surface of
+/// the old one, and what is typed until the new one comes is refused.
+#[test]
+fn keys_between_an_answer_and_its_frame_are_lost() {
+    let steps = "switch-tab:B answer-early acquire press:letter lift:letter frame";
+    assert!(arrived(steps).is_empty());
+    assert_eq!(arrived(&format!("{steps} press:letter")).len(), 1);
+}
