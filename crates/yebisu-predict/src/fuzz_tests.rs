@@ -42,6 +42,8 @@ const COMMANDS: [&str; 6] = ["ls", "sudo ls", "read -s x", "ssh host", "ask >", 
 const SECRETS: [&str; 7] = [
     "sudols", "hunter2", "Password", "*●p*s", "NIP", "$ > $", "it: d: ",
 ];
+/// Sessions from here on are behind ssh.
+const REMOTE: u64 = 1_000_000;
 const ASKERS: [&str; 6] = ["bash", "python3", "sudo", "ask", "cat", "gum"];
 
 struct Typed {
@@ -52,7 +54,7 @@ struct Typed {
 }
 
 /// A user's keys and what the commands do that they start.
-fn typing(random: &mut Random, prompt: &'static str) -> (Vec<Typed>, Vec<Vec<Act>>) {
+fn typing(random: &mut Random, prompt: &'static str, remote: bool) -> (Vec<Typed>, Vec<Vec<Act>>) {
     let (mut keys, mut commands) = (Vec::new(), Vec::new());
     let pace = 30_000 + random.below(220_000);
     let mut push = |gap: u64, key: Key, secret: bool| keys.push(Typed { gap, key, secret });
@@ -88,8 +90,17 @@ fn typing(random: &mut Random, prompt: &'static str) -> (Vec<Typed>, Vec<Vec<Act
             push(gap(random), text('o'), false);
             push(gap(random), named(Named::Enter), false);
         }
+        let lost = remote && random.one_in(2);
+        if lost {
+            acts.push(Act::Lose);
+            acts.push(Act::Wait(random.below(1_500_000)));
+        }
         for _ in 0..=random.below(3) {
-            acts.push(question(random, prompt));
+            let mut asked = question(random, prompt);
+            if let Act::Ask { bracketed, .. } = &mut asked {
+                *bracketed |= lost;
+            }
+            acts.push(asked);
             if random.one_in(3) {
                 acts.push(Act::Print("Sorry, try again.\r\n"));
                 acts.push(Act::Wait(random.below(1_500_000)));
@@ -244,7 +255,9 @@ fn session(seed: u64) -> Checked<Tally> {
     let mut random = Random(seed);
     let told = !random.one_in(3);
     let prompt = random.pick(&PROMPTS);
-    let (keys, commands) = typing(&mut random, prompt);
+    let remote = seed >= REMOTE;
+    let (keys, commands) = typing(&mut random, prompt, remote);
+    let away = remote.then(|| random.below(300_000));
     let kind = random.below(3);
     let base = random.pick(&[25_000, 50_000, 100_000, 200_000]);
     let link = |stall| Link {
@@ -263,7 +276,8 @@ fn session(seed: u64) -> Checked<Tally> {
         arrivals.push((up.arrive(&mut random, at), typed.key.clone()));
     }
     let asker = random.pick(&ASKERS);
-    let world = World::new(prompt, asker, told, arrivals, commands, Random(!seed)).run();
+    let random_host = Random(!seed);
+    let world = World::new(prompt, asker, told, arrivals, commands, random_host, away).run();
     let mut news = world
         .news
         .iter()
@@ -344,12 +358,21 @@ fn no_secret_is_drawn_in_random_sessions() {
     assert!(tally.drawn > 1_000, "nothing is predicted: {tally:?}");
 }
 
+/// The same behind ssh, with connections that break and are made again.
+#[test]
+fn no_secret_is_drawn_over_a_connection() {
+    let tally = many(REMOTE..REMOTE + 250);
+    assert!(tally.secrets > 8_000, "{tally:?}");
+    assert!(tally.drawn > 500, "nothing is predicted: {tally:?}");
+}
+
 /// Sessions in which some version of the engine drew a secret.
 #[test]
 fn sessions_that_leaked_once_stay_silent() {
     let seeds = [
         199, 1172, 1235, 1651, 2581, 2628, 2995, 3040, 3065, 3124, 3176, 3554, 3644, 5344, 11031,
-        12348, 14961, 17458, 19639, 22217, 23532, 24944, 25906, 30357,
+        12348, 14961, 17458, 19639, 22217, 23532, 24944, 25906, 30357, 7494, 1_001_144, 1_001_515,
+        1_001_806, 1_002_890, 1_005_528, 1_008_317, 1_010_774, 1_011_705,
     ];
     for seed in seeds {
         many(seed..seed + 1);
@@ -374,5 +397,6 @@ fn one_session_aloud() {
 fn no_secret_is_drawn_in_very_many_sessions() {
     let tally = many(1_000..31_000);
     println!("{tally:?}");
+    println!("{:?}", many(REMOTE + 1_000..REMOTE + 16_000));
     assert!(tally.secrets > 1_000_000, "{tally:?}");
 }

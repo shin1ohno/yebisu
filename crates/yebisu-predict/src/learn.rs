@@ -222,6 +222,15 @@ pub(crate) fn asks_secrets(program: &str) -> bool {
     .any(|known| name == *known || name.strip_prefix(known).is_some_and(|r| r.starts_with('-')))
 }
 
+/// Whether the program passes the keys on to a shell elsewhere. It asks for a
+/// password itself, and so may what runs at the other end.
+pub(crate) fn carries(program: &str) -> bool {
+    matches!(
+        program.rsplit('/').next().unwrap_or(program),
+        "docker" | "kubectl" | "mosh" | "mosh-client" | "podman" | "ssh"
+    )
+}
+
 /// Names the place where text is typed, so that what was learned there
 /// applies the next time it is seen. `trusted` is false where only a fresh
 /// echo may prove that typing shows.
