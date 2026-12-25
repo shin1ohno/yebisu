@@ -11,6 +11,8 @@ use crate::{
 };
 
 const SYLLABLE: usize = 2;
+/// UIKit remembers the whole word. More than this makes the states endless.
+const REMEMBERS: usize = 1;
 
 impl<M: Machine> Sim<M> {
     /// Whether the input source works on a Korean syllable, now or once the
@@ -45,6 +47,8 @@ impl<M: Machine> Sim<M> {
         } else {
             if !text.is_empty() {
                 self.uikit.word.push(text);
+                let more = self.uikit.word.len().saturating_sub(REMEMBERS);
+                self.uikit.word.drain(..more);
             }
             text = char.into();
             let new = syllable(&text);
