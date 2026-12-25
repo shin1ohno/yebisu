@@ -124,8 +124,8 @@ impl Mind<'_> {
     }
 
     fn visible(&self, wanted: Wanted) -> Option<Thing> {
-        let rows = self.pic.things.iter().filter(|t| row(t));
-        rows.filter(|t| wanted.fits(t.label())).next().cloned()
+        let fits = |t: &&Thing| row(t) && wanted.fits(t.label());
+        self.pic.things.iter().find(fits).cloned()
     }
 
     /// Finds a row by its words among the others.

@@ -277,10 +277,29 @@ impl Mind<'_> {
         }
         self.touch(landing, contact);
         self.note_since(start, "tap", describe(&thing));
+        if hit.is_some_and(|hit| knows::does(&hit).0 == Does::Other) {
+            self.leave()?;
+        }
         if self.now() > self.limit {
             return Err(Stop::Limit);
         }
         Ok(Touched::Down)
+    }
+
+    /// Closes the page that a finger beside its target opened, such as the
+    /// settings below the list.
+    fn leave(&mut self) -> Go {
+        let page = |p: &Picture| p.first(Does::Leave).is_some();
+        if self.watch(0.6, "what came", page)?
+            && let Some(close) = self.pic.first(Does::Leave)
+        {
+            let seconds = self.person.react();
+            self.spend(seconds, "look", "not what was meant")?;
+            self.tap(&close)?;
+            self.wait(0.4)?;
+            self.look()?;
+        }
+        Ok(())
     }
 
     fn touch(&mut self, landing: (f32, f32), contact: f64) {

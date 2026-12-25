@@ -89,13 +89,13 @@ pub(crate) fn asked(lines: &[Words]) -> Option<Asked> {
             // A long option goes on in the next line; a fainter line explains
             // it, or says which keys work.
             (None, Some((asked, ink))) if index == asked.below => {
-                if line.contrast > *ink * 0.8 && line.text.chars().any(char::is_alphanumeric) {
-                    if let Some(choice) = asked.options.last_mut() {
-                        choice.words.push(' ');
-                        choice
-                            .words
-                            .push_str(line.text.trim_end_matches(['│', ' ']).trim());
-                    }
+                if line.contrast > *ink * 0.8
+                    && line.text.chars().any(char::is_alphanumeric)
+                    && let Some(choice) = asked.options.last_mut()
+                {
+                    let more = line.text.trim_end_matches(['│', ' ']).trim();
+                    choice.words.push(' ');
+                    choice.words.push_str(more);
                 }
                 asked.below = index + 1;
             }

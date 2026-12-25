@@ -29,16 +29,14 @@ pub(super) const STALE: f64 = 3.0;
 pub(super) struct Cue {
     /// What it says and where it belongs, to know it again.
     pub(super) key: String,
-    pub(super) who: Option<Who>,
     at: Rect,
     contrast: f32,
     coloured: bool,
 }
 
-fn cue(key: String, who: Option<Who>, words: &Words, at: Rect) -> Cue {
+fn cue(key: String, words: &Words, at: Rect) -> Cue {
     Cue {
         key,
-        who,
         at,
         contrast: words.contrast,
         coloured: words.tint.is_some(),
@@ -121,7 +119,7 @@ impl Mind<'_> {
                     } else {
                         filled(words)
                     };
-                    cues.push(cue(format!("{:?} {who}", thing.does), Some(who), words, at));
+                    cues.push(cue(format!("{:?} {who}", thing.does), words, at));
                 }
                 Does::Next | Does::ShowWaiting | Does::List | Does::Tab | Does::Fold => {
                     let text = thing.text();
@@ -136,14 +134,14 @@ impl Mind<'_> {
                     } else {
                         words.at
                     };
-                    cues.push(cue(format!("{:?} {text}", thing.does), None, words, at));
+                    cues.push(cue(format!("{:?} {text}", thing.does), words, at));
                 }
                 _ => {}
             }
         }
         for words in &pic.loose {
             if knows::calls(&words.text) && !old_count(&words.text) {
-                cues.push(cue(words.text.clone(), None, words, words.at));
+                cues.push(cue(words.text.clone(), words, words.at));
             }
         }
         cues

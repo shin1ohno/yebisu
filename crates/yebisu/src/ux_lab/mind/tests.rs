@@ -6,7 +6,7 @@ use super::{
     question,
 };
 use crate::ux_lab::{
-    goal::Meant,
+    goal::{Meant, State},
     person::{Person, Rect},
     screen::{Control, Look},
     sight::{SeenText, contrast},
@@ -239,4 +239,31 @@ fn namesakes_are_told_apart_by_their_tab() {
     // A place has the same dot, and names no tab.
     assert_eq!(super::bare("docs-site · studio"), "docs-site · studio");
     assert!(!agree("docs-site · studio", "docs-site · mini"));
+}
+
+#[test]
+fn a_japanese_title_is_no_heading_of_a_group() {
+    let row = |name: &'static str, y: f32| (name, area(0.0, y, 300.0, 44.0));
+    let rows = [
+        row("sidebar-core-agent-mini-t1", 90.0),
+        row("sidebar-core-agent-mini-t2", 134.0),
+    ];
+    let texts = |head: &str| {
+        vec![
+            seen(head, (16.0, 70.0), TEXT, GROUND),
+            seen("ログイン失敗の回数を制限する", (40.0, 95.0), TEXT, GROUND),
+            seen("Round tax per line", (40.0, 139.0), TEXT, GROUND),
+        ]
+    };
+    let states = |head| {
+        picture(texts(head), &rows)
+            .doing(knows::Does::Agent)
+            .map(|t| t.state)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(states("AGENTS"), [None, None]);
+    assert_eq!(
+        states("FAILED · 2"),
+        [Some(State::Failed), Some(State::Failed)]
+    );
 }

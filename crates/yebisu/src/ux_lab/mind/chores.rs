@@ -383,13 +383,25 @@ impl Mind<'_> {
     /// Shows both agents of one tab, reads them, and leaves one alone.
     pub(super) fn compare(&mut self, first: &str, second: &str) -> Go {
         self.look()?;
-        if !self.go_to(Wanted::Name(first))? || !self.side_by_side()? {
+        if !self.go_to(Wanted::Name(first))? {
             return Ok(());
         }
-        self.look()?;
-        for page in self.pic.pages.clone() {
-            let last = page.len().saturating_sub(5);
-            self.read(&page[last..], "read")?;
+        // The page of the agent shown before can stand for a moment, and it
+        // can have two panes as well: the eyes notice when it goes.
+        for _ in 0..3 {
+            self.wait(0.3)?;
+            if !self.side_by_side()? {
+                return Ok(());
+            }
+            let before = self.pic.clone();
+            for page in before.pages.clone() {
+                let last = page.len().saturating_sub(5);
+                self.read(&page[last..], "read")?;
+            }
+            self.look()?;
+            if self.pic.panes() > 1 && !self.pic.turned(&before) {
+                break;
+            }
         }
         self.out.belief.shown = Some(format!("{first}, {second}"));
         self.think("one of them alone")?;

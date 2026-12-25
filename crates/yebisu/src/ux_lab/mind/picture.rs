@@ -72,14 +72,6 @@ pub(crate) struct Words {
     pub(crate) whole: bool,
 }
 
-impl Words {
-    /// The app cut the words here.
-    pub(crate) fn cut(&self) -> bool {
-        let text = self.text.trim_end();
-        text.ends_with('…') || text.ends_with("...")
-    }
-}
-
 /// A control with what is written on it.
 #[derive(Clone, Debug)]
 pub(crate) struct Thing {
@@ -281,7 +273,7 @@ fn marked(words: &[Words]) -> Vec<Words> {
     let Some((usual, _)) = usual else {
         return Vec::new();
     };
-    let mut marked: Vec<Words> = words.iter().cloned().collect();
+    let mut marked: Vec<Words> = words.to_vec();
     marked.retain(|w| !near(w.ground, usual));
     in_reading_order(&mut marked);
     marked
@@ -300,7 +292,7 @@ fn heading_above(words: &[Words], at: Rect) -> Option<State> {
         |w: &&Words| w.at.bottom() <= at.y + 2.0 && w.at.x >= at.x - 4.0 && w.at.x < at.x + 60.0;
     let heads = words.iter().filter(above).filter(|w| {
         let letters = w.text.chars().filter(|c| c.is_alphabetic());
-        letters.clone().count() > 2 && letters.clone().all(|c| !c.is_lowercase())
+        letters.clone().count() > 2 && letters.clone().all(char::is_uppercase)
     });
     let nearest = heads.max_by(|a, b| a.at.y.total_cmp(&b.at.y))?;
     knows::state_in(&nearest.text)
