@@ -7,6 +7,8 @@ pub(crate) mod agent_menu;
 mod agent_menu_gates;
 #[path = "sidebar_tests/agent_menu_propagation.rs"]
 mod agent_menu_propagation;
+#[path = "sidebar_tests/both_herdrs.rs"]
+mod both_herdrs;
 #[path = "sidebar_tests/family.rs"]
 mod family;
 #[path = "sidebar_tests/forward.rs"]
@@ -19,6 +21,8 @@ mod identity;
 mod issues;
 #[path = "sidebar_tests/long_press.rs"]
 mod long_press;
+#[path = "sidebar_tests/marks.rs"]
+mod marks;
 #[path = "sidebar_tests/menu_regression.rs"]
 mod menu_regression;
 #[path = "sidebar_tests/order.rs"]

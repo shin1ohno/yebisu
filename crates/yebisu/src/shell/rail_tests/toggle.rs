@@ -3,7 +3,7 @@ use crate::{
     app::Smoke,
     shell::rail::{SidebarMode, expand_unavailable, sidebar_mode},
 };
-use gpui::TestAppContext;
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size};
 use sheprd_commands::Command;
 
 #[gpui::test]
@@ -91,4 +91,73 @@ fn toggle_sidebar_stays_local_command(cx: &mut TestAppContext) {
         // Command Palette is the other local command and is untouched.
         assert!(!this.actions.palette.is_open());
     });
+}
+
+fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not painted"))
+}
+
+/// herdr-app #456: the key folds the sidebar to its rail, not away, and the
+/// same key opens it again at the width it had.
+#[gpui::test]
+fn issue_456_a_key_folds_the_sidebar_to_its_rail_and_back(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = crate::shell::search::tests::terminal(cx);
+    cx.simulate_resize(size(px(1376.), px(1032.)));
+    cx.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    // The catalog's own binding on this platform; an iPad has Command-B.
+    let key = view.read_with(cx, |this, _| {
+        let row = catalog(&this.terminal)
+            .into_iter()
+            .find(|row| row.info.command == Command::ToggleSidebar);
+        row.map_or("", |row| row.shortcuts[0])
+    });
+    let mode = |cx: &mut VisualTestContext| view.read_with(cx, |this, _| this.sidebar_user_mode());
+    let full = bounds(cx, "shell-terminal");
+    assert!(cx.debug_bounds("rail-expand").is_none());
+    cx.simulate_keystrokes(key);
+    cx.run_until_parked();
+    assert_eq!(mode(cx), SidebarMode::Rail);
+    assert!(bounds(cx, "rail-item-0").size.width > px(0.));
+    let expand = bounds(cx, "rail-expand");
+    let folded = bounds(cx, "shell-terminal");
+    assert!(expand.right() <= folded.left(), "the rail has its own room");
+    assert!(folded.left() < full.left(), "the terminal got the rest");
+    cx.simulate_keystrokes(key);
+    cx.run_until_parked();
+    assert_eq!(mode(cx), SidebarMode::Full);
+    assert!(cx.debug_bounds("rail-expand").is_none());
+    assert_eq!(bounds(cx, "shell-terminal"), full);
+}
+
+/// herdr-app #245: a folded sidebar opens again with one tap or click on a
+/// button that is there to see.
+#[gpui::test]
+fn issue_245_a_tap_on_the_rails_button_opens_the_sidebar_again(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1376.), px(1032.)));
+    view.update(cx, |this, cx| {
+        this.select_host("pro-dev");
+        this.toggle_sidebar();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let button = bounds(cx, "rail-expand");
+    assert!(button.size.width >= px(44.) && button.size.height >= px(44.));
+    assert!(button.left() >= px(0.) && button.bottom() <= px(1032.));
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.sidebar_user_mode(), SidebarMode::Full);
+        assert!(!this.actions.board_hidden);
+    });
+    assert!(cx.debug_bounds("rail-expand").is_none());
+    assert!(cx.debug_bounds("shell-sidebar-toggle").is_some());
 }

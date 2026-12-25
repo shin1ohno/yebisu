@@ -1617,3 +1617,13 @@ takes the size of a cell. They do not show the pictures on an iPad.
 | R1 | Herdr 2: run `claude` in a project's folder in a tab, wait 5 s, restart the host's computer, connect again | The tab is a shell. AGENTS has `claude ended, open to resume` under Unknown, and nothing was typed |
 | R2 | Tap that row, then … › Resume claude | `claude --continue` runs once and the conversation goes on; the row is the agent's own again |
 | R3 | As R1, but `cd /` in the shell before Resume | Nothing is typed; the status line names the project's folder. After `cd` to it Resume works |
+
+## What judging the handled reports left to a device (physical iPad)
+
+Host tests hold what yebisu reports to iPadOS, not what iPadOS makes of it.
+
+| # | Do | Expect |
+|---|---|---|
+| JD1 | With a hardware keyboard, switch between English and Japanese input at a prompt, then move the cursor with the arrow keys and type a line (herdr-app#1752) | The mark of the input language shows at the cursor and goes with it |
+| JD2 | With a hardware keyboard, Option set to Alt, press Option-P in Claude Code (herdr-app#1321) | Its model picker opens; no `π` is typed |
+| JD3 | Dictate a sentence into a prompt with a dictation keyboard of another maker (herdr-app#203, review 13769222693) | The sentence arrives once and whole |
