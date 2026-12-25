@@ -197,6 +197,7 @@ impl Default for TerminalPainter {
             painted_separators: Vec::new(),
             #[cfg(test)]
             painted_text: Vec::new(),
+            #[cfg(test)]
             painted_glyphs: Vec::new(),
         }
     }
