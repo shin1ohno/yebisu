@@ -160,6 +160,25 @@ async fn answers(listener: &UnixListener, reply: &str) -> (UnixStream, String) {
     (stream, String::from_utf8(head).unwrap())
 }
 
+/// The next message of a client, which must mask it.
+async fn unmasked(server: &mut UnixStream) -> Vec<u8> {
+    assert_eq!(server.read_u8().await.unwrap(), LAST | TEXT);
+    let length = match server.read_u8().await.unwrap() {
+        255 => server.read_u64().await.unwrap(),
+        length => {
+            assert_ne!(length & MASKED, 0);
+            u64::from(length & !MASKED)
+        }
+    };
+    let mask = server.read_u32().await.unwrap().to_be_bytes();
+    let mut bytes = vec![0; usize::try_from(length).unwrap()];
+    server.read_exact(&mut bytes).await.unwrap();
+    for (byte, mask) in bytes.iter_mut().zip(mask.iter().cycle()) {
+        *byte ^= mask;
+    }
+    bytes
+}
+
 #[tokio::test]
 async fn a_client_asks_for_no_extension_and_masks_what_it_sends() {
     let folder = tempfile::tempdir().unwrap();
@@ -171,19 +190,11 @@ async fn a_client_asks_for_no_extension_and_masks_what_it_sends() {
     let (mut reader, mut writer) = connected.unwrap();
     assert!(head.starts_with("GET / HTTP/1.1\r\n"));
     assert!(!head.to_lowercase().contains("extensions"));
-    for text in ["short".to_owned(), "x".repeat(70_000)] {
-        writer.message(text.as_bytes()).await.unwrap();
-        assert_eq!(server.read_u8().await.unwrap(), LAST | TEXT);
-        let length = match server.read_u8().await.unwrap() {
-            255 => server.read_u64().await.unwrap(),
-            length => u64::from(length & !MASKED),
-        };
-        let mask = server.read_u32().await.unwrap().to_be_bytes();
-        let mut bytes = vec![0; usize::try_from(length).unwrap()];
-        server.read_exact(&mut bytes).await.unwrap();
-        for (byte, mask) in bytes.iter_mut().zip(mask.iter().cycle()) {
-            *byte ^= mask;
-        }
+    // The second is more than a socket holds, on Linux too, so it has to be read
+    // while it is written.
+    for text in ["short".to_owned(), "x".repeat(700_000)] {
+        let (sent, bytes) = tokio::join!(writer.message(text.as_bytes()), unmasked(&mut server));
+        sent.unwrap();
         assert_eq!(bytes, text.as_bytes());
     }
     server

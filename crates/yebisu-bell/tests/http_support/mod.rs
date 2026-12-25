@@ -200,6 +200,7 @@ pub async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
 pub fn private_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-        .tempdir()
+        // The system's own folder is too long for a socket's address on macOS.
+        .tempdir_in("/tmp")
         .unwrap()
 }

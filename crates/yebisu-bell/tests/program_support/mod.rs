@@ -26,7 +26,8 @@ impl Host {
         let folder = tempfile::Builder::new()
             .prefix("yb")
             .permissions(Permissions::from_mode(0o700))
-            .tempdir()
+            // The system's own folder is too long for a socket's address on macOS.
+            .tempdir_in("/tmp")
             .unwrap();
         fs::write(folder.path().join("config.toml"), config).unwrap();
         fs::set_permissions(

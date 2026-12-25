@@ -22,7 +22,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # After `host`, whatever that says: Macs are few, and whether the app reaches
+  # its host is worth knowing an hour earlier than how its pages look.
   pages:
+    needs: host
+    if: ${{ !cancelled() }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
