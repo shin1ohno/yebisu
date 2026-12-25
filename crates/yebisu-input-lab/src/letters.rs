@@ -91,8 +91,36 @@ const FIRST: [(char, u32); 4] = [('ㄱ', 0), ('ㄴ', 2), ('ㄷ', 3), ('ㄹ', 5)]
 const VOWELS: u32 = 28;
 const FIRSTS: u32 = 588;
 
+/// The page types many letters, each with a name of its own: `KEYS` syllables
+/// that no name above makes, and behind them one for each two of these.
+const PAGE: u32 = 0xb9c8;
+const KEYS: u32 = 80;
+
+fn page_letter(char: char) -> Option<u32> {
+    u32::from(char).checked_sub(PAGE).filter(|at| *at < KEYS)
+}
+
+/// Two letters of the page as one syllable.
+fn page_syllable(letters: &str) -> Option<char> {
+    let mut letters = letters.chars().map(page_letter);
+    match (letters.next()??, letters.next()??, letters.next()) {
+        (first, second, None) => char::from_u32(PAGE + KEYS * (first + 1) + second),
+        _ => None,
+    }
+}
+
+fn page_letters(char: char) -> Option<String> {
+    let at = u32::from(char).checked_sub(PAGE + KEYS)?;
+    let name = |at| char::from_u32(PAGE + at);
+    let two = [name(at / KEYS)?, name(at % KEYS)?];
+    (at < KEYS * KEYS).then(|| two.into_iter().collect())
+}
+
 /// One syllable of up to two letters.
 pub fn syllable(letters: &str) -> String {
+    if let Some(syllable) = page_syllable(letters) {
+        return syllable.into();
+    }
     let mut digits = letters.chars().map(number);
     let first = digits.next().flatten().and_then(|digit| {
         let at = usize::try_from(digit).ok()?.checked_sub(1)?;
@@ -110,6 +138,9 @@ pub fn syllable(letters: &str) -> String {
 
 /// The letters that made one syllable.
 fn typed(char: char) -> Option<String> {
+    if let Some(letters) = page_letters(char) {
+        return Some(letters);
+    }
     let name = |at: usize| {
         u32::try_from(at + 1)
             .ok()
