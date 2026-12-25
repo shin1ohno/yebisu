@@ -322,3 +322,69 @@ fn issue_1349_a_view_that_gave_up_is_dialed_when_the_network_returns(cx: &mut Te
         hidden(this).live.connected
     });
 }
+
+/// A core that the host cannot start is refused the same way each time: a few
+/// attempts in a row, then it waits for the person. Another end in between
+/// starts the count over.
+#[gpui::test]
+fn issue_126_a_core_the_host_cannot_start_is_not_dialed_on_and_on(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let refuse = |view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |this, _| {
+            let hidden = hidden_mut(this);
+            let generation = hidden.link.reset_for_core();
+            let session = crate::core::Session::start(
+                HOST.into(),
+                generation,
+                hidden.link.inbox.clone(),
+                || Err(crate::core::StartFailure::Missing.into()),
+                None,
+                crate::shell::single_pane::Mailbox::detached(),
+            );
+            hidden.core = Some(session.unwrap_or_else(|e| panic!("start: {e}")));
+        });
+        wait(view, cx, "the core does not start", |this| {
+            hidden(this).core.as_ref().and_then(|c| c.ended()) == Some(NOT_STARTED)
+        });
+    };
+    view.update(cx, |this, _| {
+        this.select_host_kind(HOST, HerdrKind::Herdr2);
+        this.terminal.link.reset_for_core();
+        this.select_host_kind(HOST, HerdrKind::Herdr1);
+        this.redial.enabled = true;
+    });
+    let mut at = Instant::now();
+    let mut dials = 0;
+    for _ in 0..GIVE_UP {
+        refuse(&view, cx);
+        view.update(cx, |this, cx| {
+            hidden_mut(this).core_test_backend = Some(backend());
+            for _ in 0..100 {
+                at += Duration::from_secs(1);
+                this.poll_core_redial_at(at, cx);
+                if hidden_mut(this).core_test_backend.is_none() {
+                    dials += 1;
+                    break;
+                }
+            }
+        });
+    }
+    assert_eq!(dials, NOT_STARTED_ATTEMPTS);
+    let mut redial = Redial::default();
+    let day = Duration::from_secs(86_400);
+    let mut tries = |redial: &mut Redial, not_started: bool| {
+        let mut due = false;
+        for _ in 0..2 {
+            at += day;
+            due = if not_started {
+                redial.due_not_started(at)
+            } else {
+                redial.due(at)
+            };
+        }
+        due
+    };
+    assert!(tries(&mut redial, true) && tries(&mut redial, true));
+    assert!(tries(&mut redial, false), "the network failed in between");
+    assert!(tries(&mut redial, true), "the count did not start over");
+}
