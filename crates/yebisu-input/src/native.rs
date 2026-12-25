@@ -64,7 +64,7 @@ impl<T: Clone + PartialEq> Core<T> {
     ) -> Out<T, M::Command> {
         let mut out = Vec::new();
         if self.deaf {
-            self.ask(&mut out);
+            self.refuse_late(text, &mut out);
             return out;
         }
         if range.is_none()
@@ -87,12 +87,13 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if !text.is_empty() {
             self.leave_accent(&mut out);
-        } else if !self.awaits_delete() && !self.front_composing() && self.deletes_accent() {
+        } else if !self.awaits_delete()
+            && !self.front_composing()
+            && self.latch.is_empty()
+            && self.deletes_accent()
+        {
             // UIKit does not know of it and selected the character before it.
-            if let Some(document) = self.front_document_mut() {
-                let end = document.selected().end;
-                document.select(end..end);
-            }
+            self.unselect(range.as_ref());
             self.stale = true;
             self.ask(&mut out);
             return out;
@@ -136,7 +137,11 @@ impl<T: Clone + PartialEq> Core<T> {
                 }
                 Place::Field(id) => {
                     // UIKit thinks it is there as it was given.
-                    self.stale |= self.try_insert(id, range, &text, &mut out) != Taken::Whole;
+                    let taken = self.try_insert(id, range.clone(), &text, &mut out);
+                    self.stale |= taken != Taken::Whole;
+                    if taken == Taken::Refused && text.is_empty() {
+                        self.unselect(range.as_ref());
+                    }
                 }
                 Place::Nowhere => {
                     // UIKit reads it back until it is told.
@@ -163,11 +168,11 @@ impl<T: Clone + PartialEq> Core<T> {
     ) -> Out<T, M::Command> {
         let mut out = Vec::new();
         if self.deaf {
-            self.ask(&mut out);
+            self.refuse_late(text, &mut out);
             return out;
         }
         let again = !text.is_empty() && text == self.done && !self.is_marked();
-        if again && self.coming.is_empty() && !self.holds_a_letter() {
+        if again && self.coming.is_empty() && self.letters_down() == 0 {
             // No key typed it: UIKit has the word again and has to be told.
             self.stale = true;
             self.ask(&mut out);
@@ -180,7 +185,10 @@ impl<T: Clone + PartialEq> Core<T> {
         let marked = self.is_marked();
         let deletes = self.coming.front() == Some(&Coming::Delete);
         if marked && text == self.front_text() {
-            // Only its candidates are new (F16).
+            // Only its candidates are new (F16), or a Space changed nothing.
+            if !deletes {
+                self.pop_text();
+            }
         } else if marked && (deletes || is_shorter(text, self.front_text())) {
             // What it makes of the rest can be written in another way.
             self.pop_delete();
@@ -266,6 +274,24 @@ impl<T: Clone + PartialEq> Core<T> {
     /// `text` without what UIKit still has marked and is over here.
     fn without_old<'t>(&self, text: &'t str) -> &'t str {
         text.strip_prefix(self.over.as_str()).unwrap_or(text)
+    }
+
+    /// Text for a field that a job reads by now, or that the app has replaced.
+    fn refuse_late<C>(&mut self, text: &str, out: &mut Out<T, C>) {
+        if !self.over.is_empty() && text != self.over {
+            refuse(Why::FieldRefused, out);
+        }
+        self.ask(out);
+    }
+
+    /// UIKit selected `range` to delete it, and it stays.
+    fn unselect(&mut self, range: Option<&Range<usize>>) {
+        if let Some(document) = self.front_document_mut()
+            && range == Some(&document.selected())
+        {
+            let end = document.selected().end;
+            document.select(end..end);
+        }
     }
 
     /// UIKit ended a composition, and more of its text comes: it did not do so
@@ -425,7 +451,8 @@ impl<T: Clone + PartialEq> Core<T> {
     /// key that means "stop" to the program.
     pub(crate) fn drop_composition(&mut self) {
         self.ended = false;
-        self.ends(&self.front_text().to_owned());
+        let marked = self.front_text().to_owned();
+        self.ends(&marked);
         if let Some(document) = self.front_document_mut() {
             document.cancel();
             self.stale = true;
@@ -435,7 +462,8 @@ impl<T: Clone + PartialEq> Core<T> {
     /// A Delete that UIKit can no longer be given takes the last character of
     /// the composition, which ends with that.
     pub(crate) fn shorten<C>(&mut self, out: &mut Out<T, C>) {
-        self.ends(&self.front_text().to_owned());
+        let marked = self.front_text().to_owned();
+        self.ends(&marked);
         let mut text = self.front_document().cloned().unwrap_or_default();
         text.set_text(self.front_text());
         text.delete(true, Step::Char);
@@ -459,6 +487,7 @@ impl<T: Clone + PartialEq> Core<T> {
             self.commit_in_field(id, &shown, out);
             self.over = shown;
             self.stale = true;
+            self.deaf = true;
         }
     }
 
