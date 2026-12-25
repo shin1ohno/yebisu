@@ -43,7 +43,9 @@ fn overflow_action(item: OverflowItem) -> Option<EntryAction> {
         | OverflowItem::NextPane
         | OverflowItem::ZoomPane
         | OverflowItem::ClosePane
-        | OverflowItem::ResizePanes => None,
+        | OverflowItem::ResizePanes
+        | OverflowItem::NightReport
+        | OverflowItem::SearchEverything => None,
     }
 }
 

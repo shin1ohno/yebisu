@@ -415,17 +415,84 @@ and pulls. Frames are `length u32 LE, kind u8, payload`; requests are JSON, file
 | `get {file, offset, len}` | at most 256 KiB, in the clear inside SSH |
 | `control {pause, resume, forget, terminal}` | the new state |
 
-- Order: report, index files newest first, then segments of last night, then what the owner opens.
-- Every answer can be asked for again. The iPad's cursor moves only after the bytes are on its disk.
+- Order: report, index files newest first, then segments of last night: those that the report points at
+  before the others. Nothing older is fetched until the owner opens it, and that comes before all the rest.
+- An index file that the host merged into another one stays, and is searched, until every index file the
+  host has is here: all text is found at any moment without a connection. When a terminal is forgotten, those
+  go at once.
+- Every answer can be asked for again. The iPad's cursor counts the list, not the files: it moves only
+  after what is gone or forgotten has left its disk and the list itself is on it. What the list names and
+  the disk does not have is still to be fetched, so nothing is lost when the app is killed.
 - `serve` ends when stdin closes and after 120 seconds without a request.
+- The host answers one request after the other, so a report that takes long holds up everything. One that is
+  not there after 20 seconds is given up on a new connection, and asked for again when all else is here,
+  then with 10 minutes of patience. Something that the owner waits for ends that at once; the report is
+  asked for again 2 minutes later, then 4, up to 32, because `serve` goes on with one whose line was cut.
+- At most two hosts are synced at once, the selected one always. While a terminal is in use, requests for
+  what nobody waits for are 0.1 seconds apart.
+- A session ends when the app leaves the screen for good, and at once when the iPad's key or a pinned host
+  key changes. Exit code 127 means that the host has no recorder; it is asked again after 10 minutes.
+- Two saved hosts that answer with the same host id are one machine, and only the first is synced.
+- The list names closed segments only. What a running terminal showed in the last 10 minutes at most is not
+  on the iPad yet.
 
 ## iPad
 
 Files live in `state_dir()/recordings/<host id>/`, sealed again with a key that only this iPad's Keychain
 holds, and are excluded from backup. Forgotten terminals are deleted before anything new is fetched.
 
-Three screens replace the terminal area while they are open, so nothing is resized and no key reaches a
-host: **Night Report** (⌘⇧R), **Search Everything** (⌘⇧F) and the **player**.
+```
+hosts                       which saved host is which recorder
+recent                      the queries used last
+<host>/catalog              the host's list of files, the cursor, what terminals are called, and what the
+                            owner asked while the host was away
+<host>/report               the last report received
+<host>/text/<id>.<p>        piece p of a search index file
+<host>/terminals/<uid>/key  this terminal's own random key, wrapped by the Keychain's
+<host>/terminals/<uid>/<n>.<p>   piece p of segment n
+```
+
+- A piece is 256 KiB, the largest answer. The last piece of a file is written only when the SHA-256 of the
+  whole is the one announced, so a file whose last piece is there is complete and checked.
+- A file that does not read is dropped and fetched again, at most three times on one connection.
+- A Keychain that is locked is waited for. One that has no key, or another one, while there are files stops
+  everything until the owner says that all copies may go: a new key is never made over old files.
+- At most 10 GB: the oldest replay goes first, then the oldest text. Nothing newer goes for something older
+  unless the owner opened that.
+- Forgetting reaches everything once the host confirms: the terminal's key and files, the search's memory and
+  the answer on the screen, and the sentences of the last report that show the terminal, also when a report
+  made before that arrives later. The list is read again at once, for the host wrote the index files anew.
+- A host's recordings go when the list of saved hosts, read from its file without an error, no longer has it.
+- Threads: one opens the store and tells the screens what is new, two sync, one plays each open recording,
+  two to four search. The UI thread only leaves wishes and takes the latest `Arc`.
+- Index files are searched where they lie. An open one keeps its directory in memory, less than 1% of its
+  text, and 32 MB of unsealed blocks stay for the next letter. The best 500 hits are shown.
+- A segment counts as covered when an index file has a line of its terminal from inside of it. So **an index
+  file has whole segments**, up to the end of the last one (`Extractor::flush`).
+- Segments that no index file covers are searched by reading their text out of them, about 4 MB of output a
+  second, one at a time because of the memory that takes. 32 MB of such text stay in memory.
+- The extractor reads a framed screen by rows and by panes, so a sentence can be there twice, with the frame
+  and without. The same words of one moment are one hit, shown without the frame.
+- A terminal keeps its name after its replay is over. What has no replay opens as text.
+
+Three screens replace the terminal while they are open, so nothing is resized and no key reaches a
+host: **Night Report** (⌘⇧R), **Search Everything** (⌘⇧F) and the **player**. The first two also open from
+the … menu, the palette and the first-run screen, with a connection or without.
+
+- **Night Report**: what the numbers lack, the numbers with their terminals, one block per task whose
+  every sentence opens its evidence, then each terminal's night, the gaps and how fresh each copy is.
+  "Last night" starts at the last touch or key before the latest pause of 2 hours or more, at most a day ago:
+  a connected host keeps the display lit, so an open app is not an app in use.
+- **Search Everything**: searches while typing, also the kana that are not converted yet. Recent queries are
+  sealed like the recordings, for a query may be a secret.
+- **Player**: the whole screen scaled to the window. Where that is under 9 pt, as with the 200x120 of an agent
+  without a viewer, it opens enlarged at the marked words or the cursor, and a touch shows all of it. 1x, 8x and
+  60x, the change before and after, and a time line of the whole recording. A finger that moves away from the
+  line drags finer, down to 1/64.
+- A recording without screens opens as text around the hit.
+- The wording of a fact is that of `report::plain`; a test renders both.
+
+Physical checks: R1-R19 in [device-check.md](device-check.md).
 
 ## Herdr 1 panes
 

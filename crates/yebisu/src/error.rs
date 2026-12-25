@@ -73,6 +73,12 @@ pub enum Error {
     Et(#[from] yebisu_et::Error),
     #[error(transparent)]
     Forward(#[from] herdr_ssh::forward::Error),
+    /// A recording, or what a recorder sent, did not read; no variant of it
+    /// carries terminal content.
+    #[error("recording: {0}")]
+    Recording(#[from] yebisu_recall::Error),
+    #[error("the key of the recordings could not be read or saved")]
+    RecordingKey,
     #[error("could not open the GPUI window: {0}")]
     Window(String),
 }

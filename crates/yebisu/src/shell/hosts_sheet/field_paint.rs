@@ -5,7 +5,8 @@ use crate::{
     shell::style::{color, text},
 };
 use gpui::{
-    App, Bounds, Pixels, Point, ShapedLine, TextAlign, TextRun, Window, fill, point, px, rgb, size,
+    App, Bounds, Font, Pixels, Point, ShapedLine, TextAlign, TextRun, UnderlineStyle, Window, fill,
+    point, px, rgb, size,
 };
 use std::ops::Range;
 
@@ -16,6 +17,43 @@ const CARET_INSET: f32 = 9.;
 /// than the read-only key block's.
 pub(super) const fn border(active: bool) -> u32 {
     if active { color::ACCENT } else { color::SLATE }
+}
+
+/// The text's runs: what an input method still composes is underlined, as
+/// everywhere on iPadOS, so a conversion is told from text that is settled.
+fn runs(input: &Input, length: usize, font: Font, ink: u32) -> Vec<TextRun> {
+    let run = |length: usize, marked: bool| TextRun {
+        len: length,
+        font: font.clone(),
+        color: rgb(ink).into(),
+        background_color: None,
+        underline: marked.then(|| UnderlineStyle {
+            thickness: px(1.),
+            color: Some(rgb(color::ACCENT).into()),
+            wavy: false,
+        }),
+        strikethrough: None,
+    };
+    // The placeholder is no text: nothing in it is marked.
+    let marked = match &input.marked {
+        Some(marked) if !input.text.is_empty() => {
+            let start = input.byte(marked.start).min(length);
+            start
+                ..input
+                    .byte(marked.end.max(marked.start))
+                    .clamp(start, length)
+        }
+        _ => length..length,
+    };
+    [
+        (marked.start, false),
+        (marked.len(), true),
+        (length - marked.end, false),
+    ]
+    .into_iter()
+    .filter(|(length, _)| *length > 0)
+    .map(|(length, marked)| run(length, marked))
+    .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -33,7 +71,7 @@ pub(crate) struct FieldPaint(Option<Painted>);
 impl FieldPaint {
     /// Draws `input` in `bounds`. An active field shows its caret, beside the
     /// placeholder while it is empty, and scrolls to keep the caret visible.
-    pub(super) fn paint(
+    pub(crate) fn paint(
         input: &Input,
         placeholder: &'static str,
         active: bool,
@@ -46,18 +84,11 @@ impl FieldPaint {
         } else {
             (input.text.clone(), color::TEXT)
         };
-        let run = TextRun {
-            len: label.len(),
-            font: window.text_style().font(),
-            color: rgb(ink).into(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
+        let runs = runs(input, label.len(), window.text_style().font(), ink);
         let line = window.text_system().shape_line(
             label.into(),
             crate::shell::text_size::drawn(text::BASE),
-            &[run],
+            &runs,
             None,
         );
         let start = line.x_for_index(input.byte(input.selected.start));

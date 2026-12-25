@@ -15,7 +15,7 @@ use std::ops::Range;
 /// Selects the UTF-16 `range` of `input`, clamped to its text and moved to
 /// character boundaries, as the Host field's handler does. Returns whether
 /// the selection was taken.
-pub(super) fn select(input: &mut Input, range: Range<usize>) -> bool {
+pub(crate) fn select(input: &mut Input, range: Range<usize>) -> bool {
     if mutated(Mutant::NoFieldSelection) {
         return false;
     }

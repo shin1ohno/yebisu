@@ -426,6 +426,16 @@ impl Smoke {
             return;
         }
         self.actions.consumed.insert("enter".into());
+        // A night screen takes the keys from the retiring palette itself.
+        if let Some(screen) = crate::shell::night::Screen::for_command(command) {
+            if self.open_night(screen, window, cx) {
+                self.actions.palette.last_activation = Some(row.info.name);
+                self.actions.palette.activations =
+                    self.actions.palette.activations.saturating_add(1);
+                self.actions.palette.last_close = Some("command");
+            }
+            return;
+        }
         if command == Command::Find {
             self.open_find(window, cx);
             if self.find.is_none() {

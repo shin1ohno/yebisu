@@ -84,6 +84,8 @@ impl Smoke {
         self.keep_awake.lifecycle(phase);
         // And so it cannot keep a port forward listening off screen.
         self.forwards_lifecycle(connections);
+        // Nor recordings being fetched.
+        self.recordings_lifecycle(phase, connections);
         if let Some(reopen) = entered.held {
             self.check_held_links(reopen, cx);
         }

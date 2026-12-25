@@ -1175,6 +1175,37 @@ probe L6.
     Fails if the routed host exceeds the baseline + 1.5 s, or if any of 10
     discovery polls (~50 s) loses "connected" with the 3 s + 2 s budget.
 
+## Recordings: Night Report, Search Everything, the player (owner, physical iPad)
+
+Install with `just ipad`. One Herdr 1 and one Herdr 2 host run `yebisu-recorder`
+([night-replay.md](night-replay.md)) and have recorded at least one night of real work. Host tests
+drive the screens with a host on a socket, GPUI's touch recognizer and the input handlers; they
+replace SSH, the Keychain and the disk. They cannot show a real Japanese keyboard, how a finger
+feels on the time line, a locked iPad, or how fast a real night is. Record the commit, the model,
+the iPadOS version, the keyboard and the bytes stored for each step.
+
+| # | Action | Expected |
+|---|---|---|
+| R1 | At home open Search Everything (⌘⇧F) and wait until no host stands above the recent queries: then all text is here. Turn on airplane mode, Wi-Fi off; end the app from the app switcher, start it, open the search | It opens without a connection and says for each host up to when its text is here |
+| R2 | Still in airplane mode, hardware keyboard, Japanese romaji: type あきようりよう, watch the hits, open the candidate list, choose 空き容量, press Return, then Return again | The hits change with every kana, before anything is converted; the candidate window stands under the underlined words; the first Return only accepts the word, the second opens the chosen hit |
+| R3 | R2 with the software keyboard: kana flick and romaji; docked, split, floating | The same; the list ends above the keyboard, and a finger that scrolls the list hides the keyboard |
+| R4 | Search a Japanese sentence that an agent's frame broke into two rows, typed without the break | One hit; opened, both rows are marked |
+| R5 | Type ten queries, letter by letter, over the largest store at hand. Note the time that the screen shows | Below 100 ms for the answer to a letter once two letters are typed; typing never stutters |
+| R6 | Open last night's report (⌘⇧R) of work you have not looked at. After one minute write down what waits, what failed and what finished | It agrees with the terminals |
+| R7 | Open ten sentences of the report | Each opens at its moment with the words marked; Back returns to the same place in the list |
+| R8 | Drag the time line with a finger; then move the finger away from the line and go on; then with the pointer and with the Pencil | The picture follows without a pause; away from the line it moves finer; the moment under the finger is the one in the clock |
+| R9 | Swipe up from the bottom edge in the middle of a drag, and return | The moment is where it was before the drag; nothing keeps moving |
+| R10 | Hardware keyboard in the player, in an English and in a Japanese input source: space, ← and →, ↑ and ↓, Escape; hold → and let go in another app | Space plays and stops, ← and → go to the change before and after, ↑ and ↓ change the speed, Escape goes back; nothing repeats after the return |
+| R11 | `cat -v` in the terminal; open each screen by its key, the … menu, the palette and the first-run screen; type letters, Return, Tab, ⌃C and Japanese; close with Escape and with Back | `cat` prints nothing while a screen is open; the next letter after closing reaches it without a tap |
+| R12 | `stty size` in a loop on Herdr 1 and Herdr 2; open each screen, raise the software keyboard, rotate, close | The size printed never changes while a screen is open |
+| R13 | Stage Manager: resize the window over a report, a search and a player from the smallest to the largest; put a second app beside it; then an external display. Split View at each width, iPad mini, app zoom 80% and 200% | One column below the width of two; nothing overlaps or is cut off; the player keeps its moment, the search its text and focus |
+| R14 | Play a recording and search for something; background the app for a minute and return; then end it from the app switcher and start it | After the minute it goes on where it was; after the start the last report opens at once and recent queries are listed |
+| R15 | Lock the iPad during a sync for two minutes, unlock; restart the iPad and do not unlock it, wait two minutes, unlock and open the app | The sync goes on behind the pieces that are here and `Locked` is shown at most until the unlock; nothing is fetched twice and no copy is deleted |
+| R16 | End the app from the app switcher in the middle of a sync, five times | Each start goes on; the bytes stored end at those that `yebisu-recorder status` names for the last night |
+| R17 | In iPadOS Settings look at the app's size and at the iCloud backup's | The recordings are in the first and not in the second |
+| R18 | Forget a disposable recording that the report names and that a search finds, in the player's … menu | It asks once more. Then the report has no sentence of it, the search no hit, it does not open, and the host does not list it; the same in airplane mode after a restart |
+| R19 | VoiceOver: swipe through a report, the hits and the player | Every number, sentence, lane and control is read with what it does |
+
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 
 A TestFlight build looks stretched on this iPad when its window has another
