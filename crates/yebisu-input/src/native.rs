@@ -26,7 +26,8 @@ impl<T: Clone + PartialEq> Core<T> {
     /// to end. The app answers `markedTextRange` with nothing then, as long as
     /// herdr-uikit asks where to send a press.
     pub fn holds_press(&self) -> bool {
-        self.front == self.place && self.is_marked() && self.late.is_empty()
+        let here = self.front == self.place && self.place.is_text();
+        here && self.is_marked() && self.late.is_empty()
     }
 
     /// The same where UIKit works.
@@ -134,11 +135,9 @@ impl<T: Clone + PartialEq> Core<T> {
                     self.stale |= self.try_insert(id, range, &text, &mut out) != Taken::Whole;
                 }
                 Place::Nowhere => {
-                    // UIKit reads what is left of the text there; new text is
-                    // for nobody.
-                    if range.is_some() {
-                        self.scratch.insert(range, "");
-                    }
+                    // UIKit reads it back until it is told.
+                    self.scratch.insert(range, &text);
+                    self.keep_the_end();
                     if !text.is_empty() {
                         refuse(Why::NoCursor, &mut out);
                     }
@@ -237,6 +236,16 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         self.ask(&mut out);
         out
+    }
+
+    /// Text for nobody can go on for ever; UIKit reads only its end.
+    fn keep_the_end(&mut self) {
+        let text = self.scratch.text();
+        let much = text.chars().count().saturating_sub(self.word);
+        if much > 0 {
+            let end: String = text.chars().skip(much).collect();
+            self.scratch.set_text(&end);
+        }
     }
 
     /// `text` without what UIKit still has marked and is over here.
@@ -339,7 +348,7 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if marked == text && !self.late.is_empty() {
             // A key waits that can be meant for this composition.
-            self.ended = true;
+            self.ended = self.native.responder;
             return;
         }
         self.over.clear();

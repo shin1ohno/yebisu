@@ -11,7 +11,7 @@ use std::ops::Range;
 use crate::{
     core::{Coming, Core, Out},
     document::Document,
-    effect::{Effect, Item, Keymap, Phase},
+    effect::{Effect, Item, Keymap},
     key::{Mods, Stroke},
     world::{Arrival, Place},
 };
@@ -90,7 +90,7 @@ impl<T: Clone + PartialEq> Core<T> {
         let same = common(&self.given, target);
         for _ in 0..self.given[same..].chars().count() {
             let delete = Stroke::new("backspace", Mods::NONE);
-            self.send(to.clone(), Item::Key(delete, Phase::Press), true, out);
+            self.tap_terminal(to.clone(), &delete, Mods::NONE, out);
         }
         if target.len() > same {
             self.send(to, Item::Text(target[same..].into()), true, out);

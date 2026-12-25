@@ -54,6 +54,9 @@ pub(crate) enum Late {
         armed: bool,
         /// How often it repeated while it waited.
         repeats: u8,
+        /// Its place was left since, even if it is back. It is a key of that
+        /// place still, and no shortcut of the app any more.
+        left: bool,
     },
     /// A paste into the terminal.
     Paste { id: u64, ready: bool },
@@ -269,7 +272,8 @@ impl<T: Clone + PartialEq> Core<T> {
             refuse(why, out);
         }
         if gone(&self.front) {
-            let text = !self.front_text().is_empty() || self.late_types(keys);
+            let text =
+                !self.front_text().is_empty() || self.owes_deletes() || self.late_types(keys);
             if let Some(why) = why(&self.front).filter(|_| text) {
                 refuse(why, out);
                 self.refused = self.front_text().to_owned();
@@ -556,6 +560,9 @@ impl<T: Clone + PartialEq> Core<T> {
                 // Nobody can add to it any more.
                 self.finish(&mut out);
             }
+            // It ended the composition as it resigned, and not for a key
+            // before the one that waits.
+            self.ended = false;
             // UIKit's composition and its accent went with the responder.
             self.syllable = false;
             self.over.clear();

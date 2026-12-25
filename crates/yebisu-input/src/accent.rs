@@ -69,13 +69,16 @@ impl<T: Clone + PartialEq> Core<T> {
             && stroke.mods.has(Mods::ALT)
             && matches!(self.place, Place::Terminal(_));
         let void = alt_key || armed || !latched.is_empty();
-        if !void && matches!(self.place, Place::Terminal(_)) {
+        let nobody = !self.place.is_text();
+        if !void && nobody {
+            refuse(Why::NoCursor, out);
+        } else if !void && matches!(self.place, Place::Terminal(_)) {
             out.push(Effect::EndSelection);
         }
         self.accent = Some(Accent {
             place: self.place.clone(),
             text: alone.accent(),
-            void,
+            void: void || nobody,
         });
         !void
     }

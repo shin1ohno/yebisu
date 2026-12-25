@@ -157,11 +157,12 @@ impl<T: Clone + PartialEq> Core<T> {
                 stroke: waits,
                 lifted: false,
                 repeats,
+                left,
                 ..
             } = late
                 && waits.key == stroke.key
             {
-                *repeats = repeats.saturating_add(u8::from(here));
+                *repeats = repeats.saturating_add(u8::from(here && !*left));
                 return Answer::Taken;
             }
         }
@@ -196,8 +197,8 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn toggle_latch<C>(&mut self, mods: Mods) -> (Mods, Out<T, C>) {
         let mut out = Vec::new();
         if matches!(self.place, Place::Terminal(_)) {
-            if self.front == self.place && self.has_open_word() {
-                // The next letter is a key, and no part of a syllable.
+            if self.composing() {
+                // The next letter is a key, and no part of a word.
                 self.late.push_back(Late::End);
                 self.ask(&mut out);
             }
@@ -264,7 +265,7 @@ impl<T: Clone + PartialEq> Core<T> {
             // herdr-uikit held it back itself until that text came.
             return false;
         }
-        if self.is_marked() {
+        if self.holds_press() {
             return !may_pass
                 || !latched.is_empty()
                 || stroke.mods.has(Mods::COMMAND)
@@ -283,6 +284,7 @@ impl<T: Clone + PartialEq> Core<T> {
             lifted: false,
             armed,
             repeats: 0,
+            left: false,
         });
     }
 
@@ -290,18 +292,19 @@ impl<T: Clone + PartialEq> Core<T> {
     /// all that was typed before.
     pub(crate) fn run_late<M: Keymap>(&mut self, keys: &mut M, out: &mut Out<T, M::Command>) {
         while let Some(late) = self.late.pop_front() {
-            if std::mem::take(&mut self.ended) && self.native.responder {
+            if std::mem::take(&mut self.ended) {
                 // UIKit ended it for a key before this one.
                 self.finish(out);
             }
-            let (stroke, latched, lifted, armed, repeats) = match late {
+            let (stroke, latched, lifted, armed, repeats, left) = match late {
                 Late::Key {
                     stroke,
                     latched,
                     lifted,
                     armed,
                     repeats,
-                } => (stroke, latched, lifted, armed, repeats),
+                    left,
+                } => (stroke, latched, lifted, armed, repeats, left),
                 Late::Paste { id, ready } => {
                     self.finish(out);
                     match self.front.clone() {
@@ -321,8 +324,8 @@ impl<T: Clone + PartialEq> Core<T> {
                     continue;
                 }
             };
-            if self.front != self.place {
-                // An app's chord that began there means nothing here.
+            if left {
+                // An app's chord that began there means nothing any more.
                 if !armed {
                     for _ in 0..=repeats {
                         self.press_elsewhere(self.front.clone(), &stroke, latched, keys, out);
@@ -397,8 +400,11 @@ impl<T: Clone + PartialEq> Core<T> {
         let chord = stroke.mods.has(Mods::CONTROL) || stroke.mods.has(Mods::COMMAND);
         if chord && !matches!(keys.route(place.kind(), stroke), Route::Type) {
             // The program there never gets it, and a prefix means nothing in
-            // another place.
+            // another place. The composition ends with it all the same.
             keys.disarm();
+            if place == self.front {
+                self.finish(out);
+            }
             return;
         }
         if place == self.front && self.front_composing() && self.ends_with(stroke, out) {
@@ -421,6 +427,11 @@ impl<T: Clone + PartialEq> Core<T> {
     fn ends_with<C>(&mut self, stroke: &Stroke, out: &mut Out<T, C>) -> bool {
         if self.has_open_word() {
             self.finish(out);
+            return false;
+        }
+        if self.front == Place::Nowhere {
+            // It was for nobody, and the person sees none.
+            self.drop_composition();
             return false;
         }
         let plain = stroke.mods.is_empty();
@@ -476,8 +487,8 @@ impl<T: Clone + PartialEq> Core<T> {
     pub(crate) fn let_go(&mut self, old: &Place<T>) {
         self.rest.clear();
         for late in &mut self.late {
-            if let Late::Key { lifted, .. } = late {
-                *lifted = true;
+            if let Late::Key { left, .. } = late {
+                *left = true;
             }
         }
         for held in &mut self.held {
@@ -568,7 +579,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 self.coming.push_back(Coming::Delete);
                 return Answer::Pass;
             }
-            if self.is_marked() {
+            if self.holds_press() {
                 if stroke.mods.has(Mods::CONTROL) && may_pass {
                     if self.world.options.arrival == Arrival::AnyTime {
                         // It is for the composition as it is.
