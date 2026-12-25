@@ -4,7 +4,7 @@ use super::{
     Go, Mind,
     act::describe,
     knows::Does,
-    picture::{Picture, Thing, Who, Words},
+    picture::{Picture, THIN, Thing, Who, Words},
     question,
 };
 use crate::ux_lab::{
@@ -61,7 +61,7 @@ pub(super) struct Home {
 }
 
 fn row(thing: &Thing) -> bool {
-    matches!(thing.does, Does::Agent | Does::Card) && thing.aim.h > 14.0
+    matches!(thing.does, Does::Agent | Does::Card) && thing.aim.h > THIN
 }
 
 impl Mind<'_> {
@@ -364,7 +364,7 @@ impl Mind<'_> {
             Some(place) => super::picture::agree(&self.pic.place_of(t), place),
             None => Some(&t.name) == current,
         };
-        let mut spaces = self.pic.doing(Does::Space).filter(|t| t.aim.h > 14.0);
+        let mut spaces = self.pic.doing(Does::Space).filter(|t| t.aim.h > THIN);
         spaces.find(fits).cloned()
     }
 

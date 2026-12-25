@@ -32,6 +32,7 @@ use super::{
     screen::Screen,
 };
 use knows::Does;
+pub(super) use picture::bare;
 use picture::{Picture, Who};
 use std::{
     collections::{HashMap, HashSet},
@@ -89,6 +90,8 @@ pub(crate) struct Mind<'a> {
     /// The agent opened last, and when its terminal was there.
     opened: Who,
     opened_at: f64,
+    /// What was on the screen when a card was answered last, and whose it was.
+    by_card: Option<(Picture, Who)>,
     /// Agents that showed no question when opened, and when.
     fruitless: Vec<(Who, f64)>,
     /// Agents looked at one by one because nothing says who waits.
@@ -187,6 +190,7 @@ pub(crate) fn pursue(screen: &mut Screen, person: &mut Person, goal: &Goal, limi
         scans: 0,
         scanned: (false, false),
         missed_tap: None,
+        by_card: None,
         scrolled_back: false,
         rolling: false,
         rolls_page: false,

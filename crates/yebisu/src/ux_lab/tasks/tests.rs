@@ -391,6 +391,7 @@ fn a_report_is_checked_by_name_and_state() {
     assert_eq!(run(wrong).missed, 1);
     // A row that was cut still names its agent.
     let mut cut = truth;
+    cut[1].0 = format!("{} · tab 3 · p…", cut[1].0);
     let at = cut
         .iter()
         .position(|(name, _)| name.chars().count() > 12)

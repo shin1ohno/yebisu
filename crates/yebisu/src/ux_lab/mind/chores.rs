@@ -29,6 +29,17 @@ fn item(pic: &Picture, words: &str) -> Option<Thing> {
     pic.things.iter().find(says).cloned()
 }
 
+/// Whether another one of the same list is marked as chosen, such as the host
+/// above the one that was meant.
+fn another_marked(pic: &Picture, words: &str) -> bool {
+    let family = |thing: &Thing| thing.name.trim_end_matches(char::is_numeric).to_owned();
+    let marked = |thing: &Thing| thing.words.iter().any(|w| w.tint.is_some());
+    item(pic, words).is_some_and(|meant| {
+        let kin = |t: &&Thing| t.name != meant.name && family(t) == family(&meant);
+        !marked(&meant) && pic.things.iter().filter(kin).any(marked)
+    })
+}
+
 /// The mark holds the words wanted and is not half of the screen.
 fn marks(pic: &Picture, words: &str) -> bool {
     let marked = question::plain(&super::picture::join(pic.marked.iter()));
@@ -91,8 +102,16 @@ impl Mind<'_> {
         {
             return Ok(());
         }
-        let before = self.pic.clone();
         self.wait(0.2)?;
+        self.look()?;
+        // A finger beside the row shows itself before "Create" is pressed.
+        if another_marked(&self.pic, host) {
+            let seconds = self.person.react();
+            self.spend(seconds, "look", "the wrong one is marked")?;
+            let right = |p: &Picture| !another_marked(p, host);
+            self.tap_until("host", |p| item(p, host), right)?;
+        }
+        let before = self.pic.clone();
         if !self.choose_item("Create", |p| item(p, "Create").is_none())? {
             return Ok(());
         }

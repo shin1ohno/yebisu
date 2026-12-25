@@ -4,7 +4,7 @@
 use super::{
     Go, Mind,
     knows::{self, Does},
-    picture::{Picture, Thing, Who, Words},
+    picture::{Picture, THIN, Thing, Who, Words},
     question,
 };
 use crate::ux_lab::{
@@ -362,27 +362,36 @@ impl Mind<'_> {
     /// on. `after` is how long the news had been on the screen. A count tells
     /// that others wait whose names are not in sight.
     pub(super) fn takes_note(&mut self, after: f64) {
-        let asks: Vec<Who> = self
+        let asks: Vec<(Does, Who)> = self
             .pic
             .things
             .iter()
             .filter(|t| matches!(t.does, Does::Agent | Does::Card | Does::Space | Does::Next))
             .filter(|t| t.asks() || t.words.iter().any(|w| knows::calls(&w.text)))
-            .map(Thing::who)
-            .filter(|who| !who.name.is_empty() && !self.just_handled(who))
+            .map(|t| (t.does, t.who()))
+            .filter(|(_, who)| !who.name.is_empty() && !self.just_handled(who))
             .collect();
-        for who in asks {
-            if self.waiting.iter().any(|(known, _)| known.is(&who)) {
+        // Two rows of one list are two agents, even if their names were cut
+        // alike; a row and a card can be one.
+        let mut met: Vec<(Does, usize)> = Vec::new();
+        for (does, who) in asks {
+            let waits = |(at, (known, open)): (usize, &(Who, bool))| {
+                (*open && known.is(&who) && !met.contains(&(does, at))).then_some(at)
+            };
+            if let Some(at) = self.waiting.iter().enumerate().find_map(waits) {
+                met.push((does, at));
                 continue;
             }
             // One of those known by their count or by a sound gets a name.
-            let unnamed = |(w, open): &&mut (Who, bool)| *open && w.name.is_empty();
-            if let Some(unnamed) = self.waiting.iter_mut().find(unnamed) {
-                unnamed.0 = who;
+            let unnamed = |(w, open): &(Who, bool)| *open && w.name.is_empty();
+            if let Some(at) = self.waiting.iter().position(unnamed) {
+                self.waiting[at].0 = who;
+                met.push((does, at));
                 continue;
             }
             self.out.noticed.push(after);
             self.note("notice", who.to_string());
+            met.push((does, self.waiting.len()));
             self.waiting.push((who, true));
         }
         let told = |w: &Words| knows::calls(&w.text).then(|| number(&w.text)).flatten();
@@ -445,7 +454,7 @@ impl Mind<'_> {
     /// The list of agents puts those that wait first, and a daily user knows
     /// it: once a row is in sight that does not wait, none does.
     pub(super) fn past_waiting(&self) -> bool {
-        let whole = |t: &&Thing| t.aim.h > 14.0 && !t.asks() && !self.just_handled(&t.who());
+        let whole = |t: &&Thing| t.aim.h > THIN && !t.asks() && !self.just_handled(&t.who());
         self.pic.doing(Does::Agent).any(|t| whole(&t))
     }
 

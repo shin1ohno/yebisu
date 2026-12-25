@@ -226,6 +226,7 @@ impl Watch {
                 let line = serde_json::to_string(entry).unwrap_or_default();
                 println!("{:7.2} WORLD {line}", entry.at - self.start);
             }
+            println!("TRUTH {:?}", setup.truth.states);
             println!("SAID {:?}", facts.said);
             println!("CLIPBOARD {:?}", facts.clipboard);
         }

@@ -9,6 +9,9 @@ use crate::ux_lab::{
 };
 use gpui::{Bounds, Pixels, Rgba};
 
+/// A row of which less is in sight, points, lies under the edge of its list.
+pub(super) const THIN: f32 = 13.0;
+
 /// Colours people name; greys have none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tint {
@@ -161,8 +164,28 @@ pub(crate) struct Who {
     pub(crate) place: Option<String>,
 }
 
+/// A name without the place that the app adds to tell namesakes of one space
+/// apart, " · tab 3 · pane p2", however much of it is left before the "…".
+pub(crate) fn bare(name: &str) -> &str {
+    let added = |rest: &str| {
+        let rest = rest.trim_start_matches(" ·").trim_end_matches('…').trim();
+        ["tab ", "pane "]
+            .iter()
+            .any(|word| word.starts_with(rest) || rest.starts_with(word))
+    };
+    let mut places = name.match_indices(" ·").map(|(at, _)| at);
+    let end = places.find(|at| added(&name[*at..]));
+    end.map_or(name, |at| &name[..at])
+}
+
 /// Whether two texts can be the same one, cut at different places.
 pub(crate) fn agree(a: &str, b: &str) -> bool {
+    // Namesakes with their places are told apart by them.
+    let one_with_place = (bare(a) == a) != (bare(b) == b);
+    alike(a, b) || (one_with_place && alike(bare(a), bare(b)))
+}
+
+fn alike(a: &str, b: &str) -> bool {
     let short = |t: &str| t.trim_end_matches(['…', '.']).trim_end().to_owned();
     let (cut_a, cut_b) = (a.ends_with('…'), b.ends_with('…'));
     let (a, b) = (short(a), short(b));

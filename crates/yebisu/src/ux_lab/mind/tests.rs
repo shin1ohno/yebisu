@@ -225,3 +225,18 @@ fn a_name_cut_by_the_edge_of_the_list_names_nobody() {
     name.visible = 0.6;
     assert_eq!(who(&name), "");
 }
+
+#[test]
+fn namesakes_are_told_apart_by_their_tab() {
+    use super::picture::agree;
+    let plain = "Update dependencies";
+    let rows = ["", " · tab 3 · pane p2", " · tab 4…", " ·…"].map(|end| format!("{plain}{end}"));
+    assert!(
+        rows.iter()
+            .all(|row| super::bare(row) == plain && agree(row, plain))
+    );
+    assert!(!agree(&rows[1], &rows[2]) && agree(&rows[1], &rows[3]));
+    // A place has the same dot, and names no tab.
+    assert_eq!(super::bare("docs-site · studio"), "docs-site · studio");
+    assert!(!agree("docs-site · studio", "docs-site · mini"));
+}
