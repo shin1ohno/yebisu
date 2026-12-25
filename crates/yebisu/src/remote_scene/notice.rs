@@ -65,9 +65,25 @@ impl Notice {
     }
 }
 
+/// Reorders the letters around it: an address could look like another one.
+fn reorders(c: char) -> bool {
+    matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Takes no place, so nobody sees that it is there.
+fn is_unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
+}
+
 /// A text of the host for one line or a short paragraph.
 pub(super) fn shortened(text: &str) -> String {
-    let clean = |c: char| if c.is_control() { ' ' } else { c };
+    let clean = |c: char| {
+        if c.is_control() || reorders(c) {
+            ' '
+        } else {
+            c
+        }
+    };
     let mut short: String = text.chars().take(MAX_TEXT).map(clean).collect();
     if text.chars().nth(MAX_TEXT).is_some() {
         short.push('…');
@@ -75,11 +91,12 @@ pub(super) fn shortened(text: &str) -> String {
     short.trim().to_owned()
 }
 
-/// Whether a link of the host may be offered at all.
+/// Whether a link of the host may be offered at all: the person decides from
+/// what the card shows, so all of it has to be seen as it is.
 fn is_web(url: &str) -> bool {
     let rest = url.strip_prefix("https://");
-    rest.is_some_and(|rest| !rest.is_empty())
-        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+    let odd = |c: char| c.is_control() || c.is_whitespace() || reorders(c) || is_unseen(c);
+    rest.is_some_and(|rest| !rest.is_empty()) && !url.chars().any(odd)
 }
 
 impl RemoteSurface {
