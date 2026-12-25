@@ -24,6 +24,7 @@ mod screen;
 mod search_view;
 mod sight;
 mod tasks;
+mod trace;
 mod world;
 
 use sheprd_core_client::CoreBackend;

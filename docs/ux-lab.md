@@ -35,6 +35,10 @@ scripts/ux-lab/tournament.py     a night, or two commits compared: the commands
   genome.py space.json designs/  what a design is, its values, the written-down ones
   jobs.py night.py               lab processes; rounds, shards, ranking
   stats.py report.py             bounds, veto, effects; Markdown and JSON
+scripts/ux-lab/fit.py            the person fitted to the owner, from runs and timings
+  recording.py watching.py       timings out of a screen recording, on the owner's machine
+  gaps.py gaps.json              what happens between two touches
+  owners.py                      made-up owners and films, to test the three above
 .github/workflows/ux-lab.yml     the night on 20 machines; before/after on a pull request
 crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   fleet.rs agent.rs face.rs      agents on a plan, their keys and their looks
@@ -42,6 +46,7 @@ crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   screen.rs sight.rs hands.rs    launch and pictures; what is visible; touch and keys
   person/                        timing, noticing, reading, slips, decisions
   tasks/                         fleets from a seed, tasks, one run, its score
+  trace.rs                       the touches of a run, and its film
   catchup.rs                     checks of the summary, the finder and lost hosts
 crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
 ```
@@ -72,8 +77,9 @@ One run = one design x task x device x person x seed, one JSON line:
 ```
 
 `YEBISU_UX_JOBS` names a file with one job per line, `{design, task, device,
-person, seed}` and, when wanted, `name` (what the record calls the design) and
-`pictures` (a folder for the first and the last screen). Each job gets an app
+person, seed}` and, when wanted, `name` (what the record calls the design),
+`pictures` (a folder for the first and the last screen), `person_file` (below),
+`touches` (adds every touch and step to the record) and `film` (`trace.rs`). Each job gets an app
 of its own and prints one line `RECORD {..}`; a job that breaks prints a record
 with `error` and ends the process.
 
@@ -174,10 +180,52 @@ design that wins here but not there is out.
 ## Fitting to the owner
 
 `person/` starts from `ux_lab/person/priors.json` (each value with its source).
-`scripts/ux-lab/fit.py` turns a recording's event list (time, touch, place, what
-was on screen) into the parameters that recordings can constrain, holds back a
-part of the recordings, and reports how well the fitted user predicts the held
-back times and mistakes. Until then every report says "public timing data".
+Until the owner has played, every report says "public timing data".
+
+What the owner does, 1 to 3 being enough to begin with:
+
+1. On the iPad used every day, open the comparison page and play its three tasks twice on both designs: ten minutes. The page keeps the touches; there is nothing to send.
+2. For real work: turn on a Focus, so that no message is filmed, and start Screen Recording from Control Center with the microphone off.
+3. Open yebisu, work as always for 30 minutes, and stop at the red mark in the status bar.
+4. Send the video to the Mac by AirDrop. It shows terminal text: it goes nowhere else.
+5. On the Mac, once: `brew install ffmpeg numpy` (numpy brings the python3 to use).
+6. `python3 scripts/ux-lab/recording.py VIDEO --out work.json --hold-back 0.25 --sealed held.json`
+7. Read `work.json` (times and places only), send it, give `held.json` to the sealed runner, and delete the video.
+8. Or fit at home: `python3 scripts/ux-lab/fit.py runs.json work.json --out ~/owner.json`
+
+**The finger is not in the video.** iPadOS has no switch for it: none was found up to
+iPadOS 27 (December 2026). AssistiveTouch draws only gestures replayed from its
+menu; the pointer of a trackpad is filmed. Only an app can draw its own
+touches, and yebisu does not yet. So `recording.py` infers touches from what only a
+touch does (a list follows the finger, a key turns dark, another terminal is
+shown) and marks each as inferred with how far off it may be; where a video
+does show a round mark under the finger, it uses that. Inferred taps on a
+row have no height, and with a hardware keyboard no key is seen.
+
+| File | Holds |
+|---|---|
+| a run of the page | `job`, `which`, `round`, `size`, `touches`: `[ms since the start, tap/key/scroll/asked/answered/answered-wrong, x, y, control or host/agent]`; a list `asked` or `answered` beside it is read too |
+| `recording.py` | `touches`, `changes`, `pauses`, `parts`, all described by `--help`; it refuses to write any word that is not on its list |
+| `gaps.json` | what the lab's typical person does between two touches, by kind of gap: made by `owners.py table`, no real person's data |
+| `owner.json` | `priors.json` with one type, `owner`; a job names it with `"person": "owner", "person_file": "/path/owner.json"`. It describes a person and stays out of the repository |
+
+**Method.** The time between two touches is the sum of what the lab's person
+does in such a gap (`gaps.json`): the app's wait, search and reading, thought,
+noticing, and the finger's way by Fitts. `fit.py` scales five of these to the
+person: `a` and `b` of the hand, the speed of the eyes, the time of a thought,
+the time to notice. The public value and the published spread between people
+are the prior (empirical Bayes with the spread taken from the studies), so a
+number moves as far as the runs support and no further. Errors are heavy-tailed,
+a share of the gaps may be anything, and each kind of gap may differ from the
+lab's by some 12 % (in real work by half, as nobody knows what was read). The
+intervals are the curvature at the best point. Slips, typing, scrolling and the
+scatter of the finger stay public.
+
+**Check.** Each task in turn is left out and foretold by a fit of the others;
+`fit.py` prints that error beside the public person's, and says so when the fit
+is not better. `owners.py test` does the same with made-up owners the lab plays:
+
+RESULTS
 
 ## Contract between tasks, person and screen
 

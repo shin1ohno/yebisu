@@ -28,6 +28,12 @@ impl Priors {
     pub(crate) fn public() -> Result<Self, serde_json::Error> {
         serde_json::from_str(include_str!("priors.json"))
     }
+
+    /// The same in a file: one person's own timing (`scripts/ux-lab/fit.py`).
+    pub(crate) fn file(path: &str) -> crate::Result<Self> {
+        let failed = |e| std::io::Error::other(format!("{path}: {e}"));
+        Ok(serde_json::from_slice(&std::fs::read(path)?).map_err(failed)?)
+    }
 }
 
 /// What differs between types of people.

@@ -1,6 +1,7 @@
 //! A person's hands on the complete app: touches, the software keyboard as
 //! iPadOS shows it, its Japanese input, a hardware keyboard, and the keys on
 //! UIKit's own accessory row.
+use super::trace::{Below, Film, Trace};
 use crate::{
     app::Smoke,
     edit_menu::{Availability, EditAction, MenuPresenter, MenuToken},
@@ -146,6 +147,9 @@ pub(crate) struct Hands {
     pub(crate) menu: EditMenu,
     /// Off, the fence herdr-uikit would end stays shut (a check only).
     pub(crate) native: bool,
+    /// What the glass feels and shows, for a run that asks for it.
+    pub(crate) trace: Option<Trace>,
+    pub(crate) film: Option<Film>,
     contacts: u64,
     /// Safe area at the top and bottom, points.
     safe: (f32, f32),
@@ -176,6 +180,8 @@ impl Hands {
             },
             menu,
             native: true,
+            trace: None,
+            film: None,
             contacts: 0,
             safe: (device.safe_top, device.safe_bottom),
         };
@@ -217,6 +223,39 @@ impl Hands {
         self.keyboard.read(&self.platform());
         if self.keyboard.step() {
             self.lay_out_keyboard();
+        }
+        self.roll();
+    }
+
+    /// Gives the film this frame.
+    fn roll(&mut self) {
+        let Some(now) = self.film.as_mut().and_then(Film::wants) else {
+            return;
+        };
+        let size = self.platform().content_size();
+        let below = Below {
+            window: (size.width.into(), size.height.into()),
+            inset: self.keyboard.inset,
+            height: self.keyboard.height,
+        };
+        let (cx, window) = (&mut self.cx, self.window);
+        let film = self.film.as_mut();
+        super::screen::outside(|| {
+            let picture = cx
+                .capture_screenshot(window)
+                .unwrap_or_else(|error| panic!("film: {error}"));
+            film.map_or(Ok(()), |film| film.show(&picture, &below, now))
+        })
+        .unwrap_or_else(|error| panic!("film: {error}"));
+    }
+
+    /// Notes a key pressed on either keyboard.
+    fn keyed(&mut self, key: Option<char>) {
+        if let Some(trace) = &mut self.trace {
+            trace.key();
+        }
+        if let (Some(film), Some(key)) = (&mut self.film, key) {
+            film.key(key);
         }
     }
 
@@ -301,6 +340,15 @@ impl Hands {
     }
 
     pub(crate) fn finger_down(&mut self, at: Point<Pixels>) -> u64 {
+        if let Some(trace) = &mut self.trace {
+            let named = self.cx.update_window(self.window, |_, window, _| {
+                super::screen::drawn_name_at(window, at)
+            });
+            trace.down(at, named.ok().flatten());
+        }
+        if let Some(film) = &mut self.film {
+            film.finger(at, false);
+        }
         self.contacts += 1;
         self.contact(self.contacts, TouchPhase::Started, at);
         self.contacts
@@ -317,11 +365,21 @@ impl Hands {
         for step in 1..=steps {
             self.frame();
             let part = step as f32 / steps as f32;
-            self.contact(id, TouchPhase::Moved, from + (to - from) * part);
+            let now = from + (to - from) * part;
+            self.contact(id, TouchPhase::Moved, now);
+            if let Some(film) = &mut self.film {
+                film.finger(now, false);
+            }
+        }
+        if let Some(trace) = &mut self.trace {
+            trace.moved(to);
         }
     }
 
     pub(crate) fn finger_up(&mut self, id: u64, at: Point<Pixels>) {
+        if let Some(film) = &mut self.film {
+            film.finger(at, true);
+        }
         self.contact(id, TouchPhase::Ended, at);
     }
 
@@ -363,6 +421,7 @@ impl Hands {
 
     /// `insertText:` of one key of the software keyboard, or a commit.
     pub(crate) fn insert(&mut self, text: &str) -> bool {
+        self.keyed(text.chars().next());
         self.keyboard.read(&self.platform());
         self.keyboard.takes_text()
             && self
@@ -372,6 +431,7 @@ impl Hands {
 
     /// `setMarkedText:selectedRange:` of the Japanese keyboard.
     pub(crate) fn mark(&mut self, text: &str) -> bool {
+        self.keyed(None);
         self.keyboard.read(&self.platform());
         let end = text.encode_utf16().count();
         self.keyboard.takes_text()
@@ -384,6 +444,7 @@ impl Hands {
 
     /// Return on the software keyboard: ends a composition, else is a key.
     pub(crate) fn return_key(&mut self) {
+        self.keyed(Some('\n'));
         let committed = self.handler(|handler| {
             let marked = handler.marked_text_range()?;
             let mut adjusted = None;
@@ -406,6 +467,7 @@ impl Hands {
     /// A key press and release. A hardware key the app declines is typed by
     /// UIKit through the text view.
     pub(crate) fn press(&mut self, keystroke: Keystroke, hardware: bool) -> bool {
+        self.keyed(None);
         let modifiers = keystroke.modifiers;
         if hardware && modifiers.modified() {
             self.modifiers(modifiers);
@@ -481,6 +543,7 @@ impl Hands {
         if !self.keyboard.is_up() {
             return false;
         }
+        self.keyed(None);
         let app = self.app.clone();
         self.cx
             .update_window(self.window, |_, window, cx| {
