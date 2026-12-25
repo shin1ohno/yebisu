@@ -178,12 +178,14 @@ impl Link {
         }
         live.dirty = false;
         let clipboard = std::mem::take(&mut live.clipboard);
+        let clipboard_asks = std::mem::take(&mut live.clipboard_asks);
         let notifications = std::mem::take(&mut live.notifications.pending);
         let failure = live.notifications.failure.take();
         let mut result = live.clone();
         result.notifications.pending = notifications;
         result.notifications.failure = failure;
         result.clipboard = clipboard;
+        result.clipboard_asks = clipboard_asks;
         Some(result)
     }
     /// Drops the copies nobody took yet; false while the reader holds the
@@ -192,7 +194,7 @@ impl Link {
         let Ok(mut live) = self.inbox.try_lock() else {
             return false;
         };
-        live.clipboard.clear();
+        live.drop_clipboard();
         true
     }
     pub fn current(&self, generation: u64) -> bool {

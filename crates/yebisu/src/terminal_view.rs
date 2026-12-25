@@ -1,4 +1,5 @@
 mod caret_click;
+mod clipboard_reads;
 pub(crate) mod copies;
 mod core_size;
 mod empty_state;
@@ -12,6 +13,8 @@ mod pointer_selection;
 pub(crate) mod retained;
 mod selection_shape;
 mod surface;
+
+pub(crate) use clipboard_reads::ClipboardReads;
 
 use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
@@ -344,6 +347,7 @@ impl Smoke {
         self.settle_copies();
         if let Some(mut live) = self.terminal.link.take_update() {
             self.write_copies(&mut live, cx);
+            let asks = std::mem::take(&mut live.clipboard_asks);
             self.terminal
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
@@ -352,6 +356,7 @@ impl Smoke {
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
+            self.answer_clipboard_reads(asks, cx);
             self.flush_terminal();
             cx.notify();
         } else if self.terminal.input.stalled() {

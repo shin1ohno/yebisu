@@ -870,6 +870,7 @@ pub(super) fn run(
                 }
                 // Not yet taken: the newer view keeps them.
                 live.clipboard = std::mem::take(&mut inbox.clipboard);
+                live.clipboard_asks = std::mem::take(&mut inbox.clipboard_asks);
                 *inbox = live;
             }
         } else if let Some(error) = command_error

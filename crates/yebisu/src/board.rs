@@ -92,7 +92,7 @@ impl TerminalView {
     pub(crate) fn take_undrawn_update(&mut self) -> Option<bool> {
         let mut live = self.link.take_update()?;
         // Clipboard effects are consumed, never replayed on selection.
-        live.clipboard.clear();
+        live.drop_clipboard();
         let notified =
             !live.notifications.pending.is_empty() || live.notifications.failure.is_some();
         self.live = live;

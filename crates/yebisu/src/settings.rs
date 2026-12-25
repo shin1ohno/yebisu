@@ -57,6 +57,8 @@ pub(crate) struct Values {
     pub vim_moves: bool,
     /// Settings › Shortcuts: Control-J is the input method's.
     pub control_j_ime: bool,
+    /// Settings › Input: programs may read the clipboard (OSC 52 `?`).
+    pub clipboard_reads: bool,
     pub text_scale: crate::text_scale::TextScale,
     pub look: look::Look,
 }
@@ -89,6 +91,7 @@ impl Default for Values {
             prefix_repeat: false,
             vim_moves: false,
             control_j_ime: false,
+            clipboard_reads: false,
             text_scale: Default::default(),
             look: Default::default(),
         }

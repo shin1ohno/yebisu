@@ -121,6 +121,16 @@ pub(crate) const CONTROL_J: Field = Field {
     get: |v| v.control_j_ime,
     set: |v, on| v.control_j_ime = on,
 };
+/// Settings › Input: whether a program that asks gets the clipboard
+/// (`terminal_view/clipboard_reads.rs`).
+const CLIPBOARD_READS: Field = Field {
+    key: "clipboard_reads",
+    off: "never",
+    on: "allow",
+    default: false,
+    get: |v| v.clipboard_reads,
+    set: |v, on| v.clipboard_reads = on,
+};
 
 const SHORTCUT_STYLE: Field = Field {
     key: "shortcut_style",
@@ -173,6 +183,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &PREFIX_REPEAT,
     &VIM_MOVES,
     &CONTROL_J,
+    &CLIPBOARD_READS,
 ];
 
 /// Reads every field of `document` into `values`.

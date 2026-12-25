@@ -22,6 +22,7 @@ pub(crate) struct Smoke {
     /// The iPad's Background grace (`background_grace.rs`).
     pub(crate) grace: crate::background_grace::BackgroundGrace,
     pub(crate) copies: crate::terminal_view::copies::Copies,
+    pub(crate) clipboard_reads: crate::terminal_view::ClipboardReads,
     /// The iPad app on a Mac, where a minimised window stays connected
     /// (`reconnect.rs`).
     pub(crate) on_mac: bool,
@@ -215,6 +216,7 @@ impl Smoke {
             forwards: crate::forwards::Forwards::new(on_mac),
             grace: Default::default(),
             copies: Default::default(),
+            clipboard_reads: Default::default(),
             on_mac,
             minimised: false,
             notifications: Default::default(),

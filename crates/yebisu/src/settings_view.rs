@@ -124,6 +124,7 @@ impl Smoke {
             prefix_repeat: self.actions.key_style.repeat,
             vim_moves: self.actions.key_style.vim_moves,
             control_j_ime,
+            clipboard_reads: self.clipboard_reads.allowed,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
         }
@@ -141,6 +142,7 @@ impl Smoke {
             repeat: values.prefix_repeat,
             vim_moves: values.vim_moves,
         };
+        self.clipboard_reads.allowed = values.clipboard_reads;
     }
     /// The Input options and Return read by the key encoder, the toolbar
     /// and reconnect (SH1-157 L1) in the selected view: the same fields the

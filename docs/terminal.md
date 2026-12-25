@@ -25,6 +25,12 @@ raw and the pinned emulator drops it. Panes of the drawn tab copy; observers,
 hidden hosts and a closed terminal do not. What arrives while the app is in
 the background is dropped on both generations (`terminal_view/copies.rs`).
 
+A program's request for the clipboard (OSC 52 `?`) gets no answer unless the user
+sets Settings > Input > Programs read the clipboard to Allow (off by default).
+Then a Herdr 2 pane of the drawn tab gets the text, at most four times a second;
+a hidden host, a closed terminal and an app in the background never do
+(`terminal_view/clipboard_reads.rs`). Herdr 1 does not pass these requests on.
+
 Uncommitted IME text is drawn on the cells it will have once committed, with
 the caret, and the text after the cursor moves aside for it up to the first gap
 that is wide enough. Painting, candidate bounds and hit testing share that

@@ -1,4 +1,4 @@
-//! L1: the radio rows of the Input page (six, Q7) and the Connection page
+//! L1: the radio rows of the Input page (seven) and the Connection page
 //! (Return, q7). Each row is a two-way choice over one `Values` field; the
 //! labels are the canvas text (`Settings.dc.html`).
 use crate::settings::Values;
@@ -11,6 +11,7 @@ pub(crate) enum Choice {
     JapaneseCandidates,
     StartSelection,
     Copy,
+    ClipboardReads,
     Return,
     IdleShell,
     KeyHints,
@@ -20,13 +21,14 @@ pub(crate) enum Choice {
 }
 
 /// The Input page's rows, in canvas order.
-pub(crate) const INPUT: [Choice; 6] = [
+pub(crate) const INPUT: [Choice; 7] = [
     Choice::OptionKey,
     Choice::CommandKey,
     Choice::ShortcutPriority,
     Choice::JapaneseCandidates,
     Choice::StartSelection,
     Choice::Copy,
+    Choice::ClipboardReads,
 ];
 
 pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(4).0;
@@ -55,6 +57,7 @@ impl Choice {
             Self::JapaneseCandidates => "japanese-candidates",
             Self::StartSelection => "start-selection",
             Self::Copy => "copy",
+            Self::ClipboardReads => "clipboard-reads",
             Self::Return => "return",
             Self::IdleShell => "idle-shell",
             Self::KeyHints => "key-hints",
@@ -72,6 +75,7 @@ impl Choice {
             Self::JapaneseCandidates => "Japanese candidates",
             Self::StartSelection => "Start a selection",
             Self::Copy => "Copy",
+            Self::ClipboardReads => "Programs read the clipboard",
             Self::Return => "Return",
             Self::IdleShell => "Close an idle shell",
             Self::KeyHints => "Shortcut hints",
@@ -91,6 +95,9 @@ impl Choice {
             Self::JapaneseCandidates => "Where the conversion window opens.",
             Self::StartSelection => "Default: drag on the terminal, as in other iPad apps.",
             Self::Copy => "Default: copy with the edit bar or ⌘C.",
+            Self::ClipboardReads => {
+                "On Herdr 2, any program in a pane you see can then read what you copied."
+            }
             Self::Return => "When the app returns, reconnect automatically or wait for a tap.",
             Self::IdleShell => "Closing anything that runs always asks first.",
             Self::KeyHints => "After a tap, the status bar shows the key that does the same.",
@@ -114,6 +121,7 @@ impl Choice {
             // `drag_select` is true for Drag, so Drag is the `true` label.
             Self::StartSelection => ["Double tap", "Drag"],
             Self::Copy => ["Manual", "On selection"],
+            Self::ClipboardReads => ["Never", "Allow"],
             Self::Return => ["Tap", "Automatic"],
             Self::IdleShell => ["At once", "Ask first"],
             Self::KeyHints => ["Off", "On"],
@@ -139,6 +147,7 @@ impl Choice {
             Self::JapaneseCandidates => values.caret_anchor,
             Self::StartSelection => values.drag_select,
             Self::Copy => values.copy_on_select,
+            Self::ClipboardReads => values.clipboard_reads,
             Self::Return => values.reconnect_automatic,
             Self::IdleShell => values.ask_idle_shell,
             Self::KeyHints => values.key_hints,
@@ -158,6 +167,7 @@ impl Choice {
             Self::JapaneseCandidates => values.caret_anchor = value,
             Self::StartSelection => values.drag_select = value,
             Self::Copy => values.copy_on_select = value,
+            Self::ClipboardReads => values.clipboard_reads = value,
             Self::Return => values.reconnect_automatic = value,
             Self::IdleShell => values.ask_idle_shell = value,
             Self::KeyHints => values.key_hints = value,
