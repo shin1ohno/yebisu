@@ -353,6 +353,115 @@ fn what_a_list_says_of_a_hidden_hosts_terminals_is_drawn(cx: &mut TestAppContext
     view.update(cx, |this, _| this.board.hidden_core.clear());
 }
 
+/// More polls than the Inbox waits before it reads every host again.
+const READ: usize = 40;
+
+/// Whether AGENTS draws the agent at `pane` of host A as pinned.
+fn marked(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) -> bool {
+    view.read_with(cx, |this, _| {
+        let id = crate::shell::sidebar::AgentIdentity {
+            host: "A".into(),
+            kind: HerdrKind::Herdr2,
+            pane: pane.to_owned(),
+        };
+        this.shell.sidebar.pin_index(&id, "").is_some()
+    })
+}
+
+/// Another Herdr client pins an agent of a hidden host, and nothing else
+/// changes: AGENTS and the Inbox draw the mark. No status changed, so nothing
+/// wakes the host's view, and the Inbox finds it at its own next read.
+#[gpui::test]
+fn a_pin_of_a_hidden_hosts_agent_is_drawn(cx: &mut TestAppContext) {
+    let peer = crate::core_mock::Host::default();
+    let (view, address, _b, cx) = hidden_herdr2(cx, &peer);
+    let list = |cx: &mut VisualTestContext, labels: serde_json::Value| {
+        let terminal = serde_json::json!({
+            "address": address, "state": "live", "labels": labels,
+            "status": {"app": "claude", "state": "working", "title": "Fix login"},
+        });
+        let terminal = serde_json::from_value(terminal).unwrap_or_else(|e| panic!("{e}"));
+        view.read_with(cx, |this, _| {
+            let hidden = &this.board.hidden_core["A"];
+            let core = hidden.core.as_ref().unwrap_or_else(|| panic!("core"));
+            let mailbox = core.statuses_mailbox();
+            let statuses = mailbox.note(Instant::now(), &[terminal], ("", ""));
+            mailbox.publish(statuses);
+        });
+    };
+    list(cx, serde_json::json!({}));
+    polls(cx, READ);
+    settle(&view, cx);
+    assert!(!marked(&view, cx, &address));
+    for (labels, pinned) in [
+        (serde_json::json!({"herdr.pinned": "1"}), true),
+        (serde_json::json!({}), false),
+    ] {
+        let before = frames(&view, cx);
+        list(cx, labels.clone());
+        polls(cx, READ);
+        assert_eq!(marked(&view, cx, &address), pinned);
+        assert!(frames(&view, cx) > before, "pinned: {pinned} is not drawn");
+        settle(&view, cx);
+        let quiet = frames(&view, cx);
+        list(cx, labels);
+        polls(cx, READ);
+        assert_eq!(frames(&view, cx), quiet, "the same list again");
+    }
+    view.update(cx, |this, _| this.board.hidden_core.clear());
+}
+
+/// The same for a session of the hidden host that its terminal does not
+/// show: only the discovery lists it.
+#[gpui::test]
+fn a_pin_in_another_session_of_a_hidden_host_is_drawn(cx: &mut TestAppContext) {
+    let peer = crate::core_mock::Host::default();
+    let (view, _address, _b, cx) = hidden_herdr2(cx, &peer);
+    let list = |cx: &mut VisualTestContext, labels: serde_json::Value| {
+        let status = serde_json::json!({"app": "claude", "state": "working", "title": "far"});
+        let line = serde_json::json!(["space-7", ["core-7", [
+            {"address": "t9", "state": "live", "status": status, "labels": labels},
+        ], 70]]);
+        view.read_with(cx, |this, _| {
+            let hidden = &this.board.hidden_core["A"];
+            let core = hidden.core.as_ref().unwrap_or_else(|| panic!("core"));
+            core.publish_discovery(None, "A", format!("{line}\n").as_bytes())
+                .unwrap_or_else(|e| panic!("{e}"));
+        });
+    };
+    list(cx, serde_json::json!({}));
+    polls(cx, READ);
+    settle(&view, cx);
+    let before = frames(&view, cx);
+    list(cx, serde_json::json!({"herdr.pinned": "1"}));
+    polls(cx, READ);
+    assert!(marked(&view, cx, "space-7\0t9"));
+    assert!(frames(&view, cx) > before, "the pin is not drawn");
+    view.update(cx, |this, _| this.board.hidden_core.clear());
+}
+
+/// The small maps in the sidebar and the list of spaces show a hidden host's
+/// tabs too: another client splits one of them, and its map is drawn.
+#[gpui::test]
+fn a_split_on_a_hidden_host_draws_its_map(cx: &mut TestAppContext) {
+    let peer = crate::core_mock::Host::default();
+    let (view, _address, _b, cx) = hidden_herdr2(cx, &peer);
+    let before = frames(&view, cx);
+    view.read_with(cx, |this, _| {
+        let hidden = &this.board.hidden_core["A"];
+        let core = hidden.core.as_ref().unwrap_or_else(|| panic!("core"));
+        let epoch = hidden.live.input_epoch;
+        let mut rows = core.sessions(epoch);
+        rows[0].tabs[0].panes.push("t77".into());
+        core.publish_sessions(epoch, rows);
+        let mut live = hidden.link.inbox.lock();
+        live.as_mut().unwrap_or_else(|e| panic!("inbox: {e}")).dirty = true;
+    });
+    polls(cx, 1);
+    assert!(frames(&view, cx) > before, "the map is not drawn");
+    view.update(cx, |this, _| this.board.hidden_core.clear());
+}
+
 /// The first agent of `terminal` is `status` from now on.
 fn report(terminal: &TerminalView, status: AgentStatus) {
     let mut live = terminal
