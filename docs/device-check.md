@@ -1574,6 +1574,7 @@ a host of its own once both list a terminal of one address with other processes.
 | W4 | Let an agent finish in the background, both connected, notifications on | One notification |
 | W5 | Save the same Mac with another user | Two host rows |
 | W6 | Read one finished agent in the Inbox, leave another unread, then turn Wi-Fi off and on | Each agent stands once; the read one stays read and the unread one unread over either address; a banner's tap opens the agent over the address that is connected |
+| W7 | With both connected, read one finished agent and delete the address on screen | The agent stays, read, under the other address; no banner comes again |
 
 ## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
 

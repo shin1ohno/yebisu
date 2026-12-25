@@ -102,9 +102,68 @@ fn issue_1987_another_daemon_or_a_connected_list_takes_nothing() {
     }
     assert_eq!(rows(&inbox), [(LAN.into(), Group::Idle)]);
     // Both were listed before they were known to be one: the list that is
-    // connected knows its agents, and the other's go.
-    says(&mut inbox, WAN, Herdr::One, Word::Done, 2);
+    // connected knows its agents, and lacks only what was read.
+    says(&mut inbox, WAN, Herdr::One, Word::Blocked, 3);
     inbox.hand_over(LAN, WAN, Herdr::One, "boot");
-    assert_eq!(rows(&inbox), [(WAN.into(), Group::Done)]);
-    assert_eq!(inbox.marks().iter().count(), 0);
+    assert_eq!(rows(&inbox), [(WAN.into(), Group::NeedsYou)]);
+    says(&mut inbox, WAN, Herdr::One, Word::Done, 4);
+    assert_eq!(rows(&inbox), [(WAN.into(), Group::Done)], "a later finish");
+}
+
+/// The iPad restarts and the other address answers first, so its list is not
+/// known to be the machine whose marks are in the file.
+#[test]
+fn issue_1987_a_mark_of_the_last_run_outlives_a_list_that_came_first() -> Result<()> {
+    for (herdr, word, read) in [
+        (Herdr::One, Word::Done, Group::Idle),
+        (Herdr::Two, Word::Idle, Group::Done),
+    ] {
+        let mut last = Inbox::default();
+        says(&mut last, LAN, herdr, word, 2);
+        // Herdr 1 calls it done, so it is read; Herdr 2 says nothing of it.
+        if herdr == Herdr::One {
+            last.mark_read(&key(LAN, herdr));
+        } else {
+            last.mark_unread(&key(LAN, herdr));
+        }
+        let file = last.marks().encode()?;
+        // Whichever of the two leads once both are connected.
+        for (from, to, both) in [(WAN, LAN, false), (LAN, WAN, false), (LAN, WAN, true)] {
+            let mut inbox = Inbox::default();
+            inbox.restore(ReadMarks::decode(&file)?);
+            says(&mut inbox, WAN, herdr, word, 2);
+            if both {
+                says(&mut inbox, LAN, herdr, word, 2);
+            }
+            inbox.hand_over(from, to, herdr, "boot");
+            says(&mut inbox, to, herdr, word, 2);
+            let label = format!("{herdr:?} {from} {to} {both}");
+            assert_eq!(rows(&inbox), [(to.into(), read)], "{label}");
+            assert_eq!(inbox.marks().iter().count(), 1, "{label}");
+        }
+    }
+    Ok(())
+}
+
+/// An agent that starts while the address changes was never listed before.
+#[test]
+fn issue_1987_a_new_agent_during_the_change_of_address_is_news() {
+    let mut inbox = Inbox::default();
+    says(&mut inbox, LAN, Herdr::One, Word::Working, 1);
+    inbox.disconnect(LAN, Herdr::One);
+    inbox.hand_over(LAN, WAN, Herdr::One, "boot");
+    let mut new = Report::new(key(WAN, Herdr::One), Word::Blocked);
+    new.key.pane = "p2".into();
+    new.seq = 2;
+    let batch = Batch {
+        host: WAN.into(),
+        herdr: Herdr::One,
+        epoch: "boot".into(),
+        now_ms: 2,
+        complete: true,
+        reports: vec![new],
+    };
+    let effects = inbox.observe(batch, &BTreeSet::new());
+    let told = |effect: &Effect| matches!(effect, Effect::Banner(b) if b.news == News::NeedsYou);
+    assert_eq!(effects.iter().filter(|effect| told(effect)).count(), 1);
 }

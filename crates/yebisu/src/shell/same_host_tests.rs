@@ -13,8 +13,12 @@ use crate::{
     shell::{
         HerdrKind,
         herdr2_frame::{CoreStatus, sidebar::CoreRow},
+        inbox::actions::AgentTarget,
         search::results::{RowTable, RowTarget, build},
-        sidebar::model::{HostLink, OfflineReason},
+        sidebar::{
+            AgentIdentity,
+            model::{HostLink, OfflineReason},
+        },
         sidebar_list::ListRow,
         single_pane::Mailbox,
     },
@@ -547,6 +551,58 @@ fn issue_1987_machine_rows_maps_and_the_inbox_follow_the_route(cx: &mut TestAppC
         this.note_inbox_update();
         this.poll_inbox(cx);
         assert_eq!(seen(this), (hosts(&[WAN]), list(WAN)));
+    });
+}
+
+/// The Inbox knows a Herdr 2 list by its host and session: what was marked
+/// moves with both.
+#[gpui::test]
+fn issue_1987_an_unread_agent_of_a_herdr_2_stays_unread_over_the_other_route(
+    cx: &mut TestAppContext,
+) {
+    let machine = core("c0ffee");
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    view.update(cx, |this, _| save(this, &[(LAN, K1), (WAN, K1)]));
+    connect(WAN, &machine, &view, cx);
+    connect(LAN, &machine, &view, cx);
+    let agent = serde_json::json!({"app": "claude", "state": "idle", "title": "One"});
+    let statuses = vec![CoreStatus {
+        address: "t1".into(),
+        status: serde_json::from_value(agent).unwrap_or_else(|error| panic!("{error}")),
+    }];
+    let list = |this: &Smoke| {
+        let rows = this.inbox_sections().into_iter().flat_map(|(_, rows)| rows);
+        rows.map(|row| (row.key.host, row.unread))
+            .collect::<Vec<_>>()
+    };
+    view.update(cx, |this, cx| {
+        for view in this.board.terminals(&this.terminal) {
+            if let Some(core) = &view.core {
+                core.statuses_mailbox().publish(statuses.clone());
+            }
+        }
+        this.note_inbox_update();
+        this.poll_inbox(cx);
+        assert_eq!(list(this), [(format!("{LAN}\0default"), false)]);
+        let id = AgentIdentity {
+            host: LAN.into(),
+            kind: HerdrKind::Herdr2,
+            pane: "t1".into(),
+        };
+        let boot = crate::board::snapshot(&this.terminal.live).map(|now| now.boot_id.clone());
+        let target = AgentTarget {
+            boot: boot.unwrap_or_default(),
+            generation: this.terminal.link.generation,
+            epoch: this.agent_epoch(&id),
+            id,
+        };
+        this.mark_agent_unread(&target, cx)
+            .unwrap_or_else(|error| panic!("mark: {error}"));
+        assert_eq!(list(this), [(format!("{LAN}\0default"), true)]);
+        this.detach_core();
+        this.note_inbox_update();
+        this.poll_inbox(cx);
+        assert_eq!(list(this), [(format!("{WAN}\0default"), true)]);
     });
 }
 
