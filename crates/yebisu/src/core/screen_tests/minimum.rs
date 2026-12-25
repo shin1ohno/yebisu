@@ -1,7 +1,11 @@
 //! Rule: a terminal is never sent a size under 280 x 206 pt, also after the
 //! column is divided between panes.
 use super::support::{column, size};
-use crate::core::screen::pane_size_for;
+use crate::core::{
+    pane_tree::Node,
+    screen::{LEAST_COLUMNS, arrange, pane_size_for, sizes, wide},
+    store::Saved,
+};
 
 #[test]
 fn per_pane_size_never_below_minimum() -> crate::Result<()> {
@@ -61,5 +65,44 @@ fn division_that_would_undercut_the_minimum_gives_the_whole_column() -> crate::R
     let metrics = Some(column(700.0, 800.0, (10.0, 20.0)));
     let sent = pane_size_for(size(61, 36)?, 2, false, metrics)?;
     assert_eq!((sent.cols(), sent.rows()), (30, 36));
+    Ok(())
+}
+
+/// The shared layout can give a pane any share of the tab, and the worker
+/// attaches before the column is measured. No terminal gets one column: the
+/// emulator never ends reflowing a wide character into it.
+#[test]
+fn no_terminal_is_one_column_wide_before_the_column_is_measured() -> crate::Result<()> {
+    let whole = size(80, 24)?;
+    let mut thin = 0;
+    for weight in [1e-9, 0.01, 0.02, 0.03, 0.05, 0.5, 1.0] {
+        let mut tree = Node::flat(&["a", "b"], false);
+        assert!(tree.set_weights(&[], &[1.0, weight]));
+        let ids = ["a", "b"].map(|id| sheprd_backend::TerminalId::new(id.to_owned()));
+        let saved = Saved {
+            ids: ids.into_iter().collect::<Result<_, _>>()?,
+            tree: Some(tree),
+            ..Saved::default()
+        };
+        let arranged = arrange(whole, &saved, None);
+        thin += usize::from(
+            arranged
+                .layout
+                .rects
+                .iter()
+                .any(|rect| rect.cols < LEAST_COLUMNS),
+        );
+        for sent in sizes(whole, &saved, None)?.into_iter().flatten() {
+            assert!(sent.cols() >= LEAST_COLUMNS, "{weight}: {sent:?}");
+        }
+    }
+    assert!(thin > 0, "no weight made a thin pane");
+    assert_eq!(wide(size(1, 24)?)?, size(LEAST_COLUMNS, 24)?);
+    assert_eq!(wide(whole)?, whole);
+    // That many columns are enough for the pinned emulator.
+    let mut emulator = sheprd_terminal::Emulator::new(whole, 100);
+    emulator.feed("漢字かな👩‍💻 mixed 幅\r\n".repeat(30).as_bytes());
+    emulator.resize(wide(size(1, 24)?)?);
+    emulator.feed("漢字".as_bytes());
     Ok(())
 }

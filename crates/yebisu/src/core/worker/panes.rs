@@ -345,6 +345,7 @@ impl Panes<'_> {
             return Done::Refused(ONE_SHOWN.into());
         }
         let least = self.column.map_or((1, 1), |column| column.minimum_cells());
+        let least = (least.0.max(screen::LEAST_COLUMNS), least.1);
         let (path, weights) = match change(saved, &tree, &arranged.layout, least) {
             Ok(change) => change,
             Err(done) => return done,

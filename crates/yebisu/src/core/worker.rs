@@ -169,7 +169,7 @@ pub(super) fn run(
         tab_commands::focus_first(&mut workspace, doc, &address, &available)?;
     }
     let size = match column.first_size() {
-        Some(size) => size,
+        Some(size) => screen::wide(size)?,
         None => Size::new(80, 24)?,
     };
     let size = active_layout(&workspace).map_or(size, |saved| {
@@ -473,7 +473,7 @@ pub(super) fn run(
                             "epoch":epoch, "view_columns":next.cols(), "live_rows":next.rows()}),
                         )?;
                     }
-                    size = next;
+                    size = screen::wide(next)?;
                     changed = true;
                 }
                 // #144 D4: a terminal with the official labels, then the

@@ -138,7 +138,8 @@ pub(super) struct Arranged {
 ///
 /// Each pane's size is its tree rect, which counts the one line cell between
 /// neighbours (plan v2 7.14), so this rule, the size sent and the rect drawn
-/// agree. A frame too small to hold the panes and their lines is one pane.
+/// agree. A frame too small to hold the panes and their lines, or to give
+/// each `LEAST_COLUMNS`, is one pane, also before the column is measured.
 pub(super) fn arrange(size: Size, saved: &Saved, column: Option<ColumnMetrics>) -> Arranged {
     watched(saved, column).unwrap_or_else(|| fitted(size, saved, column))
 }
@@ -195,7 +196,8 @@ fn is_single(
     column: Option<ColumnMetrics>,
 ) -> bool {
     let count = saved.ids.len().max(1);
-    if count >= 2 && (!layout.fits || saved.zoomed || saved.protected) {
+    let thin = || layout.rects.iter().any(|rect| rect.cols < LEAST_COLUMNS);
+    if count >= 2 && (!layout.fits || saved.zoomed || saved.protected || thin()) {
         return true;
     }
     let Some(column) = column else {

@@ -869,3 +869,65 @@ fn issue_1648_an_ipad_only_tab_moves_beside_the_pane_in_use(cx: &mut TestAppCont
 /// Reports about commands that follow each other at once.
 #[path = "pane_worker_tests/quick.rs"]
 mod quick;
+
+/// A pane squeezed as far as it goes, with wide characters in it, before any
+/// column was measured; then a window one cell wide. The worker lives on.
+#[gpui::test]
+fn issue_1593_wide_characters_survive_the_narrowest_pane(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("squeeze"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let _receipts = Rig::start(cx, view.clone(), &rig);
+    let size = |cols| Command::Resize(Size::new(cols, 24).unwrap_or_else(|e| panic!("{e}")));
+    let print = |cx: &mut VisualTestContext, text: &str| {
+        let destination = view.update(cx, |this, _| {
+            crate::terminal_input::destination(&this.terminal.live, this.terminal.link.generation)
+                .unwrap_or_else(|| panic!("destination"))
+        });
+        // The mock echoes what it reads.
+        let event = ClientPaneInputEvent::TextCommit(text.into());
+        rig.send(cx, Command::Input(destination, event));
+        rig.until(cx, "the echo", |live| {
+            let surface = live.surface.as_ref();
+            surface.is_some_and(|s| s.frame.cells.iter().any(|cell| cell.symbol == "漢"))
+        });
+    };
+    rig.send(cx, size(40));
+    rig.until(cx, "first pane", |live| live.status.contains("1 pane(s)"));
+    rig.send(cx, Command::SplitInDirection(false));
+    rig.until(cx, "two", |live| panes(live) == 2);
+    print(cx, "漢字漢字");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !view.update(cx, |this, _| {
+        this.terminal.live.status.contains("can't move further")
+    }) {
+        assert!(Instant::now() < deadline, "the line never stops");
+        rig.send(cx, Command::ResizePane(super::pane_tree::Direction::Right));
+        std::thread::sleep(Duration::from_millis(60));
+        rig.until(cx, "a step", |_| true);
+    }
+    view.update(cx, |this, _| {
+        let surface = this.terminal.live.surface.clone();
+        let surface = surface.unwrap_or_else(|| panic!("surface"));
+        assert_eq!(surface.panes.len(), 2, "both panes are still drawn");
+        let widths = surface.panes.iter().map(|pane| pane.rect.width);
+        assert_eq!(widths.min(), Some(2));
+    });
+    rig.send(cx, Command::ToggleZoom);
+    rig.until(cx, "zoomed", |live| live.status.contains("Zoomed"));
+    rig.send(cx, size(1));
+    rig.until(cx, "the thin window", |live| {
+        live.surface.as_ref().is_some_and(|s| s.frame.width == 2)
+    });
+    rig.send(cx, size(40));
+    rig.until(cx, "the wide window", |live| {
+        live.surface.as_ref().is_some_and(|s| s.frame.width == 40)
+    });
+    print(cx, "漢");
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}
