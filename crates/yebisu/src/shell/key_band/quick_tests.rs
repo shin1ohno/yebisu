@@ -563,6 +563,40 @@ fn the_compact_rows_prefix_key_needs_no_focus_without_a_keyboard(cx: &mut TestAp
     assert!(!focused(cx), "the prefix raised the keyboard");
 }
 
+/// Only the prefix that was pressed without the focus waits without it: a
+/// later one of a focused terminal ends when the focus goes.
+#[gpui::test]
+fn a_later_prefix_of_a_focused_terminal_ends_with_the_focus(cx: &mut TestAppContext) {
+    let (view, cx, _replies) = bare(cx, 340.);
+    let focus = |cx: &mut VisualTestContext, terminal: bool| {
+        view.update_in(cx, |app, window, cx| {
+            app.actions.herdr_prefix = true;
+            let config = "[keys]\nprefix = 'ctrl+a'\n";
+            app.actions.host_keys.set_test_config(&app.terminal, config);
+            let focus = if terminal {
+                app.terminal_focus.clone()
+            } else {
+                app.focus.clone()
+            };
+            focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+    };
+    let armed =
+        |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.actions.host_keys.armed());
+    focus(cx, false);
+    tap_row_key(&view, cx, "key-band-prefix");
+    assert!(armed(cx), "fixture");
+    tap_row_key(&view, cx, "key-band-esc");
+    assert!(!armed(cx), "Escape gives it up");
+    focus(cx, true);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.run_until_parked();
+    assert!(armed(cx), "fixture: a hardware key");
+    focus(cx, false);
+    assert!(!armed(cx));
+}
+
 /// A sheet over the terminal ends a prefix that was pressed without the
 /// focus, as it does one that a focused terminal waits with.
 #[gpui::test]

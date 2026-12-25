@@ -234,7 +234,7 @@ impl HostKeys {
         self.unfocused = false;
     }
 
-    /// Whether the last key came while the terminal had no focus.
+    /// Whether the key that `route` had last came without the focus.
     pub(crate) fn waits_unfocused(&mut self, unfocused: bool) {
         self.unfocused = unfocused;
     }
@@ -327,6 +327,7 @@ impl HostKeys {
         event: &KeyDownEvent,
     ) -> Route {
         let now = Instant::now();
+        self.unfocused = false;
         // A repeat faster than the host's answer to the last one is still
         // the app's: typed, it would reach whichever pane comes next.
         if !enabled

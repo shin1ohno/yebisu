@@ -38,6 +38,8 @@ mod slide_selection;
 mod smooth;
 #[path = "terminal_wheel_tests/speed.rs"]
 mod speed;
+#[path = "terminal_wheel_tests/swipe.rs"]
+mod swipe;
 #[path = "terminal_wheel_tests/tap.rs"]
 mod tap;
 #[path = "terminal_wheel_tests/thumb.rs"]

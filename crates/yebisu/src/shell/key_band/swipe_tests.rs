@@ -169,21 +169,3 @@ fn a_swipe_works_over_the_keyboard_and_ends_with_the_app(cx: &mut TestAppContext
     });
     assert_eq!(sent(&view, cx, &replies), []);
 }
-
-/// A trackpad and a mouse wheel still scroll: only a finger swipes.
-#[gpui::test]
-fn a_trackpad_scrolls_while_a_swipe_sends_arrows(cx: &mut TestAppContext) {
-    let (view, cx, replies) = bare(cx, 1376.);
-    choose(&view, cx, ON);
-    let position = bounds(cx, "shell-terminal").center();
-    for touch_phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended] {
-        cx.simulate_event(gpui::ScrollEvent {
-            position,
-            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(90.))),
-            touch_phase,
-            ..Default::default()
-        });
-    }
-    cx.run_until_parked();
-    assert_eq!(keys(sent(&view, cx, &replies)), 0);
-}

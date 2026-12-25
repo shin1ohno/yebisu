@@ -875,7 +875,7 @@ Watch the computer's window during every step: nothing there may change its size
 
 | # | Do | Expect |
 |---|---|---|
-| PM1 | Tap the current tab's small map; then close it and press Shift-Command-M | The map opens with every pane at its place and live text; Escape, Close and a tap beside it close it, and typing goes to the same terminal as before |
+| PM1 | Tap the current tab's small map; then close it and press Shift-Command-M | The map opens with every pane at its place and live text; Escape, Done and a tap beside it close it, and typing goes to the same terminal as before |
 | PM2 | In the map tap another tab, then a pane of it | Its panes are live too; the tap goes to that tab and that pane |
 | PM3 | Double-tap the tab's map | The tab's name can be edited; no map stays open |
 | PM4 | Open the map, go to the Home Screen for a minute, come back; then open Settings over it | The text is live again within a second; Settings closes the map |
@@ -893,16 +893,16 @@ Watch the computer's window during every step: nothing there may change its size
 
 | # | Do | Expect |
 |---|---|---|
-| KE1 | Tap ctrl, then c on the software keyboard; tap ctrl twice, then c | `^C` once and the key is no longer lit; then a plain `c` |
-| KE2 | Settings › Key bar, add shift; tap shift and Return, shift and Tab, alt and Delete | Each arrives with its modifier, once; the next Return is a plain one |
+| KE1 | Tap ctrl, then a on the software keyboard; tap ctrl twice, then a | `^A` once and the key is no longer lit; then a plain `a` |
+| KE2 | Settings › Key bar, add shift; tap shift and Tab, then alt and Delete; in Claude Code on Herdr 2 tap shift and Return, then Return | `^[[Z` and `^[^?`, once each; in Claude Code a new line, then the message is sent |
 | KE3 | Tap ctrl, compose `かな` with the Japanese keyboard and confirm it | The word arrives as it is; no letter of it becomes a control key |
-| KE4 | Tap ctrl, go to another pane or another tab, and type c | A plain `c`; the key is not lit |
-| KE5 | Move ctrl into ⋯, tap it there, look at ⋯, type c | ⋯ is lit while the latch waits; `^C` arrives |
+| KE4 | Tap ctrl, go to another pane or another tab, and type a | A plain `a`; the key is not lit |
+| KE5 | Move ctrl into ⋯, tap it there, look at ⋯, type a | ⋯ is lit while the latch waits; `^A` arrives |
 | KE6 | Narrowest window, no keyboard, a tap in the sidebar first: tap `prefix` on the compact row, then `tab` (Shortcut style: Herdr prefix) | The status bar shows the prefix with `…` until the second key; the software keyboard stays down |
-| SW1 | … menu, Swipe for arrow keys, at a question of Claude Code: swipe up, down, and hold a swipe for two seconds; then tap, and touch and hold a word | One arrow for each swipe and a repeat while held, nothing scrolls or coasts; the tap raises the keyboard and the held finger selects, as before |
-| SW2 | Tap `Swipe: arrows ✕` in the status bar and swipe | It scrolls again; the mode is also off after a restart of the app |
 | KE7 | Key editor: type a label, then in turn Escape on a hardware keyboard, Cancel, a tap beside the sheet, another page | `This key is not saved.` under the title each time, above the keyboard; the same again or Discard goes on, Keep editing keeps the text |
 | KE8 | The same with nothing typed | It closes at once |
+| SW1 | … menu, Swipe for arrow keys, at a question of Claude Code: swipe up, down, and hold a swipe for two seconds; then tap, and touch and hold a word | One arrow for each swipe and a repeat while held, nothing scrolls or coasts; the tap raises the keyboard and the held finger selects, as before |
+| SW2 | Tap `Swipe: arrows ✕` in the status bar and swipe | It scrolls again; the mode is also off after a restart of the app |
 
 ## SH1-152
 
