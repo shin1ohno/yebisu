@@ -28,6 +28,8 @@
   $("choices").innerHTML = C.choices.map((c) => `<div class="opt"><p><strong>${esc(c.title)}</strong><br>いまの設定：${esc(c.now)}</p><p>${esc(c.why)}</p></div>`).join("");
   $("open").innerHTML = C.open.map((t) => `<li>${esc(t)}</li>`).join("");
   $("foot").textContent = C.foot;
+  $("screensnote").textContent = C.screensnote;
+  $("shots").innerHTML = C.shots.map((s) => `<figure><img src="shots/${esc(s.file)}.webp" alt="${esc(s.text)}" class="${s.css ?? ""}" loading="lazy"><figcaption>${esc(s.text)}</figcaption></figure>`).join("");
 
   for (const button of document.querySelectorAll("[data-copy]")) {
     button.addEventListener("click", async () => {

@@ -11,5 +11,5 @@ cargo build --locked --release --package yebisu-bell-web --target "$target" \
     --config 'profile.release.codegen-units=1' --config 'profile.release.panic="abort"' \
     --config 'profile.release.strip=true'
 mkdir -p "$out"
-cp crates/yebisu-bell-web/page/* "$out/"
+cp -R crates/yebisu-bell-web/page/. "$out/"
 cp "${CARGO_TARGET_DIR:-target}/$target/release/yebisu_bell_web.wasm" "$out/bell.wasm"

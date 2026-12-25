@@ -1,6 +1,18 @@
 // Everything on the page that changes as the work goes on.
 window.CONTENT = {
-  phase: "いまの段階（12月24日）：判定の中心部分が動いています。常駐プログラムとiPhone版は作成中で、実機へはまだ届きません。",
+  phase: "いまの段階（12月25日）：iPhone・iPad・Watchのアプリがシミュレータで動き、ホストの常駐プログラムは統合の試験中です。実機へはまだ届きません。",
+  screensnote: "12月25日にシミュレータで撮った、実際のアプリの画面です。質問は見本で、ホストにはつながっていません。iPhoneとiPadで34件ずつの画面の試験が通っています。",
+  shots: [
+    { file: "iphone-list", text: "全ホストの質問とエージェントの一覧" },
+    { file: "iphone-detail-approval", text: "コマンドの許可。指示を返して断ることもできます" },
+    { file: "iphone-detail-highrisk", text: "危険な操作。鍵の付いた許可はFace IDが要ります" },
+    { file: "iphone-detail-diff", text: "ファイルの変更は差分を見て決めます" },
+    { file: "iphone-detail-choice", text: "選択肢のある質問" },
+    { file: "iphone-terminal", text: "端末。見るだけなら確認は要りません" },
+    { file: "iphone-delivery", text: "通知が届くまでの時間と、登録の状態" },
+    { file: "watch-list", text: "Watchアプリの一覧", css: "small" },
+    { file: "ipad", text: "iPadでは一覧と質問を並べて表示します", css: "wide-shot" },
+  ],
   scenarios: [
     {
       id: "bash", label: "コマンドの許可", agent: "claude", place: "yebisu",
