@@ -264,6 +264,8 @@ fn serve(
             let id = request["id"].as_str().unwrap_or_default().to_owned();
             // L66: where a pressed address ends, as the peer's terminal knows.
             if request["method"] == "pane.link.resolve" {
+                #[cfg(test)]
+                links::hold(gate.as_ref());
                 let mut probe = serial;
                 let mut frame = focused_surface(&board_snapshot, &mut probe).frame;
                 // The frame the client shows: the tests' stays at the peer's
@@ -526,12 +528,11 @@ pub(crate) fn connect_recorded(
 ) -> crate::Result<(Client, std::sync::mpsc::Receiver<ClientMessage>)> {
     connect_mode(frames, false, "")
 }
-/// L66: a peer whose frames show the link fixture after a resize, as the
-/// Simulator's `YEBISU_URL_TAP_QA` peer does.
 #[cfg(test)]
-pub(crate) fn connect_links() -> crate::Result<(Client, std::sync::mpsc::Receiver<ClientMessage>)> {
-    connect_mode(1, false, "links")
-}
+#[path = "mock_peer/links.rs"]
+mod links;
+#[cfg(test)]
+pub(crate) use links::{connect_links, connect_links_held};
 pub(crate) fn connect_board() -> crate::Result<Client> {
     connect_mode(1, true, "").map(|(client, _)| client)
 }

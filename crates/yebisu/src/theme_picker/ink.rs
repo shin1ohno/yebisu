@@ -10,6 +10,10 @@ use sheprd_client::protocol::CellData;
 /// The least contrast of highlighted text (WCAG's limit for large text).
 const READABLE: f32 = 3.;
 
+/// Below this a colour all but disappears on its ground. Real themes keep
+/// their text, and nearly all their cursor, well above it.
+const VISIBLE: f32 = 1.5;
+
 fn channels(colour: u32) -> [f32; 3] {
     [16, 8, 0].map(|shift| ((colour >> shift) & 0xff) as f32)
 }
@@ -39,6 +43,24 @@ fn luminance(colour: u32) -> f32 {
 pub(crate) fn contrast(a: u32, b: u32) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `colour` while it can be seen on `ground`, else `other`.
+pub(crate) fn visible(colour: u32, ground: u32, other: u32) -> u32 {
+    if contrast(colour, ground) >= VISIBLE {
+        colour
+    } else {
+        other
+    }
+}
+
+/// Black or white, whichever stands out more on `ground`.
+pub(crate) fn strongest(ground: u32) -> u32 {
+    if contrast(0x000000, ground) > contrast(0xffffff, ground) {
+        0x000000
+    } else {
+        0xffffff
+    }
 }
 
 /// What a highlighted cell shows under its text.
@@ -85,11 +107,7 @@ impl Theme {
             return ink;
         }
         // One of the two always has at least 4.5:1.
-        if contrast(0xffffff, ground) >= contrast(0, ground) {
-            0xffffff
-        } else {
-            0
-        }
+        strongest(ground)
     }
 }
 

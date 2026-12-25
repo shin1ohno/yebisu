@@ -214,6 +214,10 @@ fn explicit_target(destination: &str) -> Target {
     if let Some(url) = plain::web(destination) {
         return Target::Web(url);
     }
+    // A drive letter is no scheme.
+    if plain::windows_path(destination) && !destination.chars().any(char::is_control) {
+        return Target::Refused(Refusal::Path);
+    }
     match plain::scheme(destination) {
         Some(scheme) if scheme.eq_ignore_ascii_case("file") => Target::Refused(Refusal::Path),
         // A web scheme that failed validation names no address.

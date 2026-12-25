@@ -315,3 +315,52 @@ fn an_imported_theme_and_ghostty_colours_are_both_kept(cx: &mut TestAppContext) 
     }
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The narrowest window that holds a terminal, so also the narrowest zoomed one.
+#[gpui::test]
+fn a_narrow_page_with_a_long_host_name_keeps_both_rows_in_reach(cx: &mut TestAppContext) {
+    let root = root("narrow");
+    let (view, cx, _wire) = connected(cx, false);
+    cx.simulate_resize(size(px(280.), px(417.)));
+    let log = answer(&view, cx, Ok(colours()));
+    let target = "a-very-long-host-name-without-any-space.".repeat(4);
+    view.update(cx, |this, _| {
+        this.setup.hosts.push(target.clone());
+        this.terminal.reconnect.target = target.clone();
+    });
+    open(&view, cx, &root);
+    for (row, key) in [
+        ("ghostty-read", "ghostty"),
+        ("high-contrast", "high-contrast"),
+        ("ghostty", "ghostty"),
+    ] {
+        view.update(cx, |this, cx| {
+            let scroll = this.shell.indicators.settings_content.handle();
+            scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds(row).unwrap_or_else(|| panic!("{row}"));
+        let page = view.read_with(cx, |this, _| {
+            this.shell.indicators.settings_content.handle().bounds()
+        });
+        assert!(
+            page.left() <= at.left() && at.right() <= page.right(),
+            "{row} {at:?} {page:?}"
+        );
+        view.update(cx, |this, cx| {
+            let scroll = this.shell.indicators.settings_content.handle();
+            let y = scroll.offset().y + page.center().y - at.center().y;
+            scroll.set_offset(gpui::point(
+                px(0.),
+                y.min(px(0.)).max(-scroll.max_offset().y),
+            ));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        tap(cx, row);
+        wait(&view, cx, |this| this.theme_key() == key && saved(this));
+    }
+    assert_eq!(asked(&log), [target]);
+    let _ = std::fs::remove_dir_all(root);
+}

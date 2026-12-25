@@ -6,6 +6,11 @@
 use super::{Refusal, Target};
 use std::ops::Range;
 
+#[path = "text_end.rs"]
+mod text_end;
+use text_end::path_like;
+pub(super) use text_end::{address_end, windows_path};
+
 /// The longest address accepted, the bound the fork's `WebUrl` keeps.
 const MAX_URL_BYTES: usize = 8192;
 
@@ -88,7 +93,8 @@ fn separates(c: char) -> bool {
 /// `candidate` without the prose punctuation after it, and without closing
 /// brackets it does not open, as in `(see https://a.test/x).`.
 fn trimmed(candidate: &str) -> &str {
-    let mut candidate = candidate.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    let mut candidate =
+        candidate.trim_end_matches(['.', ',', ';', ':', '!', '?', '．', '：', '！', '？']);
     for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')] {
         let excess = candidate
             .matches(close)
@@ -113,7 +119,7 @@ pub(super) fn plain_url(text: &str, hit: usize) -> Option<(Range<usize>, bool)> 
             break;
         }
         let tail = &text[start..];
-        let end = tail.find(separates).unwrap_or(tail.len());
+        let end = address_end(tail);
         // The original token decides: punctuation at the edge may be part of
         // a destination that goes on past the text read.
         let open = end == tail.len();
@@ -148,22 +154,10 @@ fn word(text: &str, hit: usize) -> Option<(Range<usize>, bool)> {
     let start = text[..hit].rfind(separates).map_or(0, |at| {
         at + text[at..].chars().next().map_or(1, char::len_utf8)
     });
-    let end = text[hit..]
-        .find(separates)
-        .map_or(text.len(), |at| hit + at);
+    let end = start + address_end(text.get(start..)?);
     let candidate = trimmed(text.get(start..end)?);
     (!candidate.is_empty() && hit < start + candidate.len())
         .then(|| (start..start + candidate.len(), end == text.len()))
-}
-
-/// Whether a printed word names a file: it starts as a path does, or names a
-/// folder.
-fn path_like(word: &str) -> bool {
-    word.starts_with('/')
-        || word.starts_with("~/")
-        || word.starts_with("./")
-        || word.starts_with("../")
-        || word.contains('/')
 }
 
 /// What `text` may link to at the byte at `hit`. A web address there is
@@ -181,6 +175,8 @@ pub(super) fn read(text: &str, hit: usize) -> Option<Found> {
     let (range, open) = word(text, hit)?;
     let found = text.get(range.clone())?;
     let refusal = match scheme(found) {
+        // A drive letter is no scheme.
+        _ if windows_path(found) => Refusal::Path,
         // A web scheme in capitals, which the fork leaves as text, or a web
         // address without a host.
         Some(name) if name.eq_ignore_ascii_case("http") || name.eq_ignore_ascii_case("https") => {

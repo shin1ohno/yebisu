@@ -334,6 +334,11 @@ fn the_draft_stays_and_the_terminal_gets_its_keyboard_back(cx: &mut TestAppConte
     });
     open_settings(&view, cx);
     assert_eq!(typed(&view, cx), "下書きみてい");
+    // The composition ended as typed: UIKit has none to take up again.
+    let marked = with_field(&view, cx, |field, window, cx| {
+        field.marked_text_range(window, cx)
+    });
+    assert_eq!(marked, None);
     assert!(drawn(&view, cx).1.starts_with("下書きみてい\n\n"));
     std::thread::sleep(Duration::from_millis(50));
     let crate::palette::tests::support::Wire::Legacy(wire) = wire else {
@@ -424,4 +429,56 @@ fn a_tap_and_the_arrows_move_the_caret_by_drawn_rows(cx: &mut TestAppContext) {
     assert_eq!(caret(&view, cx), Some(0));
     cx.simulate_keystrokes("right backspace");
     assert_eq!(typed(&view, cx), "bcdef\n日本語\nxyz");
+}
+
+/// The narrowest window that holds a terminal, so also the narrowest zoomed one.
+#[gpui::test]
+fn every_control_of_a_narrow_page_can_be_seen_and_tapped(cx: &mut TestAppContext) {
+    let (view, cx) = app(cx, size(px(280.), px(417.)));
+    tap(&view, cx, "feedback-field");
+    insert(&view, cx, &"a".repeat(300));
+    // The frame the field asks for after it scrolled to the caret.
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    for id in [
+        "feedback-field",
+        "feedback-details-include",
+        "feedback-details-leave-out",
+        "feedback-preview",
+        "feedback-open",
+        "feedback-copy",
+    ] {
+        let page = view.read_with(cx, |this, _| {
+            this.shell.indicators.settings_content.handle().bounds()
+        });
+        let at = bounds(cx, id);
+        assert!(
+            page.left() <= at.left() && at.right() <= page.right(),
+            "{id} {at:?} outside {page:?}"
+        );
+    }
+    tap(&view, cx, "feedback-details-leave-out");
+    let shown = drawn(&view, cx);
+    assert_eq!(shown.1, "a".repeat(300));
+    assert_eq!(opened(&view, cx), shown);
+}
+
+/// The preview must not hide a part of what it sends.
+#[gpui::test]
+fn characters_nobody_would_see_do_not_enter_the_field(cx: &mut TestAppContext) {
+    let (view, cx) = app(cx, WIDE);
+    tap(&view, cx, "feedback-field");
+    let hidden: String = "zq-host-7f"
+        .bytes()
+        .filter_map(|byte| char::from_u32(0xe0000 + u32::from(byte)))
+        .collect();
+    cx.write_to_clipboard(ClipboardItem::new_string(format!(
+        "a{hidden}b\u{202e}c\u{2066}d\u{200b}e\u{feff}\u{2028}f\u{1b}\0"
+    )));
+    cx.simulate_keystrokes("cmd-v");
+    assert_eq!(typed(&view, cx), "abcde\nf");
+    // Joined emoji and joiners of a script are text.
+    let joined = "👩\u{200d}💻 ❤\u{fe0f} می\u{200c}خواهم";
+    insert(&view, cx, joined);
+    assert_eq!(typed(&view, cx), format!("abcde\nf{joined}"));
 }

@@ -71,7 +71,7 @@ impl Smoke {
     }
     fn copy_selection_with(&mut self, join_wrapped: bool, cx: &mut Context<Self>) {
         self.sync_handoff();
-        if let Some(text) = self.handoff.selection.as_ref().and_then(|selection| {
+        if let Some(text) = self.copyable_selection().and_then(|selection| {
             selection.surface_text(self.terminal.live.surface.as_ref()?, join_wrapped)
         }) {
             #[cfg(test)]
@@ -86,7 +86,11 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn start_paste(&mut self, image_only: bool, cx: &mut Context<Self>) {
-        self.input_transition(|this| this.start_paste_inner(image_only, cx))
+        self.input_transition(|this| {
+            if !this.paste_behind_resize(image_only, cx) {
+                this.start_paste_inner(image_only, cx);
+            }
+        })
     }
     fn start_paste_inner(&mut self, image_only: bool, cx: &mut Context<Self>) {
         self.refresh_terminal_input();
@@ -106,7 +110,7 @@ impl Smoke {
                 .cancellation
                 .as_ref()
                 .is_some_and(|c| !c.is_finished())
-            || !self.terminal.input.ready
+            || self.terminal.input.holds_back()
         {
             self.terminal.live.status = "Paste refused: preparation busy or frame pending".into();
             self.handoff.refused_tail = self.handoff.preparing;
@@ -152,7 +156,7 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        let payload = crate::handoff_clipboard::read(image_only, cx);
+        let payload = crate::terminal_controls::clipboard::read(image_only, cx);
         #[cfg(test)]
         let publication_gate = self.handoff.publication_gate.take();
         let work = cx.background_executor().spawn(async move {
@@ -369,8 +373,8 @@ impl Smoke {
         let cell = selection.anchor;
         if tap && single && !self.handoff.select_mode {
             // SH1-156: a tap must not leave a selection that blocks typing.
-            // Its one cell stays as a passive, copyable highlight (the "Keep
-            // highlight" state); input resumes as after a tap with Start:
+            // Its one cell stays as a passive highlight that Copy leaves alone
+            // (terminal_view/pointer_selection.rs); input resumes as after a tap with Start:
             // Select, and UIKit is asked for the text responder again.
             self.handoff.passive_highlight = true;
             if !self.find_handoff.paused {
@@ -527,6 +531,18 @@ mod touch_selection_matrix_tests;
 #[cfg(test)]
 #[path = "handoff_view/touch_selection_scroll_tests.rs"]
 mod touch_selection_scroll_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/multi_tap_tests.rs"]
+mod multi_tap_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/popup_selection_tests.rs"]
+mod popup_selection_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/keyboard_return_tests.rs"]
+mod keyboard_return_tests;
 
 // mutants::with is a host-test seam (hosts/mutants.rs).
 #[cfg(all(test, not(target_os = "ios")))]

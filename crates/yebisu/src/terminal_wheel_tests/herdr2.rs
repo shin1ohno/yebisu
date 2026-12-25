@@ -337,3 +337,6 @@ fn herdr2_returns_to_the_bottom_unless_the_program_reads_the_mouse(cx: &mut Test
         "{writes:?}"
     );
 }
+
+#[path = "herdr2_click.rs"]
+mod click;

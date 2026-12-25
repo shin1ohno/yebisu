@@ -20,6 +20,22 @@ const REVEAL_MARGIN: f32 = metric::INSET;
 /// caret, and the height of the page's visible part.
 type Revealed = (usize, usize, Pixels);
 
+/// Characters that draw nothing or reorder what is drawn, so the preview would
+/// not show what the issue holds. Joiners and variation selectors are part of
+/// emoji and scripts, and stay.
+fn unseen(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{200b}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e007f}'
+        )
+}
+
 pub(crate) struct FeedbackField {
     input: Input,
     owner: WeakEntity<Smoke>,
@@ -85,13 +101,12 @@ impl FeedbackField {
         if !self.accepts_text_input(window, cx) {
             return;
         }
-        // Line breaks as `\n`; other control characters would not be seen in
-        // the preview.
+        // Line breaks as `\n`; what the preview could not show stays out.
         let text: String = text
             .replace("\r\n", "\n")
-            .replace('\r', "\n")
+            .replace(['\r', '\u{2028}', '\u{2029}'], "\n")
             .chars()
-            .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+            .filter(|ch| matches!(ch, '\n' | '\t') || !unseen(*ch))
             .collect();
         let chosen = range
             .as_ref()
