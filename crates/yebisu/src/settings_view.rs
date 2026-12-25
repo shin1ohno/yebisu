@@ -159,6 +159,7 @@ impl Smoke {
         let Some(host) = &mut self.settings else {
             return;
         };
+        let ready = host.ready();
         host.edit(values);
         if host.keys.poll(std::time::Instant::now()) {
             cx.notify();
@@ -178,6 +179,14 @@ impl Smoke {
             self.text_scale.chosen = host.draft.text_scale;
             self.typing.at_once = host.draft.typing_at_once;
             self.adopt_input_settings(&values);
+            cx.notify();
+        }
+        // The sheet's state line goes from "Saving" to "Saved" and back.
+        if self
+            .settings
+            .as_ref()
+            .is_some_and(|host| host.ready() != ready)
+        {
             cx.notify();
         }
         let error = self.settings.as_ref().and_then(|host| host.error.clone());

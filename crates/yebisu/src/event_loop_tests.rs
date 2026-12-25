@@ -88,6 +88,44 @@ pub(crate) fn rests(view: &Entity<Smoke>, cx: &mut TestAppContext) {
     assert!(more <= 1, "the loop never comes to rest: {more} passes");
 }
 
+/// The sheet says "Saving…" until the worker wrote the draft. That has to
+/// draw it once more, on every page: nothing else does.
+#[gpui::test]
+fn a_finished_save_draws_again(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!("yebisu-save-draws-{}", std::process::id()));
+    let view = driven(cx);
+    view.update(cx, |this, _| {
+        let host = crate::settings::SettingsHost::open(root.clone());
+        this.settings = Some(host.unwrap_or_else(|e| panic!("settings: {e}")));
+    });
+    let ready = |this: &Smoke| this.settings.as_ref().is_some_and(|host| host.ready());
+    until(&view, cx, "the settings", ready);
+    let drawn = Arc::new(AtomicBool::new(true));
+    let seen = Arc::clone(&drawn);
+    let watch = cx.update(|cx| {
+        cx.observe(&view, move |view, cx| {
+            seen.store(ready(view.read(cx)), Ordering::Release);
+        })
+    });
+    view.update(cx, |this, cx| {
+        use crate::theme_picker::Palette;
+        let next = match this.local_theme {
+            Palette::OwnerDefault => Palette::HighContrast,
+            Palette::HighContrast => Palette::OwnerDefault,
+        };
+        this.choose_local_theme(next, cx);
+        assert!(!ready(this), "the save is on its way");
+    });
+    until(&view, cx, "the save", ready);
+    rests(&view, cx);
+    assert!(
+        drawn.load(Ordering::Acquire),
+        "last drawn while it was saving"
+    );
+    drop(watch);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn three_passes_come_at_once_and_then_one_every_gap() {
     let start = Instant::now();
