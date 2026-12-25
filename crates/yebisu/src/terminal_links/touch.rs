@@ -719,14 +719,18 @@ fn pane_identity(
 }
 
 /// The destination of the explicit hyperlink at `cell`, literal.
-fn explicit_destination(surface: &PaneSurfaceFrame, (column, row): (u16, u16)) -> Option<String> {
+fn explicit_destination(surface: &PaneSurfaceFrame, cell: (u16, u16)) -> Option<String> {
+    hyperlink(surface, cell).cloned()
+}
+
+fn hyperlink(surface: &PaneSurfaceFrame, (column, row): (u16, u16)) -> Option<&String> {
     let frame = &surface.frame;
     let width = usize::from(frame.width);
     let cell = frame
         .cells
         .get(usize::from(row) * width + usize::from(column))?;
     let index = cell.hyperlink?;
-    frame.hyperlinks.get(index as usize).cloned()
+    frame.hyperlinks.get(index as usize)
 }
 
 /// What an explicit hyperlink is drawn as, when it differs from its
@@ -735,11 +739,52 @@ fn label(surface: &PaneSurfaceFrame, link: &Link, hyperlink: bool) -> Option<Str
     if !hyperlink {
         return None;
     }
-    let text = drawn_text(surface, link).trim().to_owned();
     match &link.target {
-        Target::Web(url) if *url == text => None,
-        _ => Some(text),
+        Target::Web(url) if shows(surface, link, url) => None,
+        _ => Some(drawn_text(surface, link).trim().to_owned()),
     }
+}
+
+/// Whether the pane shows `url` whole as the words of `link`. A hyperlink is
+/// read a row at a time, so a long address goes on in the rows around it.
+pub(super) fn shows(surface: &PaneSurfaceFrame, link: &Link, url: &str) -> bool {
+    drawn_text(surface, link).trim() == url
+        || whole_hyperlink(surface, link)
+            .is_some_and(|whole| drawn_text(surface, &whole).trim() == url)
+}
+
+/// `link`, a hyperlink, with the rows above and below it in its pane that have
+/// the same destination.
+fn whole_hyperlink(surface: &PaneSurfaceFrame, link: &Link) -> Option<Link> {
+    let at = (link.columns.start, link.row);
+    let destination = hyperlink(surface, at)?;
+    // A surface without panes is one terminal.
+    let frame = SurfaceRect {
+        x: 0,
+        y: 0,
+        width: surface.frame.width,
+        height: surface.frame.height,
+    };
+    let area = pane_identity(surface, at).map_or(frame, |(_, area, _)| area);
+    let span = |row: u16| {
+        let mut columns = area.x..area.x.saturating_add(area.width);
+        let on_link = |column: &u16| hyperlink(surface, (*column, row)) == Some(destination);
+        let first = columns.find(on_link)?;
+        let last = columns.rfind(on_link).unwrap_or(first);
+        Some((row, first..last + 1))
+    };
+    let above = (area.y..link.row).rev().map_while(span);
+    let below = (link.row..area.y.saturating_add(area.height)).map_while(span);
+    let mut rows = above.chain(below).collect::<Vec<_>>();
+    rows.sort_by_key(|(row, _)| *row);
+    let mut rows = rows.into_iter();
+    let (row, columns) = rows.next()?;
+    Some(Link {
+        row,
+        columns,
+        continued: rows.collect(),
+        ..link.clone()
+    })
 }
 
 /// The text the pane shows in the cells of `link`, its rows joined.

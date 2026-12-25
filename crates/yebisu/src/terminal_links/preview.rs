@@ -24,7 +24,7 @@ const MAX_LINES: usize = 3;
 /// The address `link` opens, when the pane draws something else for it.
 pub(super) fn hidden_target<'a>(surface: &PaneSurfaceFrame, link: &'a Link) -> Option<&'a str> {
     match &link.target {
-        Target::Web(url) if super::touch::drawn_text(surface, link).trim() != url => Some(url),
+        Target::Web(url) if !super::touch::shows(surface, link, url) => Some(url),
         _ => None,
     }
 }
