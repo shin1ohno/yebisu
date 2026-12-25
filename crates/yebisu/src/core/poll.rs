@@ -39,6 +39,26 @@ pub(super) fn record_discovery(
     record_discovery_at(lists, root, host, output, Instant::now())
 }
 
+/// Takes what agents that quit left behind out of the answers.
+fn clean_reports(lists: &SessionList, observed: &mut Observations, unknown: &BTreeSet<String>) {
+    let mut lists = lists
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let reports = &mut lists.discovery.reports;
+    reports.retain(|name, _| unknown.contains(name) || matches!(observed.get(name), Some(Some(_))));
+    for (name, row) in observed {
+        let Some(row) = row else {
+            continue;
+        };
+        let (core, reports) = reports.entry(name.clone()).or_default();
+        if *core != row.core_id {
+            *core = row.core_id.clone();
+            *reports = Default::default();
+        }
+        reports.clean(&mut row.terminals);
+    }
+}
+
 /// Takes one snapshot at `now`. `output` is `None` when the poll failed
 /// (transport error or timeout): then nothing is deleted or forgotten. The
 /// spaces found vacant are noted in `Discovery::vacancies`; `due_vacancies`
@@ -69,6 +89,7 @@ pub(super) fn record_discovery_at(
         let saved = store::sessions(root, host)?.into_iter();
         unknown.extend(saved.filter(|name| !observed.contains_key(name)));
     }
+    clean_reports(lists, &mut observed, &unknown);
     // Spaces holding a terminal whose state is not finished: never vacant,
     // whatever the saved tabs say (a state this client does not know counts).
     let busy = observed

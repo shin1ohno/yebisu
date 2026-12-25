@@ -221,7 +221,7 @@ fn a_bell_of_a_resting_or_a_watched_agent_is_silent(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_bell_that_rings_on_posts_once_in_five_seconds(cx: &mut TestAppContext) {
     let (view, _receipts, root, cx) = herdr2(cx, "bell-posts");
-    lists(&view, cx, working("working", Value::Null));
+    lists(&view, cx, working("idle", Value::Null));
     view.update(cx, |this, _| {
         this.notifications.policy.route = Route::System
     });
@@ -229,12 +229,29 @@ fn a_bell_that_rings_on_posts_once_in_five_seconds(cx: &mut TestAppContext) {
         rings(view, cx);
         view.read_with(cx, |this, _| this.shell.inbox.banners.posted_to())
     };
+    assert_eq!(posted(&view, cx), None, "it does not work");
+    lists(&view, cx, working("working", Value::Null));
     let first = posted(&view, cx);
     assert!(first.is_some());
     assert_eq!(posted(&view, cx), first);
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(6));
     assert_ne!(posted(&view, cx), first);
+    // More than the 64 that a tap can open: the system forgets the oldest.
+    for _ in 0..70 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(6));
+        posted(&view, cx);
+    }
+    view.update(cx, |this, cx| {
+        assert_eq!(
+            this.notifications.withdrawn.first(),
+            first.map(|(tag, _)| tag).as_ref()
+        );
+        this.notifications.withdrawn.clear();
+        this.forget_inbox_host("pro-dev", cx);
+        assert_eq!(this.notifications.withdrawn.len(), 64, "a deleted host's");
+    });
     end_herdr2(&view, cx, &root);
 }
 

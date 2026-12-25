@@ -11,9 +11,57 @@ use crate::shell::{
     sidebar::agent_icon::AgentIcon,
 };
 use sheprd_core_client::wire::{Status, StatusState, Terminal, TerminalState};
+use std::collections::BTreeMap;
 
 /// The label a Herdr client names a terminal with.
 const NAME_LABEL: &str = "herdr.name";
+
+/// Which reports of one core's terminals nobody stands behind any more. A
+/// core keeps the last report of an agent that quit, so after the shell was
+/// back the next program would look like that agent.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Reports(BTreeMap<String, Report>);
+
+#[derive(Clone, Debug)]
+enum Report {
+    /// What sent it still runs.
+    Held,
+    /// Its agent quit and left this.
+    Left(Status),
+}
+
+impl Reports {
+    /// Takes the reports that were left behind out of `terminals`, one list.
+    pub(crate) fn clean(&mut self, terminals: &mut [Terminal]) {
+        let before = std::mem::take(&mut self.0);
+        for terminal in terminals {
+            let Some(status) = &terminal.status else {
+                continue;
+            };
+            let back = shell_is_back(terminal);
+            let left = match before.get(&terminal.address) {
+                Some(Report::Held) => back,
+                Some(Report::Left(left)) => left == status && !runs_again(terminal, status),
+                None => false,
+            };
+            let report = if left {
+                terminal.status.take().map(Report::Left)
+            } else {
+                // A report at the prompt may be of an agent that only starts.
+                (!back).then_some(Report::Held)
+            };
+            if let Some(report) = report {
+                self.0.insert(terminal.address.clone(), report);
+            }
+        }
+    }
+}
+
+/// Whether the agent that sent `status` is what runs in `terminal`.
+fn runs_again(terminal: &Terminal, status: &Status) -> bool {
+    let icon = |app: &str| AgentIcon::from_app(Some(app));
+    known(terminal).is_some_and(|app| icon(&app) == icon(&status.app))
+}
 
 /// The status of `terminal` for the lists.
 ///

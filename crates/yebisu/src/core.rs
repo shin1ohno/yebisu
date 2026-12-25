@@ -362,6 +362,8 @@ pub(crate) struct Discovery {
     /// The answering sessions' terminals that a Herdr client pinned.
     pinned: std::collections::BTreeMap<String, agent_labels::Pinned>,
     muted: std::collections::BTreeMap<String, agent_labels::Pinned>,
+    /// The reports that agents left behind, by session, with its core's id.
+    reports: std::collections::BTreeMap<String, (String, running::agents::Reports)>,
 }
 
 pub(crate) struct Session {

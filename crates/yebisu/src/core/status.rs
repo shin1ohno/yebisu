@@ -169,6 +169,8 @@ pub(crate) struct StatusMailbox {
     wanted: Arc<AtomicBool>,
     /// The long commands that ended between two lists (`finished`).
     pub(super) commands: Arc<Mutex<super::finished::Commands>>,
+    /// The reports that agents left behind (`agents::Reports`).
+    reports: Arc<Mutex<agents::Reports>>,
     /// The agents that ran in the terminals (`resume`).
     memory: Arc<Mutex<resume::Memory>>,
 }
@@ -420,6 +422,12 @@ impl StatusMailbox {
         terminals: &[Terminal],
         own: (&str, &str),
     ) -> Vec<CoreStatus> {
+        let mut terminals = terminals.to_vec();
+        self.reports
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clean(&mut terminals);
+        let terminals = terminals.as_slice();
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
         let mut facts = super::kin::facts(terminals, own);

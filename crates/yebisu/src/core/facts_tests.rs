@@ -108,3 +108,46 @@ fn issue_1780_a_bell_is_kept_for_its_terminal_once() -> crate::Result<()> {
     }
     Ok(())
 }
+
+/// Another session's helper is given to the one above its ended parent, and
+/// a report left behind is not the next program's; a new core has others.
+#[test]
+fn another_sessions_ended_agents_are_remembered_for_its_core_only() -> crate::Result<()> {
+    use crate::core::{SessionList, record_discovery};
+    let list = SessionList::default();
+    let agent = |address: &str, parent: Value| json!({"address": address, "state": "live", "argv": ["claude"], "parent": parent});
+    let shell = |program: &str| {
+        json!({"address": "t7", "state": "live", "argv": ["zsh"], "pid": 7,
+            "status": {"app": "mine", "state": "working"},
+            "foreground": {"pid": 9, "name": program, "argv": [program]}})
+    };
+    let (first, third) = (agent("t1", Value::Null), agent("t3", json!("t2")));
+    let second = agent("t2", json!("t1"));
+    let poll = |core: &str, terminals: Value| {
+        let line = json!(["external", [core, terminals]]).to_string();
+        record_discovery(&list, None, "test-host", Some(line.as_bytes()))?;
+        let lists = list.lock().unwrap_or_else(PoisonError::into_inner);
+        let facts = lists.discovery.facts.get("external");
+        let parent = facts.and_then(|facts| facts.get("t3")?.parent.clone());
+        let rows = lists.discovery.rows.iter().flatten();
+        let reports = rows
+            .flat_map(|row| &row.statuses)
+            .filter(|entry| entry.address == "t7" && entry.status.is_some());
+        Ok::<_, crate::Error>((parent, reports.count()))
+    };
+    let t = |parent: &str| Some(parent.to_owned());
+    let all = json!([first, second, third, shell("mine")]);
+    assert_eq!(poll("one", all.clone())?, (t("t2"), 1));
+    assert_eq!(
+        poll("one", json!([first, third, shell("zsh")]))?,
+        (t("t1"), 0)
+    );
+    assert_eq!(
+        poll("one", json!([first, third, shell("npm")]))?,
+        (t("t1"), 0)
+    );
+    assert_eq!(poll("one", all)?, (t("t2"), 0));
+    let other = json!([first, third, shell("mine")]);
+    assert_eq!(poll("two", other)?, (t("t2"), 1), "another core");
+    Ok(())
+}

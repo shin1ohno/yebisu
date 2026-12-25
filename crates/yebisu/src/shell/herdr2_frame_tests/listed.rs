@@ -470,3 +470,36 @@ fn a_helper_whose_parent_ended_counts_for_the_one_above() {
     }
     assert_eq!(list(&[first]).0, [("t1".to_owned(), SidebarStatus::Done)]);
 }
+
+/// The core keeps the last report of an agent that quit; what is started in
+/// that shell afterwards is not the agent.
+#[test]
+fn the_next_program_in_the_shell_is_not_the_agent_that_quit() {
+    let mailbox = StatusMailbox::default();
+    let working = json!({"app": "opencode", "state": "working"});
+    let list = |status: &Value, argv: &[&str]| {
+        let mut terminal = silent("t1", argv);
+        terminal["pid"] = json!(7);
+        terminal["status"] = status.clone();
+        let statuses = mailbox.note_now(&wire(&[terminal]));
+        let app = statuses[0].status.as_ref().map(|status| status.app.clone());
+        (app, core_status_to_sidebar(Some(&statuses[0])).label())
+    };
+    let agent = |app: &str, word| (Some(app.to_owned()), word);
+    let none = (None, "No status");
+    // Its first report comes before the list names it.
+    let own = json!({"app": "mine", "state": "idle"});
+    assert_eq!(list(&own, &["zsh"]), none);
+    assert_eq!(list(&own, &["mine"]), agent("mine", "Idle"));
+    assert_eq!(list(&working, &["opencode"]), agent("opencode", "Working"));
+    assert_eq!(list(&working, &["-zsh"]), none);
+    for program in ["npm", "vim", "-zsh", "cargo"] {
+        assert_eq!(list(&working, &[program]), none, "{program}");
+    }
+    assert_eq!(list(&working, &["gemini"]), agent("gemini", "Unknown"));
+    assert_eq!(list(&working, &["-zsh"]), none);
+    // The same agent again, and a new report of any other.
+    assert_eq!(list(&working, &["opencode"]), agent("opencode", "Working"));
+    assert_eq!(list(&working, &["-zsh"]), none);
+    assert_eq!(list(&own, &["mine"]), agent("mine", "Idle"));
+}

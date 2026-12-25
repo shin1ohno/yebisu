@@ -237,3 +237,41 @@ fn a_joined_finish_is_taken_back_for_the_agent_that_is_left(cx: &mut TestAppCont
     pass(&view, cx, Duration::ZERO);
     assert_eq!(titles(&view, cx), None);
 }
+
+/// A closed pane's notification that waits for its turn is not posted, and
+/// the sound that plays for another agent goes on.
+#[gpui::test]
+fn a_closed_pane_ends_neither_the_queue_nor_anothers_sound(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    lists(&view, cx, &["w1:p1", "w1:p2"], AgentStatus::Done);
+    view.update(cx, |this, _| {
+        this.notifications.policy.route = Route::System
+    });
+    for (pane, kind) in [("w1:p2", Kind::NeedsAttention), ("w1:p1", Kind::Finished)] {
+        view.update(cx, |this, _| this.notifications.sending = true);
+        let event = Event {
+            sound: (pane == "w1:p2").then_some(Sound::Request),
+            ..from(pane, kind)
+        };
+        deliver(&view, cx, event);
+    }
+    view.update(cx, |this, _| {
+        assert_eq!(this.notifications.waiting_posts(), 2);
+        let sounds = this.notifications.sounds_for();
+        assert_eq!(sounds.and_then(|t| t.pane.as_deref()), Some("w1:p2"));
+        this.notifications.sending = true;
+    });
+    lists(&view, cx, &["w1:p2"], AgentStatus::Blocked);
+    view.update(cx, |this, cx| {
+        this.notifications.sending = true;
+        this.collect_notifications(cx);
+        assert_eq!(this.notifications.waiting_posts(), 1);
+        assert!(this.notifications.sounds_for().is_some());
+        // The host is deleted: what the system shows of it goes too.
+        this.notifications.withdrawn.clear();
+        let host = this.terminal.reconnect.target.clone();
+        this.forget_inbox_host(&host, cx);
+        assert!(this.notifications.posted.is_empty());
+        assert_eq!(this.notifications.withdrawn.len(), 1);
+    });
+}
