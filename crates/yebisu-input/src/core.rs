@@ -543,7 +543,7 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         let pressed = native.keys_down > self.native.keys_down;
         // A key that goes down while text is marked is UIKit's.
-        let marked = self.is_marked();
+        let marked = self.holds_press();
         self.pressed = pressed && !marked;
         self.busy |= pressed && marked;
         let mac = self.world.options.arrival == Arrival::NextTurn;

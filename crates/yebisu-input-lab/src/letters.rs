@@ -158,6 +158,9 @@ impl<M: Machine> Machine for Letters<M> {
     fn tells(&mut self) -> bool {
         self.0.tells()
     }
+    fn holds_press(&self, app: &App) -> bool {
+        self.0.holds_press(app)
+    }
     fn fill(&mut self, app: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
         self.0.fill(app, of, field, text, selected)
     }
