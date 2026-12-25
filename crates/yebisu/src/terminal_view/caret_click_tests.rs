@@ -1,0 +1,212 @@
+//! Option + click through GPUI's mouse dispatch, with the keys the program
+//! received (#465).
+use super::arrows;
+use crate::{
+    app::Smoke,
+    handoff_view::touch_selection_fixture::{Wire, cell, connected, pump, range, ready, received},
+};
+use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
+use sheprd_client::protocol::{
+    ClientKeyCode, ClientKeyKind, ClientPaneInputEvent, CursorState, PaneSurfaceFrame,
+};
+use std::sync::Arc;
+
+/// Writes `text` on `row`, a wide character with an empty second cell.
+fn write(surface: &mut PaneSurfaceFrame, row: u16, text: &str) {
+    let width = usize::from(surface.frame.width);
+    let start = usize::from(row) * width;
+    let cells = &mut surface.frame.cells[start..start + width];
+    for cell in cells.iter_mut() {
+        cell.symbol = " ".into();
+    }
+    let mut at = 0;
+    for ch in text.chars() {
+        cells[at].symbol = ch.to_string();
+        at += 1;
+        if unicode_width::UnicodeWidthChar::width(ch) == Some(2) {
+            cells[at].symbol.clear();
+            at += 1;
+        }
+    }
+}
+
+fn edited(surface: &mut PaneSurfaceFrame) {
+    write(surface, 0, "ab日本cd");
+    write(surface, 1, "second line");
+    write(surface, 2, "");
+    surface.frame.cursor = Some(CursorState {
+        x: 2,
+        y: 0,
+        visible: true,
+        shape: 1,
+    });
+}
+
+#[test]
+fn issue_465_a_wide_character_is_one_press_and_the_end_is_the_texts() {
+    let mut surface = crate::mock_peer::surface(1);
+    edited(&mut surface);
+    for (to, expected) in [
+        ((8, 0), [("down", 0), ("right", 4)]),
+        ((60, 0), [("down", 0), ("right", 4)]),
+        ((4, 0), [("down", 0), ("right", 1)]),
+        ((5, 0), [("down", 0), ("right", 1)]),
+        ((0, 0), [("down", 0), ("left", 2)]),
+        ((2, 0), [("down", 0), ("right", 0)]),
+        ((7, 1), [("down", 1), ("right", 5)]),
+        ((70, 1), [("down", 1), ("right", 9)]),
+        ((30, 2), [("down", 2), ("left", 2)]),
+    ] {
+        assert_eq!(arrows(&surface, to), Some(expected), "{to:?}");
+    }
+    if let Some(cursor) = &mut surface.frame.cursor {
+        (cursor.x, cursor.y) = (8, 1);
+    }
+    assert_eq!(arrows(&surface, (6, 0)), Some([("up", 1), ("left", 2)]));
+    // A program that hides the cursor draws its own somewhere else.
+    if let Some(cursor) = &mut surface.frame.cursor {
+        cursor.visible = false;
+    }
+    assert_eq!(arrows(&surface, (6, 0)), None);
+}
+
+fn click(cx: &mut VisualTestContext, at: Point<Pixels>, modifiers: Modifiers) {
+    cx.simulate_mouse_move(at, None, modifiers);
+    cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
+    cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
+}
+
+fn editing<'a>(
+    cx: &'a mut TestAppContext,
+    host: &str,
+) -> (Entity<Smoke>, &'a mut VisualTestContext, Wire) {
+    let (view, cx, wire) = connected(cx, host);
+    view.update(cx, |this, cx| {
+        let shown = this.terminal.live.surface.as_ref();
+        let mut surface = shown.map_or_else(|| panic!("surface"), |shown| (**shown).clone());
+        edited(&mut surface);
+        let surface = Arc::new(surface);
+        this.terminal.live.surface = Some(surface.clone());
+        let mut live = this
+            .terminal
+            .link
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        live.surface = Some(surface);
+        cx.notify();
+    });
+    ready(&view, cx);
+    (view, cx, wire)
+}
+
+/// The keys pressed, and nothing else received.
+fn keys(events: Vec<ClientPaneInputEvent>) -> Vec<ClientKeyCode> {
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            ClientPaneInputEvent::Key {
+                code,
+                modifiers: 0,
+                kind: ClientKeyKind::Press,
+                repeat_count: 1,
+                ..
+            } => Some(code),
+            ClientPaneInputEvent::Key {
+                kind: ClientKeyKind::Release,
+                ..
+            } => None,
+            other => panic!("not an arrow: {other:?}"),
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn issue_465_option_click_sends_the_arrows_to_the_cell(cx: &mut TestAppContext) {
+    // Whether a plain press starts a selection or only a double one does.
+    for (host, drag_select) in [("caret-drag", true), ("caret-double", false)] {
+        let (view, cx, wire) = editing(cx, host);
+        view.update(cx, |this, _| this.handoff.drag_select = drag_select);
+        let at = cell(&view, cx, 8, 0);
+        received(&view, cx, &wire);
+        click(cx, at, Modifiers::alt());
+        ready(&view, cx);
+        assert_eq!(range(&view, cx), None, "a selection is left");
+        view.update(cx, |this, _| this.flush_terminal());
+        assert_eq!(
+            keys(received(&view, cx, &wire)),
+            vec![ClientKeyCode::Right; 4],
+            "{host}"
+        );
+    }
+}
+
+/// A plain click, another chord and an Option + drag send no key.
+#[gpui::test]
+fn issue_465_no_other_press_moves_the_caret(cx: &mut TestAppContext) {
+    let (view, cx, wire) = editing(cx, "caret-other");
+    let (at, far) = (cell(&view, cx, 8, 0), cell(&view, cx, 6, 1));
+    received(&view, cx, &wire);
+    click(cx, at, Modifiers::none());
+    ready(&view, cx);
+    click(cx, far, Modifiers::alt() | Modifiers::shift());
+    ready(&view, cx);
+    view.update(cx, |this, _| this.flush_terminal());
+    assert_eq!(keys(received(&view, cx, &wire)), []);
+
+    let (at, far) = (cell(&view, cx, 8, 9), cell(&view, cx, 6, 12));
+    cx.simulate_mouse_move(at, None, Modifiers::alt());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::alt());
+    cx.simulate_mouse_move(far, Some(MouseButton::Left), Modifiers::alt());
+    cx.simulate_mouse_up(far, MouseButton::Left, Modifiers::alt());
+    assert!(
+        range(&view, cx).is_some_and(|(from, to, _)| from != to),
+        "an Option + drag selects"
+    );
+    ready(&view, cx);
+    assert_eq!(keys(received(&view, cx, &wire)), []);
+}
+
+/// Herdr 2: the peer's own output puts the cursor, and bytes arrive.
+#[gpui::test]
+fn issue_465_option_click_sends_the_arrows_on_herdr2(cx: &mut TestAppContext) {
+    let host = crate::core_mock::Host::default();
+    let (backend, wire) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    view.update(cx, |this, cx| {
+        this.select_host("caret-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    pump(&view, cx, |this| !this.core_tabs().is_empty());
+    let terminal = view.read_with(cx, |this, _| this.core_tabs()[0].panes[0].clone());
+    let line = "\x1b[2J\x1b[1;1Hab日本cd\x1b[1;3H";
+    pump(&view, cx, |this| this.terminal.input.ready);
+    host.history().deliver_fixture(&terminal, line.as_bytes());
+    pump(&view, cx, |this| {
+        this.terminal.live.surface.as_ref().is_some_and(|surface| {
+            surface.frame.cells[2].symbol == "日"
+                && surface.frame.cursor.as_ref().is_some_and(|c| c.x == 2)
+        }) && this.handoff.stamp.is_some()
+    });
+    let at = cell(&view, cx, 8, 0);
+    let _ = wire.try_iter().count();
+    click(cx, at, Modifiers::alt());
+    let mut typed = Vec::new();
+    for _ in 0..60 {
+        view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            this.refresh_terminal_input();
+            this.flush_terminal();
+        });
+        cx.run_until_parked();
+        typed.extend(
+            wire.try_iter()
+                .filter(|(channel, _)| *channel != 0)
+                .flat_map(|(_, bytes)| bytes),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(String::from_utf8_lossy(&typed), "\x1b[C".repeat(4));
+}

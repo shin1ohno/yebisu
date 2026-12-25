@@ -16,6 +16,7 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.caret_press(event);
         if !self.extend_selection(event, window, cx) {
             self.selection_down(event, window, cx);
         }

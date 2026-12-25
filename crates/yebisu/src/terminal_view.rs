@@ -1,3 +1,4 @@
+mod caret_click;
 pub(crate) mod copies;
 mod core_size;
 mod empty_state;
@@ -61,6 +62,7 @@ pub(crate) struct TerminalView {
     /// Where a tap may leave its one-cell highlight.
     pub(crate) tap_cell: pointer_selection::TapCell,
     pub(crate) kept_selection: kept_selection::KeptSelection,
+    pub(crate) caret_press: caret_click::CaretPress,
     pub show_options: bool,
     pub needs_focus: bool,
     /// A switch (host, tab, space, pane) or navigation finished: the next
@@ -684,17 +686,20 @@ impl Smoke {
                     }))
                     .on_mouse_up(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
+                        cx.listener(|this, event, window, cx| {
                             if !this.url_card_outside_up() {
                                 this.selection_up(window, cx);
+                                this.caret_click(event, cx);
                             }
                         }),
                     )
                     .on_mouse_up_out(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
+                        cx.listener(|this, event, window, cx| {
                             if !this.url_card_outside_up() {
                                 this.selection_up(window, cx);
+                                // The edit bar may cover the first rows by now.
+                                this.caret_click(event, cx);
                             }
                         }),
                     )
