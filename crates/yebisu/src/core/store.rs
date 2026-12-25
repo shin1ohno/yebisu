@@ -2,13 +2,16 @@
 use super::pane_tree::{Axis, Node};
 use sheprd_backend::TerminalId;
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     io::{Read as _, Write as _},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
 pub(super) static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// How often each host of each store was deleted since yebisu started.
+static DELETED: std::sync::Mutex<BTreeMap<(PathBuf, String), u64>> =
+    std::sync::Mutex::new(BTreeMap::new());
 const MAX_STATE_BYTES: usize = 65_536;
 
 #[derive(Clone, Default)]
@@ -148,7 +151,7 @@ pub(super) struct Workspace {
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub(super) struct DocView {
     pub space: Option<String>,
-    pub tabs: std::collections::BTreeMap<String, String>,
+    pub tabs: BTreeMap<String, String>,
 }
 
 impl DocView {
@@ -541,6 +544,12 @@ pub(super) fn forget_host(root: Option<&Path>, host: &str) -> crate::Result<()> 
     let _storage = LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let deleted = (root.to_owned(), host.to_owned());
+    *DELETED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(deleted)
+        .or_default() += 1;
     let files = match std::fs::read_dir(root) {
         Ok(files) => files,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -578,6 +587,19 @@ pub(super) fn agents_path(root: &Path, host: &str) -> PathBuf {
     root.join(format!("{}.json", agents_stem(host)))
 }
 
+/// How often `host` was deleted from the store at `root`: a connection that
+/// began before the last time saves nothing more (`save_agents`).
+pub(super) fn deletions(root: Option<&Path>, host: &str) -> u64 {
+    let Some(root) = root else {
+        return 0;
+    };
+    let deleted = DELETED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let host = (root.to_owned(), host.to_owned());
+    deleted.get(&host).copied().unwrap_or_default()
+}
+
 /// `null` when nothing was saved.
 pub(super) fn load_agents(root: Option<&Path>, host: &str) -> crate::Result<serde_json::Value> {
     let Some(root) = root else {
@@ -598,12 +620,13 @@ pub(super) fn load_agents(root: Option<&Path>, host: &str) -> crate::Result<serd
 
 /// Replaces what is remembered for `core` and keeps the host's other cores,
 /// without those saved longest ago when the file is full. Writes nothing
-/// after `stop`, which is set before a host is deleted (`forget_host`).
+/// after `stop`, nor once the host was deleted after `since` (`deletions`):
+/// folders and session ids go with their host, however late a list comes.
 pub(super) fn save_agents(
     root: Option<&Path>,
     (host, core): (&str, &str),
     mut value: serde_json::Value,
-    stop: &AtomicBool,
+    (stop, since): (&AtomicBool, u64),
 ) -> crate::Result<()> {
     let Some(root) = root else {
         return Ok(());
@@ -611,7 +634,7 @@ pub(super) fn save_agents(
     let _storage = LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if stop.load(Ordering::Acquire) {
+    if stop.load(Ordering::Acquire) || deletions(Some(root), host) != since {
         return Ok(());
     }
     let mut all = match load_agents(Some(root), host) {

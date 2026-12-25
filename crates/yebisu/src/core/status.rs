@@ -386,7 +386,7 @@ impl StatusMailbox {
 
     /// Remembers the agents of `host` in the store at `root`; called on the
     /// worker's thread before the poll starts. Nothing is saved after `stop`.
-    pub(super) fn remember(
+    pub(crate) fn remember(
         &self,
         root: Option<PathBuf>,
         host: &str,
@@ -394,7 +394,9 @@ impl StatusMailbox {
         stop: Arc<AtomicBool>,
     ) {
         let (host, core) = (host.to_owned(), core.to_owned());
+        let since = super::store::deletions(root.as_deref(), &host);
         let place = resume::Place {
+            since,
             root,
             host,
             core,

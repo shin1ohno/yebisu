@@ -302,3 +302,70 @@ fn a_hosts_file_that_cannot_be_written_is_left_whole() -> Result<()> {
         |f| Ok(fs::remove_dir_all(f.0.join("yebisu-target.pending"))?),
     )
 }
+
+/// A connection to `host` that never heard it was to stop, and what it does
+/// with a list of an agent that just started another session.
+fn agents_of(f: &Fixture, host: &str) -> impl Fn(&str) + use<> {
+    let mailbox = crate::core::status::StatusMailbox::default();
+    mailbox.remember(Some(f.layouts()), host, "core", Default::default());
+    move |session| {
+        let agent = serde_json::json!([{
+            "address": "t1", "state": "live", "pid": 100, "cwd": "/home/u/secret",
+            "foreground": {"pid": 101, "name": "pi", "argv": ["pi", "--session", session]},
+        }]);
+        let list: Vec<sheprd_core_client::wire::Terminal> =
+            serde_json::from_value(agent).unwrap_or_else(|e| panic!("terminal: {e}"));
+        let _ = mailbox.note_now(&list);
+    }
+}
+
+fn agents_file(f: &Fixture, host: &str) -> PathBuf {
+    f.layouts()
+        .join(format!("{}agents.json", layout_prefix(host)))
+}
+
+/// What agents ran on a host (their folders and session ids) goes with it,
+/// and a save that comes late does not bring it back.
+#[test]
+fn the_remembered_agents_go_with_their_host() -> Result<()> {
+    let f = Fixture::new()?;
+    f.save(&[A, MINI])?;
+    let (first, other) = (agents_of(&f, A), agents_of(&f, MINI));
+    first("one");
+    other("one");
+    assert!(agents_file(&f, A).exists() && agents_file(&f, MINI).exists());
+    f.store().delete(A, Some(&f.layouts()))?;
+    assert!(!agents_file(&f, A).exists());
+    first("two");
+    assert!(!agents_file(&f, A).exists(), "a late save");
+    other("two");
+    let kept = fs::read_to_string(agents_file(&f, MINI))?;
+    assert!(kept.contains("two"), "another host still remembers: {kept}");
+    // Added again, it remembers again.
+    f.save(&[A, MINI])?;
+    agents_of(&f, A)("three");
+    assert!(agents_file(&f, A).exists());
+    Ok(())
+}
+
+/// Erasing everything deletes every saved host (herdr-app issue 269): no
+/// folder and no session id of an agent stays, late saves included.
+#[test]
+fn issue_269_no_remembered_agent_outlives_the_last_host() -> Result<()> {
+    let f = Fixture::new()?;
+    let hosts = [A, B, MINI];
+    f.save(&hosts)?;
+    let connections = hosts.map(|host| agents_of(&f, host));
+    for list in &connections {
+        list("one");
+    }
+    for host in hosts {
+        f.store().delete(host, Some(&f.layouts()))?;
+    }
+    for list in &connections {
+        list("two");
+    }
+    let left = fs::read_dir(f.layouts())?.collect::<std::io::Result<Vec<_>>>()?;
+    assert!(left.is_empty(), "{left:?}");
+    Ok(())
+}

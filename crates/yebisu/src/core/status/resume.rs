@@ -130,6 +130,8 @@ pub(super) struct Place {
     pub(super) core: String,
     /// Set when the session is retired: its host may be deleted then.
     pub(super) stop: Arc<AtomicBool>,
+    /// How often the host had been deleted before (`store::deletions`).
+    pub(super) since: u64,
 }
 
 /// What `Memory::note` changed, for the disk.
@@ -144,7 +146,8 @@ impl Save {
     pub(super) fn write(self) {
         let place = &self.place;
         let core = (place.host.as_str(), place.core.as_str());
-        let saved = store::save_agents(place.root.as_deref(), core, self.value, &place.stop);
+        let open = (&*place.stop, place.since);
+        let saved = store::save_agents(place.root.as_deref(), core, self.value, open);
         if let Err(error) = saved {
             tracing::warn!(%error, "Remember the agents of a host");
         }
