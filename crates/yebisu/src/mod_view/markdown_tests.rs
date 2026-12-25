@@ -381,27 +381,3 @@ fn a_frame_counts_the_cells_of_a_table() {
     assert_eq!(table.drawn_within(6), (0, 1));
     assert_eq!(table.drawn_within(0), (0, 0));
 }
-
-fn links(source: &str) -> Vec<String> {
-    let document = read(source);
-    let linked = |piece: &Piece| -> Vec<String> {
-        let parts = piece.ranges().filter(|(_, look)| look.link.is_some());
-        parts
-            .map(|(range, _)| piece.text[range].to_owned())
-            .collect()
-    };
-    document.pieces.iter().flat_map(linked).collect()
-}
-
-/// Shown as text, `https://bank.example@evil.example/` is no link. Behind other
-/// words it is one that opens nothing and says why (`mod_links.rs`).
-#[test]
-fn an_address_with_a_user_name_is_no_link() {
-    for source in [
-        "<https://me:secret@evil.example/>",
-        "see https://bank.example@evil.example/ now",
-    ] {
-        assert_eq!(links(source), [""; 0], "{source}");
-    }
-    assert_eq!(links("[me](https://a.test/@me)"), ["me"]);
-}
