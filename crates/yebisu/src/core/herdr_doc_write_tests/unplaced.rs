@@ -82,7 +82,10 @@ fn issue_1980_a_terminal_without_a_placed_parent_stays_on_the_ipad() {
     wait_until("t9 drawn", || {
         tab_in_use(&worker).is_some_and(|panes| panes == ["t9"])
     });
+    // Several reads later too: a write would come after the tab.
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(selected(&worker), None);
+    assert_eq!(local(&worker), Some(vec![vec!["t9".to_owned()]]));
     assert!(worker.host.doc().sets().is_empty());
 }
 
