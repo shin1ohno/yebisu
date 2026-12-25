@@ -353,8 +353,9 @@ fn a_row_without_a_prompt_is_never_trusted() {
     // Behind the output of a background job the shell still reads.
     let mut stage = Stage::at("bash", "$ ", true);
     stage.echoed("a").print("output\r\n").wait(200);
-    stage.echoed("b");
-    assert_eq!(stage.typed("c").drawn(), "c");
+    // It may print more, so several letters have to show first.
+    stage.echoed("b").echoed("c").echoed("d").echoed("e");
+    assert_eq!(stage.typed("f").drawn(), "f");
 }
 
 #[test]
@@ -488,7 +489,12 @@ fn a_new_prompt_without_a_hint_has_to_come_back_first() {
         .wait(100)
         .print("\r\n% ")
         .wait(300);
-    assert_eq!(stage.typed("l").drawn(), "l", "it asked again");
+    assert_eq!(stage.typed("l").drawn(), "", "a command could ask so");
+    stage.wait(100).print("l").typed("s");
+    assert_eq!(stage.drawn(), "s", "it asked again");
+    stage.wait(100).print("s").enter().wait(100);
+    stage.print("\r\n% ").wait(300);
+    assert_eq!(stage.typed("l").drawn(), "l", "`ls` asks nothing");
 }
 
 /// In tmux bracketed paste says nothing, and its name comes after its screen.
@@ -583,4 +589,38 @@ fn letters_go_on_behind_something_unknown() {
         stage.wait(trip).print("s").typed("t");
         assert_eq!(stage.drawn(), "t", "{told} {trip}");
     }
+}
+
+/// The connection broke, bracketed paste is still on, and what called ssh
+/// calls again: the kernel echoes a letter before ssh asks.
+#[test]
+fn a_connection_that_broke_leaves_no_trust() {
+    for name in ["again", "ssh", "bash"] {
+        let mut stage = Stage::at(name, "far$ ", true);
+        stage.echoed("ls");
+        stage
+            .print("\r\nclient_loop: send disconnect\r\n")
+            .wait(200);
+        stage.typed("s").wait(100).print("s").wait(300);
+        assert_eq!(stage.typed("e").drawn(), "", "{name}");
+        stage.print("\rlab@host's password: ").wait(300);
+        stage.silent("cret");
+    }
+}
+
+/// Behind ssh only a shell's prompt is trusted, and only while its editor
+/// says that it reads.
+#[test]
+fn a_far_shell_is_a_shell_while_it_reads() {
+    let mut stage = Stage::at("ssh", "lab@host's password: ", false);
+    stage.silent("hunter2").enter();
+    stage.shot.bracketed = true;
+    stage.print("\r\nfar$ ").wait(500);
+    stage.echoed("ls");
+    stage.echoed("x").typed("y");
+    assert_eq!(stage.drawn(), "y");
+    stage.wait(100).print("y").enter();
+    stage.asks("far$ ").silent("hunter").enter();
+    stage.runs("", "far$ ").echoed("ls").echoed("x").typed("y");
+    assert_eq!(stage.drawn(), "y");
 }

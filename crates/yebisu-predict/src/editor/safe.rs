@@ -133,6 +133,19 @@ impl Editor {
         self.strange.is_none() && !unsaid
     }
 
+    /// Its own mode line, or nano's title, says that letters are text.
+    pub(crate) fn says_it_types(&self, grid: &Grid) -> bool {
+        let types = self.base.as_ref().is_some_and(|base| base.mode.types());
+        let said = match self.on {
+            Some(super::Kind::Nano) => grid.row_text(0).trim_start().starts_with("GNU nano"),
+            Some(kind) if kind.vi() => self
+                .sign_now
+                .is_some_and(|sign| matches!(sign.banner, Banner::Insert | Banner::Replace)),
+            _ => false,
+        };
+        types && said
+    }
+
     /// The caret is in a window where vim runs another program.
     pub(crate) fn runs_terminal(&self, grid: &Grid) -> bool {
         let Some(kind) = self.on.filter(|kind| kind.vi()) else {

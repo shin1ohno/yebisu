@@ -5,7 +5,7 @@ use super::{Engine, pieces};
 use crate::{
     Hint, Key,
     editor::{Outcome, modelled},
-    learn::asks_secrets,
+    learn::carries,
     trust,
 };
 use std::time::Duration;
@@ -27,6 +27,7 @@ impl Engine {
             // Never to be drawn, whatever comes next.
             self.editor.blind();
         }
+        let hushed = hushed || self.unconfirmed();
         self.follow_editor();
         let count = match outcome {
             Outcome::Drawn if !hushed => &mut self.counters.drawn,
@@ -81,7 +82,7 @@ impl Engine {
 
     /// The editor's guess is the engine's while an editor is on the screen.
     pub(super) fn follow_editor(&mut self) {
-        let hushed = self.hushed();
+        let hushed = self.hushed() || self.unconfirmed();
         self.overlay.clone_from(&self.editor.overlay);
         if hushed {
             self.overlay = None;
@@ -98,7 +99,8 @@ impl Engine {
     /// editor's own.
     pub(super) fn hushed(&self) -> bool {
         let name = self.front.name();
-        if name.is_some_and(asks_secrets) {
+        let hosts = self.editor.is_on() && name.is_some_and(hosts_editor);
+        if self.front.asks() && !hosts || self.in_box() && name.is_some_and(carries) {
             return true;
         }
         if self.in_box() && self.front.bracketed == Some(false) {
@@ -117,6 +119,18 @@ impl Engine {
             || name.is_none_or(holds_others) && self.divided()
             || self.editor.runs_terminal(&self.grid)
             || self.asks_here()
+    }
+
+    /// The program in front only started the editor, and asks for a password
+    /// before or after it: nothing is drawn unless the editor itself says
+    /// that letters are typed.
+    fn unconfirmed(&self) -> bool {
+        let front = &self.front;
+        self.editor.is_on()
+            && front.name().is_some_and(hosts_editor)
+            && !(front.alternate == Some(true)
+                && front.bracketed == Some(true)
+                && self.editor.says_it_types(&self.grid))
     }
 
     /// A border of a multiplexer is on the screen: the caret may be in the
@@ -150,5 +164,5 @@ impl Engine {
 
 /// Programs that run an editor and keep their own name in front.
 fn hosts_editor(name: &str) -> bool {
-    matches!(name, "crontab" | "gh" | "hg" | "jj" | "svn")
+    matches!(name, "crontab" | "gh" | "git" | "hg" | "jj" | "svn")
 }

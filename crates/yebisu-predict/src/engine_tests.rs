@@ -114,6 +114,9 @@ fn at_known_prompt() -> Desk {
     desk.press(Named::Enter).wait(50);
     desk.show(&["$ x", "$ "], 2, 1);
     desk.wait(300);
+    // `x` is one of those that never ask.
+    desk.engine.front.asked = false;
+    desk.engine.rejudge();
     desk
 }
 
@@ -177,6 +180,7 @@ fn a_password_typed_ahead_of_its_prompt_shows_nothing() {
     desk.text("sudo ls").press(Named::Enter).text("sudols");
     let command = desk.drawn();
     assert_eq!(command, "sudo ls", "the command itself is a safe guess");
+    desk.wait(45);
     for (count, line) in ["$ s", "$ su", "$ sud", "$ sudo", "$ sudo ls"]
         .iter()
         .enumerate()

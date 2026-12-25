@@ -136,6 +136,9 @@ pub(super) enum Act {
     },
     /// Reads a line with the kernel's echo.
     Read(&'static str),
+    /// The connection breaks while the far shell reads: nobody turns its
+    /// bracketed paste off.
+    Lose,
 }
 
 /// Something that reaches the client, in order.
@@ -194,6 +197,8 @@ pub(super) struct World {
     hints: bool,
     /// The last line the shell took.
     line: String,
+    /// The shell runs behind ssh, so far away.
+    away: Option<u64>,
 }
 
 impl World {
@@ -211,6 +216,7 @@ impl World {
         keys: Vec<(u64, Key)>,
         commands: Vec<Vec<Act>>,
         random: Random,
+        away: Option<u64>,
     ) -> Self {
         Self {
             prompt,
@@ -221,18 +227,24 @@ impl World {
             keys: keys
                 .into_iter()
                 .enumerate()
-                .map(|(number, (at, key))| (at, number, key))
+                .map(|(number, (at, key))| (at + away.unwrap_or(0), number, key))
                 .collect(),
             news: Vec::new(),
             ahead: VecDeque::new(),
             echo: true,
-            name: "bash",
+            name: if away.is_some() { "ssh" } else { "bash" },
             told: "",
             random,
             commands: commands.into(),
             hints,
             line: String::new(),
+            away,
         }
+    }
+
+    /// The terminal here has only one program in front: ssh, if any.
+    fn front(&self, name: &'static str) -> &'static str {
+        if self.away.is_some() { "ssh" } else { name }
     }
 
     fn shoot(&mut self) {
@@ -273,7 +285,9 @@ impl World {
             };
             self.tell_name(at);
             self.now = self.now.max(at);
-            self.news.push((self.now, News::Had(number as u64 + 1)));
+            // Herdr had it before the far shell did.
+            let had = self.now - self.away.unwrap_or(0).min(self.now);
+            self.news.push((had, News::Had(number as u64 + 1)));
             if self.echo {
                 self.kernel(number, &key);
             }
@@ -318,13 +332,14 @@ impl World {
         while (!self.keys.is_empty() || !self.ahead.is_empty()) && self.edit() {
             self.command();
         }
+        self.news.sort_by_key(|(at, _)| *at);
         self
     }
 
     /// The shell reads one line; false when nothing more is typed.
     fn edit(&mut self) -> bool {
         self.echo = false;
-        self.name = "bash";
+        self.name = self.front("bash");
         self.screen.bracketed = true;
         let prompt = self.prompt;
         self.print(prompt);
@@ -382,13 +397,17 @@ impl World {
 
     fn command(&mut self) {
         let acts = self.commands.pop_front().unwrap_or_default();
-        self.name = self.asker;
+        self.name = self.front(self.asker);
         self.now += 500 + self.random.below(3000);
         for act in acts {
             match act {
                 Act::Print(text) if self.passes_for_shell(text, false) => {}
                 Act::Print(text) => self.print(text),
                 Act::Wait(us) => self.wait(self.now + us),
+                Act::Lose => {
+                    self.screen.bracketed = true;
+                    self.print("client_loop: send disconnect\r\n");
+                }
                 Act::Ask {
                     prompt,
                     mask,

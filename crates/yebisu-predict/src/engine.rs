@@ -82,6 +82,12 @@ pub(crate) struct Lock {
     pub(crate) folds: bool,
     /// A key may have changed what letters do (a search, a command mode).
     odd: bool,
+    /// How often the screen contradicted what was drawn on this line, and how
+    /// many letters have to show as computed before the next one is drawn.
+    strikes: u8,
+    owes: u8,
+    /// What stands where a prompt would is what the user typed.
+    own: bool,
     /// Such a screen still shows this box, with a text that cannot be
     /// explained yet: the next screen or an overdue key decides.
     waits: bool,
@@ -106,6 +112,9 @@ pub struct Engine {
     overlay: Option<Overlay>,
     pending: VecDeque<Pending>,
     program: Option<String>,
+    /// Keys that the kernel showed while no editor read: the program had them,
+    /// or the next prompt reads them and shows them again.
+    cooked: VecDeque<Pending>,
     /// Bracketed paste and alternate screen, as the hint told them.
     modes: (Option<bool>, Option<bool>),
     /// Keys the server is known to have had, and since when.
@@ -232,8 +241,17 @@ impl Engine {
         }
         self.rejudge();
         match self.fit() {
-            Some(count) if !self.submitted() => self.confirm(now, count, true),
-            _ => self.miss(now, false),
+            Some(count) if !self.submitted() && self.in_time(now, count) => {
+                self.confirm(now, count, true);
+            }
+            early => {
+                let last = early.and_then(|count| self.pending.get(count.checked_sub(1)?));
+                if let Some(last) = last.filter(|_| self.received.0 == 0) {
+                    // Nothing else would tell that the network got faster.
+                    self.rtt.sample(now.saturating_sub(last.at));
+                }
+                self.miss(now, false);
+            }
         }
         self.draw();
         Ok(())
@@ -268,6 +286,9 @@ impl Engine {
         let modes = (hint.bracketed_paste, hint.alternate_screen);
         let turned = modes != self.modes;
         self.left |= self.modes.0 == Some(true) && modes.0 == Some(false);
+        if modes.0 != self.modes.0 {
+            self.cooked_come_back(modes.0 == Some(true));
+        }
         self.modes = modes;
         let ruled = self.front.governs();
         self.front.hear(
@@ -380,6 +401,7 @@ impl Engine {
     pub fn reset(&mut self, same_program: bool) {
         self.editor.reset(same_program);
         self.pending.clear();
+        self.cooked.clear();
         self.overlay = None;
         if same_program && self.on_line() && self.front.editing() {
             // The next screen tells whether the line is still there; nothing
@@ -538,10 +560,12 @@ impl Engine {
                 .any(|pending| pending.edit.is_some() && self.proves(now, pending));
         if let Some(lock) = self.lock.as_mut().filter(|_| proof) {
             lock.proven = true;
+            lock.owes = lock.owes.saturating_sub(1);
             if lock.prompt.trust != Some(Trust::Never) {
                 self.learned.echoed(id);
             }
         }
+        self.cook(count);
         for pending in self.pending.drain(..count) {
             let took = now.saturating_sub(pending.at);
             if let Some(edit) = pending.edit {
@@ -670,6 +694,9 @@ impl Engine {
             gone: false,
             folds: false,
             odd: false,
+            strikes: 0,
+            owes: 0,
+            own: false,
             waits: false,
         });
         self.remember_box(None);
@@ -748,6 +775,14 @@ impl Engine {
             .iter()
             .take_while(|pending| pending.at + trip <= now)
             .count()
+    }
+
+    /// Whether an answer to the first `count` keys can be here. On a line the
+    /// result of an unknown key may look like that of a later one.
+    fn in_time(&self, now: Duration, count: usize) -> bool {
+        let trip = self.rtt.least() * 9 / 10;
+        let last = count.checked_sub(1).and_then(|last| self.pending.get(last));
+        !self.on_line() || last.is_none_or(|last| last.at + trip <= now)
     }
 
     /// Keys whose effect must be on the screen by now, if they have one.

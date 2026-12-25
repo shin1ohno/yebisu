@@ -8,7 +8,9 @@
 //!   that has shown an echo, or the first one of a known shell;
 //! - without that hint (Herdr 1, tmux), a prompt that ends like a shell's and
 //!   was there before the first command, or came back after a line that
-//!   showed its typing;
+//!   showed its typing; behind a command that could ask with the same
+//!   prompt, after an echo on this very line;
+//! - behind ssh and its like, a shell's prompt while bracketed paste is on;
 //! - a prompt that only one program draws (`>>> `), after an echo in this
 //!   very run of it.
 //!
@@ -19,7 +21,7 @@
 
 use crate::{
     grid::Grid,
-    learn::{Prompt, asks_secrets},
+    learn::{Prompt, asks_secrets, carries},
     line::Line,
     shell::base_name,
     unfinished::Open,
@@ -72,6 +74,12 @@ pub(crate) struct Front {
     /// The line submitted last may read silently with the shell's own line
     /// editor (`read -es`), which looks like the shell's prompt.
     pub(crate) wary: bool,
+    /// The line submitted last started something that could ask.
+    pub(crate) asked: bool,
+    /// Lines ended or were left since bracketed paste was turned on.
+    pub(crate) used: bool,
+    /// Another program came to the front since then.
+    renamed: bool,
 }
 
 impl Front {
@@ -95,10 +103,13 @@ impl Front {
         if turned {
             self.since = now;
             self.named = false;
+            self.used = false;
+            self.renamed = false;
         }
         if renamed {
             self.name = name.map(str::to_owned);
             self.named = true;
+            self.renamed = !turned;
         }
         (self.bracketed, self.alternate) = (bracketed, alternate);
     }
@@ -118,6 +129,33 @@ impl Front {
             self.name(),
             Some("bash" | "dash" | "fish" | "ksh" | "sh" | "zsh")
         )
+    }
+
+    /// Whether bracketed paste says that an editor reads behind `text`, which
+    /// is no shell's prompt. Editors turn it off with every line they return;
+    /// only a shell's own is moved by what others print.
+    fn vouches(&self, text: &str) -> bool {
+        self.is_shell() && !self.renamed || !self.used && !text.trim().is_empty()
+    }
+
+    /// A line editor at the other end of a connection reads. After a loss of
+    /// the connection bracketed paste stays on, so that alone says nothing.
+    pub(crate) fn remote(&self) -> bool {
+        self.name().is_some_and(carries)
+            && self.bracketed == Some(true)
+            && self.alternate == Some(false)
+    }
+
+    /// Whether the program in front asks for secrets whatever stands on the
+    /// screen.
+    pub(crate) fn asks(&self) -> bool {
+        let name = self.name();
+        name.is_some_and(asks_secrets) && !self.remote() || self.cut_off()
+    }
+
+    /// It passes the keys on, and nothing says that an editor reads them.
+    fn cut_off(&self) -> bool {
+        self.name().is_some_and(carries) && !self.remote()
     }
 
     /// The name is this run's and not the one before it.
@@ -180,7 +218,8 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
         .map(|glyph| glyph.sym.as_str())
         .collect();
     let mut hasher = DefaultHasher::new();
-    (front.reading(), front.alternate, hardware).hash(&mut hasher);
+    let remote = front.remote();
+    (front.reading(), front.alternate, hardware, remote).hash(&mut hasher);
     skeleton(&text).hash(&mut hasher);
     let run = front.run;
     let mut id = hasher.clone();
@@ -194,7 +233,7 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
         Some(true) => secret(&skeleton(&text).join(" ")) || text.contains("[sudo"),
         _ => secret(&text),
     };
-    if hides || front.name().is_some_and(asks_secrets) {
+    if hides || front.asks() {
         return prompt(Trust::Never, id);
     }
     if !hardware {
@@ -205,7 +244,13 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
     let shell = shellish(&text);
     front.greeted |= matches!(text.as_str(), "> ") && greets(grid, y);
     let trust = match front.reading() {
+        // Only what no question looks like: the kernel echoes on an empty
+        // row while the connection comes back.
+        Some(true) if remote && (!shell || common(&text)) => Trust::Never,
         Some(true) if front.is_editor() => Trust::Echo,
+        // It stays on when a connection breaks. Then the kernel echoes, on a
+        // row of its own, until something asks for a password there.
+        Some(true) if !shell && !python(&text) && !front.vouches(&text) => Trust::Never,
         // The line before is not finished: the shell reads on, whatever its
         // name is by now.
         Some(true) if front.open.is_open() && goes_on(&text) => Trust::Known,
@@ -225,6 +270,18 @@ pub(crate) fn judge(front: &mut Front, grid: &Grid, line: &Line, y: u16, hardwar
         _ => Trust::Never,
     };
     prompt(trust, id)
+}
+
+/// Whether `line` may start something that asks: all but what the shell does
+/// itself, and a few programs that never read the terminal.
+pub(crate) fn may_ask(line: &str) -> bool {
+    let Some(first) = line.split_whitespace().next() else {
+        return false;
+    };
+    let known = [
+        "cd", "clear", "date", "echo", "history", "ls", "pwd", "uname", "which",
+    ];
+    !known.contains(&first) || line.contains(['`', '$', '&', '|', ';', '(', '<'])
 }
 
 /// A question rather than a prompt.

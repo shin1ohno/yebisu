@@ -157,6 +157,9 @@ impl Engine {
             return apply(state, key, style);
         };
         let (edit, next) = shell::press(editor, state, key, style, self.whole());
+        // What this editor calls a word is not known: another result would
+        // look like that of two keys.
+        let next = next.filter(|_| editor != Editor::Readline || editor.knows(key));
         // Python 3.13 itself garbles the rows below an edit.
         let garbles = editor == Editor::Pyrepl
             && !state.line.at_end()
@@ -248,6 +251,10 @@ impl Engine {
             // echo what is typed behind it.
             prompt.trust = Some(Trust::Never);
         }
+        if self.front.untold() && self.front.asked {
+            // It may ask with the very prompt of the shell.
+            prompt.trust = prompt.trust.map(|trust| trust.min(Trust::Echo));
+        }
         prompt
     }
 
@@ -262,7 +269,9 @@ impl Engine {
         };
         let mut prompt = self.judge(caret, &line, born);
         if let Some(lock) = &mut self.lock {
-            if lock.odd {
+            if lock.own {
+                prompt.trust = Some(Trust::Never);
+            } else if lock.odd {
                 prompt.trust = prompt.trust.map(|trust| trust.min(Trust::Echo));
             }
             lock.prompt = prompt;
@@ -274,7 +283,7 @@ impl Engine {
         let id = lock.prompt.id;
         match lock.prompt.trust {
             None => lock.proven || lock.prompt.trusted && self.learned.echoes(id),
-            Some(_) if lock.gone => false,
+            Some(_) if lock.gone || lock.owes > 0 => false,
             Some(Trust::Never) => false,
             Some(Trust::Echo) => lock.proven,
             Some(Trust::Memory) => lock.proven || self.learned.echoes(id),
@@ -383,9 +392,14 @@ impl Engine {
     /// several letters in a row that were typed later tell that the program
     /// is done with it.
     fn caught_up(&self, newest: usize, line: &Line, sure: usize) -> Option<(usize, usize)> {
+        let born = self.lock.as_ref().map_or(Duration::MAX, |lock| lock.born);
         (1..newest)
             .find_map(|start| self.typed_since(start, newest, line, true))
-            .filter(|&(_, from)| line.glyphs.len() >= from + sure)
+            .filter(|&(count, from)| {
+                let letters = line.glyphs.len().saturating_sub(from);
+                let first = self.pending.get(count.saturating_sub(letters));
+                letters >= sure || first.is_some_and(|first| first.at >= born)
+            })
     }
 
     /// The same behind the text that was there: the keys between, a submit
@@ -421,8 +435,7 @@ impl Engine {
     pub(super) fn may_be_read_later(&self, pending: &Pending) -> bool {
         self.on_line()
             && self.lock.as_ref().is_some_and(|lock| {
-                !self.front.editing() && lock.prompt.trust == Some(Trust::Never)
-                    || !pending.seen && pending.at < lock.born
+                lock.prompt.trust == Some(Trust::Never) || !pending.seen && pending.at < lock.born
             })
     }
 
@@ -461,6 +474,12 @@ impl Engine {
                 .any(|word| matches!(word, "read" | "vared"))
         });
         self.front.wary = reads || self.front.wary && !own;
+        // An Enter alone starts nothing, and what runs may go on.
+        let asked = text.as_deref().is_none_or(trust::may_ask);
+        self.front.asked = match &text {
+            Some(text) if text.trim().is_empty() || !own => self.front.asked || asked,
+            _ => asked,
+        };
         self.front.open = match text.filter(|_| entered && shell && trusted) {
             Some(text) => self.front.open.then(&text),
             None => Open::default(),
@@ -627,7 +646,7 @@ impl Engine {
         } else if !fresh {
             // The editor that still reads moved its line: it listed something,
             // or took several lines at once.
-            let done = if self.front.editing() {
+            let done = if self.front.editing() && self.lock.as_ref().is_some_and(editor) {
                 self.odd_key(own).map_or(self.likely(own), |odd| odd + 1)
             } else {
                 0
@@ -723,18 +742,47 @@ impl Engine {
     /// The caret stands on a line that was not there before, and the first
     /// `done` keys belong to what was before it.
     fn new_line(&mut self, now: Duration, mut found: Found, caret: Caret, done: usize) {
+        let debts = self.moved_away(done);
+        self.front.used |= done > 0 || debts.is_some();
+        self.cook(done);
         self.pending.drain(..done.min(self.pending.len()));
         self.unsee();
         let until = self.own_keys(now);
         // A line editor has a prompt: what stands on its own is that.
-        let typed = self
-            .behind_unread(until, &found.line)
-            .filter(|&(_, floor)| floor > 0 || !self.front.editing());
+        let typed = self.behind_unread(until, &found.line);
+        let own = self.front.editing() && typed.is_some_and(|(_, floor)| floor == 0);
+        let typed = typed.filter(|_| !own);
         let (count, floor) = typed.unwrap_or((0, found.line.caret));
         self.front.wary |= self.pending.iter().take(count).any(submits);
+        self.cook(count);
         self.pending.drain(..count);
         found.line.floor = floor;
         self.lock_line(now, found, caret, false);
+        if let (Some(lock), Some(debts)) = (&mut self.lock, debts) {
+            (lock.strikes, lock.owes) = debts;
+        }
+        if let Some(lock) = self.lock.as_mut().filter(|_| own) {
+            lock.own = true;
+            lock.prompt.trust = Some(Trust::Never);
+        }
+    }
+
+    /// Something else printed over a line that is still typed on, and may go
+    /// on: what the line owes then.
+    fn moved_away(&self, done: usize) -> Option<(u8, u8)> {
+        let lock = self.lock.as_ref()?;
+        let line = &lock.base.line;
+        let on = lock.prompt.trust > Some(Trust::Never)
+            && (line.glyphs.len() > line.floor || self.pending.iter().any(|key| key.drawn));
+        let explained = done > 0
+            || self
+                .pending
+                .iter()
+                .any(|key| submits(key) || key.state.is_none());
+        (on && !explained).then(|| {
+            let strikes = lock.strikes;
+            (strikes.saturating_add(1), 4 << strikes.min(3))
+        })
     }
 
     /// The line is the one that is locked, but its text is not as guessed.
@@ -750,10 +798,12 @@ impl Engine {
         if !kept {
             self.unsee();
         }
+        let debts = self.debts(self.pending.iter().any(|pending| pending.drawn));
         if count > 0 {
             self.blame(count);
         }
         self.front.wary |= self.pending.iter().take(count).any(submits);
+        self.cook(count);
         for pending in self.pending.drain(..count) {
             self.front.answer(pending.at);
             if pending.seen {
@@ -766,12 +816,28 @@ impl Engine {
         }
         let proven = kept && self.lock.as_ref().is_some_and(|lock| lock.proven);
         let odd = self.lock.as_ref().is_some_and(|lock| lock.odd);
+        let own = self.lock.as_ref().is_some_and(|lock| lock.own);
         let born = self.lock.as_ref().map_or(now, |lock| lock.born);
         self.lock_line(born, found, caret, proven);
         if let Some(lock) = &mut self.lock {
             lock.odd = odd;
+            lock.own = own;
+            (lock.strikes, lock.owes) = debts;
         }
         self.rejudge();
+    }
+
+    /// The strikes of the line, and what it owes, after another screen that
+    /// was not foreseen. `wrong`: something was drawn over it.
+    fn debts(&self, wrong: bool) -> (u8, u8) {
+        let (strikes, owes) = self
+            .lock
+            .as_ref()
+            .map_or((0, 0), |lock| (lock.strikes, lock.owes));
+        if !wrong {
+            return (strikes, owes);
+        }
+        (strikes.saturating_add(1), 1 << strikes.min(4))
     }
 
     /// `born`: since when the line is on the screen.
@@ -806,6 +872,9 @@ impl Engine {
             gone: false,
             folds: self.editor() == Some(Editor::Fish),
             odd: false,
+            strikes: 0,
+            owes: 0,
+            own: false,
         });
         self.replay();
         for at in 0..self.pending.len() {
@@ -855,6 +924,7 @@ impl Engine {
                 self.learned.silent(lock.prompt.id);
             }
             self.blame(1);
+            self.cook(1);
             self.pending.pop_front();
             self.replay();
         }

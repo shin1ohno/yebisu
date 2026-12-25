@@ -114,7 +114,8 @@ fn typed_in_fish(state: &State, text: &str, style: Style) -> (Option<Edit>, Opti
     if !ahead {
         let mut plain = state.clone();
         plain.line.glyphs.iter_mut().for_each(Glyph::restore);
-        return apply(&plain, &Key::Text(text.to_owned()), style);
+        let (edit, next) = apply(&plain, &Key::Text(text.to_owned()), style);
+        return (edit, next.filter(|next| !unindents(&next.line)));
     }
     let mut next = state.clone();
     let shown = next.ghost.remove(0).sym;
@@ -122,6 +123,12 @@ fn typed_in_fish(state: &State, text: &str, style: Style) -> (Option<Edit>, Opti
     glyph.show_as(shown.as_str());
     next.line.insert(glyph);
     (Some(Edit::Insert), Some(next))
+}
+
+/// fish moves a word that ends a block back to where the block began.
+fn unindents(line: &Line) -> bool {
+    let text: String = line.glyphs.iter().map(|glyph| glyph.sym.as_str()).collect();
+    text.starts_with("    ") && matches!(text.trim(), "case" | "else" | "end")
 }
 
 /// The suggestion's first `taken` characters become typed text.
