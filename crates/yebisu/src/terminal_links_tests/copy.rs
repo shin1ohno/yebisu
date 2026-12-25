@@ -249,6 +249,10 @@ fn issue_426_a_path_is_read_as_its_host_would() {
         ("src/\u{202e}sr.c", folder, None),
         ("src/c.rs", Some("/home/\nme"), None),
         ("file://devbox", folder, None),
+        // Whole already, as a program in WSL or a log names it.
+        ("C:\\a\\b.rs:12:3", folder, Some("C:\\a\\b.rs")),
+        ("E:/a/b.rs", folder, Some("E:/a/b.rs")),
+        ("\\\\srv\\share\\b", folder, Some("\\\\srv\\share\\b")),
     ] {
         assert_eq!(path(text, folder).as_deref(), want, "{text:?} {folder:?}");
     }
