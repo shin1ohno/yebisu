@@ -562,9 +562,10 @@ impl Mind<'_> {
     /// terminal as it was, and the person presses again.
     pub(super) fn send(&mut self) -> Go<bool> {
         for _ in 0..3 {
+            self.press('\n')?;
+            // The last letters have arrived by now, and nothing of the Return.
             self.look()?;
             let before = self.pic.terminal_text();
-            self.press('\n')?;
             let patience = self.person.patience();
             if self.watch(patience, "it is sent", |p| p.terminal_text() != before)? {
                 return Ok(true);

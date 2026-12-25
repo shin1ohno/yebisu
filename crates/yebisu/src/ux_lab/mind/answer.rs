@@ -12,6 +12,9 @@ use crate::ux_lab::{
     person::{Colour, Hunt},
 };
 
+/// A terminal with fewer lines in sight shows no question of an agent whole.
+const LOW: usize = 8;
+
 /// A way towards the next answer.
 enum Way {
     /// The terminal shows a question: answer it there.
@@ -105,7 +108,7 @@ impl Mind<'_> {
         self.handled.iter().any(|h| {
             let lately = now - h.at < STALE / 2.0;
             let same = question::same_question(&words, &h.question);
-            let by_card = h.on_card && h.who.is(&shown);
+            let by_card = h.card.is_some() && h.who.is(&shown);
             h.at > self.opened_at && (same && (lately || text) || by_card && lately)
         })
     }
@@ -164,7 +167,11 @@ impl Mind<'_> {
         };
         match way {
             Way::Shown => self.answer_shown(meant)?,
-            Way::Card(card) => self.answer_card(&card, meant)?,
+            Way::Card(card) => {
+                if !self.make_room_for(&card)? {
+                    self.answer_card(&card, meant)?;
+                }
+            }
             Way::Open(thing) => {
                 self.search(&thing)?;
                 self.look()?;
@@ -197,6 +204,12 @@ impl Mind<'_> {
                 let Some(list) = self.list() else {
                     return Ok(false);
                 };
+                let last = self.pic.doing(Does::Card).last().cloned();
+                if let Some(card) = last.filter(|_| down)
+                    && self.make_room_for(&card)?
+                {
+                    return Ok(true);
+                }
                 let moved = self.flick(list, if down { 0.8 } else { -2.5 })?;
                 if !moved && down {
                     self.scanned.0 = true;
@@ -253,6 +266,26 @@ impl Mind<'_> {
         Ok(())
     }
 
+    /// The card on which the last answers were given; its name can be hidden.
+    fn just_answered(&self, card: &Thing) -> bool {
+        let now = self.now();
+        let mut last = self.handled.iter().filter(|h| now - h.at < STALE);
+        last.any(|h| h.card.as_ref() == Some(&card.name))
+    }
+
+    /// Cards that end below the edge of their list, under a software keyboard
+    /// that is of no use for them.
+    fn make_room_for(&mut self, card: &Thing) -> Go<bool> {
+        let edge = self.list().map_or(f32::INFINITY, |list| list.bottom());
+        let cut = card.does == Does::Card && card.at.bottom() > edge - 6.0;
+        let up = self.screen.hands.keyboard.is_up();
+        if !cut || !up || !self.person.hides_keyboard {
+            return Ok(false);
+        }
+        self.hide_keyboard()?;
+        Ok(true)
+    }
+
     /// The ways on this screen, each with the seconds a practised user
     /// expects of it.
     fn ways(&self, meant: &[Meant]) -> Vec<(f64, Way)> {
@@ -271,7 +304,8 @@ impl Mind<'_> {
             t.asks()
                 && t.aim.h > 6.0
                 && !self.just_handled(&who)
-                && !self.avoided(&who)
+                && !self.just_answered(t)
+                && !self.avoided(&tried(t))
                 && pic.on(t, Does::Undo).is_none()
         };
         let enough = self.cards.0 / self.cards.1;
@@ -305,7 +339,7 @@ impl Mind<'_> {
         let mut cards = pic.doing(Does::Card).peekable();
         let first = cards.peek().map(|card| self.reach(card.aim));
         if let Some(reach) = first.filter(|_| self.cards_follow && self.remembers_waiting())
-            && cards.all(|card| self.just_handled(&card.who()))
+            && cards.all(|card| self.just_handled(&card.who()) || self.just_answered(card))
         {
             ways.push((1.0 + reach, Way::Await));
         }
@@ -317,7 +351,7 @@ impl Mind<'_> {
         let found = !ways.is_empty();
         for next in pic.doing(Does::Next) {
             let who = next.who();
-            if !self.just_handled(&who) && !self.avoided(&who) {
+            if !self.just_handled(&who) && !self.avoided(&tried(next)) {
                 ways.push((0.3 + self.reach(next.aim) + open, Way::Open(next.clone())));
             }
         }
@@ -411,7 +445,7 @@ impl Mind<'_> {
             let took = self.now() - start;
             self.opening += (took - self.opening) * 0.3;
         } else {
-            self.fruitless.push((who.clone(), self.now()));
+            self.fruitless.push((tried(thing), self.now()));
         }
         if turned {
             self.opened = who;
@@ -425,8 +459,10 @@ impl Mind<'_> {
         if !question::begins_above(&self.pic.lines) {
             return Ok(());
         }
+        // Nobody goes through a question by three lines at a time.
         let pad = self.pic.doing(Does::AnswerShown).next().is_some();
-        if pad && self.screen.hands.keyboard.is_up() {
+        let low = self.pic.lines.len() < LOW;
+        if (pad || low) && self.screen.hands.keyboard.is_up() {
             self.hide_keyboard()?;
         } else if let Some(terminal) = self.pic.terminal {
             self.flick(terminal, -0.5)?;
@@ -468,7 +504,7 @@ impl Mind<'_> {
                 let shown = self.shown_who();
                 if self.tap(&answers[index])? == Touched::Down {
                     self.by_card = (!shown.is(&card.who())).then(|| (self.pic.clone(), card.who()));
-                    self.handled(card.who(), read, true);
+                    self.handled(card.who(), read, Some(card.name));
                 }
                 Ok(())
             }
@@ -488,6 +524,9 @@ impl Mind<'_> {
                     return Ok(());
                 }
                 self.note("not enough", card.text());
+                if cut && self.screen.hands.keyboard.is_up() {
+                    return self.hide_keyboard();
+                }
                 // The card can show the rest of the question itself.
                 let whole = self.pic.on(&card, Does::Whole);
                 if let Some(whole) = whole
@@ -624,7 +663,7 @@ impl Mind<'_> {
                 return self.think("what this asks");
             }
         }
-        self.handled(who, question, false);
+        self.handled(who, question, None);
         Ok(())
     }
 
@@ -636,7 +675,9 @@ impl Mind<'_> {
         self.flick(terminal, -0.6)?;
         let known = |line: &Words| seen.iter().any(|l| question::same(&l.text, &line.text));
         let lines = &self.pic.lines;
-        let end = lines.iter().position(known).unwrap_or(lines.len());
+        // One line alike can be a rule or a bracket; two are the old page.
+        let old = |two: &[Words]| two.iter().all(known);
+        let end = lines.windows(2).position(old).unwrap_or(lines.len());
         Ok(lines[..end].to_vec())
     }
 
@@ -734,12 +775,14 @@ impl Mind<'_> {
         self.spend(seconds, "search", describe(button))
     }
 
-    fn handled(&mut self, who: Who, question: String, on_card: bool) {
+    fn handled(&mut self, who: Who, question: String, card: Option<String>) {
         self.note("answered", who.to_string());
         let at = self.now();
         // A second answer to the same question is not a second agent.
-        self.handled
-            .retain(|h| !(h.who.is(&who) && question::same_question(&h.question, &question)));
+        self.handled.retain(|h| {
+            let same = h.who.is(&who) || (card.is_some() && h.card == card);
+            !(same && question::same_question(&h.question, &question))
+        });
         let known = self
             .waiting
             .iter()
@@ -755,10 +798,22 @@ impl Mind<'_> {
         self.handled.push(Handled {
             who,
             question,
-            on_card,
+            card,
             at,
         });
         self.scanned = (false, false);
+    }
+}
+
+/// Whom a control opens. A space that opened without a question speaks for
+/// itself only: the row of its agent is another way.
+fn tried(thing: &Thing) -> Who {
+    if thing.does != Does::Space {
+        return thing.who();
+    }
+    Who {
+        name: thing.name.clone(),
+        place: None,
     }
 }
 

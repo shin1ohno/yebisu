@@ -172,7 +172,8 @@ impl Mind<'_> {
     /// Finds the terminal's line that holds `marker`: up through the output
     /// when it is not in sight, and down again when it was passed.
     fn line_with(&mut self, marker: &str) -> Go<Option<Words>> {
-        for page in 0..9 {
+        let mut page = 0;
+        while page < 9 {
             self.look()?;
             let rank = self.pic.lines.iter().position(|l| l.text.contains(marker));
             if let Some(rank) = rank {
@@ -191,8 +192,16 @@ impl Mind<'_> {
                 return Ok(None);
             };
             let seconds = self.person.absence(self.pic.lines.len());
-            self.spend(seconds, "look", "not in sight")?;
+            let first = self.pic.lines.first().map(|l| l.text.clone());
+            let what = format!("not in sight below {}", first.unwrap_or_default());
+            self.spend(seconds, "look", what)?;
+            // The first picture of an agent can lack its last lines.
+            self.look()?;
+            if self.pic.lines.iter().any(|l| l.text.contains(marker)) {
+                continue;
+            }
             self.flick(terminal, if page < 4 { -0.6 } else { 0.5 })?;
+            page += 1;
         }
         Ok(None)
     }

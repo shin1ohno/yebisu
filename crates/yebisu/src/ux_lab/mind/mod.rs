@@ -55,8 +55,8 @@ struct Handled {
     who: Who,
     /// The words of the question, to know a new one.
     question: String,
-    /// Answered on its card, whose words are not those of the terminal.
-    on_card: bool,
+    /// The card it was answered on, whose words are not the terminal's.
+    card: Option<String>,
     at: f64,
 }
 

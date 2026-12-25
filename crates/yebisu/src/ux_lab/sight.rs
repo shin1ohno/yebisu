@@ -403,6 +403,13 @@ pub fn glyphs(
                 (fg, bg, best) = (ink, under, through);
             }
         }
+        // A line cut by an edge is cut for all its letters: without this, only
+        // the tall ones would go, and "Reason" would read "eason".
+        let size = f32::from(params.font_size) * scale;
+        let (top, height) = (origin.y.0 - 0.66 * size, 0.76 * size);
+        let above = (mask.bounds.top().0 - top).max(0.0);
+        let below = (top + height - mask.bounds.bottom().0).max(0.0);
+        visible = f32::min(visible, 1.0 - (above + below) / height);
         let advance = text
             .inner
             .advance(params.font_id, params.glyph_id)
