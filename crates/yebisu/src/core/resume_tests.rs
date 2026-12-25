@@ -34,6 +34,7 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
         listed("t4", "goose", 103, json!({})),
         listed("t5", "codex", 104, json!({})),
         listed("t6", "claude", 105, json!({})),
+        listed("t7", "claude", 106, json!({})),
     ]));
     assert_eq!(before.offer("t1"), None, "it runs");
     // The user ends t6's agent; the host then restarts, and the app too.
@@ -50,6 +51,7 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
         listed("t4", "goose", 103, json!({})),
         listed("t5", "codex", 104, json!({})),
         listed("t6", "", 105, json!({})),
+        listed("t7", "claude", 106, json!({})),
     ]));
     let mut saved = Agents::default();
     assert!(before.agents_into(&mut saved));
@@ -70,6 +72,8 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
             "foreground": {"pid": 9, "name": "vim", "argv": ["vim"]}})
         ),
         after("t6", 205),
+        // Another process, but no restart of the host.
+        listed("t7", "", 206, json!({"reason": "exited"})),
     ]);
     // The first list may come before the file was read.
     now.note_list(list.clone());
@@ -88,7 +92,7 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
         Some(Some("cd -- '/w/my it' && claude --continue".into()))
     );
     assert_eq!(command("t4"), Some(None), "no command is known: text only");
-    for none in ["t2", "t5", "t6"] {
+    for none in ["t2", "t5", "t6", "t7"] {
         assert_eq!(now.offer(none), None, "{none}");
     }
     // It stays until it is used, and does not come back after.

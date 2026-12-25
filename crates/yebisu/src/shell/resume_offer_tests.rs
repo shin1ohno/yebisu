@@ -40,6 +40,10 @@ fn issue_1568_continue_types_the_agents_command_once(cx: &mut TestAppContext) {
     shared.until(cx, "the file", |_| shared.saved().contains("claude"));
     note(cx, list(2, json!({"reason": "stopped_by_restart"})));
     shared.until(cx, "the pane takes input", |this| this.terminal.input.ready);
+    assert!(
+        cx.debug_bounds("resume-command").is_some(),
+        "what Continue types is shown first"
+    );
     let at = cx.debug_bounds("resume-continue");
     let at = at.unwrap_or_else(|| panic!("no Continue")).center();
     cx.simulate_click(at, Modifiers::none());
