@@ -572,3 +572,62 @@ fn a_failed_check_is_asked_again_soon() {
     doc.missed();
     followed.wait_for("idle");
 }
+
+/// The core names no foreground while a program ends: that takes away nothing
+/// that was known of it. Another process is another matter.
+#[test]
+fn a_command_is_remembered_while_the_core_names_no_foreground() {
+    let mailbox = StatusMailbox::default();
+    let listed = |pid: Option<i32>, front: Option<&[&str]>| {
+        let front = front.map(|argv| serde_json::json!({"pid": 100, "argv": argv}));
+        let terminal = wire(serde_json::json!({"address": "t1", "state": "live",
+            "argv": ["zsh"], "pid": pid, "foreground": front}));
+        mailbox.note_now(&[terminal]);
+        mailbox.ran_command("t1")
+    };
+    assert!(!listed(Some(100), None));
+    assert!(listed(Some(100), Some(&["claude"])));
+    assert!(listed(Some(100), None));
+    assert!(!listed(Some(200), None), "started again");
+    assert!(listed(Some(100), Some(&["claude"])));
+    assert!(!listed(None, None), "lost");
+    assert!(listed(Some(100), Some(&["claude"])));
+    assert!(!listed(Some(100), Some(&["zsh"])));
+
+    // `bash -lc 'claude; exec bash'` ends as the shell that it had become.
+    let ends = |front: &[&str]| {
+        let mut terminal = serde_json::json!({"address": "t2", "state": "live", "pid": 100,
+            "argv": ["bash", "-lc", "claude; exec bash"],
+            "foreground": {"pid": 100, "argv": front}});
+        mailbox.note_now(&[wire(terminal.clone())]);
+        terminal["foreground"] = serde_json::Value::Null;
+        mailbox.note_now(&[wire(terminal.clone())]);
+        (terminal["state"], terminal["pid"]) = ("finished".into(), serde_json::Value::Null);
+        mailbox.note_now(&[wire(terminal)]);
+        mailbox.note_now(&[]);
+        mailbox.ran_command("t2")
+    };
+    assert!(ends(&["bash", "-lc", "claude; exec bash"]));
+    assert!(!ends(&["bash"]));
+}
+
+/// Nothing says that a core tells what happens on another machine: its
+/// terminals are asked for every period, and only while there are some.
+#[test]
+fn another_machines_terminals_are_asked_for_only_while_they_are_listed() {
+    let followed = Followed::start(Duration::from_millis(100));
+    assert_eq!(followed.lists(), 1);
+    let doc = followed.host.doc();
+    followed.host.set_live(&["t1", "box/t7"]);
+    doc.missed();
+    wait_until("lists again", || followed.lists() >= 4);
+    let (from, before) = (Instant::now(), followed.lists());
+    std::thread::sleep(Duration::from_millis(500));
+    let most = from.elapsed().as_millis() / 100 + 1;
+    assert!((followed.lists() - before) as u128 <= most, "one a period");
+    followed.host.set_live(&["t1"]);
+    std::thread::sleep(Duration::from_millis(300));
+    let after = followed.lists();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(followed.lists(), after);
+}

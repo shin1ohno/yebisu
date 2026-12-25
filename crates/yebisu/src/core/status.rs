@@ -207,9 +207,9 @@ struct Listing {
     /// left out of a later one. Another machine's (`box/t7`) can be left out
     /// only because that machine does not answer.
     ended: BTreeSet<String>,
-    /// The terminals whose process is a command or an agent
-    /// (`running::own_command`), as they were when last seen alive.
-    commands: BTreeSet<String>,
+    /// The process of each terminal and whether it is a command or an agent
+    /// (`running::own_command`), as it was when last seen alive.
+    commands: BTreeMap<String, (Option<i32>, bool)>,
 }
 
 /// What a list says about one terminal.
@@ -228,7 +228,7 @@ pub(crate) type Lives = (BTreeSet<String>, BTreeSet<String>);
 
 /// The most ended terminals remembered; past it one asks again.
 const ENDED_BOUND: usize = 1024;
-/// The most terminals known to run a command of their own, live and ended.
+/// The most terminals whose own process is known, live and ended.
 const COMMANDS_BOUND: usize = 4096;
 
 impl Listing {
@@ -259,13 +259,28 @@ impl Listing {
         while ended.len() > ENDED_BOUND {
             ended.pop_first();
         }
-        self.commands.retain(|address| !live.contains(address));
-        self.commands.extend(
-            terminals
-                .iter()
-                .filter(|terminal| super::running::own_command(terminal))
-                .map(|terminal| terminal.address.clone()),
-        );
+        // One that is gone is asked about only when it ran a command.
+        self.commands
+            .retain(|address, (_, own)| *own || listed.contains(address.as_str()));
+        for terminal in terminals {
+            // Without a foreground the core says nothing new of a process
+            // that is known, as while it ends.
+            let known = self.commands.get(&terminal.address);
+            let same = known.is_some_and(|(pid, _)| {
+                terminal.state == TerminalState::Finished
+                    || (terminal.pid.is_some() && *pid == terminal.pid)
+            });
+            if terminal.foreground.is_none() && same {
+                continue;
+            }
+            let own = super::running::own_command(terminal);
+            if own || terminal.foreground.is_some() {
+                let now = (terminal.pid, own);
+                self.commands.insert(terminal.address.clone(), now);
+            } else {
+                self.commands.remove(&terminal.address);
+            }
+        }
         while self.commands.len() > COMMANDS_BOUND {
             self.commands.pop_first();
         }
@@ -312,7 +327,7 @@ impl StatusMailbox {
     /// alone, when it was last seen alive.
     pub(super) fn ran_command(&self, address: &str) -> bool {
         let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
-        listing.commands.contains(address)
+        listing.commands.get(address).is_some_and(|(_, own)| *own)
     }
 
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {

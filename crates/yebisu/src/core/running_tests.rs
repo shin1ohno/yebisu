@@ -138,3 +138,31 @@ fn a_shell_with_a_script_or_a_command_is_not_at_its_prompt() -> Outcome {
     }
     Ok(())
 }
+
+/// The exit code is the last command's when the terminal's own process is a
+/// shell at its prompt by now, whatever it was started as; what replaced a
+/// shell (`exec`) leaves with a code of its own.
+#[test]
+fn a_command_that_became_a_shell_has_no_exit_code_of_its_own() -> Outcome {
+    let shell = &["-zsh"][..];
+    let then_shell = &["bash", "-lc", "claude; exec zsh -l"][..];
+    for (argv, pid, foreground, own) in [
+        (then_shell, 100, then_shell, true),
+        (then_shell, 140, &["claude"][..], true),
+        (then_shell, 100, shell, false),
+        (&["zsh", "-c", "make"], 100, &["make"], true),
+        (&["zsh"], 100, shell, false),
+        (&["zsh"], 100, &["claude"], true),
+        (&["zsh"], 100, &["/bin/bash", "./deploy.sh"], true),
+        (&["zsh"], 140, &["/bin/bash", "./deploy.sh"], false),
+        (&[], 100, &["zsh"], false),
+    ] {
+        let shown = terminal(json!({"argv": argv, "pid": 100,
+            "foreground": {"pid": pid, "name": "", "argv": foreground}}))?;
+        assert_eq!(super::own_command(&shown), own, "{argv:?} {foreground:?}");
+    }
+    // The core names the process alone.
+    let named = json!({"pid": 100, "foreground": {"pid": 100, "name": "zsh"}});
+    assert!(!super::own_command(&terminal(named)?));
+    Ok(())
+}
