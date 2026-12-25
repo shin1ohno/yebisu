@@ -2,6 +2,11 @@
 
 use super::*;
 
+fn seat(line: &str, ours: u32) -> Option<Seat> {
+    let (seat, words) = program(line, ours)?;
+    arguments::read(words, seat)
+}
+
 const LINUX: &str = "\
      16     0 pts/9    Ss+  Fri Dec 25 08:53:22 2026 codex
      17     0 pts/9    Sl+  Fri Dec 25 08:53:22 2026 /usr/lib/codex-x86_64-unknown-linux-musl resume --last
@@ -34,21 +39,127 @@ fn a_mac_names_terminals_in_another_way() {
     assert!(seat(without, 501).is_none());
 }
 
+/// What is known of Codex when it was started in `/home/me` with these arguments.
+fn started(arguments: &[&str]) -> Option<Seat> {
+    let words = std::iter::once("/usr/bin/codex").chain(arguments.iter().copied());
+    let seat = Seat {
+        folder: Some(PathBuf::from("/home/me")),
+        ..Seat::default()
+    };
+    arguments::read(Words::Exact(words.map(str::to_owned).collect()), seat)
+}
+
+/// The same as `ps` shows it.
+fn listed(arguments: &str) -> Option<Seat> {
+    let line = format!("7 0 pts/1 S+ Fri Dec 25 08:53:22 2026 codex {arguments}");
+    seat(&line, 0)
+}
+
+#[test]
+fn a_first_message_is_no_command() {
+    for message in [
+        "update the docs",
+        "review this",
+        "e",
+        "app",
+        "exec it",
+        "delete x",
+    ] {
+        assert!(started(&["--", message]).is_some(), "{message}");
+        let other = OTHERS.contains(&message);
+        assert_eq!(started(&[message]).is_none(), other, "{message}");
+        assert_eq!(started(&["-m", "big", message]).is_none(), other);
+    }
+    for command in OTHERS {
+        assert!(started(&[command]).is_none(), "{command}");
+        assert!(started(&[command, "--help"]).is_none(), "{command}");
+        assert!(listed(command).is_none(), "{command}");
+    }
+    // The words alone do not say which it is. One program too many ends a
+    // question early, and one too few runs a command that nobody sees.
+    for line in ["update the docs", "review this", "-- review it", "e x"] {
+        assert!(listed(line).is_some(), "{line}");
+    }
+    for line in ["exec it", "app-server --listen unix://", "mcp-server x"] {
+        assert!(listed(line).is_none(), "{line}");
+    }
+}
+
+const OTHERS: &[&str] = &[
+    "e",
+    "app",
+    "exec",
+    "review",
+    "update",
+    "app-server",
+    "queue",
+];
+const NAMED: &str = "01a2acf4-bd22-7363-97df-e80dc7897024";
+
+#[test]
+fn the_command_line_tells_the_folder_and_the_conversation() {
+    let folder = |arguments: &[&str]| started(arguments).unwrap().folder.unwrap();
+    for arguments in [
+        &["-C", "/work"][..],
+        &["--cd", "/work"],
+        &["--cd=/work"],
+        &["-C/work"],
+        &["-C=/work"],
+        &["resume", "--last", "-C", "/work"],
+        &["-C", "/work", "resume", NAMED],
+    ] {
+        assert_eq!(folder(arguments), PathBuf::from("/work"), "{arguments:?}");
+    }
+    assert_eq!(folder(&["-C", "sub"]), PathBuf::from("/home/me/sub"));
+    assert_eq!(folder(&["say", "-C", "/work"]), PathBuf::from("/home/me"));
+
+    let known = |arguments: &[&str]| {
+        let seat = started(arguments).unwrap();
+        (seat.thread, seat.loose)
+    };
+    let named = Some(NAMED.to_owned());
+    assert_eq!(known(&["resume", NAMED]), (named.clone(), false));
+    assert_eq!(known(&["resume", "--all", NAMED, "go on"]), (named, false));
+    // Any conversation may be behind these.
+    for arguments in [
+        &["resume"][..],
+        &["resume", "--last"],
+        &["resume", "--last", NAMED],
+        &["resume", "my work"],
+        &["agents"],
+    ] {
+        assert_eq!(known(arguments), (None, true), "{arguments:?}");
+    }
+    for arguments in [&[][..], &["resume the work"], &["say", "resume", NAMED]] {
+        assert_eq!(known(arguments), (None, false), "{arguments:?}");
+    }
+    // A folder that was cut at its space is none to rely on.
+    assert!(listed("-C /my work").unwrap().loose);
+}
+
 fn sits(pid: u32, folder: &str) -> Seat {
     Seat {
         pid,
         started: "then".to_owned(),
         folder: Some(PathBuf::from(folder)),
+        ..Seat::default()
     }
 }
 
 #[test]
-fn programs_in_the_same_folder_come_first() {
-    let all = vec![sits(1, "/a"), sits(2, "/b"), sits(3, "/a")];
-    let in_a = around(all.clone(), Path::new("/a"));
-    assert_eq!(in_a, [sits(1, "/a"), sits(3, "/a")]);
-    // The thread was opened from elsewhere: any of them may show it.
-    assert_eq!(around(all.clone(), Path::new("/c")), all);
+fn the_likely_one_names_the_thread_or_sits_in_its_folder() {
+    let named = Seat {
+        thread: Some(NAMED.to_owned()),
+        ..sits(3, "/b")
+    };
+    let all = vec![sits(1, "/a"), sits(2, "/b"), named];
+    let pids = |thread: &str, folder: &str| {
+        let likely = likely(&all, thread, Path::new(folder));
+        likely.iter().map(|seat| seat.pid).collect::<Vec<_>>()
+    };
+    assert_eq!(pids(NAMED, "/a"), [3]);
+    assert_eq!(pids("other", "/b"), [2, 3]);
+    assert_eq!(pids("other", "/c"), [1, 2, 3]);
 }
 
 #[test]
@@ -79,4 +190,29 @@ fn folders_are_read_from_the_fields_of_lsof() {
 async fn this_host_answers() {
     // Whether a Codex runs here is not known, only that the system tells.
     assert!(of_this_host()().await.is_some());
+}
+
+/// Linux gives the arguments one by one, so nothing has to be guessed there.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_system_tells_arguments_as_they_were_given() {
+    let mut child = std::process::Command::new("sleep")
+        .args(["30", "0"])
+        .spawn()
+        .unwrap();
+    let mut told = None;
+    // Until the new program has taken the place of its parent's copy.
+    for _ in 0..100 {
+        told = process::arguments(child.id()).await;
+        if told.as_ref().is_some_and(|(words, _)| words[0] == "sleep") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let again = process::arguments(child.id()).await;
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let (words, started) = told.unwrap();
+    assert_eq!(words, ["sleep", "30", "0"]);
+    assert_eq!(again.unwrap().1, started);
 }

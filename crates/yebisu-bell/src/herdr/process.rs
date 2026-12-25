@@ -97,6 +97,26 @@ async fn started_by_ps(pid: i32) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// The arguments of process `pid`, each as it was given, and when it started.
+/// Only Linux tells a program of the same user.
+pub(crate) async fn arguments(pid: u32) -> Option<(Vec<String>, String)> {
+    if !LINUX {
+        return None;
+    }
+    let pid = i32::try_from(pid).ok()?;
+    let look = tokio::task::spawn_blocking(move || {
+        let line = file(pid, "cmdline")?;
+        let start = Stat::of(pid)?.start.to_string();
+        let words = line
+            .strip_suffix(b"\0")
+            .unwrap_or(&line)
+            .split(|byte| *byte == 0);
+        let words = words.map(|word| String::from_utf8_lossy(word).into_owned());
+        Some((words.collect(), start))
+    });
+    look.await.ok()?
+}
+
 /// The program that leads `said`'s process group as it is at this moment, when
 /// it still runs and its group is still in front of its terminal. herdr-core
 /// looks only twice a second, and after an agent ended its shell is in front.

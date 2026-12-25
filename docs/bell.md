@@ -111,6 +111,7 @@ Files, in `$YEBISU_BELL_STATE`, else `$XDG_STATE_HOME/yebisu-bell`, else
 | `apns/AuthKey.p8` | the owner's push key, only on the hub |
 | `apns/config.json` | `{"key_id":"ABC1234567","team_id":"ABC1234567","topic":"com.shin1ohno.yebisu.phone"}` |
 | `record/*.jsonl` | the host record; never question text |
+| `codex-seats.json` | which Codex programs were there when an open question was asked |
 | `bell.sock`, `control.sock` | private sockets for hooks and for the commands below |
 
 ```toml

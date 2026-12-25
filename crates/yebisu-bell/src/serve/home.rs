@@ -38,6 +38,7 @@ pub(super) struct Home {
 }
 
 pub(super) struct HomeParts<'a> {
+    pub(super) state: &'a StateDir,
     pub(super) config: &'a Config,
     pub(super) identity: &'a Identity,
     pub(super) clock: SharedClock,
@@ -50,7 +51,7 @@ pub(super) struct HomeParts<'a> {
 impl Home {
     /// Starts the origin. Its events are for the hub, wherever that is.
     pub(super) fn start(parts: HomeParts<'_>) -> (Self, OriginHandle, mpsc::Receiver<OriginEvent>) {
-        let (config, clock) = (parts.config, parts.clock);
+        let (state, config, clock) = (parts.state, parts.config, parts.clock);
         let (sources, source_events) = mpsc::channel(origin::task::SOURCE_EVENTS);
         let settings = Settings {
             lifetime: config.lifetime(),
@@ -65,6 +66,7 @@ impl Home {
                 policy: config.policy.clone(),
                 directory: herdr.directory(),
                 claims: herdr.claims(),
+                state: Some(state.clone()),
                 lifetime_ms: millis(config.lifetime()),
             };
             let context = codex::Context::new(home, codex::of_this_host(), parts);

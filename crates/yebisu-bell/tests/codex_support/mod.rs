@@ -23,6 +23,7 @@ use tokio::{
 use yebisu_bell::{
     clock::SystemClock,
     herdr::directory::Directory,
+    paths::StateDir,
     source::{
         Channel, Episode, HandOff, SourceEvent,
         codex::{self, Seat},
@@ -53,7 +54,7 @@ pub struct Host {
     pub folder: TempDir,
     pub events: mpsc::Receiver<SourceEvent>,
     /// The terminals that show Codex; `None` when the system does not tell.
-    pub seats: Arc<Mutex<Option<Vec<Seat>>>>,
+    pub seats: Seats,
     pub directory: Directory,
     pub source: JoinHandle<()>,
 }
@@ -63,16 +64,22 @@ pub fn seat(pid: u32, folder: &Path) -> Seat {
         pid,
         started: "then".to_owned(),
         folder: Some(folder.to_owned()),
+        ..Seat::default()
     }
 }
 
-/// Starts a server for this `CODEX_HOME`. Its socket looks old enough to be
-/// connected to.
-pub fn listen(home: &Path) -> UnixListener {
+/// Starts a server for this `CODEX_HOME`.
+pub fn listen_now(home: &Path) -> UnixListener {
     let socket = home.join("app-server-control/app-server-control.sock");
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket).unwrap();
+    UnixListener::bind(&socket).unwrap()
+}
+
+/// The same, with a socket that looks old enough to be connected to.
+pub fn listen(home: &Path) -> UnixListener {
+    let listener = listen_now(home);
+    let socket = home.join("app-server-control/app-server-control.sock");
     let old = rustix::fs::Timespec {
         tv_sec: 1_000_000_000,
         tv_nsec: 0,
@@ -99,35 +106,62 @@ pub async fn meet(listener: &UnixListener) -> Server {
     server
 }
 
+type Seats = Arc<Mutex<Option<Vec<Seat>>>>;
+
+fn start(
+    home: &Path,
+    seats: &Seats,
+    directory: &Directory,
+    state: Option<StateDir>,
+) -> (JoinHandle<()>, mpsc::Receiver<SourceEvent>) {
+    let (sender, events) = mpsc::channel(64);
+    let parts = codex::Parts {
+        events: sender,
+        clock: SystemClock::shared(),
+        policy: Policy::default(),
+        directory: directory.clone(),
+        claims: Claims::default(),
+        state,
+        lifetime_ms: 60_000,
+    };
+    let seen = Arc::clone(seats);
+    let look: codex::Look = Arc::new(move || {
+        let now = seen.lock().unwrap().clone();
+        Box::pin(async move { now })
+    });
+    let context = codex::Context::new(home.to_owned(), look, parts);
+    (tokio::spawn(codex::run(context)), events)
+}
+
 impl Host {
     pub fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         // As the system names it, also where temporary folders are links.
         let work = folder.path().canonicalize().unwrap();
         let seats = Arc::new(Mutex::new(Some(vec![seat(u32::MAX, &work)])));
-        let (sender, events) = mpsc::channel(64);
         let directory = Directory::default();
-        let parts = codex::Parts {
-            events: sender,
-            clock: SystemClock::shared(),
-            policy: Policy::default(),
-            directory: directory.clone(),
-            claims: Claims::default(),
-            lifetime_ms: 60_000,
-        };
-        let seen = seats.clone();
-        let look: codex::Look = Arc::new(move || {
-            let now = seen.lock().unwrap().clone();
-            Box::pin(async move { now })
-        });
-        let context = codex::Context::new(folder.path().to_owned(), look, parts);
+        let (source, events) = start(folder.path(), &seats, &directory, None);
         Self {
-            source: tokio::spawn(codex::run(context)),
+            source,
             folder,
             events,
             seats,
             directory,
         }
+    }
+
+    /// The program ends without a word and starts again, with what it keeps in
+    /// a file. Before the first restart it keeps nothing.
+    pub fn restart(&mut self) {
+        self.source.abort();
+        let state = StateDir::open(self.folder.path().join("state")).unwrap();
+        let folder = self.folder.path();
+        (self.source, self.events) = start(folder, &self.seats, &self.directory, Some(state));
+    }
+
+    /// What Codex programs have a terminal from now on.
+    pub fn sit(&self, seats: &[Seat]) {
+        self.seats.lock().unwrap().replace(seats.to_vec());
     }
 
     pub fn work(&self) -> PathBuf {
@@ -332,6 +366,23 @@ impl Server {
         let status = json!({ "type": "active", "activeFlags": flags });
         let params = json!({ "threadId": THREAD, "status": status });
         self.notice("thread/status/changed", params).await;
+    }
+
+    /// A turn begins.
+    pub async fn works(&mut self) {
+        self.waits(false).await;
+    }
+
+    /// The turn is over.
+    pub async fn idle(&mut self) {
+        let params = json!({ "threadId": THREAD, "status": { "type": "idle" } });
+        self.notice("thread/status/changed", params).await;
+    }
+
+    /// What every client of a thread hears when one of them opens it.
+    pub async fn goal(&mut self) {
+        let params = json!({ "threadId": THREAD });
+        self.notice("thread/goal/cleared", params).await;
     }
 
     pub async fn command(&mut self, id: Value, item: &str) {

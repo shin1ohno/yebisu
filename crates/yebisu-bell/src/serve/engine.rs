@@ -84,6 +84,7 @@ impl Engine {
         let announcing = tokio::spawn(announced);
 
         let (home, origin, events) = Home::start(HomeParts {
+            state: &opened.state,
             config: &opened.config,
             identity: &opened.identity,
             clock,

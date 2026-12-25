@@ -6,7 +6,8 @@
 //! frames ──▶ wire ──▶ connection ──▶ SourceEvent
 //!                      │  threads: which wait, joined only as long as they do
 //!                      │  question: one request, from study to outcome
-//!                      └  seats, session_file, outcome: who shows it, what came of it
+//!                      └  seats, turns, kept, shown: who shows it
+//!                         session_file, outcome: what came of it
 //! ```
 //!
 //! A request stays open at the terminal while a device may answer it. The
@@ -16,8 +17,8 @@
 //! - it never starts the server, changes a thread or refuses a request. What it
 //!   does not understand it leaves without a word;
 //! - it joins a thread only while that waits for somebody;
-//! - it takes no answer once no terminal shows the question any more: the
-//!   server would still run the command ([`Seat`]);
+//! - it takes no answer unless a terminal surely shows the question: the server
+//!   would run the command without one ([`Seat`]);
 //! - it says `applied` only after the server has said that the request was
 //!   answered and what followed agrees with the answer.
 //!
@@ -28,22 +29,27 @@
 mod connection;
 mod error;
 mod frames;
+mod kept;
 mod outcome;
 mod question;
 mod seats;
 mod session_file;
+mod shown;
 mod threads;
+mod turns;
 mod wire;
 
 pub use error::{Error, Result};
 pub use seats::{Look, Seat, of_this_host};
 
 use super::{Episode, SourceEvent, herdr::Claims};
-use crate::{clock::SharedClock, herdr::directory::Directory};
+use crate::{clock::SharedClock, herdr::directory::Directory, paths::StateDir};
 use connection::Connection;
+use kept::Kept;
 use std::{
     ffi::OsString,
-    path::{Path, PathBuf},
+    fs::Metadata,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -51,6 +57,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tokio::{sync::mpsc, time::sleep};
+use turns::{Birth, Turns};
 use yebisu_bell_core::policy::Policy;
 
 /// The server's socket below Codex's folder.
@@ -74,7 +81,10 @@ pub struct Context {
     pub directory: Directory,
     pub claims: Claims,
     pub seats: Look,
+    /// Remembers who was there when open questions were asked.
+    pub state: Option<StateDir>,
     pub lifetime_ms: u64,
+    kept: Kept,
     episodes: Arc<AtomicU64>,
 }
 
@@ -85,6 +95,7 @@ pub struct Parts {
     pub policy: Policy,
     pub directory: Directory,
     pub claims: Claims,
+    pub state: Option<StateDir>,
     pub lifetime_ms: u64,
 }
 
@@ -98,7 +109,9 @@ impl Context {
             directory: parts.directory,
             claims: parts.claims,
             seats,
+            state: parts.state,
             lifetime_ms: parts.lifetime_ms,
+            kept: Kept::default(),
             episodes: Arc::new(AtomicU64::new(1)),
         }
     }
@@ -119,28 +132,34 @@ pub fn home_of(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 
 /// Follows the server for as long as somebody takes the events, through all its
 /// restarts. Dropping the future ends every question silently.
-pub async fn run(context: Context) {
+pub async fn run(mut context: Context) {
+    if let Some(state) = context.state.take() {
+        let kept = tokio::task::spawn_blocking(|| Kept::open(state)).await;
+        context.kept = kept.unwrap_or_default();
+    }
     let socket = context.home.join(SOCKET);
+    let mut birth = Birth::default();
     while !context.events.is_closed() {
-        if is_settled(&socket).await
-            && let Ok((reader, writer)) = frames::connect(&socket).await
-        {
-            let messages = wire::read(reader);
-            let connection = Connection::new(context.clone(), writer);
-            // Why it ended does not matter: whatever still waits is sent again
-            // after the next connect.
-            let _ = connection.run(messages).await;
+        if let Ok(file) = tokio::fs::metadata(&socket).await {
+            birth.watch(&file, &context.seats).await;
+            if is_settled(&file)
+                && let Ok((reader, writer)) = frames::connect(&socket).await
+            {
+                let messages = wire::read(reader);
+                let turns = Turns::new(birth.before());
+                let connection = Connection::new(context.clone(), writer, turns);
+                // Why it ended does not matter: whatever still waits is sent
+                // again after the next connect.
+                let _ = connection.run(messages).await;
+            }
         }
         sleep(RETRY).await;
     }
 }
 
-/// Whether there is a socket, and not only since a moment ago.
-async fn is_settled(socket: &Path) -> bool {
-    let Ok(file) = tokio::fs::metadata(socket).await else {
-        return false;
-    };
-    let made = file.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+/// Whether the socket is there not only since a moment ago.
+fn is_settled(socket: &Metadata) -> bool {
+    let made = socket.modified().unwrap_or(SystemTime::UNIX_EPOCH);
     // A clock that was set back must not keep this program out.
     made.elapsed().map_or(true, |age| age >= SETTLED)
 }

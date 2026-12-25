@@ -127,6 +127,7 @@ async fn main() {
         policy: Policy::default(),
         directory: Directory::default(),
         claims: Claims::default(),
+        state: None,
         lifetime_ms: 3_600_000,
     };
     let context = codex::Context::new(home, codex::of_this_host(), parts);

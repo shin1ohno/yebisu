@@ -50,6 +50,11 @@ pub(super) struct Thread {
     early: Vec<Raw>,
     /// `changes` of the file changes that have begun, by item.
     changes: Vec<(String, Value)>,
+    /// Whether its goal was told since this program asked to join, which it is
+    /// once for that.
+    told_goal: bool,
+    /// When another client joined it, until somebody has looked for that one.
+    opened: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -137,6 +142,30 @@ impl Threads {
         std::mem::take(&mut thread.early)
     }
 
+    /// The thread's goal was told. Returns whether that means that another client
+    /// has opened the thread.
+    pub(super) fn goal(&mut self, thread: &str) -> bool {
+        let Some(thread) = self.0.get_mut(thread) else {
+            return false;
+        };
+        if matches!(thread.joined, Joined::No) || !std::mem::replace(&mut thread.told_goal, true) {
+            return false;
+        }
+        thread.opened = Some(Instant::now());
+        true
+    }
+
+    /// The threads that another client joined before `look`, a look at the
+    /// programs. A later look can miss that client, so this is told once.
+    pub(super) fn opened(&mut self, look: Instant) -> HashSet<String> {
+        let threads = self.0.iter_mut();
+        let opened = threads.filter_map(|(name, thread)| {
+            thread.opened.take_if(|at| *at <= look)?;
+            Some(name.clone())
+        });
+        opened.collect()
+    }
+
     /// The newest word on what a file change will do: the request for it does
     /// not repeat that.
     pub(super) fn changes(&mut self, thread: &str, item: &str, changes: Value) {
@@ -180,6 +209,7 @@ impl Threads {
                 Joined::No if thread.waits => {
                     if thread.next_try.is_none_or(|next| now >= next) {
                         thread.joined = Joined::Asked(now);
+                        thread.told_goal = false;
                         // No other argument: they would change the thread.
                         let params = params(Some(("excludeTurns", true.into())));
                         calls.push((name.clone(), ("thread/resume", params)));

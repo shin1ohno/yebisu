@@ -5,6 +5,8 @@ use super::{
     outcome::{Call, Wanted},
     seats::{self, Seat},
     session_file::Mark,
+    shown::{Before, Shown},
+    turns::Began,
     wire::Id,
 };
 use crate::{
@@ -15,7 +17,10 @@ use crate::{
     },
 };
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio::{
     sync::oneshot,
     task::spawn_blocking,
@@ -41,15 +46,16 @@ pub(super) struct Home {
 
 pub(super) struct Question {
     pub id: Id,
-    pub thread: String,
-    pub turn: String,
-    pub item: String,
+    pub request: Arc<Request>,
     pub call: Call,
     pub episode: Episode,
     pub seen_mono_ms: u64,
     pub stage: Stage,
     /// When the server said that it was answered, by whomever.
     pub resolved: Option<Instant>,
+    /// The programs that were there when Herdr named one of its terminals for
+    /// it, and since when both are so.
+    pub named: Option<(Vec<Seat>, Instant)>,
 }
 
 pub(super) enum Stage {
@@ -63,6 +69,13 @@ pub(super) enum Stage {
     /// looked up once more; nothing has been sent.
     Checked(Taken),
     Sent(Taken),
+    /// Nobody is known to show it any more, and it is over for the devices. It
+    /// is told again when somebody does.
+    Unseen {
+        /// The programs that were there when one of them showed it.
+        before: Before,
+        since: Instant,
+    },
     /// Over for the devices. The request itself may still wait, and must not
     /// be taken for a new one when it is sent again.
     Over,
@@ -72,9 +85,11 @@ pub(super) struct Open {
     /// `None` once the origin has given the question up.
     pub answer: Option<oneshot::Receiver<HandOff>>,
     pub responder: Responder,
-    /// The programs that may show it. Empty when only a terminal can answer
-    /// because there was none in the first place.
+    /// The programs of which one shows it. Empty when that is not sure, and
+    /// then only the terminal can answer.
     pub seats: Vec<Seat>,
+    /// Those that were there when it was not sure.
+    pub doubt: Option<Before>,
     pub since: Instant,
     /// Kept until the question is over.
     pub claims: Vec<Claim>,
@@ -93,45 +108,70 @@ pub(super) struct Taken {
 pub(super) struct Study {
     pub prepared: Prepared,
     pub seats: Vec<Seat>,
+    pub shown: Shown,
     pub agent: Option<AgentKey>,
     pub claims: Vec<Claim>,
     pub attended: bool,
     pub lifetime_ms: u64,
 }
 
-pub(super) async fn study(
-    context: Context,
-    request: Request,
-    thread: String,
-    home: Home,
-    changes: Option<Value>,
-) -> Option<Study> {
+/// What a question is judged by, as far as the thread knows it.
+pub(super) struct About {
+    pub home: Home,
+    /// What a change of files would do.
+    pub changes: Option<Value>,
+    pub began: Began,
+    /// What is known when it is told again.
+    pub again: Option<Before>,
+}
+
+pub(super) async fn study(context: Context, request: Arc<Request>, about: About) -> Option<Study> {
     let lifetime_ms = request
         .resolves_itself_after_ms()
         .map_or(context.lifetime_ms, |ms| ms.min(context.lifetime_ms));
     let policy = context.policy.clone();
+    let About { home, changes, .. } = about;
     let folder = home.folder.to_string_lossy().into_owned();
     // It can carry a patch of megabytes.
-    let prepared = spawn_blocking(move || {
-        let context = codex::Context {
-            folder: &folder,
-            changes: changes.as_ref(),
-        };
-        codex::prepare(&request, &policy, context)
+    let prepared = spawn_blocking({
+        let request = Arc::clone(&request);
+        move || {
+            let context = codex::Context {
+                folder: &folder,
+                changes: changes.as_ref(),
+            };
+            codex::prepare(&request, &policy, context)
+        }
     });
     // The server passes on what a client said; the system resolves links.
     let folder = tokio::fs::canonicalize(&home.folder).await;
     let folder = folder.unwrap_or(home.folder);
-    let seats = seats::around((context.seats)().await.unwrap_or_default(), &folder);
-    let panes = panes(&context, &thread, &folder);
+    let thread = request.thread.as_str();
+    let seats = (context.seats)().await.unwrap_or_default();
+    let panes = panes(&context, thread, &folder);
+    let mut before: Vec<Before> = match about.again {
+        Some(before) => vec![before],
+        None => vec![about.began.get().await],
+    };
+    let kept = context.kept.seats(thread, &request.turn);
+    before.extend(kept.map(Before::asking));
+    let shown = before
+        .iter()
+        .map(|before| before.shown(thread, &folder, &seats))
+        .min()
+        .unwrap_or(Shown::Perhaps);
+    if shown == Shown::Surely {
+        context.kept.keep(thread, &request.turn, &seats).await;
+    }
+    let likely = seats::likely(&seats, thread, &folder);
     // Two programs in one folder cannot be told apart from here.
     let agent = match panes.as_slice() {
-        [pane] if pane.session.as_ref() == Some(&thread) || seats.len() == 1 => {
+        [pane] if pane.session.as_deref() == Some(thread) || likely.len() == 1 => {
             Some(pane.key.clone())
         }
         _ => None,
     };
-    let attended = match seats.as_slice() {
+    let attended = match likely.as_slice() {
         [seat] => match Terminal::of(seat.pid).await {
             Some(terminal) => terminal.is_attended().await,
             None => false,
@@ -145,10 +185,19 @@ pub(super) async fn study(
         claims: claims.collect(),
         prepared: prepared.await.ok()?,
         seats,
+        shown,
         agent,
         attended,
         lifetime_ms,
     })
+}
+
+/// Whether Herdr names one of its terminals for the thread.
+pub(super) fn is_named(context: &Context, thread: &str) -> bool {
+    let panes = panes(context, thread, Path::new(""));
+    panes
+        .iter()
+        .any(|pane| pane.session.as_deref() == Some(thread))
 }
 
 /// The terminals of Herdr's servers that may show the thread.
@@ -174,15 +223,16 @@ fn panes(context: &Context, thread: &str, folder: &Path) -> Vec<Seen> {
 
 impl Study {
     /// The events that make the question known, and what is kept of it.
-    /// Without anybody to show it, or without words that fit, it can only be
-    /// looked at.
+    /// Without a terminal that surely shows it, or without words that fit, it
+    /// can only be looked at.
     pub(super) fn open(
         self,
         episode: Episode,
         seen_mono_ms: u64,
         folder: PathBuf,
     ) -> ([SourceEvent; 2], Open) {
-        let answerable = self.prepared.responder.is_answerable() && !self.seats.is_empty();
+        let sure = self.shown == Shown::Surely;
+        let answerable = self.prepared.responder.is_answerable() && sure;
         let (channel, answer) = if answerable {
             let (channel, answer) = oneshot::channel();
             (Channel::Once(channel), Some(answer))
@@ -204,10 +254,16 @@ impl Study {
             episode,
             folder,
         };
+        let (seats, doubt) = if sure {
+            (self.seats, None)
+        } else {
+            (Vec::new(), Some(Before::unproven(self.seats)))
+        };
         let open = Open {
             answer,
             responder: self.prepared.responder,
-            seats: self.seats,
+            seats,
+            doubt,
             since: Instant::now(),
             claims: self.claims,
         };
@@ -219,6 +275,8 @@ impl Study {
 pub(super) struct Check {
     /// Whether the same programs can still show the question.
     pub shown: bool,
+    /// The programs that were looked for.
+    pub seats: Vec<Seat>,
     /// Where the thread's file will tell what was answered.
     pub mark: Option<Mark>,
 }
@@ -234,6 +292,7 @@ pub(super) async fn check(
     Check {
         // A system that does not tell is no reason to run a command unseen.
         shown: now.is_some_and(|now| seats::all_there(&seats, &now)),
+        seats,
         mark,
     }
 }
@@ -282,7 +341,7 @@ impl Question {
                 let _ = taken.done.send(HandOver::Unknown);
                 None
             }
-            Stage::Studied | Stage::Ready(_) | Stage::Over => None,
+            Stage::Studied | Stage::Ready(_) | Stage::Unseen { .. } | Stage::Over => None,
         }
     }
 }

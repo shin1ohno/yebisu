@@ -75,6 +75,7 @@ pub(super) async fn run(
     };
     let record = opened.record.clone();
     let (mut home, origin, events) = Home::start(HomeParts {
+        state: &state,
         config: &config,
         identity: &opened.identity,
         clock: clock.clone(),

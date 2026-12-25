@@ -28,14 +28,44 @@ the turn goes on. Nothing offers "for this session" or a new rule.
 
 - The server says that the request was answered: `answered_at_terminal`.
 - The server, the connection or the thread is gone: `withdrawn`.
-- No terminal shows it any more: `withdrawn`. The server would still run an
-  allowed command with nobody watching (measured), and it does not say who shows
-  a thread. So the program looks which Codex programs with a terminal run in the
-  thread's folder, or everywhere when none does. If one of them ends, the
-  question ends for the devices. With two Codex terminals in one folder, closing
-  either one withdraws the questions of both; the other prompt stays open.
+- No terminal surely shows it any more: `withdrawn`.
 
-This is looked up every five seconds and once more right before an answer leaves.
+## Who shows a question
+
+The server would run an allowed command with nobody watching (measured), and it
+does not say who shows a thread. A thread can be opened from any folder, with
+`-C`, by resuming it, or from within a Codex that already runs, so the folder of
+a program proves nothing. This program concludes it from the Codex programs with
+a terminal (`shown.rs`, `turns.rs`). A device can answer only while it is sure:
+
+- The server tells every client when a turn begins. The terminal that began it is
+  there at that moment, so as long as **all** Codex terminals of the host are
+  still there, one of them shows the question. From the question on, any of them
+  leaving withdraws the open questions of all Codex threads. Before the question,
+  a terminal that worked in another folder may leave.
+- After that, a new terminal shows it surely when its command line names the
+  thread (`codex resume ID`), or when the server tells the thread's goal once
+  more, which 0.180.0 does whenever a client opens a thread. Herdr's integration
+  for Codex, where installed, counts when it has named the thread for three
+  seconds in which no Codex came or went.
+- A question that is not surely shown is told about four seconds later as one for
+  the terminal, if any Codex terminal is there, and once more, answerable, when a
+  sure sign comes. The agent does wait, so silence would be wrong.
+- After a restart of this program or a new connection the server sends open
+  requests again. `codex-seats.json` in the state directory says which programs
+  were there when a turn asked (thread, turn, process numbers and start times, no
+  word of the question). Without an entry, or when one of them has left, the
+  question is one for the terminal.
+
+The programs are looked up every five seconds and once more right before an
+answer leaves. On Linux their arguments come from `/proc`, one by one. macOS only
+has `ps`, where `codex "review this"` and `codex review this` look the same; such
+a line counts as a terminal, because one too many ends a question early and one
+too few would let a command run unseen.
+
+What remains: a person who switches to the thread inside a Codex that was started
+in another folder, closes it during the turn, and has another idle Codex in the
+thread's folder.
 
 ## Proof of `applied`
 
@@ -84,6 +114,11 @@ account and no network, on 2026-12-25. These are test numbers.
   device won 340, the terminal 860; 107 answers had been sent and lost.
 - A question that a key answered within 3 ms was over before the thread could be
   joined. It is not told, and nothing is lost by that.
+- With the later version of the source (2026-12-25): a terminal started with
+  `-C`, or with its first message on the command line, was closed while another
+  Codex sat in the thread's folder or elsewhere; the question ended within 5
+  seconds, also over a restart of the source, and the command did not run. After
+  `codex resume --last` the question was told again and could be answered.
 - Terminal killed with a question open: noticed at the next look; an answer sent
   50 ms after the kill was not passed on, and the command did not run.
 - Server killed with a question open: ended after 7 to 9 ms. The next server's

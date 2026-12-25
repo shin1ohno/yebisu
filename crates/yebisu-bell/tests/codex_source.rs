@@ -188,11 +188,16 @@ async fn without_the_terminal_that_shows_it_nothing_is_answered() {
     server.command(json!(1), "b").await;
     assert!(host.asked().await.answer.is_none());
 
-    let there = vec![seat(5, &host.work())];
-    host.seats.lock().unwrap().replace(there);
+    // Somebody opens Codex again and lets it go on.
+    server.resolved(json!(0)).await;
+    server.resolved(json!(1)).await;
+    host.ended().await;
+    server.idle().await;
+    host.sit(&[seat(5, &host.work())]);
+    server.waits(true).await;
     server.command(json!(2), "c").await;
     let mut asked = host.asked().await;
-    host.seats.lock().unwrap().replace(Vec::new());
+    host.sit(&[]);
     assert_eq!(
         host.ended().await,
         (asked.episode, Closed::Withdrawn),
@@ -200,8 +205,10 @@ async fn without_the_terminal_that_shows_it_nothing_is_answered() {
     );
     assert!(asked.answer(picks("c1")).is_none());
     // A system that does not tell is no permission.
-    let there = vec![seat(6, &host.work())];
-    host.seats.lock().unwrap().replace(there);
+    server.resolved(json!(2)).await;
+    server.idle().await;
+    host.sit(&[seat(6, &host.work())]);
+    server.waits(true).await;
     server.command(json!(3), "d").await;
     let mut asked = host.asked().await;
     *host.seats.lock().unwrap() = None;

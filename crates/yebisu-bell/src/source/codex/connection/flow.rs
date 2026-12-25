@@ -6,14 +6,14 @@ use super::{
         Error, Result,
         outcome::{Call, End, QUIET, Wanted},
         question::{self, Check, Open, Question, RESULT, Stage, Study, Taken},
-        seats,
+        shown::Before,
         threads::Raw,
         wire::Id,
     },
     Connection, Done,
 };
 use crate::source::{HandOff, SourceEvent};
-use std::{collections::HashMap, future::poll_fn, pin::Pin, task::Poll, time::Duration};
+use std::{collections::HashMap, future::poll_fn, pin::Pin, sync::Arc, task::Poll, time::Duration};
 use tokio::time::Instant;
 use yebisu_bell_core::{
     agent::codex::Request,
@@ -22,9 +22,6 @@ use yebisu_bell_core::{
 
 /// Requests kept at once, answered ones included until the server says so.
 const MAX_QUESTIONS: usize = 128;
-/// Between two looks at which terminals are still there. Another one comes right
-/// before an answer leaves.
-const LOOK: Duration = Duration::from_secs(5);
 /// A thread that waits for nobody for this long has no open question. The
 /// server's messages about both take different ways, so they can cross.
 const CALM: Duration = Duration::from_millis(700);
@@ -39,9 +36,9 @@ impl Connection {
         };
         if let Some(known) = self.questions.get(&raw.id) {
             // Joining a thread again brings its open requests again.
-            let same = known.thread == request.thread
-                && known.turn == request.turn
-                && known.item == request.item;
+            let same = known.request.thread == request.thread
+                && known.request.turn == request.turn
+                && known.request.item == request.item;
             return if same {
                 Ok(())
             } else {
@@ -51,29 +48,18 @@ impl Connection {
         if request.thread != thread || self.questions.len() >= MAX_QUESTIONS {
             return Ok(());
         }
-        let about = self.threads.get(thread);
-        let changes = about
-            .and_then(|thread| thread.change(&request.item))
-            .cloned();
-        let home = about.map(|thread| thread.home.clone()).unwrap_or_default();
         let question = Question {
             id: raw.id.clone(),
-            thread: request.thread.clone(),
-            turn: request.turn.clone(),
-            item: request.item.clone(),
+            request: Arc::new(request),
             call: Call::of(&raw.params),
             episode: self.context.episode(),
             seen_mono_ms: self.context.clock.mono_ms(),
             stage: Stage::Studied,
             resolved: None,
+            named: None,
         };
         self.questions.insert(raw.id.clone(), question);
-        let context = self.context.clone();
-        let thread = thread.to_owned();
-        self.work.spawn(async move {
-            let study = question::study(context, request, thread, home, changes).await;
-            Done::Studied(raw.id, study.map(Box::new))
-        });
+        self.study(&raw.id, None);
         Ok(())
     }
 
@@ -89,19 +75,7 @@ impl Connection {
                 };
                 self.settle(&id, result).await;
             }
-            Done::Seats(now, asked) => {
-                // Without a word from the system, the next look decides.
-                let Some(now) = now else { return Ok(()) };
-                self.end_where(Closed::Withdrawn, |question| {
-                    let Stage::Open(open) = &question.stage else {
-                        return false;
-                    };
-                    open.since <= asked
-                        && !open.seats.is_empty()
-                        && !seats::all_there(&open.seats, &now)
-                })
-                .await;
-            }
+            Done::Seats(now, asked) => self.seen(now, asked).await,
         }
         Ok(())
     }
@@ -131,7 +105,7 @@ impl Connection {
                     return;
                 }
             };
-            let home = self.threads.get(&question.thread);
+            let home = self.threads.get(&question.request.thread);
             let folder = home.map(|thread| thread.home.folder.clone());
             let folder = folder.unwrap_or_default();
             let (events, open) = study.open(question.episode, question.seen_mono_ms, folder);
@@ -170,7 +144,7 @@ impl Connection {
             until: Instant::now() + RESULT,
             _claims: claims,
         });
-        let about = self.threads.get(&question.thread);
+        let about = self.threads.get(&question.request.thread);
         let file = about.and_then(|thread| thread.home.file.clone());
         let (look, home) = (self.context.seats.clone(), self.context.home.clone());
         let id = id.clone();
@@ -186,6 +160,11 @@ impl Connection {
         if !check.shown {
             if matches!(question.stage, Stage::Checked(_)) {
                 question.give_up(Closed::Withdrawn);
+                question.stage = Stage::Unseen {
+                    before: Before::unproven(check.seats),
+                    since: Instant::now(),
+                };
+                self.look_after_leaving();
             }
             return Ok(());
         }
@@ -198,7 +177,8 @@ impl Connection {
         };
         let sent = self.writer.answer(&id, &taken.result).await;
         if let (Wanted::Said(answers), Some(mark), Ok(())) = (&taken.wanted, check.mark, &sent) {
-            let (item, answers, until) = (question.item.clone(), answers.clone(), taken.until);
+            let (item, answers, until) =
+                (question.request.item.clone(), answers.clone(), taken.until);
             let id = id.clone();
             self.work
                 .spawn(async move { Done::Said(id, mark.says(item, answers, until).await) });
@@ -227,7 +207,9 @@ impl Connection {
     }
 
     pub(super) async fn item_ended(&mut self, thread: &str, item: &str, end: End) {
-        let about = |question: &&Question| question.thread == thread && question.item == item;
+        let about = |question: &&Question| {
+            question.request.thread == thread && question.request.item == item
+        };
         let mut questions = self.questions.values().filter(about);
         let judged = questions.find_map(|question| {
             let Stage::Sent(taken) = &question.stage else {
@@ -269,15 +251,17 @@ impl Connection {
     }
 
     pub(super) async fn close_thread(&mut self, thread: &str) {
-        self.end_where(Closed::Withdrawn, |question| question.thread == thread)
-            .await;
+        self.end_where(Closed::Withdrawn, |question| {
+            question.request.thread == thread
+        })
+        .await;
         self.questions
-            .retain(|_, question| question.thread != thread);
+            .retain(|_, question| question.request.thread != thread);
         self.announce().await;
     }
 
     /// Ends the questions that `over` picks, for every device.
-    async fn end_where(&mut self, how: Closed, over: impl Fn(&Question) -> bool) {
+    pub(super) async fn end_where(&mut self, how: Closed, over: impl Fn(&Question) -> bool) {
         let ended: Vec<SourceEvent> = self
             .questions
             .values_mut()
@@ -317,7 +301,7 @@ impl Connection {
             .values()
             .filter(|question| !matches!(question.stage, Stage::Sent(_)))
             .filter(|question| {
-                let thread = self.threads.get(&question.thread);
+                let thread = self.threads.get(&question.request.thread);
                 thread.is_none_or(|thread| thread.is_calm(CALM))
             })
             .map(|question| question.id.clone())
@@ -325,16 +309,7 @@ impl Connection {
         for id in calm {
             self.resolved(&id).await;
         }
-        let shown = |question: &Question| match &question.stage {
-            Stage::Open(open) => !open.seats.is_empty(),
-            _ => false,
-        };
-        if now >= self.next_look && self.questions.values().any(shown) {
-            self.next_look = now + LOOK;
-            let look = self.context.seats.clone();
-            self.work
-                .spawn(async move { Done::Seats(look().await, now) });
-        }
+        self.look();
         Ok(())
     }
 }
