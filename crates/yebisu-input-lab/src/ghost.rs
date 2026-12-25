@@ -22,19 +22,22 @@ pub enum Fault {
     Raw,
     /// The program was told of a press and never of its release.
     Stuck,
+    /// Something typed can no longer arrive, and the person was not told.
+    Silent,
     /// Typing does nothing until the terminal is tapped, or the software
     /// keyboard closed although a cursor is shown.
     Dead,
 }
 
 impl Fault {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Lost,
         Self::Doubled,
         Self::Misrouted,
         Self::Overtaken,
         Self::Raw,
         Self::Stuck,
+        Self::Silent,
         Self::Dead,
     ];
     pub const fn name(self) -> &'static str {
@@ -45,6 +48,7 @@ impl Fault {
             Self::Overtaken => "overtaken",
             Self::Raw => "raw",
             Self::Stuck => "stuck",
+            Self::Silent => "silent",
             Self::Dead => "dead",
         }
     }
@@ -97,6 +101,10 @@ pub struct Ghost {
     pub owed: Vec<Owed>,
     /// What the app has to be told of a key.
     pub due: Vec<Due>,
+    /// Something typed has no terminal any more, and nothing was said yet.
+    pub unsaid: bool,
+    /// A refusal was said in this step.
+    pub said: bool,
     /// The program wants releases now.
     pub asks: bool,
     /// Fields in which an arrow moved the caret: what is typed next stands
@@ -202,6 +210,18 @@ impl Ghost {
             if due.spot == Some(Spot::Switch(term)) {
                 due.spot = Some(Spot::Terminal(term));
             }
+        }
+    }
+
+    /// The person was told that something did not arrive.
+    pub fn refused(&mut self, why: &str) {
+        // A field that does not take a character is another matter.
+        if ["_terminal_gone", "_switch_failed", "_no_cursor"]
+            .iter()
+            .any(|end| why.ends_with(end))
+        {
+            self.unsaid = false;
+            self.said = true;
         }
     }
 
@@ -430,9 +450,14 @@ impl Ghost {
     ) {
         for token in &mut self.tokens {
             if token.spot.is_none_or(|spot| !app.exists(spot)) {
+                // What was typed in a field goes with it, as the person sees.
+                let sent = !matches!(token.spot, Some(Spot::Field(..)) | None)
+                    && !matches!(token.what, What::PasteKey);
+                self.unsaid |= way.strict && sent && token.state == State::Open && !self.said;
                 token.state = State::Void;
             }
         }
+        self.said = false;
         for ((surface, field), text) in fields {
             self.check_field(Spot::Field(*surface, *field), text, way, faults);
         }

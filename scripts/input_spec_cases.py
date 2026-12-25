@@ -69,4 +69,13 @@ SPECS = (
          ((PRESS, "                    release: options.report_all,\n", "                    release: true,\n"),)),
     Spec("a-release-for-the-terminal-shown-now", "find releases,keys,host 20000 ipad", ("misrouted",),
          ((PRESS, LET_GO, LET_GO.replace("push(to,", "push(self.world.reach.first().cloned().map_or(to, Slot::Known),")),)),
+    # What can no longer arrive is refused aloud.
+    Spec("nothing-is-ever-refused-aloud", "find connection 20000 ipad", ("silent",),
+         ((OUTBOX, "        out.push(Effect::Refused(why));\n", "        let _ = why;\n"),)),
+    Spec("a-composition-goes-with-its-terminal", "find compose,connection 20000 mac", ("silent",),
+         ((CORE, "            refuse(why, out);\n        }\n", "            let _ = why;\n        }\n"),)),
+    Spec("a-failed-switch-takes-its-text-along", "find switch 20000 ipad", ("silent",),
+         ((OUTBOX, "Slot::Expected(_) => Some(Why::SwitchFailed),", "Slot::Expected(_) => { continue; }"),)),
+    Spec("no-word-when-there-is-no-cursor", "find connection 20000 ipad", ("silent",),
+         ((PRESS, "                        refuse(Why::NoCursor, out);\n", ""),)),
 )

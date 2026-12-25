@@ -256,6 +256,7 @@ impl<M: Machine> Sim<M> {
                 let control = self.latched && !composing && !accent;
                 self.typed_accent(cursor);
                 self.ghost.typed_with(What::Char(char), cursor, control);
+                self.typed_nowhere(cursor);
                 self.latched &= composing;
                 self.run(Job::Letter(char), events, faults);
             }
@@ -265,6 +266,7 @@ impl<M: Machine> Sim<M> {
                 };
                 let control = std::mem::take(&mut self.latched);
                 self.ghost.typed_with(What::Char(char), cursor, control);
+                self.typed_nowhere(cursor);
                 self.uikit.open.clear();
                 let out = self.input.insert(&self.app, false, &char.to_string());
                 self.take(out, events, faults);
@@ -558,7 +560,10 @@ impl<M: Machine> Sim<M> {
                         self.uikit.wanted = true;
                     }
                 }
-                Out::Refused(why) => events.push(Event::Refused(why)),
+                Out::Refused(why) => {
+                    self.ghost.refused(why);
+                    events.push(Event::Refused(why));
+                }
                 Out::Gone(surface) => {
                     let open = &mut self.app.open;
                     if let Some(at) = open.iter().rposition(|open| open.surface == surface) {

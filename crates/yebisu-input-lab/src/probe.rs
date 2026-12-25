@@ -29,6 +29,9 @@ impl<M: Machine> Sim<M> {
         if sim.pending() {
             faults.push(Fault::Lost);
         }
+        if sim.ghost.unsaid {
+            faults.push(Fault::Silent);
+        }
         if sim.ghost.stuck() {
             faults.push(Fault::Stuck);
         }

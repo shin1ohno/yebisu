@@ -76,6 +76,12 @@ impl<M: Machine> Sim<M> {
         }
     }
 
+    /// With no cursor on the screen the person has to be told. An open
+    /// surface that waits for a tap on a field shows that by itself.
+    pub(crate) fn typed_nowhere(&mut self, cursor: Option<Spot>) {
+        self.ghost.unsaid |= self.input.strict() && cursor.is_none() && self.app.top().is_none();
+    }
+
     fn expect(&mut self, did: Did, cursor: Option<Spot>) {
         if self.input.strict() {
             self.ghost.due.push(Due {
@@ -198,6 +204,9 @@ impl<M: Machine> Sim<M> {
                     self.expect(did, cursor);
                 }
             }
+        }
+        if !matches!(key, Key::Open(_) | Key::Paste | Key::Accent) {
+            self.typed_nowhere(cursor);
         }
         // The input source's keys do not use the latch up.
         self.latched &= app_marked && !chord;
