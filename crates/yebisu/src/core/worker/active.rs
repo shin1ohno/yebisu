@@ -24,9 +24,8 @@ pub(in crate::core) struct Active {
     fixed_columns: Option<u16>,
     /// The tab keeps the size it has on the computer (`core/keep.rs`).
     watching: bool,
-    /// The watched pane that a mouse is in: attached at the size it has.
-    driven: Option<(usize, Size)>,
-    /// The size each terminal was sent last.
+    /// The size each terminal was sent last; `None` for one that is only
+    /// watched. A watched pane that the mouse is in has its own size here.
     sent: Vec<Option<Size>>,
     /// A terminal was sent a new size since `take_resized`.
     resized: bool,
@@ -122,7 +121,6 @@ impl Active {
                     screens,
                     fixed_columns,
                     watching,
-                    driven: None,
                     sent,
                     resized: true,
                     qa_ids,
@@ -151,9 +149,10 @@ impl Active {
         let pane = saved
             .and_then(|saved| saved.ids.iter().position(|id| id.as_str() == address))
             .filter(|index| self.screens.get(*index).is_some_and(|s| !s.ended))
-            // A watched pane types nothing: its client drops the key.
-            .filter(|index| !self.watching || self.sent(*index).is_some());
-        match pane.and_then(|index| self.terminals.get_mut(index)) {
+            .and_then(|index| self.terminals.get_mut(index))
+            // A watched pane types nothing: it is reached as any other.
+            .and_then(Attached::own);
+        match pane {
             Some(terminal) => reply.finish(terminal.input(&escape::key()).map_err(Into::into)),
             None => escape::undrawn(backend, address, reply),
         }
@@ -186,11 +185,6 @@ impl Active {
     pub(super) fn remove(&mut self, index: usize) {
         self.terminals.remove(index);
         self.screens.remove(index);
-        self.driven = match self.driven {
-            Some((driven, _)) if driven == index => None,
-            Some((driven, size)) if driven > index => Some((driven - 1, size)),
-            driven => driven,
-        };
         if index < self.sent.len() {
             self.sent.remove(index);
         }
@@ -215,12 +209,6 @@ impl Active {
 
     /// The size this iPad gave pane `index`; `None` for one it only watches.
     pub(in crate::core) fn sent(&self, index: usize) -> Option<Size> {
-        if self.watching {
-            return self
-                .driven
-                .filter(|(driven, _)| *driven == index)
-                .map(|(_, size)| size);
-        }
         self.sent.get(index).copied().flatten()
     }
 
@@ -311,7 +299,7 @@ impl Active {
         match attached {
             Ok((terminal, size)) => {
                 self.terminals[index] = terminal.into();
-                self.driven = Some((index, size));
+                self.sent[index] = Some(size);
                 self.first_paint(index, Instant::now() + FIRST_PAINT)
             }
             // It ended meanwhile; the screen says so soon.

@@ -226,7 +226,10 @@ impl Terminal for Observer {
             if chunk.bytes.is_empty() && chunk.end.is_none() {
                 if self.history > 0 && since.elapsed() >= SILENT {
                     self.history = 0;
-                    self.again(self.size)?;
+                    // Refused, the attachment that is there says why.
+                    if let Err(error) = self.again(self.size) {
+                        tracing::debug!(%error, "Herdr 2 watched terminal");
+                    }
                 }
                 return Ok(Vec::new());
             }

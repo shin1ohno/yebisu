@@ -10,7 +10,7 @@ use crate::{
     core::{Session, SessionInfo},
     live::Live,
     shell::{
-        herdr2_frame::sidebar::{Processes, drop_relisted, herdr2_hosts},
+        herdr2_frame::sidebar::{Processes, drop_relisted, drop_relisted_terminals, herdr2_hosts},
         sidebar::{
             accessibility_name,
             model::{AgentLine, HostEntry, SpaceEntry},
@@ -250,6 +250,31 @@ fn an_agent_open_in_a_tab_keeps_its_row_there() {
     ];
     drop_relisted(&mut hosts, &one_process());
     assert_eq!(agents(&hosts).len(), 2);
+}
+
+/// Search lists a shell once: at its own host, unless it is open in a tab of
+/// the host that lists it too.
+#[test]
+fn a_shell_whose_own_host_is_connected_is_found_once() {
+    let shells = |opened: &[&str]| {
+        let mut tabs = vec![tab("a", &["t1"])];
+        if !opened.is_empty() {
+            tabs.push(tab("b", opened));
+        }
+        let catalog = [session("default", tabs, None)];
+        let own = [session("default", vec![tab("a", &["t7"])], None)];
+        let mut hosts = [
+            entry("pro-dev", &catalog, &[raw("t1", None), raw("box/t7", None)]),
+            entry("work-pro", &own, &[raw("t7", None)]),
+        ];
+        drop_relisted_terminals(&mut hosts, &one_process());
+        hosts.map(|host| {
+            let panes = host.terminals.into_iter().map(|terminal| terminal.pane);
+            panes.collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(shells(&[]), [vec!["t1"], vec!["t7"]]);
+    assert_eq!(shells(&["box/t7"]), [vec!["t1", "box/t7"], vec!["t7"]]);
 }
 
 /// Another session's core has its own machines: its `box/t7` is not the one

@@ -191,7 +191,9 @@ fn issue_2141_a_full_history_survives_every_resize() -> Outcome {
     }
     assert_eq!(emulator.scroll_metrics().history, 1_000, "a full history");
     for round in 0..400 {
-        let size = Size::new(1 + next(240), 1 + next(80))?;
+        // One column, with a screen of wide text that has to move, now and then.
+        let columns = if round % 17 == 9 { 1 } else { 1 + next(240) };
+        let size = Size::new(columns, 1 + next(80))?;
         emulator.resize(held(size));
         emulator.scroll(Scroll::Lines(i32::from(next(200)) - 100));
         if round % 17 == 0 {
