@@ -23,8 +23,8 @@ const NAME_LIMIT: usize = 120;
 /// The name of a file whose own cannot be read.
 const UNNAMED: &str = "pasted-file";
 
-/// `name` as it goes to a host: its last component without control, joining
-/// or direction characters, short enough for every file system. It comes from
+/// `name` as it goes to a host: its last component without control, joining,
+/// line or direction characters, short enough for every file system. It comes from
 /// another app.
 pub(crate) fn clean_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
@@ -32,8 +32,8 @@ pub(crate) fn clean_name(name: &str) -> String {
         .chars()
         .filter(|c| {
             !c.is_control()
-                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-                    | '\u{2060}'..='\u{2069}' | '\u{feff}')
+                && !matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}' | '\u{feff}')
         })
         .collect();
     let shown = shown.trim();

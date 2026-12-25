@@ -9,6 +9,7 @@ fn a_file_name_from_another_app_is_cleaned() {
         ("../../.ssh/authorized_keys", "authorized_keys"),
         ("a\\b\\c.txt", "c.txt"),
         ("evil\u{202e}fdp.sh\n", "evilfdp.sh"),
+        ("a\u{2028}b\u{61c}.txt", "ab.txt"),
         (".bashrc", ".bashrc"),
         ("..", UNNAMED),
         ("dir/", UNNAMED),
