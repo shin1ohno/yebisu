@@ -17,6 +17,8 @@ use crate::{
 /// `１`: a letter that the input source converted.
 const CONVERTED: u32 = 0xff10;
 const HANGUL: u32 = 0xac00;
+/// One before `\u{3105}`, the first letter of Zhuyin.
+const BOPOMOFO: u32 = 0x3104;
 /// Pinyin's marked text has it between syllables, and nothing that UIKit
 /// commits (docs/uikit-facts.md F19).
 pub const GAP: char = '\u{2006}';
@@ -67,6 +69,14 @@ fn gapped(text: &str) -> String {
         gapped.push(char);
     }
     gapped
+}
+
+/// Zhuyin's marked text: its own letters, until a space or a tone converts them.
+fn zhuyin(text: &str) -> String {
+    let letter = |char| char::from_u32(BOPOMOFO + number(char)?);
+    text.chars()
+        .map(|char| letter(char).unwrap_or(char))
+        .collect()
 }
 
 /// Marked text as the person reads it.
@@ -123,6 +133,8 @@ pub(crate) fn letters(text: &str) -> String {
         let code = u32::from(char);
         if (CONVERTED + 1..=CONVERTED + 4).contains(&code) {
             letters.extend(char::from_digit(code - CONVERTED, 10));
+        } else if (BOPOMOFO + 1..=BOPOMOFO + 4).contains(&code) {
+            letters.extend(char::from_digit(code - BOPOMOFO, 10));
         } else if let Some(typed) = typed(char) {
             letters += &typed;
         } else {
@@ -205,10 +217,10 @@ impl<M: Machine> Machine for Letters<M> {
         named(self.0.insert(app, false, &converted(text)))
     }
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out> {
-        let shown = if app.tongue == Tongue::Pinyin {
-            gapped(text)
-        } else {
-            marked(text)
+        let shown = match app.tongue {
+            Tongue::Japanese => marked(text),
+            Tongue::Pinyin => gapped(text),
+            Tongue::Zhuyin => zhuyin(text),
         };
         named(self.0.mark(app, &shown))
     }
