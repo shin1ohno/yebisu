@@ -75,8 +75,6 @@ pub enum Step {
     SwitchKorean,
     /// The composition is accepted (Return, a candidate, a space).
     Accept,
-    /// As `Accept`, with UIKit's unmark followed by the same insertion.
-    AcceptTwice,
     /// UIKit commits the first part and goes on composing the rest, as when
     /// a converted word is followed by more letters.
     AcceptPart,
@@ -169,7 +167,6 @@ impl Step {
             Self::SwitchSource => "switch-source",
             Self::SwitchKorean => "switch-korean",
             Self::Accept => "compose-accept",
-            Self::AcceptTwice => "compose-accept-twice",
             Self::AcceptPart => "compose-accept-part",
             Self::Abandon => "compose-abandon",
             Self::Turn => "late-callback",

@@ -102,6 +102,8 @@ pub struct UiKit {
     /// The syllables of the same word before it, by their letters. A Delete
     /// that takes the last letter of one goes on with the one before.
     pub word: Vec<String>,
+    /// Where that word was typed.
+    pub word_spot: Option<Spot>,
     /// The text before the caret as its own calls should have left it, with
     /// the word at the end. Empty without a word.
     pub read: String,
@@ -162,6 +164,7 @@ impl UiKit {
             whole: false,
             open: String::new(),
             word: Vec::new(),
+            word_spot: None,
             read: String::new(),
             accent: None,
             accent_spot: None,
@@ -200,6 +203,7 @@ impl UiKit {
     pub fn forget_word(&mut self) {
         self.open.clear();
         self.word.clear();
+        self.word_spot = None;
         self.read.clear();
     }
     /// herdr-uikit gave UIKit a Delete that is still down: what UIKit deletes

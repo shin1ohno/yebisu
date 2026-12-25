@@ -2,13 +2,29 @@
 //! its block on the main queue, more than once if it has to.
 use crate::{
     ghost::Fault,
-    machine::Machine,
+    machine::{Machine, Quiet},
     sim::{Event, Sim},
     step::Source,
     uikit::{Route, Timing},
 };
 
 impl<M: Machine> Sim<M> {
+    /// The app's block on the main queue.
+    pub(crate) fn block(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        let mut did = Quiet::Ran;
+        if self.input.drains() {
+            did = Quiet::Delivered;
+            self.tell(events, faults);
+        }
+        let shown = self.shown();
+        let out = self.input.quiet(&self.app, did);
+        self.took_whole(&shown);
+        self.take(out, events, faults);
+        if self.input.tells() {
+            self.tell(events, faults);
+        }
+    }
+
     /// The app tells UIKit once that its text changed. The numbers F name
     /// recordings in docs/uikit-facts.md.
     pub(crate) fn tell(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {

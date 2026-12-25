@@ -7,7 +7,7 @@ use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{FILLED, Fault, Ghost, State, Way, What},
     letters::{Letters, marked},
-    machine::{Did, Machine, Out, Quiet, Replaced},
+    machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
 };
@@ -222,6 +222,11 @@ impl<M: Machine> Sim<M> {
             dead: self.uikit.dead,
         };
         self.ghost.check(&self.app, &fields, way, &mut faults);
+        // A letter that is there, or gone, says nothing about the next one.
+        let ghost = &self.ghost;
+        self.uikit
+            .ended
+            .retain(|char| ghost.spot_of(char).is_some());
         faults.sort();
         faults.dedup();
         events.extend(faults.into_iter().map(Event::Fault));
@@ -351,9 +356,6 @@ impl<M: Machine> Sim<M> {
                 if self.uikit.marked.is_empty() && self.input.has_band(&self.app) {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("escape", cursor, control);
-                    if self.uikit.dead {
-                        self.ghost.accent_waits_on();
-                    }
                     let out = self.input.band_key(&self.app, &stroke(Key::Escape, ' '));
                     self.take(out, events, faults);
                     self.closed_by_key("escape", cursor);
@@ -369,7 +371,7 @@ impl<M: Machine> Sim<M> {
             Step::SwitchSource => {
                 if !self.uikit.marked.is_empty() {
                     // The system ends the composition with the text it has.
-                    self.accept(false, events, faults);
+                    self.accept(events, faults);
                 }
                 self.uikit.accent = None;
                 self.uikit.dead = false;
@@ -381,15 +383,14 @@ impl<M: Machine> Sim<M> {
             }
             Step::SwitchKorean => {
                 if !self.uikit.marked.is_empty() {
-                    self.accept(false, events, faults);
+                    self.accept(events, faults);
                 }
                 self.uikit.accent = None;
                 self.uikit.dead = false;
                 self.uikit.forget_word();
                 self.uikit.source = Source::Syllables;
             }
-            Step::Accept => self.accept(false, events, faults),
-            Step::AcceptTwice => self.accept(true, events, faults),
+            Step::Accept => self.accept(events, faults),
             Step::AcceptPart => {
                 let first: String = self.uikit.marked.chars().take(1).collect();
                 self.uikit.marked.drain(..first.len());
@@ -420,23 +421,10 @@ impl<M: Machine> Sim<M> {
             Step::Quiet => {
                 self.uikit.told_early = false;
                 self.uikit.accented = false;
-                let delivered = self.input.drains();
-                if delivered {
-                    self.tell(events, faults);
-                }
                 let queue = &mut self.uikit.queue;
                 let marker = queue.iter().position(|job| *job == Job::Marker);
                 if marker.and_then(|at| queue.remove(at)).is_some() {
-                    let did = if delivered {
-                        Quiet::Delivered
-                    } else {
-                        Quiet::Ran
-                    };
-                    let out = self.input.quiet(&self.app, did);
-                    self.take(out, events, faults);
-                    if self.input.tells() {
-                        self.tell(events, faults);
-                    }
+                    self.block(events, faults);
                 }
             }
             Step::Remark => {

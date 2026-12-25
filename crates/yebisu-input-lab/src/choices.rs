@@ -87,6 +87,11 @@ impl<M: Machine> Sim<M> {
                 step => !step.is_by_hand(),
             });
         }
+        if self.ghost.due.iter().any(|due| due.excused) {
+            // A shortcut that waits may act or not, since its place was left:
+            // nobody can say what a key behind it is for.
+            steps.retain(|step| !matches!(step, Step::Press(_)));
+        }
         if self.uikit.told_early {
             // What the host says comes over the main queue as well, behind
             // the block.
@@ -291,10 +296,6 @@ impl<M: Machine> Sim<M> {
         if composing && !self.uikit.types() {
             if self.uikit.source == Source::Composing {
                 steps.extend([Step::Accept, Step::Abandon]);
-                // No recording has it. A Mac cannot be recorded.
-                if self.uikit.timing.is_mac() {
-                    steps.push(Step::AcceptTwice);
-                }
             }
             if self.uikit.marked.chars().nth(1).is_some() {
                 steps.push(Step::AcceptPart);
@@ -355,7 +356,7 @@ impl<M: Machine> Sim<M> {
     fn repeats(&self, down: &Down) -> bool {
         // A key repeats after 0.4 s, when the text of its press has come.
         // The app's block does not leave room for one either.
-        if self.uikit.timing == Timing::Pad && !self.uikit.queue.is_empty() {
+        if self.uikit.timing != Timing::AtOnce && !self.uikit.queue.is_empty() {
             return false;
         }
         // A letter UIKit types does not repeat outside a composition

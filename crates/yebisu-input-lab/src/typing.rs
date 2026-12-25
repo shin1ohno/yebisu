@@ -42,7 +42,7 @@ impl<M: Machine> Sim<M> {
     }
 
     pub(crate) fn press(&mut self, key: Key, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        let cursor = self.app.cursor();
+        let cursor = self.place_to_be();
         let char = match key {
             Key::Letter | Key::Second => match self.letter() {
                 Some(char) => char,
@@ -72,11 +72,11 @@ impl<M: Machine> Sim<M> {
         let chord = stroke.mods.has(Mods::COMMAND) || stroke.mods.has(Mods::CONTROL);
         let composes = self.uikit.source == Source::Composing && self.uikit.responder;
         let coming = if self.uikit.source == Source::Composing {
-            self.coming(cursor, Vec::new()).concat()
+            self.coming(cursor, String::new())
         } else {
             String::new()
         };
-        let left = self.letters_left(cursor);
+        let left = self.composition_left(cursor);
         for char in self.uikit.holds().chars() {
             self.ghost.excuse(char, cursor);
         }
@@ -127,7 +127,12 @@ impl<M: Machine> Sim<M> {
                 let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
                 let source = self.uikit.source == Source::Composing && !digits;
                 let free = self.uikit.responder && !self.latched;
-                if source && free && cursor.is_some() {
+                // For a place that a shortcut is still to open it may come as
+                // it is typed: UIKit works on the old one.
+                let shown = cursor.is_some() && cursor == self.app.cursor();
+                // After a stall it can come before UIKit was told.
+                let told = !self.uikit.queue.contains(&Job::Marker);
+                if source && free && shown && told {
                     self.ghost.composes();
                 }
             }
@@ -220,6 +225,13 @@ impl<M: Machine> Sim<M> {
         if !waits && !matches!(key, Key::Open(_) | Key::Paste | Key::Accent) {
             self.typed_nowhere(cursor);
         }
+        let accepts = chord && key != Key::Interrupt && !(app_marked && key == Key::Control);
+        for char in left.chars().filter(|_| accepts) {
+            // It ended the composition before it.
+            if !self.uikit.ended.contains(char) {
+                self.uikit.ended.push(char);
+            }
+        }
         // The input source's keys do not use the latch up.
         self.latched &= app_marked && !chord;
         // herdr-uikit's routing (key_routing.rs).
@@ -242,7 +254,8 @@ impl<M: Machine> Sim<M> {
             key,
             char,
             route,
-            spot: cursor.filter(|_| !chorded),
+            // For a surface that is still to open it does not repeat.
+            spot: cursor.filter(|_| !chorded && cursor == self.app.cursor()),
             control,
             accented,
         });
@@ -267,13 +280,11 @@ impl<M: Machine> Sim<M> {
             route = Route::App;
             self.uikit.queue.push_back(Job::Chord(key));
         } else if !uikit_first {
-            let before = self.input.before_caret(&self.app);
+            let shown = self.shown();
             let (answer, asks) = self.input.key_down(&self.app, &stroke, false);
+            self.took_whole(&shown);
             if answer == Answer::Taken {
                 route = Route::App;
-                if key == Key::Delete {
-                    self.takes_a_syllable(&before);
-                }
             }
             out.extend(asks);
         }
@@ -421,19 +432,11 @@ impl<M: Machine> Sim<M> {
             let control = std::mem::take(&mut self.latched);
             self.expect_delete(cursor, control);
         }
+        let shown = self.shown();
         let out = match job {
             Job::Marker => {
-                // The app tells UIKit in the same block. With a key on its
-                // way a composition survives that.
-                let mut did = crate::machine::Quiet::Ran;
-                if self.input.drains() {
-                    did = crate::machine::Quiet::Told;
-                    if !self.uikit.has_key() {
-                        self.uikit.marked.clear();
-                        self.close_syllable();
-                    }
-                }
-                self.input.quiet(&self.app, did)
+                self.block(events, faults);
+                Vec::new()
             }
             Job::Chord(key) => {
                 if key == Key::Interrupt
@@ -516,18 +519,17 @@ impl<M: Machine> Sim<M> {
                 Vec::new()
             }
             Job::Return | Job::TappedReturn if composing => {
-                self.accept(false, events, faults);
+                self.accept(events, faults);
                 Vec::new()
             }
             Job::Return | Job::TappedReturn => {
+                // It ends a Korean word (F27).
+                self.uikit.forget_word();
                 // A lone control character is a key (herdr-uikit editing.rs).
                 // Of a composing source it is expected since the press.
                 if job == Job::TappedReturn || self.uikit.source != Source::Composing {
                     let control = std::mem::take(&mut self.latched);
                     self.expect_key("enter", cursor, control);
-                    if self.input.accent_waits() {
-                        self.ghost.accent_waits_on();
-                    }
                 }
                 self.tap(Key::Return)
             }
@@ -546,7 +548,7 @@ impl<M: Machine> Sim<M> {
             Job::Delete | Job::Again | Job::Tapped | Job::Declined if composing => {
                 let gone: String = self.uikit.marked.pop().into_iter().collect();
                 if self.input.marked(&self.app).contains(&gone) {
-                    self.ghost.void(&gone);
+                    self.ghost.taken_back(&gone);
                 } else {
                     // herdr-uikit has nobody to tell.
                     self.ghost.loosen(&gone);
@@ -568,13 +570,9 @@ impl<M: Machine> Sim<M> {
                 self.shorten_syllable(job, events, faults);
                 Vec::new()
             }
-            Job::Delete | Job::Again | Job::Tapped | Job::Declined => {
-                let before = self.input.before_caret(&self.app);
-                let out = self.delete_before_caret(job);
-                self.takes_a_syllable(&before);
-                out
-            }
+            Job::Delete | Job::Again | Job::Tapped | Job::Declined => self.delete_before_caret(job),
         };
+        self.took_whole(&shown);
         self.take(out, events, faults);
     }
 
@@ -585,28 +583,13 @@ impl<M: Machine> Sim<M> {
         out
     }
 
-    /// The composition is accepted: UIKit inserts its text, and at times
-    /// unmarks it first and then inserts the same text.
-    pub(crate) fn accept(&mut self, twice: bool, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        let text = self.uikit.marked.clone();
-        if self.uikit.timing == Timing::Pad && !twice {
-            // docs/uikit-facts.md F13, F14a: marked once more, then unmarked.
-            let out = self.input.mark(&self.app, &converted(&text));
-            self.take(out, events, faults);
-            self.uikit.marked.clear();
-            self.unmark(events, faults);
-            return;
-        }
-        // F14b: Escape in Zhuyin inserts the text. On a Mac an unmark can
-        // come before the same insertion.
-        if twice && self.uikit.timing != Timing::Pad {
-            let out = self.input.mark(&self.app, &converted(&text));
-            self.take(out, events, faults);
-            self.unmark(events, faults);
-        }
-        self.uikit.marked.clear();
-        let out = self.input.commit(&self.app, &text);
+    /// The composition is accepted: marked once more as it is to be, and then
+    /// unmarked (docs/uikit-facts.md F18, F19).
+    pub(crate) fn accept(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        let text = std::mem::take(&mut self.uikit.marked);
+        let out = self.input.mark(&self.app, &converted(&text));
         self.take(out, events, faults);
+        self.unmark(events, faults);
     }
 
     /// `unmarkText`: herdr-uikit reads the app's marked text and commits it.
