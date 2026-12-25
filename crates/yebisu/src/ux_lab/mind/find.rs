@@ -318,9 +318,11 @@ impl Mind<'_> {
     /// together at one end of it.
     pub(super) fn open_space(&mut self, place: Option<&str>) -> Go<bool> {
         let (mut ends, mut up) = (0, self.hosts_first != Some(false));
+        // The host whose name went over the upper edge on the way down.
+        let mut passed: Option<String> = None;
         for _ in 0..24 {
             self.look()?;
-            let found = self.space_row(place);
+            let found = self.space_row(place, passed.as_deref());
             if let Some(space) = found {
                 self.pick(&space)?;
                 let known = self.opened.clone();
@@ -359,6 +361,10 @@ impl Mind<'_> {
                 // Back from the end the rows are read as they pass.
                 let page = self.page_of(list);
                 let share = if ends == 0 { 2.5 } else { page };
+                let hosts = self.pic.doing(Does::Host);
+                let last = hosts.max_by(|a, b| a.at.y.total_cmp(&b.at.y));
+                let last = last.map(|host| host.label().to_owned());
+                passed = last.or(passed).filter(|_| !up);
                 if !self.flick(list, if up { -share } else { share })? {
                     ends += 1;
                     up = !up;
@@ -371,10 +377,19 @@ impl Mind<'_> {
         Ok(false)
     }
 
-    fn space_row(&self, place: Option<&str>) -> Option<Thing> {
+    /// The row of a space in sight; `passed` is the host of the rows above the
+    /// first host's name.
+    fn space_row(&self, place: Option<&str>, passed: Option<&str>) -> Option<Thing> {
         let current = self.pic.current(Does::Space).map(|t| &t.name);
+        let of = |t: &Thing| {
+            let mut whole = self.pic.place_of(t);
+            if whole.ends_with(" · ") {
+                whole.push_str(passed.unwrap_or_default());
+            }
+            whole
+        };
         let fits = |t: &&Thing| match place {
-            Some(place) => super::picture::agree(&self.pic.place_of(t), place),
+            Some(place) => super::picture::agree(&of(t), place),
             None => Some(&t.name) == current,
         };
         let mut spaces = self.pic.doing(Does::Space).filter(|t| t.aim.h > THIN);
