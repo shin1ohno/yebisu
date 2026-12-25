@@ -2,7 +2,7 @@
 //! with raw touches through GPUI's recognizer, to what the peer receives.
 use super::{
     bar_tests::down,
-    tests::{float_keyboard, install, press_row_key, received, set_insets, wait_for_terminal},
+    tests::{float_keyboard, install, press_row_key, set_insets, wait_for_terminal},
     *,
 };
 use crate::{handoff_view::touch_selection_fixture::touch, mock_peer};
@@ -38,6 +38,30 @@ fn tap(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.run_until_parked();
 }
 
+/// The next pane input that arrives. Input that found the connection's queue
+/// full waits for the app's next poll, which nothing else runs here.
+fn arrived(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    replies: &Replies,
+) -> ClientPaneInputEvent {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        view.update(cx, |app, cx| app.poll_terminal(cx));
+        match replies.recv_timeout(Duration::from_millis(20)) {
+            Ok(ClientMessage::ClientShellPaneInput { events, .. }) => {
+                assert_eq!(events.len(), 1, "{events:?}");
+                return events
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("empty input"));
+            }
+            Ok(_) => {}
+            Err(error) => assert!(Instant::now() < deadline, "no pane input: {error}"),
+        }
+    }
+}
+
 /// Every pane input that has arrived when `esc` arrives after it.
 fn sent(
     view: &Entity<Smoke>,
@@ -46,20 +70,12 @@ fn sent(
 ) -> Vec<ClientPaneInputEvent> {
     press_row_key(view, cx, "esc");
     let mut events = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        // Input that found the connection's queue full waits for the app's
-        // next poll, which nothing else runs here.
-        view.update(cx, |app, cx| app.poll_terminal(cx));
-        match replies.recv_timeout(Duration::from_millis(20)) {
-            Ok(ClientMessage::ClientShellPaneInput { events: more, .. }) => events.extend(more),
-            Ok(_) => {}
-            Err(_) => assert!(Instant::now() < deadline, "no Escape after {events:?}"),
-        }
-        if events.last() == Some(&down(ClientKeyCode::Esc, 0)) {
-            events.pop();
+        let event = arrived(view, cx, replies);
+        if event == down(ClientKeyCode::Esc, 0) {
             return events;
         }
+        events.push(event);
     }
 }
 
@@ -82,7 +98,11 @@ fn issue_1168_enter_answers_without_the_software_keyboard(cx: &mut TestAppContex
         // Never over a row of the terminal.
         assert!(enter.top() >= bounds(cx, "shell-terminal").bottom());
         tap(cx, enter.center());
-        assert_eq!(received(&replies), down(ClientKeyCode::Enter, 0), "{width}");
+        assert_eq!(
+            arrived(&view, cx, &replies),
+            down(ClientKeyCode::Enter, 0),
+            "{width}"
+        );
         assert_eq!(sent(&view, cx, &replies), [], "{width}: one press");
         assert!(
             !recorded.try_iter().any(|r| r["kind"] == "keyboard-request"),
@@ -103,7 +123,7 @@ fn escape_tab_and_the_arrows_are_one_touch(cx: &mut TestAppContext) {
         (1376., ["status-key-esc", "status-key-tab"]),
         (340., ["key-band-esc", "key-band-tab"]),
     ] {
-        let (_view, cx, replies) = bare(cx, width);
+        let (view, cx, replies) = bare(cx, width);
         for (id, code) in [
             (keys[0], ClientKeyCode::Esc),
             (keys[1], ClientKeyCode::Tab),
@@ -114,7 +134,7 @@ fn escape_tab_and_the_arrows_are_one_touch(cx: &mut TestAppContext) {
         ] {
             let at = bounds(cx, id).center();
             tap(cx, at);
-            assert_eq!(received(&replies), arrow(code), "{width} {id}");
+            assert_eq!(arrived(&view, cx, &replies), arrow(code), "{width} {id}");
         }
         assert_eq!(cx.debug_bounds("status-key-esc").is_some(), width > 600.);
     }
@@ -137,7 +157,7 @@ fn a_press_reaches_a_terminal_without_focus(cx: &mut TestAppContext) {
     ] {
         let at = bounds(cx, id).center();
         tap(cx, at);
-        assert_eq!(received(&replies), down(code, 0), "{id}");
+        assert_eq!(arrived(&view, cx, &replies), down(code, 0), "{id}");
         assert!(!focused(&view, cx), "{id} raised the keyboard");
     }
 }
