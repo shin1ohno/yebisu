@@ -297,27 +297,21 @@ impl Ghost {
         }
     }
 
-    /// The turn of a Control chord that waited has come: it acts where the cursor is
-    /// now, in the order it was pressed. `None`: the input source uses it.
+    /// The turn of a Control chord that waited has come: it acts in the place it
+    /// was pressed in, in the order it was pressed. `None`: the input source uses it.
     pub fn its_turn(&mut self, key: &'static str, spot: Option<Spot>) {
         let what = What::Key(key);
-        let at = self.tokens.iter().position(|token| token.what == what);
-        if let Some(at) = at {
+        let Some(at) = self.tokens.iter().position(|token| token.what == what) else {
+            // Its place is gone, or it was a field's.
+            return;
+        };
+        if spot.is_none() {
             self.tokens.remove(at);
-        }
-        if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
-            let state = State::Open;
-            self.tokens.insert(
-                at.unwrap_or(0),
-                Token {
-                    what,
-                    spot,
-                    state,
-                    control: true,
-                    composes: false,
-                    release: self.asks,
-                },
-            );
+        } else if self.tokens[at].spot == spot {
+            let token = &mut self.tokens[at];
+            token.state = State::Open;
+            token.control = true;
+            token.release = self.asks;
         }
     }
 

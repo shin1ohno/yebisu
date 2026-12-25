@@ -19,7 +19,9 @@ impl<M: Machine> Sim<M> {
     pub fn steps(&self) -> Vec<Step> {
         let mut steps = Vec::new();
         let app = &self.app;
-        if self.uikit.timing.is_mac() && self.uikit.types() {
+        let chord = |job: &Job| matches!(job, Job::Chord(_));
+        let behind = self.uikit.types() || self.uikit.queue.iter().any(chord);
+        if self.uikit.timing.is_mac() && behind {
             // After a stall several key events reach the app before the main
             // queue runs. Taps come in their turn.
             self.typing_steps(&mut steps);
@@ -30,7 +32,9 @@ impl<M: Machine> Sim<M> {
                 _ => false,
             });
             // What the host says can be on the queue before the text.
-            self.host_steps(&mut steps);
+            if !self.uikit.moved {
+                self.host_steps(&mut steps);
+            }
             steps.push(Step::Turn);
             return steps;
         }

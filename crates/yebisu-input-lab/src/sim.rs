@@ -154,6 +154,8 @@ impl<M: Machine> Sim<M> {
             (spot, now) => spot == now,
         };
         self.latched &= stays(before);
+        self.uikit.moved |= !stays(before);
+        self.uikit.moved &= self.uikit.timing.is_mac() && !self.uikit.queue.is_empty();
         if !stays(before) {
             self.maybe_armed = self.prefix_waits;
             self.armed = false;
