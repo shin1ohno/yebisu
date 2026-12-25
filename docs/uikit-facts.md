@@ -15,6 +15,7 @@ Every fact names its evidence: a recording in `scripts/ios/uikit-probe/recording
 | R4 hid, R4 touch | `51751921683-hid-stalls_dead-keys_held-places_deletes_soft-zhuyin`, `-touch-deletes` | 51751921683, commit fc469ca, 146 scenarios |
 | R5 hid | `51760804119-hid-taps_accents_dead-places` | 51760804119, commit f55812e, 73 scenarios |
 | R6 hid | `51780147783-hid-pending`: many keys at once, also typed into a `UITextField` of UIKit's own | 51780147783, commit ad34db2, 66 scenarios |
+| R7 hid | `51786036487-hid-kept_returns-1`, `-hid-kept_returns-2`: Return and Escape right behind letters | 51786036487, commit fc4b518, 115 scenarios |
 
 `hid` means hardware key events sent through CoreSimulator, key-down and key-up separate; `touch` means the software
 keyboard. The view keeps its whole text unless a fact says otherwise. **Simulator only**: nothing here is about a
@@ -84,6 +85,25 @@ hands over older letters inside later presses, so at most six were pending when 
 | F73 | A second `tell` right behind one that delivered text does not reliably end the composition. Japanese went on, 8 of 8. Pinyin ended 4 of 8 times: the next Return then says `setMarkedText("")`, and the text is lost unless the app kept it. After one `tell` the composition went on 24 of 24 times. | R6 hid E26.ja.*.two*; E26.pinyin.8.two #16462, E26.pinyin.12.two-async #19519; went on: E26.pinyin.12.two #18697 |
 | F74 | **UIKit itself loses text when Return comes while Japanese letters are pending.** Inside Return's press it delivers the letters, then marks a converted text it had shown BEFORE them and commits that: k-a-k-i-k-u-k-e and Return gave 書き instead of 書きくけ. The same in UIKit's own `UITextField` when each press costs 60 ms. When all letters had arrived before Return, nothing was lost. | R6 hid custom view E26.ja.idle.none #11667-11673, E26.ja.busy.none #11057-11063; UIKit's field E26.ja.busy.native #11542-11547; right: E26.ja.idle.native #12131-12135 |
 | F75 | Return behind pending Pinyin letters does not commit. It marks the plain letters (`womendou`), and 50 ms later the composition is back (`wo men dou`); the next letter joins it, the next Return commits. The same in UIKit's own field, 2 of 2 each. | R6 hid E26.pinyin.idle.none #21919-21951, E26.pinyin.busy.native #21805-21811 |
+
+## What to do with a Return behind pending letters
+
+R7: `kakikuke` or `nihao` and Return without a pause, then a second word. *Kept* (E28) means that the view did not give
+Return to UIKit: it told UIKit once, committed the marked text by itself and told UIKit again. In E27 the view told UIKit
+first and then gave it the Return. Not counted: E28.ja.stalled.later.1 (the keyboard still typed Latin),
+E28.ja.stalled.later.2 (the app stopped answering, reason unknown), and the text after the Escape in
+E28.ja.stalled.escape.1 and its twin in UIKit's own field (keys repeated).
+
+| # | Fact | Evidence |
+|---|---|---|
+| F76 | Kept Return: the first `tell` brought every pending letter, up to 8, and all of the word was committed: Japanese 16 of 16, Pinyin 18 of 18 Returns with letters pending. A word typed right behind it started a new composition of its own. | R7 hid E28.ja.stalled.at-once.1 #1099-1107, E28.ja.busy.at-once.1 #17950-17990, E28.pinyin.busy.at-once.2 #41007-41053 |
+| F77 | What Pinyin has marked holds U+2006 between syllables (`ni hao`). UIKit takes them out in its own Return (`nihao`); a view that commits the marked text by itself has to do that. | R7 hid E28.pinyin.idle.later.1 #27489; UIKit's Return: E27.pinyin.idle.drain.1 #60354-60358 |
+| F78 | The candidate refresh of a word (F72) can come AFTER its commit and mark the word a second time. Kept Return: 1 of 36 in Japanese, inside the second `tell`, with no letter pending. UIKit's own field, with UIKit's own Return: 3 of 22, 83 to 122 ms after the press. Custom view with Return given to UIKit: 0 of 46. Pinyin: none. | R7 hid E28.ja.busy.at-once.2 #21743-21747; UIKit's field E27.ja.idle.native.1 #52216-52220, E28.ja.idle.escape-native.2 #7689-7693 |
+| F79 | ONE `tell` in Return's press BEFORE `super` cures F74 and F75: UIKit's Return then commits everything, Pinyin without U+2006, and the next letter starts a new composition. Japanese 8 of 8, Pinyin 8 of 8, half of them told by `selectionWillChange`/`selectionDidChange`. Without it, with letters pending: Japanese lost text 2 of 2, Pinyin did not commit 4 of 4. | R7 hid E27.ja.stalled.drain.1 #43683-43694, E27.pinyin.idle.drain.1 #60351-60359; without: E27.ja.stalled.none.1 #42705-42713 |
+| F80 | TWO `tell`s before that `super` break the Return. Japanese does not commit, 4 of 4: the next letter joins the word. Pinyin says `setMarkedText("")`, 4 of 4; the composition came back 3 times, once the text was gone. | R7 hid E27.ja.idle.two.1 #49880-50022, E27.pinyin.stalled.two.1 #57393-57403, came back: E27.pinyin.idle.two.1 #61305-61347 |
+| F81 | UIKit's own field loses the last letter at a pace that is only quick: 60 and 40 ms from key to key gave 柿久k instead of 書きくけ, 2 of 2; 90 ms was right, 1 of 1. Back to back it kept only k or か, 4 of 4. | R7 hid E27.ja.paced-60.native #54458-54462, E27.ja.paced-40.native #55584-55588, E27.ja.stalled.native.1 #46443-46453 |
+| F82 | Escape in Japanese, letters pending or not: UIKit delivers them, then marks the word unconverted (かきくけ). The composition stays open and the next letters join it, nothing is lost. 16 of 16, UIKit's own field included. | R7 hid E28.ja.idle.escape.1 #3818-3823, E28.ja.busy.escape-native.1 #19829-19837 |
+| F83 | Escape in Pinyin behind pending letters does nothing: the letters arrive and the composition goes on, 12 of 12. With no letter pending it cleared the word 2 of 4 times, cleared it and brought it back 38 ms later once, and did nothing once. | R7 hid E28.pinyin.idle.escape.1 #29092-29097, E28.pinyin.paced-60.escape.1 #34070-34073, came back: E28.pinyin.paced-60.escape-native.1 #34768-34772, nothing: E28.pinyin.paced-60.escape.2 #37021 |
 
 ## How compositions end
 
