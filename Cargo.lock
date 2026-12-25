@@ -7390,6 +7390,7 @@ dependencies = [
  "unicode-width",
  "yebisu-et",
  "yebisu-input",
+ "yebisu-input-lab",
  "yebisu-mod-renderer",
  "yebisu-mod-wire",
 ]

@@ -41,6 +41,8 @@ pub(crate) struct InputPort {
     painted: BTreeMap<FieldId, field_paint::FieldPaint>,
     /// Where the press in a field began, for a drag that selects.
     drag_from: usize,
+    /// The Control key is down.
+    control: bool,
     /// What the core asked for while no window was at hand, and the window.
     later: effects::Effects,
     window: Option<AnyWindowHandle>,
@@ -52,6 +54,10 @@ pub(crate) struct InputPort {
     /// TEMPORARY (`foreign`): draws begun, to know when an entity field that
     /// closed is no longer GPUI's text input handler.
     pub(crate) frames: u64,
+    /// A host test that answers `Effect::AskQuiet` itself, and wants to see
+    /// every effect.
+    #[cfg(test)]
+    pub(crate) log: Option<effects::Effects>,
     /// Host tests stand in for UIKit's text view.
     #[cfg(test)]
     pub(crate) view: Option<native::View>,
@@ -69,6 +75,7 @@ impl InputPort {
             pastes: paste::Pastes::default(),
             painted: BTreeMap::new(),
             drag_from: 0,
+            control: false,
             later: effects::Effects::new(),
             window: None,
             keyboard: keyboard::Keyboard::default(),
@@ -76,6 +83,8 @@ impl InputPort {
             keys_down: native::KeysDown::default(),
             foreign: false,
             frames: 0,
+            #[cfg(test)]
+            log: None,
             #[cfg(test)]
             view: None,
         }

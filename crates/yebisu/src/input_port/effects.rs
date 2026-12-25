@@ -25,6 +25,13 @@ impl Smoke {
         }
         cx.notify();
         for effect in waited.into_iter().chain(effects) {
+            #[cfg(test)]
+            if let Some(log) = &mut self.input_port.log {
+                log.push(effect.clone());
+                if effect == Effect::AskQuiet {
+                    continue;
+                }
+            }
             match (effect, window.as_deref_mut()) {
                 (Effect::Send(target, item), _) => self.deliver(&target, item, cx),
                 (Effect::Copy(text), _) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -185,6 +192,11 @@ impl Smoke {
         self.carry_out(effects, Some(window), cx);
     }
 
+    pub(super) fn input_quiet(&mut self, done: Quiet, window: &mut Window, cx: &mut Context<Self>) {
+        let effects = self.with_core(|core, keys| core.quiet(done, keys));
+        self.carry_out(effects, Some(window), cx);
+    }
+
     /// `Core::quiet` from a block of its own on the main queue. Where the core
     /// says so, UIKit is told that the text changed first. An iPad's UIKit
     /// then delivers the text of every press it still has (F7 of
@@ -206,13 +218,8 @@ impl Smoke {
                 }
                 Err(_) => return,
             };
-            cx.update(|window, cx| {
-                this.update(cx, |this, cx| {
-                    let effects = this.with_core(|core, keys| core.quiet(done, keys));
-                    this.carry_out(effects, Some(window), cx);
-                })
-            })
-            .ok();
+            cx.update(|window, cx| this.update(cx, |this, cx| this.input_quiet(done, window, cx)))
+                .ok();
         })
         .detach();
     }

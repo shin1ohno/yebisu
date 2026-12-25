@@ -5,6 +5,7 @@ mod access;
 mod fields;
 mod gaps;
 mod keys;
+mod lab;
 mod native;
 mod recovery;
 pub(crate) mod support;

@@ -79,6 +79,12 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         self.before_input(window, cx);
+        // On a Mac a Control chord comes behind the text typed before it.
+        let control = event.modifiers.control;
+        if control && !std::mem::replace(&mut self.input_port.control, control) {
+            self.input_port.core.control_down();
+        }
+        self.input_port.control = control;
         if self.terminal_has_keys() {
             self.link_hover_modifiers(event, cx);
         }
