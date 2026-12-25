@@ -140,6 +140,7 @@ pub(crate) mod running_only;
 #[cfg(all(test, unix))]
 mod saved_space_tests;
 mod screen;
+mod shift_return;
 #[cfg(all(test, unix))]
 mod space_fleet;
 #[cfg(target_os = "ios")]

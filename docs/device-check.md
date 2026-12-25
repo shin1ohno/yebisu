@@ -1185,6 +1185,12 @@ device, macOS or iPadOS version, the SHA and each result.
    some text and press Control+Return at once: the text arrives complete and
    in order, then the Control+Return key. Repeat with Shift+Return.
 
+6. On the iPad with a hardware keyboard and no on-screen one, on a Herdr 2 host
+   (herdr-app#1454): in Claude Code and in Codex type `a`, Shift+Return, `b`:
+   two lines, nothing is sent; Command+V adds the copied text; Return sends.
+   At a bash and a zsh prompt Shift+Return runs the line, and no `;2;13~`
+   appears.
+
 Known limits (herdr-uikit pull request 49):
 
 - Keypad Enter with Shift or Option stays plain Enter. Keypad Enter with
