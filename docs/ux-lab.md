@@ -226,8 +226,12 @@ them for unknown and shows them whole until both are brought up to date.
 In a low terminal Claude Code closes its empty rows, then leaves out lines at
 the top and says how many. A question of which the terminal hides a part has no
 answers on a card. (In the lab those lines stand above the edge instead:
-`face.rs` says why.) With the facts form the dock keeps 160 points of the terminal
-free above the software keyboard: it takes one line there, and what does not fit
+`face.rs` says why.)
+
+With the facts form the dock asks first what takes a tap and then what takes
+words, but always what the terminal above it asks. While its owner writes there
+it steps aside, and puts the keyboard away afterwards. It keeps 160 points of the
+terminal free above the software keyboard: it takes one line there, and a tap on
 it puts the keyboard away.
 
 `lab.py build --tests` keeps the app's own tests in the lab's program; run it
