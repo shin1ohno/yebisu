@@ -99,7 +99,8 @@ new size to terminals it observes. `headless` comes from the settings file of th
   `BeforeRecording` gap runs from its creation to the attach.
 - While an interruption is open, only its gap may be written; other events wait behind it.
 - One `Output` event holds less than a screen of lines, so that every line stands on the screen of some
-  place.
+  place. The history in front of the core's drawing after an interruption is output, too: it is stored behind
+  the `Paint`, a screen at a time, at the same moment. What the program printed then is not told by it.
 
 Each of these is a `Gap`. `lines: Some(0)` means that certainly nothing was printed: the kernel says that
 the terminal was not written to, the core shows the same screen, whole, once and with nothing after it,
@@ -122,6 +123,38 @@ The last two are audits. They read private or live state, so they may be unavail
 then says that it was not audited, never that it is complete. A screen that changes and could not be
 compared for three intervals gets `Compared` with 0 rows.
 
+### Where a gap starts
+
+At the last moment until which the terminal was certainly heard, whatever the cause: everything that was shown
+before it is recorded or in another gap. An audit's gap starts where the screens were last known to be the same.
+
+- **herdr-core.** One answer proves nothing: the core sends answers before output that waits. So the recorder asks
+  `server.status` once in a second, and again as soon as the answer is read. Two answers next to each other prove
+  that no stream had anything in between, for the core works in one thread. Streams take turns by their number,
+  so one that was passed over had nothing, and a frame of output below 16 KiB was all its stream had. Each of
+  the three holds for streams that have credit, in 0.1.10 to 0.1.13 and in 0.1.23, where I have read it; of
+  another version nothing is concluded, and a gap starts at the last output that was read.
+- The proof is about the moment before the first question, less one second: what a program printed can be under
+  way to the core for that long.
+- A proof counts once another one, or plain output, has followed it. While the core drops output there is nothing
+  for some milliseconds, and then comes its drawing. For a full-screen program that takes the mouse it counts after
+  45 seconds or with the next output, because `read --lines` withholds what it draws, for up to 29 seconds.
+- **Herdr 1.** Everything before a poll that finds the same revision, or before a look whose events are recorded,
+  less one second. What the start of a full-screen program may have cost is said when it ends, or after ten minutes.
+- Nothing is proven of a terminal that is not attached, that is paused, or that has an interruption open.
+- `heard` keeps the moment for the next start. It is replaced every 10 seconds and at the stop, and says only what
+  a crash of the host cannot take back: output that waits for the masks or for a sync holds the moment back.
+  Each moment comes with the number of entries it needs. A recording that has fewer has lost its end; then, and
+  without any word on it, the gap starts one second before the last event (four for Herdr 1). When the clock was
+  set back since, the moment goes back as far; one set forward changes nothing.
+- What came after that moment is not known yet. Once it is two minutes old, the report and `terminals` show a gap
+  from there to now: `recorder_down` while no recorder runs, otherwise `unexplained`.
+- Measured on 2026-12-25 with 0.1.13 on a loaded host: a gap starts 1.4 to 2.7 s before the fault; when the recorder
+  is killed 12 to 17 s before, which the masks and the file cost; 47 to 57 s for a full-screen program that takes
+  the mouse. An idle terminal on Linux with some text on its screen has no open gap, unless the core crashed. The
+  questions cost the core up to 0.1% of a core with 22 idle terminals, and with 20 busy ones less than the
+  measurement can tell (0.4%); `heard` writes 3 KB/s.
+
 ### Effect on the host
 
 Budget with 20 terminals: at most 2% of one core at 2 KiB/s for each, 200 MB of memory, and no measurable
@@ -129,7 +162,10 @@ change in the programs. Not met yet, measured
 on 2026-12-25 with real screens of agents: 4.0 to 5.5% at 2 KiB/s, 10 to 11% at 8 KiB/s, most of it for the masks. An open
 terminal of 200x120 takes about 3 MB; the service may use a quarter of the host's memory. A program printing flat out runs 19 to 34% longer with any
 viewer attached to 0.1.13, the recorder included (measured, 53 MB of output); at 64 KB/s for each of
-20 terminals the core's extra work was 0.06 CPU seconds in 8 seconds.
+20 terminals the core's extra work was 0.06 CPU seconds in 8 seconds. With the search index, about a quarter of
+the recorder's work, it was 5.1% and 10.2%, and 210 to 240 MB at the most. On the disk that is 75 and 250 MB an
+hour; a simulated night of 8 hours, in which twenty terminals worked for two thirds of the time, took 120 MB, and its
+report 5 seconds.
 
 ## Masking
 
@@ -168,20 +204,28 @@ Root: `${XDG_STATE_HOME:-~/.local/state}/yebisu-recorder/`, mode 0700, every fil
 host.json                 host id, format version; the write lock is held on it
 key                       32 random bytes, base64; wraps the terminal keys
 mask.key                  HMAC key of the masking tags
-config.toml               retention, size limit, excluded paths, names and sessions
+config.toml               retention, size limit, import, excluded paths, names and sessions
 terminals/<uid>/key       this terminal's random key, wrapped by `key`
 terminals/<uid>/meta      its record and state, sealed
 terminals/<uid>/<n>.seg   sealed segments, n = 0, 1, 2 ...
 terminals/<uid>/live      the unfinished segment: sealed blocks, appended
 terminals/<uid>.<moment>.damaged/   what did not read; kept for `replay_days`, forgotten with its terminal
 changes                   the list of files that `list` answers from
+heard                     until when each terminal was certainly heard, and what that rests on
 text/<from>-<to>-<id>.idx search index files, sealed with `key`
-journal                   the recorder's own life: starts, stops, heartbeats, losses, deletions
+journal                   the recorder's own life: starts, the moments in `heard` at each start, stops,
+                          heartbeats, losses, deletions
 control.sock              for `status`, `pause`, `resume`, `forget`
 ```
 
-The import keeps its own state file and a lock file beside it, both 0600 and never inside `.claude` or
-`.codex`. The state holds masked titles, directories and commands, and digests in place of paths.
+The import keeps its own state file, `import`, and a lock file beside it, both 0600 and never inside `.claude` or
+`.codex`. The state holds masked titles, directories and commands, and digests in place of paths. Past and new
+session records are taken in, in the background and with rests, only while `import = true` in `config.toml`; the
+default is `false`, and `install` says so.
+
+An index file is `head as JSON, content`. The head stays on the host and names for every terminal in it the
+segments (or the bytes of a session record) that the text is from, and the terminal's record: text is kept longer
+than recordings, and has to say whose it is.
 
 A **segment** is a stretch of one terminal that replays on its own.
 
@@ -203,8 +247,8 @@ body   one zstd frame of entries (`event_code`); the first is a `Record`, the se
   with a `Gap` of cause `unexplained` and a blank screen between. **Whole appends missing at
   the end do not show**, and a crash of the host can leave just that. Therefore every restart leads to a
   `Gap` up to the restart, also when `live` is undamaged; only the proof above can say that nothing is
-  missing. The gap starts at the last moment read. The journal's later signs of life do not shorten it,
-  because they do not say that the recorder was still connected to this terminal's core.
+  missing. It starts at the moment in `heard`. The journal's signs of life do not shorten it, because they do
+  not say that the recorder was still connected to this terminal's core.
 - What is recorded is in `live` within 1 second and synced within 5. After a restart or a gap nothing is
   written until the gap and the drawing after it are complete, because entries without them would look
   whole. The masks can hold that drawing for up to 10 seconds. `status` names the last moment that can be
@@ -245,13 +289,13 @@ without the app's dependencies, and runs `install`. Running it again brings a ne
 | `install [--dry-run]`, `uninstall [--forget-everything]` | The user service, keys and safe defaults; one command, no root. `uninstall` refuses while a recorder still runs. |
 | `status [--json]` | What is recorded, how much is stored, the losses of the last 24 hours. The JSON has `recording` and the daemon's `pid`. |
 | `pause`, `resume`, `forget` `<terminal>` | One terminal, by address, name or uid. |
-| `terminals [--from T] [--to T] --json` | One line each: uid, record, first and last moment, segments, gaps. `record` has `core`, `address` and `created`; `gaps` is a list of `{cause, from, to, lines}`. A terminal known only by a gap is listed too. |
+| `terminals [--from T] [--to T] --json` | One line each: uid, record, first and last moment, segments, gaps. `record` has `core`, `address` and `created`; `gaps` is a list of `{cause, from, to, lines}`. A terminal known only by a gap is listed too, and with `state: text` one of which only text is left, session records included. |
 | `report --from T --to T [--json]` | The report, as text or as JSON. |
-| `search [--limit N] --json -- <words>` | One line per hit: `uid, at, seq, until, text, from, to`. |
+| `search [--limit N] --json -- <words>` | One line per hit: `uid, at, seq, until, text, from, to`, where `from` and `to` are the bytes of `text` that matched, and `origin, replays, name`. What is not in an index file yet is searched too. |
 | `screen <uid> <at> [<seq>]` | The replayed screen at that place, as text. |
 | `export <uid> <dir>` | Segments in the clear, the unfinished one included, for tests and for the try-it page. |
 | `verify [--json]` | Reads everything: digests, missing numbers, undeclared holes. |
-| `import [--dry-run]` | Takes in existing session records now instead of in the background. Only one process imports at a time; a second one is refused with a reason. |
+| `import [--dry-run]` | Takes in existing session records now instead of in the background. A running recorder does it, also when the settings do not allow the import in the background. Only one process imports at a time; a second one is refused with a reason. |
 | `serve` | The sync service on stdin and stdout. |
 
 `T` is milliseconds since the epoch or `YYYY-MM-DDTHH:MM`. JSON output is one object per line and only
@@ -298,6 +342,18 @@ has `>` and `|` where the query has them, and those hits come first.
 Text goes into immutable index files, newest first. Each is searched alone, so new text is a new small
 file and files merge in the background on the host; the iPad only receives and reads them.
 
+- Every closed segment becomes a small file. Its lines come from a new extractor that first reads the segments
+  before it, at least 10 seconds of them, and leaves their lines out. At the end of each segment everything is
+  written that is decided; what may still grow comes with the next one. A segment that nothing has followed for
+  20 seconds is written whole, for its screen may stand for days.
+- Sixteen files below 1 MiB become one, and 24 below 24 MiB, of at most about 64 MB of text. Text is thus written
+  three times. Files whose text lies between that of others go with them, so that a terminal's lines stay in order.
+  A match that runs over the end of a file is found once the files are merged.
+- An index file takes 70 to 95% of its text, small ones up to 150%: a year of 5 GB needs up to 4.8 GB on the iPad.
+- There is one hit for each line in which a match ends, and hits whose signs agree come first.
+- A file with the text of a forgotten terminal is written anew. In a recorder that runs this can take minutes; the
+  search leaves the terminal out from the first moment on.
+
 - A result is a line with its place, the terminal's title and program, and the matched part.
 - One hit for each line in which a match ends. Hits whose signs `>` and `|` stand as typed come first, then the
   newest. At equal words the caller puts a terminal's hit before an imported record's: the file does not.
@@ -308,7 +364,7 @@ file and files merge in the background on the host; the iPad only receives and r
 - Imported session records (Claude Code, Codex) are text with origin `claude_record` or `codex_record`.
   They open as text, not as a replay. When a terminal recording shows the same words, it comes first.
   At most 1 GiB of one record file, unpacked, and 16 MiB of one line are read. What is missing from a known
-  record is an `Unread` fact at its place; directories that could not be looked at, and files removed before
+  record is said by a line at its place; directories that could not be looked at, and files removed before
   they were read to the end, are in the journal. An edit of a record is followed when its file did not grow
   or was replaced. An edit in the middle that comes together with new lines is not noticed.
 
@@ -335,6 +391,7 @@ that it did. What happened inside a gap is given as a range.
   while one of them works, that stretch is a row of its own, above all others.
 - **Recording gaps** are shown in the report, never left out. Gaps of under a second at the start of a
   terminal share one line that says how many there are and how long the longest is.
+  A pause that is not over is in no recording yet and is shown all the same.
 - **Evidence** is `(place, quote, by)`. Before a row leaves the host the place is replayed. With `by: screen`
   the quote must be on that screen and must contain the words of the fact. Exit codes, a program's own status
   and silence are on no screen: `by` names that source, and the quote, which may be empty, only shows what
@@ -350,8 +407,8 @@ and pulls. Frames are `length u32 LE, kind u8, payload`; requests are JSON, file
 
 | Request | Answer |
 | --- | --- |
-| `hello {version}` | host id, recorder version, now, state |
-| `report {from, to}` | the report, first of all requests in the morning |
+| `hello {version}` | host id, recorder version, now, state; `paused_terminals` names those that are paused |
+| `report {from, to}` | the report, first of all requests in the morning. Unfinished segments that it points into are closed, if they are older than 20 seconds, so that the next `list` has them |
 | `list {after}` | changes since the cursor: files added, files gone, terminals forgotten |
 | `get {file, offset, len}` | at most 256 KiB, in the clear inside SSH |
 | `control {pause, resume, forget, terminal}` | the new state |
