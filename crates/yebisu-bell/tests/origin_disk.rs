@@ -203,8 +203,7 @@ async fn an_applied_answer_is_reported_even_if_its_line_is_not_written() {
     assert_eq!(rig.closed().await.1, Closed::Answered);
     rig.stop.send(true).unwrap();
     let last = write(&mut disk).await;
-    assert_eq!(last[..3], owed[..]);
-    assert_eq!(last[3..], [Event::Stop {}]);
+    assert_eq!(last, owed);
     soon(rig.task).await.unwrap().unwrap();
 }
 
@@ -229,15 +228,12 @@ async fn a_stop_waits_for_the_answer_on_its_way_and_withdraws_the_rest() {
     let question = open.card.question;
     let (by, reason) = (EndedBy::AgentGone, Closed::Withdrawn);
     assert_eq!(
-        written[written.len() - 2..],
-        [
-            Event::Resolved {
-                question,
-                by,
-                reason
-            },
-            Event::Stop {}
-        ]
+        written.last(),
+        Some(&Event::Resolved {
+            question,
+            by,
+            reason
+        })
     );
     let late = rig.origin.answer(rig.phone.press(&open.card, "c1"));
     assert_eq!(soon(late).await, Outcome::HostUnreachable);
@@ -337,7 +333,6 @@ async fn the_origin_ends_with_its_last_handle() {
     let (unused, _) = yebisu_bell::origin::OriginHandle::new(origin_support::HOST);
     drop(std::mem::replace(&mut rig.origin, unused));
     soon(rig.task).await.unwrap().unwrap();
-    assert_eq!(events(&rig.temp.state()).last(), Some(&Event::Stop {}));
     while let Ok(event) = rig.events.try_recv() {
         assert!(!matches!(event, OriginEvent::Asked(_)));
     }

@@ -321,12 +321,13 @@ async fn changes_are_cut_line_by_line() {
         base: "main".to_owned(),
         total: 3,
         truncated: false,
-        files: vec![file("a.rs", 10), file("b.rs", 5_000), file("c.rs", 10)],
+        files: vec![file("a.rs", 10), file("b.rs", 40_000), file("c.rs", 10)],
     };
     rig.origin.seen.lock().unwrap().changes = all;
     let path = format!("/v1/questions/{}/changes", card.question);
     let reply = rig.client.get(&path, &phone.token).await;
-    assert!(reply.body.len() <= 64 * 1024);
+    // Far more than other replies may have, and still a limit.
+    assert!(reply.body.len() > 64 * 1024 && reply.body.len() <= 1_258_291);
     let cut = reply.ok();
     assert_eq!(
         (&cut["v"], &cut["total"], &cut["truncated"]),

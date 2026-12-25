@@ -93,8 +93,7 @@ async fn an_answer_reaches_the_agent_that_asked() {
             "handed_over",
             "answer_decided",
             "resolved",
-            "resumed",
-            "stop"
+            "resumed"
         ]
     );
     // Identifiers and times only.
