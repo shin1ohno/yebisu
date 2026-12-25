@@ -47,8 +47,207 @@ enum Strings {
     // MARK: Screens (part SCREENS)
 
     static let questions = "質問"
-    static let noQuestions = "待っているエージェントはありません。"
-    static let notPaired = "ホストとペアリングしてください。"
+
+    // The list
+    static let waitingQuestions = "回答を待っている質問"
+    static let recentResults = "最近の結果"
+    static let noAgents = "エージェントは動いていません。"
+    static let hostUnreachable = "接続できません"
+    static let answerAtTerminal = "端末で回答してください"
+    static let sendingMark = "回答を送信中"
+    static let undecidedMark = "結果を確認できません"
+    static let needsPerson = "要本人確認"
+    static let pickQuestion = "一覧から質問を選んでください。"
+    static let settings = "設定"
+    static let pairAgain = "ペアリングをやり直す"
+    static let unknownQuestion = "質問"
+
+    static func empty(_ list: EmptyList) -> String {
+        switch list {
+        case .loading: "質問を読み込んでいます。"
+        case .unknown: "ホストに接続できないため、待っているエージェントがあるか分かりません。"
+        case .atTerminal: "アプリから回答できる質問はありません。端末で回答を待っているエージェントがあります。"
+        case .hidden: "表示できる質問はありません。"
+        case .nobodyWaits: "待っているエージェントはありません。"
+        case .nobodyWaited: "最後に接続できた時点では、待っているエージェントはありませんでした。"
+        }
+    }
+
+    static func state(_ state: AgentState) -> String {
+        switch state {
+        case .waiting: "待っています"
+        case .finished: "完了"
+        case .working: "作業中"
+        case .idle: "待機中"
+        case .unknown: "不明"
+        }
+    }
+
+    static func notice(_ notice: FeedNotice) -> (title: String, detail: String) {
+        switch notice {
+        case .notPaired: ("このデバイスは登録されていません", "ペアリングをやり直してください。")
+        case let .offline(age): ("ホストに接続できません", shownAge(age) + "つながると自動で更新します。")
+        case let .connecting(age): ("ホストに接続しています", shownAge(age))
+        case let .refused(count): ("確認できない質問が\(count)件あります", "内容を確認できないため表示していません。端末で回答し、アプリとホストの版を確認してください。")
+        case .missing: ("まだ表示していない質問があります", "下に引いて更新してください。")
+        }
+    }
+
+    private static func shownAge(_ ms: UInt64?) -> String {
+        ms.map { $0 < 60_000 ? "" : "表示は\(Age.words($0))の内容です。" } ?? ""
+    }
+
+    // One question
+    static let nextQuestion = "次の質問"
+    static let loadingQuestion = "質問を読み込んでいます"
+    static let cannotLoadQuestion = "質問を読み込めません"
+    static let retry = "もう一度試す"
+    static let wholeText = "全文"
+    static let loadingWhole = "全文を読み込んでいます"
+    static let loadingBeforeAllow = "全文を読み込むと許可できます。"
+    static let noWholeText = "全文を読み込めないため、許可できません。"
+    static let readBeforeAllow = "全文を最後まで表示すると許可できます。"
+    static let presenceNext = "許可するには本人確認が必要です。"
+    static func lastingNeeds(_ label: String) -> String { "「\(label)」を選ぶには、全文の表示と本人確認が必要です。" }
+    static let moreBelow = "下に続きがあります。"
+    static let presenceHint = "本人確認が必要です"
+    static let grave = "注意が必要な操作です"
+    static let severalPicks = "複数選べます"
+    static let ownWords = "自分の言葉で回答"
+    static let replyInstead = "許可せずに指示を返す"
+    static let replyToPlan = "計画への指示を返す"
+    static let reply = "返信を入力"
+    static let replyToAll = "全体に自分の言葉で回答"
+    static let send = "送信"
+    static let sendAnswer = "回答を送信"
+    static let clearWords = "入力を消す"
+    static let wordsFirst = "入力した文を送るか消すと、選択肢を選べます。"
+    static let sending = "回答を送っています"
+    static let askAgain = "もう一度確認する"
+    static let refreshNow = "最新の状態を読み込む"
+    static let cannotAnswerNow = "今は回答できません"
+    static let hostAway = "エージェントのホストに接続できません。つながると回答できます。"
+    static let terminalOnly = "この質問はアプリから回答できません。端末で回答してください。"
+    static let questionOver = "この質問にはもう回答できません。"
+    static let addedLine = "追加"
+    static let removedLine = "削除"
+
+    static func gap(_ lines: Int) -> String { "空行 ×\(lines)" }
+    static func unanswered(_ part: String) -> String { part.isEmpty ? "すべての質問に回答してください。" : "「\(part)」に回答してください。" }
+
+    // Pairing
+    static let pairing = "ペアリング"
+    static let lost = "このデバイスの登録はホスト側で解除されています。もう一度ペアリングしてください。"
+    static let replacesPairing = "新しくペアリングすると、今の登録は置き換えられます。"
+    static let pairIntro = "ホストで「yebisu-bell pair」を実行し、表示されたQRコードを読み取ってください。コードは1分間だけ有効です。"
+    static let scan = "カメラで読み取る"
+    static let pasteCode = "コードを貼り付ける"
+    static let pasteHint = "カメラを使えないときは、ホストに表示されたリンクを貼り付けてください。"
+    static let codePlaceholder = "https://…/pair#t=…"
+    static let pairWithCode = "このコードでペアリング"
+    static let localNetwork = "ローカルネットワークの使用を求められたら「許可」を選んでください。同じネットワークのホストに接続するために必要です。"
+    static let connecting = "ホストに接続しています"
+    static let compareDigits = "ホストに同じ番号が表示されていることを確かめ、ホスト側で承認してください。"
+    static let otherDigits = "番号が違うときは、ホスト側で拒否してください。"
+    static let waitingForHost = "ホスト側の確認を待っています"
+    static let digits = "確認番号"
+    static let cancel = "中止"
+    static let pairingFailed = "ペアリングできませんでした"
+    static let cameraDenied = "カメラの使用が許可されていません。iOSの設定で許可するか、下の欄にリンクを貼り付けてください。"
+    static let noCamera = "カメラを使えません。下の欄にリンクを貼り付けてください。"
+    static let viewfinder = "カメラの映像"
+    static let locked = "再起動した後は、ロックを一度解除してから開いてください。"
+
+    // Settings
+    static let hosts = "ホスト"
+    static let hub = "ペアリング先"
+    static let address = "アドレス"
+    static let connectionTitle = "接続"
+    static let connected = "接続済み"
+    static let notConnected = "接続できません"
+
+    static func connection(_ status: HubFeed.Status) -> String {
+        switch status {
+        case .online: connected
+        case .connecting: "接続中"
+        case .offline: notConnected
+        case .notPaired: "登録されていません"
+        }
+    }
+
+    static let thisDevice = "このデバイス"
+    static let deviceNumber = "登録番号"
+    static let deviceNumberHint = "番号の先頭の8文字です。ホストで「yebisu-bell devices」を実行すると、登録されているデバイスを確認できます。"
+    static let watch = "Apple Watch"
+    static let watchNone = "このiPhoneとペアリングされているApple Watchはありません。"
+    static let watchNoApp = "Apple Watchにこのアプリが入っていません。iPhoneの「Watch」アプリからインストールしてください。"
+    static let watchReady = "Apple Watchでこのアプリを開くと登録できます。このアプリを開いたまま、iPhoneで本人確認をしてください。"
+    static let watchUnknown = "Apple Watchの状態を確認できません。"
+    static let notices = "通知"
+    static let openSettings = "iOSの設定を開く"
+    static let allowNotices = "通知を許可する"
+    static let noticesAllowed = "通知の許可"
+    static let timeSensitive = "即時通知"
+    static let lockScreen = "ロック画面に表示"
+    static let previewsTitle = "プレビューを表示"
+    static let scheduledSummary = "時刻指定要約"
+    static let pleaseCheck = "確認が必要"
+    static let previewHint = "ロック画面で質問を読むには、「プレビューを表示」を「常に」にしてください。ほかの設定では、ロックを解除するまで質問が隠れます。「常に」にすると、ロック中の画面を見た人も質問を読めます。"
+    static let summaryHint = "「設定」→「通知」に「通知を要約」があるときは、このアプリをオフにしてください。要約された文は、エージェントの質問と違う意味になることがあります。"
+
+    static func onOff(_ isOn: Bool) -> String { isOn ? "オン" : "オフ" }
+
+    static func alerts(_ alerts: NoticePermissions.Alerts) -> String {
+        switch alerts {
+        case .notAsked: "未確認"
+        case .denied: "許可していません"
+        case .allowed: "許可済み"
+        }
+    }
+
+    static func previews(_ previews: NoticePermissions.Previews) -> String {
+        switch previews {
+        case .always: "常に"
+        case .whenUnlocked: "ロックされていないときのみ"
+        case .never: "しない"
+        }
+    }
+
+    static let deliveryPage = "通知が届いているか確認する"
+    static let otherHub = "別のホストとペアリング"
+    static let unpair = "このデバイスの登録を解除"
+    static let unpairQuestion = "登録を解除しますか？"
+    static let unpairDetail = "質問が届かなくなり、このデバイスに保存した質問と鍵を削除します。"
+    static let unpaired = "登録を解除しました"
+
+    static func unpairedHereOnly(_ number: String) -> String {
+        "ホストには伝えられませんでした。ホストで「yebisu-bell devices」を実行し、番号が\(number)で始まるデバイスを「yebisu-bell revoke」で削除してください。"
+    }
+
+    static let ok = "OK"
+
+    // Delivery
+    static let delivery = "通知の到着"
+    static let lastPush = "最後に届いた通知"
+    static let none = "まだありません"
+    static let delay = "届くまでの時間"
+    static let unknown = "不明"
+    static let opened = "内容の読み取り"
+    static let openedYes = "成功"
+    static let openedNo = "失敗"
+    static let openedNoHint = "届いた通知を開けませんでした。続くときは、ペアリングをやり直してください。"
+    static let registration = "Appleへの登録"
+    static let alertToken = "通知"
+    static let activityToken = "ライブアクティビティ"
+    static let tokenYes = "登録済み"
+    static let tokenNo = "未登録"
+    static let registeredAt = "ホストへ伝えた時刻"
+    static let receiptsWaiting = "ホストへ未送信の受信記録"
+    static let lastProblem = "最後のエラー"
+    static let noProblem = "ありません"
+    static let testHint = "ホストで「yebisu-bell ask-test」を実行すると、害のない質問が届きます。"
+
+    static func count(_ number: Int) -> String { "\(number)件" }
 
     // MARK: Watch link (part NOTICES)
 

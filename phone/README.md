@@ -20,6 +20,7 @@ python3 -I tools/app-icons.py --check                # icons still match assets/
 | `Shared/Intents` | app, widgets | the button of the Live Activity |
 | `Shared/Answering` | app | `Bell` (the one session), `AnswerService`, `NoticeBoard`, `Ground` |
 | `App` | app | `AppDelegate`, `AppState`, screens |
+| `App/Screens` | app | the pages; what they allow is decided in `BellKit/Pages` |
 | `Notifications`, `Widgets`, `Watch`, `UITests` | their own | |
 
 A target's texts are in its `Strings.swift`; permission questions are in `project.yml`.
@@ -31,6 +32,10 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
   `AppState`: it is made when a window appears.
 - One process writes the inbox: the app, through `HubSession`. The extension adds a push with
   `QuestionStore.add`, readers use `QuestionStore.current(keys:)`.
+- A button that answers holds the card it was drawn for, never "the current one", and takes
+  presses only after that card has been on the screen for half a second (`QuestionScreen`).
+- Text of an agent is drawn with `Text(verbatim:)`: it is never markup. The page of a question
+  shows all of it, in the lines of `ShownText`.
 - A new file API or `UserDefaults` in a target needs a line in that target's
   `PrivacyInfo.xcprivacy`.
 
@@ -39,3 +44,16 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 `-sample SCENE` shows fixed data and never uses a network; the scenes are the cases of
 `SampleScene`. The hub behind it is `SampleHub`, which speaks the real API, so everything above
 the transport runs as it does for the owner. `-pairLink URL` pairs at once.
+
+## UI tests
+
+`UITests` run the pages against the scenes, on an iPhone and an iPad, and keep a named
+screenshot of each (`iphone-list`, `ipad-detail-approval`, ...) in the result bundle:
+
+```sh
+xcodebuild test -project YebisuPhone.xcodeproj -scheme YebisuPhone \
+  -destination 'platform=iOS Simulator,name=NAME' -resultBundlePath out.xcresult
+xcrun xcresulttool export attachments --path out.xcresult --output-path screenshots
+```
+
+They say nothing about a real host, Face ID, a real input method or the camera.
