@@ -10,8 +10,8 @@ fn busy() -> Value {
     json!({ "type": "active", "activeFlags": [] })
 }
 
-fn none() -> HashMap<&'static str, usize> {
-    HashMap::new()
+fn none() -> HashSet<&'static str> {
+    HashSet::new()
 }
 
 fn raw(number: u64) -> Raw {
@@ -41,7 +41,7 @@ async fn a_thread_is_joined_while_it_waits_and_left_when_nothing_is_open() {
 
     threads.status("t", &busy());
     // What became of an answer is still to be heard.
-    assert!(threads.due(&HashMap::from([("t", 1)])).is_empty());
+    assert!(threads.due(&HashSet::from(["t"])).is_empty());
     let (_, (method, _)) = threads.due(&none()).remove(0);
     assert_eq!(method, "thread/unsubscribe");
     assert!(threads.is_empty());
@@ -94,6 +94,9 @@ async fn the_newest_changes_of_an_item_count_and_there_is_an_end_to_them() {
     let thread = threads.get("t").unwrap();
     assert_eq!(thread.changes.len(), MAX_CHANGES);
     assert_eq!(thread.change("a"), None);
+    threads.change_ended("t", "0");
+    assert_eq!(threads.get("t").unwrap().change("0"), None);
+    assert_eq!(threads.get("t").unwrap().change("1"), Some(&json!([1])));
 }
 
 #[tokio::test(start_paused = true)]

@@ -14,14 +14,17 @@ use super::{
     Context, Error, Result,
     frames::Writer,
     outcome::End,
-    question::{Check, Question, Study},
+    question::{Check, Question, Stage, Study},
     seats::Seat,
     threads::{Raw, Threads},
     wire::{Id, Incoming},
 };
 use crate::source::SourceEvent;
 use serde_json::{Value, json};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use tokio::{
     sync::mpsc,
     task::JoinSet,
@@ -29,8 +32,10 @@ use tokio::{
 };
 use yebisu_bell_core::desk::Closed;
 
-/// While something is open. Answers and messages do not wait for it.
+/// Between two looks at the time limits, while an answer is on its way or a
+/// thread is being joined, and otherwise. Answers and messages wait for neither.
 const TICK: Duration = Duration::from_millis(100);
+const SLOW_TICK: Duration = Duration::from_secs(1);
 /// Threads asked about after connecting.
 const MAX_LOADED: usize = 512;
 
@@ -124,9 +129,12 @@ impl Connection {
             },
         });
         self.call("initialize", hello, Asked::Hello).await?;
-        let mut tick = Instant::now() + TICK;
+        let mut last = Instant::now();
         loop {
             let busy = !self.threads.is_empty() || !self.questions.is_empty();
+            let sent = |question: &Question| matches!(question.stage, Stage::Sent(_));
+            let hurry = self.threads.are_joining() || self.questions.values().any(sent);
+            let tick = last + if hurry { TICK } else { SLOW_TICK };
             tokio::select! {
                 // The end of a question before an answer to it.
                 biased;
@@ -139,7 +147,7 @@ impl Connection {
                 (id, taken) = flow::taken(&mut self.questions) => self.taken(&id, taken),
                 () = self.context.events.closed() => return Ok(()),
                 () = sleep_until(tick), if busy => {
-                    tick = Instant::now() + TICK;
+                    last = Instant::now();
                     self.tick().await?;
                 }
             }
@@ -255,7 +263,10 @@ impl Connection {
                     if let Some(changes) = item.get("changes") {
                         self.threads.changes(thread, name, changes.clone());
                     }
-                } else if let Some(end) = End::of(text(item, "status")) {
+                    return;
+                }
+                self.threads.change_ended(thread, name);
+                if let Some(end) = End::of(text(item, "status")) {
                     self.item_ended(thread, name, end).await;
                 }
             }
@@ -273,10 +284,8 @@ impl Connection {
         if self.threads.is_empty() {
             return Ok(());
         }
-        let mut asking: HashMap<&str, usize> = HashMap::new();
-        for question in self.questions.values() {
-            *asking.entry(&question.thread).or_default() += 1;
-        }
+        let questions = self.questions.values();
+        let asking: HashSet<&str> = questions.map(|question| &*question.thread).collect();
         for (thread, (method, params)) in self.threads.due(&asking) {
             let asked = match method {
                 "thread/resume" => Asked::Join(thread),

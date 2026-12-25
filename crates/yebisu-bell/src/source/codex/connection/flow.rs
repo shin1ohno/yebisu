@@ -22,8 +22,9 @@ use yebisu_bell_core::{
 
 /// Requests kept at once, answered ones included until the server says so.
 const MAX_QUESTIONS: usize = 128;
-/// Between two looks at which terminals are still there.
-const LOOK: Duration = Duration::from_secs(2);
+/// Between two looks at which terminals are still there. Another one comes right
+/// before an answer leaves.
+const LOOK: Duration = Duration::from_secs(5);
 /// A thread that waits for nobody for this long has no open question. The
 /// server's messages about both take different ways, so they can cross.
 const CALM: Duration = Duration::from_millis(700);
@@ -320,7 +321,10 @@ impl Connection {
         for id in calm {
             self.resolved(&id).await;
         }
-        let shown = |question: &Question| matches!(question.stage, Stage::Open(_));
+        let shown = |question: &Question| match &question.stage {
+            Stage::Open(open) => !open.seats.is_empty(),
+            _ => false,
+        };
         if now >= self.next_look && self.questions.values().any(shown) {
             self.next_look = now + LOOK;
             let look = self.context.seats.clone();

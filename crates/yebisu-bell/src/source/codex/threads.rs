@@ -5,7 +5,7 @@
 use super::{question::Home, wire::Id};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashSet},
     path::PathBuf,
     time::Duration,
 };
@@ -15,8 +15,9 @@ use tokio::time::Instant;
 const MAX_THREADS: usize = 256;
 /// Requests kept while the thread's folder is still being asked for.
 const MAX_EARLY: usize = 16;
-/// File changes kept per thread. One request names one of them.
-const MAX_CHANGES: usize = 32;
+/// File changes kept per thread, each until it has ended. One request names one
+/// of them.
+const MAX_CHANGES: usize = 8;
 /// Between two tries to join. A thread cannot be joined before its first turn
 /// has begun, and a reply can be too large to be read.
 const AGAIN: Duration = Duration::from_millis(250);
@@ -149,9 +150,16 @@ impl Threads {
         thread.changes.push((item.to_owned(), changes));
     }
 
+    /// The change is made or refused.
+    pub(super) fn change_ended(&mut self, thread: &str, item: &str) {
+        if let Some(thread) = self.0.get_mut(thread) {
+            thread.changes.retain(|(known, _)| known != item);
+        }
+    }
+
     /// What is due: threads to join, and threads to leave that no question in
     /// `asking` belongs to.
-    pub(super) fn due(&mut self, asking: &HashMap<&str, usize>) -> Vec<(String, Call)> {
+    pub(super) fn due(&mut self, asking: &HashSet<&str>) -> Vec<(String, Call)> {
         let now = Instant::now();
         let mut calls = Vec::new();
         self.0.retain(|name, thread| {
@@ -167,7 +175,7 @@ impl Threads {
                 }
                 params
             };
-            let needed = thread.waits || asking.contains_key(name.as_str());
+            let needed = thread.waits || asking.contains(name.as_str());
             match thread.joined {
                 Joined::No if thread.waits => {
                     if thread.next_try.is_none_or(|next| now >= next) {
@@ -192,6 +200,13 @@ impl Threads {
     /// Whether there is anything to look after.
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether one is still to be joined.
+    pub(super) fn are_joining(&self) -> bool {
+        self.0
+            .values()
+            .any(|thread| !matches!(thread.joined, Joined::Yes))
     }
 }
 

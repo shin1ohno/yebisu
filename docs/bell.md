@@ -46,6 +46,10 @@ Question text is sealed to each device's key before it leaves the hub.
 - **A waiting hook instead of typed keys for Claude Code**: the answer goes to
   the output of the one process that asked. It cannot reach another question.
   Keys typed into a terminal reach whatever has the focus at that moment.
+- **A second client instead of a hook for Codex**: Codex runs its hooks before
+  it draws the prompt, so a waiting hook would hide it. Its shared app server
+  takes one answer per request from any client
+  ([bell-codex.md](bell-codex.md)).
 - **Copied, not linked, server parts**: the fork's phone server is private to
   its crate and starts the whole other application. Copies are listed in
   `PROVENANCE.tsv`.

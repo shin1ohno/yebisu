@@ -221,7 +221,7 @@ HTTP status is 200 for every decided answer, including refusals.
 | Channel | Binding | Proof of `applied` | Used for |
 |---|---|---|---|
 | `hook` | the waiting hook process of one Claude Code permission request | the session transcript names `hook` as the source of that call's decision, or `PostToolUse` follows a decision nobody else could have made | Claude Code |
-| `codex` | one server request of the Codex app server | `serverRequest/resolved` for that request | Codex with its shared daemon |
+| `codex` | one server request on one connection to the Codex app server | `serverRequest/resolved` for that request, and what follows agrees: the call ran or was declined, or the thread's file has these answers | Codex with its shared daemon |
 | `screen` | re-read screen, then one key at a time | the question left the screen | everything else, off by default |
 
 An agent may have several open questions at once: parallel tool calls each ask

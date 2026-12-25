@@ -37,7 +37,7 @@ use yebisu_bell_core::{
 };
 
 pub const THREAD: &str = "00000000-0000-4000-8000-000000000001";
-const PATIENCE: Duration = Duration::from_secs(5);
+const PATIENCE: Duration = Duration::from_secs(12);
 
 pub async fn soon<T>(what: &str, work: impl Future<Output = T>) -> T {
     match timeout(PATIENCE, work).await {
