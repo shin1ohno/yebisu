@@ -1,5 +1,5 @@
 use super::{label, state::*, *};
-use crate::core::ask::{Choice, Press};
+use crate::core::ask::{Choice, Facts, Note, Press};
 use crate::shell::sidebar::{AgentRow, agent_icon::AgentIcon};
 
 fn agent(pane: &str) -> AgentIdentity {
@@ -184,6 +184,54 @@ fn short_words_never_hide_what_makes_an_answer_dangerous() {
     assert_eq!(words, ["Allow it. Use /tmp", "Allow it. Use /home"]);
     let whole = label::labels(&choices(&["Yes, proceed (y)", "No, stop (esc)"]), false);
     assert_eq!(whole, ["Yes, proceed", "No, stop"]);
+}
+
+#[test]
+fn one_word_stands_for_the_same_answer_everywhere() {
+    let claude = [
+        "Yes",
+        "Yes, and don’t ask again for: git push *",
+        "Yes, and switch to auto mode · auto mode handles these prompts for you",
+        "No",
+    ];
+    let words = label::verbs(&choices(&claude));
+    assert_eq!(words, ["Allow", "Always allow…", "Auto mode…", "Deny"]);
+    let codex = [
+        "Yes, proceed (y)",
+        "Yes, and don't ask again for these files (a)",
+        "No, and tell Codex what to do differently (esc)",
+    ];
+    assert_eq!(
+        label::verbs(&choices(&codex)),
+        ["Allow", "Always allow…", "Deny"]
+    );
+    // What is not known keeps its words.
+    assert_eq!(
+        label::verbs(&choices(&["SQLite", "Redis"])),
+        ["SQLite", "Redis"]
+    );
+}
+
+#[test]
+fn a_command_too_long_for_a_card_is_read_in_the_whole_question() {
+    let facts = |command: &str, notes: usize| Facts {
+        verb: "Run",
+        subject: vec![command.to_owned()],
+        place: None,
+        notes: vec![Note::Change("1 + a".into()); notes],
+    };
+    let design = design::Design {
+        question_lines: 4,
+        ..design::Design::default()
+    };
+    let form = |facts, expanded| facts::Form::of(facts, &design, 600., expanded);
+    let left = |form: Option<facts::Form>| form.map(|form| form.shown().left);
+    assert_eq!(left(form(facts("cargo test", 4), false)), Some(0));
+    assert_eq!(left(form(facts("cargo test", 9), false)), Some(5));
+    assert_eq!(left(form(facts("cargo test", 9), true)), Some(0));
+    // Twelve rows of 58 characters.
+    assert_eq!(left(form(facts(&"x".repeat(600), 0), false)), Some(0));
+    assert_eq!(left(form(facts(&"x".repeat(800), 0), false)), None);
 }
 
 #[test]

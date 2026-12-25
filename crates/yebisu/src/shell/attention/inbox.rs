@@ -6,7 +6,7 @@ use crate::{
     core::ask::Sent,
     layout::SIDEBAR_WIDTH,
     shell::{
-        design::{self, Design, Inbox, Labels, OnScreen, QuestionForm},
+        design::{self, Card, Design, Inbox, OnScreen, QuestionForm},
         key_band::bar::Placement,
         style::{color, metric, text, weight},
         text_size::TextPoints as _,
@@ -27,7 +27,7 @@ const COLUMN_WIDTH: f32 = 400.;
 const DOCK_LINES: usize = 4;
 /// The room at each side of the docked card for the count and "Later", and
 /// the width of the column from which on there is such room.
-const SIDE: f32 = 96.;
+const SIDE: f32 = 104.;
 const DOCK_SIDES: f32 = 640.;
 /// The least of the terminal that a dock leaves above the keyboard: a line
 /// to write in, and what it answers.
@@ -258,14 +258,29 @@ impl Smoke {
     }
 
     /// Whether the software keyboard leaves no room for the dock beside a
-    /// terminal that can be read. Then a line says who waits, and a tap on it
-    /// puts the keyboard away (`bar`).
-    pub(super) fn dock_folds(&self, room: f32) -> bool {
-        let design = design::current();
+    /// terminal that can be read. Then the question takes one line, and what
+    /// does not fit there puts the keyboard away.
+    fn dock_folds(&self, design: &Design, room: f32) -> bool {
         let up = self.shell.fit.keyboard_placement != Placement::Hidden;
         design.question_form == QuestionForm::Facts
             && up
-            && room - dock_height(&design, true) < TERMINAL
+            && room - dock_height(design, true) < TERMINAL
+    }
+
+    /// Whether the terminal above the dock takes care of this question: it
+    /// wants words, or it was answered there and is gone from the screen,
+    /// which the host's next list of agents will say too.
+    fn is_answered_above(&mut self, card: &CardOf) -> bool {
+        let id = card.id();
+        let choices = card.to.ask.as_ref().map(|ask| ask.choices.len());
+        match choices {
+            None => false,
+            _ if !self.shows_agent(id) => false,
+            Some(0) => true,
+            Some(_) => self
+                .pad_shows(id)
+                .is_some_and(|above| above.question.choices.is_empty()),
+        }
     }
 
     /// One question at a time under the terminal, `width` points wide. Its
@@ -276,13 +291,12 @@ impl Smoke {
         (width, room): (f32, f32),
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let design = design::current();
-        if design.inbox != Inbox::Dock || self.inbox_covers_terminal() || self.dock_folds(room) {
+        let mut design = design::current();
+        if design.inbox != Inbox::Dock || self.inbox_covers_terminal() {
             return None;
         }
         let mut cards = self.listed_cards();
-        // A question that takes words is answered in the terminal above.
-        cards.retain(|card| !answers_above(card) || !self.shows_agent(card.id()));
+        cards.retain(|card| !self.is_answered_above(card));
         let held = cards
             .iter()
             .rfind(|card| matches!(card.phase, Phase::Held(_)));
@@ -295,10 +309,15 @@ impl Smoke {
         let card = cards.get(next.unwrap_or(0))?;
         let gap = metric::INLINE_GAP;
         let id = card.id().clone();
+        let folds = self.dock_folds(&design, room) && !self.shell.attention.expanded.contains(&id);
+        if folds {
+            design.card = Card::OneLine;
+        }
         // The count and "Later" stand beside the card where there is room.
         let sides = design.question_form == QuestionForm::Facts && width >= DOCK_SIDES;
         let room = width - 2. * gap - if sides { 2. * (SIDE + gap) } else { 0. };
-        let drawn = self.draw_cards(std::slice::from_ref(card), room.min(CARD_WIDTH), cx);
+        let width = room.min(CARD_WIDTH);
+        let drawn = self.draw_cards_as(&design, std::slice::from_ref(card), width, cx);
         let later = div()
             .id("attention-later")
             .debug_selector(|| "attention-later".into())
@@ -317,7 +336,10 @@ impl Smoke {
                 this.shell.attention.put_last(&id);
                 cx.notify();
             }));
-        let height = dock_height(&design, sides);
+        let height = match folds {
+            true => metric::TOUCH + 3. * gap,
+            false => dock_height(&design, sides),
+        };
         let row = div()
             .flex()
             .flex_none()
@@ -333,7 +355,9 @@ impl Smoke {
                     .flex()
                     .min_w_0()
                     .gap(px(gap))
-                    .when(sides, |side| side.flex_col().w(px(SIDE)))
+                    .when(sides, |side| {
+                        side.flex_col().w(px(SIDE)).pt(px(gap)).pl(px(gap))
+                    })
                     .child(self.waiting_count(count, cx))
                     .children(undo),
             )
@@ -402,19 +426,13 @@ fn dock_height(design: &Design, sides: bool) -> f32 {
         QuestionForm::Whole => (lines as f32 + 2.) * (line + metric::TIGHT_GAP),
         QuestionForm::Facts => super::facts::height(design),
     };
-    let buttons = match design.labels {
-        Labels::Verb => super::verbs::height(design),
-        _ if design.stacked_buttons => 3.4 * design.button_height,
-        _ => design.button_height,
+    let buttons = match design.stacked_buttons {
+        _ if super::verbs::placed(design) => super::verbs::height(design),
+        true => 3.4 * design.button_height,
+        false => design.button_height,
     };
     let head = if sides { gap } else { metric::TOUCH };
     head + 2. * metric::ROW_GAP + words + buttons + gap
-}
-
-/// Whether only its terminal takes the answer to this question.
-fn answers_above(card: &CardOf) -> bool {
-    let read = card.to.ask.as_ref();
-    read.is_some_and(|ask| ask.choices.is_empty())
 }
 
 /// How many cards still ask for an answer.

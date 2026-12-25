@@ -259,7 +259,7 @@ impl Smoke {
                     .children(self.render_qa_strip(cx))
                     .children(self.render_digest_next(cx))
                     .children(self.render_waiting_dock((geometry.width, room), cx))
-                    .children(self.render_next_bar(room, cx))
+                    .children(self.render_next_bar(cx))
                     .child(rule())
                     .child(status)
                     .child(self.render_compact_keys(cx))

@@ -157,7 +157,17 @@ impl Smoke {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let design = design::current();
+        self.draw_cards_as(&design::current(), cards, width, cx)
+    }
+
+    /// The same in another form than the design's own.
+    pub(super) fn draw_cards_as(
+        &mut self,
+        design: &Design,
+        cards: &[CardOf],
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let now = Instant::now();
         let attention = &mut self.shell.attention;
         let placed = cards.iter().map(|card| {
@@ -171,7 +181,7 @@ impl Smoke {
         }
         cards
             .iter()
-            .map(|card| self.card(card, &design, width, cx))
+            .map(|card| self.card(card, design, width, cx))
             .collect()
     }
 
@@ -359,7 +369,7 @@ impl Smoke {
             }
             Card::OneLine => {
                 let (beside, answers) = self.inline_answers(card, design, room, cx);
-                let (subject, _) = dense(to, text::SECONDARY, beside);
+                let (subject, _) = dense(to, super::facts::small(design), beside);
                 let below = card.refused.clone().unwrap_or(subject);
                 let words = words
                     .flex_1()
@@ -376,7 +386,7 @@ impl Smoke {
                         div()
                             .line_clamp(2)
                             .text_ellipsis()
-                            .text_size(drawn(text::SECONDARY))
+                            .text_size(drawn(super::facts::small(design)))
                             .text_color(rgb(match card.refused {
                                 Some(_) => color::RED,
                                 None => color::MUTED,

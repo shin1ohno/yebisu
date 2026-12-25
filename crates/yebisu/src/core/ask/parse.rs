@@ -156,7 +156,8 @@ pub(crate) fn names_a_tool(line: &str) -> bool {
         "web search",
         "write file",
     ];
-    TOOLS.contains(&line.trim().to_lowercase().as_str())
+    let line = line.trim().to_lowercase();
+    TOOLS.contains(&line.as_str()) || line.starts_with("ask · ")
 }
 
 impl Ask {

@@ -320,6 +320,10 @@ impl Face<'_> {
             rows.push(format!(
                 "{DIM}  Press enter to confirm or esc to cancel{OFF}"
             ));
+            // What it does in a low terminal is not known.
+            if rows.len() > self.rows {
+                rows.retain(|row| !row.trim().is_empty());
+            }
             return Block { rows, cursor: None };
         }
         if self.phase == Phase::Working {
@@ -389,6 +393,19 @@ impl Face<'_> {
                 }
             }
             self.options(&mut rows, "●", 0, inner);
+            // In a low terminal the start of the box goes, never its head.
+            let height = self.rows.saturating_sub(2);
+            if rows.len() > height {
+                rows.retain(|row| !row.trim().is_empty());
+            }
+            let over = rows.len().saturating_sub(height);
+            let end = rows.iter().position(|row| plain(row).starts_with('╰'));
+            if over > 0 && end.is_some_and(|end| end > over + 2) {
+                rows.drain(2..3 + over);
+                let hidden = format!("... {} hidden (Ctrl+O) ...", over + 1);
+                let room = " ".repeat(inner.saturating_sub(4 + hidden.len()));
+                rows.insert(2, format!("{DIM}│ {hidden}{room} │{OFF}"));
+            }
             return Block {
                 rows: boxed(rows),
                 cursor: None,

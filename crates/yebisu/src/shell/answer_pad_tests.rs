@@ -61,6 +61,15 @@ fn a_choice_that_goes_on_below_is_read_whole() {
 }
 
 #[test]
+fn the_pad_knows_what_a_known_prompt_is_about() {
+    let known = include_str!("../core/ask/prompts/claude-rm.txt");
+    let question = screen(known);
+    let facts = question.facts.unwrap_or_else(|| panic!("no facts"));
+    assert_eq!(facts.subject, ["rm -rf dist"]);
+    assert_eq!(screen(CARGO).facts, None, "an older layout");
+}
+
+#[test]
 fn choices_in_a_box_and_with_other_marks_are_read() {
     let question = screen("│ Allow?          │\n│ ● 1. Yes, once  │\n│   2. No (esc)   │\n╰─╯");
     assert_eq!(keys(&question), [("1", "Yes, once"), ("2", "No (esc)")]);

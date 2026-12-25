@@ -13,7 +13,7 @@ use crate::{
             facts::{mark, rows},
             verbs::{self, END, LEAST},
         },
-        design::Design,
+        design::{Design, Labels},
         style::{color, metric, text, weight},
         text_size::TextPoints as _,
     },
@@ -81,7 +81,8 @@ impl Pad<'_> {
         let between = last.saturating_sub(1);
         let gaps = between.saturating_sub(1) as f32 * GAP;
         let each = (middle - gaps) / between.max(1) as f32;
-        let beside = verbs::beside(choices.iter().take(last).skip(1), each);
+        let all = verbs::words(choices, Labels::Verb);
+        let beside = verbs::beside(&all[1.min(last)..last], each);
         let each = if beside { each } else { middle };
         let one = self.height.max(LEAST);
         let height = match beside {
@@ -101,7 +102,6 @@ impl Pad<'_> {
             };
             let label = format!("Answer {}: {}", choice.key, choice.label);
             let key = PadKey::Type(choice.key.clone());
-            let (word, scope) = verbs::words(choice);
             let (width, height) = match index == 0 || index == last {
                 true => (end, height),
                 false => (each, one),
@@ -110,7 +110,7 @@ impl Pad<'_> {
                 .flex_none()
                 .w(px(width))
                 .px(px(metric::INLINE_GAP))
-                .child(verbs::stacked(word, scope, ink))
+                .child(verbs::stacked(all[index].clone(), ink))
         };
         // Two answers alone keep the distance they have with more.
         let between = choices.iter().enumerate().take(last).skip(1).map(button);

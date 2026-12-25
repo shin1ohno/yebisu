@@ -8,7 +8,7 @@ use crate::{
     app::Smoke,
     core::ask::{Choice, Shown, names_a_tool},
     shell::{
-        design::{self, Card, Design, Labels},
+        design::{self, Card, Design, Labels, QuestionForm},
         style::{color, metric, radius, text, tint, weight},
         text_size::TextPoints as _,
     },
@@ -40,16 +40,22 @@ enum Inline {
 }
 
 /// Which buttons fit, and the points they leave for the words.
-fn inline(choices: &[Choice], labels: &[String], room: f32) -> (Inline, f32) {
+fn inline(choices: &[Choice], labels: &[String], (room, size): (f32, f32)) -> (Inline, f32) {
     let needed = |index: usize| {
         let around = 2. * (metric::INLINE_GAP + metric::LINE);
-        let words = label::width(&labels[index], text::BASE) + around;
+        let words = label::width(&labels[index], size) + around;
         words.max(metric::TOUCH) + metric::TIGHT_GAP
     };
     let room = room - WORDS;
     let all = (0..labels.len()).map(needed).sum::<f32>();
     let ends = needed(0) + needed(labels.len() - 1) + metric::TOUCH + metric::TIGHT_GAP;
-    if all <= room {
+    // One line has no room to say for what an answer is that lasts.
+    let verb = |(choice, words): (&Choice, &String)| {
+        let short = choice.short().filter(|short| !short.scope.is_empty());
+        short.is_some_and(|short| words.starts_with(short.word))
+    };
+    let bounded = label::yes_to_no(choices) && choices.iter().zip(labels).any(verb);
+    if all <= room && !bounded {
         (Inline::All, room + WORDS - all)
     } else if label::yes_to_no(choices) && ends <= room {
         (Inline::Ends, room + WORDS - ends)
@@ -126,10 +132,14 @@ impl Smoke {
             .text_points(text::SECONDARY)
             .text_color(rgb(color::ACCENT))
             .child(words)
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.shell.attention.finger_up();
                 this.shell.attention.expanded.insert(id.clone());
+                if design::current().inbox == design::Inbox::Dock {
+                    // All of it needs the room of the keyboard.
+                    window.dismiss_virtual_keyboard();
+                }
                 cx.notify();
             }))
     }
@@ -174,8 +184,8 @@ impl Smoke {
                 .collect()
         };
         let all: Vec<usize> = (0..choices.len()).collect();
-        let (fits, words) = inline(choices, &labels, room);
-        let cut = !design.cut_answers && dense(&card.to, text::SECONDARY, words).1;
+        let (fits, words) = inline(choices, &labels, (room, facts::button(design)));
+        let cut = !design.cut_answers && dense(&card.to, facts::small(design), words).1;
         match if cut { Inline::None } else { fits } {
             Inline::All => (words, buttons(&all, cx)),
             Inline::Ends => {
@@ -205,7 +215,7 @@ impl Smoke {
     ) -> Option<AnyElement> {
         // A finger that misses an answer by a little opens nothing instead.
         let around = div()
-            .id("attention-answers")
+            .id("attention-beside")
             .w_full()
             .pb(px(metric::ROW_GAP))
             .mb(px(-metric::ROW_GAP))
@@ -264,14 +274,17 @@ impl Smoke {
             Phase::Held(key) => Some(self.undo(card, key, design, cx).absolute().inset_0()),
             _ => None,
         };
-        if design.labels == Labels::Verb && verbs::known(&card.to) {
+        if verbs::placed(design) && verbs::known(&card.to) {
             let row = self.verb_answers(card, choices, design, room, cx);
             return Some(row.children(undo).into_any_element());
         }
         let labels = label::labels(choices, design.labels != Labels::Whole && !expanded);
         let gaps = metric::TIGHT_GAP * (choices.len() - 1) as f32;
         let around = |(choice, words): (&Choice, &String)| {
-            let key = label::key(choice).map_or(0., |_| KEY);
+            let key = match design.question_form {
+                QuestionForm::Whole => label::key(choice).map_or(0., |_| KEY),
+                QuestionForm::Facts => 0.,
+            };
             (
                 words.clone(),
                 2. * (metric::INLINE_GAP + metric::LINE) + key,
@@ -329,7 +342,9 @@ impl Smoke {
         let choice = &card.to.ask.as_ref().map_or(&[][..], |ask| &ask.choices)[index];
         let (button, lit) = self.answer_button(card, index, design, cx);
         let expanded = self.shell.attention.expanded.contains(card.id());
-        let numbered = design.card != Card::OneLine || expanded;
+        // A finger needs no key; its number is one word more to read.
+        let numbered = design.question_form == QuestionForm::Whole
+            && (design.card != Card::OneLine || expanded);
         button
             .children(label::key(choice).filter(|_| numbered).map(|key| {
                 div()

@@ -408,7 +408,7 @@ impl Smoke {
                     let room = geometry.terminal.map_or(0., |rect| rect.height);
                     column
                         .children(self.render_waiting_dock((geometry.tab_row.width, room), cx))
-                        .children(self.render_next_bar(room, cx))
+                        .children(self.render_next_bar(cx))
                         .children(self.render_digest_next(cx))
                         .child(rule())
                         .children(self.render_status_bar(window, cx))

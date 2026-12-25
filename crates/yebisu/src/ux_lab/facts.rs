@@ -3,7 +3,7 @@
 use super::{
     cards::{at_work, middle, names, press, reached, says, work},
     face::EDGE,
-    fleet::{AgentSpec, FleetSpec, HostSpec, Question, SpaceSpec, Step},
+    fleet::{AgentSpec, FleetSpec, Happened, HostSpec, Phase, Question, SpaceSpec, Step},
     screen::{Device, Screen},
 };
 use crate::shell::design::{Alert, Design, Inbox, Labels, QuestionForm, choose};
@@ -207,9 +207,15 @@ fn the_dock_leaves_the_keyboard_room_for_a_terminal() {
     let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
     screen.hands.wait(Duration::from_secs(5));
     assert!(screen.hands.keyboard.is_up());
-    assert!(names(&mut screen, "attention-card").is_empty());
-    assert!(says(&mut screen, "1 waiting") && says(&mut screen, "Run cargo test"));
-    press(&mut screen, "attention-next", 1.0);
+    assert!(says(&mut screen, "1 waiting") && says(&mut screen, "cargo test"));
+    let terminal = screen.look().unwrap_or_default().controls.into_iter();
+    let mut terminal = terminal.filter(|control| control.name == "terminal-input");
+    let height = terminal
+        .next()
+        .map(|control| f32::from(control.at.size.height));
+    assert!(height.is_some_and(|height| height > 160.), "{height:?}");
+    // One line has the first and the last answer, and the way to the others.
+    press(&mut screen, "attention-more", 1.0);
     assert!(!screen.hands.keyboard.is_up());
     press(&mut screen, "attention-answer-mini-t1-1", 1.5);
     assert_eq!(reached(&screen), ["t1 1"]);
@@ -254,6 +260,55 @@ fn later(asks: Vec<(f64, Question)>) -> FleetSpec {
         });
     }
     FleetSpec { hosts }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_new_question_is_soon_on_its_card() {
+    for status_events in [false, true] {
+        choose(Design {
+            status_events,
+            inbox: Inbox::Sidebar,
+            ..dock()
+        });
+        // At other places of the second in which the list is read.
+        let ask = |at: f64| (at, run("cargo test", Some("cargo test")));
+        let fleet = later(vec![ask(6.1), ask(9.4), ask(12.8)]);
+        let device = Device {
+            hardware_keyboard: true,
+            ..Device::default()
+        };
+        let screen = Screen::boot(&fleet, device);
+        let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+        screen.hands.wait(Duration::from_secs(3));
+        let mut late = Vec::new();
+        for host in ["studio", "mini", "work-pro"] {
+            let answer = format!("attention-answer-{host}-t1-1");
+            while names(&mut screen, &answer).is_empty() {
+                assert!(screen.world.now() < 30., "{host} never asked");
+                screen.hands.wait(Duration::from_millis(16));
+            }
+            let log = screen.world.log().into_iter();
+            let mut asked = log.filter(|e| {
+                e.host == host
+                    && matches!(
+                        e.what,
+                        Happened::Phase {
+                            phase: Phase::Waiting
+                        }
+                    )
+            });
+            let asked = asked
+                .next()
+                .unwrap_or_else(|| panic!("{host} asked nothing"));
+            late.push(((screen.world.now() - asked.at) * 1000.) as u64);
+        }
+        println!("GAP status_events {status_events}: on its card after {late:?} ms");
+        assert!(
+            late.iter()
+                .all(|late| *late < if status_events { 500 } else { 1600 })
+        );
+    }
 }
 
 fn alerting(alert: Alert, asks: Vec<(f64, Question)>) -> Screen {

@@ -12,7 +12,8 @@ use crate::{
 };
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    rgb,
 };
 
 /// The bar above the status bar.
@@ -38,8 +39,10 @@ impl Smoke {
             .count()
     }
 
-    /// "3 waiting": opens the list of them.
+    /// "3 waiting": opens the list of them. Over the facts it is a badge, for
+    /// it is what the eye has to catch from the other side of the screen.
     pub(super) fn waiting_count(&self, count: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let badge = design::current().question_form == design::QuestionForm::Facts;
         div()
             .id("waiting-count")
             .debug_selector(|| "waiting-count".into())
@@ -52,7 +55,14 @@ impl Smoke {
             .px(px(metric::INSET))
             .text_points(text::BASE)
             .font_weight(weight::BOLD)
-            .text_color(rgb(color::YELLOW))
+            .map(|count| match badge {
+                true => count
+                    .justify_center()
+                    .rounded(px(radius::CONTROL))
+                    .bg(rgb(color::YELLOW))
+                    .text_color(rgb(color::BACKGROUND)),
+                false => count.text_color(rgb(color::YELLOW)),
+            })
             .child(format!("{count} waiting"))
             .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
@@ -62,18 +72,13 @@ impl Smoke {
 
     /// "3 waiting · name · Next": who has waited longest, one tap away at any
     /// width.
-    pub(crate) fn render_next_bar(
-        &mut self,
-        room: f32,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(crate) fn render_next_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let design = design::current();
-        let folded = design.inbox == design::Inbox::Dock && self.dock_folds(room);
         let bar = match design.inbox {
             // An inbox put aside leaves the bar as the way back to it.
             design::Inbox::Main => true,
             // The dock has the count and the next question itself.
-            design::Inbox::Dock => folded,
+            design::Inbox::Dock => false,
             design::Inbox::None | design::Inbox::Sidebar => design.next_bar,
         };
         if !bar || self.inbox_covers_terminal() {
@@ -121,12 +126,7 @@ impl Smoke {
             )
             .child(div().flex_none().font_weight(weight::BOLD).child("Next ›"))
             .on_click(cx.listener(move |this, _, window, cx| {
-                match folded {
-                    // Its card stands in the dock once there is room for it.
-                    true => window.dismiss_virtual_keyboard(),
-                    false => this.open_waiting(&next, window, cx),
-                }
-                cx.notify();
+                this.open_waiting(&next, window, cx);
             }));
         Some(
             div()
