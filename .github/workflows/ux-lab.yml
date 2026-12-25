@@ -68,6 +68,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y ffmpeg python3-numpy
           python3 -I -B scripts/run-python-tests.py scripts/ux-lab/tests
+      - name: The room of the sealed runs, which needs root
+        run: sudo python3 -I -B scripts/ux-lab/tests/room.py
       # The commits to compare: a pull request against where it left main, a
       # night against the baseline of the goal.
       - name: Commits

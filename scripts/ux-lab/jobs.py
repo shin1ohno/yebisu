@@ -192,7 +192,7 @@ class Runner:
                     raise RuntimeError('the lab printed more records than it was given jobs')
                 try:
                     result = json.loads(line[at + len('RECORD '):])
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):  # also numbers and lists without end
                     wrong = 'a record that is not JSON'
                     break
                 asked = setting_of(jobs[ran])
