@@ -267,3 +267,35 @@ fn a_japanese_title_is_no_heading_of_a_group() {
         [Some(State::Failed), Some(State::Failed)]
     );
 }
+
+#[test]
+fn a_card_without_its_first_line_names_nobody() {
+    let card = [("attention-card-mini-t1", area(0.0, 80.0, 300.0, 200.0))];
+    let head = vec![
+        seen("Rotate keys", (12.0, 95.0), TEXT, GROUND),
+        seen("7 min", (240.0, 95.0), TEXT, GROUND),
+    ];
+    let question = seen("How should it be handled?", (12.0, 116.0), TEXT, GROUND);
+    let who = |texts| picture(texts, &card).things[0].who().name;
+    let whole = [head, vec![question.clone()]].concat();
+    assert_eq!(who(whole.clone()), "Rotate keys");
+    assert_eq!(who(vec![question]), "");
+    // Once answered it stays for a moment, and waits no more.
+    let mut sent = whole.clone();
+    sent[1].text = "Sent".into();
+    let asks = |texts| picture(texts, &card).things[0].asks();
+    assert!(asks(whole) && !asks(sent));
+}
+
+#[test]
+fn a_place_is_a_space_and_its_host() {
+    let row = [("finder-row-mini-t1", area(0.0, 90.0, 600.0, 52.0))];
+    let texts = |place: &str| {
+        let name = seen("Rotate keys", (40.0, 95.0), TEXT, GROUND);
+        vec![name, seen(place, (40.0, 116.0), TEXT, GROUND)]
+    };
+    let place = |text| picture(texts(text), &row).things[0].who().place;
+    let known = Some("billing-api · mini".to_owned());
+    assert_eq!(place("billing-api · mini"), known);
+    assert_eq!(place("billing-api · mini · /home/owner/src"), known);
+}

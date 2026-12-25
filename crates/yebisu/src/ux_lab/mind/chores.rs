@@ -276,7 +276,9 @@ impl Mind<'_> {
             return Ok(());
         }
         let bar = |p: &Picture| p.doing(Does::Edit).next().is_some();
-        for _ in 0..5 {
+        // A page that goes on takes the line away from under the finger, and
+        // the app asks to touch it again.
+        for _ in 0..12 {
             let Some(line) = self.line_with(marker)? else {
                 return Ok(());
             };
@@ -326,7 +328,9 @@ impl Mind<'_> {
         if !self.go_to(Wanted::Name(agent))? {
             return Ok(());
         }
-        for _ in 0..5 {
+        // A page that goes on takes the line away from under the finger, and
+        // the app asks to touch it again.
+        for _ in 0..12 {
             let Some(line) = self.line_with(marker)? else {
                 return Ok(());
             };

@@ -326,9 +326,11 @@ impl Mind<'_> {
                 let known = self.opened.clone();
                 let turned = self.open(&space)?;
                 self.opened = known;
-                // The space shown already changes little, but it is marked.
-                let marked = self.pic.current(Does::Space);
-                if turned || marked.is_some_and(|marked| marked.name == space.name) {
+                // The space shown already changes little, but it is marked; a
+                // finger on the row beside it marks another one.
+                let marked = |p: &Picture| p.current(Does::Space).map(|t| t.name.clone());
+                let there = |p: &Picture| marked(p).as_ref() == Some(&space.name);
+                if self.watch(0.6, "the space", there)? || (turned && marked(&self.pic).is_none()) {
                     return Ok(true);
                 }
                 ends += 1;
@@ -380,15 +382,26 @@ impl Mind<'_> {
     }
 
     /// The line that hides the spaces of the host of `place`, when it is in
-    /// sight and shows none.
+    /// sight: what stands below it shows that it is closed.
     fn folded(&self, place: Option<&str>) -> Option<Thing> {
+        const ROWS: [Does; 5] = [Does::Agent, Does::Card, Does::Fold, Does::Host, Does::Space];
         let host = place?.split_once(" · ")?.1;
-        if self.pic.doing(Does::Space).next().is_some() {
-            return None;
-        }
-        let mut folds = self.pic.doing(Does::Fold);
-        let its = |t: &&Thing| t.label() == host || t.name.starts_with("sidebar-hosts-line");
-        folds.find(its).cloned()
+        // The arrow stands at the end of the line with the host's name.
+        let arrow = format!("sidebar-chevron-{host}");
+        let closed = |t: &&Thing| {
+            let all = t.name.starts_with("sidebar-hosts-line");
+            let rows = self.pic.things.iter().filter(|o| ROWS.contains(&o.does));
+            let below = rows.filter(|o| o.at.y > t.at.centre().1);
+            let next = below
+                .min_by(|a, b| a.at.y.total_cmp(&b.at.y))
+                .map(|o| o.does);
+            match next {
+                Some(Does::Space) | None => false,
+                Some(Does::Fold | Does::Host) => !all && (t.label() == host || t.name == arrow),
+                Some(_) => all || t.label() == host || t.name == arrow,
+            }
+        };
+        self.pic.doing(Does::Fold).find(closed).cloned()
     }
 
     // Everybody

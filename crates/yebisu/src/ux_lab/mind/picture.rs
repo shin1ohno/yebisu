@@ -99,7 +99,7 @@ impl Thing {
     /// Nobody when the name is half cut away.
     pub(crate) fn who(&self) -> Who {
         let named = |w: &&Words| knows::state_word(&w.text).is_none();
-        if self.words.iter().find(named).is_some_and(|w| !w.whole) {
+        if self.words.iter().find(named).is_some_and(|w| !w.whole) || self.headless() {
             return Who::default();
         }
         let name = self.label().to_owned();
@@ -124,8 +124,30 @@ impl Thing {
                 name: self.next_name(),
                 place: None,
             },
-            (_, place) => Who { name, place },
+            // A search adds the folder: "space · host · /home/me/src".
+            (_, place) => {
+                let end = place.as_deref().and_then(|p| p.match_indices(" · ").nth(1));
+                let end = end.map(|(at, _)| at);
+                Who {
+                    name,
+                    place: place.map(|p| p[..end.unwrap_or(p.len())].to_owned()),
+                }
+            }
         }
+    }
+
+    /// A card whose first line lies above the edge of its list: that line ends
+    /// with how long the agent has waited, or how far the answer got.
+    fn headless(&self) -> bool {
+        let time = |text: &str| match last_word(text) {
+            Some("now" | "Sent" | "Sending…") => true,
+            Some("min" | "h") => {
+                let count = text.split_whitespace().rev().nth(1);
+                count.is_some_and(|count| count.parse::<u32>().is_ok())
+            }
+            _ => false,
+        };
+        self.name.starts_with("attention-card-") && !self.words.iter().any(|w| time(&w.text))
     }
 
     /// Of "3 waiting · Fix the login page · Next" or "3 left · Fix ..": the
@@ -154,6 +176,10 @@ impl Thing {
 pub(crate) struct Who {
     pub(crate) name: String,
     pub(crate) place: Option<String>,
+}
+
+fn last_word(text: &str) -> Option<&str> {
+    text.split_whitespace().next_back()
 }
 
 /// A name without the place that the app adds to tell namesakes of one space
@@ -384,7 +410,9 @@ impl Picture {
             in_reading_order(&mut mine);
             let mine = rejoin(mine);
             let mut state = mine.iter().find_map(|w| knows::state_word(&w.text));
-            if matches!(does, Does::Card | Does::Next) {
+            // A card answered a moment ago can keep its place and say "Sent".
+            let sent = |w: &Words| matches!(last_word(&w.text), Some("Sent" | "Sending…"));
+            if *does == Does::Next || (*does == Does::Card && !mine.iter().any(sent)) {
                 state = Some(State::Waiting);
             }
             if state.is_none() && *does == Does::Agent {

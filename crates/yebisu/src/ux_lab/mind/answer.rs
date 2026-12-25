@@ -55,7 +55,12 @@ impl Mind<'_> {
         let mut knows = false;
         loop {
             if self.handled.len() >= count && self.went_through()? {
-                return Ok(());
+                // Whoever is still seen to wait did not get the answer.
+                self.look()?;
+                self.takes_note(0.0);
+                if self.handled.len() >= count {
+                    return Ok(());
+                }
             }
             if !knows {
                 self.attend(reading)?;
@@ -75,7 +80,7 @@ impl Mind<'_> {
         let mut gone = false;
         for _ in 0..5 {
             gone = self.watch(patience, "the answer goes through", |p| {
-                let asks = |t: &Thing| t.does == Does::Card && t.who().is(&last.who);
+                let asks = |t: &Thing| t.does == Does::Card && t.asks() && t.who().is(&last.who);
                 let shown = question::asked(&p.lines)
                     .is_some_and(|q| question::same_question(&q.words(&p.lines), &last.question));
                 !shown && !held(p) && !p.things.iter().any(asks)
