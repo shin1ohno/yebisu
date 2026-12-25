@@ -142,8 +142,7 @@ outside them has not been tried.
 | L10 | The prefix key after a stall (`stall`, `burst`) | The letter is given to UIKit before the shortcuts have seen the prefix key: a known fault, which the fork would have to mend |
 | L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched |
 | L12 | UIKit committing a composition when it is told, on an iPad | Never seen there (F7). Searched on a Mac |
-| L13 | Escape, an arrow and a Control chord behind an open accent | They are lost today. The ignored test `every_key_arrives_behind_an_open_accent` shows it |
-| L14 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
+| L13 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
 
 The search takes these orders, but its record (`ghost.rs`) reports no fault in
 them. E1 and E2 are real losses that are known. In the others either outcome
