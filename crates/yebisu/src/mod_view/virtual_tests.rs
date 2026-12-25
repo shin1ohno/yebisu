@@ -206,9 +206,14 @@ fn issue_828_rows_of_unknown_height_take_the_height_they_have(cx: &mut TestAppCo
     let last = frame(cx, 101);
     assert_eq!((last.1 + last.3, last.3), (SLOT_H, 30.));
     // Going up, rows that come in do not move the ones that show.
-    let before = frame(cx, 95).1;
-    scroll(cx, 45.);
-    assert_eq!(frame(cx, 95).1, before + 45.);
+    for _ in 0..30 {
+        let row = (2..102)
+            .find(|&row| painted(cx, row) && frame(cx, row).1 >= 0.)
+            .unwrap_or_else(|| panic!("no row"));
+        let before = frame(cx, row).1;
+        scroll(cx, 45.);
+        assert_eq!(frame(cx, row).1, before + 45., "node {row}");
+    }
 }
 
 #[gpui::test]
@@ -400,4 +405,81 @@ fn a_row_draws_only_what_the_frame_has_left(cx: &mut TestAppContext) {
         assert_eq!(row.1, 10.);
         assert_eq!(row.3 < 1_000., spent, "{row:?}");
     }
+}
+
+#[gpui::test]
+fn issue_1148_a_row_far_down_is_at_the_top_too(cx: &mut TestAppContext) {
+    // Heights that no float holds exactly add up to a drift over many rows.
+    let heights = vec![61.3; 4_000];
+    let mut publish = virtual_list(1, vec![column()], &heights);
+    scroll_state(&mut publish, "far", 3_900);
+    let (_, cx) = host_scene(cx, ok(ok(Session::new()).adopt(publish)));
+    // Row 3900 is node 3902.
+    let top = frame(cx, 3_902).1;
+    assert!(top.abs() < 0.5, "{top}");
+    scroll(cx, -50_000.);
+    let last = frame(cx, 4_001);
+    assert!((last.1 + 61.3 - SLOT_H).abs() < 0.5, "{last:?}");
+}
+
+#[gpui::test]
+fn issue_1148_the_asked_row_of_unknown_height_is_at_the_top(cx: &mut TestAppContext) {
+    // Estimated at 10 points, really 30.
+    let rows: Vec<usize> = (2..102).collect();
+    let list = |rev: u64| {
+        let mut nodes = vec![column(), with(Component::List, None, &rows, vec![])];
+        let row = || with(Component::Text, Some("row"), &[], vec![dim("h", 30.)]);
+        nodes.extend(rows.iter().map(|_| row()));
+        let publish = ok(publication(rev, rev, nodes));
+        let sizes = ListSizes::Estimate(10.);
+        ok(with_list(publish, 1, ListKind::Measured, 100, sizes))
+    };
+    let mut session = ok(Session::new());
+    let (view, cx) = host_scene(cx, ok(session.adopt(list(1))));
+    // Down to rows that are far below, then up by less than a screen.
+    for (rev, row) in [(2, 60), (3, 55)] {
+        let mut publish = list(rev);
+        scroll_state(&mut publish, &format!("request-{rev}"), row);
+        let scene = ok(session.adopt(publish));
+        view.update(cx, |host, cx| {
+            host.state.install(Ok(scene));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(frame(cx, row + 2).1, 0., "row {row}");
+    }
+}
+
+#[test]
+fn a_list_in_two_places_comes_to_rest() {
+    // Each place has another width, so the rows never keep their heights.
+    let rows: Vec<usize> = vec![2];
+    let nodes = vec![
+        column(),
+        with(Component::List, None, &rows, vec![]),
+        with(Component::Text, Some("row"), &[], vec![]),
+    ];
+    let publish = ok(publication(1, 1, nodes));
+    let sizes = ListSizes::Estimate(10.);
+    let publish = ok(with_list(publish, 1, ListKind::Measured, 1, sizes));
+    let scene = ok(ok(Session::new()).adopt(publish));
+    let list = scene.nodes[1]
+        .list
+        .clone()
+        .unwrap_or_else(|| panic!("no list"));
+    let view = Lists::default().view(&list);
+    let mut frames = 0;
+    while [(100., 40.), (300., 20.)]
+        .into_iter()
+        .fold(false, |asks, (width, height)| {
+            let changed = view.measure(&list, 0, width, height) != 0.;
+            view.unsettled(changed) || asks
+        })
+    {
+        frames += 1;
+        assert!(frames < 1_000, "the frame is drawn again for ever");
+    }
+    // A list that rested asks again.
+    assert!(!view.unsettled(false));
+    assert!(view.unsettled(true));
 }

@@ -75,62 +75,50 @@ impl Rows {
             return Vec::new();
         };
         let shown = window.content_mask().bounds;
-        let top = f32::from(shown.top() - bounds.top());
-        let bottom = f32::from(shown.bottom() - bounds.top());
+        let grown = self.come_in(node, list, bounds, shown, window, cx);
+        let bounds = bounds - point(px(0.), px(grown));
+        let top = f64::from(shown.top() - bounds.top());
+        let bottom = f64::from(shown.bottom() - bounds.top());
         let mut drawn = Vec::new();
-        let (mut y, mut row) = (0_f32, 0);
+        // Thousands of rounded heights would add up to a wrong place.
+        let (mut y, mut row) = (0_f64, 0);
+        let step = |height: f32| f64::from(height) + f64::from(self.gap);
         while row < list.sent {
-            let next = y + self.view.height(list, row) + self.gap;
+            let next = y + step(self.view.height(list, row));
             if next > top {
                 break;
             }
             (y, row) = (next, row + 1);
         }
-        let mut changed = false;
+        self.view.first.set(row);
+        let mut changed = grown != 0.;
         while row < list.sent && y < bottom {
             let Some(element) = node
                 .children
                 .get(row)
                 .and_then(|&child| self.painter.node(child, self.room))
             else {
-                y += self.view.height(list, row) + self.gap;
+                y += step(self.view.height(list, row));
                 row += 1;
                 continue;
             };
             let fixed = list.row_height(row);
-            let mut element = div()
-                .w_full()
-                .when_some(fixed, |cell, height| cell.h(px(height)).overflow_hidden())
-                .child(element)
-                .into_any_element();
-            let space = size(
-                AvailableSpace::Definite(bounds.size.width),
-                AvailableSpace::MinContent,
-            );
-            let height = f32::from(element.layout_as_root(space, window, cx).height);
+            let mut element = cell(element, fixed);
+            let height = natural(&mut element, bounds.size.width, window, cx);
             if fixed.is_none() {
                 let width = bounds.size.width.into();
-                let more = self.view.measure(list, row, width, height);
-                changed |= more != 0.;
-                // A row that comes in at the top grows upwards: what the
-                // person looks at stays where it is.
-                if y < top && more != 0. {
-                    y -= more;
-                    let offset = self.view.handle.offset();
-                    let offset = point(offset.x, offset.y - px(more));
-                    self.view.handle.set_offset(offset);
-                }
+                changed |= self.view.measure(list, row, width, height) != 0.;
             }
-            element.prepaint_at(bounds.origin + point(px(0.), px(y)), window, cx);
+            element.prepaint_at(bounds.origin + point(px(0.), px(y as f32)), window, cx);
             drawn.push(element);
-            y += fixed.unwrap_or(height) + self.gap;
+            y += step(fixed.unwrap_or(height));
             row += 1;
         }
         if row >= list.sent
             && y < bottom
             && let Some(line) = unsent(self.index, list.unsent)
         {
-            let at = bounds.origin + point(px(0.), px(y.max(top)));
+            let at = bounds.origin + point(px(0.), px(y.max(top) as f32));
             let space = size(
                 AvailableSpace::Definite(bounds.size.width),
                 AvailableSpace::MinContent,
@@ -143,9 +131,50 @@ impl Rows {
         drawn
     }
 
+    /// Measures the rows that come in above the first one of the last frame,
+    /// before any is placed: they grow upwards, and what the person looks at
+    /// stays where it is. Returns by how much they grew.
+    fn come_in(
+        &self,
+        node: &SceneNode,
+        list: &List,
+        bounds: Bounds<Pixels>,
+        shown: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> f32 {
+        let mut row = self.view.first.get().min(list.sent);
+        let place = bounds.top() + px(self.view.top(list, row, self.gap));
+        if place >= shown.bottom() {
+            return 0.;
+        }
+        let mut above = f32::from(place - shown.top());
+        let mut grown = 0.;
+        // Drawing them takes from the frame, measuring them does not.
+        let units = self.painter.units.get();
+        while row > 0 && above > 0. {
+            row -= 1;
+            if !self.view.knows(list, row)
+                && let Some(&child) = node.children.get(row)
+                && let Some(element) = self.painter.node(child, self.room)
+            {
+                let width = bounds.size.width;
+                let height = natural(&mut cell(element, None), width, window, cx);
+                grown += self.view.measure(list, row, width.into(), height);
+            }
+            above -= self.view.height(list, row) + self.gap;
+        }
+        self.painter.units.set(units);
+        if grown != 0. {
+            let offset = self.view.handle.offset() - point(px(0.), px(grown));
+            self.view.handle.set_offset(offset);
+        }
+        grown
+    }
+
     fn tell(&self, list: &List, changed: bool, window: &mut Window, cx: &mut App) {
         let route = self.painter.route.clone();
-        if changed {
+        if self.view.unsettled(changed) {
             // The box of all rows has another height from the next frame on.
             let route = route.clone();
             window.defer(cx, move |window, cx| route(Hit::Resized, window, cx));
@@ -156,6 +185,21 @@ impl Rows {
             route(Hit::Scroll(self.index, x, y), window, cx);
         }
     }
+}
+
+/// The box of one row, `height` high where that is fixed.
+fn cell(row: AnyElement, height: Option<f32>) -> AnyElement {
+    div()
+        .w_full()
+        .when_some(height, |cell, height| cell.h(px(height)).overflow_hidden())
+        .child(row)
+        .into_any_element()
+}
+
+/// The height `row` takes when it is `width` wide.
+fn natural(row: &mut AnyElement, width: Pixels, window: &mut Window, cx: &mut App) -> f32 {
+    let space = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
+    f32::from(row.layout_as_root(space, window, cx).height)
 }
 
 fn sized(element: Stateful<Div>, list: &List, style: &Style, room: Room) -> Stateful<Div> {
