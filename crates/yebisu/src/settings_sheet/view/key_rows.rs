@@ -20,9 +20,10 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, KeyDownEvent, Rgba, Role, SharedString,
-    Stateful, Toggled, Window, div, prelude::*, px, rgb,
+    AnyElement, AppContext as _, Context, Div, Entity, EntityId, KeyDownEvent, Pixels, Rgba, Role,
+    SharedString, Stateful, Toggled, Window, canvas, div, prelude::*, px, rgb,
 };
+use std::{cell::Cell, rc::Rc};
 use yebisu_parity::key_rows::{Applied, Chord, Edit, Entry, KeyRows, Mods, Surface, Zone};
 
 const PLAIN_TEXT: &str =
@@ -33,7 +34,11 @@ const PLAIN_TEXT: &str =
 pub(crate) struct KeyRowsView {
     pub(crate) page: PageState,
     fields: Option<Fields>,
+    /// The field and the sheet's height that `reveal` last looked at.
+    revealed: Revealed,
 }
+
+type Revealed = Rc<Cell<Option<(EntityId, Pixels)>>>;
 
 #[derive(Debug)]
 struct Fields {
@@ -128,6 +133,8 @@ impl Smoke {
         };
         let applied = host.key_rows.apply(edit);
         host.flush();
+        // "Tap again" was for the next tap.
+        self.shell.key_rows.page.confirm = None;
         self.adopt_key_rows(cx);
         cx.notify();
         match applied {
@@ -304,29 +311,68 @@ impl Smoke {
         if rows.menu_is_unreachable(page.surface) {
             view = view.child(note("⋯ is not on this bar, so its menu cannot be opened."));
         }
+        let new = rows.new_keys(page.surface);
         let available = rows.available(page.surface).into_iter();
+        let available = available.filter(|entry| !new.contains(entry)).collect();
+        if !new.is_empty() {
+            view = view.child(self.new_keys(&rows, new, enabled, cx));
+        }
         view.child(
-            section("AVAILABLE KEYS", String::new()).child(chips(available.map(|entry| {
-                let (label, name) = face(&rows, entry);
-                chip(
-                    format!("key-rows-add-{}", id_text(&rows, entry)),
-                    label,
-                    false,
-                    enabled,
-                )
-                .aria_label(SharedString::from(format!("Add {name}")))
-                .on_click(cx.listener(move |this, _, _, cx| this.add_to_key_rows(entry, cx)))
-                .into_any_element()
-            }))),
+            section("AVAILABLE KEYS", String::new())
+                .child(self.keys_to_add(&rows, available, enabled, cx)),
         )
         .child(self.custom_keys(&rows, enabled, cx))
         .child(self.key_rows_reset(&rows, enabled, cx))
         .into_any_element()
     }
 
+    fn keys_to_add(
+        &self,
+        rows: &KeyRows,
+        entries: Vec<Entry>,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        chips(entries.into_iter().map(|entry| {
+            let (label, name) = face(rows, entry);
+            let id = format!("key-rows-add-{}", id_text(rows, entry));
+            chip(id, label, false, enabled)
+                .aria_label(SharedString::from(format!("Add {name}")))
+                .on_click(cx.listener(move |this, _, _, cx| this.add_to_key_rows(entry, cx)))
+                .into_any_element()
+        }))
+    }
+
+    /// Issue 889: a changed bar is a copy, so a key that a later version has
+    /// is not on it. The page says so until the key is added or dismissed.
+    fn new_keys(
+        &self,
+        rows: &KeyRows,
+        entries: Vec<Entry>,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let surface = self.shell.key_rows.page.surface;
+        section("NEW KEYS", String::new())
+            .child(note("New in yebisu since you changed this bar."))
+            .child(self.keys_to_add(rows, entries, enabled, cx))
+            .child(row().child(
+                button("key-rows-seen", "Do not add them", enabled).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.edit_key_rows(Edit::SeenNewKeys(surface), cx);
+                    },
+                )),
+            ))
+    }
+
     fn key_surfaces(&self, cx: &mut Context<Self>) -> Div {
         let page = &self.shell.key_rows.page;
-        let mut options = segments("Key bar surface");
+        // They go below each other in the narrowest window, which is the one
+        // that has the compact row.
+        let mut options = segments("Key bar surface")
+            .flex_shrink(1.)
+            .max_w_full()
+            .flex_wrap();
         for surface in [Surface::Row, Surface::Bar, Surface::Compact] {
             options = options.child(
                 segment(
@@ -427,6 +473,7 @@ impl Smoke {
             let page = &mut this.shell.key_rows.page;
             page.selected = (page.selected != Some(entry)).then_some(entry);
             page.notice = None;
+            page.confirm = None;
             cx.notify();
         }))
         .into_any_element()
@@ -566,8 +613,8 @@ impl Smoke {
             )
             .child(row().child(kinds))
             .child(content)
-            .child(labelled(label, &fields.label))
-            .child(labelled("Name for VoiceOver (optional)", &fields.name))
+            .child(self.labelled(label, &fields.label))
+            .child(self.labelled("Name for VoiceOver (optional)", &fields.name))
             .child(
                 div()
                     .id("key-editor-notice")
@@ -652,15 +699,15 @@ impl Smoke {
                     div()
                         .id("key-editor-lines")
                         .debug_selector(|| "key-editor-lines".into())
-                        .child(format!(
-                            "{} lines, sent as one paste",
-                            lines.lines().count()
-                        )),
+                        .child(match lines.lines().count() {
+                            1 => "1 line with its line break, sent as one paste".to_owned(),
+                            count => format!("{count} lines, sent as one paste"),
+                        }),
                 )
                 .child(button("key-editor-clear", "Clear", enabled).on_click(
                     cx.listener(|this, _, _, cx| this.change_key(cx, |editor| editor.lines = None)),
                 )),
-            None => labelled("Text", &fields.text),
+            None => self.labelled("Text", &fields.text),
         };
         let enter = |on: bool, label| {
             segment(
@@ -689,6 +736,51 @@ impl Smoke {
                     .child(enter(true, "On")),
             ))
             .child(note(PLAIN_TEXT))
+    }
+
+    fn labelled(&self, label: &'static str, field: &Entity<OptionsField>) -> Div {
+        column(metric::TIGHT_GAP)
+            .relative()
+            .child(note(label))
+            .child(field.clone())
+            .child(self.reveal(field.clone()))
+    }
+
+    /// Scrolls the sheet to `field` when it begins to take text and when the
+    /// sheet changes its height then: the on-screen keyboard makes it shorter
+    /// from below, where the fields are.
+    fn reveal(&self, field: Entity<OptionsField>) -> impl IntoElement + use<> {
+        let list = self.shell.indicators.settings_content.handle().clone();
+        let revealed = self.shell.key_rows.revealed.clone();
+        canvas(
+            move |bounds, window, cx| {
+                if !field.read(cx).active(window) {
+                    return;
+                }
+                let sheet = list.bounds();
+                let now = Some((field.entity_id(), sheet.size.height));
+                if revealed.replace(now) == now {
+                    return;
+                }
+                let margin = px(metric::INSET);
+                let below = bounds.bottom() + margin - sheet.bottom();
+                let above = sheet.top() + margin - bounds.top();
+                let shift = if below > px(0.) {
+                    -below
+                } else {
+                    above.max(px(0.))
+                };
+                if shift != px(0.) {
+                    let mut offset = list.offset();
+                    offset.y += shift;
+                    list.set_offset(offset);
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn paste_key_text(&mut self, cx: &mut Context<Self>) {
@@ -778,12 +870,6 @@ fn note(note: &'static str) -> Div {
 
 fn chips(chips: impl IntoIterator<Item = AnyElement>) -> Div {
     row().gap(px(metric::TIGHT_GAP)).children(chips)
-}
-
-fn labelled(label: &'static str, field: &Entity<OptionsField>) -> Div {
-    column(metric::TIGHT_GAP)
-        .child(note(label))
-        .child(field.clone())
 }
 
 /// A key as the lists draw it.
