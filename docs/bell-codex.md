@@ -118,7 +118,9 @@ account and no network, on 2026-12-25. These are test numbers.
   `-C`, or with its first message on the command line, was closed while another
   Codex sat in the thread's folder or elsewhere; the question ended within 5
   seconds, also over a restart of the source, and the command did not run. After
-  `codex resume --last` the question was told again and could be answered.
+  `codex resume --last` the question was told again and could be answered. The
+  same race as above, 300 times: 11 were over before the thread could be joined,
+  and for the other 289 every word agreed with what Codex had done.
 - Terminal killed with a question open: noticed at the next look; an answer sent
   50 ms after the kill was not passed on, and the command did not run.
 - Server killed with a question open: ended after 7 to 9 ms. The next server's
