@@ -66,6 +66,36 @@ fn every_kind_of_text_stands_on_its_cells_with_every_clause(cx: &mut TestAppCont
     });
 }
 
+/// Settings › Fonts: a cell wider or narrower than the font's own, and the
+/// narrow margin.
+#[gpui::test]
+fn a_composition_stands_on_cells_of_every_width_and_margin(cx: &mut TestAppContext) {
+    use crate::input_geometry::TerminalMargin;
+    for layout in [Layout::Single, Layout::Popup] {
+        for margin in [TerminalMargin::Standard, TerminalMargin::Narrow] {
+            Stage::both(cx, layout, |stage| {
+                for percent in [90, 120] {
+                    stage.view.update(stage.cx, |this, _| {
+                        this.terminal.font.cell_width = percent;
+                        this.terminal.font.bold_weight = Some(700);
+                        this.terminal.margin = margin;
+                    });
+                    for (x, y) in [(4, 1), (-3, 1)] {
+                        stage.show("ab 日本", x, y);
+                        for cells in [wide("にほんご"), wide("日本語とabc")] {
+                            for selected in selections(&cells) {
+                                stage.mark(&text(&cells), Some(selected));
+                                stage.check(&cells, x, y);
+                            }
+                        }
+                        stage.mark("", None);
+                    }
+                }
+            });
+        }
+    }
+}
+
 /// The columns the text is drawn at are those Herdr 2's terminal then gives
 /// it. Emoji of several code points are the exception: that terminal keeps a
 /// skin tone, and each part of a joined emoji, in cells of its own.
