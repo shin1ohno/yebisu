@@ -171,6 +171,11 @@ still arrive for a while, because the program keeps a small reserve. When that i
 gone they wait at their terminals until there is room again. `yebisu-bell status`
 shows both. With a full disk the program does not start.
 
+**A Herdr that cannot be understood.** Herdr updates itself. Should its interface
+change so that this program cannot read it any more, `yebisu-bell status` says so
+and ends with 1. Until this program is updated, Claude Code and Codex are still
+asked for; other agents are silent, and no terminal opens in the app.
+
 ### Another host
 
 1. On the hub: `yebisu-bell link new`. It shows a command with a code and waits.

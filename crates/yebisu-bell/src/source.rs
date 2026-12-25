@@ -130,6 +130,10 @@ pub enum SourceEvent {
     },
     /// Changes may have been missed: every open question of this source ends.
     Gap { source: SourceName },
+    /// A terminal server that this source had followed answers and cannot be
+    /// understood any more. Its agents have already left the list. Only the
+    /// record hears of this.
+    Unreadable { source: SourceName },
     /// The absolute folder the agent of an open episode works in, sent after
     /// its `Asked`. Without it, working-tree changes need a known terminal.
     Folder {

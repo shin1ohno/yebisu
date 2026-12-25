@@ -29,12 +29,18 @@ const LIFECYCLE: &[&str] = &[
 const GAP: Duration = Duration::from_millis(60);
 /// A read without an event, for whatever has none (a changed folder).
 const SAFETY: Duration = Duration::from_secs(5);
-/// Between reads where events cannot tell: Herdr looks at a followed pane ten
-/// times a second itself, so that following many costs more than reading all.
-/// Measured with 0.9.5: 20 followed panes take 4 % of a core.
+/// Between reads where events cannot tell. Herdr looks at a followed pane ten
+/// times a second itself, so following many costs more than reading all, and on
+/// a laptop that goes on day and night. Measured with 0.9.5 and 8 idle agents,
+/// wakeups of Herdr per second: 57 when nobody listens, 66 with the lifecycle
+/// events, 268 with these and 8 followed panes; 91 with 2 reads and 146 with 5.
 const POLL: Duration = Duration::from_millis(200);
-/// Panes whose status is followed one by one.
-const FOLLOWED: usize = 8;
+/// The same while no agent works or waits. One that begins to is seen a moment
+/// later, and it has to work before it can ask.
+const IDLE: Duration = Duration::from_secs(1);
+/// Panes whose status is followed one by one. Two of them already cost more than
+/// reading everything once a second.
+const FOLLOWED: usize = 1;
 /// Longer names are not Herdr's.
 const MAX_PANE: usize = 64;
 /// The longest session identifier Herdr records.
@@ -56,19 +62,20 @@ pub(super) async fn run(
         place,
         directory,
     };
-    let mut panes = follower.read(contact).await?;
+    let mut panes = follower.read(contact).await?.panes;
     loop {
-        let (followed, pace) = if panes.len() <= FOLLOWED {
-            (panes.as_slice(), SAFETY)
+        let followed = if panes.len() <= FOLLOWED {
+            panes.as_slice()
         } else {
-            (&[][..], POLL)
+            &[]
         };
+        let one_by_one = followed.len() == panes.len();
         let mut events = match follower.api.subscribe(LIFECYCLE, followed).await {
             Ok(events) => Some(events),
             // One pane closed since the read refuses the whole request.
             Err(error) if error.refused("pane_not_found") => {
                 tokio::time::sleep(GAP).await;
-                panes = follower.read(contact).await?;
+                panes = follower.read(contact).await?.panes;
                 continue;
             }
             Err(error) if error.refused("invalid_request") => None,
@@ -78,10 +85,15 @@ pub(super) async fn run(
         loop {
             let read_at = Instant::now();
             let now = follower.read(contact).await?;
-            if now != panes {
-                panes = now;
+            if now.panes != panes {
+                panes = now.panes;
                 break;
             }
+            let pace = match (one_by_one && events.is_some(), now.busy) {
+                (true, _) => SAFETY,
+                (false, true) => POLL,
+                (false, false) => IDLE,
+            };
             wait(events.as_mut(), pace, read_at).await?;
         }
     }
@@ -91,7 +103,7 @@ pub(super) async fn run(
 /// also tells at once when the server ends.
 async fn wait(events: Option<&mut Events>, pace: Duration, read_at: Instant) -> Result<()> {
     let Some(events) = events else {
-        tokio::time::sleep(POLL).await;
+        tokio::time::sleep(pace).await;
         return Ok(());
     };
     match tokio::time::timeout(pace, events.changed()).await {
@@ -106,6 +118,14 @@ async fn wait(events: Option<&mut Events>, pace: Duration, read_at: Instant) -> 
     Ok(())
 }
 
+/// What one read found.
+struct Read {
+    /// The panes with agents.
+    panes: Vec<String>,
+    /// Whether one of them works or waits.
+    busy: bool,
+}
+
 struct Follower<'a> {
     api: Api<'a>,
     boot: Boot,
@@ -114,11 +134,13 @@ struct Follower<'a> {
 }
 
 impl Follower<'_> {
-    /// Publishes the state now and returns the panes with agents.
-    async fn read(&self, contact: &mut Contact) -> Result<Vec<String>> {
+    /// Publishes the state now.
+    async fn read(&self, contact: &mut Contact) -> Result<Read> {
         let snapshot = self.api.snapshot().await?;
         let agents = self.agents(&snapshot);
         let panes = agents.iter().map(|(pane, _)| pane.clone()).collect();
+        let is_busy = |seen: &Seen| matches!(seen.state, AgentState::Working | AgentState::Waiting);
+        let busy = agents.iter().any(|(_, seen)| is_busy(seen));
         self.directory.publish(Server {
             kind: Kind::Herdr,
             session: self.place.session.clone(),
@@ -127,7 +149,7 @@ impl Follower<'_> {
             agents: agents.into_iter().map(|(_, seen)| seen).collect(),
         });
         contact.made();
-        Ok(panes)
+        Ok(Read { panes, busy })
     }
 
     fn agents(&self, snapshot: &Snapshot) -> Vec<(String, Seen)> {

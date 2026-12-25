@@ -15,14 +15,19 @@ pub use claims::{Claim, Claims, Search};
 use crate::{
     clock::SharedClock,
     herdr::{
-        directory::Directory,
+        directory::{AllUnreadable, Directory},
         discover::{self, Places},
         locate::Locator,
     },
-    source::{AgentKey, SourceEvent},
+    source::{AgentKey, SourceEvent, SourceName},
     terminals::Terminals,
 };
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     sync::{mpsc, watch},
     task::{Id, JoinSet},
@@ -118,6 +123,31 @@ impl HerdrSource {
     }
 }
 
+/// A server that is replaced can be odd for a moment.
+const ODD: Duration = Duration::from_secs(5);
+
+/// One event for each server that was followed and cannot be read for a while,
+/// and when to look again, in milliseconds.
+fn missed(all: &AllUnreadable, noted: &mut BTreeSet<PathBuf>) -> (Vec<SourceEvent>, Option<u64>) {
+    noted.retain(|socket| all.contains_key(socket));
+    let (mut events, mut next) = (Vec::new(), None);
+    for (socket, server) in all.iter().filter(|(_, server)| server.was_followed) {
+        if noted.contains(socket) {
+            continue;
+        }
+        let left = ODD.saturating_sub(server.since.elapsed());
+        if left.is_zero() {
+            noted.insert(socket.clone());
+            let source = SourceName::Herdr;
+            events.push(SourceEvent::Unreadable { source });
+        } else {
+            let left = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
+            next = Some(next.map_or(left, |next: u64| next.min(left)).max(1));
+        }
+    }
+    (events, next)
+}
+
 /// The one task that decides what to report, in order.
 struct Watcher {
     directory: Directory,
@@ -132,6 +162,9 @@ impl Watcher {
     /// Runs until the origin is gone.
     async fn run(mut self) {
         let mut servers = self.directory.subscribe();
+        let mut unreadable = self.directory.unreadable();
+        // Those that the record has heard of.
+        let mut noted: BTreeSet<PathBuf> = BTreeSet::new();
         let mut looks: JoinSet<question::Seen> = JoinSet::new();
         let mut started: HashMap<Id, Look> = HashMap::new();
         loop {
@@ -152,7 +185,12 @@ impl Watcher {
                 let task = looks.spawn(question::look(self.terminals.clone(), look.clone()));
                 started.insert(task.id(), look);
             }
+            let (news, next) = missed(&unreadable.borrow_and_update(), &mut noted);
+            if !self.report(news).await {
+                return;
+            }
             let due = self.waits.due().map(|due| due.saturating_sub(now));
+            let due = due.into_iter().chain(next).min();
             let timer = async {
                 match due {
                     Some(wait) => tokio::time::sleep(Duration::from_millis(wait)).await,
@@ -161,6 +199,7 @@ impl Watcher {
             };
             tokio::select! {
                 changed = servers.changed() => if changed.is_err() { return },
+                changed = unreadable.changed() => if changed.is_err() { return },
                 changed = self.covered.changed() => if changed.is_err() { return },
                 () = timer => {}
                 () = self.events.closed() => return,

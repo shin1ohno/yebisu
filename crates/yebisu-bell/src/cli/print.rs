@@ -210,6 +210,16 @@ pub(super) fn status(status: &Status, hooks: Option<&hooks_install::Status>) -> 
             status.without_room
         );
     }
+    for server in &status.unreadable {
+        let since = ago(status.now_ms, server.since_ms);
+        line!(
+            out,
+            "terminals      CANNOT READ the server \"{}\" since {since}: {}. Its agents and \
+             terminals are not seen; this program may need an update",
+            server.session,
+            server.why
+        );
+    }
     hub(&mut out, status);
     out.push_str(&hub_devices(&status.unaccepted));
     if status.hub.is_none() {

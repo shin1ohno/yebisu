@@ -433,7 +433,7 @@ the fields of its event. `?`: may be `null`.
 |---|---|---|
 | `start` | `host`, `version` | a run begins. With a `[trial]` section the version ends in `+trial` |
 | `stop` | – | it ends in order |
-| `gap` | `source` | changes of one source may have been missed and its questions were withdrawn; `sources`: of all sources; `record`: lines could not be written |
+| `gap` | `source` | changes of one source may have been missed and its questions were withdrawn, for `herdr` also those of one server that cannot be understood any more; `sources`: of all sources; `record`: lines could not be written |
 | `wait` | `question`, `host`, `agent`, `source`, `kind`, `answerable`, `seen_ms`, `expires_ms`, `held_ms` (optional) | an agent started waiting. `agent` is the name on the card. `source`: `claude_hook`, `codex`, `herdr`, or `ask_test` for `ask-test`. `answerable` is false when only the terminal can answer. `seen_ms`, when the source first saw it, is on the wall clock of `host`. `held_ms`: somebody was at the terminal, so the devices were to be told this much later; left out when zero |
 | `push_sent` | `push`, `purpose` (`ask`, `gone`, `activity`), `question`?, `device`, `attempt` | before each attempt, from 1; a push waits at most 1 s for this line. `attempt` 0: nothing left the hub, and `push_result` says why. `question` is `null` for an activity that shows none |
 | `push_result` | `push`, `device`, `attempt`, `status`, `reason`?, `took_ms` | after it |

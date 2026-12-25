@@ -24,7 +24,7 @@ mod status;
 pub use announce::{Reach, Refused};
 pub use ask_test::{Answered, Told, Trace};
 pub(crate) use satellite::Outpost;
-pub use status::{DeviceStatus, PushKey, Status};
+pub use status::{DeviceStatus, PushKey, Status, UnreadableServer};
 
 use crate::{
     Error, Result,
@@ -35,6 +35,7 @@ use crate::{
     control::{Side, Socket},
     descriptors,
     devices::Devices,
+    herdr::directory::Directory,
     http::{self, Server},
     hub::Hub,
     link::{Book, JoinCode},
@@ -156,6 +157,8 @@ pub(crate) struct Program {
     pub(crate) server: Server,
     pub(crate) sources: mpsc::Sender<SourceEvent>,
     signs: Arc<Signs>,
+    /// The terminal servers of this host.
+    terminals: Directory,
     pub(crate) sender: Option<Arc<Sender>>,
     key: PushKey,
     health: Arc<Health>,
@@ -309,6 +312,7 @@ async fn serve(
         server,
         sources: engine.home.sources.clone(),
         signs: engine.home.signs.clone(),
+        terminals: engine.home.terminals(),
         sender: opened.sender,
         key: opened.key,
         health: engine.health.clone(),

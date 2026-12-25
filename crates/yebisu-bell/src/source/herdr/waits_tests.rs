@@ -65,7 +65,7 @@ fn words(events: Vec<SourceEvent>) -> Vec<String> {
             SourceEvent::Agents { .. } => None,
             SourceEvent::Moved { .. } => Some("moved".to_owned()),
             SourceEvent::Proved { .. } => Some("proved".to_owned()),
-            SourceEvent::Gap { .. } => Some("gap".to_owned()),
+            SourceEvent::Gap { .. } | SourceEvent::Unreadable { .. } => Some("gap".to_owned()),
         })
         .collect()
 }

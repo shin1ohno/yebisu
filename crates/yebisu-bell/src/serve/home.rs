@@ -5,6 +5,7 @@ use crate::{
     HostTerminals, Result,
     clock::SharedClock,
     config::{Config, Identity},
+    herdr::directory::Directory,
     origin::{
         self, OriginEvent, OriginHandle, Roster,
         signs::Signs,
@@ -104,6 +105,11 @@ impl Home {
             _codex: following,
         };
         (home, handle, events)
+    }
+
+    /// What is known of the terminal servers.
+    pub(super) fn terminals(&self) -> Directory {
+        self.herdr.directory()
     }
 
     /// Waits until the origin has written its first lines. Before that nothing

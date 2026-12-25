@@ -222,6 +222,7 @@ pub(crate) async fn run(
                 .entry(socket.clone())
                 .or_insert_with(|| place.clone());
         }
+        directory.keep_unreadable(|socket| candidates.contains_key(socket));
         let now = Instant::now();
         known.retain(|_, again| again.is_none_or(|again| again > now));
         waiting.retain(|place| candidates.remove(&place.socket).is_some());
@@ -274,6 +275,19 @@ fn resolved(places: Vec<Place>) -> BTreeMap<PathBuf, Place> {
     seen
 }
 
+/// Notes whether a server is there that cannot be read. One that has ended, or
+/// that is just being replaced, is no trouble, and one of another user is none
+/// of this program's business.
+fn note(place: &Place, directory: &Directory, error: &Error, followed: bool) {
+    match error {
+        Error::Refused(_) | Error::Response(_) | Error::Timeout | Error::Unsupported => {
+            directory.cannot_read(&place.socket, &place.session, error, followed);
+        }
+        error if error.nobody_home() => directory.is_readable(&place.socket),
+        Error::Closed | Error::Foreign | Error::Io(_) | Error::Replaced => {}
+    }
+}
+
 /// Follows one server until it is gone for good. Returns how long to leave its
 /// socket alone.
 async fn follow(place: Place, directory: Directory) -> Duration {
@@ -288,11 +302,12 @@ async fn follow(place: Place, directory: Directory) -> Duration {
             Speaks::Core => core::follow::run(&place, &directory, &mut contact).await,
         };
         let Err(error) = ended;
-        if matches!(error, Error::Foreign | Error::Unsupported) {
-            return REFUSED;
-        }
         if contact.0 != before {
             lost = Some(Instant::now());
+        }
+        note(&place, &directory, &error, lost.is_some());
+        if matches!(error, Error::Foreign | Error::Unsupported) {
+            return REFUSED;
         }
         // One that answers and then fails at once is not asked in a hurry.
         if started.elapsed() > PATIENCE {

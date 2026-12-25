@@ -348,6 +348,10 @@ impl Owner {
             SourceEvent::Gap { source } => {
                 self.gap(source_name(source), |from| from == source).await;
             }
+            SourceEvent::Unreadable { source } => {
+                let source = source_name(source).to_owned();
+                self.journal.note(vec![Event::Gap { source }]).await;
+            }
             SourceEvent::Folder {
                 source,
                 episode,

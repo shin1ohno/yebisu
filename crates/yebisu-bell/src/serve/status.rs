@@ -6,10 +6,13 @@ use crate::{
     apns::{Host, Sender},
     config::Config,
     devices::DeviceKind,
+    herdr::directory::{Directory, Unreadable},
     link::{HubDevice, HubLink, Linked},
+    origin::task::millis,
     record::Disk,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use yebisu_bell_core::{
     fleet::Counts,
     id::{DeviceId, HostId},
@@ -78,6 +81,10 @@ pub struct Status {
     /// Only the room that was kept for this moment is left.
     #[serde(default)]
     pub disk_low: bool,
+    /// Terminal servers that answer and cannot be understood: what their agents
+    /// do is not known, and their terminals do not open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<UnreadableServer>,
     /// Questions of this run that no device shows because too many were open.
     #[serde(default)]
     pub without_room: u64,
@@ -134,6 +141,7 @@ impl Program {
             without_effect: without_effect(&self.config),
             record_failing: self.record.failing(),
             disk_low: self.record.disk() == Disk::Low,
+            unreadable: unreadable(&self.terminals, self.clock.wall_ms()),
             without_room: self.signs.without_room(),
             push_key: self.key.clone(),
             push_refused: self.health.refused(),
@@ -168,6 +176,32 @@ impl Program {
     }
 }
 
+/// One terminal server that cannot be read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadableServer {
+    /// Its session's name.
+    pub session: String,
+    pub since_ms: u64,
+    pub why: String,
+}
+
+/// Those that have been like that for longer than an update takes.
+pub(super) fn unreadable(terminals: &Directory, now_ms: u64) -> Vec<UnreadableServer> {
+    let all = terminals.unreadable();
+    let all = all.borrow();
+    let lasting = all
+        .values()
+        .filter(|server| server.since.elapsed() >= UPDATE);
+    let shown = |server: &Unreadable| UnreadableServer {
+        session: server.session.clone(),
+        since_ms: now_ms.saturating_sub(millis(server.since.elapsed())),
+        why: server.why.clone(),
+    };
+    lasting.map(shown).collect()
+}
+
+const UPDATE: Duration = Duration::from_secs(5);
+
 /// The keys of the policy that this version reads and does not follow.
 pub(super) fn without_effect(config: &Config) -> Vec<String> {
     let keys = config.policy.without_effect().into_iter();
@@ -175,12 +209,12 @@ pub(super) fn without_effect(config: &Config) -> Vec<String> {
 }
 
 impl Status {
-    /// Whether questions reach a closed app and answers their agents.
+    /// Whether every question reaches a closed app, and answers their agents.
     pub fn healthy(&self) -> bool {
         let reaches = match &self.hub {
             Some(hub) => matches!(hub, HubLink::Connected { .. }),
             None => matches!(self.push_key, PushKey::Loaded { .. }),
         };
-        !self.record_failing && reaches
+        !self.record_failing && self.unreadable.is_empty() && reaches
     }
 }

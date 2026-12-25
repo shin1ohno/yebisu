@@ -2,9 +2,14 @@
 //! follows it. Readers see whole states only. A state skipped between two looks
 //! is still noticed, because [`Seen::turn`] counts.
 
-use super::boot::Boot;
+use super::{Error, boot::Boot};
 use crate::source::AgentKey;
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 use tokio::sync::watch;
 use yebisu_bell_core::fleet::AgentState;
 
@@ -87,19 +92,42 @@ pub(super) fn key(kind: &Kind, session: &str, boot: &Boot, terminal: &str) -> Ag
 /// Every running server by its socket.
 pub type Servers = BTreeMap<PathBuf, Arc<Server>>;
 
-/// The shared, latest [`Servers`].
+/// A server that answers and cannot be understood, as after an update that
+/// changed its interface. Its agents are not seen, which must not look like a
+/// quiet host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreadable {
+    pub session: String,
+    pub since: Instant,
+    /// What went wrong at first. Nothing of a terminal is in it.
+    pub why: String,
+    /// Its agents were seen before, so changes of theirs may have been missed.
+    pub was_followed: bool,
+}
+
+/// All of them by their sockets.
+pub type AllUnreadable = BTreeMap<PathBuf, Unreadable>;
+
+/// The shared, latest [`Servers`], and those that cannot be read.
 #[derive(Clone, Debug)]
-pub struct Directory(Arc<watch::Sender<Servers>>);
+pub struct Directory(
+    Arc<watch::Sender<Servers>>,
+    Arc<watch::Sender<AllUnreadable>>,
+);
 
 impl Default for Directory {
     fn default() -> Self {
-        Self(Arc::new(watch::Sender::new(Servers::new())))
+        Self(
+            Arc::new(watch::Sender::new(Servers::new())),
+            Arc::new(watch::Sender::new(AllUnreadable::new())),
+        )
     }
 }
 
 impl Directory {
     /// Replaces what is known about the server at `server.socket`.
     pub fn publish(&self, server: Server) {
+        self.is_readable(&server.socket);
         self.0.send_if_modified(|servers| {
             if servers
                 .get(&server.socket)
@@ -112,9 +140,47 @@ impl Directory {
         });
     }
 
-    pub fn remove(&self, socket: &std::path::Path) {
+    pub fn remove(&self, socket: &Path) {
         self.0
             .send_if_modified(|servers| servers.remove(socket).is_some());
+    }
+
+    /// Notes that the server at `socket` answers, but not in a way that this
+    /// program understands.
+    pub(super) fn cannot_read(&self, socket: &Path, session: &str, why: &Error, followed: bool) {
+        self.1.send_if_modified(|all| {
+            if let Some(known) = all.get_mut(socket) {
+                let news = followed && !known.was_followed;
+                known.was_followed |= followed;
+                return news;
+            }
+            let unreadable = Unreadable {
+                session: session.to_owned(),
+                since: Instant::now(),
+                why: why.to_string(),
+                was_followed: followed,
+            };
+            all.insert(socket.to_owned(), unreadable);
+            true
+        });
+    }
+
+    /// The server at `socket` can be read, or there is none.
+    pub(super) fn is_readable(&self, socket: &Path) {
+        self.1.send_if_modified(|all| all.remove(socket).is_some());
+    }
+
+    /// Forgets servers whose sockets are gone.
+    pub(super) fn keep_unreadable(&self, exists: impl Fn(&Path) -> bool) {
+        self.1.send_if_modified(|all| {
+            let before = all.len();
+            all.retain(|socket, _| exists(socket));
+            all.len() != before
+        });
+    }
+
+    pub fn unreadable(&self) -> watch::Receiver<AllUnreadable> {
+        self.1.subscribe()
     }
 
     pub fn subscribe(&self) -> watch::Receiver<Servers> {
@@ -147,7 +213,7 @@ impl Directory {
         self.server_of(key)?.agent(key).cloned()
     }
 
-    pub(super) fn at(&self, socket: &std::path::Path) -> Option<Arc<Server>> {
+    pub(super) fn at(&self, socket: &Path) -> Option<Arc<Server>> {
         self.0.borrow().get(socket).map(Arc::clone)
     }
 }
