@@ -17,6 +17,9 @@ LAB_VARIANT=twoline bash/run.sh          # or: hc run --bg --json -- env ... bas
 - `password` with the variants `shell`, `nobody`, `zsh` and `fish` waits at a prompt,
   so that the command that asks is typed too: `read -s x`, `./mask '*'`, `./slow`,
   `./form`, `ssh -F ../ssh_config lab-host`, `sudo true`, `passwd`.
+- `password` with `remote` has hosts that a key opens (`near`, `far`, `locked`) and
+  scripts that break the connection; with `commit`, a git project that asks for a
+  passphrase or a token around the editor.
 - `fetch.sh` installs the extra Claude Code and Codex versions into `LAB_PROGS`
   (default `/tmp/typing-lab-progs`), outside the repository.
 - `mock_llm.py` takes its speed, length and language from the environment; the
