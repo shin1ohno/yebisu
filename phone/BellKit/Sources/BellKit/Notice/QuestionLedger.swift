@@ -48,6 +48,16 @@ public struct QuestionLedger: Sendable {
         folder.names().last { $0.hasPrefix("\(question.hex)-") }.flatMap(Self.standing)
     }
 
+    /// Whether no push with a higher number has been handled, about any question.
+    /// Only then is what it says about all questions together still true.
+    public func isNewest(_ seq: UInt64) -> Bool {
+        let digits = Self.digits(seq)
+        return !folder.names().contains { name in
+            let fields = name.split(separator: "-")
+            return fields.count == 3 && fields[1] != Self.final && fields[1] > digits
+        }
+    }
+
     /// Every question known to have ended.
     public func ended() -> [QuestionId: ClosedReason] {
         var newest: [QuestionId: Standing] = [:]

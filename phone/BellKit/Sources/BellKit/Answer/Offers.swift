@@ -1,9 +1,11 @@
 /// What can be pressed for a card in one place.
 ///
-/// Three rules hold everywhere: the first button never lets an agent do
+/// Four rules hold everywhere: the first button never lets an agent do
 /// something, because a double tap on the watch runs it; a choice that needs
-/// presence is offered only by the app; and a lasting permission is never
-/// offered outside the app.
+/// presence is offered only by the app; a lasting permission is never offered
+/// outside the app; and nothing is offered that could be taken for something
+/// else, because its text is out of sight or its number stands beside another
+/// option.
 public struct Offers: Hashable, Sendable {
     public enum Button: Hashable, Sendable {
         case choice(CardChoice)
@@ -49,7 +51,7 @@ public struct Offers: Hashable, Sendable {
         switch card.kind {
         case .approval, .plan:
             guard let permission = Permission(card), permission.deny.need == .locked else { return open }
-            guard permission.allow.need <= .unlocked else {
+            guard permission.allow.need <= .unlocked, reply || ActivityRoom.showsWhole(card) else {
                 return Self(buttons: words + [.open, .choice(permission.deny)], form: false, note: .allowInApp)
             }
             let first: [Button] = reply ? (words.isEmpty ? [.open] : words) : []
@@ -59,6 +61,8 @@ public struct Offers: Hashable, Sendable {
             return Self(buttons: first + both, form: false, note: nil)
         case .choice:
             guard let picks = card.quickPicks, picks.count <= most else { return open }
+            // Only a notice has bare numbers on its buttons.
+            guard !reply || ButtonNumbers.areClear(picks, under: card.parts[0].text) else { return open }
             let first: [Button] = reply ? (words.isEmpty ? [.open] : words) : []
             return Self(buttons: first + picks.map(Button.choice), form: false, note: nil)
         case .text:
@@ -74,15 +78,40 @@ public struct Offers: Hashable, Sendable {
         let words: [Button] = card.replyNeed.flatMap { $0 <= most ? [.reply(need: $0)] : nil } ?? []
         var buttons = safe + once + lasting + words
         let hidden = card.choices.count > choices.count
-        if hidden && open { buttons.append(.open) }
-        // A card that offers nothing but permissions still starts with a way out.
-        if buttons.first?.allows ?? true { buttons.insert(.open, at: 0) }
+        if buttons.first?.allows ?? true {
+            // A card that offers nothing but permissions still starts with a way out.
+            buttons.insert(.open, at: 0)
+        } else if hidden && open {
+            buttons.append(.open)
+        }
         let allowsElsewhere = card.choices.contains { $0.effect.allows && $0.need > most }
         return Self(
             buttons: buttons,
             form: card.parts.count > 1 || card.parts.contains(where: \.multi),
             note: hidden ? (allowsElsewhere ? .allowInApp : .answerInApp) : nil
         )
+    }
+}
+
+/// How much text a Live Activity can show. iOS cuts one at a height of 160
+/// points, and nobody can scroll or open it further: under a title and above two
+/// buttons four lines of small text are left.
+enum ActivityRoom {
+    static let rows = 4
+    /// Half-width characters that fit on one line of the smallest iPhone.
+    static let cells = 40
+
+    /// Whether the question and everything it is about are in sight. What is
+    /// allowed must have been readable to its end, which is where a danger hides. A
+    /// body that the host has cut allows nothing here anyway: it needs presence.
+    static func showsWhole(_ card: Card) -> Bool {
+        var used = 0
+        for text in card.parts.map(\.text) + [card.body] where !text.isEmpty {
+            for line in text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false) {
+                used += max(1, (TermScreen.cells(String(line)) + cells - 1) / cells)
+            }
+        }
+        return used <= rows
     }
 }
 

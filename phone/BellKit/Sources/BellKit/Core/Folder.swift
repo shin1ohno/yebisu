@@ -36,6 +36,11 @@ struct Folder: Sendable {
         FileManager.default.fileExists(atPath: url.appendingPathComponent(name).path)
     }
 
+    /// Does nothing when a file of the new name is there already.
+    func rename(_ name: String, to new: String) {
+        try? FileManager.default.moveItem(at: url.appendingPathComponent(name), to: url.appendingPathComponent(new))
+    }
+
     func remove(_ name: String) {
         try? FileManager.default.removeItem(at: url.appendingPathComponent(name))
     }

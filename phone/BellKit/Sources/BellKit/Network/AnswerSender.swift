@@ -63,16 +63,17 @@ public struct AnswerSender: Sendable {
         _ envelope: AnswerEnvelope, to addresses: [String], within limit: Duration = AnswerSender.limit
     ) async -> (report: AnswerReport, answered: String?) {
         guard let call = try? HubAPI.answer(envelope) else { return (AnswerReport(.decided(.malformed)), nil) }
-        let transport = transport
+        let (transport, pace) = (transport, pace)
+        let end = pace.elapsed() + limit
         let sent = Mutex(Proof())
         let ended = await race.run(addresses, within: limit, rounds: .until(silence: Self.silence)) { address in
             var request = call.request
             // The hub itself waits for the host's decision, so only the overall
             // limit ends an attempt.
-            request.timeout = limit
+            request.timeout = max(.zero, end - pace.elapsed())
             let reply: HubReply
             do {
-                reply = try await transport.sendAgainWhenCancelled(request, to: address)
+                reply = try await transport.sendAgainWhenCancelled(request, to: address, pace: pace)
             } catch {
                 let nothing = [TransportFailure.notConnected, .wrongHub].contains(error as? TransportFailure)
                 if !nothing { sent.withLock { $0.arrived = true } }

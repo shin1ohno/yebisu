@@ -87,16 +87,21 @@ public struct SealedAlert: Hashable, Sendable {
     /// opened can still be named in a receipt.
     public let push: PushId?
     public let sealed: String?
+    /// Whether it was sent to change the list only, without sound and light. The
+    /// hub sends the end of a question so. It is known without opening the push.
+    public let isQuiet: Bool
 
-    public init(push: PushId?, sealed: String?) {
+    public init(push: PushId?, sealed: String?, isQuiet: Bool = false) {
         self.push = push
         self.sealed = sealed
+        self.isQuiet = isQuiet
     }
 
     /// Reads a notification's `userInfo`.
     public init(userInfo: [AnyHashable: Any]) {
         push = (userInfo["push"] as? String).flatMap { try? PushId(hex: $0) }
         sealed = userInfo["sealed"] as? String
+        isQuiet = (userInfo["aps"] as? [AnyHashable: Any])?["interruption-level"] as? String == "passive"
     }
 
     /// The alert, and the hub whose key opened it. A key that cannot be used is

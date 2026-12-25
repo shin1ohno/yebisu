@@ -5,7 +5,8 @@ import Foundation
 /// They are half of the one-by-one comparison of the owner's week, so none may
 /// be lost to a crash and none may be counted twice: a file is written before
 /// anything else happens, stays until the hub has acknowledged exactly its
-/// content, and the first time an event happened is the one that is kept.
+/// content, and the first time an event happened is the one that is kept. One
+/// that the hub refuses is put aside and counted, never deleted.
 public struct ReceiptJournal: Sendable {
     /// Weeks of heavy use without reaching the hub.
     static let maxFiles = 4_096
@@ -13,6 +14,7 @@ public struct ReceiptJournal: Sendable {
     /// belongs to one that was ended, and is reported as it stands.
     static let unfinishedMs: UInt64 = 60_000
     private static let maxFile = 1_024
+    private static let refusedMark = ".refused"
 
     private struct Entry: Codable {
         var receipt: Receipt
@@ -55,14 +57,27 @@ public struct ReceiptJournal: Sendable {
     }
 
     /// Receipts waiting for the hub.
-    public var waiting: Int { folder.names().count }
+    public var waiting: Int { folder.names().count { !Self.isRefused($0) } }
+
+    /// Receipts the hub would not take. Each of them is missing in its record, so
+    /// the app should say so.
+    public var refused: Int { folder.names().count(where: Self.isRefused) }
+
+    /// Offers the refused receipts again, because the app or the hub was updated.
+    public func offerRefusedAgain() {
+        for name in folder.names() where Self.isRefused(name) {
+            folder.rename(name, to: String(name.dropLast(Self.refusedMark.count)))
+        }
+    }
 
     /// The oldest receipts, signed and ready to send; `nil` when there are none.
+    /// Those of the batches in `skipping` are left out.
     public func batch(
         hub: HostId, device: DeviceId, clock: ClockSample, nowMs: UInt64, limit: Int = ReceiptBatch.limit,
-        sign: (Data) async throws -> Data
+        skipping: [ReceiptBatch] = [], sign: (Data) async throws -> Data
     ) async throws -> ReceiptBatch? {
-        let ready = read(nowMs: nowMs).prefix(max(1, min(limit, ReceiptBatch.limit)))
+        let skipped = Set(skipping.flatMap(\.files).map(\.name))
+        let ready = read(nowMs: nowMs).filter { !skipped.contains($0.name) }.prefix(max(1, min(limit, ReceiptBatch.limit)))
         guard !ready.isEmpty else { return nil }
         return try await ReceiptBatch(
             ready.map(\.receipt), files: ready.map { ($0.name, $0.content) }, hub: hub, device: device,
@@ -77,13 +92,24 @@ public struct ReceiptJournal: Sendable {
         }
     }
 
-    /// Keeps the folder bounded: the oldest go first. Returns how many went.
+    /// The hub took other receipts and will not take these.
+    func putAside(_ batch: ReceiptBatch) {
+        for (name, content) in batch.files where folder.read(name, limit: Self.maxFile) == content {
+            let aside = name + Self.refusedMark
+            // Apple may deliver a push twice, and then its receipt comes again.
+            if folder.exists(aside) { folder.remove(name) } else { folder.rename(name, to: aside) }
+        }
+    }
+
+    /// Keeps the folder bounded: refused receipts go first, then the oldest.
+    /// Returns how many went.
     @discardableResult
     public func prune(nowMs: UInt64) -> Int {
-        guard folder.names().count > Self.maxFiles else { return 0 }
-        let all = read(nowMs: .max)
-        let extra = all.prefix(max(0, all.count - Self.maxFiles))
-        for entry in extra { folder.remove(entry.name) }
+        let names = folder.names()
+        guard names.count > Self.maxFiles else { return 0 }
+        let byAge = names.filter(Self.isRefused) + read(nowMs: .max).map(\.name)
+        let extra = byAge.prefix(max(0, byAge.count - Self.maxFiles))
+        for name in extra { folder.remove(name) }
         return extra.count
     }
 
@@ -96,13 +122,16 @@ public struct ReceiptJournal: Sendable {
     /// All receipts that may be sent, oldest first.
     private func read(nowMs: UInt64) -> [(name: String, content: Data, receipt: Receipt)] {
         var ready: [(name: String, content: Data, receipt: Receipt)] = []
-        for name in folder.names() {
+        for name in folder.names() where !Self.isRefused(name) {
             let content = folder.read(name, limit: Self.maxFile) ?? Data()
             if let entry = try? JSONDecoder().decode(Entry.self, from: content),
                Self.name(entry.receipt.push, entry.receipt.event) == name {
-                // A clock set back must not hold a receipt for ever.
-                let age = nowMs >= entry.receipt.atMs ? nowMs - entry.receipt.atMs : .max
-                if entry.finished || age >= Self.unfinishedMs { ready.append((name, content, entry.receipt)) }
+                // A receipt from the future was written before the clock was set
+                // back, and must not wait until that time comes again. One that is
+                // only a little ahead was begun after `nowMs` was read.
+                let atMs = entry.receipt.atMs
+                let distance = nowMs >= atMs ? nowMs - atMs : atMs - nowMs
+                if entry.finished || distance >= Self.unfinishedMs { ready.append((name, content, entry.receipt)) }
             } else if let receipt = recovered(name) {
                 ready.append((name, content, receipt))
             } else {
@@ -122,6 +151,8 @@ public struct ReceiptJournal: Sendable {
         let atMs = UInt64(max(0, written.timeIntervalSince1970 * 1_000))
         return Receipt(push: push, question: nil, event: event, atMs: atMs, opened: false, surface: .notice)
     }
+
+    private static func isRefused(_ name: String) -> Bool { name.hasSuffix(refusedMark) }
 
     private static func name(_ push: PushId, _ event: Receipt.Event) -> String {
         "\(push.hex).\(event.rawValue)"

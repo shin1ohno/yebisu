@@ -63,6 +63,21 @@ struct QuestionInboxTests {
         #expect(open(inbox).isEmpty && inbox.item(byte(1))?.standing == .ended(.withdrawn))
     }
 
+    /// Apple may hold a push for minutes. Its question can be over by then, and
+    /// the newest state already says so.
+    @Test func aPushThatIsOlderThanTheStateOpensNothing() throws {
+        var inbox = QuestionInbox()
+        let (known, new) = (try Sample.card(1), try Sample.card(2))
+        inbox.take(Sample.state([known], rev: 1, nowMs: start), askedAt: inbox.ask())
+        inbox.take(Sample.state([], rev: 2, nowMs: start + 60_000), askedAt: inbox.ask())
+        inbox.take(Sample.alert(.ask(known), 1, seq: 1, nowMs: start))
+        inbox.take(Sample.alert(.ask(new), 2, seq: 2, nowMs: start + 59_000))
+        #expect(open(inbox).isEmpty)
+        // One that was sent after that state is news.
+        try inbox.take(Sample.alert(.ask(Sample.card(3)), 3, seq: 3, nowMs: start + 60_001))
+        #expect(open(inbox) == [byte(3)])
+    }
+
     @Test func statesInTheWrongOrder() throws {
         var inbox = QuestionInbox()
         let (first, second) = (inbox.ask(), inbox.ask())
@@ -150,6 +165,17 @@ struct QuestionInboxTests {
         // A brief again never replaces the card.
         inbox.take(Sample.alert(.askBriefly(brief), 3, seq: 4, open: 2))
         #expect(inbox.item(byte(3))?.card != nil)
+    }
+
+    /// What waits is counted by the newest word of the hub, push or state.
+    @Test func anOldPushDoesNotSayHowManyWait() throws {
+        var inbox = QuestionInbox()
+        try inbox.take(Sample.state([Sample.card(1)], rev: 1, nowMs: start + 1_000), askedAt: inbox.ask())
+        inbox.take(Sample.alert(.gone(.answered, about: nil), 2, seq: 5, open: 4, nowMs: start))
+        #expect(!inbox.missesSome)
+        inbox.take(Sample.alert(.gone(.answered, about: nil), 3, seq: 6, open: 2, nowMs: start + 2_000))
+        #expect(inbox.missesSome)
+        #expect(try QuestionInbox.restored(from: inbox.saved()) == inbox)
     }
 
     @Test func aCutStateEndsNothing() throws {

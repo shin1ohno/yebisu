@@ -64,12 +64,15 @@ public protocol HubTransport: Sendable {
 }
 
 extension HubTransport {
-    /// Repeats a request at once when iOS cancelled it without being asked.
-    func sendAgainWhenCancelled(_ request: HubRequest, to address: String) async throws -> HubReply {
+    /// Repeats a request at once when iOS cancelled it without being asked, but
+    /// not after its timeout: the device may have slept for an hour, and nobody
+    /// expects then that keys are typed or an answer is given.
+    func sendAgainWhenCancelled(_ request: HubRequest, to address: String, pace: Pace = .system) async throws -> HubReply {
+        let end = pace.elapsed() + request.timeout
         for _ in 0..<2 {
             do {
                 return try await send(request, to: address)
-            } catch TransportFailure.cancelledBySystem {
+            } catch TransportFailure.cancelledBySystem where pace.elapsed() < end {
                 try Task.checkCancellation()
             }
         }
@@ -93,6 +96,8 @@ public struct HubRefusal: Error, Hashable, Sendable {
         retryAfter = reply.retryAfter.map { max(0, min($0, 3_600)) }
     }
 
+    /// The hub has had this very request before.
+    var isRepeated: Bool { status == 409 && word == "repeated" }
     /// The session is over, or the device is not paired any more.
     public var isUnauthorized: Bool { status == 401 }
     /// The hub is busy or slow; the same request may be sent again.

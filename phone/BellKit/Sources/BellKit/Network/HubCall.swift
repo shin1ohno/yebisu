@@ -5,15 +5,22 @@ import Foundation
 public struct HubCall<Value: Sendable>: Sendable {
     public var request: HubRequest
     let read: @Sendable (Data) throws -> Value
+    /// The value of a refusal that says that the hub already did this.
+    let repeated: Value?
 
-    init(_ request: HubRequest, read: @escaping @Sendable (Data) throws -> Value) {
+    init(_ request: HubRequest, repeated: Value? = nil, read: @escaping @Sendable (Data) throws -> Value) {
         self.request = request
         self.read = read
+        self.repeated = repeated
     }
 
     /// The value of a reply; throws `HubRefusal` for every status but 200.
     public func value(of reply: HubReply) throws -> Value {
-        guard reply.status == 200 else { throw HubRefusal(reply) }
+        guard reply.status == 200 else {
+            let refusal = HubRefusal(reply)
+            if refusal.isRepeated, let repeated { return repeated }
+            throw refusal
+        }
         guard reply.body.count <= request.maxReply else { throw BellError.size("reply") }
         return try read(reply.body)
     }
@@ -42,6 +49,15 @@ public struct Done: Decodable, Hashable, Sendable {
     public let nowMs: UInt64
 
     private enum CodingKeys: String, CodingKey { case nowMs = "now_ms" }
+}
+
+/// What became of keys or text for a terminal.
+public enum Typed: Hashable, Sendable {
+    case typed
+    /// The hub had this request before, and its first reply was lost. It takes a
+    /// request once, before it types, so this was typed once or not at all. The
+    /// screen shows which; sending it again as a new request could type it twice.
+    case probablyTyped
 }
 
 /// Apple's tokens of this device. Each registration replaces the last one.
@@ -127,10 +143,11 @@ public enum HubAPI {
     }
 
     /// Types into a terminal. This is not an answer: the keys reach whatever has
-    /// the focus there. `request` keeps a repeated call from typing twice.
+    /// the focus there. `request` keeps a repeated call from typing twice, so it
+    /// is new for every press and the same for its repeats.
     public static func input(
         _ input: TermInput.Send, to agent: Agent.ID, on host: HostId, request: RequestId
-    ) throws -> HubCall<Done> {
+    ) throws -> HubCall<Typed> {
         struct Body: Encodable {
             var keys: [String]?
             var text: String?
@@ -140,9 +157,10 @@ public enum HubAPI {
         case let .keys(keys): Body(keys: keys, request: request)
         case let .paste(text): Body(text: text, request: request)
         }
-        return HubCall(HubRequest(
+        let request = HubRequest(
             .post, "/v1/agents/\(segment(agent))/input?host=\(host.hex)", body: try BoundedJSON.encode(body)
-        ))
+        )
+        return HubCall(request, repeated: .probablyTyped) { _ in .typed }
     }
 
     public static func register(_ tokens: PushTokens) throws -> HubCall<Done> {

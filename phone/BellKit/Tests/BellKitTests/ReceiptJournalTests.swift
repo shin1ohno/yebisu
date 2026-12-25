@@ -41,6 +41,41 @@ struct ReceiptJournalTests {
         #expect(try await batch(journal, at: start - 3_600_000)?.count == 1)
     }
 
+    /// Whatever the clocks did meanwhile, nothing waits for much longer than an
+    /// extension may run, and nothing is sent while one runs.
+    @Test(arguments: [-90_000, -60_000, -59_999, -1, 0, 1, 59_999, 60_000, 90_000] as [Int64])
+    func anUnfinishedReceiptWaitsForItsExtension(ageMs: Int64) async throws {
+        let journal = try ReceiptJournal(folder: scratch.url)
+        try journal.begin(byte(1), at: start)
+        let sent = try await batch(journal, at: UInt64(Int64(start) + ageMs))
+        #expect((sent != nil) == (ageMs.magnitude >= ReceiptJournal.unfinishedMs))
+    }
+
+    @Test func refusedReceiptsAreKeptAndCounted() async throws {
+        let journal = try ReceiptJournal(folder: scratch.url)
+        for index in 1...3 as ClosedRange<UInt8> {
+            try journal.note(.shown, push: byte(index), question: byte(5), surface: .app, at: start + UInt64(index))
+        }
+        let first = try #require(try await batch(journal, limit: 1))
+        let rest = try await journal.batch(
+            hub: Sample.host, device: Sample.device, clock: clock, nowMs: start, skipping: [first],
+            sign: { try await signer.sign($0, level: .locked) }
+        )
+        #expect(try receipts(rest).map(\.push) == [byte(2), byte(3)])
+        journal.putAside(first)
+        #expect(journal.waiting == 2 && journal.refused == 1)
+        // The same push again, and its receipt is refused again.
+        try journal.note(.shown, push: byte(1), question: byte(5), surface: .app, at: start + 9)
+        journal.putAside(try #require(try await batch(journal, limit: 3)))
+        #expect(journal.waiting == 0 && journal.refused == 3)
+        // Another process reads the same folder.
+        let later = try ReceiptJournal(folder: scratch.url)
+        #expect(try await batch(later) == nil && later.refused == 3)
+        later.offerRefusedAgain()
+        #expect(later.refused == 0)
+        #expect(try receipts(try await batch(later)).map(\.atMs) == [start + 1, start + 2, start + 3])
+    }
+
     @Test func aRepeatedEventKeepsItsFirstTime() async throws {
         let journal = try ReceiptJournal(folder: scratch.url)
         for offset in [0, 50, 900] as [UInt64] {

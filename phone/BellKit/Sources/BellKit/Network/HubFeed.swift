@@ -24,7 +24,7 @@ public actor HubFeed {
 
     /// The longest wait between two attempts.
     static let longestPause: Duration = .seconds(30)
-    /// A hub that answers a poll at once without news is not asked again at once.
+    /// The least time between two polls, however much news there is.
     private static let quickest: Duration = .milliseconds(250)
 
     /// The newest state only: whoever reads slowly skips the ones between.
@@ -106,12 +106,17 @@ public actor HubFeed {
                 guard let state = try await poll.value, !Task.isCancelled else { return }
                 inbox.take(state, askedAt: number)
                 failures = 0
-                let quick = status == .online && state.rev == known && pace.elapsed() - started < Self.quickest
+                let took = pace.elapsed() - started
+                // A hub that answers at once without news does not hold polls.
+                let idle = status == .online && state.rev == known
                 status = .online
                 clock = await client.clock
                 show()
-                if quick { await pause(.seconds(1)) }
+                if took < Self.quickest { await pause(idle ? .seconds(1) : Self.quickest - took) }
             } catch HubClient.Failure.notPaired {
+                guard !Task.isCancelled else { return }
+                // `start` may be tried again, for example after a new pairing.
+                runner = nil
                 status = .notPaired
                 show()
                 return
