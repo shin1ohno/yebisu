@@ -59,6 +59,21 @@ class InputMutationsTests(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertEqual(module.verdict(output, code, TEST)[0], word)
 
+    def test_a_trace_is_judged_by_its_last_line_and_the_first_difference(self):
+        right, wrong = "RIGHT: every letter arrived", "WRONG after call 11: letter1 is lost"
+        self.assertEqual(module.traced(f"   1 gone\n{wrong}\n"), (wrong, ""))
+        self.assertEqual(module.traced(f"PARTED at call 7: this core\nON ITS WAY\n{right}\n"), (right, "PARTED at call 7"))
+        restless = "NEVER QUIET from call 9: the core asks"
+        self.assertEqual(module.traced(f"{restless}\n{right}\n"), (restless, ""))
+        self.assertEqual(module.traced(f"{restless}\n{wrong}\n"), (wrong, ""))
+        self.assertEqual(module.traced(""), ("", ""))
+
+    def test_the_mistakes_a_trace_has_to_show_are_cases(self):
+        names = [case.name for case in module.CASES]
+        self.assertGreater(len(module.TRACED), 20)
+        self.assertEqual(len(set(module.TRACED)), len(module.TRACED))
+        self.assertEqual([name for name in module.TRACED if name not in names], [])
+
     def test_a_test_that_hangs_ends_with_what_it_started(self):
         code = ("import subprocess, sys, time; "
                 "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "

@@ -12,6 +12,12 @@
     input-mutations.py --spec [NAME ...]
         the mistakes of scripts/input_spec_cases.py: the named search has to see
         each of them, and has to see nothing in the unchanged copy.
+    input-mutations.py --trace [CASE ...]
+        what a trace from a device shows of each mistake: the lab records the
+        order of the case in the changed copy, and the program of the changed
+        copy plays the exported text and nothing else. The unchanged program
+        plays it too. The cases in TRACED have to be reproduced. The texts stay
+        in target/input-mutations/trace-CASE.txt.
 
 crates/yebisu-input-lab/past-faults.json names the faults and the test that
 has to catch each one. A case (scripts/input_mutation_cases.py) is the change
@@ -286,6 +292,42 @@ def search(cases, jobs):
     return 0
 
 
+# The mistakes that a trace alone shows. The others are mistakes of the app around the core (F02, F52, F57), take one
+# letter back or bring it again as a person can (F14.1, F15, F60), or leave no letter in a wrong place.
+TRACED = ("F01", "F03", "F04", "F06", "F07.1", "F10", "F10.1", "F13", "F14", "F15.1", "F15.2", "F18", "F24", "F25", "F30.1",
+          "F31.1", "F33", "F38", "F40", "F41", "F42", "F43", "F49", "F53", "F55.1")
+
+
+def traced(output):
+    """What the program `trace` says of a run, and the call it differs from the device at."""
+    lines = output.strip().splitlines() or [""]
+    parted, restless = (next((line for line in lines if line.startswith(word)), "") for word in ("PARTED at call ", "NEVER QUIET from call "))
+    verdict = restless if restless and lines[-1].startswith("RIGHT") else lines[-1]
+    return verdict, parted.split(":")[0]
+
+
+def trace(cases, jobs):
+    copy = Copy(jobs)
+    build(copy, "trace")
+    program, clean = copy.home / "build/release/trace", copy.home / "trace-unchanged"
+    shutil.copy(program, clean)
+    failures = 0
+    for case in cases:
+        copy.write(mutated(case, copy.source))
+        build(copy, "trace")
+        recorded = bounded([str(program), "--past", case.name], 60).stdout.splitlines()
+        lab = next((line for line in recorded if line.startswith("the lab: ")), "the lab: DID NOT RUN")
+        text = copy.home / f"trace-{case.name}.txt"
+        text.write_text("\n".join(line for line in recorded if line != lab) + "\n", encoding="utf-8")
+        (alone, _), (fixed, parted) = (traced(bounded([str(one), str(text)], 60).stdout) for one in (program, clean))
+        shown = alone.startswith(("WRONG after call ", "NEVER QUIET"))
+        failures += case.name in TRACED and not shown
+        print(f"INPUT_TRACE {case.name}: {'REPRODUCED' if shown else 'NOT SHOWN'}; {lab}; the trace alone: {alone}; "
+              f"without the mistake: {fixed}{f' ({parted})' if parted else ''}", flush=True)
+    print(f"INPUT_TRACES {'FAIL' if failures else 'OK'}: {len(cases)} cases, {failures} that have to be reproduced are not")
+    return 1 if failures else 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("cases", nargs="*", metavar="CASE")
@@ -293,6 +335,7 @@ def main(argv=None):
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--search", action="store_true")
     parser.add_argument("--spec", action="store_true")
+    parser.add_argument("--trace", action="store_true")
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args(argv)
     found = problems()
@@ -317,7 +360,7 @@ def main(argv=None):
         for case in chosen:
             print(case.name, listed[case.fault, case.part]["check"])
         return 0
-    return (search if args.search else run)(chosen, args.jobs)
+    return (trace if args.trace else search if args.search else run)(chosen, args.jobs)
 
 
 if __name__ == "__main__":

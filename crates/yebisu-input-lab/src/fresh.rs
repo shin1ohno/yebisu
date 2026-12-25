@@ -1,8 +1,11 @@
 //! The new input code: `yebisu_input::Core` with the thin layer the app puts
-//! around it.
+//! around it. `Fresh<Tape>` records as a device does.
+use std::{fmt, hash::Hash};
+
 use yebisu_input::{
-    Accept, Answer, Arrival, Core, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer,
-    LayerId, Mods, Native, Options, Place, Quiet, Route, Stroke, Where, World,
+    Accept, Answer, Arrival, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer, LayerId,
+    Mods, Native, Options, Place, Quiet, Recorder, Route, Stroke, Where, World,
+    trace::{Keep, Off, Tape, Trace},
 };
 
 use crate::{
@@ -48,10 +51,23 @@ impl Keymap for Keys {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Fresh {
-    core: Core<Term>,
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Fresh<K = Off> {
+    core: Recorder<Term, K>,
     arrival: Arrival,
+}
+
+/// All of the core: what is typed here is made up.
+impl<K> fmt::Debug for Fresh<K> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::Debug::fmt(&*self.core, f)
+    }
+}
+
+impl Fresh<Tape<Term>> {
+    pub fn trace(&self) -> &Trace {
+        self.core.trace()
+    }
 }
 
 const FIELDS: u16 = 4;
@@ -124,7 +140,7 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
     }
 }
 
-impl Fresh {
+impl<K: Keep<Term>> Fresh<K> {
     fn keys(app: &App) -> Keys {
         Keys {
             top: app.top().map(|open| open.surface),
@@ -173,9 +189,9 @@ impl Fresh {
     }
 }
 
-impl Machine for Fresh {
+impl<K: Keep<Term> + Clone + Eq + Hash + Send> Machine for Fresh<K> {
     fn new(app: &App, timing: Timing) -> Self {
-        let mut core = Core::default();
+        let mut core = Recorder::default();
         let arrival = match timing {
             Timing::Pad | Timing::Stalled => Arrival::AnyTime,
             _ => Arrival::NextTurn,

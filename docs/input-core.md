@@ -122,11 +122,109 @@ by the counters below and by the owner's session.
 
 ## What a device reports
 
-Counts and static codes only, never a key or text: how often input was refused
-and why (`Why::code`), text that came after UIKit was told (A2), a key that
-came before the block (A4), a first responder that had to be asked back. The
-diagnostics page can copy a trace of event kinds; the lab replays it with
-made-up letters.
+Numbers and static codes, never a key's character and never text. The app
+holds the core as `Recorder`, a type around `Core` with the same methods: the
+core can be read through it and changed only by it, so no call can go
+unrecorded. It keeps the last 512 calls, each reduced to its kind, and
+`trace().record().to_string()` is the text the diagnostics page copies. The
+types of an entry (`trace::word`) are capped numbers and fixed names; none can
+hold a character. Two texts of the same structure leave the same trace.
+
+| Count | |
+|---|---|
+| `input_refused_*` | input was refused aloud, by reason (`Why::code`) |
+| `input_text_after_told` | UIKit was told, and text of a press or of the old composition came after that (A2) |
+| `input_key_before_block` | a key came before the block of `AskQuiet` (A4) |
+| `input_composition_came_back` | UIKit marked a composition again whose place was left (F11) |
+| `input_responder_asked_back` | the place took text and the text view was not first responder |
+| `input_text_unasked` | text for which no press waited; each letter of the software keyboard is one |
+| `input_text_dropped` | text that was taken for old and went nowhere |
+
+### The text of a trace
+
+```
+yebisu-input-trace/1
+input_composition_came_back=1
+live:t1 reach:t1 shown see:0 begin
+2see:1 ime=y 1mark:-:1latin 3see:0 2see:1 ime=y 1mark:-:1kana
+surfaces:0 surface:s1:f1 field:f1 shown? mark:-:l1 1drains=y
+quiet:delivered>t1.1
+```
+
+A version, the counts, the calls that bring a new core to the state the trace
+begins with, `begin`, and one word for each call, apart by any white space.
+A long trace begins where the core held nothing. If it never did, typing is
+stuck: the first 256 calls stay, and `lost:n` stands for the ones left out.
+
+`3key:letter/s:h0|r=y>t1.1#2!field?` has every part a word can have:
+
+| Part | |
+|---|---|
+| `3` | time since the call before: none below 1 ms, `1` below 20 ms, `2` below 100 ms, `3` below 500 ms, `4` longer |
+| `key:letter/s:h0` | the call and its arguments |
+| `\|r` | what the app's shortcuts said: `t` type, `r` run, `s` swallow; `*` a chord waits |
+| `=y` | the answer: the app took the key, UIKit gets the press first (`ime`), the app is to tell UIKit (`drains`) |
+| `>t1.1#2` | what arrived: place, characters of text, keys; `+` another place got something too |
+| `!field` | the first refusal, without `input_refused_` |
+| `?` | the core asked for the block |
+
+| Call | Word |
+|---|---|
+| `sync` | what changed, then `shown`: `gone`, `expected:r1`, `pending:t1`, `live:t1`; `surfaces:n` (n stay open), `surface:s1:f1` (`f1` has the cursor), `field:f1:digits:off`; `answer:r1:t2`, `owed:r1`, `reach:t1` (each with `:off`), `options:acrn` (Option is Alt, Command is Control, releases, a Mac) |
+| `key_down`, repeat, `key_up`, `tap` | `key:`, `again:`, `up`, `tap:` with a class, `/` and modifiers `csamf`, and `:h0` or `:w0` for the key at that place among those held or waiting. `~`: a letter without its text, or a key with one |
+| `ime_press`, `forwarded_press`, `control_down`, latches | `ime`, `forwarded`, `control`, `latch:c`, `unlatch` |
+| `insert`, `mark`, `unmark`, `select` | `insert:RANGE:TEXT`, `mark:RANGE:TEXT:SELECTION`, `unmark`, `select:RANGE`. A range is `-`, `marked`, `back2` (before the caret) or `3+2` (start and length) |
+| `observe`, `inactive`, `drains`, `quiet` | `see:KEYS` and `:away` if not first responder, `inactive`, `drains`, `quiet:ran`, `told`, `delivered`. A look that changes nothing leaves no word |
+| `focus`, `blur`, pastes, `set_text` | `focus:f1`, `blur`, `paste:p1`, `pasted:p1`, `paste-text:f1:TEXT`, `fill:f1:TEXT` |
+
+Terminals, requests, surfaces, fields and pastes are numbered as they appear.
+A class is `letter`, `digit`, `sign`, `space`, `accent` (a sign some layout
+holds back), `dead`, or the name of a key that types nothing. Five chords are
+kept for what they do: `stop` (Control-C, -D), `all`, `copy`, `cut`, `paste`.
+
+A text is told by what the core holds as it comes, because that is all the
+core can compare it with: `m2+1kana` is the first two characters of the marked
+text and a new one. `m` is the marked text, `p` the old composition in front
+of it, `s`, `f`, `b` a composition that is over and what stood before and
+behind it, `l`, `k` one whose place was left and what stood behind it, `r` the
+rest of a commit in parts, `a` an accent, `q` what a key repeats for nobody,
+`g` what the program has of a Korean word. `o` is the composition UIKit spoke
+of last and the core has forgotten: seeing it is a sign that A2 is wrong. The
+recorder keeps that one text in memory to compare, outside the trace
+(`before:TEXT` is its structure as a trace begins). New
+characters have a number, 99 at most, and one script for all of them: `latin`,
+`digit`, `kana`, `han`, `hangul`, `pair` (an emoji), `control`, `mixed` (some
+are digits), `other`. `nl` and `cr` are a line end.
+
+A trace does show how many characters were typed and which of them were digits
+or signs, so also the length and shape of a password, and roughly how fast.
+
+### Playing it
+
+`cargo run --release -p yebisu-input-lab --bin trace -- FILE` makes the same
+calls into this version of the core with made-up letters, prints what went
+where and names the first call after which a letter was lost, doubled, in
+another place, overtaken, refused by a place that is there, or kept for
+nothing. `PARTED` names the first call that came to something else here than
+on the device, and what follows it is not judged: a trace of a fault that is
+mended since says `RIGHT` up to the call where it was. The text is somebody
+else's: an unknown word refuses all of it, and its length is bounded.
+
+It cannot say:
+- whether `World` was right: a wrong place told by the app is the place;
+- what UIKit did not say: a press that brought no text is only seen as one;
+- where text belongs that UIKit brings after the place changed and before it
+  was quiet: any place shown since then is taken for right;
+- whether an input source should have had a letter (`ime=n`), whether the
+  modifiers and releases of a key arrived, or whether the drawing was right;
+- whether one letter that came again was typed again;
+- what depends on the content: a field that is full, word steps in text with
+  spaces, more than 99 characters at once.
+
+`scripts/input-mutations.py --trace` puts each past fault back into the core,
+records its order there and plays the trace: 25 of the 42 show. The others
+are the app's, take back or repeat one letter as a person can, or leave no
+letter in a wrong place.
 
 ## Not covered here
 

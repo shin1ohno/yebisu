@@ -6,7 +6,7 @@ the specification was blind to them.
 """
 from dataclasses import dataclass
 
-from input_mutation_cases import CORE, LET_GO, NATIVE, OUTBOX, PRESS
+from input_mutation_cases import AT_REST, CORE, LET_GO, NATIVE, OUTBOX, PRESS, TAPE
 
 __all__ = ["CORE", "SPECS", "Spec"]
 
@@ -51,6 +51,7 @@ SPECS = (
     Spec("raw-after-the-keyboard-was-lost", "find compose,responder 20000 ipad", ("raw", "dead"),
          ((CORE, "    pub(crate) marker: bool,\n}\n", "    pub(crate) marker: bool,\n    pub(crate) resigned: bool,\n}\n"),
           (CORE, "            marker: false,\n        }\n", "            marker: false,\n            resigned: false,\n        }\n"),
+          (TAPE, AT_REST, AT_REST.replace("marker,\n", "marker,\n            resigned: _,\n")),
           (CORE, "        self.native = native;\n", "        self.native = native;\n        self.resigned |= !native.responder;\n"),
           (PRESS, "            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n",
            "            || self.resigned\n            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n"))),

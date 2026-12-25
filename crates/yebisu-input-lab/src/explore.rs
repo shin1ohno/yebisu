@@ -126,7 +126,7 @@ impl Scope {
         app.reported |= app.report_all;
         Sim::new(app, self.timing)
     }
-    fn allows(&self, step: Step) -> bool {
+    pub(crate) fn allows(&self, step: Step) -> bool {
         let opens = match step {
             Step::TapOpen(surface) | Step::Press(Key::Open(surface)) => {
                 self.surfaces.contains(&surface)
