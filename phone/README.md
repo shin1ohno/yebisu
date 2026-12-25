@@ -32,6 +32,8 @@ A target's texts are in its `Strings.swift`; permission questions are in `projec
 ## Rules that are easy to break
 
 - An answer leaves through `AnswerService`, from wherever it was pressed. Nothing else signs.
+- Keys for a terminal go through `TermTyping`. They are no answer, so it refuses whenever it is
+  not sure that the person sees the present screen, and it never repeats a request.
 - `Bell.shared` works without a window. Code that a press on a notice reaches must not touch
   `AppState`: it is made when a window appears.
 - One process writes the inbox: the app, through `HubSession`. The extension adds a push with
