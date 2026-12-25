@@ -86,6 +86,13 @@ fn read(text: &str) -> Result<SavedHosts> {
         };
         unreadable(excerpt(reason.as_bytes()).trim_end_matches('.'))
     })?;
+    if hosts
+        .targets
+        .iter()
+        .any(|host| crate::shell::demo::is(host))
+    {
+        return Err(unreadable("it holds the demo's made-up host"));
+    }
     // A name is only shown: without marks that make it look like another.
     hosts.names.retain(|_, name| {
         *name = excerpt(name.as_bytes());

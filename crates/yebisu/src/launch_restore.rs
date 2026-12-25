@@ -219,7 +219,7 @@ impl Smoke {
         }
         if matches!(self.launch.phase, Phase::Done) {
             let shown = guard::Shown {
-                connected: self.terminal.live.connected,
+                connected: self.saved_host_live(),
                 hidden: self
                     .board
                     .hidden
@@ -258,9 +258,15 @@ impl Smoke {
         }
     }
 
+    /// Whether the shown terminal works and says that the saved ones may be
+    /// opened again: the demo runs in the app and says nothing about them.
+    fn saved_host_live(&self) -> bool {
+        self.terminal.live.connected && !crate::shell::demo::is(&self.terminal.reconnect.target)
+    }
+
     /// Every scene phase (`reconnect.rs`): leaving the app is no crash.
     pub(crate) fn launch_lifecycle(&mut self, phase: AppLifecyclePhase) {
-        let connected = self.terminal.live.connected;
+        let connected = self.saved_host_live();
         #[cfg(test)]
         let hold = self.launch.background.unwrap_or(hold);
         match phase {

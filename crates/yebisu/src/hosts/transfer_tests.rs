@@ -191,6 +191,7 @@ fn review_10988304163_a_list_that_is_not_one_is_refused_whole() -> Result<()> {
         list(r#""u@h.example -oProxyCommand=x""#),
         list(r#""u@h.example","u@h.example""#),
         list(&many.join(",")),
+        list(r#""u@h.example","demo@demo.invalid""#),
         list(loops),
         " ".repeat(MAX_BYTES) + &list(""),
     ] {

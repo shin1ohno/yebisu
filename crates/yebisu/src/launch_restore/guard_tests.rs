@@ -274,3 +274,33 @@ fn issue_1683_leaving_the_app_is_no_crash(cx: &mut TestAppContext) {
     let (view, cx) = start(&root, cx);
     view.read_with(cx, |this, _| assert!(dialed(this), "a normal end"));
 }
+
+/// The demo works after a crash too, and says nothing about the saved
+/// terminal: that one still waits for its tap.
+#[gpui::test]
+fn issue_1683_the_demo_does_not_open_what_crashed(cx: &mut TestAppContext) {
+    let root = Root::new("demo");
+    drop(start(&root, cx));
+    let (view, cx) = start(&root, cx);
+    view.update_in(cx, |this, window, cx| {
+        // Only the test put a view for the hidden host there.
+        this.board.hidden.clear();
+        this.start_demo(window, cx);
+    });
+    let connected = |this: &Smoke| this.terminal.live.connected;
+    wait_until(&view, cx, "the demo", connected);
+    let now = Instant::now();
+    view.update(cx, |this, cx| {
+        this.poll_launch_restore_at(now, cx);
+        this.poll_launch_restore_at(now + SETTLED, cx);
+        assert!(this.launch.guard.holds(), "the demo ended the wait");
+        this.lifecycle(AppLifecyclePhase::Disconnected, cx);
+        this.lifecycle(AppLifecyclePhase::Active, cx);
+        assert!(this.launch.guard.holds());
+    });
+    wait_until(&view, cx, "the demo again", connected);
+    view.update_in(cx, |this, window, cx| {
+        this.leave_demo(window, cx);
+        assert!(!dialed(this), "leaving the demo opened it");
+    });
+}

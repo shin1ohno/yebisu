@@ -315,6 +315,10 @@ pub(crate) fn scan(
     pending: &Pending,
     scanner: impl FnOnce(&RouteSpec) -> std::result::Result<RoutedFound, ScanStop>,
 ) -> Result<Reply> {
+    // Before any look-up of its name, also for a jump on the way to it.
+    if crate::shell::demo::is(&target) {
+        return Err(Error::Ssh(crate::shell::demo::NO_NETWORK.into()));
+    }
     let options = if mutated(Mutant::ScanSavedOptions) {
         saved.options_of(&target)
     } else {

@@ -207,7 +207,8 @@ impl Smoke {
                     && self.terminal.open
                     && !self.terminal.reconnect.parked
                     && self.terminal.reconnect.automatic
-                    && !self.launch.guard.holds()
+                    && (!self.launch.guard.holds()
+                        || crate::shell::demo::is(&self.terminal.reconnect.target))
                     && self.terminal.live.version_mismatch.get().is_none()
                 {
                     self.connect_terminal(cx);
