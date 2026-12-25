@@ -204,9 +204,25 @@ class Bench:
         source.unlink()
         return target
 
+    def typing_record(self, name):
+        """The app's own record of its last calls to the input core, as NAME.typing.txt; the old build has none."""
+        record = self.container / "Documents/real-input-typing.txt"
+        if not record.is_file():
+            return
+        ask = record.with_suffix(".ask")
+        ask.touch()
+        end = time.monotonic() + 3
+        while ask.exists() and time.monotonic() < end:
+            time.sleep(0.1)
+        if not ask.exists():
+            shutil.copy(record, self.out / f"{name}.typing.txt")
+        ask.unlink(missing_ok=True)
+
     def keep_screen(self, name):
-        """What was on the screen when a scenario did not pass: a picture, `qa.state` and the accessibility tree."""
+        """What was there when a scenario did not pass: a picture, `qa.state`, the accessibility tree and the app's
+        typing record."""
         self.shot(name)
+        self.typing_record(name)
         try:
             seen = {"state": self.state(), "tree": self.hands.ask("tree").get("elements"),
                     "system": self.hands.ask("tree", springboard=True).get("elements")}

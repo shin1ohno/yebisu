@@ -3,7 +3,7 @@
 The steps are explained in scenarios.py. The letters of each word differ from kana to kana and from syllable to
 syllable, so that a missing or doubled part shows.
 """
-JA, PINYIN = "ja_JP-Romaji", "zh_Hans-Pinyin"
+JA, PINYIN, ZHUYIN = "ja_JP-Romaji", "zh_Hans-Pinyin", "zh_Hant-Zhuyin"
 SHORT = {JA: "ja", PINYIN: "pinyin"}
 WORDS = {JA: "kakikukekosasu", PINYIN: "womendoushigea"}
 COUNTS = (4, 6, 8, 12)
@@ -126,6 +126,36 @@ def places_with_echo():
     return found
 
 
+def returning():
+    """E31, E32. The word comes back when it is ended in the last 60 ms before its candidate refresh, which is due some
+    440 ms after the last letter (E29). A key that waits for the view to be quiet hits that moment often, so E31 is
+    just words and Returns. In E32 the place changes about then."""
+    found = [(f"E31.ja.{echo}.{turn}", JA, f"@consume:ends @echo:{echo} " + "k a return s i return " * 4)
+             for turn in range(1, 6) for echo in ("takes", "drops", "dropsAndTells")]
+    found += [(f"E32.ja.{pause}.{echo}.{turn}", JA,
+               f"@echo:{echo} @arm:pressBegan.after#4:leave:after.{pause} @fast:sasi @wait:1300 k a return")
+              for turn in (1, 2, 3) for pause in range(370, 431, 10) for echo in ("takes", "dropsAndTells")]
+    return found
+
+
+def signs():
+    """E33. Letters, a comma and Delete right behind each other. The comma ends the word: in which order do the word, the
+    sign and the Delete come, and what does a document see that keeps nothing it has handed over, as a terminal's?"""
+    found = []
+    # Without Shift that key is a letter in Zhuyin.
+    for name, mode, word, sign in (("pinyin", PINYIN, "nihao", "comma"), ("ja", JA, "nihonn", "comma"),
+                                   ("zhuyin", ZHUYIN, "su3cl3", "+comma")):
+        for speed, typed, turns in (("stalled", f"@stall:700 @fast:{word},{sign},delete", (1, 2)),
+                                    ("idle", f"@fast:{word},{sign},delete", (1, 2)),
+                                    ("slow", " ".join(word) + f" {sign} delete", (1,))):
+            for place, before in (("view", ""), ("terminal", "@keep:nothing "), ("native", "@native ")):
+                found += [(f"E33.{name}.{speed}.{place}.{turn}", mode, f"{before}{typed} @wait:1200 a return")
+                          for turn in turns]
+    return found
+
+
+SIGNS = signs()
+RETURNING = returning()
 ECHOES = echoes() + places_with_echo()
 KEPT = [scenario for mode in (JA, PINYIN) for scenario in kept(mode)]
 RETURNS = [scenario for mode in (JA, PINYIN) for scenario in returns(mode)]

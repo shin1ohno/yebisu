@@ -119,6 +119,47 @@
       "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
     },
     {
+      "id": "ja.terminal.escape-fast",
+      "about": "ONE Escape right behind the letters takes the word back; the next one is typed as usual.",
+      "language": "ja",
+      "surface": "terminal",
+      "pace": "fast",
+      "steps": ["type:kakikuke", "key:escape", "wait:1500", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
+    },
+    {
+      "id": "ja.terminal.arrow-in-word",
+      "about": "Arrows inside an open word move in the word; none reaches the terminal.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihonn", "wait:800", "key:left", "key:right", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}]}}
+    },
+    {
+      "id": "ja.terminal.source-in-word",
+      "about": "Control-Space inside an open word: the word stays, the next letters are English.",
+      "language": ["ja", "en"],
+      "surface": "terminal",
+      "steps": ["type:nihonn", "wait:800", "switch-source:en", "type:ab", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}, "ab", {"key": "return"}]}}
+    },
+    {
+      "id": "ja.terminal.eisu-in-word",
+      "about": "The 英数 key of a Japanese keyboard inside an open word: as Control-Space.",
+      "language": ["ja", "en"],
+      "surface": "terminal",
+      "steps": ["type:nihonn", "wait:800", "key:eisu", "wait:800", "type:ab", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}, "ab", {"key": "return"}]}}
+    },
+    {
+      "id": "ja.terminal.kana-in-word",
+      "about": "The かな key inside an open word changes nothing.",
+      "language": ["ja", "en"],
+      "surface": "terminal",
+      "steps": ["type:nihonn", "wait:800", "key:kana", "wait:800", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}]}}
+    },
+    {
       "id": "ja.terminal.control-c",
       "about": "Control-C stops the program and gives up the word.",
       "language": "ja",
@@ -142,6 +183,47 @@
       "pace": "fast",
       "steps": ["type:nihao", "key:space", "key:return"],
       "expect": {"terminals": {"A": ["你好", {"key": "return"}]}}
+    },
+    {
+      "id": "zh-pinyin.terminal.escape-fast",
+      "about": "ONE Escape right behind the letters takes the word back; the next one is typed as usual.",
+      "language": "zh-pinyin",
+      "surface": "terminal",
+      "pace": "fast",
+      "steps": ["type:women", "key:escape", "wait:1500", "type:nihao", "key:space"],
+      "expect": {"terminals": {"A": ["你好"]}}
+    },
+    {
+      "id": "zh-pinyin.terminal.return",
+      "about": "Return ends an open word as plain letters; the terminal gets no Return.",
+      "language": "zh-pinyin",
+      "surface": "terminal",
+      "steps": ["type:nihao", "wait:800", "key:return"],
+      "expect": {"terminals": {"A": ["nihao"]}}
+    },
+    {
+      "id": "zh-pinyin.terminal.escape",
+      "about": "Escape after a pause gives up the word.",
+      "language": "zh-pinyin",
+      "surface": "terminal",
+      "steps": ["type:women", "wait:1200", "key:escape", "wait:800", "type:nihao", "key:space"],
+      "expect": {"terminals": {"A": ["你好"]}}
+    },
+    {
+      "id": "zh-pinyin.terminal.arrow-in-word",
+      "about": "Arrows inside an open word choose a candidate; none reaches the terminal.",
+      "language": "zh-pinyin",
+      "surface": "terminal",
+      "steps": ["type:nihao", "wait:800", "key:right", "key:left", "key:space"],
+      "expect": {"terminals": {"A": ["你好"]}}
+    },
+    {
+      "id": "zh-pinyin.terminal.source-in-word",
+      "about": "Control-Space inside an open word: the letters stay, the next ones are English.",
+      "language": ["zh-pinyin", "en"],
+      "surface": "terminal",
+      "steps": ["type:nihao", "wait:800", "switch-source:en", "type:ab", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["nihao", "你好"]}, "ab", {"key": "return"}]}}
     },
     {
       "id": "zh-zhuyin.terminal.commit",

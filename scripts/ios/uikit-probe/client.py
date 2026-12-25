@@ -14,7 +14,7 @@ import time
 APP_PORT = 47001
 TYPER_PORT = 47002
 # USB HID keyboard usages.
-NAMED = {"return": 40, "escape": 41, "delete": 42, "tab": 43, "space": 44, "caps": 57, "f1": 58,
+NAMED = {"return": 40, "escape": 41, "delete": 42, "tab": 43, "space": 44, "comma": 54, "caps": 57, "f1": 58,
          "right": 79, "left": 80, "down": 81, "up": 82}
 PUNCTUATION = {"-": 45, "=": 46, "[": 47, "]": 48, "\\": 49, ";": 51, "'": 52, "`": 53, ",": 54, ".": 55, "/": 56}
 MODIFIERS = {"control": 224, "shift": 225, "option": 226, "command": 227}
@@ -116,6 +116,8 @@ class HidTyper:
         self.process = subprocess.Popen([str(tool), udid], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
         self.banner, self.pending = [], b""
+        # How much longer than asked each pause between two events was, in milliseconds.
+        self.late = []
         while True:
             line = self._line(60)
             self.banner.append(line)
@@ -143,8 +145,19 @@ class HidTyper:
         self.process.stdin.flush()
         for line in lines:
             answer = self._line(20)
-            if answer != "ok":
+            word, _, slept = answer.partition(" ")
+            if word != "ok":
                 raise ProbeError(f"simkeys {line}: {answer}")
+            if slept:
+                self.late.append(int(slept) - int(line.split()[1]))
+
+    def pauses(self):
+        """In words, how exact the timing of the keys was."""
+        late = sorted(self.late)
+        if not late:
+            return "no pauses"
+        return (f"{len(late)} pauses, too long by {late[len(late) // 2]} ms in the middle, "
+                f"{late[len(late) * 95 // 100]} ms at 95 %, {late[-1]} ms at worst")
 
     def key(self, name, mods=()):
         held = [MODIFIERS[mod] for mod in mods]

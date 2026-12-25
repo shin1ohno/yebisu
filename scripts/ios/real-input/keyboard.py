@@ -4,6 +4,8 @@ import layouts
 from suite import ALIASES, split_chord
 
 SHORTCUT_KEYS = {"find": "command-f", "palette": "command-shift-p", "settings": "command-,"}
+# The keys beside the space bar of a Japanese keyboard, as HID usages: 英数 and かな.
+JAPANESE = {"eisu": 145, "kana": 144}
 # Milliseconds. A practised typist: seven keys a second, each down for a third of the time or more.
 PERSON = {"held": 60, "between": 80}
 FAST = {"held": 0, "between": 0}
@@ -33,7 +35,7 @@ class Keyboard:
             key, shift = layouts.key_for(key, table) or layouts.key_for(key, "en")
         if shift and "shift" not in held:
             held = [*held, "shift"]
-        return [*(MODIFIERS[modifier] for modifier in held), usage(key)]
+        return [*(MODIFIERS[modifier] for modifier in held), JAPANESE.get(key) or usage(key)]
 
     def _send(self, lines):
         if lines:

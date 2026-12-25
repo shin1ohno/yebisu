@@ -83,6 +83,27 @@ class CallbacksTest(unittest.TestCase):
             "     50.0  down shift-command-P (waited 45 ms)"])
         self.assertEqual(callbacks.marked_at(lines), [("shift-command-P", "n")])
 
+    def app(self, routes, marked=True):
+        return {"event": "app", "routes": routes, "marked": marked}
+
+    def test_only_the_question_about_a_press_is_answered_with_none(self):
+        down = {"t": 1.0, "event": "down", "keys": self.key(80), "in": ""}
+        handed_on = {"t": 1.1, "event": "to UIKit", "keys": self.key(80), "in": "down"}
+        asked = {"t": 1.2, "event": "asked", "marked": 1, "in": "down>to UIKit"}
+        right = [down, self.app(True), handed_on, self.app(False), asked, self.app(False)]
+        self.assertEqual(callbacks.misrouted(right), [])
+        self.assertIn("app marked (answered none: a press is routed)", callbacks.render(right, questions=True))
+        self.assertNotIn("app", callbacks.render(right))
+        # UIKit asks before herdr-uikit did: its own question comes right before the line `asked`.
+        self.assertEqual(callbacks.misrouted([down, self.app(False), asked, self.app(True), handed_on]), [])
+        self.assertEqual(callbacks.misrouted([down, self.app(False), handed_on]),
+                         ["left: went to UIKit unheard, text was marked"])
+        self.assertEqual(callbacks.misrouted([down, self.app(True), handed_on, self.app(True), asked]),
+                         ["after left: UIKit was told that no text is marked"])
+        self.assertEqual(callbacks.misrouted([down, handed_on, self.app(True)]),
+                         ["after left: somebody was told that no text is marked"])
+        self.assertEqual(callbacks.misrouted([down, handed_on, self.app(True, marked=False)]), [])
+
 
 class TestBuildTest(unittest.TestCase):
     def test_it_fits_the_old_build(self):
@@ -98,8 +119,8 @@ class TestBuildTest(unittest.TestCase):
                 path = Path(folder) / test_build.SOURCE / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(shown.stdout)
-            texts = test_build.edited(Path(folder))
-            self.assertEqual(len(texts), len(names))
+            kind, texts = test_build.edited(Path(folder))
+            self.assertEqual((kind, len(texts)), ("old", len(names)))
             for path, text in texts.items():
                 path.write_text(text)
             self.assertTrue(test_build.ready(Path(folder)))

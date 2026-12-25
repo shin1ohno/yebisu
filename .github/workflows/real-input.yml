@@ -24,10 +24,10 @@ on:
         default: ''
 permissions:
   contents: read
-# A newer push replaces a run that a push started. A run by hand is never cancelled.
+# A run that has begun is worth its hour on a Mac: a newer push waits for it, and replaces only a run that still waits.
 concurrency:
-  group: real-input-${{ github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: real-input-of-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: false
 jobs:
   plan:
     runs-on: ubuntu-24.04
@@ -127,7 +127,7 @@ jobs:
           ONLY: ${{ needs.plan.outputs.only }}
         run: >-
           python3 -u scripts/guarded.py python3 -u scripts/ios/real-input/run.py --app target/real-input-app/yebisu.app
-          --build "$NAME" --commit "$COMMIT" --suite target/real-input/suite.json --only "$ONLY" --minutes 75
+          --build "$NAME" --commit "$COMMIT" --suite target/real-input/suite.json --only "$ONLY" --minutes 100
           --out target/real-input/evidence
       - name: Upload the evidence
         if: always()
