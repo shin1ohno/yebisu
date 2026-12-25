@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use yebisu_scene_wire::{Frame, Notes, Scene};
 
-use crate::Uplink;
+use crate::{KeyWindow, Uplink};
 
 /// One frame, the epoch of its tile ids, and the connection it came from.
 ///
@@ -54,6 +54,15 @@ impl Shown {
 
     pub fn window(&self) -> u32 {
         self.frame.scene.window
+    }
+
+    /// For [`Keys::set_window`](crate::Keys::set_window).
+    pub fn key_window(&self) -> KeyWindow {
+        KeyWindow {
+            connection: self.uplink.connection(),
+            win: self.window(),
+            accepts_text: self.notes().accepts_text,
+        }
     }
 
     /// Where input on this picture goes.

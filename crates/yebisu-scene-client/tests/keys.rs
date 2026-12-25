@@ -1,9 +1,9 @@
-//! The key row: modifiers that latch, keys that are held, and typing without
-//! a text field.
+//! The key row: modifiers that latch, keys that are held, the keyboard by hand,
+//! and typing without a text field.
 
 use std::time::{Duration, Instant};
 
-use yebisu_scene_client::{Keys, Latch, Modifier, RowKey};
+use yebisu_scene_client::{KeyWindow, Keys, Latch, Modifier, RowKey};
 use yebisu_scene_wire::{ClientControl, Mods};
 
 const NONE: Mods = Mods {
@@ -19,10 +19,30 @@ const SHIFT: Mods = Mods {
     ..NONE
 };
 
-/// For window 1 of connection 1.
+fn window(connection: u64, win: u32, accepts_text: bool) -> Option<KeyWindow> {
+    Some(KeyWindow {
+        connection,
+        win,
+        accepts_text,
+    })
+}
+
+/// Window 1 of connection 1, without a text field.
+const PLAIN: Option<KeyWindow> = Some(KeyWindow {
+    connection: 1,
+    win: 1,
+    accepts_text: false,
+});
+/// The same with one that has the keyboard.
+const FIELD: Option<KeyWindow> = Some(KeyWindow {
+    connection: 1,
+    win: 1,
+    accepts_text: true,
+});
+
 fn keys() -> Keys {
     let mut keys = Keys::default();
-    assert_eq!(keys.set_window(Some((1, 1))), []);
+    assert_eq!(keys.set_window(PLAIN), []);
     keys
 }
 
@@ -168,41 +188,118 @@ fn leaving_the_window_lets_go_of_everything() {
         assert!(keys.tap_modifier(Modifier::Ctrl).is_none());
         assert!(keys.press(RowKey::Up, now).is_some());
         assert!(keys.press(RowKey::Left, now).is_some());
+        keys.tap_keyboard();
         keys
+    };
+    let let_go = |keys: &Keys| {
+        assert_eq!((keys.mods(), keys.due()), (NONE, None));
+        assert_eq!(keys.latch(Modifier::Ctrl), Latch::Off);
+        assert!(!keys.wants_keyboard());
     };
     let goodbye = [up("up", CTRL), up("left", CTRL), modifiers(NONE)];
     // Another window of the same host, or none: the old one hears it.
-    for next in [Some((1, 2)), None] {
+    for next in [window(1, 2, false), None] {
         let mut keys = filled();
-        assert_eq!(keys.set_window(Some((1, 1))), [], "nothing changed");
+        assert_eq!(keys.set_window(PLAIN), [], "nothing changed");
+        assert_eq!(keys.set_window(FIELD), [], "nor does a text field");
+        assert_eq!(keys.set_window(PLAIN), []);
+        assert_eq!(keys.mods(), CTRL);
         assert_eq!(keys.set_window(next), goodbye);
-        assert_eq!((keys.mods(), keys.due()), (NONE, None));
-        assert_eq!(keys.latch(Modifier::Ctrl), Latch::Off);
+        let_go(&keys);
         assert_eq!(keys.lift(RowKey::Up), []);
     }
     // A new connection must not hear what was meant for the old one.
     let mut keys = filled();
-    assert_eq!(keys.set_window(Some((2, 1))), []);
-    assert_eq!((keys.mods(), keys.due()), (NONE, None));
+    assert_eq!(keys.set_window(window(2, 1, false)), []);
+    let_go(&keys);
     // Without a window nothing is said, and nothing is kept for the next one.
     let mut keys = Keys::default();
     assert_eq!(keys.press(RowKey::Up, now), None);
     assert_eq!(keys.tap_modifier(Modifier::Alt), None);
-    assert_eq!(keys.typed("a", false), Some(vec![]));
-    assert_eq!(keys.set_window(Some((1, 1))), []);
-    assert_eq!((keys.mods(), keys.lift(RowKey::Up)), (NONE, vec![]));
+    keys.tap_keyboard();
+    assert!(!keys.wants_keyboard());
+    assert_eq!(keys.typed("a"), Some(vec![]));
+    assert_eq!(keys.set_window(PLAIN), []);
+    assert_eq!(
+        (keys.lift(RowKey::Up), keys.wants_keyboard()),
+        (vec![], false)
+    );
+    let_go(&keys);
+}
+
+#[test]
+fn a_real_modifier_stays_down_in_the_next_window() {
+    let to = |win, mods| ClientControl::Modifiers { win, mods };
+    let mut keys = keys();
+    assert!(keys.tap_modifier(Modifier::Ctrl).is_some());
+    assert!(keys.set_hardware(SHIFT).is_some());
+    let popup = window(1, 2, false);
+    assert_eq!(keys.set_window(popup), [to(1, NONE), to(2, SHIFT)]);
+    assert_eq!(keys.mods(), SHIFT, "the finger's Control is gone");
+    // The new host has heard of nothing, the old one is no longer there.
+    let restarted = window(2, 1, false);
+    assert_eq!(keys.set_window(restarted), [to(1, SHIFT)]);
+    // Nobody hears of it while no picture is live.
+    assert_eq!(keys.set_window(None), [to(1, NONE)]);
+    assert_eq!(keys.set_hardware(NONE), None);
+    assert_eq!(keys.set_window(restarted), []);
+}
+
+#[test]
+fn the_keyboard_follows_the_field_unless_the_person_says_otherwise() {
+    let mut keys = keys();
+    let mut shown = |change: &dyn Fn(&mut Keys)| {
+        change(&mut keys);
+        keys.wants_keyboard()
+    };
+    let plain = |keys: &mut Keys| assert_eq!(keys.set_window(PLAIN), []);
+    let field = |keys: &mut Keys| assert_eq!(keys.set_window(FIELD), []);
+    let tap = Keys::tap_keyboard;
+    assert!(!shown(&plain));
+    assert!(shown(&field));
+    assert!(!shown(&plain));
+    // Put up by hand it stays, also past a text field.
+    assert!(shown(&tap));
+    assert!(shown(&plain));
+    assert!(shown(&field));
+    assert!(shown(&plain));
+    assert!(!shown(&tap));
+    // Put away while a field has it, it stays away until the next field.
+    assert!(shown(&field));
+    assert!(!shown(&tap));
+    assert!(!shown(&field));
+    assert!(!shown(&plain));
+    assert!(shown(&field));
+    // Tapping again is enough, too, and then it follows the field.
+    assert!(!shown(&tap));
+    assert!(shown(&tap));
+    assert!(!shown(&plain));
+    // Put away for a field that is gone, it can be put up by hand.
+    assert!(shown(&field));
+    assert!(!shown(&tap));
+    assert!(!shown(&plain));
+    assert!(shown(&tap));
+    // The keyboard's own key does the same, once.
+    assert!(!shown(&Keys::keyboard_dismissed));
+    assert!(!shown(&Keys::keyboard_dismissed));
+    assert!(shown(&field));
+    assert!(!shown(&Keys::keyboard_dismissed));
+    assert!(!shown(&field));
 }
 
 #[test]
 fn text_goes_to_a_field_and_keys_go_where_there_is_none() {
     let mut keys = keys();
-    assert_eq!(keys.typed("a", true), None, "a field takes text");
-    assert_eq!(keys.typed("hello", true), None);
+    assert_eq!(keys.set_window(FIELD), []);
+    assert_eq!(keys.typed("a"), None, "a field takes text");
+    assert_eq!(keys.typed("hello"), None);
+    assert_eq!(keys.typed(""), None);
+    assert_eq!(keys.set_window(PLAIN), []);
     assert_eq!(
-        keys.typed("a", false),
+        keys.typed("a"),
         Some(vec![down("a", Some("a"), NONE), up("a", NONE)])
     );
-    let typed = keys.typed("Q ?\n\t\u{8}\u{3042}", false);
+    let typed = keys.typed("Q ?\n\t\u{8}\u{3042}");
     let expected = vec![
         down("q", Some("Q"), SHIFT),
         up("q", SHIFT),
@@ -221,23 +318,23 @@ fn text_goes_to_a_field_and_keys_go_where_there_is_none() {
     ];
     assert_eq!(typed, Some(expected));
     // A pasted page is no typing.
-    assert_eq!(keys.typed(&"a".repeat(49), false), None);
-    assert_eq!(keys.typed("", true), None);
+    assert_eq!(keys.typed(&"a".repeat(49)), None);
 }
 
 #[test]
 fn a_latched_modifier_turns_a_character_into_a_shortcut() {
     let mut keys = keys();
+    assert_eq!(keys.set_window(FIELD), []);
     assert!(keys.tap_modifier(Modifier::Ctrl).is_some());
     // In a terminal, which takes text.
     assert_eq!(
-        keys.typed("c", true),
+        keys.typed("c"),
         Some(vec![down("c", None, CTRL), up("c", CTRL), modifiers(NONE)])
     );
-    assert_eq!(keys.typed("c", true), None, "only the one");
+    assert_eq!(keys.typed("c"), None, "only the one");
     assert!(keys.tap_modifier(Modifier::Shift).is_some());
     assert_eq!(
-        keys.typed("a", true),
+        keys.typed("a"),
         Some(vec![
             down("a", Some("A"), SHIFT),
             up("a", SHIFT),
@@ -246,10 +343,10 @@ fn a_latched_modifier_turns_a_character_into_a_shortcut() {
     );
     // A held Shift of a hardware keyboard is part of the character already.
     assert!(keys.set_hardware(SHIFT).is_some());
-    assert_eq!(keys.typed("A", true), None);
+    assert_eq!(keys.typed("A"), None);
     assert!(keys.set_hardware(NONE).is_some());
     // A word from the input method is no shortcut; the modifier still waits.
     assert!(keys.tap_modifier(Modifier::Ctrl).is_some());
-    assert_eq!(keys.typed("word", true), None);
+    assert_eq!(keys.typed("word"), None);
     assert_eq!(keys.latch(Modifier::Ctrl), Latch::Armed);
 }

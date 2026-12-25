@@ -1,6 +1,7 @@
 //! Keys that a finger does not have: a row of modifiers that latch and of keys
-//! that can be held, and characters typed where the host reports no text field.
-//! It keeps the state and says what to send; the app draws the row and sends.
+//! that can be held, the software keyboard put up by hand, and characters typed
+//! where the host reports no text field. It keeps the state and says what to
+//! send; the app draws the row and sends.
 
 use std::time::{Duration, Instant};
 
@@ -59,13 +60,35 @@ impl RowKey {
     }
 }
 
-/// The keys of the row, and the modifiers of a hardware keyboard, for one
-/// window at a time. What the methods return is to be sent in that order to
-/// the window's connection.
+/// The window that hears the keys. [`Shown::key_window`](crate::Shown::key_window)
+/// makes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyWindow {
+    pub connection: u64,
+    pub win: u32,
+    /// A text field or a terminal has the keyboard.
+    pub accepts_text: bool,
+}
+
+/// Whether the software keyboard is up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Keyboard {
+    /// While a text field has the keyboard.
+    #[default]
+    Follows,
+    /// The person put it up where there is no text field.
+    Up,
+    /// The person put it away, until another field gets the keyboard.
+    Away,
+}
+
+/// The keys of the row, the modifiers of a hardware keyboard and the software
+/// keyboard, for one window at a time. What the methods return is to be sent in
+/// that order with [`Link::uplink`](crate::Link::uplink).
 #[derive(Clone, Debug, Default)]
 pub struct Keys {
-    /// The connection and the window that hears the keys.
-    place: Option<(u64, u32)>,
+    window: Option<KeyWindow>,
+    keyboard: Keyboard,
     shift: Latch,
     ctrl: Latch,
     alt: Latch,
@@ -78,36 +101,80 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// Says which window has the keys: connection and window of the live
-    /// picture, or `None` when there is none or the person leaves it. A change
-    /// lets go of everything. Call it after every
+    /// Says which window has the keys: the one in
+    /// [`front`](crate::Screen::front), or `None` when there is none or the
+    /// person leaves the surface. Another window, also the same one on a new
+    /// connection, lets go of everything but the modifiers of a hardware
+    /// keyboard, which are still down. Call it after every
     /// [`Screen::update`](crate::Screen::update).
-    pub fn set_window(&mut self, place: Option<(u64, u32)>) -> Vec<ClientControl> {
-        if self.place == place {
+    pub fn set_window(&mut self, window: Option<KeyWindow>) -> Vec<ClientControl> {
+        let id = |window: KeyWindow| (window.connection, window.win);
+        let old = self.window;
+        if old.map(id) == window.map(id) {
+            let accepts = |window: Option<KeyWindow>| window.is_some_and(|it| it.accepts_text);
+            let gained = accepts(window) && !accepts(old);
+            if gained && self.keyboard == Keyboard::Away {
+                self.keyboard = Keyboard::Follows;
+            }
+            self.window = window;
             return Vec::new();
         }
         let mut out = Vec::new();
         for key in std::mem::take(&mut self.held) {
             out.extend(self.key_up(key));
         }
-        let before = self.mods();
-        let old = self.place;
+        let none = Mods::default();
+        if let Some(KeyWindow { win, .. }) = old.filter(|_| self.mods() != none) {
+            out.push(ClientControl::Modifiers { win, mods: none });
+        }
+        // A connection that ended needs no goodbye, and the next one must not
+        // hear it.
+        if let (Some(old), Some(new)) = (old, window)
+            && old.connection != new.connection
+        {
+            out.clear();
+        }
         *self = Self {
-            place,
+            window,
+            hardware: self.hardware,
             ..Self::default()
         };
-        if let Some((connection, win)) = old {
-            if before != Mods::default() {
-                let mods = Mods::default();
-                out.push(ClientControl::Modifiers { win, mods });
-            }
-            // A connection that ended needs no goodbye, and the next one must
-            // not hear it.
-            if place.is_some_and(|(next, _)| next != connection) {
-                out.clear();
-            }
-        }
+        out.extend(self.announce_since(none));
         out
+    }
+
+    /// Whether the software keyboard is to be up: while a text field has the
+    /// keyboard, and wherever the person put it up by hand.
+    pub fn wants_keyboard(&self) -> bool {
+        self.window.is_some_and(|window| match self.keyboard {
+            Keyboard::Follows => window.accepts_text,
+            Keyboard::Up => true,
+            Keyboard::Away => false,
+        })
+    }
+
+    /// The button that puts the keyboard up and away. Put up by hand it stays
+    /// until the person puts it away; put away it stays away until a text field
+    /// gets the keyboard anew.
+    pub fn tap_keyboard(&mut self) {
+        let field = self.accepts_text();
+        self.keyboard = match (self.wants_keyboard(), field) {
+            (true, true) => Keyboard::Away,
+            (false, false) => Keyboard::Up,
+            (true, false) | (false, true) => Keyboard::Follows,
+        };
+    }
+
+    /// The person put it away with a key of the keyboard itself. Do not call
+    /// this when the system took it for another reason.
+    pub fn keyboard_dismissed(&mut self) {
+        if self.wants_keyboard() {
+            self.tap_keyboard();
+        }
+    }
+
+    fn accepts_text(&self) -> bool {
+        self.window.is_some_and(|window| window.accepts_text)
     }
 
     /// Off, armed, locked, and off again.
@@ -141,7 +208,9 @@ impl Keys {
         }
     }
 
-    /// The modifiers of a hardware keyboard changed.
+    /// The modifiers that are down on a hardware keyboard. Call it with those
+    /// of every hardware event, and with none when the app leaves the screen:
+    /// it does not hear of a key that goes up then.
     pub fn set_hardware(&mut self, mods: Mods) -> Option<ClientControl> {
         let before = self.mods();
         self.hardware = mods;
@@ -160,8 +229,8 @@ impl Keys {
         }
     }
 
-    /// Call after the `release` of a tap and the `key_up` of a hardware key:
-    /// what was armed for them is off again.
+    /// Call after a `release`, a `long_press` and the `key_up` of a hardware
+    /// key: what was armed for them is off again. Scrolling uses nothing up.
     pub fn used(&mut self) -> Option<ClientControl> {
         let before = self.mods();
         let latches = [
@@ -222,12 +291,12 @@ impl Keys {
     /// shortcuts of a mod work and one that reads keys gets its text, and when
     /// a modifier of the row waits for one character. `None` when it is text
     /// for a field: send it with [`Uplink::commit`](crate::Uplink::commit).
-    pub fn typed(&mut self, text: &str, accepts_text: bool) -> Option<Vec<ClientControl>> {
+    pub fn typed(&mut self, text: &str) -> Option<Vec<ClientControl>> {
         let mut characters = text.chars();
         let one = characters.next().is_some() && characters.next().is_none();
         let rows = [self.shift, self.ctrl, self.alt, self.cmd];
         let latched = one && rows.iter().any(|latch| *latch != Latch::Off);
-        let typing = !accepts_text && text.chars().nth(MAX_TYPED).is_none();
+        let typing = !self.accepts_text() && text.chars().nth(MAX_TYPED).is_none();
         if !latched && !typing {
             return None;
         }
@@ -259,7 +328,7 @@ impl Keys {
                 (small, Some(text))
             }
         };
-        let win = self.place.map(|(_, win)| win);
+        let win = self.window.map(|window| window.win);
         let down = win.map(|win| ClientControl::KeyDown {
             win,
             key: key.clone(),
@@ -273,7 +342,7 @@ impl Keys {
     }
 
     fn key_down(&self, key: RowKey, repeat: bool) -> Option<ClientControl> {
-        let (_, win) = self.place?;
+        let KeyWindow { win, .. } = self.window?;
         Some(ClientControl::KeyDown {
             win,
             key: key.name().to_owned(),
@@ -284,7 +353,7 @@ impl Keys {
     }
 
     fn key_up(&self, key: RowKey) -> Option<ClientControl> {
-        let (_, win) = self.place?;
+        let KeyWindow { win, .. } = self.window?;
         Some(ClientControl::KeyUp {
             win,
             key: key.name().to_owned(),
@@ -294,7 +363,7 @@ impl Keys {
 
     /// Nothing when the host knows already.
     fn announce_since(&self, before: Mods) -> Option<ClientControl> {
-        let (_, win) = self.place?;
+        let KeyWindow { win, .. } = self.window?;
         let mods = self.mods();
         (mods != before).then_some(ClientControl::Modifiers { win, mods })
     }

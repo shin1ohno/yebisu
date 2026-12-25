@@ -93,6 +93,8 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   answers repeat, and `op`. A list has at most 200 entries; the host shortens texts so that a page fits.
 - The size in `hello` and `resize` is device pixels, so a frame can be compared with it exactly.
 - `window` (title, main) comes before the first frame of a window, `closed` before the next frame of another.
+- Window numbers go up in the order in which the windows open, and are not used again. So the number says what lies
+  on top. The order of the `window` messages does not: a covered window is announced only once it is seen.
 - Coordinates in input are logical points of the window named by `win`.
 - Input is first in, first out, and never dropped; moves and scroll deltas are merged before they are queued.
 - Marked text stays on the iPad. The host is told only that a composition is open, and receives the commit
@@ -122,7 +124,7 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   leave the window below visible. The front window has the keyboard.
 - **Who looks.** Without a client, and after `visible: false`, a window is hidden and inactive and paints nothing;
   timers and terminals go on. When the client goes, buttons and keys it held are let go outside the window, so nothing
-  is clicked. The newest client wins; the one before gets an `error` and is closed.
+  is clicked. The newest client wins; the one before gets an `error` as its last message and is closed.
 - **Pickers.** `pick` asks for files, folders or the place of a new file on the host. The client browses with `browse`
   and `folder` (folders first, by name, in pages that fit a message) and answers `picked` with absolute paths, or none
   if the person cancelled. A picker stays open while no client is there and is asked for again on the next link.
@@ -153,15 +155,18 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   tile id name the same pixels for as long as the app runs, and textures can be cached by them. Waits double from 1 s
   to 30 s. An untrusted or refused key, a missing host program and another wire version wait for the person instead.
   So does a host that says `error` and closes right after it, or two devices would take the session from each other
-  for ever.
+  for ever. When nothing can be sent any more, the client still reads to the end of the stream, for at most 2 s, so a
+  tap at that moment does not hide the `error`.
 - **Input belongs to a picture.** It goes to the connection the picture came from. What was not sent when that
-  connection ended is lost, never sent to the next one, and so are answers to questions of an earlier connection. The
-  old picture stays on the screen, dimmed, and takes no input.
+  connection ended is lost, never sent to the next one, and so are answers to questions of an earlier connection:
+  `clipboard_read` and `pick` of one that ended are not shown any more. The old picture stays on the screen, dimmed,
+  and takes no input.
 - **Queues.** 256 input messages may wait; one more ends the connection. 256 events may wait for the UI; then the
   client reads no further. `RESYNC`, `ACK` and `ping` pass the input. A `commit` or `paste` above one message goes as
   several.
-- **Windows.** The newest `main` window with a picture covers those opened before it, later ones lie on top. Only a
-  window that is under the finger, or in front for keys, gets input.
+- **Windows.** They are stacked by number. The newest `main` window with a picture covers those below it, later ones
+  lie on top, each in the middle of the surface. Only a window that is under the finger, or in front for keys, gets
+  input. The last picture of a covered window is kept: if it looks the same when it is seen again, no new one comes.
 
 ### What a finger means
 
@@ -178,12 +183,18 @@ bar hears raw presses, and mods build sliders, boards and dividers from raw pres
   rests and then moves drags anywhere; one that rests and lifts is a `long_press`.
 - **Modifiers a finger does not have.** Shift, Control, Option and Command on yebisu's key row: one tap arms one for
   the next tap or key, a second locks it, a third releases it. They are in `mods` of every pointer and key message
-  and are announced with `modifiers`. An armed one ends after the `release` or `key_up`.
+  and are announced with `modifiers`. An armed one ends after the `release`, `long_press` or `key_up`; scrolling does
+  not use it up. Those of a hardware keyboard add to them.
 - **Keys that are held.** Escape, Tab, Return and the arrows are down while the finger is: `key_down`, repeats after
   0.4 s every 60 ms, `key_up`. Of several held keys the last one repeats.
 - **Typing without a text field.** Where the host reports none, characters go as `key_down` and `key_up` with their
-  text. In a field they go as `commit`, except one character while a modifier is latched, which is a shortcut.
-- Another window, a lost link and leaving the surface let go of all of them.
+  text. In a field they go as `commit`, except one character while a modifier is latched, which is a shortcut. Finished
+  text of more than 48 characters is no typing and goes as `commit` in any case.
+- **The keyboard by hand.** The software keyboard is up while the host reports a text field. A button puts it up where
+  there is none, for mods that listen for keys; then it stays until the person puts it away. Put away while a field
+  has it, it stays away until a field gets the keyboard anew. The keyboard's own key for that does the same.
+- Another window, a lost link and leaving the surface let go of all of them. Only what is down on a hardware keyboard
+  is still down in the next window.
 
 ## Limits the receiver enforces
 

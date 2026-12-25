@@ -39,7 +39,7 @@ pub use connect::{Close, Connect, Halves};
 pub use doorbell::Doorbell;
 pub use error::{Error, Result};
 pub use fault::Fault;
-pub use keys::{Keys, Latch, Modifier, RowKey};
+pub use keys::{KeyWindow, Keys, Latch, Modifier, RowKey};
 pub use link::{Client, Link};
 pub use mailbox::{Event, Host, MAX_WAITING_EVENTS, News, OpenWindow};
 pub use outbox::{MAX_WAITING_INPUT, Uplink};
