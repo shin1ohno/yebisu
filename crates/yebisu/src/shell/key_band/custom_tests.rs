@@ -435,3 +435,18 @@ fn a_latch_in_the_menu_is_drawn_on_its_button() {
         assert!(!more(&rows, Modifiers::default()), "{layout:?}");
     }
 }
+
+/// Settings › Shortcuts › Control-J gives the keyboard's press to the input
+/// method. A key of the key bar has no input method behind it: it is sent,
+/// and the Return after it too.
+#[gpui::test]
+fn issue_1128_a_control_j_key_of_the_bar_is_still_sent(cx: &mut TestAppContext) {
+    let (view, cx, replies) = docked_terminal(cx);
+    let (rows, ids) = custom([chord("ctrl+j")]);
+    install_rows(&view, cx, rows);
+    view.update(cx, |app, _| app.terminal.input.options.control_j_ime = true);
+    press(&view, cx, ids[0]);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(received(&replies), down(ClientKeyCode::Char('j'), CTRL));
+    assert_eq!(received(&replies), down(ClientKeyCode::Enter, 0));
+}
