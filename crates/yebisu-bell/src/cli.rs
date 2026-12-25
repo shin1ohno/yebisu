@@ -14,7 +14,7 @@ mod remote;
 pub use args::{Change, Command, HELP, Hooks, Line, Moment, parse};
 
 use crate::{
-    Error, Result, config::Config, control::Request, control::client::Client, paths,
+    Error, Result, VERSION, config::Config, control::Request, control::client::Client, paths,
     paths::StateDir, serve, serve::Status,
 };
 use serde::Serialize;
@@ -87,7 +87,7 @@ fn run(line: Line) -> Result<bool> {
     let out = Out { json: line.json };
     match line.command {
         Command::Help => out.text(HELP)?,
-        Command::Version => out.text(concat!("yebisu-bell ", env!("CARGO_PKG_VERSION"), "\n"))?,
+        Command::Version => out.text(&format!("yebisu-bell {VERSION}\n"))?,
         command => {
             let state = StateDir::of_this_user()?;
             return within(&state, command, &out);

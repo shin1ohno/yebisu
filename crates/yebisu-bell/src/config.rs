@@ -2,7 +2,7 @@
 //! A key the program does not know is an error, so a typing mistake cannot
 //! leave a weaker policy in force unnoticed.
 
-use crate::{Result, paths, paths::StateDir, random};
+use crate::{Result, VERSION, paths, paths::StateDir, random};
 use p256::ecdsa::SigningKey;
 use serde::Deserialize;
 use std::{
@@ -94,10 +94,9 @@ impl Config {
     /// The version of a run under this configuration. The report leaves out
     /// every question of a run that calls itself a trial.
     pub fn version(&self) -> String {
-        let version = env!("CARGO_PKG_VERSION");
         match self.trial {
-            Some(_) => format!("{version}+{TRIAL_BUILD}"),
-            None => version.to_owned(),
+            Some(_) => format!("{VERSION}+{TRIAL_BUILD}"),
+            None => VERSION.to_owned(),
         }
     }
 

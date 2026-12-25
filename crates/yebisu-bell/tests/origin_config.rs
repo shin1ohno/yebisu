@@ -28,7 +28,7 @@ fn a_missing_file_means_every_default() {
     assert!(config.policy.high_risk.is_empty());
     assert_eq!(config.policy.present_delay_seconds, 20);
     assert_eq!(config.trial, None);
-    assert_eq!(config.version(), env!("CARGO_PKG_VERSION"));
+    assert_eq!(config.version(), yebisu_bell::VERSION);
     let host = rustix::system::uname();
     let host = host.nodename().to_str().unwrap();
     assert!(!config.name.is_empty() && host.starts_with(&config.name));

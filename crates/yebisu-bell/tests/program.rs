@@ -35,6 +35,10 @@ fn it_runs_once_says_how_it_is_and_stops_when_told() {
         (&status["name"], &status["trial"]),
         (&json!("box"), &json!(false))
     );
+    // The installer compares the one, a week's report shows the other.
+    assert_eq!(status["version"], yebisu_bell::VERSION);
+    let version = format!("yebisu-bell {}\n", yebisu_bell::VERSION);
+    assert_eq!(host.run("--version").stdout, version.as_bytes());
     assert_eq!(status["push_key"]["state"], "missing");
     assert!(!well, "a closed app hears nothing without a key");
     assert!(
