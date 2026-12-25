@@ -19,7 +19,11 @@ fn typed_words_open_the_terminals_folder(cx: &mut TestAppContext) {
                 .push(script.to_owned());
             Ok(Output::default())
         });
-        view.update(cx, |this, _| this.shell.files_sheet.run = Some(run));
+        view.update(cx, |this, _| {
+            let host = this.terminal.reconnect.target.clone();
+            this.setup.hosts.push(host);
+            this.shell.files_sheet.run = Some(run);
+        });
         cx.simulate_keystrokes("cmd-shift-p");
         cx.run_until_parked();
         assert!(cx.debug_bounds("palette-files").is_none(), "shown unasked");

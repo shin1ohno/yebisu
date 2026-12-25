@@ -266,3 +266,102 @@ fn issue_1049_a_fenced_block_is_coloured_as_its_language() {
         &[vec![(0..2, crate::host_files::lexer::Colour::Keyword)]]
     );
 }
+
+/// What a block lays out is bounded, as the list draws a block whole; so is
+/// what is read of one that goes on for the whole file.
+#[test]
+fn a_block_is_short_enough_to_draw_whatever_its_shape() {
+    let letters = |blocks: &[Block]| {
+        let block = |block: &Block| match &block.kind {
+            Kind::Table { rows, .. } => {
+                let cells: usize = rows.iter().map(Vec::len).sum();
+                let text = rows.iter().flatten().map(|cell| cell.text.len());
+                (cells, text.sum::<usize>())
+            }
+            Kind::Code { lines, colours, .. } => {
+                assert_eq!(lines.len(), colours.len());
+                (0, lines.iter().map(String::len).sum())
+            }
+            _ => (0, 0),
+        };
+        let sizes: Vec<_> = blocks.iter().map(block).collect();
+        (
+            sizes.iter().map(|size| size.0).max().unwrap_or(0),
+            sizes.iter().map(|size| size.1).max().unwrap_or(0),
+        )
+    };
+    let head = |columns: usize| format!("{}|\n{}|\n", "|a".repeat(columns), "|-".repeat(columns));
+    for (what, source) in [
+        (
+            "cells",
+            head(24) + &("|[b](https://c.d)".repeat(24) + "|\n").repeat(400),
+        ),
+        ("empty rows", head(24) + &"|\n".repeat(500_000)),
+        (
+            "long cells",
+            head(2) + &(format!("|{}|x|\n", "y ".repeat(3000))).repeat(100),
+        ),
+        (
+            "long lines",
+            "```\n".to_owned() + &("z".repeat(1980) + "\n").repeat(300),
+        ),
+        ("empty lines", "```\n".to_owned() + &"\n".repeat(900_000)),
+        (
+            "indented",
+            "\n".to_owned() + &(format!("    {}\n", "z".repeat(1980))).repeat(300),
+        ),
+    ] {
+        let started = Instant::now();
+        let document = parse(&source);
+        assert!(started.elapsed() < Duration::from_secs(3), "{what}: slow");
+        let (cells, text) = letters(&document.blocks);
+        assert!(cells <= 600, "{what}: {cells} cells");
+        assert!(text <= 34_000, "{what}: {text} letters");
+        let Some(Kind::Paragraph(last)) = document.blocks.last().map(|block| &block.kind) else {
+            panic!("{what}: nothing says it is cut")
+        };
+        assert!(
+            last.text.contains("more lines in Source"),
+            "{what}: {}",
+            last.text
+        );
+    }
+}
+
+/// A code span wins over a link that ends in it, and a link never takes the
+/// text after it.
+#[test]
+fn a_link_ends_where_it_is_drawn_to_end() {
+    let evil = "https://evil.test/";
+    for source in [
+        "[`a](https://evil.test/) b` see https://good.test/ and [docs](https://good.test/x)",
+        "[![a](x]y)](https://evil.test/) see https://good.test/ and [docs](https://good.test/x)",
+        "[![a](x](https://evil.test/)y)] see https://good.test/ and [docs](https://good.test/x)",
+    ] {
+        let inline = only(source);
+        for span in &inline.spans {
+            let Some(link) = span.link else { continue };
+            let text = &inline.text[span.range.clone()];
+            let good = inline.links[link] != evil;
+            assert!(good || !text.contains("good.test"), "{source}: {text:?}");
+        }
+        assert!(
+            inline
+                .links
+                .iter()
+                .any(|link| link == "https://good.test/x"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn openings_that_lead_nowhere_do_not_keep_the_reader() {
+    for opening in ["![](", "[](", "[a]("] {
+        let paragraph = opening.repeat(15_000 / opening.len()) + "\n\n";
+        let source = paragraph.repeat(70);
+        let started = Instant::now();
+        parse(&source);
+        assert!(started.elapsed() < Duration::from_secs(2), "{opening}");
+    }
+}

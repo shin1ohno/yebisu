@@ -40,8 +40,6 @@ pub(crate) enum Error {
     Host,
     #[error("The host did not answer in time")]
     Timeout,
-    #[error("Another read is still ending. Try again.")]
-    Busy,
     #[error("The connection changed. Refresh to read again.")]
     Changed,
     #[error("Cancelled")]

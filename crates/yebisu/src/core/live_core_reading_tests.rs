@@ -1,12 +1,19 @@
 //! What reads a Herdr 2 terminal beyond the screen, against a real core: Find,
 //! Select All and copy mode; and the core's own id, by which the groups of
 //! spaces know a session again. Opt in as in `live_core_tests.rs`.
-use super::live_core_tests::{Sandbox, seen, type_text};
+use super::{
+    live_core_tests::{Sandbox, command, seen, type_text},
+    observer::Observer,
+};
+use crate::find::rows::text;
 use crate::{
     app::Smoke,
     find::core_find::tests::{marked, reads, settle, shown, type_query},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+use sheprd_backend::{
+    ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, Size, Terminal as _,
+};
 use sheprd_commands::Command;
 use std::time::{Duration, Instant};
 
@@ -127,6 +134,98 @@ fn live_core_find_select_all_and_copy_mode_reach_the_history(cx: &mut TestAppCon
     }
     // The pane is back where Find had left it.
     until(&view, cx, "back at the match", |this| shown(this) == place);
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}
+
+/// Every row of `terminal`, history first, as a pane that only watches it
+/// draws them.
+fn watched(backend: &sheprd_core_client::CoreBackend, size: Size) -> Vec<String> {
+    let mut observer =
+        Observer::attach(backend, "t1", size, 10_000).unwrap_or_else(|e| panic!("observe: {e}"));
+    let mut screen = crate::core::screen::Screen::default();
+    let mut rows: Vec<String> = Vec::new();
+    let mut turn = |observer: &mut Observer, up: u16| {
+        let event = ClientPaneInputEvent::Mouse {
+            kind: ClientMouseKind::ScrollUp,
+            position: ClientMousePosition::Cell { column: 0, row: 0 },
+            geometry: None,
+            modifiers: 0,
+            lines: up,
+        };
+        if up > 0 {
+            observer.input(&event).unwrap_or_else(|e| panic!("{e}"));
+        }
+        for _ in 0..20 {
+            let updates = observer.next(Duration::from_millis(20));
+            for update in updates.unwrap_or_else(|e| panic!("{e}")) {
+                screen.apply(update);
+            }
+        }
+        let frame = screen.frame.clone().unwrap_or_else(|| panic!("no frame"));
+        let lines = frame.cells.chunks(usize::from(frame.width));
+        let scroll = screen.scroll.unwrap_or_else(|| panic!("no scroll"));
+        (lines.map(text).collect::<Vec<_>>(), scroll)
+    };
+    let (mut page, mut scroll) = turn(&mut observer, 0);
+    loop {
+        // The rows of this page that are above those already read.
+        let above = scroll.offset + usize::from(scroll.rows) - rows.len();
+        rows.splice(0..0, page.into_iter().take(above));
+        if scroll.offset == scroll.history {
+            return rows;
+        }
+        (page, scroll) = turn(&mut observer, scroll.rows);
+    }
+}
+
+/// What an attach to a terminal with a history draws: a watched pane has the
+/// terminal's rows and no other; one typed in still has two empty ones.
+#[gpui::test]
+#[ignore = "needs YEBISU_HERDR_CORE_TEST_BINARY"]
+fn live_core_an_attach_draws_the_terminals_rows(cx: &mut TestAppContext) {
+    let mut sandbox = Sandbox::start();
+    let (view, cx) = opened(cx, &mut sandbox);
+    type_text(&view, cx, "clear; seq 1000 1300\r");
+    until(&view, cx, "the last line", |this| {
+        shown(this).contains("1300")
+    });
+    settle(&view, cx);
+    let pane = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        let pane = view.read_with(cx, |this, _| {
+            let surface = this.terminal.live.surface.as_ref();
+            surface.map(|surface| surface.panes[0].clone())
+        });
+        let pane = pane.unwrap_or_else(|| panic!("no pane"));
+        let scroll = pane.scroll.unwrap_or_else(|| panic!("no scroll"));
+        let rect = pane.inner_rect;
+        let rows = scroll.max_offset_from_bottom + u64::from(rect.height);
+        (
+            rows,
+            Size::new(rect.width, rect.height).unwrap_or_else(|e| panic!("{e}")),
+        )
+    };
+    let (before, size) = pane(&view, cx);
+    let bridge = sandbox.bridge();
+    for guess in [size, Size::new(60, 20).unwrap_or(size)] {
+        let rows = watched(&bridge, guess);
+        let numbers: Vec<String> = (1000..=1300).map(|n| n.to_string()).collect();
+        assert_eq!(rows[..301], numbers, "{guess:?}");
+    }
+    sandbox.cut();
+    join(&view, cx, &mut sandbox);
+    command(&view, cx, crate::core::Command::FocusAddress("t1".into()));
+    until(&view, cx, "the history again", |this| {
+        shown(this).contains("1300")
+    });
+    settle(&view, cx);
+    let (after, _) = pane(&view, cx);
+    // A pane this iPad types in is read by the pinned client crate
+    // (sheprd-core-client, backend/terminal.rs, `CoreTerminal::next`), which
+    // feeds the paint as it comes. Once it leaves the two rows out, so must
+    // `OWN_ROWS` in `read_all.rs` go.
+    assert_eq!(after, before + 2, "the pinned client changed");
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });

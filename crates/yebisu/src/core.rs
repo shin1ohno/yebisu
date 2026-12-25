@@ -138,6 +138,7 @@ pub(crate) mod remote;
 pub(crate) mod remote_core;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 pub(crate) mod remote_env;
+mod replay;
 pub(crate) mod resume;
 mod running;
 pub(crate) mod running_only;

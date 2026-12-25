@@ -70,36 +70,6 @@ fn issue_1287_a_part_is_found_by_the_rows_that_were_seen() {
     assert_eq!(place(&rows, &nothing, 7), None);
 }
 
-/// As a real core (0.1.13) attaches, in every way the bytes may be cut.
-#[test]
-fn issue_871_the_replay_brings_no_rows_of_its_own() {
-    let replay =
-        "\x1b[!p\x1b[H\x1b[2Jone\r\ntwo\x1b[0m\r\n\n\n\n\x1b[H\x1b[2J\x1b[3g\x1b[Hthree\r\n# ";
-    let bytes = replay.as_bytes();
-    let read = |parts: &[&[u8]]| {
-        let mut emulator = emulator(10, 3, "");
-        let mut replayed = Replay::new(3);
-        for part in parts {
-            emulator.feed(&replayed.next(part));
-        }
-        emulator.feed(&replayed.rest());
-        row_texts(&mut emulator)
-    };
-    for cut in 0..bytes.len() {
-        let (first, second) = bytes.split_at(cut);
-        assert_eq!(
-            read(&[first, second]),
-            ["one", "two", "three", "#", ""],
-            "{cut}"
-        );
-    }
-    let each: Vec<_> = bytes.chunks(1).collect();
-    assert_eq!(read(&each), ["one", "two", "three", "#", ""]);
-    // A terminal without a history, and one that sends no such paint.
-    assert_eq!(read(&[b"\x1b[H\x1b[2Jone"]), ["one", "", ""]);
-    assert_eq!(read(&[b"one\r\n", b"two"]), ["one", "two", ""]);
-}
-
 #[test]
 fn issue_1287_a_part_is_cut_at_its_cells() {
     let mut emulator = emulator(6, 2, "a日b\r\n\r\nlonger row\r\nend");

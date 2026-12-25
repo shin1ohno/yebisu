@@ -62,11 +62,11 @@ fn a_new_question_stops_the_one_that_runs_and_only_it_is_answered() {
     let (stopped, scripts) = (Arc::default(), Arc::default());
     let run = slow(Arc::clone(&stopped), Arc::clone(&scripts));
     let mut reader = Reader::start(owner(1), run).unwrap_or_else(|| panic!("thread"));
-    assert_eq!(reader.ask(file("/slow")), Ok(()));
+    reader.ask(file("/slow"));
     while scripts.lock().is_ok_and(|scripts| scripts.is_empty()) {
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(reader.ask(file("/fast")), Ok(()));
+    reader.ask(file("/fast"));
     let Ok(Answer::File(Preview::Text(source))) = wait(&mut reader, &owner(1)) else {
         panic!("no file")
     };
@@ -80,7 +80,7 @@ fn a_new_question_stops_the_one_that_runs_and_only_it_is_answered() {
 fn an_answer_for_an_older_connection_is_refused() {
     let run: Run = Arc::new(|_, _, _, _| Ok(printed("old")));
     let mut reader = Reader::start(owner(1), run).unwrap_or_else(|| panic!("thread"));
-    assert_eq!(reader.ask(file("/a")), Ok(()));
+    reader.ask(file("/a"));
     std::thread::sleep(Duration::from_millis(50));
     assert!(matches!(reader.take(&owner(2)), Some(Err(Error::Changed))));
     assert!(reader.take(&owner(1)).is_none(), "the old answer came back");
@@ -92,7 +92,7 @@ fn closing_the_sheet_stops_the_command() {
     let scripts: Arc<Mutex<Vec<String>>> = Arc::default();
     let run = slow(Arc::clone(&stopped), Arc::clone(&scripts));
     let mut reader = Reader::start(owner(1), run).unwrap_or_else(|| panic!("thread"));
-    assert_eq!(reader.ask(file("/slow")), Ok(()));
+    reader.ask(file("/slow"));
     while scripts.lock().is_ok_and(|scripts| scripts.is_empty()) {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -113,7 +113,7 @@ fn more_than_the_limit_is_refused() {
         })
     });
     let mut reader = Reader::start(owner(1), run).unwrap_or_else(|| panic!("thread"));
-    assert_eq!(reader.ask(file("/a")), Ok(()));
+    reader.ask(file("/a"));
     assert!(matches!(wait(&mut reader, &owner(1)), Err(Error::TooLarge)));
 }
 
@@ -129,15 +129,46 @@ fn an_answer_to_the_question_before_is_dropped() {
         Ok(printed("text"))
     });
     let mut reader = Reader::start(owner(1), run).unwrap_or_else(|| panic!("thread"));
-    assert_eq!(reader.ask(file("/first")), Ok(()));
+    reader.ask(file("/first"));
     let ready = |reader: &Reader| reader.answer.lock().is_ok_and(|slot| slot.is_some());
     let deadline = Instant::now() + Duration::from_secs(5);
     while !ready(&reader) {
         assert!(Instant::now() < deadline, "no answer");
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(reader.ask(file("/second")), Ok(()));
+    reader.ask(file("/second"));
     assert!(reader.take(&owner(1)).is_none(), "the first file's text");
     stop.store(1, Ordering::SeqCst);
     assert!(wait(&mut reader, &owner(1)).is_ok());
+}
+
+/// A command takes a while to end. However often a person goes back and taps
+/// again meanwhile, the last tap is answered.
+#[test]
+fn the_newest_question_is_answered_however_many_came_before() {
+    let ends = Arc::new(AtomicUsize::new(0));
+    let ended = ends.clone();
+    let run: Run = Arc::new(move |_, script, _, _| {
+        while script.contains("'/slow") && ended.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(printed(if script.contains("'/last") {
+            "last"
+        } else {
+            "other"
+        }))
+    });
+    let mut reader = Reader::start(owner(1), run).unwrap_or_else(|| panic!("thread"));
+    reader.ask(file("/slow"));
+    std::thread::sleep(Duration::from_millis(30));
+    for _ in 0..20 {
+        reader.cancel();
+        reader.ask(file("/more"));
+    }
+    reader.ask(file("/last"));
+    ends.store(1, Ordering::SeqCst);
+    let Ok(Answer::File(Preview::Text(source))) = wait(&mut reader, &owner(1)) else {
+        panic!("no file")
+    };
+    assert_eq!(source.lines, ["last"]);
 }

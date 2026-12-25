@@ -1,20 +1,16 @@
-//! The worker that asks one host for its files, for one open sheet. The
-//! queue is bounded, the newest question stops the one that runs, and an
+//! The worker that asks one host for its files, for one open sheet. Only the
+//! newest question waits, it stops the one that runs, and an
 //! answer counts only for the connection it was asked on.
 use super::{Error, HostPath, MAX_FILE, listing::Listing, preview::Preview, script};
 use std::{
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
-        mpsc::{Receiver, SyncSender, sync_channel},
     },
     thread,
     time::Duration,
 };
 
-/// Questions waiting behind the one that runs. Each new one cancels those
-/// before it, so they leave at once.
-const QUEUE: usize = 4;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Every name twice, each as long as Linux lets one be.
@@ -59,9 +55,39 @@ pub(crate) enum Answer {
 
 type Slot = Arc<Mutex<Option<(u64, Result<Answer, Error>)>>>;
 
+/// The question that waits behind the one that runs; a newer one replaces it.
+#[derive(Default)]
+struct Next {
+    ask: Mutex<Waiting>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    ask: Option<(u64, Ask)>,
+    /// The sheet is gone.
+    closed: bool,
+}
+
+impl Next {
+    fn set(&self, change: impl FnOnce(&mut Waiting)) {
+        change(&mut self.ask.lock().unwrap_or_else(PoisonError::into_inner));
+        self.changed.notify_one();
+    }
+
+    /// Waits for a question; `None` once the sheet is gone.
+    fn take(&self) -> Option<(u64, Ask)> {
+        let waiting = self.ask.lock().unwrap_or_else(PoisonError::into_inner);
+        let nothing = |waiting: &mut Waiting| waiting.ask.is_none() && !waiting.closed;
+        let waiting = self.changed.wait_while(waiting, nothing);
+        let mut waiting = waiting.unwrap_or_else(PoisonError::into_inner);
+        waiting.ask.take().filter(|_| !waiting.closed)
+    }
+}
+
 pub(crate) struct Reader {
     owner: Owner,
-    queue: SyncSender<(u64, Ask)>,
+    next: Arc<Next>,
     /// The ticket that still counts; 0 for none.
     current: Arc<AtomicU64>,
     last: u64,
@@ -81,17 +107,18 @@ impl std::fmt::Debug for Reader {
 impl Reader {
     /// `None` when no thread can start.
     pub(crate) fn start(owner: Owner, run: Run) -> Option<Self> {
-        let (queue, asks) = sync_channel(QUEUE);
+        let next = Arc::new(Next::default());
         let current = Arc::new(AtomicU64::new(0));
         let answer = Slot::default();
         let (host, ticket, slot) = (owner.host.clone(), current.clone(), answer.clone());
+        let asks = next.clone();
         thread::Builder::new()
             .name("yebisu-host-files".into())
             .spawn(move || work(&host, &run, &asks, &ticket, &slot))
             .ok()?;
         Some(Self {
             owner,
-            queue,
+            next,
             current,
             last: 0,
             waiting: false,
@@ -109,15 +136,12 @@ impl Reader {
     }
 
     /// Asks, and stops every question before this one.
-    pub(crate) fn ask(&mut self, ask: Ask) -> Result<(), Error> {
+    pub(crate) fn ask(&mut self, ask: Ask) {
         self.last += 1;
         self.current.store(self.last, Ordering::Release);
-        self.waiting = self.queue.try_send((self.last, ask)).is_ok();
-        if self.waiting {
-            Ok(())
-        } else {
-            Err(Error::Busy)
-        }
+        self.waiting = true;
+        let ticket = self.last;
+        self.next.set(|waiting| waiting.ask = Some((ticket, ask)));
     }
 
     /// Stops what runs; its answer never arrives.
@@ -149,11 +173,12 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         self.current.store(0, Ordering::Release);
+        self.next.set(|waiting| waiting.closed = true);
     }
 }
 
-fn work(host: &str, run: &Run, asks: &Receiver<(u64, Ask)>, current: &AtomicU64, slot: &Slot) {
-    while let Ok((ticket, ask)) = asks.recv() {
+fn work(host: &str, run: &Run, asks: &Next, current: &AtomicU64, slot: &Slot) {
+    while let Some((ticket, ask)) = asks.take() {
         let cancelled = || current.load(Ordering::Acquire) != ticket;
         if cancelled() {
             continue;

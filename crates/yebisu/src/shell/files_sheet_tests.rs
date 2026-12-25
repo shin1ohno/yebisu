@@ -138,6 +138,9 @@ fn the_sheet_opens_only_over_a_connection_and_no_other_sheet(cx: &mut TestAppCon
     // The demo's host is no computer.
     view.update(cx, |this, _| {
         this.terminal.live.connected = true;
+        let not_saved = Err("This host is not saved".into());
+        assert_eq!(this.focused_folder(), not_saved);
+        this.setup.hosts.push("sandbox".into());
         assert!(this.focused_folder().is_ok());
         this.terminal.reconnect.target = yebisu_parity::demo::HOST.into();
         assert_eq!(this.focused_folder(), Err("The demo has no files".into()));

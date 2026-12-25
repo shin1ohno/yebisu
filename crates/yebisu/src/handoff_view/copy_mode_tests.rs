@@ -367,3 +367,40 @@ fn issue_1287_senseless_frames_end_it(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// A copy that the host is not even asked for loses neither the mark nor the
+/// mode.
+#[gpui::test]
+fn issue_1287_a_refused_copy_keeps_what_is_marked(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = opened(cx, "copy-mode-refused", &["one", "two"]);
+    cx.simulate_keystrokes("q");
+    view.update(cx, |this, _| scrollable(this, 100));
+    start(&view, cx);
+    cx.simulate_keystrokes("v g");
+    // The pane arrives at its top; what lies between was never drawn.
+    view.update(cx, |this, _| {
+        let shown = this.terminal.live.surface.as_ref();
+        let mut surface = (**shown.unwrap_or_else(|| panic!("surface"))).clone();
+        if let Some(scroll) = &mut surface.panes[0].scroll {
+            scroll.offset_from_bottom = 100;
+        }
+        let surface = Some(Arc::new(surface));
+        this.terminal.live.surface = surface.clone();
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => live.surface = surface,
+            Err(_) => panic!("inbox"),
+        }
+        this.terminal.live.methods = Default::default();
+    });
+    cx.simulate_keystrokes("y");
+    view.read_with(cx, |this, _| {
+        assert!(
+            this.terminal.live.status.contains("Copy refused"),
+            "{}",
+            this.terminal.live.status
+        );
+        assert!(this.handoff.selection.is_some(), "the mark is gone");
+    });
+    assert!(on(&view, cx), "copy mode ended");
+    assert_eq!(clipboard(cx), None);
+}
