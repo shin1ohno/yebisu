@@ -53,6 +53,11 @@ yebisu_names
 #[cfg(target_os = "ios")]
 const OUTPUT_LIMIT: u64 = 48_000;
 
+/// From the connect to the list. The first python3 on a Mac looks for itself in
+/// Xcode, which can take 5 s, and a launch asks before anything else has.
+#[cfg(target_os = "ios")]
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// The spaces `host` lists, by the discovery poll's own query (it never
 /// starts a server). Used before reopening a saved space at launch: `wanted`
 /// missing from a list that was cut short is an error, not a space gone.
@@ -71,7 +76,7 @@ pub(crate) fn probe_running_spaces(host: &str) -> crate::Result<BTreeSet<String>
 #[cfg(target_os = "ios")]
 fn output(host: &str) -> crate::Result<Vec<u8>> {
     use crate::shell::hosts_sheet::{connect_error, stored_chain};
-    let timeout = remote_env::with_shell(std::time::Duration::from_secs(3));
+    let timeout = remote_env::with_shell(TIMEOUT);
     let (exit, output) =
         super::remote::run_ssh_command(host, &script(false), timeout, OUTPUT_LIMIT, || false)
             .map_err(|error| connect_error(error, &stored_chain(host), host))?;
