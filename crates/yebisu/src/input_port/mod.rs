@@ -98,6 +98,7 @@ impl Smoke {
         }
         // A host switch must not encode keys with the new view's defaults.
         self.sync_input_settings();
+        let took = self.takes_text();
         let world = self.input_world();
         let core = &self.input_port.core;
         let opened: Vec<FieldId> = world
@@ -119,6 +120,11 @@ impl Smoke {
                     self.input_port.core.select(0..usize::MAX);
                 }
             }
+        }
+        if self.takes_text() != took {
+            // UIKit asks with the next frame, and there may be no other
+            // reason for one (F21, cf3a6d9).
+            cx.notify();
         }
         self.carry_out(effects, window, cx);
     }

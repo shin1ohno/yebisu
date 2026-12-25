@@ -1,7 +1,7 @@
 //! What used to need a tap: a composition that loses its place, a selection,
 //! a paste, a new connection (SH1-156). A composition goes once to the place
 //! it was made in, and the next key types.
-use super::support::{Desk, terminal, terminal_on};
+use super::support::{Desk, herdr_2, terminal, terminal_on, typed_until_ctrl_e};
 use crate::{app::Smoke, mock_peer, observation::Observation};
 use gpui::{ClipboardItem, EntityInputHandler as _, TestAppContext};
 use std::sync::mpsc;
@@ -327,19 +327,7 @@ fn a_connection_without_a_writer_refuses_aloud_and_keeps_the_rest(cx: &mut TestA
 /// old connection is refused aloud, and the new one types at once.
 #[gpui::test]
 fn a_herdr_2_host_attached_again_types_without_a_tap(cx: &mut TestAppContext) {
-    let host = crate::core_mock::Host::default();
-    let recorded = || host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
-    let (backend, _old) = recorded();
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    cx.update(|window, _| window.activate_window());
-    // Herdr 2 has its own wire; this one stays silent.
-    let (_, wire) = mpsc::channel();
-    let mut desk = Desk { view, cx, wire };
-    desk.update(|this, _, cx| {
-        this.select_host("private-core");
-        this.connect_core_using(cx, move |_| Ok(backend));
-    });
-    desk.until("the first connection", Smoke::typing_is_live);
+    let (mut desk, host, _old) = herdr_2(cx);
     desk.mark("途中");
     desk.uikit_holds("途中");
     desk.update(|this, _, cx| {
@@ -347,7 +335,7 @@ fn a_herdr_2_host_attached_again_types_without_a_tap(cx: &mut TestAppContext) {
         this.sync_input(None, cx);
     });
     assert!(desk.notice().is_some(), "nobody was told");
-    let (backend, wire) = recorded();
+    let (backend, wire) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
     desk.update(|this, _, cx| {
         this.terminal.core_test_backend = Some(backend);
         this.connect_terminal(cx);
@@ -357,13 +345,6 @@ fn a_herdr_2_host_attached_again_types_without_a_tap(cx: &mut TestAppContext) {
     desk.mark("あ");
     desk.insert("亜");
     desk.press("ctrl-e");
-    let mut bytes = Vec::new();
-    while !bytes.ends_with(&[5]) {
-        let (_, part) = wire
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap_or_else(|e| panic!("wire at {bytes:?}: {e}"));
-        bytes.extend(part);
-    }
-    assert_eq!(bytes, "\u{1}亜\u{5}".as_bytes());
+    assert_eq!(typed_until_ctrl_e(&wire), "\u{1}亜");
     assert_eq!(desk.notice(), None);
 }
