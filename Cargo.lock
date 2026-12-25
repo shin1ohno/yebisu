@@ -7451,6 +7451,7 @@ version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "icu_normalizer",
+ "memchr",
  "ring",
  "ruzstd",
  "serde",
@@ -7466,6 +7467,8 @@ dependencies = [
 name = "yebisu-recorder"
 version = "0.1.1"
 dependencies = [
+ "aho-corasick",
+ "alacritty_terminal",
  "base64 0.23.1",
  "ccs-redact",
  "crossbeam-channel",
@@ -7474,11 +7477,14 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
  "toml 1.1.6+spec-1.1.0",
+ "unicode-width",
  "yebisu-recall",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]

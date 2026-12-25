@@ -1,0 +1,771 @@
+//! One terminal while it is being recorded: masked, followed on a screen, kept in
+//! `live`, and closed into segments.
+//!
+//! Events wait in the masker for some seconds, then in memory for up to a second,
+//! then they are on the disk. A disk that takes nothing is waited for: up to
+//! [`MAX_WAITING`] is kept in memory, and beyond that events are refused and
+//! the recording says so as soon as it can.
+
+mod hold;
+mod load;
+
+use super::{
+    Shared, disk,
+    live::{self, Live, Mark, Saved, Start},
+    meta::{self, Meta},
+    shown::Shown,
+};
+use crate::{
+    Error, Result,
+    capture::Known,
+    journal::Fact,
+    mask::{Masker, RULES},
+};
+use hold::Hold;
+use std::{
+    fs::{self, File},
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
+use yebisu_recall::{
+    event_code::Cursor,
+    model::{Event, Gap, GapCause, Moment, Record, TerminalUid},
+    sealed::{Key, seal},
+    segment::{LEVEL, digest},
+    sync::{FileInfo, FileName},
+};
+
+/// A segment ends after this time.
+const MAX_AGE: u64 = 10 * 60 * 1000;
+/// Events are on the disk after this time, and safe from a crash of the host
+/// after the other. Both leave room for the tick that does it.
+const SAVE: Duration = Duration::from_millis(700);
+const SYNC: Duration = Duration::from_millis(4_300);
+/// More than this is saved at once.
+const PLENTY: usize = 64 << 10;
+/// Bytes that may wait for the disk: of one terminal, and of all.
+const MAX_WAITING: usize = 8 << 20;
+const MAX_WAITING_ALL: usize = 64 << 20;
+/// A disk that refused is tried again after this time.
+const RETRY: Duration = Duration::from_secs(1);
+/// The same when everything is saved, and only the segment could not be made.
+const RETRY_CLOSE: Duration = Duration::from_secs(30);
+/// Output is cut into events of this size at most.
+const PIECE: usize = 1 << 20;
+
+/// The recording owes a gap, or the drawing after one. Until that has come
+/// nothing is saved: a crash in between would leave entries that look as if
+/// nothing were missing before them.
+struct Debt {
+    /// What the gap will have to cover.
+    from: Moment,
+    /// The state before, to come back to if it never comes.
+    live: Option<Mark>,
+    size: (u16, u16),
+    record: Record,
+}
+
+pub(super) struct Tape {
+    pub uid: TerminalUid,
+    folder: PathBuf,
+    key: Key,
+    /// Whether the folder with the key is on the disk.
+    at_home: bool,
+    pub meta: Meta,
+    meta_stale: bool,
+    shown: Shown,
+    masker: Masker,
+    /// No event older than this waits in the masker; `None` when none does.
+    held_from: Option<Moment>,
+    masked: u64,
+    live: Option<Live>,
+    hold: Option<Hold>,
+    /// Where the program works, as far as exclusions go.
+    program: String,
+    named: Record,
+    excluded: bool,
+    /// Since when the disk refuses, with nothing lost yet.
+    trouble: Option<Moment>,
+    /// From when on events are lost.
+    dropped: Option<Moment>,
+    owes: Option<Debt>,
+    /// The capture has to learn that something it gave was lost.
+    owes_refusal: bool,
+    retry: Option<Instant>,
+    /// The unfinished segment may not be on the disk.
+    doubtful: bool,
+    /// No event will follow.
+    ending: bool,
+    /// Nothing is left to do for it.
+    pub over: bool,
+    pub forgotten: bool,
+    /// The capture asked for it since the recorder started.
+    pub seen: bool,
+    waiting: usize,
+}
+
+impl Tape {
+    /// A terminal nobody has recorded before.
+    pub fn new(cx: &Shared, uid: TerminalUid) -> Result<Self> {
+        let folder = cx.root.terminal(uid);
+        let (key, meta) = (Key::generate()?, Meta::default());
+        let mut tape = Self::with(cx, uid, folder, key, meta, Shown::new(80, 24));
+        // Whether it ran before anybody looked is said with its first drawing.
+        tape.incur(Moment(0));
+        Ok(tape)
+    }
+
+    fn with(
+        cx: &Shared,
+        uid: TerminalUid,
+        folder: PathBuf,
+        key: Key,
+        meta: Meta,
+        mut shown: Shown,
+    ) -> Self {
+        let (cols, rows) = shown.size();
+        let hold = meta.paused.map(|since| Hold::new(since, &mut shown));
+        Self {
+            uid,
+            folder,
+            key,
+            at_home: false,
+            named: meta.record.clone(),
+            doubtful: false,
+            ending: false,
+            over: meta.ended,
+            meta,
+            meta_stale: false,
+            shown,
+            masker: Masker::new(cx.rules.clone(), cols, rows),
+            held_from: None,
+            masked: 0,
+            live: None,
+            hold,
+            program: String::new(),
+            excluded: false,
+            trouble: None,
+            dropped: None,
+            owes: None,
+            owes_refusal: false,
+            retry: None,
+            forgotten: false,
+            seen: false,
+            waiting: 0,
+        }
+    }
+
+    pub fn cursor(&self) -> Cursor {
+        self.live.as_ref().map_or(self.meta.cursor(), Live::cursor)
+    }
+
+    pub fn known(&mut self, cx: &Shared) -> Known {
+        if std::mem::replace(&mut self.seen, true) {
+            // Asked a second time: what still waits belongs to what is known.
+            let _ = self.flush(cx);
+        }
+        self.meta_stale |= std::mem::take(&mut self.meta.lost);
+        let last = self.cursor();
+        if self.hold.is_none() {
+            self.incur(last.at);
+        }
+        let (cols, rows) = self.shown.size();
+        Known {
+            last,
+            // The journal knows that the recorder lived on, but not whether it
+            // was still connected to this terminal's core.
+            at: last.at,
+            tail: self.shown.tail(),
+            cols,
+            rows,
+            ended: self.meta.ended || self.forgotten,
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.meta.paused.is_some()
+    }
+
+    pub fn is_excluded(&self) -> bool {
+        self.excluded
+    }
+
+    /// The oldest event that a crash now could take, if there is one.
+    pub fn unsafe_from(&self) -> Option<Moment> {
+        // What waits for a gap would be said again after a crash.
+        let live = self.live.as_ref().filter(|_| self.owes.is_none());
+        let live = live.and_then(Live::unsafe_from);
+        self.held_from
+            .into_iter()
+            .chain(live)
+            .chain(self.dropped)
+            .min()
+    }
+
+    // Taking events in.
+
+    pub fn append(&mut self, cx: &Shared, at: Moment, event: Event) -> Result<()> {
+        if self.forgotten {
+            return Ok(());
+        }
+        if std::mem::take(&mut self.owes_refusal) {
+            return Err(Error::NotKept);
+        }
+        self.look_at(cx, at, &event);
+        self.held_from.get_or_insert(at);
+        self.masker.push(at, event);
+        self.release(cx, at)
+    }
+
+    /// Whether an exclusion rule has begun or ceased to apply.
+    fn look_at(&mut self, cx: &Shared, at: Moment, event: &Event) {
+        match event {
+            Event::Record(record) => self.named.clone_from(record),
+            Event::Foreground(program) => {
+                let cwd = program.as_ref().map(|program| program.cwd.as_str());
+                self.program = cwd.unwrap_or_default().to_owned();
+            }
+            _ => return,
+        }
+        let excluded = cx.exclude.applies(&self.named, &self.program);
+        if excluded != self.excluded {
+            self.excluded = excluded;
+            if excluded {
+                self.hold(cx, at);
+                if let Some(hold) = &mut self.hold {
+                    hold.ruled = true;
+                }
+            } else {
+                self.unhold(cx, at);
+            }
+        }
+    }
+
+    /// Stores what the masker lets go of at `now`.
+    fn release(&mut self, cx: &Shared, now: Moment) -> Result<()> {
+        let mut out = Vec::new();
+        self.masker
+            .poll(now, &mut |at, event| out.push((at, event)));
+        self.take(cx, out)
+    }
+
+    /// Stores everything, finished or not.
+    fn flush(&mut self, cx: &Shared) -> Result<()> {
+        let mut out = Vec::new();
+        self.masker.finish(&mut |at, event| out.push((at, event)));
+        self.take(cx, out)
+    }
+
+    fn take(&mut self, cx: &Shared, events: Vec<(Moment, Event)>) -> Result<()> {
+        self.held_from = match (self.masker.next_due(), events.last()) {
+            (None, _) => None,
+            (Some(_), Some((at, _))) => Some(*at),
+            (Some(_), None) => self.held_from,
+        };
+        let masked = self.masker.counts().total();
+        let mut new = masked - self.masked;
+        self.masked = masked;
+        for (at, event) in events {
+            let kept = if self.hold.is_some() {
+                self.pass(cx, at, event)
+            } else {
+                self.record(cx, at, event)
+            };
+            if kept.is_err() {
+                self.lose(cx);
+                return Err(Error::NotKept);
+            }
+            if let Some(live) = &mut self.live {
+                live.note_masked(std::mem::take(&mut new));
+            }
+        }
+        Ok(())
+    }
+
+    /// A gap says what the drawing after it brings back, so the two are saved
+    /// together or not at all.
+    fn record(&mut self, cx: &Shared, at: Moment, event: Event) -> Result<()> {
+        let pays = matches!(
+            event,
+            Event::Output(_) | Event::Paint { .. } | Event::Ended { .. }
+        );
+        if let Event::Gap(gap) = event
+            && self.owes.is_none()
+            // After a sleep nothing has to be drawn anew.
+            && (gap.cause, gap.lines) != (GapCause::HostDown, Some(0))
+        {
+            // What came before it does not have to wait.
+            let _ = self.try_to(cx, Self::save);
+            self.incur(gap.from);
+        }
+        self.put(cx, at, event)?;
+        if pays {
+            self.owes = None;
+        }
+        Ok(())
+    }
+
+    fn incur(&mut self, from: Moment) {
+        self.owes = Some(Debt {
+            from,
+            live: self.live.as_ref().map(Live::mark),
+            size: self.shown.size(),
+            record: self.meta.record.clone(),
+        });
+    }
+
+    /// An event was not kept, so nothing after it can be: what waits would be
+    /// drawn on a screen that never was.
+    fn lose(&mut self, cx: &Shared) {
+        if let Some(debt) = self.owes.take() {
+            match (&mut self.live, debt.live) {
+                (Some(live), Some(mark)) => live.back_to(mark),
+                _ => self.live = None,
+            }
+            self.meta.record = debt.record;
+            let (cols, rows) = debt.size;
+            self.shown
+                .feed(self.cursor().at, &Event::Size { cols, rows });
+            self.weigh(cx);
+        }
+        self.dropped.get_or_insert(self.cursor().at);
+        let (cols, rows) = self.shown.size();
+        self.masker = Masker::new(cx.rules.clone(), cols, rows);
+        self.held_from = None;
+        self.masked = 0;
+    }
+
+    /// Adds one event to the recording. After an error it is not in it.
+    fn put(&mut self, cx: &Shared, at: Moment, event: Event) -> Result<()> {
+        if self.dropped.is_some() {
+            self.mend(cx, at)?;
+        }
+        match event {
+            Event::Record(record) => {
+                let same = self.meta.record == *record;
+                if !same {
+                    self.meta.record = (*record).clone();
+                    self.meta_stale = true;
+                }
+                match self.live {
+                    // The segment starts with it.
+                    None => self.open(cx, at),
+                    Some(_) if same => Ok(()),
+                    Some(_) => self.push(cx, at, &Event::Record(record)),
+                }
+            }
+            Event::Size { cols, rows } if (cols, rows) == self.shown.size() => Ok(()),
+            Event::Output(bytes) if bytes.len() > PIECE => bytes
+                .chunks(PIECE)
+                .try_for_each(|piece| self.push(cx, at, &Event::Output(piece.to_vec()))),
+            Event::Gap(gap) => {
+                self.push(cx, at, &event)?;
+                if gap.lines != Some(0) && gap.cause != GapCause::Paused {
+                    cx.note(Fact::Loss { uid: self.uid, gap });
+                }
+                Ok(())
+            }
+            _ => self.push(cx, at, &event),
+        }
+    }
+
+    fn push(&mut self, cx: &Shared, at: Moment, event: &Event) -> Result<()> {
+        if self.live.is_none() {
+            self.open(cx, at)?;
+        }
+        let weight = match event {
+            Event::Output(bytes) | Event::Paint { bytes, .. } => bytes.len(),
+            _ => 0,
+        };
+        self.has_room(cx, weight)?;
+        let Some(live) = &mut self.live else {
+            return Err(Error::NotKept);
+        };
+        live.push(at, event)?;
+        self.shown.feed(at, event);
+        if live.wants_keyframe() && !live.is_full() && self.shown.is_settled() {
+            // Without it the segment is only slower to look into.
+            let _ = live.push(at, &self.shown.keyframe());
+        }
+        let (much, full) = (live.waiting() > PLENTY, live.is_full());
+        // What fails here stays in memory and is tried again, not at every event.
+        let may = self.retry.is_none() && self.owes.is_none();
+        if may && full {
+            let _ = self.try_to(cx, Self::close);
+        } else if may && much {
+            let _ = self.try_to(cx, Self::save);
+        }
+        self.weigh(cx);
+        Ok(())
+    }
+
+    fn has_room(&self, cx: &Shared, more: usize) -> Result<()> {
+        let Some(live) = &self.live else {
+            return Ok(());
+        };
+        let all = cx.waiting.load(Ordering::Relaxed);
+        let waits = live.waiting() > 0 && live.waiting() + more > MAX_WAITING;
+        if waits || all > MAX_WAITING_ALL || live.is_over(more) {
+            Err(Error::NotKept)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Begins a segment.
+    fn open(&mut self, cx: &Shared, at: Moment) -> Result<()> {
+        if self.meta.seq == 0 && self.meta.next == 0 {
+            let at = at.max(self.meta.at);
+            (self.meta.first, self.meta.at) = (at, at);
+            self.shown = Shown::new(self.meta.record.cols, self.meta.record.rows);
+        }
+        let mut live = Live::new(Start {
+            index: self.meta.next,
+            at: self.meta.at,
+            seq: self.meta.seq,
+            previous: self.meta.digest,
+            rules: RULES.to_owned(),
+        });
+        let (cols, rows) = self.shown.size();
+        live.push(at, &Event::Record(Box::new(self.meta.record.clone())))?;
+        live.push(at, &Event::Size { cols, rows })?;
+        live.push(at, &self.shown.keyframe())?;
+        self.live = Some(live);
+        self.weigh(cx);
+        Ok(())
+    }
+
+    /// Keeps the count of what waits for the disk in all terminals.
+    fn weigh(&mut self, cx: &Shared) {
+        let now = self.live.as_ref().map_or(0, Live::waiting);
+        cx.waiting.fetch_add(now, Ordering::Relaxed);
+        cx.waiting.fetch_sub(self.waiting, Ordering::Relaxed);
+        self.waiting = now;
+    }
+
+    // Bringing them to the disk.
+
+    /// Does something with the disk, and remembers when that fails.
+    fn try_to(&mut self, cx: &Shared, act: fn(&mut Self, &Shared) -> Result<()>) -> Result<()> {
+        let from = self.cursor().at;
+        let done = act(self, cx);
+        self.weigh(cx);
+        match &done {
+            Ok(()) => cx.storage_works(true),
+            Err(Error::Recall(_)) => self.give_up_live(cx),
+            Err(_) => {
+                let waits = self.live.as_ref().is_some_and(|live| live.waiting() > 0);
+                if waits {
+                    self.trouble.get_or_insert(from);
+                }
+                self.retry = Some(Instant::now() + if waits { RETRY } else { RETRY_CLOSE });
+                cx.storage_works(false);
+            }
+        }
+        done
+    }
+
+    fn save(&mut self, cx: &Shared) -> Result<()> {
+        if !self.at_home {
+            self.settle_in(cx)?;
+        }
+        if self.meta_stale {
+            self.meta
+                .save(&*cx.disk, &self.folder, &self.key, self.uid)?;
+            self.meta_stale = false;
+        }
+        let Some(live) = self.live.as_mut().filter(|_| self.owes.is_none()) else {
+            return Ok(());
+        };
+        match live.save(&*cx.disk, &live::path(&self.folder), &self.key, self.uid)? {
+            Saved::Whole => {}
+            Saved::Lost => {
+                self.lose(cx);
+                self.owes_refusal = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes the folder, whole or not at all: one without a key means that the
+    /// terminal was forgotten.
+    fn settle_in(&mut self, cx: &Shared) -> Result<()> {
+        const WHAT: &str = "a terminal's folder";
+        let new = disk::unfinished(&self.folder);
+        if new.exists() {
+            fs::remove_dir_all(&new).map_err(Error::io(WHAT))?;
+        }
+        disk::new_folder(&new).map_err(Error::io(WHAT))?;
+        self.meta.save(&*cx.disk, &new, &self.key, self.uid)?;
+        meta::save_key(&*cx.disk, &new, cx.root.key(), self.uid, &self.key)?;
+        fs::rename(&new, &self.folder)
+            .and_then(|()| disk::sync_folder_of(&self.folder))
+            .map_err(Error::io(WHAT))?;
+        self.at_home = true;
+        self.meta_stale = false;
+        Ok(())
+    }
+
+    /// Makes a segment of what is in `live`.
+    fn close(&mut self, cx: &Shared) -> Result<()> {
+        self.save(cx)?;
+        let Some(live) = self.live.as_ref().filter(|_| self.owes.is_none()) else {
+            return Ok(());
+        };
+        // One at a time: each takes some tens of megabytes for some tens of
+        // milliseconds.
+        let one = cx.closing();
+        let path = live::path(&self.folder);
+        let content = live.read_back(&path, &self.key, self.uid)?;
+        let index = content.start.index;
+        let cursor = content.cursor();
+        let from = content.entries.first().map_or(cursor.at, |entry| entry.at);
+        let plain = content.build(self.uid, cx.root.host())?.finish(LEVEL)?;
+        let info = FileInfo {
+            name: FileName::Segment {
+                uid: self.uid,
+                index,
+            },
+            len: plain.len() as u64,
+            sha256: digest(&plain),
+            from,
+            to: cursor.at,
+        };
+        let sealed = seal(&self.key, &meta::segment_label(self.uid, index), &plain)?;
+        drop(plain);
+        disk::replace(
+            &*cx.disk,
+            &self.folder.join(meta::segment_name(index)),
+            &sealed,
+        )
+        .map_err(Error::io("a segment"))?;
+        drop(one);
+        // From here on the segment counts, and `live` is left over.
+        self.live = None;
+        self.doubtful = false;
+        self.meta.at = cursor.at;
+        self.meta.seq = cursor.seq;
+        self.meta.next = index + 1;
+        self.meta.digest = Some(info.sha256);
+        self.meta_stale = true;
+        cx.catalog().added(info);
+        let saved = self.meta.save(&*cx.disk, &self.folder, &self.key, self.uid);
+        self.meta_stale = saved.is_err();
+        // A new one takes its place, and a start removes it.
+        let _ = disk::remove(&path);
+        saved
+    }
+
+    /// `live` does not read back. It is put aside for whoever wants to look, and
+    /// the recording goes on after the last segment.
+    fn give_up_live(&mut self, cx: &Shared) {
+        if self.live.take().is_some() {
+            load::set_aside(cx, self.uid, &live::path(&self.folder), self.meta.next);
+            self.lose(cx);
+            self.dropped = Some(self.meta.at);
+            self.owes_refusal = true;
+        }
+    }
+
+    /// After the disk refused: saves what waits, and says what that cost. A gap
+    /// that was owed before goes into this one, and is owed from here on.
+    fn mend(&mut self, cx: &Shared, now: Moment) -> Result<()> {
+        let owed = self.owes.take().map(|debt| debt.from);
+        let mended = self.mend_all(cx, now);
+        if let Some(from) = owed {
+            self.incur(if mended.is_ok() { now } else { from });
+        }
+        mended
+    }
+
+    fn mend_all(&mut self, cx: &Shared, now: Moment) -> Result<()> {
+        if self.retry.is_some_and(|at| at > Instant::now()) {
+            return Err(Error::NotKept);
+        }
+        self.retry = None;
+        self.try_to(cx, Self::save)?;
+        let (from, lines) = match (self.dropped, self.trouble) {
+            (Some(from), _) => (from, None),
+            (None, Some(from)) => (from, Some(0)),
+            (None, None) => return Ok(()),
+        };
+        if self.live.is_none() {
+            self.open(cx, now)?;
+        }
+        let Some(live) = &mut self.live else {
+            return Err(Error::NotKept);
+        };
+        let gap = Gap {
+            cause: GapCause::StorageFull,
+            from,
+            to: now.max(from),
+            lines,
+        };
+        let mark = live.mark();
+        live.push(now, &Event::Gap(gap))?;
+        if let Err(error) = self.try_to(cx, Self::save) {
+            if let Some(live) = &mut self.live {
+                live.back_to(mark);
+            }
+            self.weigh(cx);
+            return Err(error);
+        }
+        self.trouble = None;
+        self.dropped = None;
+        self.retry = None;
+        if lines.is_none() {
+            cx.note(Fact::Loss { uid: self.uid, gap });
+        }
+        Ok(())
+    }
+
+    /// What time brings about. Returns a file that has to be synced.
+    pub fn tick(&mut self, cx: &Shared, now: Moment) -> Option<Arc<File>> {
+        if self.over || self.forgotten {
+            return None;
+        }
+        if self.release(cx, now).is_err() {
+            // The next event is refused, so that the capture draws anew.
+            self.owes_refusal = true;
+        }
+        if self.owes.is_none() && self.retry.is_none_or(|at| at <= Instant::now()) {
+            self.retry = None;
+            self.work_off(cx, now);
+        }
+        let live = self.live.as_mut()?;
+        live.unsynced_since()
+            .filter(|since| since.elapsed() >= SYNC)?;
+        live.sync()
+    }
+
+    /// Whatever the disk has to do. An error is remembered by what fails, and
+    /// tried again.
+    fn work_off(&mut self, cx: &Shared, now: Moment) {
+        if self.trouble.is_some() || self.dropped.is_some() {
+            let _ = self.mend(cx, now);
+        } else if self.ending {
+            self.end_now(cx);
+        } else if let Some(live) = &self.live {
+            let old = live.began.is_some_and(|began| now.since(began) >= MAX_AGE);
+            if old || self.doubtful {
+                let _ = self.try_to(cx, Self::close);
+            } else if live.is_torn() || live.waits_since().is_some_and(|at| at.elapsed() >= SAVE) {
+                let _ = self.try_to(cx, Self::save);
+            }
+        }
+    }
+
+    /// Everything given so far goes to the disk, as far as it takes it. Returns
+    /// a file that has to be synced.
+    pub fn settle(&mut self, cx: &Shared, now: Moment, all: bool) -> Option<Arc<File>> {
+        if self.over || self.forgotten {
+            return None;
+        }
+        let released = if all {
+            self.flush(cx)
+        } else {
+            self.release(cx, now)
+        };
+        if released.is_err() {
+            self.owes_refusal = true;
+        }
+        if self.owes.is_none() {
+            let _ = if self.trouble.is_some() || self.dropped.is_some() {
+                self.retry = None;
+                self.mend(cx, now)
+            } else {
+                self.try_to(cx, Self::save)
+            };
+        }
+        self.live.as_mut()?.sync()
+    }
+
+    /// The system could not bring written bytes to the disk, and does not try
+    /// again. They can still be read now, so they go into a segment, a new file.
+    pub fn doubt(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.doubt();
+            self.doubtful = true;
+        }
+    }
+
+    /// Segments below this number were removed on purpose.
+    pub fn keep_from(&mut self, cx: &Shared, below: u32) -> Result<()> {
+        self.meta.kept_from = below.max(self.meta.kept_from);
+        self.meta_stale = true;
+        self.try_to(cx, Self::save)
+    }
+
+    // Ending and forgetting.
+
+    /// No event will follow.
+    pub fn end(&mut self, cx: &Shared) {
+        if self.over || self.forgotten {
+            return;
+        }
+        // What this loses is declared like any other loss.
+        let _ = self.flush(cx);
+        self.owes = None;
+        self.ending = true;
+        if self.trouble.is_none() && self.dropped.is_none() {
+            self.end_now(cx);
+        }
+    }
+
+    fn end_now(&mut self, cx: &Shared) {
+        if self.try_to(cx, Self::close).is_err() || self.dropped.is_some() {
+            return;
+        }
+        self.meta.ended = true;
+        self.meta_stale = true;
+        self.over = self.try_to(cx, Self::save).is_ok();
+    }
+
+    /// Says that nobody has seen the terminal since the recorder started.
+    pub fn lost_sight(&mut self, cx: &Shared, now: Moment) -> Result<()> {
+        let from = self.cursor().at;
+        let gap = Gap {
+            cause: if cx.booted.is_some_and(|booted| booted > from) {
+                GapCause::HostDown
+            } else {
+                GapCause::RecorderDown
+            },
+            from,
+            to: now.max(from),
+            lines: None,
+        };
+        self.put(cx, now, Event::Gap(gap))?;
+        self.meta.lost = true;
+        self.meta_stale = true;
+        self.try_to(cx, Self::close)
+    }
+
+    /// The host slept: nothing ran, and nothing is missing.
+    pub fn slept(&mut self, cx: &Shared, from: Moment, to: Moment) {
+        let gap = Event::Gap(Gap {
+            cause: GapCause::HostDown,
+            from,
+            to,
+            lines: Some(0),
+        });
+        // In order with the output that still waits.
+        if self.seen && !self.over && self.append(cx, to, gap).is_err() {
+            self.owes_refusal = true;
+        }
+    }
+
+    /// Nothing of it stays in memory, and nothing more is written.
+    pub fn forget(&mut self, cx: &Shared) {
+        let (cols, rows) = (80, 24);
+        self.forgotten = true;
+        self.live = None;
+        self.hold = None;
+        self.masker = Masker::new(cx.rules.clone(), cols, rows);
+        self.shown = Shown::new(cols, rows);
+        self.meta = Meta::default();
+        self.named = Record::default();
+        self.program.clear();
+        self.weigh(cx);
+    }
+}

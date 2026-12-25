@@ -1,0 +1,102 @@
+use crate::store::{
+    Store,
+    support::{Bench, Hand, ok, uid},
+};
+use std::{fs, path::PathBuf, sync::Arc};
+use yebisu_recall::model::{Event, Moment, PaintReason};
+
+const MINUTE: u64 = 60_000;
+
+/// Three closed segments of one terminal that goes on.
+fn recorded(bench: &Bench) -> (Arc<Store>, PathBuf) {
+    let store = bench.store();
+    let mut hand = Hand::new(bench, &store, uid(1));
+    hand.begin();
+    for _ in 0..3 {
+        hand.print("words\r\n");
+        bench.pass(11 * MINUTE);
+        store.tick();
+    }
+    let folder = store.root().terminal(uid(1));
+    (store, folder)
+}
+
+fn problems(bench: &Bench, words: &[&str]) {
+    let found = bench.problems();
+    for word in words {
+        let named = found.iter().any(|problem| problem.contains(word));
+        assert!(named, "no word on `{word}` in {found:?}");
+    }
+    assert_eq!(found.is_empty(), words.is_empty(), "{found:?}");
+}
+
+#[test]
+fn whatever_happens_to_a_file_is_found() {
+    let bench = Bench::new();
+    let (_store, folder) = recorded(&bench);
+    problems(&bench, &[]);
+    let whole = bench.picture();
+    let segment = |index: u32| folder.join(format!("{index}.seg"));
+
+    ok(fs::remove_file(segment(1)));
+    problems(&bench, &["segments 1 to 1 are missing"]);
+    bench.restore(&whole);
+
+    ok(fs::remove_file(segment(2)));
+    problems(&bench, &["segments 2 to 2 are missing"]);
+    bench.restore(&whole);
+
+    ok(fs::copy(segment(0), segment(1)));
+    problems(&bench, &["segment 1: "]);
+    bench.restore(&whole);
+
+    let mut bytes = ok(fs::read(segment(1)));
+    bytes[100] ^= 1;
+    ok(fs::write(segment(1), bytes));
+    problems(&bench, &["segment 1: "]);
+    bench.restore(&whole);
+
+    ok(fs::write(folder.join("meta"), "nothing"));
+    problems(&bench, &["does not read"]);
+    bench.restore(&whole);
+    problems(&bench, &[]);
+}
+
+#[test]
+fn a_time_without_a_recorder_that_nobody_declares_is_found() {
+    let bench = Bench::new();
+    let store = bench.store();
+    Hand::new(&bench, &store, uid(1)).begin();
+    store.stop(bench.pass(MINUTE));
+    drop(store);
+    bench.pass(MINUTE);
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    // A capture that says nothing about it.
+    ok(hand.sink.known(uid(1)));
+    ok(hand.give(Event::Paint {
+        reason: PaintReason::AttachedAgain,
+        bytes: Vec::new(),
+    }));
+    bench.pass(5_000);
+    store.beat();
+    problems(&bench, &["were not recorded"]);
+}
+
+#[test]
+fn a_terminal_that_ended_before_needs_no_gap() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    hand.end();
+    store.stop(bench.pass(MINUTE));
+    drop((hand, store));
+    bench.pass(60 * MINUTE);
+    let store = bench.store();
+    bench.pass(60 * MINUTE);
+    store.beat();
+    problems(&bench, &[]);
+    assert_eq!(bench.check()[0].state, "ended");
+    assert_ne!(bench.check()[0].from, Moment(0));
+}

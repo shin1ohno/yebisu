@@ -1,0 +1,323 @@
+//! What the tests of the store share: a host of their own, with a clock and a
+//! disk that do as they are told.
+
+use super::{
+    Disk, Store, Surroundings,
+    reader::Reader,
+    root::Root,
+    verify::{Checked, verify},
+};
+use crate::{
+    capture::{Clock, Known, Sink},
+    config::Config,
+    mask::Rules,
+};
+use std::{
+    fs::{self, File},
+    io::{self, ErrorKind, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicI64, AtomicU64, Ordering},
+    },
+};
+use tempfile::TempDir;
+use yebisu_recall::{
+    model::{Entry, Event, Gap, GapCause, Moment, PaintReason, Record, TerminalUid},
+    segment::Segment,
+};
+
+pub fn ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
+    result.unwrap_or_else(|e| panic!("{e}"))
+}
+
+pub fn some<T>(value: Option<T>) -> T {
+    value.unwrap_or_else(|| panic!("nothing there"))
+}
+
+/// A disk with room for so many more bytes. What does not fit is written in part,
+/// as real disks do.
+pub struct Faulty {
+    room: AtomicI64,
+}
+
+impl Faulty {
+    pub fn fill(&self, room: i64) {
+        self.room.store(room, Ordering::Relaxed);
+    }
+
+    pub fn free(&self) {
+        self.fill(i64::MAX);
+    }
+}
+
+impl Disk for Faulty {
+    fn write(&self, mut file: &File, bytes: &[u8]) -> io::Result<()> {
+        let len = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+        let room = self.room.load(Ordering::Relaxed);
+        self.room.store((room - len).max(0), Ordering::Relaxed);
+        if room >= len {
+            return file.write_all(bytes);
+        }
+        file.write_all(&bytes[..usize::try_from(room).unwrap_or(0)])?;
+        Err(ErrorKind::StorageFull.into())
+    }
+}
+
+pub struct Bench {
+    folder: TempDir,
+    clock: Arc<AtomicU64>,
+    pub disk: Arc<Faulty>,
+    pub config: Config,
+    pub booted: Option<Moment>,
+}
+
+pub const START: u64 = 1_800_000_000_000;
+
+impl Bench {
+    pub fn new() -> Self {
+        let folder = ok(TempDir::new());
+        ok(Root::create(&folder.path().join("root")));
+        Self {
+            folder,
+            clock: Arc::new(AtomicU64::new(START)),
+            disk: Arc::new(Faulty {
+                room: AtomicI64::new(i64::MAX),
+            }),
+            config: Config::default(),
+            booted: None,
+        }
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.folder.path().join("root")
+    }
+
+    /// Every file as it is now, to come back to.
+    pub fn picture(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        fn walk(folder: &Path, found: &mut Vec<(PathBuf, Vec<u8>)>) {
+            for path in ok(fs::read_dir(folder)).map(|entry| ok(entry).path()) {
+                if path.is_dir() {
+                    walk(&path, found);
+                } else {
+                    let bytes = ok(fs::read(&path));
+                    found.push((path, bytes));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&self.path(), &mut found);
+        found
+    }
+
+    pub fn restore(&self, picture: &[(PathBuf, Vec<u8>)]) {
+        ok(fs::remove_dir_all(self.path()));
+        for (path, bytes) in picture {
+            ok(fs::create_dir_all(some(path.parent())));
+            ok(fs::write(path, bytes));
+        }
+    }
+
+    pub fn root(&self) -> Root {
+        ok(Root::open(&self.path()))
+    }
+
+    pub fn now(&self) -> Moment {
+        Moment(self.clock.load(Ordering::Relaxed))
+    }
+
+    pub fn pass(&self, ms: u64) -> Moment {
+        Moment(self.clock.fetch_add(ms, Ordering::Relaxed) + ms)
+    }
+
+    /// The store of a recorder that starts now.
+    pub fn store(&self) -> Arc<Store> {
+        let store = self.stopped();
+        ok(store.begin("test"));
+        ok(store.compare());
+        Arc::new(store)
+    }
+
+    /// The store of a command while no recorder runs.
+    pub fn stopped(&self) -> Store {
+        let clock = self.clock.clone();
+        let clock: Clock = Arc::new(move || Moment(clock.load(Ordering::Relaxed)));
+        let root = self.root();
+        let lock = ok(root.lock_soon());
+        let around = Surroundings {
+            disk: self.disk.clone(),
+            clock,
+            booted: self.booted,
+        };
+        ok(Store::open(root, lock, &self.config, rules(), around))
+    }
+
+    pub fn reader(&self) -> Reader {
+        Reader::new(self.root())
+    }
+
+    pub fn check(&self) -> Vec<Checked> {
+        let mut found = Vec::new();
+        ok(verify(&mut self.reader(), &mut |checked| {
+            found.push(checked.clone())
+        }));
+        found
+    }
+
+    /// Every problem that `verify` finds.
+    pub fn problems(&self) -> Vec<String> {
+        self.check()
+            .into_iter()
+            .flat_map(|checked| checked.problems)
+            .collect()
+    }
+
+    /// Everything recorded of a terminal, segment by segment.
+    pub fn segments(&self, uid: TerminalUid) -> Vec<Segment> {
+        let terminal = some(ok(self.reader().terminal(uid)));
+        let closed = terminal
+            .segments
+            .iter()
+            .map(|index| ok(terminal.segment(*index)));
+        let mut plain: Vec<Vec<u8>> = closed.collect();
+        plain.extend(ok(terminal.unfinished()).map(|(_, plain)| plain));
+        plain
+            .iter()
+            .map(|plain| ok(Segment::decode(plain)))
+            .collect()
+    }
+
+    pub fn entries(&self, uid: TerminalUid) -> Vec<Entry> {
+        let segments = self.segments(uid);
+        let entries = segments
+            .iter()
+            .flat_map(|segment| segment.entries().collect::<Vec<_>>());
+        entries.map(|entry| some(ok(entry).known())).collect()
+    }
+
+    pub fn gaps(&self, uid: TerminalUid) -> Vec<Gap> {
+        let entries = self.entries(uid).into_iter();
+        let gaps = entries.filter_map(|entry| match entry.event {
+            Event::Gap(gap) => Some(gap),
+            _ => None,
+        });
+        gaps.collect()
+    }
+
+    /// What the program printed, as recorded.
+    pub fn output(&self, uid: TerminalUid) -> String {
+        let entries = self.entries(uid).into_iter();
+        let bytes: Vec<u8> = entries
+            .filter_map(|entry| match entry.event {
+                Event::Output(bytes) => Some(bytes),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// Whether `text` can be read anywhere in the files, as it is.
+    pub fn is_readable(&self, text: &[u8]) -> bool {
+        let files = self.picture();
+        let mut windows = files
+            .iter()
+            .flat_map(|(_, bytes)| bytes.windows(text.len()));
+        windows.any(|window| window == text)
+    }
+}
+
+fn rules() -> Arc<Rules> {
+    static RULES: OnceLock<Arc<Rules>> = OnceLock::new();
+    RULES
+        .get_or_init(|| Arc::new(ok(Rules::load(b"a key for tests"))))
+        .clone()
+}
+
+pub fn uid(number: u8) -> TerminalUid {
+    TerminalUid([number; 16])
+}
+
+pub fn record(address: &str) -> Record {
+    Record {
+        session: "default".to_owned(),
+        core: "core".to_owned(),
+        address: address.to_owned(),
+        created: Moment(START),
+        cwd: "/home/somebody/project".to_owned(),
+        cols: 40,
+        rows: 5,
+        ..Record::default()
+    }
+}
+
+/// A capture that follows one terminal.
+pub struct Hand<'a> {
+    pub bench: &'a Bench,
+    pub sink: Box<dyn Sink>,
+    pub uid: TerminalUid,
+}
+
+impl<'a> Hand<'a> {
+    pub fn new(bench: &'a Bench, store: &Arc<Store>, uid: TerminalUid) -> Self {
+        let mut sinks = store.sinks();
+        Self {
+            bench,
+            sink: ok(sinks("default")),
+            uid,
+        }
+    }
+
+    pub fn give(&mut self, event: Event) -> crate::Result<()> {
+        self.sink.append(self.uid, self.bench.now(), event)
+    }
+
+    /// As the capture does with a terminal it has not followed yet. Returns what
+    /// was known of it.
+    pub fn begin(&mut self) -> Option<Known> {
+        let known = ok(self.sink.known(self.uid));
+        let record = record(&format!("t{}", self.uid.0[0]));
+        let (cols, rows) = (record.cols, record.rows);
+        ok(self.give(Event::Record(Box::new(record))));
+        ok(self.give(Event::Size { cols, rows }));
+        let now = self.bench.now();
+        let (reason, gap) = match &known {
+            None => (PaintReason::Attached, None),
+            Some(known) => {
+                let gap = Gap {
+                    cause: GapCause::RecorderDown,
+                    from: known.at,
+                    to: now,
+                    lines: None,
+                };
+                (PaintReason::AttachedAgain, Some(gap))
+            }
+        };
+        if let Some(gap) = gap {
+            ok(self.give(Event::Gap(gap)));
+        }
+        ok(self.give(Event::Paint {
+            reason,
+            bytes: b"$ ".to_vec(),
+        }));
+        known
+    }
+
+    pub fn print(&mut self, text: &str) {
+        ok(self.try_print(text));
+    }
+
+    pub fn try_print(&mut self, text: &str) -> crate::Result<()> {
+        self.bench.pass(10);
+        self.give(Event::Output(text.as_bytes().to_vec()))
+    }
+
+    pub fn end(&mut self) {
+        ok(self.give(Event::Ended {
+            code: Some(0),
+            signal: None,
+            reason: "exited".to_owned(),
+        }));
+        ok(self.sink.ended(self.uid));
+    }
+}

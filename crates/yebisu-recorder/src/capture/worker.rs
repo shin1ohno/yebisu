@@ -1,0 +1,419 @@
+//! The thread that turns what one core sent into events, in order.
+
+use super::{
+    Shared, Sink,
+    terminal::{Desk, Tracked},
+};
+use crate::core::{
+    link::{Channel, Core, Opening},
+    queue::{Item, Popped, Queue},
+    wire::{Attached, Change, Notice, Refusal, Terminal},
+};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, atomic::Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+use yebisu_recall::model::{Event, Moment, TerminalUid};
+
+/// How often terminals are looked after while something is about to happen, and
+/// while nothing is.
+const SOON: Duration = Duration::from_millis(4);
+const LATER: Duration = Duration::from_millis(100);
+/// After the queue ran empty more is let come together: waking for every line a
+/// program prints costs more than the work itself.
+const REST: Duration = Duration::from_millis(10);
+/// Screens are compared one after the other, at most this often.
+const COMPARE: Duration = Duration::from_secs(1);
+
+pub(super) struct Worker {
+    shared: Arc<Shared>,
+    queue: Arc<Queue>,
+    sink: Box<dyn Sink>,
+    core: Option<Arc<Core>>,
+    /// The last core there was: its id, process and start.
+    before: Option<(String, u32, Moment)>,
+    generation: u32,
+    /// By address, until their end is recorded.
+    terminals: BTreeMap<String, Tracked>,
+    streams: HashMap<Channel, String>,
+    /// Ended ones the core still lists.
+    done: HashSet<TerminalUid>,
+    reading: usize,
+    ticked: Instant,
+    pause: Duration,
+    compared: Instant,
+}
+
+/// The terminal at `$address` and what it needs, as two separate borrows.
+macro_rules! desk {
+    ($worker:ident, $at:expr) => {
+        &mut Desk {
+            sink: &mut *$worker.sink,
+            core: $worker.core.as_deref(),
+            shared: &$worker.shared,
+            at: $at,
+            reading: &mut $worker.reading,
+        }
+    };
+}
+
+impl Worker {
+    pub fn new(shared: Arc<Shared>, queue: Arc<Queue>, sink: Box<dyn Sink>) -> Self {
+        Self {
+            shared,
+            queue,
+            sink,
+            core: None,
+            before: None,
+            generation: 0,
+            terminals: BTreeMap::new(),
+            streams: HashMap::new(),
+            done: HashSet::new(),
+            reading: 0,
+            ticked: Instant::now(),
+            pause: LATER,
+            compared: Instant::now(),
+        }
+    }
+
+    pub fn run(mut self) {
+        yield_to_programs();
+        loop {
+            match self.queue.pop(self.pause) {
+                Popped::Item(item) => self.work(item),
+                Popped::Idle => {}
+                Popped::Closed => break,
+            }
+            if self.ticked.elapsed() >= self.pause {
+                self.tick();
+            }
+            if self.queue.waiting() == 0 {
+                thread::sleep(REST.min(self.pause));
+            }
+        }
+        // The next recorder finds an interruption of its own, but it cannot know
+        // of one that is open now.
+        let at = self.shared.now();
+        for terminal in self.terminals.values_mut() {
+            terminal.flush(desk!(self, at));
+            if terminal.lost.is_some() {
+                terminal.declare(desk!(self, at));
+            }
+        }
+    }
+
+    fn work(&mut self, item: Item) {
+        match item {
+            Item::Data { at, channel, bytes } => {
+                self.on(
+                    channel,
+                    |terminal, desk| terminal.data(desk, channel, &bytes),
+                    at,
+                );
+            }
+            Item::Size {
+                at,
+                channel,
+                cols,
+                rows,
+            } => {
+                let is_main = |terminal: &Tracked| {
+                    terminal.main.as_ref().is_some_and(|m| m.channel == channel)
+                };
+                self.on(
+                    channel,
+                    |terminal, desk| {
+                        if is_main(terminal) {
+                            terminal.resize(desk, cols, rows);
+                        }
+                    },
+                    at,
+                );
+            }
+            Item::Closed { at, channel, end } => {
+                self.on(
+                    channel,
+                    |terminal, desk| terminal.closed(desk, channel, end),
+                    at,
+                );
+                self.streams.remove(&channel);
+            }
+            Item::Dropped { at, channel } => {
+                self.on(
+                    channel,
+                    |terminal, desk| terminal.dropped(desk, channel),
+                    at,
+                );
+            }
+            Item::Attached {
+                at,
+                address,
+                opening,
+                guest,
+                result,
+            } => self.attached(at, &address, opening, guest, result),
+            Item::Read {
+                at,
+                address,
+                reading,
+                result,
+            } => {
+                self.reading = self.reading.saturating_sub(1);
+                self.with(
+                    &address,
+                    |terminal, desk| terminal.read(desk, reading, result),
+                    at,
+                );
+            }
+            Item::Notice { at, notice } => match *notice {
+                Notice::Changed {
+                    address,
+                    change: Change::Created(listed),
+                } if address == listed.address => self.created(at, &listed),
+                Notice::Changed { address, change } => {
+                    self.with(&address, |terminal, desk| terminal.change(desk, change), at);
+                }
+                Notice::Missed(snapshot) => self.list(at, &snapshot.terminals, false),
+            },
+            Item::Up {
+                at,
+                core,
+                terminals,
+            } => self.up(at, core, &terminals),
+            Item::Away { from } => {
+                for terminal in self.terminals.values_mut() {
+                    terminal.away(from);
+                }
+            }
+            Item::Clock { at, wall } => {
+                for terminal in self.terminals.values_mut() {
+                    terminal.put(desk!(self, at), Event::Clock(wall));
+                }
+            }
+            // The recorder hung up itself. What comes from now on is missing
+            // because it is not running, and the next one will say so.
+            Item::Down { .. } if self.shared.stopping() => {}
+            Item::Down { at } => {
+                self.core = None;
+                self.streams.clear();
+                self.reading = 0;
+                for terminal in self.terminals.values_mut() {
+                    terminal.down(desk!(self, at), at);
+                }
+            }
+        }
+    }
+
+    fn on(&mut self, channel: Channel, act: impl FnOnce(&mut Tracked, &mut Desk<'_>), at: Moment) {
+        if let Some(address) = self.streams.get(&channel).cloned() {
+            self.with(&address, act, at);
+        }
+    }
+
+    fn with(&mut self, address: &str, act: impl FnOnce(&mut Tracked, &mut Desk<'_>), at: Moment) {
+        let Some(terminal) = self.terminals.get_mut(address) else {
+            return;
+        };
+        act(terminal, desk!(self, at));
+        if terminal.end.is_some() {
+            terminal.advance(desk!(self, at));
+        }
+        if terminal.is_restless() {
+            self.pause = SOON;
+        }
+        if terminal.done {
+            self.done.insert(terminal.uid);
+            self.terminals.remove(address);
+        }
+    }
+
+    fn attached(
+        &mut self,
+        at: Moment,
+        address: &str,
+        opening: Opening,
+        guest: bool,
+        result: Result<Box<Attached>, Refusal>,
+    ) {
+        let generation = self.generation;
+        let channel = result.as_ref().ok().map(|attached| Channel {
+            generation,
+            number: attached.channel,
+        });
+        if let Some(channel) = channel {
+            if !self.terminals.contains_key(address) {
+                if let Some(core) = &self.core {
+                    // An error means that the stream has ended already.
+                    let _ = core.link.leave(channel);
+                }
+                return;
+            }
+            self.streams.insert(channel, address.to_owned());
+        }
+        self.with(
+            address,
+            |terminal, desk| match opening {
+                Opening::First | Opening::Again => {
+                    terminal.attached(desk, generation, guest, result);
+                }
+                Opening::Replace | Opening::Check => {
+                    terminal.attached_second(desk, channel, result)
+                }
+            },
+            at,
+        );
+    }
+
+    fn up(&mut self, at: Moment, core: Arc<Core>, terminals: &[Terminal]) {
+        self.shared
+            .counters
+            .connections
+            .fetch_add(1, Ordering::Relaxed);
+        self.generation = core.link.generation;
+        self.reading = 0;
+        if let Some((id, pid, started)) = &self.before {
+            if *id != core.id {
+                for mut terminal in std::mem::take(&mut self.terminals).into_values() {
+                    terminal.abandoned(desk!(self, at));
+                }
+            }
+            // The clock behind `started` may have been set meanwhile.
+            if *pid != core.pid || started.0.abs_diff(core.started.0) > 1000 {
+                for terminal in self.terminals.values_mut() {
+                    terminal.core_restarted();
+                    terminal.led = false;
+                }
+            }
+        }
+        self.before = Some((core.id.clone(), core.pid, core.started));
+        self.core = Some(core);
+        self.list(at, terminals, true);
+    }
+
+    /// Everything the core knows. `asked`: the reader has asked for the streams.
+    fn list(&mut self, at: Moment, terminals: &[Terminal], asked: bool) {
+        let listed: HashMap<&str, Moment> = terminals
+            .iter()
+            .map(|terminal| (terminal.address.as_str(), terminal.created()))
+            .collect();
+        let gone: Vec<String> = self
+            .terminals
+            .values()
+            .filter(|t| listed.get(t.address.as_str()) != Some(&t.created))
+            .map(|terminal| terminal.address.clone())
+            .collect();
+        for address in gone {
+            self.with(&address, |terminal, _| terminal.removed(), at);
+            if listed.contains_key(address.as_str()) {
+                // Another terminal has its address; it has to make room.
+                self.terminals.remove(&address);
+            }
+        }
+        let mut still = HashSet::new();
+        for listed in terminals.iter().filter(|terminal| terminal.is_local()) {
+            if !self.terminals.contains_key(&listed.address) {
+                // One that has ended is recorded at the time it ran.
+                let at = match listed.finished_ms {
+                    Some(_) => listed.created().min(at),
+                    None => at,
+                };
+                if let Some(uid) = self.track(at, listed, false) {
+                    still.insert(uid);
+                }
+            }
+            self.with(
+                &listed.address,
+                |terminal, desk| terminal.listed(desk, listed, asked),
+                at,
+            );
+        }
+        self.done.retain(|uid| still.contains(uid));
+    }
+
+    fn created(&mut self, at: Moment, listed: &Terminal) {
+        if self.terminals.contains_key(&listed.address) {
+            // Addresses are not used twice; whatever this is, it is another one.
+            self.with(&listed.address, |terminal, _| terminal.removed(), at);
+            self.terminals.remove(&listed.address);
+        }
+        self.track(at, listed, true);
+        self.with(
+            &listed.address,
+            |terminal, desk| {
+                terminal.know(desk, listed);
+                terminal.expect();
+            },
+            at,
+        );
+    }
+
+    /// Begins or resumes a recording. Returns its uid when it is complete already.
+    fn track(&mut self, at: Moment, listed: &Terminal, prompt: bool) -> Option<TerminalUid> {
+        let core = self.core.clone()?;
+        let record = listed.record(&core.session.name, &core.id);
+        if !(self.shared.wanted)(&record) {
+            return None;
+        }
+        let uid = TerminalUid::new(
+            self.shared.host,
+            &core.id,
+            &listed.address,
+            listed.created(),
+        );
+        if self.done.contains(&uid) {
+            return Some(uid);
+        }
+        let mut terminal = Tracked::new(uid, record, prompt);
+        if !terminal.begin(desk!(self, at)) {
+            self.done.insert(uid);
+            return Some(uid);
+        }
+        self.terminals.insert(listed.address.clone(), terminal);
+        None
+    }
+
+    fn tick(&mut self) {
+        let at = self.shared.now();
+        let idle = self.queue.waiting() == 0;
+        let every = self.shared.compare_every;
+        let compares = self.compared.elapsed() > every.min(COMPARE)
+            && idle
+            && self.terminals.values().all(|t| t.second.is_none());
+        if compares
+            && let Some(terminal) = self
+                .terminals
+                .values_mut()
+                .filter(|terminal| terminal.is_due(every))
+                .min_by_key(|terminal| terminal.checked)
+        {
+            self.compared = Instant::now();
+            terminal.check(desk!(self, at));
+        }
+        for terminal in self.terminals.values_mut() {
+            terminal.tick(desk!(self, at), idle);
+        }
+        let ended = self.terminals.extract_if(.., |_, terminal| terminal.done);
+        self.done.extend(ended.map(|(_, terminal)| terminal.uid));
+        let restless = self.terminals.values().any(Tracked::is_restless);
+        self.pause = if restless { SOON } else { LATER };
+        self.ticked = Instant::now();
+    }
+}
+
+/// The queue can wait, the terminals' programs should not: on a busy host this
+/// thread is served after them. The reader stays as it is, or the core would
+/// drop output.
+fn yield_to_programs() {
+    // Elsewhere this would change the whole process.
+    #[cfg(target_os = "linux")]
+    {
+        // Without it the work is the same, only less polite.
+        let _ = rustix::process::nice(10);
+    }
+}
+
+#[cfg(test)]
+#[path = "worker_tests.rs"]
+mod tests;

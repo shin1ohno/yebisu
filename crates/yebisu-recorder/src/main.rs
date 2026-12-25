@@ -4,4 +4,6 @@
 fn main() {}
 
 #[cfg(not(target_os = "ios"))]
-fn main() {}
+fn main() -> std::process::ExitCode {
+    yebisu_recorder::cli::main(std::env::args_os().skip(1))
+}
