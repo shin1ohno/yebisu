@@ -123,6 +123,18 @@ impl<M: Machine> Sim<M> {
         match key {
             Key::Letter | Key::Second => {
                 self.ghost.typed_with(What::Char(char), cursor, control);
+                // The press that brings the text view back can be too early
+                // for the input source.
+                let source = self.uikit.source == Source::Composing;
+                // Known fault of a burst: a letter behind a shortcut that
+                // waits, or right behind a place that is being left, goes
+                // out as the plain key. UIKit cannot be given it before the
+                // main queue ran.
+                let burst = self.uikit.timing == Timing::Announced && !self.uikit.queue.is_empty();
+                let free = self.uikit.responder && !self.latched && !burst;
+                if source && free && cursor.is_some() {
+                    self.ghost.composes();
+                }
             }
             // With a latched modifier it is a key like any other. On an iPad
             // it is text from the start: an accent, marked.
@@ -241,6 +253,12 @@ impl<M: Machine> Sim<M> {
                 self.announce(false, events, faults);
             }
         } else if route == Route::UiKit && !self.uikit.hidden {
+            self.uikit.wanted = true;
+        }
+        if key.is_letter() && !self.uikit.responder && self.input.accepts(&self.app) {
+            // A printable press takes the text view back, also when the
+            // person hid the keyboard (herdr-uikit recover_text_responder).
+            self.uikit.hidden = false;
             self.uikit.wanted = true;
         }
         self.take(out, events, faults);
@@ -386,6 +404,7 @@ impl<M: Machine> Sim<M> {
             Job::ChordUp(key) => self.input.key_up(&self.app, &stroke(key, ' ').key),
             Job::Letter(char) if self.uikit.source == Source::Composing => {
                 self.uikit.marked.push(char);
+                self.ghost.composed(char);
                 let out = self.input.mark(&self.app, &self.uikit.marked);
                 if self.input.marked(&self.app).is_empty() {
                     // It was used as a key; holding it down adds nothing.
