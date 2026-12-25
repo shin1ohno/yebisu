@@ -66,10 +66,6 @@ mod herdr_doc_tree;
 #[cfg_attr(not(test), allow(dead_code))]
 mod herdr_doc_twins;
 pub(crate) mod history;
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) mod host_check;
-#[cfg(test)]
-pub(crate) use host_check::HERDR1_CHECK;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_device;
@@ -82,6 +78,8 @@ mod history_tests;
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 #[allow(dead_code)]
 mod history_transport;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod host_check;
 #[cfg(test)]
 mod image_tests;
 mod keep;
@@ -144,6 +142,10 @@ mod stranded;
 mod sync_update_tests;
 pub(crate) mod tab_program;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::{listed_spaces, remote_scripts, running_spaces};
+#[cfg(test)]
 mod tests;
 // The dial: ET or SSH (E2a).
 #[cfg(target_os = "ios")]
@@ -203,7 +205,14 @@ pub(crate) enum Command {
     /// New tab with a name, a program or a space of its own.
     Open(Start),
     SelectTab(String),
+    /// Closes a tab that hides no pane; `CloseTabHiding` when it does.
     CloseTab(String),
+    /// Closes the tab `id` with the panes it hides, which are `hidden`: the
+    /// person was asked about them. Another one there ends nothing.
+    CloseTabHiding {
+        id: String,
+        hidden: Vec<String>,
+    },
     /// The tab of this id moves one place, to the right for `true` (#1003).
     MoveTab(String, bool),
     /// The tab or pane closed last comes back (`closed.rs`).
@@ -919,44 +928,6 @@ impl Session {
         }
         Ok(())
     }
-}
-
-#[cfg(test)]
-pub(crate) fn listed_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
-    poll::listed_spaces(output)
-}
-
-#[cfg(test)]
-pub(crate) fn running_spaces(output: &[u8]) -> std::collections::BTreeSet<String> {
-    poll::running_spaces(output)
-}
-
-/// The scripts of this module that a host runs, for `remote_sh_tests.rs`.
-#[cfg(test)]
-pub(crate) fn remote_scripts() -> Vec<(&'static str, String)> {
-    let expect = vacate::Expect::seen("c0ffee".into(), None);
-    let elsewhere = escape::Elsewhere {
-        session: "space-1".into(),
-        core_id: "c0ffee".into(),
-        address: "t1".into(),
-    };
-    vec![
-        ("discovery", DISCOVER.to_owned()),
-        ("Herdr 2 check", remote_core::installed_script()),
-        ("Herdr 1 check", HERDR1_CHECK.to_owned()),
-        (
-            "space stop",
-            vacate::stop_command("space-1", &expect).unwrap_or_else(|e| panic!("stop: {e}")),
-        ),
-        (
-            "connect",
-            remote_core::connect_script("default").unwrap_or_else(|e| panic!("{e}")),
-        ),
-        (
-            "Esc elsewhere",
-            escape::command(&elsewhere).unwrap_or_else(|e| panic!("{e}")),
-        ),
-    ]
 }
 
 /// Removes every Herdr 2 layout this iPad saved for `host` under `root`

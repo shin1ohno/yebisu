@@ -327,6 +327,7 @@ impl Smoke {
             let closes = matches!(
                 command,
                 Command::CloseTab(_)
+                    | Command::CloseTabHiding { .. }
                     | Command::ClosePane(_)
                     | Command::CloseDocSpace(_)
                     | Command::CloseNamedSpace { .. }

@@ -12,6 +12,9 @@ pub(crate) struct Blocks {
     pub(crate) titles: BTreeMap<String, String>,
     /// The panes without a terminal, in tree order.
     pub(crate) others: Vec<OtherPane>,
+    /// The tab's live terminals that are not drawn: its close ends them too.
+    /// Known for the drawn space's tabs (`DocTabs::fill`).
+    pub(crate) undrawn: Vec<String>,
 }
 
 /// A pane the iPad lists but cannot draw.

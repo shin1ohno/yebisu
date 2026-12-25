@@ -30,6 +30,8 @@ pub(crate) const PROTECTED: &str = "This tab's herdr-app layout can't be changed
 /// Why a split is refused before it starts a terminal: the iPad's layout
 /// file would pass its byte bound (`store::fits`).
 pub(crate) const FULL: &str = "The iPad's layout file is full; close a pane or a tab first";
+/// Why a close ends nothing: it would end panes the person did not see.
+const HIDING: &str = "This tab hides panes that would end too; choose Close again";
 /// Why a split shows no new pane: its shell started and ended.
 const ENDED: &str = "The new terminal ended at once";
 /// Why a resize is refused while the tab's panes do not share the column.
@@ -426,23 +428,29 @@ pub(super) fn drawn(workspace: &Workspace, address: &str) -> bool {
 
 /// Close Tab: every pane's terminal ends; a pane whose kill fails stays,
 /// unless its terminal is another machine's (`failure::unended`).
+/// The panes the tab hides end with it, but only those `asked` about: with
+/// another one nothing ends.
 /// True when the layout changed (the caller saves it).
 pub(super) fn close_tab(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     doc: &mut DocTabs,
     active: &mut Active,
-    (id, size, column): (&str, Size, Option<ColumnMetrics>),
+    ((id, asked), size, column): ((&str, &[String]), Size, Option<ColumnMetrics>),
     error: &mut Option<String>,
 ) -> crate::Result<bool> {
     let Some(index) = workspace.tabs.iter().position(|tab| tab.id == id) else {
         return Ok(false);
     };
+    let undrawn = doc.undrawn(&workspace.tabs[index]);
+    if undrawn.iter().any(|pane| !asked.contains(pane)) {
+        *error = Some(HIDING.into());
+        return Ok(false);
+    }
     let was_active = index == workspace.active;
     let closing = doc.closing(backend, workspace, index, None);
     // Those that may still run on a machine that did not answer.
     let mut elsewhere = Vec::new();
-    let undrawn = doc.undrawn(&workspace.tabs[index]);
     // Ends one terminal; true when its pane stays.
     let mut stays = |pane: &str| match backend.core().kill(pane) {
         Ok(_) => false,

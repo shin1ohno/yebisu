@@ -28,10 +28,12 @@ use std::collections::{BTreeMap, HashSet};
 
 mod adopt;
 mod arrange;
+mod layout;
 mod migrated;
 mod names;
 mod reopen;
 mod unplaced;
+use layout::drawn_layout;
 use migrated::migrated_tree;
 pub(crate) use unplaced::UNPLACED;
 
@@ -573,10 +575,11 @@ impl DocTabs {
         };
         let mut spaces = spaces.iter().chain(unplaced);
         if let Some(space) = spaces.find(|space| space.id == *selected) {
-            for tab in &mut info.tabs {
+            for (tab, own) in info.tabs.iter_mut().zip(&workspace.tabs) {
                 if let Some(doc) = space.tabs.iter().find(|doc| doc.id == tab.id) {
                     tab.auto_name = doc.auto_name;
                     tab.blocks.clone_from(&doc.blocks);
+                    tab.blocks.undrawn = self.undrawn(own);
                 }
             }
         }
@@ -923,44 +926,6 @@ impl DocTabs {
                 })
             })
             .collect()
-    }
-}
-
-/// The layout a document tab draws from its live terminals `ids`.
-fn drawn_layout(
-    doc: &TabView,
-    ids: Vec<TerminalId>,
-    kept: Option<&Saved>,
-    live: &HashSet<String>,
-) -> Saved {
-    let tree = doc
-        .tree
-        .as_ref()
-        .and_then(|tree| tree.retain(|terminal| live.contains(terminal)))
-        .filter(|tree| {
-            tree.terminals()
-                .into_iter()
-                .eq(ids.iter().map(TerminalId::as_str))
-        });
-    let vertical = match (doc.drawable, &tree) {
-        (Drawable::Two { vertical }, _) => vertical,
-        (_, Some(Node::Split { axis, .. })) => axis.vertical(),
-        _ => kept.is_some_and(|saved| saved.vertical),
-    };
-    let protected = doc.drawable == Drawable::Not || !doc.writable;
-    let focused = kept
-        .and_then(|saved| saved.ids.get(saved.active))
-        .and_then(|focused| ids.iter().position(|id| id == focused));
-    // Its terminal left the tab: the pane now in its place.
-    let nearest = || kept.map_or(0, |saved| saved.active.min(ids.len().saturating_sub(1)));
-    Saved {
-        active: focused.unwrap_or_else(nearest),
-        zoomed: kept.is_some_and(|saved| saved.zoomed) && focused.is_some() && ids.len() > 1,
-        tree: tree.filter(|_| !protected && ids.len() > 1),
-        protected,
-        ids,
-        vertical,
-        watched: None,
     }
 }
 

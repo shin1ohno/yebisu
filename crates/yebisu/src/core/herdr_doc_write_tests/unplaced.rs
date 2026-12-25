@@ -294,7 +294,26 @@ fn issue_1251_closing_a_tab_ends_the_panes_it_hides() {
     wait_until("t1 alone", || {
         tab_in_use(&worker).is_some_and(|panes| panes == ["t1"])
     });
-    worker.send(Command::CloseTab(TB15.into()));
+    // Not before the person was asked about it.
+    for hidden in [None, Some(vec!["t8".to_owned()])] {
+        let id = TB15.to_owned();
+        worker.send(match hidden {
+            None => Command::CloseTab(id),
+            Some(hidden) => Command::CloseTabHiding { id, hidden },
+        });
+        wait_until("the refusal", || {
+            worker.live().status.contains("hides panes")
+        });
+        assert_eq!(running(&worker.host).len(), 4);
+        worker.send(Command::FocusAddress("t1".into()));
+        wait_until("the status goes", || {
+            !worker.live().status.contains("hides panes")
+        });
+    }
+    worker.send(Command::CloseTabHiding {
+        id: TB15.into(),
+        hidden: vec!["t9".into()],
+    });
     wait_until("both ended", || {
         let left = running(&worker.host).into_iter().map(|(t, _)| t);
         left.collect::<Vec<_>>() == ["t2", "t30"]

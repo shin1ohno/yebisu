@@ -31,6 +31,7 @@ pub(crate) fn changes_panes(command: &CoreCommand) -> bool {
             | CoreCommand::ClosePane(_)
             | CoreCommand::CloseTerminal(_)
             | CoreCommand::CloseTab(_)
+            | CoreCommand::CloseTabHiding { .. }
             | CoreCommand::Move { .. }
             | CoreCommand::Orientation
             | CoreCommand::SelectDocSpace(_)

@@ -88,6 +88,13 @@ impl Smoke {
         let Some((owner, tab)) = self.pane_owner() else {
             return;
         };
+        // The last drawn pane: the tab closes, with what it hides.
+        if let Some(tab) = self.hiding_tab_of(&pane) {
+            if let Err(error) = self.ask_close_tab(self.close_shown(), &tab, None) {
+                self.terminal.live.status = error.to_string();
+            }
+            return;
+        }
         let number = tab.panes.iter().position(|id| *id == pane).unwrap_or(0) + 1;
         self.shell.panes.resize = None;
         self.shell.panes.close = Some(CloseAsk {

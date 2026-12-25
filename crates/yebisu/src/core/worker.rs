@@ -1,5 +1,5 @@
 use super::{
-    Command, Observations, Queued, SessionInfo, SessionList, SessionTarget,
+    Command, Observations, Queued, SessionList, SessionTarget,
     doc_tabs::{self, DocTabs},
     herdr_doc,
     herdr_doc_sync::{DocMailbox, DocWriter},
@@ -14,7 +14,7 @@ use crate::{live::Live, shell::single_pane::Mailbox};
 use sheprd_backend::Size;
 use sheprd_core_client::{CoreBackend, wire::Terminal as ListedTerminal};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -33,6 +33,7 @@ mod panes;
 pub(super) mod pass_timing;
 mod poll;
 mod removal;
+mod rows;
 mod tab_commands;
 mod tab_names;
 mod viewer;
@@ -46,6 +47,7 @@ pub(crate) use aim::aimed;
 use panes::{Done, Panes};
 pub(crate) use panes::{ONE_SHOWN, PROTECTED};
 use removal::{Vacated, clear_notice, forget_space, notice, set_notice, vacate_space};
+use rows::{current_info, publish_sessions, refresh, save};
 
 /// Why a terminal is not opened: it ended.
 const TERMINAL_GONE: &str = "Herdr 2 terminal no longer exists";
@@ -611,8 +613,13 @@ pub(super) fn run(
                     changed = true;
                     epoch += 1;
                 }
-                Command::CloseTab(id) => {
-                    let place = (id.as_str(), size, column.latest());
+                Command::CloseTab(_) | Command::CloseTabHiding { .. } => {
+                    let (id, asked) = match command {
+                        Command::CloseTab(id) => (id, Vec::new()),
+                        Command::CloseTabHiding { id, hidden } => (id, hidden),
+                        _ => continue,
+                    };
+                    let place = ((id.as_str(), asked.as_slice()), size, column.latest());
                     if panes::close_tab(
                         &backend,
                         &mut workspace,
@@ -712,7 +719,8 @@ pub(super) fn run(
                                         &mut workspace,
                                         &mut doc,
                                         &mut active,
-                                        (&place.0, place.1, place.2),
+                                        // Nobody was asked about what it hides.
+                                        ((&place.0, &[]), place.1, place.2),
                                         &mut command_error,
                                     )?;
                                     if closed { Done::Changed } else { Done::Nothing }
@@ -957,38 +965,6 @@ pub(super) fn run(
     Ok(())
 }
 
-/// Saves the layout and refreshes the session's catalog row. False when the
-/// connection was retired meanwhile: nothing may be saved for it then.
-fn save(
-    stop: &AtomicBool,
-    (root, host, name): (Option<&Path>, &str, &str),
-    (workspace, doc): (&Workspace, &DocTabs),
-    sessions: &mut [SessionInfo],
-) -> crate::Result<bool> {
-    let _storage = store::LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if stop.load(Ordering::Acquire) {
-        return Ok(false);
-    }
-    store::save_workspace(root, host, name, &doc.saved(workspace))?;
-    refresh(sessions, name, workspace, doc);
-    Ok(true)
-}
-
-/// The session's own catalog row, with the document's spaces (#144 D2).
-fn current_info(name: String, workspace: &Workspace, doc: &DocTabs) -> SessionInfo {
-    let mut info = session_info(name, workspace, true, Vec::new());
-    doc.fill(&mut info, workspace);
-    info
-}
-
-fn refresh(sessions: &mut [SessionInfo], name: &str, workspace: &Workspace, doc: &DocTabs) {
-    if let Some(entry) = sessions.iter_mut().find(|session| session.name == name) {
-        *entry = current_info(name.to_owned(), workspace, doc);
-    }
-}
-
 /// The tab in use, when it has a terminal: a document tab may have none.
 fn active_layout(workspace: &Workspace) -> Option<&Saved> {
     let tab = workspace.tabs.get(workspace.active)?;
@@ -1007,10 +983,4 @@ fn active_layout_mut(workspace: &mut Workspace) -> Option<&mut Saved> {
         .get_mut(workspace.active)
         .map(|tab| &mut tab.layout)
         .filter(|layout| !layout.ids.is_empty())
-}
-
-fn publish_sessions(list: &SessionList, epoch: u64, sessions: &[SessionInfo]) {
-    list.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .publish(epoch, sessions.to_vec());
 }
