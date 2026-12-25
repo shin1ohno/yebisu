@@ -63,8 +63,9 @@ pub(super) struct Banners {
     /// news (herdr-app #999).
     held: VecDeque<Shown>,
     posted: VecDeque<(String, AgentKey, String)>,
-    /// When each agent's bell was told last, while that keeps it quiet.
-    rang: BTreeMap<AgentKey, u64>,
+    /// When each agent's bell was told last, while that keeps it quiet, and
+    /// the daemon epoch it rang in: a later one has other agents.
+    rang: BTreeMap<AgentKey, (String, u64)>,
     /// The tapped one whose host is not back yet, until this time.
     tapped: Option<(AgentKey, String, u64)>,
 }
@@ -193,15 +194,17 @@ impl Smoke {
             }
         }
         let quiet = &mut self.shell.inbox.banners.rang;
-        quiet.retain(|key, at| now.saturating_sub(*at) < BELL_MS && !viewed.contains(key));
+        quiet.retain(|key, (_, at)| now.saturating_sub(*at) < BELL_MS && !viewed.contains(key));
         for key in rung.into_iter().filter(|key| !viewed.contains(key)) {
-            if self.shell.inbox.banners.rang.contains_key(&key) {
-                continue;
-            }
             let row = self.inbox_row(&feed::identity(&key));
             let Some(row) = row.filter(|row| row.group == Group::Working) else {
                 continue;
             };
+            let told = self.shell.inbox.banners.rang.get(&key);
+            if told.is_some_and(|(epoch, _)| *epoch == row.epoch) {
+                continue;
+            }
+            let epoch = row.epoch.clone();
             let banner = Banner {
                 key: key.clone(),
                 news: News::NeedsYou,
@@ -214,12 +217,12 @@ impl Smoke {
                 banner,
                 topic: Topic::NeedsYou,
                 rang: true,
-                epoch: row.epoch.clone(),
+                epoch: epoch.clone(),
                 until_ms: now,
             };
             // Told at once: no later look could say whether a bell still waits.
             if self.tell(news, now, minute(), cx) {
-                self.shell.inbox.banners.rang.insert(key, now);
+                self.shell.inbox.banners.rang.insert(key, (epoch, now));
             }
         }
     }

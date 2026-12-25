@@ -253,6 +253,41 @@ fn issue_1780_a_ringing_agent_alerts_once_a_minute_until_it_is_opened(cx: &mut T
     end_herdr2(&view, cx, &root);
 }
 
+/// After the core started again `t2` is another agent, which has not rung yet.
+#[gpui::test]
+fn a_restarted_cores_agent_does_not_inherit_the_quiet_minute(cx: &mut TestAppContext) {
+    use yebisu_parity::inbox::{Batch, Herdr, Report, Word};
+    let (view, _receipts, root, cx) = herdr2(cx, "bell-core");
+    view.update(cx, |this, _| {
+        this.notifications.policy.route = Route::System
+    });
+    lists(&view, cx, working("working", Value::Null));
+    let told = view.update(cx, |this, cx| {
+        [None, Some("another core"), None].map(|core| {
+            let key = crate::shell::inbox::feed::core_key("pro-dev", "yebisu", "t2");
+            if let Some(core) = core {
+                let batch = Batch {
+                    host: key.host.clone(),
+                    herdr: Herdr::Two,
+                    epoch: core.to_owned(),
+                    now_ms: 1_000,
+                    complete: true,
+                    reports: vec![Report::new(key, Word::Working)],
+                };
+                this.shell.inbox.model.observe(batch, &Default::default());
+                this.redraw_inbox(cx);
+            }
+            let before = this.shell.inbox.banners.posted_to();
+            let session = this.terminal.core.as_ref();
+            (session.unwrap_or_else(|| panic!("core"))).ring_for_test("t2");
+            this.poll_bells(1_000, &Default::default(), cx);
+            this.shell.inbox.banners.posted_to() != before
+        })
+    });
+    assert_eq!(told, [true, true, false]);
+    end_herdr2(&view, cx, &root);
+}
+
 /// With System, a bell that rings on posts one notification, not one a bell.
 #[gpui::test]
 fn a_bell_that_rings_on_posts_once_a_minute(cx: &mut TestAppContext) {
