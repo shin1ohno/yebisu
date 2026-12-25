@@ -96,6 +96,7 @@ async fn start(lost: &'static str, panics: bool) -> Typing {
     let parts = OriginParts {
         host: HOST,
         name: "h".to_owned(),
+        version: "0.0.0-test".to_owned(),
         clock,
         record,
         recovered,

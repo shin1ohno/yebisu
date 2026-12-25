@@ -304,8 +304,7 @@ async fn lines_owed_to_a_broken_disk_are_bounded_and_the_loss_is_admitted() {
     let last = write(&mut disk).await;
     assert_eq!(last.len(), OWED);
     assert_eq!(last[0], gap("record"));
-    assert_eq!(last[OWED - 2], gap("codex"));
-    assert_eq!(last[OWED - 1], Event::Stop {});
+    assert_eq!(last[OWED - 1], gap("codex"));
     let newest = last.iter().filter(|event| **event == gap("codex")).count();
     assert_eq!(newest, 10, "the newest lines are the ones to keep");
     soon(rig.task).await.unwrap().unwrap();

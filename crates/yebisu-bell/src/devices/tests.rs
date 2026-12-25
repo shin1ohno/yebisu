@@ -1,8 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
+use crate::{apns::DeviceToken, testing::private_dir};
 use p256::ecdsa::SigningKey;
-use std::{fs, os::unix::fs::PermissionsExt as _};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt as _, PermissionsExt as _},
+};
 
 const T0: u64 = 1_700_000_000_000;
 const YEAR_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
@@ -36,7 +40,7 @@ fn watch(seed: u8, by: DeviceId) -> NewDevice {
 fn tokens(alert: &str) -> PushTokens {
     PushTokens {
         environment: PushEnvironment::Development,
-        alert: Some(ApnsToken::parse(alert).unwrap()),
+        alert: Some(DeviceToken::parse(alert).unwrap()),
         activity_start: None,
         activity: None,
     }
@@ -44,7 +48,7 @@ fn tokens(alert: &str) -> PushTokens {
 
 #[test]
 fn a_store_reads_back_what_it_wrote_and_is_private() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let devices = Devices::load(state.path()).unwrap();
     assert!(devices.list().is_empty());
     let first = devices.add(phone(1), T0).unwrap();
@@ -70,7 +74,7 @@ fn a_store_reads_back_what_it_wrote_and_is_private() {
 /// Starting without the devices would look like a revocation of all of them.
 #[test]
 fn an_unreadable_store_is_an_error_not_an_empty_one() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let path = state.path().join("devices.json");
     for content in [
         "",
@@ -88,7 +92,7 @@ fn an_unreadable_store_is_an_error_not_an_empty_one() {
 /// A device that only receives pushes never calls. It stays, however long.
 #[test]
 fn a_quiet_device_is_never_forgotten() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let devices = Devices::load(state.path()).unwrap();
     let quiet = devices.add(phone(1), T0).unwrap();
     let busy = devices.add(phone(2), T0).unwrap();
@@ -107,7 +111,7 @@ fn a_quiet_device_is_never_forgotten() {
 
 #[test]
 fn forgetting_is_complete_before_anything_is_written() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let devices = Devices::load(state.path()).unwrap();
     let phone_id = devices.add(phone(1), T0).unwrap();
     let watch_id = devices.add(watch(2, phone_id), T0).unwrap();
@@ -118,7 +122,8 @@ fn forgetting_is_complete_before_anything_is_written() {
     let (roster, push) = (devices.roster(), devices.push_devices());
     assert_eq!(devices.forget(&phone_id), [phone_id, watch_id]);
     assert_eq!(roster.borrow().keys().collect::<Vec<_>>(), [&other]);
-    assert!(push.borrow().is_empty());
+    let told: Vec<_> = push.borrow().iter().map(|one| one.device).collect();
+    assert_eq!(told, [other]);
     // What the device was just doing cannot bring it back.
     assert!(
         devices
@@ -136,9 +141,9 @@ fn forgetting_is_complete_before_anything_is_written() {
 /// works catches up.
 #[test]
 fn a_revocation_stands_when_it_cannot_be_written() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let dir = state.path().join("state");
-    fs::create_dir(&dir).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
     let devices = Devices::load(&dir).unwrap();
     let device = devices.add(phone(1), T0).unwrap();
     let away = state.path().join("away");
@@ -155,7 +160,7 @@ fn a_revocation_stands_when_it_cannot_be_written() {
 
 #[test]
 fn a_contact_is_written_once_a_minute() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let devices = Devices::load(state.path()).unwrap();
     let device = devices.add(phone(1), T0).unwrap();
     assert!(!devices.contact(&device, T0 + 59_999));
@@ -169,7 +174,7 @@ fn a_contact_is_written_once_a_minute() {
 
 #[test]
 fn a_device_pairing_again_keeps_its_identifier_and_its_watch() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let devices = Devices::load(state.path()).unwrap();
     let device = devices.add(phone(1), T0).unwrap();
     let watch_id = devices.add(watch(2, device), T0).unwrap();
@@ -196,17 +201,17 @@ fn a_device_pairing_again_keeps_its_identifier_and_its_watch() {
 /// old the running one is, whatever else the app registers meanwhile.
 #[test]
 fn an_activity_keeps_its_age_until_its_token_changes() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let devices = Devices::load(state.path()).unwrap();
     let device = devices.add(phone(1), T0).unwrap();
     let register = |activity: Option<&str>, now_ms| {
         let mut tokens = tokens(&"0a".repeat(32));
-        tokens.activity = activity.map(|token| ApnsToken::parse(&token.repeat(32)).unwrap());
+        tokens.activity = activity.map(|token| DeviceToken::parse(&token.repeat(32)).unwrap());
         devices.set_push(&device, tokens, now_ms).unwrap();
         let targets = devices.push_devices().borrow().clone();
         (
-            targets[0].push.activity_since_ms,
-            targets[0].push.registered_ms,
+            targets[0].activity.as_ref().map(|running| running.since_ms),
+            targets[0].registered_ms,
         )
     };
     assert_eq!(register(Some("01"), T0 + 1), (Some(T0 + 1), T0 + 1));
@@ -217,7 +222,7 @@ fn an_activity_keeps_its_age_until_its_token_changes() {
 
 #[test]
 fn there_is_room_for_a_fixed_number_of_devices() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let devices = Devices::load(state.path()).unwrap();
     for seed in 1..=32 {
         devices.add(phone(seed), T0).unwrap();
@@ -237,7 +242,7 @@ fn a_token_never_shows_in_debug_output() {
 /// with its keys, its notices and its watch.
 #[test]
 fn a_pairing_that_is_taken_back_leaves_the_earlier_one() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let devices = Devices::load(state.path()).unwrap();
     let first = devices.add(phone(1), T0).unwrap();
     devices.add(watch(2, first), T0).unwrap();

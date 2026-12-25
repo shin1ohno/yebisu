@@ -7,6 +7,7 @@ use super::{
     places::Place,
     questions,
     reply::{Refusal, Reply, harden, json, parse_versioned, read},
+    strangers::Strangers,
     terminal,
 };
 use crate::{
@@ -40,6 +41,7 @@ pub(crate) struct App {
     pub(crate) clock: SharedClock,
     pub(crate) addresses: watch::Receiver<Arc<Vec<String>>>,
     pub(crate) limits: Limits,
+    pub(crate) strangers: Strangers,
 }
 
 pub(super) fn router(app: Arc<App>, extra: Router) -> Router {
@@ -135,6 +137,7 @@ impl App {
 
     /// Counts an envelope nobody paired has signed, and says so.
     pub(super) fn unsigned(&self, peer: Peer) -> Refusal {
+        self.strangers.another();
         match self.auth.unsigned(peer.0) {
             Ok(()) => Refusal::UNAUTHORIZED,
             Err(limited) => limited.into(),

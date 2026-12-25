@@ -19,7 +19,7 @@ use yebisu_bell_core::{framed::Framed, record::Event};
 
 #[tokio::test]
 async fn a_phone_is_paired_after_its_digits_are_confirmed() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = Phone::new(1, rig.client.clone());
 
@@ -107,7 +107,7 @@ async fn a_phone_is_paired_after_its_digits_are_confirmed() {
 /// gets in.
 #[tokio::test]
 async fn a_second_claim_denies_both() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let code = rig.server.start_pairing(None).unwrap();
     let (token, _) = link(&code.link);
@@ -139,7 +139,7 @@ async fn a_second_claim_denies_both() {
 
 #[tokio::test]
 async fn a_code_lives_for_a_minute() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = Phone::new(1, rig.client.clone());
     let code = rig.server.start_pairing(None).unwrap();
@@ -163,7 +163,7 @@ async fn a_code_lives_for_a_minute() {
 /// The person did not answer: the device is told, and a late yes does nothing.
 #[tokio::test]
 async fn a_claim_waits_two_minutes_for_the_person() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = Phone::new(1, rig.client.clone());
     let code = rig.server.start_pairing(None).unwrap();
@@ -183,7 +183,7 @@ async fn a_claim_waits_two_minutes_for_the_person() {
 
 #[tokio::test]
 async fn a_new_code_voids_the_old_one_and_deny_ends_a_claim() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = Phone::new(1, rig.client.clone());
     let old = rig.server.start_pairing(None).unwrap();
@@ -213,7 +213,7 @@ async fn a_new_code_voids_the_old_one_and_deny_ends_a_claim() {
 
 #[tokio::test]
 async fn other_digits_deny_the_pairing() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = Phone::new(1, rig.client.clone());
     let code = rig.server.start_pairing(None).unwrap();
@@ -236,7 +236,7 @@ async fn other_digits_deny_the_pairing() {
 
 #[tokio::test]
 async fn claims_that_break_the_contract_are_refused_and_leave_the_code_usable() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = Phone::new(1, rig.client.clone());
     let code = rig.server.start_pairing(None).unwrap();
@@ -278,7 +278,7 @@ async fn claims_that_break_the_contract_are_refused_and_leave_the_code_usable() 
 
 #[tokio::test]
 async fn guessing_a_code_is_slowed_down() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::with(state.path(), yebisu_bell::http::Limits::default()).await;
     rig.clock.stop();
     let phone = Phone::new(1, rig.client.clone());
@@ -304,7 +304,7 @@ async fn guessing_a_code_is_slowed_down() {
 
 #[tokio::test]
 async fn an_unknown_claim_says_nothing() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     for claim in [
         URL_SAFE_NO_PAD.encode([9; 16]),
@@ -321,7 +321,7 @@ async fn an_unknown_claim_says_nothing() {
 /// What is not written down did not happen: the device is not paired.
 #[tokio::test]
 async fn a_device_that_cannot_be_recorded_is_not_paired() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = Phone::new(1, rig.client.clone());
     let code = rig.server.start_pairing(None).unwrap();
@@ -341,7 +341,7 @@ async fn a_device_that_cannot_be_recorded_is_not_paired() {
 
 #[tokio::test]
 async fn the_same_phone_pairing_again_stays_one_device() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let first = rig.phone(1).await;
     let second = rig.phone(1).await;
@@ -353,7 +353,7 @@ async fn the_same_phone_pairing_again_stays_one_device() {
 /// stops before it sends a request.
 #[tokio::test]
 async fn a_client_with_another_fingerprint_does_not_talk() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let mut other = rig.server.fingerprint();
     other[0] ^= 1;

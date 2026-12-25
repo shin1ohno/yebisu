@@ -23,7 +23,7 @@ use yebisu_bell_core::{
 
 #[tokio::test]
 async fn a_poll_returns_with_the_next_change() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let before = phone.state().await;
@@ -51,7 +51,7 @@ async fn a_poll_returns_with_the_next_change() {
 
 #[tokio::test]
 async fn a_quiet_poll_returns_the_same_state_with_a_new_time() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let before = phone.state().await;
@@ -72,7 +72,7 @@ async fn a_quiet_poll_returns_the_same_state_with_a_new_time() {
 /// agents, and nothing it still has works any more.
 #[tokio::test]
 async fn a_revocation_ends_a_long_poll_and_everything_else() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let other = rig.signed_in(2).await;
@@ -120,7 +120,7 @@ async fn a_revocation_ends_a_long_poll_and_everything_else() {
 
 #[tokio::test]
 async fn a_phone_can_unpair_itself() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let reply = rig
@@ -136,7 +136,7 @@ async fn a_phone_can_unpair_itself() {
 /// questions and the oldest, and says that something is missing.
 #[tokio::test]
 async fn a_state_that_is_too_large_is_cut_to_what_matters() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let body = "echo 今日は良い天気です; ".repeat(28);
@@ -167,7 +167,7 @@ async fn a_state_that_is_too_large_is_cut_to_what_matters() {
 /// However many questions there are, the app still shows who is waiting.
 #[tokio::test]
 async fn agents_have_room_beside_many_questions() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let body = "echo 今日は良い天気です; ".repeat(28);
@@ -194,7 +194,7 @@ async fn agents_have_room_beside_many_questions() {
 
 #[tokio::test]
 async fn waiting_agents_outlast_idle_ones_in_a_cut_state() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     for host in 1..=3u8 {
@@ -239,7 +239,7 @@ async fn waiting_agents_outlast_idle_ones_in_a_cut_state() {
 /// about foreign questions is shown.
 #[tokio::test]
 async fn a_linked_host_speaks_only_for_itself() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let real = rig.origin.ask(1, "git push").await;
     let liar = HostId::from_bytes([8; 32]);
@@ -264,7 +264,7 @@ async fn a_linked_host_speaks_only_for_itself() {
 /// The link came back: what ended meanwhile is gone, what is new is shown.
 #[tokio::test]
 async fn a_new_snapshot_replaces_what_a_host_said_before() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let mut rig = Rig::start(state.path()).await;
     let old = rig.origin.ask(1, "git push").await;
     let new = ask(rig.origin.host, 2, "ls");
@@ -298,7 +298,7 @@ async fn a_new_snapshot_replaces_what_a_host_said_before() {
 
 #[tokio::test]
 async fn changes_are_cut_line_by_line() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let card = rig.origin.ask(1, "git commit").await;

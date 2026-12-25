@@ -35,7 +35,7 @@ const DEVICE: DeviceId = DeviceId::from_bytes([1; 16]);
 /// that takes its time. The revocation ends each of these requests at once.
 #[tokio::test]
 async fn a_revocation_ends_whatever_the_phone_waits_for() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let card = ask(SATELLITE, 1, "git push");
@@ -78,7 +78,7 @@ async fn a_revocation_ends_whatever_the_phone_waits_for() {
 /// The long name only makes the file slow to write, which is when it matters.
 #[test]
 fn a_device_revoked_while_it_pairs_again_does_not_come_back() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let devices = Devices::load(state.path()).unwrap();
     let phone = || NewDevice {
         name: "iPhone ".repeat(100_000),
@@ -114,7 +114,7 @@ fn a_device_revoked_while_it_pairs_again_does_not_come_back() {
 fn receipt(number: u8) -> Event {
     Event::Receipt {
         push: PushId::from_bytes([number; 16]),
-        questions: Vec::new(),
+        question: None,
         device: DEVICE,
         seen: Seen::Received,
         device_ms: 1,

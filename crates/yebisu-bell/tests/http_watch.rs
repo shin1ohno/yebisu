@@ -23,7 +23,7 @@ fn watch(rig: &Rig, seed: u8) -> Phone {
 
 #[tokio::test]
 async fn a_phone_enrols_its_watch_and_takes_it_along_when_revoked() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let (phone, other) = (rig.signed_in(1).await, rig.signed_in(2).await);
     let mut watch = watch(&rig, 3);
@@ -61,7 +61,7 @@ async fn a_phone_enrols_its_watch_and_takes_it_along_when_revoked() {
 
 #[tokio::test]
 async fn a_watch_needs_the_phones_presence_key_over_its_own_keys() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let (phone, other) = (rig.signed_in(1).await, rig.signed_in(2).await);
     let watch = watch(&rig, 3);
@@ -101,7 +101,7 @@ async fn a_watch_needs_the_phones_presence_key_over_its_own_keys() {
 /// A watch cannot prove presence, so it can neither type nor enrol others.
 #[tokio::test]
 async fn a_watch_cannot_elevate_or_enrol() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let mut first = watch(&rig, 3);
@@ -126,7 +126,7 @@ async fn a_watch_cannot_elevate_or_enrol() {
 /// disk is full. The watch was paired and stays so.
 #[tokio::test]
 async fn a_watch_that_cannot_be_recorded_again_stays_paired() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let watch = watch(&rig, 3);

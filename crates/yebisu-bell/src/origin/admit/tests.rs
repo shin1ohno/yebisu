@@ -1,6 +1,6 @@
 use super::*;
 use yebisu_bell_core::{
-    card::{Choice, Kind},
+    card::Choice,
     id::{HostId, QuestionId},
 };
 
@@ -62,12 +62,19 @@ fn a_good_ask_keeps_everything() -> Result<()> {
 
 #[test]
 fn long_evidence_raises_what_allows() -> Result<()> {
-    let whole = admit(plan(&"y".repeat(MAX_EVIDENCE)), true, stamp())?;
+    let call = |evidence: String| Ask {
+        kind: Kind::Approval,
+        ..plan(&evidence)
+    };
+    let whole = admit(call("y".repeat(MAX_EVIDENCE)), true, stamp())?;
     assert_eq!(needs(&whole)[0], Level::Locked);
-    let cut = admit(plan(&"y".repeat(MAX_EVIDENCE + 1)), true, stamp())?;
+    let cut = admit(call("y".repeat(MAX_EVIDENCE + 1)), true, stamp())?;
     assert!(cut.evidence.len() <= MAX_EVIDENCE);
     let expected = [Level::Presence, Level::Presence, Level::Locked];
     assert_eq!(needs(&cut), expected);
+    // Approving a plan runs nothing, so a cut one needs no more.
+    let cut = admit(plan(&"y".repeat(MAX_EVIDENCE + 1)), true, stamp())?;
+    assert_eq!(needs(&cut)[0], Level::Locked);
     Ok(())
 }
 

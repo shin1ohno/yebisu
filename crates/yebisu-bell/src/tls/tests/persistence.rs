@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn transient_link_local_adapters_do_not_rotate_a_saved_certificate() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let now = SystemTime::now();
     let resolver = Resolver::issue(&authority, lan_names(), now).unwrap();
@@ -26,7 +26,7 @@ fn transient_link_local_adapters_do_not_rotate_a_saved_certificate() {
 
 #[test]
 fn an_unsaved_certificate_is_not_presented_at_startup() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let leaf = state.path().join("tls/leaf.pem");
     std::fs::create_dir(&leaf).unwrap();
@@ -37,12 +37,15 @@ fn an_unsaved_certificate_is_not_presented_at_startup() {
 
 #[test]
 fn a_failed_save_keeps_the_existing_certificate_and_authority() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let now = SystemTime::now();
     let resolver = Resolver::issue(&authority, lan_names(), now).unwrap();
     let before = resolver.current().cert.clone();
-    let leaf = super::super::stored::path(&state.path().join("tls"), Some(ip("10.1.2.3")));
+    let leaf = state
+        .path()
+        .join("tls")
+        .join(super::super::stored::name(Some(ip("10.1.2.3"))));
     std::fs::create_dir(&leaf).unwrap();
     let changed = Names::new([ip("10.1.2.3")], Some("studio"));
     assert!(matches!(

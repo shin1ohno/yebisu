@@ -83,7 +83,7 @@ fn dial(server: &Server, address: [u8; 4]) -> Client {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_new_address_is_given_out_and_has_a_certificate() {
-    let (state, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (state, other) = (http_support::private_dir(), http_support::private_dir());
     let rig = Rig::start(state.path()).await;
     let interfaces = Interfaces::default();
     interfaces.set(&[[10, 1, 2, 3]]);
@@ -107,7 +107,7 @@ async fn a_new_address_is_given_out_and_has_a_certificate() {
 /// one is not given out, and a later round makes up for it.
 #[tokio::test]
 async fn a_round_that_fails_changes_nothing_and_is_made_up_for() {
-    let (state, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (state, other) = (http_support::private_dir(), http_support::private_dir());
     let rig = Rig::start(state.path()).await;
     let interfaces = Interfaces::default();
     interfaces.set(&[[10, 1, 2, 3]]);

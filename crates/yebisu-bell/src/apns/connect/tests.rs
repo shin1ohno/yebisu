@@ -120,7 +120,7 @@ async fn tls_accepts_only_the_host_it_asked_for() {
 #[allow(deprecated)] // See `tls`.
 fn server(key: &SigningKey, certificate: &CertificateDer<'static>) -> TlsAcceptor {
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(pkcs8(key)));
-    let mut server = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let mut server = ServerConfig::builder_with_provider(Arc::new(crate::tls::provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()

@@ -8,6 +8,7 @@
 //! - [`devices`]: pairing, signing in, push registration, unpairing;
 //! - [`questions`]: state, evidence, answers and receipts;
 //! - [`terminal`]: screens and typing;
+//! - [`strangers`]: the number of envelopes nobody paired had signed;
 //! - [`reply`]: the one shape of every refusal; [`fit`]: cutting to size.
 //!
 //! Nothing of a request is logged anywhere, bodies least of all.
@@ -20,6 +21,7 @@ mod network;
 mod places;
 mod questions;
 mod reply;
+mod strangers;
 mod terminal;
 
 pub use listener::Peer;
@@ -147,6 +149,7 @@ impl Server {
             clock: options.clock,
             addresses: watcher.urls(),
             limits: options.limits,
+            strangers: strangers::Strangers::default(),
         });
         let front = listener::Front {
             tcp,
@@ -155,7 +158,12 @@ impl Server {
             router: app::router(Arc::clone(&app), options.extra),
             limits: options.limits,
         };
-        let tasks = vec![tokio::spawn(front.run()), tokio::spawn(watcher.run())];
+        let counting = Arc::clone(&app);
+        let tasks = vec![
+            tokio::spawn(front.run()),
+            tokio::spawn(watcher.run()),
+            tokio::spawn(async move { counting.strangers.run(&counting.record).await }),
+        ];
         Ok(Self {
             app,
             address,
@@ -230,6 +238,13 @@ impl Server {
     /// Denies the device that waits, and voids a code nobody has used yet.
     pub fn deny(&self) {
         self.app.auth.close_pairing();
+    }
+
+    /// Writes down what is only counted so far. For the end of the program.
+    pub async fn settle(&self) {
+        if let Some(line) = self.app.strangers.line() {
+            let _ = self.app.record.write(vec![line]).await;
+        }
     }
 
     /// Ends every right of `device` and of the watches it enrolled: its

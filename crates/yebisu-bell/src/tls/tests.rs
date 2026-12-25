@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
+use crate::testing::private_dir;
 use rustls::{
     RootCertStore,
     client::{WebPkiServerVerifier, danger::ServerCertVerifier},
@@ -37,12 +38,10 @@ fn verify(
 ) -> std::result::Result<(), rustls::Error> {
     let mut roots = RootCertStore::empty();
     roots.add(authority.ca_der().to_vec().into()).unwrap();
-    let verifier = WebPkiServerVerifier::builder_with_provider(
-        Arc::new(roots),
-        Arc::new(ring::default_provider()),
-    )
-    .build()
-    .unwrap();
+    let verifier =
+        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(provider()))
+            .build()
+            .unwrap();
     let name = ServerName::try_from(name.to_owned()).unwrap();
     let now = UnixTime::since_unix_epoch(now.duration_since(SystemTime::UNIX_EPOCH).unwrap());
     verifier
@@ -52,7 +51,7 @@ fn verify(
 
 #[test]
 fn authority_is_created_once_and_reloaded() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let created = Authority::load_or_create(state.path()).unwrap();
     let reloaded = Authority::load_or_create(state.path()).unwrap();
     assert_eq!(created.fingerprint(), reloaded.fingerprint());
@@ -66,7 +65,7 @@ fn authority_is_created_once_and_reloaded() {
 #[test]
 fn authority_files_are_private() {
     use std::{os::unix::fs::PermissionsExt, path::Path};
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     Authority::load_or_create(state.path()).unwrap();
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     let dir = state.path().join("tls");
@@ -84,7 +83,7 @@ fn authority_files_are_private() {
 
 #[test]
 fn unreadable_authority_is_an_error_not_a_new_ca() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     Authority::load_or_create(state.path()).unwrap();
     std::fs::write(state.path().join("tls/ca-key.pem"), "not a key").unwrap();
     let error = Authority::load_or_create(state.path()).unwrap_err();
@@ -96,7 +95,7 @@ fn unreadable_authority_is_an_error_not_a_new_ca() {
 /// first start that was interrupted before the certificate simply goes on.
 #[test]
 fn a_missing_key_is_an_error_but_an_interrupted_first_start_is_not() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let first = Authority::load_or_create(state.path()).unwrap();
     std::fs::remove_file(state.path().join("tls/ca.pem")).unwrap();
     let second = Authority::load_or_create(state.path()).unwrap();
@@ -108,7 +107,7 @@ fn a_missing_key_is_an_error_but_an_interrupted_first_start_is_not() {
 
 #[test]
 fn leaf_verifies_for_its_addresses_and_local_name() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     // A reloaded CA must issue the same chain a new one does.
     Authority::load_or_create(state.path()).unwrap();
     let authority = Authority::load_or_create(state.path()).unwrap();

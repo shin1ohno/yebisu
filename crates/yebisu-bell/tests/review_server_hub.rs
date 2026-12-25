@@ -99,8 +99,8 @@ const LINK: &[u8] =
 /// An upgraded connection is still a connection: it holds a socket and memory.
 #[tokio::test]
 async fn an_upgraded_connection_keeps_its_place() {
-    let state = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
+    let other = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let (_server, client, mut bytes) = linking(&rig, other.path()).await;
     let mut open = Vec::new();
@@ -118,8 +118,8 @@ async fn an_upgraded_connection_keeps_its_place() {
 /// "Dropping it closes every connection."
 #[tokio::test]
 async fn dropping_the_server_ends_upgraded_connections() {
-    let state = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
+    let other = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let (server, client, mut bytes) = linking(&rig, other.path()).await;
     let mut link = client.connect().await.unwrap();
@@ -242,7 +242,7 @@ async fn the_end_of_a_question_comes_after_its_start() {
 /// other hosts are healthy.
 #[tokio::test]
 async fn a_hung_host_does_not_stop_the_answers_to_others() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let (handle, _requests) = OriginHandle::new(SATELLITE);
@@ -265,7 +265,7 @@ async fn a_hung_host_does_not_stop_the_answers_to_others() {
 /// Each is reported to the push side once, or the phone rings for it again.
 #[tokio::test]
 async fn a_flapping_link_rings_once() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let mut rig = Rig::start(state.path()).await;
     let card = ask(SATELLITE, 1, "git push");
     for _ in 0..10 {

@@ -30,7 +30,7 @@ const SATELLITE: HostId = HostId::from_bytes([8; 32]);
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn silent_strangers_leave_a_place_for_the_owner() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::with(state.path(), Limits::default()).await;
     let phone = rig.phone(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -58,7 +58,7 @@ async fn silent_strangers_leave_a_place_for_the_owner() {
 /// the watch gave its phone to carry, must get the same result.
 #[tokio::test]
 async fn a_refused_press_stays_refused() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let satellite = Origin::attach(&rig.hub, SATELLITE, "studio", rig.devices.roster()).await;
@@ -91,7 +91,7 @@ async fn a_refused_press_stays_refused() {
 /// fill the disk.
 #[tokio::test]
 async fn copies_of_one_press_are_one_line() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -107,7 +107,7 @@ async fn copies_of_one_press_are_one_line() {
 /// but the pairing it already had was recorded and must stay.
 #[tokio::test]
 async fn a_failed_second_pairing_keeps_the_first() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let mut watch = Phone::new(3, rig.client.clone());
@@ -135,7 +135,7 @@ async fn a_failed_second_pairing_keeps_the_first() {
 /// not be called repeated: the app would believe that they arrived.
 #[tokio::test]
 async fn keys_that_reached_nobody_can_be_sent_again() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     phone.elevate().await.ok();
@@ -164,7 +164,7 @@ async fn keys_that_reached_nobody_can_be_sent_again() {
 /// The question the owner's phone has just rung for is the newest one.
 #[tokio::test]
 async fn a_cut_state_has_the_newest_question() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let body = "echo 今日は良い天気です; ".repeat(28);
@@ -191,7 +191,7 @@ async fn a_cut_state_has_the_newest_question() {
 /// "A `v` other than 1 is refused."
 #[tokio::test]
 async fn another_version_is_refused_everywhere() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let tokens = json!({ "v": 2, "environment": "production", "alert": "ab".repeat(32) });
@@ -214,7 +214,7 @@ async fn another_version_is_refused_everywhere() {
 /// goes quiet after a request, are closed after the time for a head.
 #[tokio::test]
 async fn a_quiet_connection_is_closed() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let limits = Limits {
         head: Duration::from_millis(700),
         ..roomy()
@@ -232,7 +232,7 @@ async fn a_quiet_connection_is_closed() {
 /// A long poll is longer than the time for a head and must survive it.
 #[tokio::test]
 async fn the_limit_for_heads_does_not_end_a_long_poll() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let limits = Limits {
         head: Duration::from_millis(400),
         body: Duration::from_millis(400),
@@ -253,7 +253,7 @@ async fn the_limit_for_heads_does_not_end_a_long_poll() {
 /// went wrong, but the phone has no rights left all the same.
 #[tokio::test]
 async fn a_revocation_counts_although_it_cannot_be_recorded() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -271,7 +271,7 @@ async fn a_revocation_counts_although_it_cannot_be_recorded() {
 /// press reaches the agent, and exactly one device is told so.
 #[tokio::test]
 async fn many_presses_at_once_apply_one() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let mut phones = Vec::new();
     for seed in 1..=4 {
@@ -316,7 +316,7 @@ async fn many_presses_at_once_apply_one() {
 /// a "watch" that outlives it.
 #[tokio::test]
 async fn a_phone_cannot_enrol_itself_as_its_watch() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let mut twin = Phone::new(1, rig.client.clone());

@@ -7,7 +7,10 @@ mod http_support;
 use http_support::{Reply, Rig, device::public};
 use serde_json::json;
 use std::sync::atomic::Ordering;
-use yebisu_bell::devices::{Devices, PushEnvironment};
+use yebisu_bell::{
+    apns::{DeviceToken, Host},
+    devices::Devices,
+};
 use yebisu_bell_core::{
     id::{PushId, QuestionId},
     record::{Event, Seen},
@@ -21,11 +24,14 @@ async fn register(rig: &Rig, token: &str, body: &serde_json::Value) -> Reply {
 
 #[tokio::test]
 async fn a_device_registers_its_tokens_and_they_survive_a_restart() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let mut targets = rig.devices.push_devices();
-    assert!(targets.borrow_and_update().is_empty());
+    // Listed before it has a token: the record says that it could not be told.
+    let unreachable = targets.borrow_and_update()[0].clone();
+    assert_eq!(unreachable.device, phone.device);
+    assert!(unreachable.alert.is_none());
     let alert = "AB".repeat(32);
     let body = json!({ "environment": "production", "alert": alert });
     register(&rig, &phone.token, &body).await.ok();
@@ -33,21 +39,12 @@ async fn a_device_registers_its_tokens_and_they_survive_a_restart() {
     let target = targets.borrow_and_update()[0].clone();
     assert_eq!(target.device, phone.device);
     assert_eq!(target.seal, public(&phone.seal));
-    assert_eq!(target.push.tokens.environment, PushEnvironment::Production);
-    assert_eq!(
-        target.push.tokens.alert.as_ref().unwrap().as_str(),
-        alert.to_lowercase()
-    );
+    assert_eq!(target.environment, Host::Production);
+    assert_eq!(target.alert, Some(DeviceToken::parse(&alert).unwrap()));
     assert_eq!(
         Devices::load(state.path()).unwrap().push_devices().borrow()[0],
         target
     );
-
-    rig.devices
-        .drop_push_token(&phone.device, target.push.tokens.alert.as_ref().unwrap());
-    assert!(targets.borrow_and_update().is_empty());
-    register(&rig, &phone.token, &body).await.ok();
-    assert_eq!(targets.borrow_and_update().len(), 1);
     rig.server.revoke(&phone.device).await.unwrap();
     assert!(targets.borrow_and_update().is_empty());
 }
@@ -56,7 +53,7 @@ async fn a_device_registers_its_tokens_and_they_survive_a_restart() {
 /// the same token. It must get each notice once.
 #[tokio::test]
 async fn a_token_belongs_to_the_device_that_registered_it_last() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let (old, new) = (rig.signed_in(1).await, rig.signed_in(2).await);
     let token = "0a".repeat(32);
@@ -66,15 +63,16 @@ async fn a_token_belongs_to_the_device_that_registered_it_last() {
     let body = json!({ "environment": "production", "alert": token });
     register(&rig, &new.token, &body).await.ok();
     let targets = rig.devices.push_devices().borrow().clone();
-    assert_eq!(targets.len(), 1);
-    assert_eq!(targets[0].device, new.device);
+    let with_alert: Vec<_> = targets.iter().filter(|one| one.alert.is_some()).collect();
+    assert_eq!(with_alert.len(), 1);
+    assert_eq!(with_alert[0].device, new.device);
     let left = rig.devices.get(&old.device).unwrap().push.unwrap().tokens;
     assert!(left.alert.is_none() && left.activity_start.is_some());
 }
 
 #[tokio::test]
 async fn odd_registrations_are_refused() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let good = "0a".repeat(32);
@@ -92,7 +90,7 @@ async fn odd_registrations_are_refused() {
     let body = json!({ "environment": "production", "alert": good });
     let reply = register(&rig, "nothing", &body).await;
     assert_eq!(reply.status, 401);
-    assert!(rig.devices.push_devices().borrow().is_empty());
+    assert!(rig.devices.push_devices().borrow()[0].alert.is_none());
 }
 
 fn receipt(push: u8, event: &str) -> serde_json::Value {
@@ -104,7 +102,7 @@ fn receipt(push: u8, event: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn receipts_are_written_once_with_the_clock_offset() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     // Spaces and field order are the device's business: the bytes are signed.
@@ -155,7 +153,7 @@ async fn receipts_are_written_once_with_the_clock_offset() {
 
 #[tokio::test]
 async fn receipts_that_could_not_be_written_are_not_acknowledged() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let batch = phone.receipts(&format!("[{}]", receipt(1, "received")));
@@ -172,7 +170,7 @@ async fn receipts_that_could_not_be_written_are_not_acknowledged() {
 
 #[tokio::test]
 async fn receipts_need_the_devices_signature_over_the_bytes_sent() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let batch = phone.receipts(&format!("[{}]", receipt(1, "received")));

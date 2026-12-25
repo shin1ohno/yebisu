@@ -334,6 +334,7 @@ impl Setup {
         let parts = OriginParts {
             host: HOST,
             name: "pro-dev".to_owned(),
+            version: "0.0.0-test".to_owned(),
             clock: self.clock.clone(),
             record,
             recovered,

@@ -32,7 +32,7 @@ async fn crowd(address: SocketAddr) -> Vec<TcpStream> {
 
 #[tokio::test]
 async fn a_crowd_ends_neither_a_long_poll_nor_an_answer() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::with(state.path(), few()).await;
     let phone = rig.signed_in(1).await;
     let revision = phone.state().await["rev"].clone();
@@ -70,7 +70,7 @@ async fn a_crowd_ends_neither_a_long_poll_nor_an_answer() {
 /// prove who it is without a session is enough for that; a ping is not.
 #[tokio::test]
 async fn a_signature_keeps_a_connection() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::with(state.path(), few()).await;
     let phone = rig.phone(1).await;
     let proof = phone.proof(&phone.everyday, &[]).await.to_string();
@@ -97,7 +97,7 @@ async fn a_signature_keeps_a_connection() {
 /// which of them have proved who they are.
 #[tokio::test]
 async fn a_route_can_keep_its_connections() {
-    let (state, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (state, other) = (http_support::private_dir(), http_support::private_dir());
     let rig = Rig::start(state.path()).await;
     let known = get(|Extension(place): Extension<Place>| async move {
         place.prove();

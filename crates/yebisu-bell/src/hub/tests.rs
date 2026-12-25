@@ -136,7 +136,7 @@ async fn an_origin_that_says_nothing_does_not_hold_a_request() {
         place: "a\nb".to_owned(),
         state: yebisu_bell_core::fleet::AgentState::Idle,
         since_ms: 0,
-        question: None,
+        questions: Vec::new(),
         terminal: true,
     };
     let mut state = bench.hub.state();

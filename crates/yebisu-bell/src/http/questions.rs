@@ -128,7 +128,7 @@ pub(super) async fn answer(
     Extension(place): Extension<Place>,
     body: Body,
 ) -> Reply {
-    let answer: Answer = parse(&app.body(body).await?)?;
+    let answer: Answer = parse(&app.body(body).await?).inspect_err(|_| app.strangers.another())?;
     let (request, question, device) = (answer.request, answer.question, answer.device);
     let outcome = match app.hub.signed(answer) {
         Ok(signed) => {

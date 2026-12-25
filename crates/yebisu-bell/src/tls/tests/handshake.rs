@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn a_nameless_handshake_on_an_unlisted_address_gets_the_dns_leaf() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let now = SystemTime::now();
     let names = Names::new([ip("192.168.1.20"), ip("fe80::1")], Some("studio"));
@@ -57,18 +57,17 @@ fn leaf_presented_at(
 
 #[test]
 fn a_phone_reaching_dot_local_at_link_local_completes_the_handshake() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let names = Names::new([ip("192.168.1.20"), ip("fe80::1")], Some("studio"));
     let resolver = Arc::new(Resolver::issue(&authority, names, SystemTime::now()).unwrap());
     let mut roots = RootCertStore::empty();
     roots.add(authority.ca_der().to_vec().into()).unwrap();
-    let mut client =
-        rustls::ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let mut client = rustls::ClientConfig::builder_with_provider(Arc::new(provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     // iOS checks `studio.local` but sends no SNI for it.
     client.enable_sni = false;
 
@@ -80,19 +79,18 @@ fn a_phone_reaching_dot_local_at_link_local_completes_the_handshake() {
 /// SNI and gets that address's certificate, which must name both.
 #[test]
 fn a_listed_address_serves_its_ip_and_the_local_name_without_sni() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let names = Names::new([ip("192.168.1.20")], Some("studio"));
     let resolver = Arc::new(Resolver::issue(&authority, names, SystemTime::now()).unwrap());
     let client = |sni: bool| {
         let mut roots = RootCertStore::empty();
         roots.add(authority.ca_der().to_vec().into()).unwrap();
-        let mut config =
-            rustls::ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .unwrap()
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+        let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         config.enable_sni = sni;
         config
     };

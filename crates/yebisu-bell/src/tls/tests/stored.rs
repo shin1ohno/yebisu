@@ -6,7 +6,7 @@ fn presented(resolver: &Resolver) -> Vec<u8> {
 
 #[test]
 fn a_restart_presents_the_same_certificate() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let now = SystemTime::now();
     let first = Resolver::issue(
         &Authority::load_or_create(state.path()).unwrap(),
@@ -28,7 +28,7 @@ fn a_restart_presents_the_same_certificate() {
 
 #[test]
 fn a_new_address_gets_its_own_saved_certificate() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let now = SystemTime::now();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let resolver = Resolver::issue(&authority, lan_names(), now).unwrap();
@@ -49,7 +49,7 @@ fn a_new_address_gets_its_own_saved_certificate() {
 
 #[test]
 fn an_address_going_away_keeps_the_certificate() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let now = SystemTime::now();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let resolver = Resolver::issue(&authority, lan_names(), now).unwrap();
@@ -65,7 +65,7 @@ fn an_address_going_away_keeps_the_certificate() {
 
 #[test]
 fn a_saved_certificate_near_expiry_is_replaced_at_start() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let now = SystemTime::now();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let old = presented(&Resolver::issue(&authority, lan_names(), now).unwrap());
@@ -83,7 +83,7 @@ fn a_saved_certificate_near_expiry_is_replaced_at_start() {
 
 #[test]
 fn a_certificate_from_another_authority_is_not_presented() {
-    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (first, second) = (private_dir(), private_dir());
     let now = SystemTime::now();
     Resolver::issue(
         &Authority::load_or_create(first.path()).unwrap(),
@@ -112,7 +112,7 @@ fn a_certificate_from_another_authority_is_not_presented() {
 #[test]
 fn the_saved_certificate_is_private() {
     use std::os::unix::fs::PermissionsExt;
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let authority = Authority::load_or_create(state.path()).unwrap();
     Resolver::issue(&authority, lan_names(), SystemTime::now()).unwrap();
     let mode = std::fs::metadata(state.path().join("tls/leaf.pem"))

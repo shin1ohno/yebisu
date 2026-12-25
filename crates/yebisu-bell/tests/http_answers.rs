@@ -24,7 +24,7 @@ async fn linked(rig: &Rig) -> Origin {
 
 #[tokio::test]
 async fn an_answer_is_one_request_without_a_session() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -53,7 +53,7 @@ async fn an_answer_is_one_request_without_a_session() {
 /// at once and over other connections.
 #[tokio::test]
 async fn a_repeated_press_gets_the_first_result_and_acts_once() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -71,7 +71,7 @@ async fn a_repeated_press_gets_the_first_result_and_acts_once() {
 
 #[tokio::test]
 async fn the_second_device_learns_that_it_was_too_late() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let (phone, tablet) = (rig.phone(1).await, rig.phone(2).await);
     let card = rig.origin.ask(1, "git push").await;
@@ -97,7 +97,7 @@ async fn the_second_device_learns_that_it_was_too_late() {
 /// Whoever carries the envelope can neither change it nor use it elsewhere.
 #[tokio::test]
 async fn a_changed_or_borrowed_envelope_is_refused() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let (first, second) = (
@@ -142,7 +142,7 @@ async fn a_changed_or_borrowed_envelope_is_refused() {
 
 #[tokio::test]
 async fn trust_is_what_the_key_proves() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -158,7 +158,7 @@ async fn trust_is_what_the_key_proves() {
 
 #[tokio::test]
 async fn a_revoked_or_unknown_device_cannot_answer() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let stranger = Phone::new(5, rig.client.clone());
@@ -176,7 +176,7 @@ async fn a_revoked_or_unknown_device_cannot_answer() {
 
 #[tokio::test]
 async fn an_answer_goes_to_the_host_it_names_or_nowhere() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let other = HostId::from_bytes([8; 32]);
@@ -213,7 +213,7 @@ async fn an_answer_goes_to_the_host_it_names_or_nowhere() {
 
 #[tokio::test]
 async fn envelopes_that_break_the_contract_decide_nothing() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -245,7 +245,7 @@ async fn envelopes_that_break_the_contract_decide_nothing() {
 /// from the same address, is not.
 #[tokio::test]
 async fn strangers_are_slowed_down_but_never_the_owner() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::with(state.path(), yebisu_bell::http::Limits::default()).await;
     rig.clock.stop();
     let phone = rig.phone(1).await;
@@ -271,7 +271,7 @@ async fn strangers_are_slowed_down_but_never_the_owner() {
 /// asking again tells how it ended.
 #[tokio::test]
 async fn an_answer_goes_through_after_the_phone_hung_up() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -307,7 +307,7 @@ async fn an_answer_goes_through_after_the_phone_hung_up() {
 /// The hub writes the line of a press before it leaves for another host.
 #[tokio::test]
 async fn an_answer_that_cannot_be_recorded_is_not_passed_on() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let satellite = linked(&rig).await;
@@ -324,7 +324,7 @@ async fn an_answer_that_cannot_be_recorded_is_not_passed_on() {
 
 #[tokio::test]
 async fn evidence_is_complete_and_only_for_open_questions() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -347,7 +347,7 @@ async fn evidence_is_complete_and_only_for_open_questions() {
 /// answer; the hub's tells when it left.
 #[tokio::test]
 async fn copies_for_a_linked_host_are_one_line_in_each_record() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let satellite = linked(&rig).await;

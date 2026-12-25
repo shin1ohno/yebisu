@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 #[tokio::test]
 async fn both_tls_versions_work_with_the_pinned_authority() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
         let client = Client::with(rig.server.address(), rig.server.fingerprint(), &[version]);
@@ -23,7 +23,7 @@ async fn both_tls_versions_work_with_the_pinned_authority() {
 /// dials one address cannot be sent to another host with the same authority.
 #[tokio::test]
 async fn the_certificate_names_the_dialled_address() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let mut client = rig.client.clone();
     client.connect().await.unwrap();
@@ -41,7 +41,7 @@ async fn an_ipv6_wildcard_serves_ipv4_clients() {
         eprintln!("skipped: this machine has no IPv6");
         return;
     }
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::listening(state.path(), roomy(), listen).await;
     assert_eq!(rig.client.dialled.to_string(), "127.0.0.1");
     rig.client.send("GET", "/v1/ping", None, b"").await.ok();
@@ -50,7 +50,7 @@ async fn an_ipv6_wildcard_serves_ipv4_clients() {
 /// Another authority with the same names is still another authority.
 #[tokio::test]
 async fn a_new_state_directory_is_another_hub() {
-    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (first, second) = (http_support::private_dir(), http_support::private_dir());
     let old = Rig::start(first.path()).await;
     let new = Rig::start(second.path()).await;
     assert_ne!(old.server.fingerprint(), new.server.fingerprint());
@@ -60,7 +60,7 @@ async fn a_new_state_directory_is_another_hub() {
 
 #[tokio::test]
 async fn plain_http_gets_nothing() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let address: SocketAddr = rig.server.address();
     let mut tcp = tokio::net::TcpStream::connect(address).await.unwrap();

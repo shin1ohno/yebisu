@@ -14,7 +14,7 @@ use yebisu_bell_core::{
 
 #[tokio::test]
 async fn a_session_needs_the_everyday_key_of_a_paired_device() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let mut phone = rig.phone(1).await;
     let refused = rig.client.send("GET", "/v1/state", None, b"").await;
@@ -48,7 +48,7 @@ async fn a_session_needs_the_everyday_key_of_a_paired_device() {
 /// A hub in the middle cannot sign in at another hub as the device.
 #[tokio::test]
 async fn a_signature_for_another_hub_is_worthless_here() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let mut phone = rig.phone(1).await;
     phone.hub = HostId::from_bytes([8; 32]);
@@ -59,7 +59,7 @@ async fn a_signature_for_another_hub_is_worthless_here() {
 /// A proof for one purpose must not serve another one.
 #[tokio::test]
 async fn a_signature_serves_one_purpose() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let elevate = phone.proof(&phone.everyday, &[b"elevate"]).await;
@@ -74,7 +74,7 @@ async fn a_signature_serves_one_purpose() {
 
 #[tokio::test]
 async fn a_challenge_works_once_and_for_a_minute() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let proof = phone.proof(&phone.everyday, &[]).await;
@@ -95,7 +95,7 @@ async fn a_challenge_works_once_and_for_a_minute() {
 
 #[tokio::test]
 async fn nobody_learns_from_a_challenge_who_is_paired() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.phone(1).await;
     let shape = |reply: serde_json::Value| -> Vec<(String, usize)> {
@@ -119,7 +119,7 @@ async fn nobody_learns_from_a_challenge_who_is_paired() {
 
 #[tokio::test]
 async fn challenges_are_limited_per_address() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::with(state.path(), yebisu_bell::http::Limits::default()).await;
     rig.clock.stop();
     let who = json!({ "device": DeviceId::from_bytes([9; 16]) });
@@ -136,7 +136,7 @@ async fn challenges_are_limited_per_address() {
 
 #[tokio::test]
 async fn a_session_ends_after_twelve_hours() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     rig.clock.advance(Duration::from_secs(12 * 60 * 60 - 60));
@@ -147,7 +147,7 @@ async fn a_session_ends_after_twelve_hours() {
 
 #[tokio::test]
 async fn odd_authorization_headers_are_refused() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let long = "A".repeat(4_000);
@@ -170,7 +170,7 @@ async fn odd_authorization_headers_are_refused() {
 /// The devices, the certificate authority and the keys stay; sessions end.
 #[tokio::test]
 async fn a_restart_keeps_the_devices_and_the_identity() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let old = rig.signed_in(1).await;
     let fingerprint = rig.server.fingerprint();

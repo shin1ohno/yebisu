@@ -24,7 +24,7 @@ fn hasty() -> Limits {
 
 #[tokio::test]
 async fn bodies_have_a_limit_whether_announced_or_not() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let largest = vec![b' '; 64 * 1024];
     let reply = rig.client.send("POST", "/v1/answer", None, &largest).await;
@@ -57,7 +57,7 @@ async fn bodies_have_a_limit_whether_announced_or_not() {
 
 #[tokio::test]
 async fn nonsense_is_refused_in_one_shape() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let deep = "[".repeat(60_000);
     for body in ["", "{", "null", "[]", "\u{0}", r#"{"v":1}"#, &deep] {
@@ -114,7 +114,7 @@ async fn nonsense_is_refused_in_one_shape() {
 
 #[tokio::test]
 async fn heads_have_a_limit() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     for head in [
         format!(
@@ -141,7 +141,7 @@ async fn heads_have_a_limit() {
 /// its time, and meanwhile the owner's phone does not notice them.
 #[tokio::test]
 async fn slow_clients_cost_only_themselves() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::with(state.path(), hasty()).await;
     let phone = rig.phone(1).await;
     let card = rig.origin.ask(1, "git push").await;
@@ -183,7 +183,7 @@ async fn slow_clients_cost_only_themselves() {
 /// A client that sends one byte now and then does not get more time.
 #[tokio::test]
 async fn dripping_a_request_does_not_extend_its_time() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::with(state.path(), hasty()).await;
     let mut connection = rig.client.connect().await.unwrap();
     let started = Instant::now();
@@ -202,7 +202,7 @@ async fn dripping_a_request_does_not_extend_its_time() {
 
 #[tokio::test]
 async fn sixty_four_connections_work_at_once() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let revision = phone.state().await["rev"].clone();
@@ -229,7 +229,7 @@ async fn sixty_four_connections_work_at_once() {
 /// closed at once, and a freed one can be used again.
 #[tokio::test]
 async fn one_address_has_a_cap() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let limits = Limits {
         connections_per_address: 3,
         ..roomy()
@@ -259,7 +259,7 @@ async fn one_address_has_a_cap() {
 /// A client asks for much and reads nothing. The server gives up on it.
 #[tokio::test]
 async fn a_reply_nobody_reads_does_not_wait_forever() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let limits = Limits {
         connections_per_address: 1,
         ..hasty()

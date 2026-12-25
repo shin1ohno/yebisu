@@ -8,7 +8,6 @@ use rustls::{
         WebPkiServerVerifier,
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
-    crypto::ring::default_provider,
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
 use serde_json::Value;
@@ -23,6 +22,7 @@ use tokio::{
     net::TcpStream,
 };
 use tokio_rustls::{TlsConnector, client::TlsStream};
+use yebisu_bell::tls::provider;
 use yebisu_bell_core::framed::sha256;
 
 #[derive(Debug)]
@@ -39,7 +39,7 @@ impl Pinned {
             .ok_or(CertificateError::UnknownIssuer)?;
         let mut roots = RootCertStore::empty();
         roots.add(authority.clone().into_owned())?;
-        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(default_provider()))
+        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(provider()))
             .build()
             .map_err(|error| rustls::Error::General(error.to_string()))
     }
@@ -64,7 +64,7 @@ impl ServerCertVerifier for Pinned {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        let algorithms = default_provider().signature_verification_algorithms;
+        let algorithms = provider().signature_verification_algorithms;
         rustls::crypto::verify_tls12_signature(message, certificate, signature, &algorithms)
     }
 
@@ -74,12 +74,12 @@ impl ServerCertVerifier for Pinned {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        let algorithms = default_provider().signature_verification_algorithms;
+        let algorithms = provider().signature_verification_algorithms;
         rustls::crypto::verify_tls13_signature(message, certificate, signature, &algorithms)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        default_provider()
+        provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -135,7 +135,7 @@ impl Client {
         fingerprint: [u8; 32],
         versions: &[&'static rustls::SupportedProtocolVersion],
     ) -> Self {
-        let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+        let config = ClientConfig::builder_with_provider(Arc::new(provider()))
             .with_protocol_versions(versions)
             .unwrap()
             .dangerous()

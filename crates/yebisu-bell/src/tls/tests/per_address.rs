@@ -6,7 +6,7 @@ fn certificate(resolver: &Resolver, address: &str) -> Vec<u8> {
 
 #[test]
 fn changing_lan_does_not_replace_tailscale_or_dns_certificates() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let now = SystemTime::now();
     let original = Names::new(
@@ -54,7 +54,7 @@ fn changing_lan_does_not_replace_tailscale_or_dns_certificates() {
 
 #[test]
 fn each_address_renews_only_when_its_own_certificate_needs_it() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_dir();
     let authority = Authority::load_or_create(state.path()).unwrap();
     let now = SystemTime::now();
     let resolver = Resolver::issue(&authority, lan_names(), now).unwrap();

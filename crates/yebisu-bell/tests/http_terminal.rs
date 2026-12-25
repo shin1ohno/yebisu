@@ -18,7 +18,7 @@ async fn type_into(rig: &Rig, phone: &Phone, body: Value) -> Reply {
 
 #[tokio::test]
 async fn a_screen_needs_a_session_and_typing_needs_presence() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let screen = rig
@@ -79,7 +79,7 @@ async fn a_screen_needs_a_session_and_typing_needs_presence() {
 /// Presence belongs to the session that proved it, not to the device.
 #[tokio::test]
 async fn another_session_or_device_gains_nothing_from_an_elevation() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let mut phone = rig.signed_in(1).await;
     let other = rig.signed_in(2).await;
@@ -98,7 +98,7 @@ async fn another_session_or_device_gains_nothing_from_an_elevation() {
 /// The reply was lost and the app sends the keys again: they are typed once.
 #[tokio::test]
 async fn a_repeated_request_types_nothing() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     phone.elevate().await.ok();
@@ -111,7 +111,7 @@ async fn a_repeated_request_types_nothing() {
 
 #[tokio::test]
 async fn control_characters_and_odd_bodies_are_not_typed() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     phone.elevate().await.ok();
@@ -137,7 +137,7 @@ async fn control_characters_and_odd_bodies_are_not_typed() {
 /// other host's agent of the same name.
 #[tokio::test]
 async fn an_agent_name_on_two_hosts_must_say_which() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     phone.elevate().await.ok();
@@ -160,7 +160,7 @@ async fn an_agent_name_on_two_hosts_must_say_which() {
 
 #[tokio::test]
 async fn agents_without_a_terminal_or_a_host_cannot_be_opened() {
-    let state = tempfile::tempdir().unwrap();
+    let state = http_support::private_dir();
     let rig = Rig::start(state.path()).await;
     let phone = rig.signed_in(1).await;
     let closed = Agent {

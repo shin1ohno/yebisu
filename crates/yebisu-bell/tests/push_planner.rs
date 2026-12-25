@@ -370,22 +370,21 @@ async fn a_revoked_device_gets_nothing_more() {
 }
 
 #[tokio::test]
-async fn a_device_that_cannot_get_alerts_leaves_no_lines() {
+async fn a_device_that_never_registered_is_written_down_as_not_told() {
     let apple = Apple::start(|_| ok()).await;
-    let mut watch = device(1);
-    watch.alert = None;
-    let hub = Setup::of(vec![watch, device(2)]).start(&apple);
+    let mut silent = device(1);
+    silent.alert = None;
+    let hub = Setup::of(vec![silent, device(2)]).start(&apple);
     hub.ask(1).await;
-    hub.close(1).await;
-    hub.record.until(|attempts| !attempts.is_empty()).await;
+    hub.record.until(|attempts| attempts.len() >= 2).await;
     rest(200).await;
     let own = device(1).device;
-    assert!(
-        hub.record
-            .attempts()
-            .iter()
-            .all(|attempt| attempt.device != own)
-    );
+    let attempts = hub.record.attempts();
+    let own: Vec<_> = attempts.iter().filter(|one| one.device == own).collect();
+    assert_eq!(own.len(), 1);
+    assert_eq!((own[0].attempt, own[0].status), (0, PushStatus::Gone));
+    assert_eq!(own[0].reason.as_deref(), Some("no_token"));
+    assert_eq!(apple.seen().len(), 1);
 }
 
 #[tokio::test]

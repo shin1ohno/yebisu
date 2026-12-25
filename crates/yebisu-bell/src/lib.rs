@@ -33,6 +33,7 @@ mod error;
 pub mod herdr;
 pub mod http;
 pub mod hub;
+mod joints;
 pub mod origin;
 pub mod paths;
 pub mod push;
@@ -40,6 +41,9 @@ pub mod random;
 pub mod record;
 pub mod source;
 pub mod terminals;
+#[cfg(test)]
+mod testing;
 pub mod tls;
 
 pub use error::{Error, Result};
+pub use joints::HostTerminals;

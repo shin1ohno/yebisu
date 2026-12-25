@@ -75,7 +75,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// exchange. The alternative needs a C and assembly toolchain on every host.
 /// What matters after today is sealed to the device before TLS.
 #[allow(deprecated)]
-pub(crate) fn provider() -> CryptoProvider {
+pub fn provider() -> CryptoProvider {
     ring::default_provider()
 }
 
