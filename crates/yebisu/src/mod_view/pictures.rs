@@ -6,25 +6,36 @@
 //! no blank frame between them, and is given back at once after that.
 mod cost;
 mod decode;
+mod frames;
 mod measure;
 mod resample;
 
-#[cfg(test)]
-pub(crate) use resample::resample;
 pub(crate) use {decode::Variant, resample::Fit};
+#[cfg(test)]
+pub(crate) use {
+    frames::{Frames, MAX_SCENE_BYTES},
+    resample::resample,
+};
 
 use super::{
     Scene, fixtures,
     scene::{Asset, Picture, Source as Publisher},
 };
+use crate::motion::Moving;
 use decode::{Source, VECTOR_SIDE};
-use gpui::{App, Bounds, Pixels, RenderImage, SvgRenderer, Window, point, px, size};
+#[cfg(not(test))]
+use frames::{Frames, MAX_SCENE_BYTES};
+use gpui::{
+    AnyElement, App, Bounds, Pixels, RenderImage, Size, SvgRenderer, Window, canvas, point,
+    prelude::*, px, size,
+};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fmt,
     rc::Rc,
     sync::{Arc, Weak},
+    time::Duration,
 };
 use yebisu_mod_wire::{AssetKind, limits};
 
@@ -60,6 +71,12 @@ pub(crate) enum Error {
     Size,
 }
 pub(crate) type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+thread_local! {
+    /// The frames of animations painted on this thread.
+    pub(super) static PAINTED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
 
 /// Gets the bytes of a picture from the mod's runner, never from an address.
 type Fetch = fn(&Asset) -> super::Result<Vec<u8>>;
@@ -138,13 +155,14 @@ pub(crate) struct Decoded {
 }
 
 impl Decoded {
+    /// Reads `bytes`, an animation's frames in at most `room` bytes.
     pub(crate) fn read(
         asset: &Asset,
         bytes: &[u8],
-        variants: &[Variant],
+        (variants, room): (&[Variant], usize),
         vectors: &SvgRenderer,
     ) -> Result<Self> {
-        let source = Source::read(&asset.manifest, bytes, vectors)?;
+        let source = Source::read(&asset.manifest, bytes, room, vectors)?;
         let render = |&variant: &Variant| Some((variant, source.render(variant, vectors).ok()?));
         let renditions = variants.iter().filter_map(render).collect();
         Ok(Self { source, renditions })
@@ -163,7 +181,7 @@ impl Decoded {
 impl Entry {
     fn textures(self) -> impl Iterator<Item = Arc<RenderImage>> {
         let source = match self.state {
-            State::Ready(Source::Pixels(image)) => Some(image),
+            State::Ready(source) => source.texture().cloned(),
             _ => None,
         };
         source
@@ -254,11 +272,12 @@ impl Pictures {
             let Some((digest, asset, variants)) = store.next() else {
                 break;
             };
+            let room = store.animation_room(&digest);
             store.loading += 1;
             let vectors = cx.svg_renderer();
             let decoded = cx.background_executor().spawn(async move {
                 let bytes = fetch(&asset)?;
-                Decoded::read(&asset, &bytes, &variants, &vectors)
+                Decoded::read(&asset, &bytes, (&variants[..], room), &vectors)
             });
             let pictures = self.clone();
             window
@@ -276,11 +295,37 @@ impl Pictures {
         }
     }
 
+    /// What `node` shows, if it plays.
+    fn frames(&self, node: usize) -> Option<Frames> {
+        let store = self.0.borrow();
+        let digest = store.nodes.get(&node)?.shown.as_ref()?;
+        match &store.entries.get(digest)?.state {
+            State::Ready(Source::Playing(frames)) => Some(frames.clone()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn plays(&self, node: usize) -> bool {
+        self.frames(node).is_some()
+    }
+
+    /// What `node` shows, as large as its place allows, `ms` after an
+    /// animation began.
+    pub(super) fn element(&self, node: usize, picture: Picture, ms: f64) -> AnyElement {
+        let pictures = self.clone();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| pictures.paint((node, ms), &picture, bounds, window, cx),
+        )
+        .size_full()
+        .into_any_element()
+    }
+
     /// Paints what `node` shows into `bounds`, whole and in its own
-    /// proportions.
+    /// proportions, `ms` after an animation began.
     pub(super) fn paint(
         &self,
-        node: usize,
+        (node, ms): (usize, f64),
         picture: &Picture,
         bounds: Bounds<Pixels>,
         window: &mut Window,
@@ -295,6 +340,13 @@ impl Pictures {
             return;
         };
         let whole = contained(bounds, entry.asset.size());
+        if let State::Ready(Source::Playing(frames)) = &entry.state {
+            let (index, _) = frames.at(ms);
+            draw_frame(frames.image.clone(), index, whole, window);
+            #[cfg(test)]
+            PAINTED.with(|painted| painted.borrow_mut().push(index));
+            return;
+        }
         let scale = window.scale_factor();
         let is_vector = entry.asset.manifest.kind == AssetKind::Svg;
         let Some(fit) = fit(whole, window.content_mask().bounds, scale, is_vector) else {
@@ -378,6 +430,12 @@ impl Pictures {
         let store = self.0.borrow();
         let renditions = store.entries.values().flat_map(|entry| &entry.renditions);
         renditions.map(Rendition::pixels).sum()
+    }
+
+    /// What an animation `digest` could still take.
+    #[cfg(test)]
+    pub(crate) fn animation_room(&self, digest: &str) -> usize {
+        self.0.borrow().animation_room(digest)
     }
 
     /// The digest of the picture `node` shows.
@@ -561,6 +619,23 @@ impl Store {
         Some((digest, asset, variants))
     }
 
+    /// What the other animations of the view leave for the frames of
+    /// `digest`. One on its way may take all it can.
+    fn animation_room(&self, digest: &str) -> usize {
+        let taken = |entry: &Entry| match &entry.state {
+            State::Ready(Source::Playing(frames)) => frames.bytes(),
+            State::Loading
+                if matches!(entry.asset.manifest.kind, AssetKind::Gif | AssetKind::WebP) =>
+            {
+                frames::MAX_BYTES
+            }
+            _ => 0,
+        };
+        let others = self.entries.iter().filter(|(other, _)| *other != digest);
+        let taken: usize = others.map(|(_, entry)| taken(entry)).sum();
+        MAX_SCENE_BYTES.saturating_sub(taken)
+    }
+
     fn arrived(&mut self, digest: &str, decoded: Result<Decoded>) {
         let Some(entry) = self.entries.get_mut(digest) else {
             return;
@@ -568,8 +643,8 @@ impl Store {
         let ready = decoded.is_ok();
         // It can arrive twice, or fail after it was drawn.
         let state = std::mem::replace(&mut entry.state, State::Failed);
-        if let State::Ready(Source::Pixels(image)) = state {
-            self.gone.push(image);
+        if let State::Ready(source) = state {
+            self.gone.extend(source.texture().cloned());
         }
         let before = entry.renditions.drain(..);
         self.gone.extend(before.map(|rendition| rendition.image));
@@ -639,8 +714,34 @@ impl Store {
 }
 
 fn draw(image: Arc<RenderImage>, place: Bounds<Pixels>, window: &mut Window) {
+    draw_frame(image, 0, place, window);
+}
+
+fn draw_frame(image: Arc<RenderImage>, frame: usize, place: Bounds<Pixels>, window: &mut Window) {
     // An error is a texture the GPU has no room for: the place stays empty.
-    let _ = window.paint_image(place, place, Default::default(), image, 0, false);
+    let _ = window.paint_image(place, place, Default::default(), image, frame, false);
+}
+
+/// The picture of `node`, which plays, in the motion layer.
+pub(super) struct Playing {
+    pub(super) pictures: Pictures,
+    pub(super) node: usize,
+    pub(super) picture: Picture,
+}
+
+impl Moving for Playing {
+    fn draw(&self, _: Size<Pixels>, ms: f64, _: &mut Window, _: &mut App) -> AnyElement {
+        self.pictures.element(self.node, self.picture.clone(), ms)
+    }
+
+    fn next(&self, ms: f64) -> Duration {
+        let left = self
+            .pictures
+            .frames(self.node)
+            .map(|frames| frames.at(ms).1);
+        // Never zero, which would be the display's next frame.
+        Duration::from_secs_f64(left.unwrap_or(f64::MAX).clamp(1., 60_000.) / 1000.)
+    }
 }
 
 /// The largest place in `bounds` with the proportions of `own`, in the middle.

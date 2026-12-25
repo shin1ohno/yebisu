@@ -756,6 +756,7 @@ impl Smoke {
             face: self.terminal.font.face(),
             options: self.terminal.font.options(),
             theme: self.terminal_theme(),
+            chosen: self.terminal_look,
             size,
         });
         panes

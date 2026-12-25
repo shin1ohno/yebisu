@@ -160,6 +160,11 @@ blocked, so pressing it turned Select on (P13 owner device check, steps 7-13 and
 the terminal, and only text commits stay refused until a gesture above or the
 SDK native retirement.
 
+On a pane whose program reads the mouse, a press released on its own cell is also
+that program's click: Down and Up go to the pane under it and no highlight stays.
+A press that leaves its cell, Shift, Select mode and the second press of Start:
+Double tap still select on the iPad (`terminal_tap.rs`).
+
 The settings sheet fences late native commits too, but that fence holds no
 discarded composition: the next fresh key press releases it before UIKit types
 the key, so the first letter after the sheet closes arrives. A held key from the

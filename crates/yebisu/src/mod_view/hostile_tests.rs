@@ -43,7 +43,7 @@ fn drawn_at(inside: String, side: u32) -> std::result::Result<u32, PictureError>
     let worker = std::thread::Builder::new().stack_size(512 << 10);
     let read = worker.spawn(move || {
         let vectors = SvgRenderer::new(Arc::new(()));
-        Decoded::read(&asset, text.as_bytes(), &[variant], &vectors).map(|read| read.sides())
+        Decoded::read(&asset, text.as_bytes(), (&[variant], 0), &vectors).map(|read| read.sides())
     });
     let sides = read.unwrap().join().unwrap()?;
     Ok(sides[0])

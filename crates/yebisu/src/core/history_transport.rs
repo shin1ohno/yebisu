@@ -439,6 +439,20 @@ impl<S> Observed<S> {
     }
 }
 
+/// The Herdr 2 client over `stream`, observed for a history QA run when
+/// `enabled`.
+pub(super) fn connect_history_stream<S: Read + Write + Send + 'static>(
+    stream: S,
+    enabled: bool,
+) -> crate::Result<sheprd_core_client::CoreBackend> {
+    if enabled {
+        let (stream, accounting, lost) = Observed::new(stream);
+        register(accounting, lost)?;
+        return super::clipboard::over(stream);
+    }
+    super::clipboard::over(stream)
+}
+
 impl<S: Read> Read for Observed<S> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let count = match self.inner.read(buffer) {

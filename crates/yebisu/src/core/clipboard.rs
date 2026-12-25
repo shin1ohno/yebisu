@@ -9,12 +9,12 @@
 //! (`terminal_view/clipboard_reads.rs`). Only the panes of the tab in use are attached, so
 //! only they can copy; an observer (a preview) never does. An attach paints
 //! the core's screen, not old output, so a reattach repeats no copy.
-use super::history;
+use super::liveness::arrived;
 use crate::{live::Live, osc52};
 use serde_json::Value;
 use sheprd_backend::TerminalId;
 use sheprd_core_client::{
-    Core, CoreBackend,
+    CoreBackend,
     frame::{HEADER, Kind, MAX_PAYLOAD},
 };
 use std::{
@@ -102,10 +102,10 @@ fn key(backend: &CoreBackend) -> usize {
     std::ptr::from_ref(backend.core()).addr()
 }
 
-/// `Core::over` with the history policy, and the copies read from `stream`.
+/// A counted connection (`arrived`), and the copies read from `stream`.
 pub(crate) fn over(stream: impl Read + Write + Send + 'static) -> crate::Result<CoreBackend> {
     let copies = Arc::new(Copies::default());
-    let backend = history::backend(Core::over(Tap::new(stream, Arc::clone(&copies)))?);
+    let backend = arrived::over(Tap::new(stream, Arc::clone(&copies)))?;
     let mut open = locked(&OPEN);
     // The address of a core that is gone may be this one's now.
     open.retain(|(at, copies)| *at != key(&backend) && copies.strong_count() > 0);

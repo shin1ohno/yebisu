@@ -122,8 +122,7 @@ pub(super) fn forget_space(
     live.status = format!("Herdr 2 · space {name} removed");
     live.input_epoch = epoch;
     live.dirty = true;
-    if let Ok(mut inbox) = inbox.lock() {
+    crate::output_wake::publish(inbox, live, || {
         publish_sessions(session_list, epoch, sessions);
-        *inbox = live;
-    }
+    });
 }

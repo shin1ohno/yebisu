@@ -146,6 +146,8 @@ pub(crate) enum Blocker {
     Field,
     Navigating,
     Suspended,
+    /// The card would show an address the terminal hides.
+    TextHidden,
 }
 
 /// The context a card was shown in, compared whole (`PartialEq`) before any
@@ -206,6 +208,8 @@ impl Smoke {
             Blocker::Navigating
         } else if self.terminal.reconnect.suspended {
             Blocker::Suspended
+        } else if self.terminal_look.text_hidden {
+            Blocker::TextHidden
         } else {
             return None;
         };

@@ -1,12 +1,48 @@
 //! P7 sandbox API semantics. IDs and labels are fixture constants, not image-derived.
 use serde_json::Value;
-use sheprd_client::protocol::ClientShellSnapshot;
+use sheprd_client::protocol::{
+    ClientMessage, ClientShellSnapshot, MAX_FRAME_SIZE, ServerMessage, write_message,
+};
 /// A rename request (issue #143), which faults can refuse or leave unanswered.
 pub(crate) fn is_rename(request: &Value) -> bool {
     matches!(
         request["method"].as_str(),
         Some("workspace.rename" | "tab.rename" | "pane.rename")
     )
+}
+
+/// The answer to a `pane.scroll`, which says nothing but that it was served.
+/// The quiet peer answers these alone: a client sends one request at a time.
+pub(crate) fn answer_scroll(
+    server: &mut impl std::io::Write,
+    message: &ClientMessage,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let ClientMessage::ClientShellEndpointRequest { request, .. } = message else {
+        return Ok(());
+    };
+    let request: Value = serde_json::from_str(request)?;
+    if request["method"] != "pane.scroll" {
+        return Ok(());
+    }
+    let id = request["id"].as_str().unwrap_or_default().to_owned();
+    let served = serde_json::json!({"id": id, "result": {"type": "ok"}});
+    answer(server, id, &served)
+}
+
+/// Sends `body` as the whole answer to request `id`.
+pub(crate) fn answer(
+    server: &mut impl std::io::Write,
+    id: String,
+    body: &Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let answer = ServerMessage::ClientShellEndpointResponseChunk {
+        boot_id: "boot-v1".into(),
+        request_id: id,
+        final_chunk: true,
+        data: serde_json::to_vec(body)?,
+    };
+    write_message(server, &answer, MAX_FRAME_SIZE)?;
+    Ok(())
 }
 
 pub(crate) fn apply(s: &mut ClientShellSnapshot, request: &Value) -> bool {

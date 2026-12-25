@@ -6,7 +6,7 @@ use super::{
 use crate::shell::herdr2_frame::panes::{PaneRect, tree_lines};
 use crate::{
     layout::{PaneMode, herdr2_pane_mode},
-    live::Live,
+    live::{Live, cursor_hold::CursorHold},
     shell::single_pane::ColumnMetrics,
     terminal_painter::PlacedReady,
 };
@@ -15,7 +15,7 @@ use sheprd_client::protocol::{
     CellData, ClientShellPane, ClientShellSnapshot, PaneSurfaceFrame, PaneSurfacePane,
     PaneSurfaceScrollMetrics, SurfaceRect,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Screen {
@@ -34,38 +34,67 @@ pub(super) struct Screen {
     pub mouse_reporting: bool,
     /// The pictures its program printed, in its own cells.
     pub pictures: Arc<[Item]>,
+    /// The program's cursor while it is hidden for a moment.
+    pub cursor: CursorHold,
 }
 impl Screen {
-    pub fn apply(&mut self, update: SurfaceUpdate) {
+    /// Takes `update`; true when it changed what is drawn or how input is
+    /// written. A program may repaint the same cells for hours (issue 604).
+    pub fn apply(&mut self, update: SurfaceUpdate) -> bool {
+        self.apply_at(update, Instant::now())
+    }
+
+    pub(super) fn apply_at(&mut self, update: SurfaceUpdate, now: Instant) -> bool {
+        fn set<T: PartialEq>(slot: &mut T, next: T) -> bool {
+            let changed = *slot != next;
+            *slot = next;
+            changed
+        }
         match update {
-            SurfaceUpdate::Frame(frame) => self.frame = Some(frame),
+            SurfaceUpdate::Frame(mut frame) => {
+                // A frame of another size has no place for the old cursor.
+                let drawn = self
+                    .frame
+                    .as_ref()
+                    .filter(|old| (old.width, old.height) == (frame.width, frame.height))
+                    .and_then(|old| old.cursor.clone());
+                // Compared as drawn: a cursor held over a repaint is no change.
+                frame.cursor = self.cursor.next(drawn, frame.cursor.take(), now);
+                set(&mut self.frame, Some(frame))
+            }
             SurfaceUpdate::Rows { cursor, rows } => {
                 let Some(frame) = &mut self.frame else {
-                    return;
+                    return false;
                 };
+                let mut changed = false;
                 for row in rows {
                     if row.x >= frame.width || row.y >= frame.height {
                         continue;
                     }
                     let start = usize::from(row.y) * usize::from(frame.width) + usize::from(row.x);
                     let count = usize::from(frame.width - row.x).min(row.cells.len());
-                    if let Some(slots) = frame.cells.get_mut(start..start + count) {
+                    if let Some(slots) = frame.cells.get_mut(start..start + count)
+                        && *slots != row.cells[..count]
+                    {
                         slots.clone_from_slice(&row.cells[..count]);
+                        changed = true;
                     }
                 }
-                frame.cursor = cursor;
+                let cursor = self.cursor.next(frame.cursor.clone(), cursor, now);
+                set(&mut frame.cursor, cursor) | changed
             }
-            SurfaceUpdate::KeyReporting(keys) => self.keys = keys,
-            SurfaceUpdate::MouseReporting(on) => self.mouse_reporting = on,
-            SurfaceUpdate::Scroll(position) => self.scroll = Some(position),
+            SurfaceUpdate::KeyReporting(keys) => set(&mut self.keys, keys),
+            SurfaceUpdate::MouseReporting(on) => set(&mut self.mouse_reporting, on),
+            SurfaceUpdate::Scroll(position) => set(&mut self.scroll, Some(position)),
             SurfaceUpdate::Ended(exit) => {
                 self.ended = true;
                 self.exit_code = exit.code;
+                true
             }
             SurfaceUpdate::Title(title) => {
-                self.title = (!title.trim().is_empty()).then_some(title);
+                set(&mut self.title, (!title.trim().is_empty()).then_some(title))
             }
-            _ => {}
+            _ => false,
         }
     }
 
@@ -112,6 +141,18 @@ impl Screen {
             pictures: std::mem::take(&mut self.pictures),
             ..Self::default()
         };
+    }
+
+    /// Hides a cursor the program has kept hidden for long enough; true when
+    /// that changed the frame.
+    pub fn hide_held_cursor(&mut self, now: Instant) -> bool {
+        let Some(frame) = &mut self.frame else {
+            return false;
+        };
+        let hidden = self.cursor.expired(now);
+        let changed = hidden.is_some();
+        frame.cursor = hidden.or(frame.cursor.take());
+        changed
     }
 }
 
@@ -231,6 +272,33 @@ pub(super) fn first_size(size: Size, saved: &Saved, column: Option<ColumnMetrics
         .zip(column)
         .and_then(|(tree, column)| column.split_size(&tree))
         .unwrap_or(size)
+}
+
+/// The size `tab` would be asked for in the place of `drawn`, whose own is
+/// `size`: the borders of a split take cells that one pane alone has.
+pub(super) fn in_place_of(
+    drawn: &Saved,
+    size: Size,
+    tab: &Saved,
+    column: Option<ColumnMetrics>,
+) -> Size {
+    let Some(metrics) = column else {
+        return size;
+    };
+    let asked = |saved: &Saved| match saved.layout() {
+        Some(tree) if saved.ids.len() > 1 && !fitted(size, saved, column).single => {
+            metrics.split_size(&tree)
+        }
+        _ => metrics.whole(),
+    };
+    let (Some(own), Some(other)) = (asked(drawn), asked(tab)) else {
+        return size;
+    };
+    let moved =
+        |now: u16, own: u16, other: u16| now.saturating_add(other).saturating_sub(own).max(1);
+    let cols = moved(size.cols(), own.cols(), other.cols());
+    let rows = moved(size.rows(), own.rows(), other.rows());
+    Size::new(cols, rows).unwrap_or(size)
 }
 
 /// The fewest columns a terminal is given (issue 2141). In one column the

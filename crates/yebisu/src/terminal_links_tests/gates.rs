@@ -609,3 +609,31 @@ fn t7_away_and_back(cx: &mut TestAppContext) {
     assert_eq!(opened(&view, cx), 0, "a card came back after a change");
     assert!(card(&view, cx).is_none(), "the card came back");
 }
+
+/// herdr-app #1166: a card would show the address that hidden text hides.
+#[gpui::test]
+fn issue_1166_hidden_text_takes_its_link_card_along(cx: &mut TestAppContext) {
+    revoked_by(cx, "hidden text", |this, _| {
+        this.terminal_look.text_hidden = true
+    });
+}
+
+/// Neither a held finger nor a Command click names a hidden address.
+#[gpui::test]
+fn issue_1166_a_press_on_hidden_text_names_no_address(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    view.update(cx, |this, cx| {
+        this.terminal_look.text_hidden = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let at = target(&view, cx, "plain");
+    hold(cx, at);
+    lift(cx, at);
+    assert!(card(&view, cx).is_none(), "a card over hidden text");
+    super::tap::press(cx, at, super::tap::command());
+    assert_eq!(cx.opened_url(), None);
+    view.read_with(cx, |this, _| {
+        assert!(this.actions.key_status.is_none(), "the status line");
+    });
+}

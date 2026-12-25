@@ -11,10 +11,12 @@ mod depth;
 mod draw;
 mod events;
 pub(crate) mod fixtures;
+mod heights;
 mod keep;
 mod lists;
 pub(crate) mod load_guard;
 mod markdown;
+mod motion;
 mod notice;
 pub(crate) mod pictures;
 mod reports;
@@ -25,6 +27,7 @@ mod tables;
 pub(crate) use draw::{Hit, LinkAt, LinkPress, Route, deliver, slot};
 pub(crate) use events::{EventKind, EventQueue, ModEvent, Origin, TextLayout};
 pub(crate) use fixtures::{Fixture, Session};
+pub(crate) use heights::{Region, Scroller};
 pub(crate) use keep::Place;
 pub(crate) use lists::Lists;
 pub(crate) use notice::{CODES, plain_name, reason};
@@ -116,6 +119,8 @@ pub(crate) struct ModViewState {
     pub(crate) pictures: Pictures,
     /// Where the lists are scrolled to.
     pub(crate) lists: Lists,
+    /// How far the region itself is, when its view is taller.
+    pub(crate) scroller: Scroller,
     /// What the runner knows of the drawn nodes.
     reports: reports::Reports,
     /// The runner was told that nobody sees the region.
@@ -211,6 +216,9 @@ impl ModViewState {
                 .and_then(|index| same.node(index))
                 .filter(takes_keys);
             self.reports.carry(&same);
+            if drawn.source != scene.source || drawn.generation != scene.generation {
+                self.scroller.to_top();
+            }
             // A selection holds while its text is the same one.
             if let Some(selection) = &self.selection
                 && drawn.document(selection.node) != scene.document(selection.node)
@@ -407,6 +415,14 @@ mod nesting_tests;
 #[cfg(test)]
 #[path = "mod_view/draw_tests.rs"]
 mod draw_tests;
+
+#[cfg(test)]
+#[path = "mod_view/motion_tests.rs"]
+mod motion_tests;
+
+#[cfg(test)]
+#[path = "mod_view/playing_tests.rs"]
+mod playing_tests;
 
 #[cfg(test)]
 #[path = "mod_view/text_view_tests.rs"]

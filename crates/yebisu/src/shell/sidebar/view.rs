@@ -20,12 +20,12 @@ use crate::{
     shell::{
         HerdrKind, filter,
         herdr2_frame::{
-            machine_rows::{bounded, with_machines},
+            machine_rows::with_machines,
             sidebar::{CoreRow, herdr2_hosts},
         },
+        list_window::ListView,
         pane_map::{mini::space_maps, model::SpaceMaps},
         sidebar_list::{ListHost, ListRow, ListSpace, merge, sources, with_forwards},
-        space_groups::indented,
         style::{color, metric, text, tint, weight},
     },
     terminal_view::TerminalView,
@@ -128,44 +128,6 @@ pub(super) fn space_tap(host: &HostEntry, space: &super::model::SpaceEntry) -> S
         generation: host.generation,
     }
     .tap()
-}
-
-fn heading(text: &'static str) -> gpui::Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_between()
-        .h(px(metric::HEADING_ROW))
-        .px(px(metric::SIDE))
-        .text_points(text::SMALL)
-        .font_weight(weight::SEMIBOLD)
-        .text_color(rgb(color::MUTED))
-        .child(text)
-        .when(text == AGENTS_HEADING, |row| {
-            row.relative()
-                .mt(px(metric::HEADING_GAP))
-                .child(div().font_weight(weight::MEDIUM).child("Needs you first"))
-                // An inert place the agent-menu QA presses to dismiss a menu.
-                .children(crate::qa_ax::mark(
-                    crate::qa_ax::ids::SIDEBAR_AGENTS_HEADING,
-                    AGENTS_HEADING,
-                ))
-        })
-}
-
-/// A heading inside AGENTS.
-fn group_name(index: usize, name: String) -> gpui::Div {
-    div()
-        .debug_selector(move || format!("sidebar-agent-group-{index}"))
-        .flex_none()
-        .px(px(metric::SIDE))
-        .pt(px(metric::TIGHT_GAP))
-        .text_points(text::SMALL)
-        .font_weight(weight::MEDIUM)
-        .text_color(rgb(color::MUTED))
-        .truncate()
-        .child(name)
 }
 
 impl Smoke {
@@ -314,7 +276,11 @@ impl Smoke {
 
     /// The same sidebar serves both daemon types, with the sessions supplied
     /// by Herdr 2 replacing their sessionless connection entries.
-    pub(crate) fn render_sidebar_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_sidebar_list(
+        &mut self,
+        view: ListView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let query = self.sidebar_filter().to_owned();
         let SidebarRows {
             hosts,
@@ -346,12 +312,12 @@ impl Smoke {
         list = list.children(self.render_filter_banner(cx));
         let rows = self.group_sidebar_rows(rows, &query, cx);
         list = if inbox {
-            list.children(self.inbox_groups(&hosts, &agents, cx))
+            list.children(self.inbox_groups(view, &hosts, &agents, cx))
         } else {
             let mut rows = rows;
             // A running forward stays in view.
             rows.retain(|row| !folded || matches!(row, ListRow::Forward(_)));
-            self.hosts_and_agents(list, rows, &hosts, families, cx)
+            list.children(self.hosts_and_agents(view, rows, &hosts, families, cx))
         };
         let menu = self.render_long_press_menu(cx);
         let agent_menu = self.render_agent_menu(cx);
@@ -361,68 +327,7 @@ impl Smoke {
             .into_any_element()
     }
 
-    /// The Hosts view: hosts, spaces and forwards, then AGENTS.
-    fn hosts_and_agents(
-        &self,
-        mut list: gpui::Stateful<gpui::Div>,
-        rows: Vec<ListRow>,
-        hosts: &[HostEntry],
-        families: Vec<FamilyRow>,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let mut inside = 0;
-        let mut first_forward = true;
-        let maps = self.space_maps();
-        for (row, more) in bounded(rows) {
-            match row {
-                ListRow::Host(host) => list = list.child(self.host_row(&host, cx)),
-                ListRow::Forward(forward) => {
-                    list = list.child(self.forward_row(&forward, first_forward, cx));
-                    first_forward = false;
-                }
-                ListRow::Space(space) => {
-                    let key = (space.host.clone(), space.kind, space.entry.id.clone());
-                    let row = self.space_row(&space, maps.get(&key), cx);
-                    list = list.child(indented(&mut inside, row));
-                }
-                ListRow::Group(group) => {
-                    inside = group.shown;
-                    list = list.child(self.group_row(&group, cx));
-                }
-                ListRow::Machine(row) => {
-                    list = list.child(self.machine_row(&row, more, cx));
-                }
-            }
-        }
-        if !families.is_empty() {
-            list = list.child(heading(AGENTS_HEADING));
-            let by = self.shell.sidebar.agent_groups;
-            let name = |host: &str| self.setup.host_name(host);
-            for (index, (name, rows)) in family_rows::grouped(families, by, hosts, name)
-                .into_iter()
-                .enumerate()
-            {
-                // One agent under its own name needs no heading.
-                let alone =
-                    rows.len() == 1 && rows.first().map(|row| &row.line.shown) == name.as_ref();
-                if let Some(name) = name.filter(|_| !alone) {
-                    list = list.child(group_name(index, name));
-                }
-                for family in &rows {
-                    let id = &family.line.row.identity;
-                    if let Some(host) = hosts
-                        .iter()
-                        .find(|h| h.host == id.host && h.kind == id.kind)
-                    {
-                        list = list.child(self.family_row(family, host, cx));
-                    }
-                }
-            }
-        }
-        list
-    }
-
-    fn host_row(&self, host: &ListHost, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn host_row(&self, host: &ListHost, cx: &mut Context<Self>) -> AnyElement {
         let target = host.name.destination().to_owned();
         let tap = SidebarTap::Host(target.clone());
         let press = PressedRow::Host(target.clone());
@@ -506,7 +411,7 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn space_row(
+    pub(super) fn space_row(
         &self,
         row: &ListSpace,
         maps: Option<&SpaceMaps>,
@@ -526,11 +431,7 @@ impl Smoke {
             id: space.id.clone(),
             name: space.name.clone(),
         };
-        let prefix = match kind {
-            HerdrKind::Herdr1 => "sidebar-space",
-            HerdrKind::Herdr2 => "sidebar-core-space",
-        };
-        let id = format!("{prefix}-{host}-{}", space.id);
+        let id = row.row_id();
         let detail_id = format!("{id}-detail");
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
         let fixture_mark = if crate::offline_doc_qa::enabled() && host == "qa-alpha" {

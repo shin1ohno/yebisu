@@ -90,11 +90,15 @@ impl TerminalView {
     /// Takes the latest state of a host whose terminal is not drawn.
     /// `Some(true)` when the lists must draw it again.
     pub(crate) fn take_undrawn_update(&mut self) -> Option<bool> {
+        self.link.output.hide();
         let mut live = self.link.take_update()?;
         // Clipboard effects are consumed, never replayed on selection.
         live.drop_clipboard();
         let notified =
             !live.notifications.pending.is_empty() || live.notifications.failure.is_some();
+        // Taken while the terminal was shown, and not collected yet.
+        let earlier = std::mem::take(&mut self.live.notifications);
+        live.notifications.follow(earlier);
         self.live = live;
         self.note_listed();
         finish_navigation(self);
@@ -353,6 +357,7 @@ impl Smoke {
         self.carry_terminal_settings(&mut next);
         let mut previous = std::mem::replace(&mut self.terminal, next);
         previous.input.detach();
+        previous.leave_screen();
         if !previous.reconnect.target.is_empty() {
             let hidden = if previous.core_mode {
                 &mut self.board.hidden_core
@@ -400,6 +405,7 @@ impl Smoke {
     pub(crate) fn poll_hidden(&mut self, cx: &mut Context<Self>) {
         let mut updates = Vec::new();
         let mut changed = false;
+        self.release_hidden_images(std::time::Instant::now(), cx);
         for (host, terminal) in self
             .board
             .hidden
