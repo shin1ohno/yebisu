@@ -3,7 +3,7 @@ use crate::{
     app::Smoke,
     core::resume::{Agent, Offer},
     core_mock::{Host, paste::Probe},
-    shell::shared_doc_rig::{Shared, block, tab},
+    shell::shared_doc_rig::{Shared, block, redraw, tab},
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -252,26 +252,49 @@ fn issue_1568_a_tap_types_the_agents_command_once(cx: &mut TestAppContext) {
         tab("tb1", "row", vec![block("t1"), block("t2")]),
     ]}]});
     let (shared, cx) = Shared::open(cx, "resume", doc, &["t1", "t2"]);
-    let host = shared.host.clone();
-    let lists = |fields: Value| host.doc().describe("t1", fields);
-    let status = json!({"app": "claude", "state": "idle"});
-    lists(json!({"argv": ["zsh"], "cwd": "/w/app", "pid": 1, "status": status}));
-    // It is kept in the iPad's file for the next connection.
-    shared.until(cx, "the record", |_| shared.saved().contains("claude"));
+    let list = |pid: i32, extra: Value| {
+        let terminal = |address: &str| {
+            let mut terminal = json!({"address": address, "state": "live", "argv": ["zsh"],
+                "cwd": "/w/app", "pid": pid});
+            if address == "t1"
+                && let (Some(terminal), Some(extra)) = (terminal.as_object_mut(), extra.as_object())
+            {
+                terminal.extend(extra.clone());
+            }
+            terminal
+        };
+        json!([terminal("t1"), terminal("t2")])
+    };
+    let note = |cx: &mut VisualTestContext, list: Value| {
+        let list: Vec<sheprd_core_client::wire::Terminal> =
+            serde_json::from_value(list).unwrap_or_else(|e| panic!("list: {e}"));
+        shared.view.update(cx, |this, cx| {
+            let core = this.terminal.core.as_ref();
+            let core = core.unwrap_or_else(|| panic!("core"));
+            core.statuses_mailbox().publish_list(&list);
+            cx.notify();
+        });
+        redraw(cx);
+    };
+    // It is kept in the iPad's file for the next connection. A list that
+    // comes while the file's store is in use leaves that to the next one.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !shared.saved().contains("claude") {
+        assert!(Instant::now() < deadline, "the agent was never kept");
+        let runs = json!({"status": {"app": "claude", "state": "idle"}});
+        note(cx, list(1, runs));
+        std::thread::sleep(Duration::from_millis(5));
+    }
     open_menu(&shared.view, cx);
     assert!(cx.debug_bounds(ROW).is_none(), "the agent runs");
+    note(cx, list(2, json!({"reason": "stopped_by_restart"})));
     line::prints(
         (&shared.view, &shared.host, "t1"),
         cx,
         "\x1b[2J\x1b[H$ ",
         "$ ",
     );
-    lists(json!({"pid": 2, "status": null, "reason": "stopped_by_restart"}));
-    shared.until(cx, "the offer", |this| {
-        let core = this.terminal.core.as_ref();
-        let mailbox = core.map(|core| core.statuses_mailbox());
-        mailbox.is_some_and(|mailbox| mailbox.resume_offers().get("t1").is_some())
-    });
+    note(cx, list(2, json!({"reason": "stopped_by_restart"})));
     open_menu(&shared.view, cx);
     assert!(
         cx.debug_bounds("resume-command").is_some(),
