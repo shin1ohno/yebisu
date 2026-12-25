@@ -86,11 +86,20 @@ pub struct Ghost {
     pub tokens: Vec<Token>,
     /// Keys whose press a program was told of and whose release it is owed.
     pub owed: Vec<(Term, &'static str)>,
-    /// What the app has to be told of a key, and where it was pressed.
-    pub due: Vec<(Did, Option<Spot>)>,
+    /// What the app has to be told of a key.
+    pub due: Vec<Due>,
     /// Fields in which an arrow moved the caret: what is typed next stands
     /// anywhere.
     pub moved: Vec<Spot>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Due {
+    pub did: Did,
+    /// Where the key was pressed.
+    pub spot: Option<Spot>,
+    /// The place was left while the key waited: it may still act, or not.
+    pub excused: bool,
 }
 
 /// What is known of the text on its way when fields are compared.
@@ -147,16 +156,16 @@ impl Ghost {
                 token.spot = Some(Spot::Terminal(term));
             }
         }
-        for (_, spot) in &mut self.due {
-            if *spot == Some(Spot::Switch(term)) {
-                *spot = Some(Spot::Terminal(term));
+        for due in &mut self.due {
+            if due.spot == Some(Spot::Switch(term)) {
+                due.spot = Some(Spot::Terminal(term));
             }
         }
     }
 
     /// The app was told what a key came to.
     pub fn did(&mut self, did: Did, faults: &mut Vec<Fault>) {
-        match self.due.iter().position(|(due, _)| *due == did) {
+        match self.due.iter().position(|due| due.did == did) {
             Some(at) => {
                 self.due.remove(at);
             }
@@ -175,7 +184,7 @@ impl Ghost {
             }
         }
         self.moved.retain(|spot| !of(spot));
-        self.due.retain(|(_, spot)| !spot.as_ref().is_some_and(of));
+        self.due.retain(|due| !due.spot.as_ref().is_some_and(of));
     }
 
     /// The person takes back what `text` names.
@@ -383,12 +392,10 @@ impl Ghost {
         }
         self.tokens = kept;
         self.owed.retain(|(term, _)| app.alive(*term));
-        // A key for a view that is gone does nothing.
-        let cursor = app.cursor();
-        self.due.retain(|(did, spot)| match did {
-            Did::Submit(surface, _) | Did::Cancel(surface, _) => app.is_open(*surface),
-            Did::Open(_) | Did::Close => *spot == cursor,
-        });
+        for due in &mut self.due {
+            due.excused |= due.spot != app.cursor();
+        }
+        self.due.retain(|due| !(due.excused && way.quiet));
     }
 
     /// One field: every character there was typed there, in this order, and

@@ -6,7 +6,7 @@ use yebisu_input::{Answer, Mods};
 
 use crate::{
     app::{Spot, Surface},
-    ghost::{Fault, State, What},
+    ghost::{Due, Fault, State, What},
     machine::{Did, Machine, Out},
     sim::{ACCENT, Event, Sim, stroke, takes_accent},
     step::{Key, Source},
@@ -77,7 +77,11 @@ impl<M: Machine> Sim<M> {
 
     fn expect(&mut self, did: Did, cursor: Option<Spot>) {
         if self.input.strict() {
-            self.ghost.due.push((did, cursor));
+            self.ghost.due.push(Due {
+                did,
+                spot: cursor,
+                excused: false,
+            });
         }
     }
 
