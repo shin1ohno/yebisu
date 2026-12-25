@@ -297,6 +297,7 @@ HELPER_USERS = {
     "core_mock/paste.rs": ["core_mock.rs", "palette/tests/support.rs"],
     "core_mock/records.rs": ["core_mock.rs"],
     "core_mock/sizes.rs": ["core_mock.rs"],
+    "core_mock/told.rs": ["core_mock.rs"],
     "core_mock/transport.rs": ["core_mock.rs", "core_mock/paste.rs"],
     "core_mock/viewers.rs": ["core_mock.rs"],
     "find/peer.rs": ["palette/tests/input.rs"],
