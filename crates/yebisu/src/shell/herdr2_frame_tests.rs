@@ -35,6 +35,8 @@ mod session;
 mod sidebar;
 #[path = "herdr2_frame_tests/status.rs"]
 mod status;
+#[path = "herdr2_frame_tests/tab_titles.rs"]
+mod tab_titles;
 #[path = "herdr2_frame_tests/wave1.rs"]
 mod wave1;
 

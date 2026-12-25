@@ -123,6 +123,7 @@ impl Smoke {
         // Explicit Paste resumes input (docs/p8-contract.md, settled P8).
         self.terminal.input.fresh_gesture();
         self.flush_terminal();
+        self.shell.resume_offer.begun(&stamp.destination);
         if self.terminal.core_mode {
             self.paste_core(stamp.destination, image_only, cx);
             return;
@@ -556,3 +557,8 @@ mod hold_menu_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 #[path = "handoff_view/selection_menu_tests.rs"]
 mod selection_menu_tests;
+
+// The grace seams are for host tests (grace_seams.rs).
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "handoff_view/away_selection_tests.rs"]
+mod away_selection_tests;

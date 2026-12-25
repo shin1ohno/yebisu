@@ -2,6 +2,8 @@
 mod diagnostics;
 mod error;
 #[cfg(any(target_os = "ios", test))]
+mod host_text;
+#[cfg(any(target_os = "ios", test))]
 mod hosts;
 #[cfg(any(target_os = "ios", test))]
 mod keys;
@@ -13,6 +15,7 @@ mod layout;
 mod mod_view;
 #[cfg(any(target_os = "ios", test))]
 mod persist;
+mod remote_sh;
 #[cfg(any(target_os = "ios", test))]
 mod setup;
 pub use error::{Error, Result};
@@ -39,6 +42,8 @@ mod link;
 #[cfg(any(target_os = "ios", test))]
 mod live;
 #[cfg(any(target_os = "ios", test))]
+mod network_path;
+#[cfg(any(target_os = "ios", test))]
 mod notification_settings;
 #[cfg(any(target_os = "ios", test))]
 mod notification_view;
@@ -58,6 +63,8 @@ mod animation_qa;
 mod mock_peer;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 mod split_keyboard_qa;
+#[cfg(any(target_os = "ios", test))]
+mod terminal_contrast;
 #[cfg(any(target_os = "ios", test))]
 mod terminal_links;
 #[cfg(any(target_os = "ios", test))]

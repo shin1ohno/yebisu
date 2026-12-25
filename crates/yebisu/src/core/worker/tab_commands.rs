@@ -1,21 +1,38 @@
 //! Existing tab commands kept separate from the worker loop.
-use super::{Active, DocTabs, ListedTerminal, Workspace, label, new_tab, spawn_tab};
-use crate::core::{Observations, SessionInfo, TabInfo, folder, sort_sessions, store};
+use super::{Active, DocTabs, ListedTerminal, Workspace, failure, label, new_tab, spawn_tab};
+use crate::core::{
+    Command, Observations, SessionInfo, TabInfo, folder, sort_sessions, store,
+    tab_program::TabProgram,
+};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
 use sheprd_core_client::CoreBackend;
 use sheprd_core_client::wire::TerminalState;
 use std::path::Path;
 
+/// What the new tab of `command` runs.
+pub(super) fn program(command: &Command) -> TabProgram {
+    match command {
+        Command::RunTab(program) => program.clone(),
+        _ => TabProgram::default(),
+    }
+}
+
+/// A new tab, or `Err` with what the core said when it started no terminal:
+/// the tabs are as they were then. A lost link is the outer error.
 pub(super) fn create(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     doc: &mut DocTabs,
-    size: Size,
-    column: Option<ColumnMetrics>,
-) -> crate::Result<Active> {
+    (size, column): (Size, Option<ColumnMetrics>),
+    program: &TabProgram,
+) -> crate::Result<Result<Active, String>> {
     let folder = folder::in_use(backend, workspace, None);
-    let tab = spawn_tab(backend, folder.as_deref())?;
+    let tab = match spawn_tab(backend, folder.as_deref(), program) {
+        Ok(tab) => tab,
+        Err(error) if failure::one_request(&error) => return Ok(Err(failure::said(&error))),
+        Err(error) => return Err(error),
+    };
     let id = tab.id.clone();
     doc.opened(&id, workspace);
     workspace.tabs.push(tab);
@@ -23,12 +40,12 @@ pub(super) fn create(
     workspace.active = place;
     let active = Active::attach(backend, workspace, size, column)?;
     if workspace.tabs.iter().any(|tab| tab.id == id) {
-        return Ok(active);
+        return Ok(Ok(active));
     }
     // It ended before it was drawn: back to the tab it was opened from.
     drop(active);
     doc.closed(&id, place, workspace);
-    Active::attach(backend, workspace, size, column)
+    Active::attach(backend, workspace, size, column).map(Ok)
 }
 
 pub(super) fn select(

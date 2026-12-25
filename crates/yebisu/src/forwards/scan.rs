@@ -16,7 +16,8 @@ use std::{
 
 /// Chips shown at most, lowest first (Sheprd's `MAX_PORTS`).
 pub(crate) const MAX_PORTS: usize = 32;
-/// Lines read from one answer; the rest are ignored.
+/// Lines whose ports can become chips; ports only found after them are
+/// counted as not shown.
 const MAX_LINES: usize = 1024;
 /// How often the open sheet reads the host's listeners again (Sheprd's
 /// interval).
@@ -49,12 +50,21 @@ else
 fi
 true"#;
 
+/// One answer: the ports that get a chip, and how many more the host listens
+/// on, so a shortened list never looks complete (issue 1080).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Listening {
+    pub(crate) ports: Vec<u16>,
+    pub(crate) hidden: usize,
+}
+
 /// The listening ports in what [`COMMAND`] printed: unique, ascending, at
 /// most [`MAX_PORTS`]. `None` when the host has no tool to list them, so the
 /// sheet shows no chip row.
-pub(crate) fn parse(output: &[u8]) -> Option<Vec<u16>> {
+pub(crate) fn parse(output: &[u8]) -> Option<Listening> {
     let mut ports = BTreeSet::new();
-    for line in output.split(|byte| *byte == b'\n').take(MAX_LINES) {
+    let mut late = BTreeSet::new();
+    for (index, line) in output.split(|byte| *byte == b'\n').enumerate() {
         let Ok(line) = std::str::from_utf8(line) else {
             continue;
         };
@@ -63,10 +73,19 @@ pub(crate) fn parse(output: &[u8]) -> Option<Vec<u16>> {
             return None;
         }
         if let Some(port) = line.strip_prefix("L ").and_then(port) {
-            ports.insert(port);
+            if index < MAX_LINES {
+                ports.insert(port);
+            } else {
+                late.insert(port);
+            }
         }
     }
-    Some(ports.into_iter().take(MAX_PORTS).collect())
+    let total = ports.union(&late).count();
+    let ports = ports.into_iter().take(MAX_PORTS).collect::<Vec<_>>();
+    Some(Listening {
+        hidden: total - ports.len(),
+        ports,
+    })
 }
 
 /// The port of `127.0.0.1:3000`, `[::1]:3000`, `*:3000` or `0.0.0.0:3000`.
@@ -100,7 +119,7 @@ pub(crate) fn ssh() -> Run {
 /// A host's listeners, read every [`INTERVAL`] by a thread of its own while
 /// the forward sheet is open. Dropping it stops the thread.
 pub(crate) struct Scanner {
-    latest: Arc<Mutex<Option<Option<Vec<u16>>>>>,
+    latest: Arc<Mutex<Option<Option<Listening>>>>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -119,9 +138,9 @@ impl Scanner {
     }
 
     /// The newest result since the last call: `Some(None)` when the host
-    /// has no tool, `Some(Some(ports))` otherwise. A failed scan reports
+    /// has no tool, `Some(Some(listening))` otherwise. A failed scan reports
     /// nothing, so the chips shown stay.
-    pub(crate) fn take(&self) -> Option<Option<Vec<u16>>> {
+    pub(crate) fn take(&self) -> Option<Option<Listening>> {
         self.latest
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -138,7 +157,7 @@ impl Drop for Scanner {
 fn scan_loop(
     host: &str,
     run: &Run,
-    latest: &Mutex<Option<Option<Vec<u16>>>>,
+    latest: &Mutex<Option<Option<Listening>>>,
     cancelled: &AtomicBool,
 ) {
     let stopped = || cancelled.load(Ordering::Acquire);

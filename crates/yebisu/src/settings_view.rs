@@ -77,6 +77,7 @@ impl Smoke {
                         options.command_control,
                         options.caret_anchor,
                         self.terminal.reconnect.automatic,
+                        self.terminal.typing_pulse.on,
                     ]
                 },
                 |host| {
@@ -86,6 +87,7 @@ impl Smoke {
                         draft.command_control,
                         draft.caret_anchor,
                         draft.reconnect_automatic,
+                        draft.typing_pulse,
                     ]
                 },
             );
@@ -94,6 +96,7 @@ impl Smoke {
             command_control,
             caret_anchor,
             reconnect_automatic,
+            typing_pulse,
         ] = input;
         Values {
             notifications: self.notifications.policy.clone(),
@@ -101,6 +104,7 @@ impl Smoke {
             host_theme: self.host_theme.clone(),
             font: self.terminal.font.clone(),
             compact: self.terminal.compact,
+            margin: self.terminal.margin,
             terminal_priority: self.actions.terminal_priority,
             board_hidden: self.actions.board_hidden,
             drag_select: self.handoff.drag_select,
@@ -118,6 +122,7 @@ impl Smoke {
             ask_idle_shell: !self.shell.close.shells_at_once,
             text_scale: self.text_scale.chosen,
             look: self.look.clone(),
+            typing_pulse,
         }
     }
     /// The Input options and Return read by the key encoder, the toolbar
@@ -182,6 +187,7 @@ impl Smoke {
             self.host_theme = host.draft.host_theme.clone();
             self.terminal.font = host.draft.font.clone();
             self.terminal.compact = host.draft.compact;
+            self.terminal.margin = host.draft.margin;
             self.notifications.policy = host.draft.notifications.clone();
             self.actions.terminal_priority = host.draft.terminal_priority;
             self.actions.board_hidden = host.draft.board_hidden;
@@ -273,6 +279,22 @@ impl Smoke {
     }
     pub(crate) fn key_qa_label(&self) -> Option<&'static str> {
         (self.key_qa_required() && self.key_provider_preflight("view")).then_some(KEY_QA_LABEL)
+    }
+    /// This iPad's key changed and these saved hosts have the old one's line
+    /// (`settings/key_memory.rs`). A connected host accepted the key.
+    pub(crate) fn new_key_notice(&self) -> Option<String> {
+        let host = self.settings.as_ref()?;
+        host.keys.line()?;
+        let connected = |target: &str| {
+            let shown = &self.terminal;
+            (shown.reconnect.target == target && shown.live.connected)
+                || (self.board.hidden_core.get(target)).is_some_and(|view| view.live.connected)
+        };
+        let waiting = (host.keys.waiting_hosts.iter())
+            .filter(|target| !connected(target))
+            .cloned()
+            .collect::<Vec<_>>();
+        crate::settings::key_memory::notice(&waiting)
     }
     pub(crate) fn copy_device_key(&self, cx: &mut gpui::Context<Self>) -> bool {
         self.copy_device_key_as(str::to_owned, cx)
@@ -370,6 +392,7 @@ impl Smoke {
         self.host_theme = values.host_theme.clone();
         self.terminal.font = values.font.clone();
         self.terminal.compact = values.compact;
+        self.terminal.margin = values.margin;
         self.actions.terminal_priority = values.terminal_priority;
         self.actions.board_hidden = values.board_hidden;
         self.handoff.drag_select = values.drag_select;
@@ -396,4 +419,5 @@ fn adopt_view_settings(terminal: &mut crate::terminal_view::TerminalView, values
     options.command_control = values.command_control;
     options.caret_anchor = values.caret_anchor;
     terminal.reconnect.automatic = values.reconnect_automatic;
+    terminal.typing_pulse.on = values.typing_pulse;
 }

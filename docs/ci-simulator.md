@@ -160,6 +160,13 @@ must succeed. It attempts shutdown and deletes its own Simulator on success or
 failure. A cleanup line records the shutdown exit code and successful deletion;
 a failed shutdown does not prevent deletion.
 
+The nightly run and a manual dispatch also run `ci-smoke.py --oldest`: the same
+smoke check on the oldest installed runtime at or above `MinimumOSVersion` of
+`scripts/ios/Info.plist`. It installs no runtime. When the image has no runtime of
+exactly that version, the step says so in a warning and uses the next one; when
+the image has only one supported runtime, it stops there, because the run on the
+newest runtime covers it.
+
 One exception keeps the job inside its 50 minutes (issue #235). On the
 `xcode-27` image a freshly booted Simulator blocks its first install for
 3.5-8.9 minutes after `simctl bootstatus` returns, against 1.0-2.3 minutes on

@@ -15,7 +15,7 @@ use sheprd_terminal::{Emulator, Event, MouseReporting, Scroll};
 use std::time::{Duration, Instant};
 
 /// The fewest columns that hold a wide character.
-pub(super) const LEAST: u16 = 2;
+pub(super) const LEAST: u16 = super::screen::LEAST_COLUMNS;
 /// How long a synchronized update may hold the screen, as in `CoreTerminal`.
 const SYNC: Duration = Duration::from_millis(150);
 /// An attach with history that paints nothing for this long is made again

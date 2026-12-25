@@ -105,7 +105,7 @@ fn attached(backend: &CoreBackend, address: &str) -> crate::Result<()> {
     if listed.state != TerminalState::Live {
         return Err(gone());
     }
-    let size = Size::new(listed.cols, listed.rows)?;
+    let size = super::screen::wide(Size::new(listed.cols, listed.rows)?)?;
     let mut terminal = backend.attach(&TerminalId::new(address.to_owned())?, size, Role::Active)?;
     // The first paint carries the program's key mode, which Esc is encoded
     // for. A terminal that paints nothing gets the plain byte.

@@ -1,7 +1,7 @@
 //! Terminal appearance persisted by SettingsHost; defaults retain owner metrics.
 //! The values are here, their edits before the first load in `font_edits.rs`.
 use crate::{Error, Result};
-use gpui::{Font, FontFeatures, FontWeight};
+use gpui::{Font, FontFallbacks, FontFeatures, FontWeight};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -15,6 +15,9 @@ const FEATURES: &str = "terminal_font_features";
 const CELL_WIDTH: &str = "terminal_cell_width";
 /// More would only fill the 4,096 byte settings file.
 const FEATURES_MAX: usize = 16;
+
+/// The face in the app bundle: terminal text and every Nerd Font icon.
+pub(crate) const BUNDLED: &str = "SauceCodePro Nerd Font Mono";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TerminalFont {
@@ -33,7 +36,7 @@ impl Default for TerminalFont {
     fn default() -> Self {
         Self {
             size: None,
-            family: "SauceCodePro Nerd Font Mono".into(),
+            family: BUNDLED.into(),
             weight: 400,
             bold_weight: None,
             features: Vec::new(),
@@ -57,7 +60,8 @@ impl TerminalFont {
             .map_or((size, height), |value| (value, value * height / size))
     }
 
-    /// The face every terminal text is shaped in, painted or measured.
+    /// The face every terminal text is shaped in, painted or measured. Another
+    /// family takes the icons it lacks from the bundled one.
     pub(crate) fn face(&self) -> Font {
         let mut features: Vec<(String, u32)> = Vec::new();
         for (tag, value) in self.features.iter().filter_map(|entry| feature(entry)) {
@@ -68,6 +72,8 @@ impl TerminalFont {
         Font {
             weight: FontWeight(f32::from(self.weight)),
             features: FontFeatures(Arc::new(features)),
+            fallbacks: (self.family != BUNDLED)
+                .then(|| FontFallbacks::from_fonts(vec![BUNDLED.into()])),
             ..gpui::font(self.family.clone())
         }
     }

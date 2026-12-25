@@ -62,6 +62,7 @@ fn probe(herdr1: bool, herdr2: bool, outdated: bool) -> Probe {
         herdr1,
         herdr2,
         outdated,
+        ..Probe::default()
     }
 }
 

@@ -137,3 +137,52 @@ fn the_pinned_emulator_marks_its_wraps() -> crate::Result<()> {
     assert!(!link.unproven, "the emulator's marks prove the wrap");
     Ok(())
 }
+
+/// Output in other languages arrives cut anywhere: a character split between
+/// two network chunks is whole on screen, and the prompt has its own row.
+#[test]
+fn review_14755196682_other_languages_and_the_prompt_stay_readable() -> crate::Result<()> {
+    const LINE: &str = "Perché 日本語 한국어";
+    let bytes = format!("{LINE}\r\n> ").into_bytes();
+    let cut = LINE.find('日').unwrap_or_default() + 1;
+    assert!(std::str::from_utf8(&bytes[..cut]).is_err(), "cut inside 日");
+    let mut emulator = sheprd_terminal::Emulator::new(size(40, 10)?, 100);
+    emulator.feed(&bytes[..cut]);
+    emulator.feed(&bytes[cut..]);
+    // Beside another pane, so composition moves the cells.
+    let screens = vec![
+        screen("x", 40, 10),
+        Screen {
+            frame: Some(emulator.frame()),
+            ..Screen::default()
+        },
+    ];
+    let live = publish_for(&screens, &saved(1, false)?, size(81, 10)?, (1, 1, 0), None);
+    let Some(surface) = live.surface.as_ref() else {
+        panic!("published a surface");
+    };
+    let rect = surface.panes[1].inner_rect;
+    assert_eq!((rect.width, rect.height), (40, 10));
+    let row = |row: u16| {
+        let start = usize::from(rect.y + row) * usize::from(surface.frame.width);
+        &surface.frame.cells[start + usize::from(rect.x)..][..usize::from(rect.width)]
+    };
+    let mut column = 0;
+    for ch in LINE.chars() {
+        assert_eq!(row(0)[column].symbol, ch.to_string(), "column {column}");
+        assert!(!row(0)[column].skip, "column {column}");
+        column += 1;
+        if !ch.is_ascii() && ch != 'é' {
+            assert!(row(0)[column].skip, "{ch} has no continuation cell");
+            column += 1;
+        }
+    }
+    let blank = |cell: &sheprd_client::protocol::CellData| cell.symbol.trim().is_empty();
+    assert!(row(0)[column..].iter().all(blank), "after the output");
+    assert_eq!(row(1)[0].symbol, ">");
+    assert!(row(1)[1..].iter().all(blank), "after the prompt");
+    for below in 2..rect.height {
+        assert!(row(below).iter().all(blank), "row {below}");
+    }
+    Ok(())
+}

@@ -213,3 +213,20 @@ fn candidate_bounds_follow_the_scrolled_caret(cx: &mut TestAppContext) {
         });
     });
 }
+
+#[gpui::test]
+fn issue_403_selected_text_stays_readable_in_the_path_field(cx: &mut TestAppContext) {
+    let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
+    cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            field.focus_handle().focus(window, cx);
+            field.replace_text_in_range(None, "/tmp/pro-dev", window, cx);
+        })
+    });
+    crate::shell::field_mark_tests::assert_selection_is_readable(
+        "path",
+        &field,
+        "/tmp/pro-dev",
+        cx,
+    );
+}

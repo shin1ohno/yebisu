@@ -20,7 +20,10 @@ use crate::{
     settings::sidebar_view::SidebarView,
     shell::{
         HerdrKind, filter,
-        herdr2_frame::sidebar::{CoreRow, herdr2_hosts},
+        herdr2_frame::{
+            machine_rows::{bounded, with_machines},
+            sidebar::{CoreRow, herdr2_hosts},
+        },
         inbox::{
             actions::AgentTarget,
             view::{RowMark, row_dot},
@@ -240,7 +243,7 @@ pub(super) fn host_dot(link: HostLink) -> Dot {
             color: color::YELLOW,
             stroke: metric::RING,
         },
-        HostLink::Offline(OfflineReason::NotConnected) => Dot {
+        HostLink::Offline(OfflineReason::NotConnected | OfflineReason::NoAnswer) => Dot {
             color: color::MUTED,
             stroke: metric::RING,
         },
@@ -410,7 +413,8 @@ impl Smoke {
         let all = agents_list_with_pins(&hosts, &|id, boot| self.shell.sidebar.pin_index(id, boot));
         let agents = filter::filter_lines(all.clone(), &hosts, query);
         let families = family_rows::families(&hosts, all, query, &self.shell.sidebar);
-        let rows: Vec<ListRow> = with_forwards(merge(&hosts, &self.setup), &self.forwards)
+        let merged = with_machines(merge(&hosts, &self.setup), &hosts);
+        let rows: Vec<ListRow> = with_forwards(merged, &self.forwards)
             .into_iter()
             .filter(|row| match row {
                 ListRow::Host(_) => true,
@@ -421,6 +425,9 @@ impl Smoke {
                 ListRow::Space(space) => {
                     !self.shell.sidebar.host_collapsed(&space.host)
                         && filter::matches(query, &format!("{} {}", space.entry.name, space.host))
+                }
+                ListRow::Machine(terminal) => {
+                    !self.shell.sidebar.host_collapsed(&terminal.host) && terminal.matches(query)
                 }
             })
             .collect();
@@ -492,7 +499,7 @@ impl Smoke {
     ) -> gpui::Stateful<gpui::Div> {
         let mut first_forward = true;
         let maps = self.space_maps();
-        for row in rows {
+        for (row, more) in bounded(rows) {
             match row {
                 ListRow::Host(host) => list = list.child(self.host_row(&host, cx)),
                 ListRow::Forward(forward) => {
@@ -502,6 +509,9 @@ impl Smoke {
                 ListRow::Space(space) => {
                     let key = (space.host.clone(), space.kind, space.entry.id.clone());
                     list = list.child(self.space_row(&space, maps.get(&key), cx));
+                }
+                ListRow::Machine(row) => {
+                    list = list.child(self.machine_row(&row, more, cx));
                 }
             }
         }

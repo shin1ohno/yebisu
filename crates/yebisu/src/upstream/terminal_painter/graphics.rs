@@ -9,6 +9,8 @@ pub(super) enum Graphic {
     Lines([u8; 4]),
     Block([u8; 4]),
     Quadrants(u8),
+    /// Two columns by three rows, bit 0 upper left, then reading order.
+    Sextants(u8),
 }
 
 #[cfg(test)]
@@ -92,11 +94,52 @@ impl CellSeparator {
     }
 }
 
+/// Where the legacy computing symbols drawn below live.
+fn starts_legacy_computing(ch: char) -> bool {
+    matches!(ch, '\u{1fb00}'..='\u{1fbbf}')
+}
+
+/// The parts of Symbols for Legacy Computing that fill whole parts of a cell:
+/// sextants (terminal QR codes) and the eighth blocks Unicode added later.
+/// Few fonts carry them, the bundled one none.
+fn legacy_computing(code: u32) -> Option<Graphic> {
+    let eighths = |from: u32| (code - from) as u8;
+    Some(match code {
+        0x1fb00..=0x1fb3b => {
+            // Every pattern in binary order, less the empty and full cells and
+            // the two columns the half blocks already draw.
+            let mut mask = (code - 0x1fb00 + 1) as u8;
+            for half in [0b01_0101, 0b10_1010] {
+                if mask >= half {
+                    mask += 1;
+                }
+            }
+            Graphic::Sextants(mask)
+        }
+        0x1fb70..=0x1fb75 => {
+            let left = eighths(0x1fb70) + 1;
+            Graphic::Block([left, 0, left + 1, 8])
+        }
+        0x1fb76..=0x1fb7b => {
+            let top = eighths(0x1fb76) + 1;
+            Graphic::Block([0, top, 8, top + 1])
+        }
+        0x1fb82..=0x1fb86 => Graphic::Block([0, 0, 8, PARTS[usize::from(eighths(0x1fb82))]]),
+        0x1fb87..=0x1fb8b => Graphic::Block([8 - PARTS[usize::from(eighths(0x1fb87))], 0, 8, 8]),
+        _ => return None,
+    })
+}
+
+/// Eighths of a cell the upper and right blocks fill, in code point order.
+const PARTS: [u8; 5] = [2, 3, 5, 6, 7];
+
 impl Graphic {
     pub(crate) fn from_symbol(symbol: &str) -> Option<Self> {
         // Every graphic below is one character in U+2500..=U+259F, three UTF-8
-        // bytes; this rejects ASCII, most of any grid, before decoding.
-        if symbol.len() != 3 {
+        // bytes, or in U+1FB00..=U+1FBBF, four; this rejects ASCII, most of any
+        // grid, before decoding.
+        if symbol.len() != 3 && !(symbol.len() == 4 && symbol.starts_with(starts_legacy_computing))
+        {
             return None;
         }
         let mut chars = symbol.chars();
@@ -104,6 +147,9 @@ impl Graphic {
         // Do not swallow combining marks or variation selectors.
         if chars.next().is_some() {
             return None;
+        }
+        if symbol.len() == 4 {
+            return legacy_computing(ch as u32);
         }
         let lines = match ch {
             '─' => [1, 1, 0, 0],
@@ -218,7 +264,7 @@ impl Graphic {
         Some(Self::Lines(lines))
     }
 
-    /// Emits at most four quads, without allocating or entering the glyph cache.
+    /// Emits at most six quads, without allocating or entering the glyph cache.
     pub(super) fn rectangles(
         self,
         cell: Bounds<Pixels>,
@@ -251,6 +297,20 @@ impl Graphic {
                         let left = x + w * (bit % 2) as f32 / 2.;
                         let top = y + h * (bit / 2) as f32 / 2.;
                         rect(left, top, left + w / 2., top + h / 2.);
+                    }
+                }
+            }
+            Self::Sextants(mask) => {
+                for bit in 0..6 {
+                    if mask & (1 << bit) != 0 {
+                        // Neighbours compute a shared edge alike, so no seam.
+                        let (column, row) = ((bit % 2) as f32, (bit / 2) as f32);
+                        rect(
+                            x + w * column / 2.,
+                            y + h * row / 3.,
+                            x + w * (column + 1.) / 2.,
+                            y + h * (row + 1.) / 3.,
+                        );
                     }
                 }
             }

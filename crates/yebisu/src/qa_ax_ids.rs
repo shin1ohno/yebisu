@@ -222,6 +222,8 @@ pub(crate) const TOO_SMALL_ZOOM_RESET: &str = "qa.too-small.zoom-reset";
 /// The terminal's input area (terminal_view.rs, `terminal-input`): a tap
 /// there gives the terminal the keyboard.
 pub(crate) const TERMINAL_INPUT: &str = "qa.terminal.input";
+/// Reconnect in the empty terminal area (terminal_view/empty_state.rs).
+pub(crate) const TERMINAL_EMPTY_RECONNECT: &str = "qa.terminal.empty-reconnect";
 /// A pane's Jump to bottom button (terminal_jump.rs), shown while it
 /// shows its scrollback (issue #137 PR 5).
 pub(crate) const TERMINAL_JUMP_BOTTOM: &str = "qa.terminal.jump_bottom";
@@ -613,6 +615,9 @@ pub(crate) const SIDEBAR_SPACE_RENAME: &str = "qa.sidebar.space-rename";
 pub(crate) const SIDEBAR_SPACE_CLOSE: &str = "qa.sidebar.space-close";
 pub(crate) const SIDEBAR_SPACE_CLOSE_CONFIRM: &str = "qa.sidebar.space-close-confirm";
 pub(crate) const SIDEBAR_SPACE_CLOSE_CANCEL: &str = "qa.sidebar.space-close-cancel";
+/// A space row's menu's Changes (shell/changes.rs) and the view's Close.
+pub(crate) const SIDEBAR_SPACE_CHANGES: &str = "qa.sidebar.space-changes";
+pub(crate) const CHANGES_CLOSE: &str = "qa.changes.close";
 /// Delete Host (#250, shell/hosts_sheet/delete_view.rs): the saved-host
 /// fixture's Hosts row (a left swipe on it shows its Delete), that Delete,
 /// the Edit sheet's Delete Host, and the confirmation's two buttons.

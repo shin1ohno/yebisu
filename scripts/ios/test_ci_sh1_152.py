@@ -250,6 +250,8 @@ UNRELATED = {
     "history_device": "physical-iPad history capture only; no Simulator edit-menu check drives it",
     "host_settings": "P15 read-only settings file read: the Appearance page (p15_settings_view) and the core dial call it; "
                      "no edit-menu check opens that page or reads a host file",
+    "host_text": "outside the checks: what a remote command printed, as one line of an SSH failure text; the edit-menu "
+                 "checks run on in-process mock peers, which start no remote command",
     "hosts": "outside the checks: host list, called from terminal_view.rs",
     "input_indicator": "#139: tells the SDK the cursor cell moved (invalidate_character_coordinates); decides no "
                        "selection, edit or menu. Its call site is in terminal_view.rs, which the pattern matches",
@@ -263,6 +265,8 @@ UNRELATED = {
     "mod_view": "#238 E-1 spike: draws a mod scene in M2 only when YEBISU_MOD_FIXTURE is set (shell/mod_dock.rs), "
                 "which no edit-menu check sets",
     "native_menus_qa": "P12 native menu QA scene (YEBISU_P12_QA), called from app.rs",
+    "network_path": "outside the checks: the route lookup of the auto-redial (core_redial.rs), whose policy is off on a "
+                    "QA launch",
     "notification_settings": "unreferenced",
     "notification_view": "outside the checks: notification banner, called from app.rs",
     "notifications": "delivery and sound; only notifications/preferences.rs is matched",
@@ -271,17 +275,20 @@ UNRELATED = {
     "p11_observer": "outside the checks: P11 responder observer, called from app.rs and terminal_controls.rs callbacks",
     "p15_settings_view": "unreferenced",
     "reconnect": "outside the checks: reconnect policy, called from terminal_view.rs",
+    "remote_sh": "outside the checks: wraps the scripts sent to a host over SSH (same decision as host_text)",
     "settings_spike": "referenced only by settings_pages/INTEGRATION.md",
     "setup": "outside the checks: pairing setup, called from app.rs",
     "split_keyboard_qa": "#277 Simulator QA, called from app.rs: splits the keyboard only with YEBISU_QA_SPLIT_INSET, "
                          "which only testKeyboardSplitInset (SmokeQA+SplitInset.swift) sets; no edit-menu check runs it",
     "suspend": "the Background teardown from reconnect.rs; it also keeps the selected view's last frame "
                "(A2). Called from reconnect.rs and background_grace.rs (same decision as reconnect)",
+    "terminal_contrast": "moves a terminal cell's text colour to a readable contrast in the painter; it "
+                         "reads and changes nothing that the edit menu uses",
     "terminal_links": "L66 Command + press on a link; it returns at once unless Command is held, which no edit-menu "
                       "check does. Its hook is in terminal_view.rs, which the pattern matches",
     "tunnel_end": "ends a tunnel with the SDK teardown receipt: called from core.rs when a link is dropped and from host_settings",
     "upstream": "referenced only by settings_pages/INTEGRATION.md",
-    "window_title": "the window's name for the app switcher and the text-entry element's label; decides no selection, edit or menu",
+    "window_title": "the window's fixed name for the app switcher and the text-entry element's label; decides no selection, edit or menu",
 }
 
 

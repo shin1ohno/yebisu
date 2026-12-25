@@ -8,7 +8,7 @@ use crate::shell::{
 use gpui::{AnyElement, Role, div, prelude::*, px, rgb};
 
 /// The longest mod name and reason drawn, in characters.
-const NAME: usize = 24;
+pub(super) const NAME: usize = 24;
 const REASON: usize = 120;
 
 /// Every code [`code`] returns, for the diagnostics allowlist.
@@ -19,8 +19,10 @@ pub(crate) const CODES: &[&str] = &[
     "mod_refused_no_view",
     "mod_refused_op",
     "mod_refused_renderer",
+    "mod_refused_rows",
     "mod_refused_style",
     "mod_refused_wire",
+    "mod_skipped",
     // keep-sorted end
 ];
 
@@ -34,21 +36,35 @@ pub(super) fn code(error: &Error) -> &'static str {
         Error::UnsupportedOp(_) => "mod_refused_op",
         Error::StyleArgument(_) => "mod_refused_style",
         Error::UnknownFixture(_) => "mod_refused_fixture",
+        Error::TooManyRows(_) => "mod_refused_rows",
+        // Made after a scene was adopted, or before one was read.
+        Error::NoAction(_) => "mod_refused_op",
+        Error::Skipped(_) | Error::Marker(_) => "mod_skipped",
     }
 }
 
 /// `error` for a person, after the name of the mod whose last scene is drawn.
 pub(super) fn words(name: Option<&str>, error: &Error) -> String {
-    let reason = plain(&error.to_string(), REASON);
+    let reason = reason(error);
     match name.map(|name| plain(name, NAME)) {
         Some(name) if !name.is_empty() => format!("{name}: {reason}"),
         _ => reason,
     }
 }
 
+/// Why, on one line.
+pub(crate) fn reason(error: &Error) -> String {
+    plain(&error.to_string(), REASON)
+}
+
+/// The name of a mod, on one line.
+pub(crate) fn plain_name(name: &str) -> String {
+    plain(name, NAME)
+}
+
 /// Untrusted `text` on one line of at most `limit` characters, without
 /// control characters or marks that reorder or hide what is around them.
-fn plain(text: &str, limit: usize) -> String {
+pub(super) fn plain(text: &str, limit: usize) -> String {
     let mut shown = text.chars().filter(|c| {
         !c.is_control()
             && !matches!(

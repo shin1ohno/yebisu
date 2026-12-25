@@ -12,8 +12,15 @@ fn open(view: &Entity<Smoke>, cx: &mut VisualTestContext, checking: bool) {
     view.update(cx, |this, cx| {
         this.open_new_space(cx);
         let chooser = chooser(this);
+        // What is known of a host is offered while the check runs behind it
+        // (issue 250): a host "before the check" is one nothing is known of.
+        let known = if checking {
+            vec![]
+        } else {
+            vec![HerdrKind::Herdr1]
+        };
         chooser.hosts = vec![
-            make_host(HostName::new(A), vec![HerdrKind::Herdr1]),
+            make_host(HostName::new(A), known),
             make_host(HostName::new(B), vec![HerdrKind::Herdr1, HerdrKind::Herdr2]),
         ];
         chooser.select_host(0);

@@ -6,14 +6,19 @@
 //! and screens of `Active` follow that order: every change here moves all
 //! three together. A document tab writes its change as an intent on the
 //! latest `herdr-app` document; its drawn tabs come back from the next read.
-use super::{active::Active, active_layout_mut};
+use super::{
+    active::Active,
+    active_layout_mut,
+    failure::{self, Unended},
+    viewer::Viewer,
+};
 use crate::core::{
     doc_tabs::DocTabs,
     ended, folder,
     herdr_doc::Intent,
     herdr_doc_sync::DocWriter,
     pane_tree::{self, Axis, Direction, Node},
-    screen,
+    screen::{self, Screen},
     store::{Saved, Workspace},
 };
 use crate::shell::single_pane::ColumnMetrics;
@@ -44,7 +49,7 @@ pub(super) enum Done {
 /// What every pane command needs from the worker.
 pub(super) struct Panes<'a> {
     pub(super) backend: &'a CoreBackend,
-    pub(super) doc: &'a DocTabs,
+    pub(super) doc: &'a mut DocTabs,
     pub(super) writer: Option<&'a DocWriter>,
     pub(super) size: Size,
     pub(super) column: Option<ColumnMetrics>,
@@ -91,7 +96,13 @@ impl Panes<'_> {
                 .and_then(|tree| tree.parent_axis(target.as_str()))
                 .unwrap_or(Axis::from_vertical(saved.vertical)),
         };
-        let info = folder::spawn(self.backend, &spawn)?;
+        let info = match folder::spawn(self.backend, &spawn) {
+            Ok(info) => info,
+            Err(error) if failure::one_request(&error) => {
+                return Ok(Done::Refused(failure::said(&error)));
+            }
+            Err(error) => return Err(error),
+        };
         let mut next = saved.clone();
         if !next.split(info.id.clone(), axis) {
             return Ok(Done::Refused("Herdr 2 could not place the new pane".into()));
@@ -105,9 +116,15 @@ impl Panes<'_> {
             .copied()
             .flatten()
             .unwrap_or(self.size);
-        let terminal = self.backend.attach(&info.id, initial, Role::Active)?;
+        let pane = match self.backend.attach(&info.id, initial, Role::Active) {
+            Ok(terminal) => (Viewer::new(terminal), Screen::default()),
+            Err(error) if failure::one_pane(info.id.as_str(), &error) => {
+                (Viewer::absent(), Screen::absent(info.id.as_str(), initial))
+            }
+            Err(error) => return Err(error.into()),
+        };
         *saved = next;
-        active.insert(saved.active, terminal, initial);
+        active.insert(saved.active, pane, initial);
         Ok(match written {
             Ok(()) => Done::Changed,
             // The pane runs; the document did not take it (yet).
@@ -133,10 +150,11 @@ impl Panes<'_> {
 
     /// Close Pane, confirmed by the user: the terminal ends, then its pane
     /// leaves the tree and its neighbours take its room; the pane before it
-    /// takes the focus. A failed kill keeps the pane. The tab's last pane
+    /// takes the focus. A failed kill keeps the pane, unless its terminal
+    /// is another machine's (`failure::unended`). The tab's last pane
     /// is the tab's close (`None`: the caller closes the tab).
     pub(super) fn close(
-        &self,
+        &mut self,
         workspace: &mut Workspace,
         active: &mut Active,
         address: &str,
@@ -153,10 +171,21 @@ impl Panes<'_> {
         if saved.ids.len() == 1 {
             return Ok(None);
         }
+        let mut told = None;
         if let Err(error) = self.backend.kill(&saved.ids[index]) {
-            return Ok(Some(Done::Refused(format!(
-                "Could not close Herdr 2 pane: {error}"
-            ))));
+            match failure::unended(address, &error) {
+                Unended::Gone => {}
+                Unended::ClosedHere(text) => {
+                    self.doc.closed_here(address);
+                    told = Some(text);
+                }
+                Unended::Kept => {
+                    return Ok(Some(Done::Refused(format!(
+                        "Could not close Herdr 2 pane: {}",
+                        failure::said(&error)
+                    ))));
+                }
+            }
         }
         let before = saved.ids.get(saved.active).cloned();
         active.remove(index);
@@ -170,7 +199,7 @@ impl Panes<'_> {
         {
             terminal.focus(true)?;
         }
-        Ok(Some(Done::Changed))
+        Ok(Some(told.map_or(Done::Changed, Done::Partly)))
     }
 
     /// Close Terminal for one that is not in the tab in use: it ends, and
@@ -311,7 +340,8 @@ pub(super) fn drawn(workspace: &Workspace, address: &str) -> bool {
         .is_some_and(|tab| tab.layout.ids.iter().any(|id| id.as_str() == address))
 }
 
-/// Close Tab: every pane's terminal ends; a pane whose kill fails stays.
+/// Close Tab: every pane's terminal ends; a pane whose kill fails stays,
+/// unless its terminal is another machine's (`failure::unended`).
 /// True when the layout changed (the caller saves it).
 pub(super) fn close_tab(
     backend: &CoreBackend,
@@ -330,10 +360,21 @@ pub(super) fn close_tab(
     let focused = saved.ids.get(saved.active).cloned();
     saved.retain(|pane| match backend.kill(pane) {
         Ok(()) => false,
-        Err(failure) => {
-            *error = Some(format!("Could not close Herdr 2 tab: {failure}"));
-            true
-        }
+        Err(refused) => match failure::unended(pane.as_str(), &refused) {
+            Unended::Gone => false,
+            Unended::ClosedHere(text) => {
+                doc.closed_here(pane.as_str());
+                *error = Some(text);
+                false
+            }
+            Unended::Kept => {
+                *error = Some(format!(
+                    "Could not close Herdr 2 tab: {}",
+                    failure::said(&refused)
+                ));
+                true
+            }
+        },
     });
     if saved.ids.len() == count {
         return Ok(false);

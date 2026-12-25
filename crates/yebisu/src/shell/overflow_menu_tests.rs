@@ -253,3 +253,25 @@ fn hint_overflow_uses_first_host_key_for_each_command() {
         None
     );
 }
+
+#[test]
+fn issue_1000_split_right_and_split_down_are_told_apart() {
+    use super::super::tab_row::icons::SPLIT_RIGHT_LINE;
+    let row = |wanted: Command| {
+        HERDR2_TAB_COMMANDS
+            .into_iter()
+            .find(|(_, command, _, _)| *command == wanted)
+            .map(|(item, command, label, keys)| (item, label, keys, split_id(Some(command))))
+            .unwrap_or_else(|| panic!("{wanted:?} has no row"))
+    };
+    let (right, down) = (row(Command::SplitRight), row(Command::SplitDown));
+    assert_eq!((right.0, right.1), (Split, "Split right"));
+    assert_eq!((down.0, down.1), (Split, "Split down"));
+    assert_ne!(right.2, down.2, "one shortcut for both");
+    assert_eq!(right.3, Some(crate::qa_ax::ids::MENU_SPLIT));
+    assert_eq!(down.3, Some(crate::qa_ax::ids::MENU_SPLIT_DOWN));
+    assert_ne!(right.3, down.3);
+    // The one split icon there is belongs to Split right: an upright line.
+    let [(x0, y0), (x1, y1)] = SPLIT_RIGHT_LINE;
+    assert!(x0 == x1 && y0 != y1);
+}

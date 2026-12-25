@@ -71,7 +71,6 @@ pub(crate) struct Smoke {
     pub(crate) text_scale: crate::text_scale::TextScaleState,
     pub(crate) look: crate::settings::look::Look,
     pub(crate) theme_import: crate::p15_settings_view::imported::ThemeImport,
-    pub(crate) window_title: crate::window_title::WindowTitle,
     pub(crate) settings_error: Option<String>,
     pub(crate) focus: FocusHandle,
     pub(crate) terminal_focus: FocusHandle,
@@ -194,6 +193,7 @@ impl Smoke {
                         this.poll_host_entry(cx);
                         this.poll_terminal(cx);
                         this.poll_forwards(cx);
+                        this.poll_changes(cx);
                         this.collect_notifications(cx);
                         this.poll_inbox(cx);
                         this.poll_compose(cx);
@@ -261,7 +261,6 @@ impl Smoke {
             text_scale: Default::default(),
             look: Default::default(),
             theme_import: Default::default(),
-            window_title: Default::default(),
             focus,
             terminal_focus: cx.focus_handle(),
             input: Input::default(),
@@ -339,7 +338,6 @@ impl Render for Smoke {
         self.reconcile_host_entry(cx);
         self.sync_text_scale(window);
         self.look.apply_to_frame();
-        self.sync_window_title(window);
         self.install_text_scale_keys(window, cx);
         self.install_settings_shortcut(window, cx);
         #[cfg(target_os = "ios")]
@@ -376,6 +374,7 @@ impl Render for Smoke {
         // after the screen; a selection it ended there left the bar drawn
         // with nothing to act on, and nothing asked for another frame.
         self.sync_handoff();
+        self.sync_mod_panels(window);
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()
@@ -386,6 +385,7 @@ impl Render for Smoke {
             .children(self.render_palette(window, cx))
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
+            .children(self.render_changes(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
             .children(self.render_close_picker(cx))
@@ -711,6 +711,7 @@ fn open_main_window(cx: &mut App) {
             }
             this.start_settings(cx);
             this.query_notification_permission();
+            this.read_first_run(cx);
             this.start_job(crate::setup::Job::Load, cx);
             #[cfg(target_abi = "sim")]
             this.start_launch_restore(cx);

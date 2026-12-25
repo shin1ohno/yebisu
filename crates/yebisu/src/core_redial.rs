@@ -2,7 +2,8 @@
 //! 2026-12-06: every space of every host stays connected). Only under `Return:
 //! Automatic`, with backoff: 1, 2, 5, 10, 30 and 60 s between attempts, and
 //! after 6 attempts without a connection that lasted 30 s the view waits for
-//! Reconnect. An incompatible server or a Herdr 1 version mismatch is never
+//! Reconnect, or for the network to come back or change (`network_path.rs`),
+//! which starts the attempts over. An incompatible server or a Herdr 1 version mismatch is never
 //! redialed. A Herdr 1 link ended on its own when its event reader drained
 //! with no stop reason (`link.rs`); a failed dial drains it too. A view stopped on
 //! purpose (Detach, Background on an iPad, its space removed, another host
@@ -37,12 +38,15 @@ const INCOMPATIBLE: &str = "herdr2_incompatible";
 /// on, and in Simulator QA launches, whose fixtures end links on purpose.
 pub(crate) struct Policy {
     pub(crate) enabled: bool,
+    /// This device's network, looked up while redials are on.
+    pub(crate) path: crate::network_path::PathWatch,
 }
 
 impl Default for Policy {
     fn default() -> Self {
         Self {
             enabled: !cfg!(test) && !crate::launch_restore::qa_launch(),
+            path: Default::default(),
         }
     }
 }
@@ -177,6 +181,10 @@ impl Smoke {
         if crate::history_device::active().is_some() {
             return;
         }
+        self.redial.path.start();
+        if self.redial.path.take_new_way_out() {
+            self.reset_redials();
+        }
         let mut hidden = Vec::new();
         for (host, view) in self
             .board
@@ -223,8 +231,8 @@ impl Smoke {
         }
     }
 
-    /// Reconnect, a return from Background and, on a Mac, every Active start
-    /// every view's attempts over. A live link is not touched.
+    /// Reconnect, a return from Background, a network that came back or
+    /// changed and, on a Mac, every Active start every view's attempts over. A live link is not touched.
     pub(crate) fn reset_redials(&mut self) {
         self.terminal.redial.reset();
         for view in self

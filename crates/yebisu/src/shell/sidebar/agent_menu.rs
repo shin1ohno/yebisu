@@ -6,6 +6,7 @@
 //! 2's panes are not renamed (`shell/rename/herdr2.rs`), and its Open runs
 //! through the row's own `open_herdr2_row`.
 use super::{AgentIdentity, long_press::AGENT_MENU_WIDTH, view::SidebarTap};
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -100,6 +101,7 @@ fn button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
         .items_center()
         .h(px(metric::MENU_ITEM))
         .px(px(metric::SIDE))
+        .menu_hover(true)
         .child(label)
 }
 

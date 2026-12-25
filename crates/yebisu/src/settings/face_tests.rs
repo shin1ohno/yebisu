@@ -184,6 +184,13 @@ fn issue_171_cell_width_is_a_factor_kept_in_the_file() {
     );
     assert!(text(&root).contains(r#""terminal_cell_width":0.9"#));
     assert_eq!(load(&root).font, font);
+    // Every width a tap can choose is the same after a restart.
+    for percent in TerminalFont::CELL_WIDTHS {
+        let mut values = Values::default();
+        values.font.cell_width = percent;
+        save(&root, &values);
+        assert_eq!(load(&root).font.cell_width, percent);
+    }
     fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
     for refused in [
         json!(0.5),
@@ -217,7 +224,7 @@ fn defaults_add_nothing_to_the_file_and_going_back_removes_the_keys() {
 }
 
 /// Every font value at its longest, and every other choice off its default.
-fn every_value() -> Values {
+pub(super) fn every_value() -> Values {
     let mut values = Values {
         font: TerminalFont {
             size: Some(47.123_456),

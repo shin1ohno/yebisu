@@ -297,7 +297,7 @@ fn worker_arms_all_fixture_panes_without_persisting_workspace() -> crate::Result
             7,
             (&inbox, &sessions, &removal),
             (&stopped, &epoch, &column, &ready),
-            (receive, None),
+            (receive, None, None),
             Some(worker_root),
         );
         crate::history_device::set_test_active(None);
@@ -573,7 +573,7 @@ fn worker_rejects_a_real_early_tab_selection() -> crate::Result<()> {
         7,
         (&live, &sessions, &removal),
         (&stop, &epoch, &column, &ready),
-        (receiver, None),
+        (receiver, None, None),
         None,
     );
     crate::history_device::set_test_active(None);
@@ -840,7 +840,7 @@ fn worker_scans_four_full_panes_through_real_dispatch() -> crate::Result<()> {
             7,
             (&live, &sessions, &removal),
             (&stopped, &epoch, &column, &ready),
-            (receive, None),
+            (receive, None, None),
             None,
         );
         let timing = super::super::worker::pass_timing::take();

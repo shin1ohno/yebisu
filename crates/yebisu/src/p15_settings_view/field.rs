@@ -2,7 +2,7 @@
 use crate::{
     app::Smoke,
     input::Input,
-    shell::style::{color, metric, radius, text},
+    shell::style::{color, metric, radius, text, tint},
 };
 use gpui::{prelude::*, *};
 use std::ops::Range;
@@ -253,7 +253,7 @@ impl PathField {
                         bounds.size.height - px(18.),
                     ),
                 ),
-                rgb(color::ACCENT),
+                tint::field_mark(!self.input.selected.is_empty()),
             ));
         }
         let _ = line.paint(

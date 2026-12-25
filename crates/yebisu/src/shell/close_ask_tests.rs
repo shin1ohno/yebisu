@@ -147,7 +147,7 @@ pub(crate) fn list(view: &Entity<Smoke>, cx: &mut VisualTestContext, terminals: 
             .as_ref()
             .unwrap_or_else(|| panic!("core"));
         let mailbox = core.statuses_mailbox();
-        let statuses = mailbox.note(&terminals, ("", ""));
+        let statuses = mailbox.note(Instant::now(), &terminals, ("", ""));
         mailbox.publish(statuses);
     });
 }

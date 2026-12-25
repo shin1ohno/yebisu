@@ -1,11 +1,15 @@
 pub(crate) mod copies;
+mod core_size;
+mod empty_state;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod input_mode_qa;
+mod loading;
 mod own_size;
 mod pane_names;
 mod pointer_selection;
 pub(crate) mod retained;
 mod surface;
+pub(crate) mod typing_pulse;
 
 use crate::{
     app::Smoke, link::Link, live::Live, settings_pages::toolbar_sync::ToolbarSetting,
@@ -28,11 +32,17 @@ pub(crate) struct TerminalView {
     pub test_client: Option<sheprd_client::Client>,
     pub reconnect: crate::reconnect::Reconnect,
     pub live: Live,
+    /// What the lists drew last while this terminal was not on screen; `None`
+    /// once it was drawn itself.
+    pub(crate) drawn: Option<crate::board::Drawn>,
     pub painter: TerminalPainter,
     pub open: bool,
     pub font: crate::settings::font::TerminalFont,
     pub compact: bool,
+    pub(crate) margin: crate::input_geometry::TerminalMargin,
     pub size: Option<ConnectOptions>,
+    /// The size a Herdr 2 space's worker was sent last (`core_size.rs`).
+    pub(crate) core_size: Option<core_size::CoreSize>,
     /// Last focus report, scoped to the connection generation and server boot.
     pub(crate) surface_focus: Option<(u64, String, bool)>,
     pub(crate) surface_reclaim: Option<surface::Reclaim>,
@@ -40,6 +50,8 @@ pub(crate) struct TerminalView {
     /// Background (`retained.rs`).
     pub(crate) retained: Option<retained::RetainedFrame>,
     pub input: crate::terminal_input::TerminalInput,
+    /// The pane this view waits for while it has no frame (`loading.rs`).
+    pub(crate) loading: Option<loading::Loading>,
     pub geometry: crate::input_geometry::InputGeometry,
     /// The cell at the font's own size, while the tab is drawn smaller.
     pub(crate) own_size: own_size::OwnSize,
@@ -64,11 +76,16 @@ pub(crate) struct TerminalView {
     pub(crate) wheel: crate::upstream::wheel::WheelAccumulator,
     /// The surface shown and the wheel scrolling drawn between its rows.
     pub(crate) presentation: crate::upstream::presentation::Presentation,
+    /// The pane that just took typing, while Settings has the pulse on.
+    pub(crate) typing_pulse: typing_pulse::TypingPulse,
     /// #139: the cursor drawn last, to tell the SDK when it moved.
     pub(crate) input_indicator: crate::input_indicator::CursorWatch,
     /// The Herdr 2 spaces this view last listed while connected: the
     /// sidebar keeps them while there is no connected session.
     pub(crate) listed: crate::shell::herdr2_frame::sidebar::Listed,
+    /// The dial in flight is a tap on a row of `listed`, kept from a link
+    /// that ended (`herdr2_frame/changed_core.rs`).
+    pub(crate) kept_row_dial: bool,
     /// Attempts to dial this Herdr 2 view again since its link ended.
     pub(crate) redial: crate::core_redial::Redial,
     /// Opened by `launch_restore/auto_connect.rs`, not by the user, until the
@@ -91,11 +108,19 @@ impl TerminalView {
             return;
         }
         if let Some(core) = &self.core {
+            // An ended session has no terminal to size, and the refusal would
+            // replace the reason it ended with.
+            if core.finished() {
+                return;
+            }
             if let Ok(size) =
                 sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
             {
                 match core.send(crate::core::Command::Resize(size)) {
-                    Ok(()) => self.size = Some(options),
+                    Ok(()) => {
+                        self.size = Some(options);
+                        self.note_core_size(options);
+                    }
                     Err(e) => self.live.status = e.to_string(),
                 }
             }
@@ -237,6 +262,7 @@ impl Smoke {
                 ConnectOptions::default(),
             )
             .map_err(routed)
+            .inspect(|_| crate::settings::key_memory::accepted(&target))
         });
         cx.spawn(async move |weak, cx| {
             let result = work.await;
@@ -266,9 +292,13 @@ impl Smoke {
         crate::qa_ax::input::drain(&self.observation);
         // A qa.state counter or the mock peer moved: publish it (QA only).
         crate::qa_ax::refresh_if_wanted(cx);
+        if self.terminal.typing_pulse.take_undrawn() {
+            cx.notify();
+        }
         // L66: Herdr's answer to where a pressed address ends.
         self.poll_link_resolve(cx);
         self.poll_url_card(cx);
+        self.poll_resume_offer(cx);
         let mut pending = self
             .board
             .hidden
@@ -287,6 +317,7 @@ impl Smoke {
         }
         self.poll_hidden(cx);
         self.poll_removed_space(cx);
+        self.poll_changed_core(cx);
         self.poll_core_redial(cx);
         self.poll_launch_restore(cx);
         for hidden in self.board.hidden.values_mut() {
@@ -301,13 +332,11 @@ impl Smoke {
             // The Hosts list does not disconnect the current host. Keep draining its
             // reader exactly as a hidden host is, so a notification that arrives
             // while the terminal is closed is delivered now instead of aging out.
-            if let Some(mut live) = self.terminal.link.take_update() {
-                live.clipboard.clear();
-                self.terminal.live = live;
-                self.terminal.note_listed();
-                crate::board::finish_navigation(&mut self.terminal);
+            if let Some(changed) = self.terminal.take_undrawn_update() {
                 self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             }
             return;
         }
@@ -318,6 +347,7 @@ impl Smoke {
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
             self.terminal.live = live;
+            self.terminal.drawn = None;
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
@@ -326,6 +356,7 @@ impl Smoke {
         } else if self.terminal.input.stalled() {
             self.flush_terminal();
         }
+        self.poll_loading(std::time::Instant::now(), cx);
     }
     pub(crate) fn terminal_paint_callback(
         &self,
@@ -353,6 +384,7 @@ impl Smoke {
                     let theme_key = this.theme_key();
                     let owns_text = !this.settings_modal && this.terminal_owns_text_input();
                     let keys_elsewhere = this.keys_elsewhere(window, cx);
+                    let cursor_active = window.is_window_active() && this.terminal_focus.is_focused(window);
                     let theme = this.terminal_theme();
                     let ground = theme.background;
                     let terminal = &mut this.terminal;
@@ -360,8 +392,9 @@ impl Smoke {
                     terminal.painter.set_appearance(font_size,line_height,theme);
                     terminal.painter.set_face_options(terminal.font.options());
                     terminal.painter.keys_elsewhere = keys_elsewhere;
+                    terminal.painter.set_cursor_active(cursor_active);
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
-                    terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
+                    terminal.geometry = crate::input_geometry::InputGeometry::with_margin(bounds, cell_width, line_height, terminal.margin);
                     terminal.canvas_bounds = Some(bounds);
                     let shown = terminal.coherent_frame();
                     let retained = terminal.retained_frame(selection);
@@ -378,12 +411,15 @@ impl Smoke {
                         cell_width_px: (own_width*window.scale_factor()).round() as u32,
                         cell_height_px: (own_height*window.scale_factor()).round() as u32,
                     };
+                    let (options, exact) = terminal.core_options(options, shown.is_some());
                     if viewport.width >= gpui::px(own_width)
                         && viewport.height >= gpui::px(own_height)
                     {
                         let resized = terminal.size != Some(options);
                         // A step of the app zoom sends one size, once the last step settled.
-                        if terminal.size.is_none() || !this.text_scale.holds_resize() {
+                        // The Changes view only looks: its hidden keyboard resizes nothing.
+                        let held = this.text_scale.holds_resize() || this.shell.changes.is_open();
+                        if exact && (terminal.size.is_none() || !held) {
                             terminal.resize_if_ready(options);
                         }
                         if let Some((snapshot, surface)) = shown.as_ref()
@@ -672,6 +708,8 @@ impl Smoke {
                     .child(crate::shell::swipe::coast_stop("terminal-coast"))
                     .child(self.terminal_wheel_canvas(cx))
                     .children(self.jump_to_bottom_buttons(cx))
+                    .children(self.loading_notice(cx))
+                    .children(self.render_terminal_empty_state(cx))
                     // Last, so no other child's hitbox lies over it.
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::TERMINAL_INPUT,
@@ -697,3 +735,7 @@ impl Smoke {
 #[cfg(test)]
 #[path = "terminal_view_tests/design.rs"]
 mod design_tests;
+
+#[cfg(test)]
+#[path = "terminal_view_tests/loading.rs"]
+mod loading_tests;

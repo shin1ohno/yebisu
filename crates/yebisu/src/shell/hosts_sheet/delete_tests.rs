@@ -466,3 +466,98 @@ fn delete_waits_for_a_running_job_and_ignores_an_unsaved_host(cx: &mut TestAppCo
         );
     });
 }
+
+/// Issue 1161: a host whose reconnect failed is deleted. Its error leaves the
+/// sidebar and the launch record, and a late answer of its last dial does not
+/// bring it back.
+#[gpui::test]
+fn issue_1161_a_deleted_host_leaves_no_failed_row(cx: &mut TestAppContext) {
+    use crate::shell::sidebar::model::{HostLink, OfflineReason};
+    const REFUSED: &str = "Connection refused";
+    let refused = || crate::Error::Ssh(REFUSED.into());
+    for shown in [true, false] {
+        let (view, cx) = window(cx, &[A, B]);
+        let (generation, inbox) = view.update(cx, |this, _| {
+            this.select_host(B);
+            this.terminal.open = true;
+            let generation = this.terminal.link.reset();
+            this.terminal.link.install(generation, Err(refused()));
+            if let Some(live) = this.terminal.link.take_update() {
+                this.terminal.live = live;
+            }
+            (generation, this.terminal.link.inbox.clone())
+        });
+        view.update(cx, |this, cx| {
+            if !shown {
+                this.select_host(A);
+                this.terminal.open = true;
+            }
+            this.shell.herdr2.confirm_session(B, "space-1");
+            let row = this
+                .sidebar_rows("")
+                .hosts
+                .into_iter()
+                .find(|entry| entry.host == B)
+                .unwrap_or_else(|| panic!("B has a row"));
+            assert_eq!(
+                row.link,
+                HostLink::Offline(OfflineReason::HerdrNotRunning),
+                "the failed reconnect shows"
+            );
+            let record = this.launch_snapshot();
+            assert!(
+                record
+                    .selected
+                    .iter()
+                    .chain(&record.others)
+                    .any(|e| e.host == B),
+                "{record:?}"
+            );
+
+            this.hosts_ask_delete(B, cx);
+            this.hosts_confirm_delete(cx);
+            // The dial that was under way answers after the delete.
+            this.terminal.link.install(generation, Err(refused()));
+            if let Ok(mut live) = inbox.lock() {
+                live.status = REFUSED.into();
+                live.dirty = true;
+            }
+            this.apply_setup_result(Ok(Reply::Deleted(
+                SavedHosts {
+                    targets: vec![A.into()],
+                    selected: A.into(),
+                    names: Default::default(),
+                    ssh_options: Default::default(),
+                },
+                B.into(),
+            )));
+            this.poll_terminal(cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |this, _| {
+            let rows = this.sidebar_rows("");
+            assert!(rows.hosts.iter().all(|entry| entry.host != B));
+            assert!(!format!("{:?}", rows.rows).contains(B), "{:?}", rows.rows);
+            assert!(!this.terminal.live.status.contains(REFUSED));
+            let record = this.launch_snapshot();
+            assert!(
+                record
+                    .selected
+                    .iter()
+                    .chain(&record.others)
+                    .all(|e| e.host != B),
+                "{record:?}"
+            );
+            // Added again: a host like any other that is not connected.
+            this.setup.hosts.push(B.into());
+            let row = this
+                .sidebar_rows("")
+                .hosts
+                .into_iter()
+                .find(|entry| entry.host == B)
+                .unwrap_or_else(|| panic!("B has a row again"));
+            assert_eq!(row.link, HostLink::Offline(OfflineReason::NotConnected));
+            assert_eq!(this.shell.herdr2.selected_session(B), "default");
+        });
+    }
+}

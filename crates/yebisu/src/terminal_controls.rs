@@ -1,3 +1,5 @@
+pub(crate) mod unfinished;
+
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     actions::herdr_keys::Route, app::Smoke, settings_pages::toolbar_sync::ToolbarSetting,
@@ -244,9 +246,16 @@ impl Smoke {
         }, "terminal":match &event.destination.target { crate::terminal::InputTarget::Pane(id) | crate::terminal::InputTarget::Popup(id) => id },
         "mouse_kind":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { kind, .. } => Some(format!("{kind:?}")), _ => None },
         "lines":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { lines, .. } => Some(*lines), _ => None }});
+        let typed = crate::terminal_view::typing_pulse::typed_pane(&event);
+        let sent = event.clone();
         if !self.terminal.input.queue(event) {
             self.terminal.live.status = "Input refused: disconnected or queue full".into();
             return false;
+        }
+        self.shell.resume_offer.sent(&sent);
+        if let Some(pane) = typed {
+            let now = std::time::Instant::now();
+            self.terminal.typing_pulse.typed(pane, now);
         }
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
@@ -311,6 +320,15 @@ impl Smoke {
             },
             "down",
         );
+        if !self
+            .actions
+            .held_key
+            .down(&event.keystroke.key, event.is_held)
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if self.terminal_focus.is_focused(window) && is_settings_shortcut(&event.keystroke) {
             if !event.is_held {
                 self.open_settings_from_shortcut(window, cx);
@@ -495,6 +513,17 @@ impl Smoke {
             }
             Route::Native | Route::Terminal | Route::Replay => None,
         };
+        // A mod's own keys come after every binding of the host and the app.
+        if command.is_none()
+            && !event.is_held
+            && matches!(route, Route::Native | Route::Terminal)
+            && self.run_mod_key(&event.keystroke)
+        {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if !matches!(route, Route::Consume(_) | Route::Replay)
             && event.keystroke.modifiers.platform
             && (!self.actions.herdr_prefix || event.keystroke.modifiers.number_of_modifiers() == 1)
@@ -728,6 +757,7 @@ impl Smoke {
             },
             "up",
         );
+        self.actions.held_key.up(&event.keystroke.key);
         if self.end_closing_press(&event.keystroke.key) {
             cx.stop_propagation();
             return;

@@ -53,7 +53,11 @@ fn tap_plus(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<(usize, Eve
     cx.simulate_click(plus.center(), Modifiers::none());
     cx.run_until_parked();
     let events = view.update(cx, |this, _| this.shell.mod_view.events.drain());
-    events.iter().map(|e| (e.target, e.kind)).collect()
+    let events = events.iter().map(|e| (e.target, e.kind));
+    // The region was away while the line was down (#1155).
+    events
+        .filter(|(_, kind)| !matches!(kind, EventKind::Visible(_)))
+        .collect()
 }
 
 #[gpui::test]

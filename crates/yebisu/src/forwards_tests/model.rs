@@ -214,3 +214,49 @@ fn notices_reach_the_status_line(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A desktop port goes to an RDP app, not to Safari (review 9678141781).
+#[test]
+fn review_9678141781_a_desktop_port_opens_in_an_rdp_app() {
+    let listening = |remote, local| Forward {
+        host: HOST.into(),
+        remote: port(remote),
+        state: State::Listening {
+            local,
+            nobody_yet: false,
+        },
+        last_local: Some(local),
+        worker: None,
+    };
+    assert_eq!(
+        listening(3389, 52311).url().as_deref(),
+        Some("rdp://full%20address=s:127.0.0.1:52311")
+    );
+    // Only the host's own port decides, never the port on this iPad.
+    assert_eq!(
+        listening(3000, 3389).url().as_deref(),
+        Some("http://127.0.0.1:3389/")
+    );
+
+    let (mut forwards, _) = forwards(Fake::default());
+    forwards.entries.push(listening(3389, 3389));
+    forwards.entries.push(listening(3000, 3000));
+    let desktop = Some((
+        "rdp://full%20address=s:127.0.0.1:3389".to_owned(),
+        Some(DESKTOP_HINT),
+    ));
+    assert_eq!(forwards.open(HOST, 3389), desktop);
+    // iPadOS says nothing when no such app is installed, so the words stay.
+    assert_eq!(forwards.open(HOST, 3389), desktop);
+    // Safari's own hint was not used up.
+    assert_eq!(
+        forwards.open(HOST, 3000),
+        Some(("http://127.0.0.1:3000/".into(), Some(OPEN_HINT)))
+    );
+    assert!(DESKTOP_HINT.contains("RDP app"), "{DESKTOP_HINT}");
+
+    let mut on_mac = Forwards::new(true);
+    on_mac.entries.push(listening(3389, 3389));
+    let hint = on_mac.open(HOST, 3389).and_then(|(_, hint)| hint);
+    assert_eq!(hint, Some(DESKTOP_HINT_ON_MAC), "no forward pauses there");
+}

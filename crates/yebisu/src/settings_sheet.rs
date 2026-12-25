@@ -6,6 +6,20 @@ pub(crate) use view::{
 use crate::app::Smoke;
 use gpui::{Context, Window};
 
+#[cfg(test)]
+thread_local! {
+    /// How often `installed_families` ran on this thread.
+    static FAMILY_LISTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The families the Fonts page offers. It reads every installed font, so it
+/// never runs at launch or on the UI thread (issue 1304).
+fn installed_families(text_system: &gpui::TextSystem, shown: bool) -> Vec<String> {
+    #[cfg(test)]
+    FAMILY_LISTS.with(|lists| lists.set(lists.get() + 1));
+    view::family::offered(text_system, text_system.all_font_names(), shown)
+}
+
 impl Smoke {
     pub(crate) fn install_settings_shortcut(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.settings_shortcut.is_some() {
@@ -60,9 +74,9 @@ impl Smoke {
             self.settings_fonts_loading = true;
             let shown = self.settings_family.shown;
             let text_system = cx.text_system().clone();
-            let work = cx.background_executor().spawn(async move {
-                view::family::offered(&text_system, text_system.all_font_names(), shown)
-            });
+            let work = cx
+                .background_executor()
+                .spawn(async move { installed_families(&text_system, shown) });
             cx.spawn(async move |weak, cx| {
                 let fonts = work.await;
                 let _ = weak.update(cx, |this, cx| {

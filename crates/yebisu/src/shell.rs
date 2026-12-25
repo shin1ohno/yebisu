@@ -8,6 +8,7 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod changes;
 pub(crate) mod close_ask;
 pub(crate) mod close_items;
 pub(crate) mod compose_sheet;
@@ -16,6 +17,8 @@ pub(crate) mod disconnect;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
 pub(crate) mod entry_points;
+#[cfg(test)]
+pub(crate) mod field_mark_tests;
 pub(crate) mod filter;
 pub(crate) mod fit;
 pub(crate) mod footer;
@@ -28,8 +31,12 @@ pub(crate) mod host_menus;
 pub(crate) mod hosts_sheet;
 pub(crate) mod inbox;
 pub(crate) mod key_band;
+pub(crate) mod menu_hover;
 pub(crate) mod mod_dock;
+pub(crate) mod mod_panels;
+pub(crate) mod mod_windows;
 pub(crate) mod mods;
+pub(crate) mod mods_list;
 pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
 pub(crate) mod pane_controls;
@@ -38,6 +45,7 @@ pub(crate) mod qa_strip;
 pub(crate) mod rail;
 pub(crate) mod rail_badges;
 pub(crate) mod rename;
+pub(crate) mod resume_offer;
 pub(crate) mod scroll_indicator;
 pub(crate) mod search;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
@@ -169,6 +177,8 @@ pub(crate) struct ShellState {
     pub(crate) search: search::SearchState,
     pub(crate) rename: rename::RenameState,
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
+    pub(crate) changes: changes::ChangesState,
+    pub(crate) resume_offer: resume_offer::ResumeOfferState,
     /// Herdr 2's Close Pane question and Resize mode (N panes).
     pub(crate) panes: pane_controls::PaneControlsState,
     /// The question before a tab or a terminal closes (F25, F26).
@@ -179,6 +189,9 @@ pub(crate) struct ShellState {
     pub(crate) tab_strip: tab_row::reveal::TabStrip,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
+    pub(crate) mod_windows: mod_windows::ModWindows,
+    /// Which mod the dock shows, for each space.
+    pub(crate) mod_panels: mod_panels::Panels,
     // The official app's features (docs/parity.md), one field per stream.
     /// Settings › Key bar while it is open.
     pub(crate) key_rows: crate::settings_sheet::KeyRowsView,

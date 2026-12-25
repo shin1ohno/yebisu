@@ -12,7 +12,7 @@ use text_end::path_like;
 pub(super) use text_end::{address_end, windows_path};
 
 /// The longest address accepted, the bound the fork's `WebUrl` keeps.
-const MAX_URL_BYTES: usize = 8192;
+pub(super) const MAX_URL_BYTES: usize = 8192;
 
 /// The schemes read from plain text as web addresses.
 const WEB_SCHEMES: [&str; 2] = ["http://", "https://"];
@@ -86,7 +86,7 @@ fn address_starts(text: &str) -> Vec<(usize, &'static str)> {
 }
 
 /// Whether `c` ends a word of printed text.
-fn separates(c: char) -> bool {
+pub(super) fn separates(c: char) -> bool {
     c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\'' | '`')
 }
 

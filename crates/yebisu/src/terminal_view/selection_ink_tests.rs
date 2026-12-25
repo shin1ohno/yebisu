@@ -127,6 +127,10 @@ fn issue_357_selected_text_is_readable_in_every_color() {
                             .iter()
                             .fold(ground, |ground, tint| blend(ground, tint.color(&theme)));
                         let ink = inks.of(index, cell, &theme);
+                        if concealed(cell, &theme) {
+                            assert_eq!(ink, ground, "a tint revealed {cell:?} {tints:?}");
+                            continue;
+                        }
                         let shown = ratio(ink, ground);
                         assert!(
                             shown >= 2.999,
@@ -160,7 +164,8 @@ fn issue_357_text_outside_the_selection_and_concealed_text_keep_their_colors() {
         tint: Tint::Selection,
     }];
     let inks = Inks::new(&frame, &selection, &whole(&frame), &theme);
-    assert_eq!(inks.of(0, &dark, &theme), theme.palette[8]);
+    // Its own is what it is drawn in: readable on its background (issue 173).
+    assert_eq!(inks.of(0, &dark, &theme), cell_colors(&dark, &theme).0);
     assert_eq!(inks.of(1, &dark, &theme), theme.foreground);
     // The cell's own background would show on the tint.
     assert_eq!(
@@ -189,11 +194,11 @@ fn issue_357_a_drawing_keeps_its_color_in_a_selection() {
     let frame = row(vec![line.clone(), hidden.clone()]);
     let selection = over_all(&frame, &[Tint::Selection]);
     let inks = Inks::new(&frame, &selection, &whole(&frame), &theme);
-    assert_eq!(inks.drawing(0, &line, &theme), theme.palette[8]);
+    assert_eq!(inks.of(0, &line, &theme), theme.palette[8]);
     let ground = blend(theme.background, Tint::Selection.color(&theme));
-    assert_eq!(inks.drawing(1, &hidden, &theme), ground);
+    assert_eq!(inks.of(1, &hidden, &theme), ground);
     theme.selected.foreground = Some(0xffffff);
-    assert_eq!(inks.drawing(0, &line, &theme), 0xffffff, "the theme's own");
+    assert_eq!(inks.of(0, &line, &theme), 0xffffff, "the theme's own");
 }
 
 /// The colours that reach the window: the glyphs, and an underline with them.
@@ -236,7 +241,13 @@ fn issue_357_the_selected_glyph_and_its_underline_are_painted_readable(cx: &mut 
         .size_full()
     });
     let theme = Theme::default();
-    let (own, readable) = (rgb(theme.palette[8]), rgb(theme.foreground));
+    let dark = CellData {
+        fg: PALETTE | 8,
+        ..cell("x")
+    };
+    let own = rgb(cell_colors(&dark, &theme).0);
+    let readable = rgb(theme.foreground);
+    assert_ne!(own, readable);
     assert_eq!(painter.borrow().painted_text, [(0, own), (1, readable)]);
     for (x, ink) in [(0., own), (10., readable)] {
         let cell = Bounds::new(point(px(x), px(0.)), size(px(10.), px(20.)));

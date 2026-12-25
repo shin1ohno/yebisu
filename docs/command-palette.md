@@ -14,6 +14,11 @@ prefixes and then substrings; availability breaks a score tie. Disabled rows
 stay selectable and explain why they cannot run. A successful action closes the
 palette, while a refused action keeps the field and its reason visible.
 
+`telnet <address> [port]` is the one text that is not a command: on a connected
+Herdr 2 host it offers a tab that runs telnet there. The address and port go to
+herdr-core as separate words, never through a shell, an address that starts with
+`-` is refused, and the row says that the way from the host on is not encrypted.
+
 Local checks and Simulator acceptance must observe the painted session and its
 field as well as the receiving peer, focus and fresh terminal input after close.
 A Simulator pass is not physical keyboard or IME proof. The owner device

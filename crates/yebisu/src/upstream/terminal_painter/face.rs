@@ -48,13 +48,16 @@ impl TerminalPainter {
         self.cell_font(font, glyphs::style(modifier))
     }
 
+    /// Called once for each window frame, before its panes are painted.
     pub fn set_appearance(&mut self, font_size: f32, cell_height: f32, theme: Theme) {
+        self.images.begin_frame();
         if self.font_size != font_size || self.cell_height != cell_height || self.theme != theme {
             self.font_size = font_size;
             self.cell_height = cell_height;
             self.theme = theme;
             self.glyphs.clear();
             self.cell_width = None;
+            self.line_metrics = None;
         }
     }
 
@@ -86,6 +89,7 @@ impl TerminalPainter {
         if self.config.as_ref() != Some(font) {
             self.glyphs.clear();
             self.cell_width = None;
+            self.line_metrics = None;
             self.config = Some(font.clone());
         }
     }

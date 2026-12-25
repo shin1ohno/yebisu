@@ -12,10 +12,24 @@ use sheprd_client::{Client, protocol::ClientMessage};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+#[path = "mod_dock_tests/gallery.rs"]
+mod gallery;
 #[path = "mod_dock_tests/input.rs"]
 mod input;
+#[path = "mod_dock_tests/loading.rs"]
+mod loading;
+#[path = "mod_dock_tests/look.rs"]
+mod look;
+#[path = "mod_dock_tests/panels.rs"]
+mod panels;
 #[path = "mod_dock_tests/refusal.rs"]
 mod refusal;
+#[path = "mod_dock_tests/reports.rs"]
+mod reports;
+#[path = "mod_dock_tests/spaces.rs"]
+mod spaces;
+#[path = "mod_dock_tests/text.rs"]
+mod text;
 
 /// A Herdr 1 terminal on the private peer, drawn in the frame at 1376x1032.
 fn terminal(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
@@ -180,15 +194,14 @@ fn borders(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<gpui::Hsla> 
     })
 }
 
-/// herdr-app #362: the accent border says where typing goes, so no pane has
-/// it while a mod or a sheet has the keyboard; it comes back with it.
-#[gpui::test]
-fn issue_362_no_pane_has_the_focus_border_while_a_mod_has_the_keyboard(cx: &mut TestAppContext) {
-    let (view, cx) = terminal(cx);
-    let accent: gpui::Hsla = gpui::rgb(0x88c0d0).into();
-    let slate: gpui::Hsla = gpui::rgb(0x4c566a).into();
+/// The border of the pane typing goes to, and of any other.
+fn edges() -> [gpui::Hsla; 2] {
+    [0x88c0d0, 0x4c566a].map(|color| gpui::rgb(color).into())
+}
+
+/// Two panes side by side, the first focused.
+fn split(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, _| {
-        this.install_mod_scene(Fixture::Form.adopt());
         let shown = this.terminal.live.surface.as_deref();
         let mut surface = shown.cloned().unwrap_or_else(|| panic!("surface"));
         let frame = &surface.frame;
@@ -200,6 +213,16 @@ fn issue_362_no_pane_has_the_focus_border_while_a_mod_has_the_keyboard(cx: &mut 
             Err(_) => panic!("inbox"),
         }
     });
+}
+
+/// herdr-app #362: the accent border says where typing goes, so no pane has
+/// it while a mod or a sheet has the keyboard; it comes back with it.
+#[gpui::test]
+fn issue_362_no_pane_has_the_focus_border_while_a_mod_has_the_keyboard(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    let [accent, slate] = edges();
+    view.update(cx, |this, _| this.install_mod_scene(Fixture::Form.adopt()));
+    split(&view, cx);
     assert_eq!(borders(&view, cx), [accent, slate], "typing goes to pane 1");
     let field = cx
         .debug_bounds("mod-node-2")
@@ -232,4 +255,88 @@ fn issue_362_no_pane_has_the_focus_border_while_a_mod_has_the_keyboard(cx: &mut 
     assert_eq!(borders(&view, cx), [accent, slate], "the search closed");
     view.update(cx, |this, cx| assert!(this.open_hosts(cx)));
     assert_eq!(borders(&view, cx), [slate, slate], "Hosts has the keys");
+}
+
+/// A view of 1,801 nodes is decoded once, after the call that asked for
+/// it, and never again to draw it.
+#[gpui::test]
+fn issue_1024_a_large_mod_view_is_decoded_once_and_off_the_ui_thread(cx: &mut TestAppContext) {
+    let decoded = || crate::mod_view::DECODED.with(std::cell::Cell::get);
+    let (view, cx) = terminal(cx);
+    let before = decoded();
+    view.update(cx, |this, cx| {
+        this.load_mod_fixture("large".into(), cx);
+        assert!(this.shell.mod_view.scene.is_none());
+        assert_eq!(decoded(), before, "the UI thread decoded the view");
+    });
+    cx.run_until_parked();
+    let nodes = view.read_with(cx, |this, _| {
+        let state = &this.shell.mod_view;
+        assert_eq!(state.error, None);
+        state.scene.as_ref().map_or(0, |scene| scene.nodes.len())
+    });
+    assert_eq!(nodes, 1 + 600 * 3);
+    let frames = view.read_with(cx, |this, _| this.find_handoff.frames);
+    for _ in 0..10 {
+        redraw(&view, cx);
+    }
+    let drawn = view.read_with(cx, |this, _| this.find_handoff.frames) - frames;
+    assert!(drawn >= 10, "only {drawn} redraws");
+    assert!(cx.debug_bounds("mod-node-1").is_some(), "the view is drawn");
+    assert_eq!(decoded(), before + 1);
+}
+
+/// herdr-app #362: Find, a rename and the command palette take the keyboard
+/// too; each gives the border back when it closes.
+#[gpui::test]
+fn issue_362_no_pane_has_the_focus_border_while_a_field_has_the_keyboard(cx: &mut TestAppContext) {
+    use crate::shell::rename::{FieldDismiss, FieldRestored, RenameAnchor, tests as rename};
+    let (view, cx) = terminal(cx);
+    let fake = rename::install_fake(&view, cx);
+    let [accent, slate] = edges();
+    cx.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |this, cx| this.terminal_focus.focus(window, cx));
+    });
+    split(&view, cx);
+    // This peer has no copy search; Find opens only on a host that has.
+    view.update(cx, |this, _| {
+        let search = String::from("pane.copy_search");
+        this.terminal.live.methods.push(search.clone());
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => live.methods.push(search),
+            Err(_) => panic!("inbox"),
+        }
+    });
+    assert_eq!(borders(&view, cx), [accent, slate], "typing goes to pane 1");
+    cx.update(|window, cx| view.update(cx, |this, cx| this.open_find(window, cx)));
+    assert!(view.read_with(cx, |this, _| this.find.is_some()), "Find");
+    assert_eq!(borders(&view, cx), [slate, slate], "Find has the keys");
+    cx.update(|window, cx| view.update(cx, |this, cx| this.close_find(window, cx)));
+    assert_eq!(borders(&view, cx), [accent, slate], "Find closed");
+    // The rename field is native: the window focus stays on the terminal.
+    rename::opened(
+        &view,
+        &fake,
+        cx,
+        rename::space("w1"),
+        RenameAnchor::SpaceRow,
+    );
+    assert_eq!(
+        borders(&view, cx),
+        [slate, slate],
+        "the rename has the keys"
+    );
+    rename::close(&fake, cx, FieldDismiss::Escape, FieldRestored::Text);
+    assert_eq!(borders(&view, cx), [accent, slate], "the rename closed");
+    // The palette acts on the focused pane, which stays marked (#1351).
+    for open in [true, false] {
+        cx.update(|window, cx| {
+            let toggled = view.update(cx, |this, cx| this.toggle_palette(window, cx));
+            assert!(toggled.is_ok(), "{toggled:?}");
+        });
+        let now = view.read_with(cx, |this, _| this.actions.palette.is_open());
+        assert_eq!(now, open);
+        assert_eq!(borders(&view, cx), [accent, slate], "palette open: {open}");
+    }
 }

@@ -8,11 +8,15 @@ const LABEL: &str = "Copy setup command";
 const DETAIL: &str = "Paste the command into a terminal on the host once, or add the line to ~/.ssh/authorized_keys.";
 
 /// The command for `line`, the key's `authorized_keys` line. A file whose
-/// last line has no end keeps that line, and nothing in the file is lost.
+/// last line has no end keeps that line, and nothing in the file is lost; one
+/// its owner may only read is made writable first, as `ssh` wants it.
+///
+/// No shell can read more than the key in it: a key has no quote or
+/// backslash, and only its comment could, where neither matters.
 pub(super) fn command(line: &str) -> String {
-    let line = line.trim().replace('\'', r"'\''");
+    let line = line.trim().replace(['\'', '\\'], "");
     format!(
-        "mkdir -p -m 700 ~/.ssh && printf '\\n%s\\n' '{line}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+        "mkdir -p -m 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && printf '\\n%s\\n' '{line}' >> ~/.ssh/authorized_keys"
     )
 }
 

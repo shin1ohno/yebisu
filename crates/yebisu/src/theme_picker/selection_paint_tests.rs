@@ -68,7 +68,11 @@ fn count(quads: &[Background], colour: u32) -> usize {
 #[gpui::test]
 fn only_highlighted_dark_text_changes_its_colour(cx: &mut TestAppContext) {
     let theme = Theme::default();
-    let comment = theme.palette[8];
+    let comment = CellData {
+        fg: 0x0100_0008,
+        ..cell("a")
+    };
+    let comment = cell_colors(&comment, &theme).0;
     assert_eq!(count(&drawn(theme.clone(), None, cx), comment), 2);
     // A search match hides the comment's grey as a selection does.
     for tint in [Tint::Match, Tint::Selection] {

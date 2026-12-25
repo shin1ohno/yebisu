@@ -126,3 +126,97 @@ fn a_saved_space_with_no_server_still_waits_for_a_second_poll() {
         "its layout file goes with it"
     );
 }
+
+/// The bytes a dropped connection leaves: the last row has no end.
+const CUT: &[u8] = b"[\"default\",[\"c0ffee\",[],1]]\n[\"space-1795510128787\",[\"beef\",[{\"addr";
+
+fn saved_spaces(store: &Store) -> Vec<String> {
+    store::sessions(store.root(), HOST).unwrap_or_else(|e| panic!("sessions: {e}"))
+}
+
+#[test]
+fn issue_1286_a_list_cut_short_removes_no_saved_space() {
+    let space = "space-1795510128787".to_owned();
+    // A row without an end, a row missing at a clean line end, a sign that
+    // the host cut its own list, text that is no row, and the names-only list.
+    let outputs: [&[u8]; 5] = [
+        CUT,
+        b"[\"default\",[\"c0ffee\",[],1]]\n",
+        b"[\"default\",[\"c0ffee\",[],1]]\n\"cut\"\n",
+        b"[\"default\",[\"c0ffee\",[],1]]\nWelcome!\n\"end\"\n",
+        b"\0default\0",
+    ];
+    for (index, output) in outputs.into_iter().enumerate() {
+        let store = Store::new(&format!("cut{index}"));
+        store.save(&space);
+        let list = SessionList::default();
+        for _ in 0..3 {
+            poll(&list, &store, Some(output));
+            assert!(
+                rows(&list).contains(&(space.clone(), false)),
+                "output {index}: {:?}",
+                rows(&list)
+            );
+            assert_eq!(saved_spaces(&store), [space.as_str()], "output {index}");
+        }
+        // Polls that could not see it are no proof that its server is gone.
+        poll(&list, &store, Some(OUTPUT));
+        assert_eq!(saved_spaces(&store), [space.as_str()], "output {index}");
+    }
+}
+
+#[test]
+fn issue_1286_a_running_space_with_no_layout_stays_when_the_list_is_cut() {
+    let store = Store::new("run");
+    let list = SessionList::default();
+    let running = b"[\"default\",[\"c0ffee\",[],1]]\n[\"build\",[\"beef\",[{\"address\":\"t1\",\"state\":\"live\"}],2]]\n\"end\"\n";
+    poll(&list, &store, Some(running));
+    assert!(rows(&list).contains(&("build".to_owned(), true)));
+    poll(
+        &list,
+        &store,
+        Some(b"[\"default\",[\"c0ffee\",[],1]]\n[\"bui"),
+    );
+    assert!(rows(&list).contains(&("build".to_owned(), false)));
+    let tabs = |list: &SessionList| {
+        list.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .discovery
+            .rows
+            .iter()
+            .flatten()
+            .filter(|row| row.name == "build")
+            .map(|row| row.tabs.len())
+            .sum::<usize>()
+    };
+    assert_eq!(tabs(&list), 1, "the row keeps what was last known");
+    // A whole list without it says that it is gone.
+    poll(
+        &list,
+        &store,
+        Some(b"[\"default\",[\"c0ffee\",[],1]]\n\"end\"\n"),
+    );
+    assert_eq!(rows(&list), default_only());
+}
+
+/// A startup file on the host that prints (a greeting in .bashrc) is no part of
+/// the list: its spaces that are gone must still leave.
+#[test]
+fn issue_1286_a_greeting_before_the_list_keeps_no_space_that_is_gone() {
+    let space = "space-1795510128787".to_owned();
+    let lists: [&[u8]; 2] = [
+        b"Welcome!\n[\"motd\",null]\n\n\"begin\"\n[\"default\",[\"c0ffee\",[],1]]\n\"end\"\n",
+        b"Welcome!\n\0default\0\0",
+    ];
+    for (index, output) in lists.into_iter().enumerate() {
+        let store = Store::new(&format!("motd{index}"));
+        store.save(&space);
+        let list = SessionList::default();
+        for _ in 0..3 {
+            poll(&list, &store, Some(output));
+        }
+        let names: Vec<_> = rows(&list).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["default"], "output {index}");
+        assert!(saved_spaces(&store).is_empty(), "output {index}");
+    }
+}

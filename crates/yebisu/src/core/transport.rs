@@ -4,7 +4,7 @@
 //! start's bootstrap runs over the same pinned SSH dial (`dial.rs`), so a
 //! host without pins is refused over ET as over SSH. Device only: host
 //! tests drive `et/transport.rs` with a fake client.
-use super::{clipboard, dial, ssh_stream};
+use super::{clipboard, dial, ssh_stream, start_failure};
 use crate::et::{
     destination,
     registry::{self, Revisions},
@@ -26,8 +26,9 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
     }
     // Through the saved route for a host with jumps, as the dial goes.
     crate::shell::hosts_sheet::connect_scan::check(host)?;
-    let command = sheprd_client::core_connect_command(session)
-        .map_err(|e| crate::Error::Ssh(e.to_string()))?;
+    let script = super::remote_core::connect_script(session)?;
+    // One command line for etserver, whatever starts it there.
+    let command = crate::remote_sh::command(&script);
     // Before the setting is read: a change of it, or the host's removal,
     // that comes later ends the session this dial starts, at its
     // registration (`et/registry.rs`, `register`).
@@ -65,26 +66,33 @@ pub(crate) fn connect(host: &str, session: &str) -> crate::Result<CoreBackend> {
         })
     };
     let dialed = et_transport::dial(&facts, &command, env, bootstrap, || {
-        dial::dial(host, &command)
+        dial::dial(host, &script)
     })?;
-    et_transport::core_over(dialed, clipboard::over, over_ssh, || {
-        dial::dial(host, &command)
-    })
+    et_transport::core_over(
+        dialed,
+        clipboard::over,
+        |dialed| over_ssh(host, dialed),
+        || dial::dial(host, &script),
+    )
 }
 
 /// Herdr 2 over an SSH exec channel, as every link was dialed before ET.
 fn over_ssh(
+    host: &str,
     (stream, tunnel): (std::os::unix::net::UnixStream, herdr_ssh::Tunnel),
 ) -> crate::Result<CoreBackend> {
     stream.set_read_timeout(Some(Duration::from_millis(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let stream = ssh_stream::SshStream { stream, tunnel };
-    #[cfg(not(target_abi = "sim"))]
-    {
-        super::connect_history_stream(stream, crate::history_device::active().is_some())
-    }
-    #[cfg(target_abi = "sim")]
-    clipboard::over(stream)
+    let hops = || crate::shell::hosts_sheet::stored_chain(host);
+    start_failure::start(stream, host, hops, |stream| {
+        #[cfg(not(target_abi = "sim"))]
+        {
+            super::connect_history_stream(stream, crate::history_device::active().is_some())
+        }
+        #[cfg(target_abi = "sim")]
+        clipboard::over(stream)
+    })
 }
 
 /// Whether the saved `host` is reached through jumps; unknown counts as

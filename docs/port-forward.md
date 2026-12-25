@@ -15,8 +15,8 @@ its own SSH connection and needs only `sshd`.
   the Shortcuts list's need a selected host (`Select a host first`).
 - The sheet asks for the **Remote port** (digits only, 1 to 65535). While it
   is open it reads the host's listening ports every 5 s and shows them as
-  chips (`:3000`); a chip puts its number in the field. Only port numbers are
-  shown; a host without `ss` and `lsof` shows no chips. **Forward** (or
+  chips (`:3000`), the 32 lowest at most, with a line that counts the rest; a
+  chip puts its number in the field. Only port numbers are shown; a host without `ss` and `lsof` shows no chips. **Forward** (or
   Return) starts the forward and closes the sheet; an input error keeps it
   open: `Port 3000 is already forwarded from this host.`, `At most 32 ports
   can be forwarded at once.`, `Enter a port number from 1 to 65535.`
@@ -32,6 +32,12 @@ its own SSH connection and needs only `sshd`.
   this iPad)` when the first-choice local port was taken, and
   `Port 3000 forward ended: {reason}`. The first Open of a process adds `Keep
   yebisu on screen beside Safari, or the forward pauses.`
+
+Open of remote port 3389 (a Windows desktop) goes to an RDP app instead, as
+`rdp://full%20address=s:127.0.0.1:<local>`, the form Microsoft documents for its
+iOS and macOS app. The status line then says `Opens in an RDP app such as
+Windows App.`, since iPadOS reports nothing when no app takes the address. yebisu
+draws no desktop itself; that would be the owner's decision.
 
 The first-choice local port is the remote port, or the remote port + 10000
 below 1024 (80 → 10080). Another app on the iPad holding it moves the forward

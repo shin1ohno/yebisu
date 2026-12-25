@@ -3,13 +3,16 @@ pub(crate) mod commit;
 mod delete;
 mod display;
 pub(crate) mod jump_lines;
+pub(crate) mod key_refused;
 pub(crate) mod mutants;
 pub(crate) mod pin_owners;
+pub(crate) mod reach;
 pub(crate) mod route_messages;
 pub(crate) mod routes;
 mod settings_file;
 pub(crate) mod settings_file_guard;
 pub(crate) mod ssh_options;
+pub(crate) mod suggestions;
 
 pub(crate) use delete::next_selection;
 pub(crate) use display::HostName;

@@ -6,6 +6,7 @@
 //! only on that row's host and space, and a row other than the selected
 //! host or the focused space lists its items disabled, with the reason.
 use super::agent_menu::AgentMenu;
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -78,6 +79,9 @@ impl Smoke {
                 {
                     let close = self.named_close_unavailable(&shown);
                     host_menus::refuse_document_items(&mut entries, &state, close);
+                }
+                if self.changes_target(&shown).is_none() {
+                    host_menus::refuse_changes(&mut entries);
                 }
                 (shown, entries)
             }
@@ -163,6 +167,7 @@ impl Smoke {
                         format!("sidebar-long-press-{}", item.name()).into(),
                     ))
                     .debug_selector(move || format!("sidebar-long-press-{}", item.name()))
+                    .menu_hover(entry.enabled)
                     .min_h(px(ITEM_HEIGHT))
                     .px(px(metric::INSET))
                     .flex()
@@ -171,6 +176,9 @@ impl Smoke {
                     .text_color(rgb(if entry.enabled { color::TEXT } else { 0x6b7080 }))
                     .child(host_menus::long_press_label(item, &target))
                     .children(match item {
+                        MenuItemId::Space(SpaceMenuItem::Changes) => {
+                            crate::qa_ax::mark(crate::qa_ax::ids::SIDEBAR_SPACE_CHANGES, "Changes")
+                        }
                         MenuItemId::Space(SpaceMenuItem::Rename) => crate::qa_ax::mark(
                             crate::qa_ax::ids::SIDEBAR_SPACE_RENAME,
                             "Rename space",

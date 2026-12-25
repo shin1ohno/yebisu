@@ -3,8 +3,8 @@
 //! forwards, and the footer's Forward.
 use super::{
     CHIP_HEIGHT, CHIP_HIT_HEIGHT, CLOSE, CLOSE_WIDTH, FOOTER_HEIGHT, HEADER_HEIGHT, LIST_HEADING,
-    PORT_LABEL, ROW_MIN_HEIGHT, SUBMIT, TITLE, chip_label, chips_heading, intro, sheet_top,
-    sheet_width,
+    PORT_LABEL, ROW_MIN_HEIGHT, SUBMIT, TITLE, chip_label, chips_heading, hidden_ports_line, intro,
+    sheet_top, sheet_width,
 };
 use crate::shell::text_size::TextPoints as _;
 use crate::{
@@ -153,7 +153,8 @@ impl Smoke {
     /// no tool to list them).
     fn forward_chips(&self, name: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ports = self.shell.forward_sheet.chips.as_ref()?;
-        if ports.is_empty() {
+        let hidden = hidden_ports_line(self.shell.forward_sheet.chips_hidden);
+        if ports.is_empty() && hidden.is_none() {
             return None;
         }
         let selected = self.shell.forward_sheet.selected_chip;
@@ -203,6 +204,13 @@ impl Smoke {
                         .child(chips_heading(name)),
                 )
                 .child(row)
+                .children(hidden.map(|line| {
+                    div()
+                        .debug_selector(|| "forward-chips-hidden".into())
+                        .text_points(text::SECONDARY)
+                        .text_color(rgb(color::MUTED))
+                        .child(line)
+                }))
                 .into_any_element(),
         )
     }

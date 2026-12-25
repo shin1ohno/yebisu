@@ -19,6 +19,12 @@ impl Drop for SshStream {
     }
 }
 #[cfg(target_os = "ios")]
+impl super::start_failure::Exits for SshStream {
+    fn wait_exit(&self, timeout: std::time::Duration) -> Option<herdr_ssh::TunnelExit> {
+        self.tunnel.wait_exit(timeout)
+    }
+}
+#[cfg(target_os = "ios")]
 impl std::io::Read for SshStream {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         std::io::Read::read(&mut self.stream, bytes)

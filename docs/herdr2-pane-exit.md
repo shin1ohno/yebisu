@@ -10,6 +10,10 @@ desktop client, the herdr-gpui fork:
 |---|---|---|
 | A pane in a split ends | The pane closes; its neighbour (left or above, else the first) takes the whole tab and the keyboard | fork `core_terminals/tabs.rs` `poll_core_panes` closes an ended pane in a split; herdr-app `src/window.rs` `terminal_ended` removes it |
 | The last pane of a tab ends | The pane keeps its final screen and refuses input; the status shows `ended: 1`; the session stays connected, so other tabs, New Tab and Close Tab still work | fork `sheprd-session/src/panes.rs` "The last pane stays: a tab always shows one" |
+| A stream ends without the program's own exit (`signaled`, a stream closed for any other reason) | A split pane waits for the next terminal list (at most 5 s). If the terminal still runs, as a kept one does after herdr-core replaced its shell, the pane attaches again; if not, it closes. A pane of another machine stays until a list shows it or the user closes it: a machine that is away lists nothing. A lone pane keeps its last screen and attaches again whenever a list shows its terminal live, with 2 to 60 s between repeated tries (`core/worker/viewer.rs`) | herdrdev/herdr-app#920 |
+| A terminal cannot be attached (its added machine is away) | Its pane says `box is not reachable` and tries again by itself; the session and the other tabs go on. A named space whose only tab this is stays too | herdrdev/herdr-app#1883 |
+| Close Tab or Close Pane while the added machine does not answer | The tab or pane closes on the iPad, and the status says that the program may still run there. A terminal of this core that was not ended keeps its pane (`core/worker/failure.rs`) | herdrdev/herdr-app#1883 |
+| The core refuses to start a terminal | The reason stays in the status until the next action; the session and its panes go on, on connect with no tab | herdrdev/herdr-app#967 |
 | A tab is opened again (tab switch, reconnect) and one of its terminals finished meanwhile | herdr-core refuses the attach with `finished`; the pane goes, and a tab left without panes closes. A session left without tabs gets a new shell tab on connect | herdr-app `src/terminal.rs` "It ended between being listed and being attached: its pane goes" |
 | The last tab is closed (Close Tab) | `Herdr 2 · No tabs`; the session stays connected and New Tab works. Only in the `default` space, or while another terminal still runs there: any other space whose last tab closes is removed with its server ([herdr2-empty-space.md](herdr2-empty-space.md)) | unchanged |
 | The core stops or the link drops | The session is reported disconnected with the link's error, also when every pane has already ended | `Core::is_lost` checked each worker turn |
@@ -23,6 +27,21 @@ What the screen shows changes in two places only: a pane that ended in a
 split disappears and its neighbour fills the tab, and the last pane of a tab
 keeps its final screen with `ended: 1` in the status line instead of the
 host turning disconnected. Colours, wording and other layout are unchanged.
+
+## After the host restarted
+
+A kept terminal comes back with a new shell, so an agent that ran in it is
+gone although the tab is still there. While connected, yebisu notes which
+terminals run `claude`, `codex`, `copilot` or `opencode` in the foreground,
+with the terminal's process (`core/resume.rs`; one file per space beside its
+layout, deleted with the host). When such a terminal returns under another
+process with only a shell in it, the … menu of that pane starts with **Resume
+claude**, and the status bar says so once. A tap types a fixed command
+(`claude --continue`, `codex resume --last`, `copilot --continue`,
+`opencode --continue`) and Return; nothing is typed without the tap, and no
+text from the host is. The offer goes away when it is used, when an agent runs
+there again, or when another program does. It needs an agent that yebisu saw
+running, so Herdr 1 and agents started while yebisu was away have none.
 
 ## Real-core tests
 

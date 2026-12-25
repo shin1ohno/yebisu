@@ -16,6 +16,8 @@ LEDGER = ROOT / "docs" / "parity"
 STORE_IDS = {"Herdr": 6828898364, "Moshi": 6757859949, "Heeler": 6797263135, "Rex": 6813649254, "Orca": 6766130217,
              "Paseo": 6758887924, "Conductor": 6791228564, "Termius": 549039908, "Blink": 1594898306}
 PAGE = ROOT / "crates" / "yebisu-parity-web" / "page"
+# Issues drawn before anyone read one; only the verification team has them (docs/parity/README.md).
+SEALED = 238
 
 
 def records(name):
@@ -74,10 +76,10 @@ def status(features, table, info):
                    f"課題は {decided} 件を判定し、該当 {applies} 件のうち {done} 件を新しい検査で確かめました。"
                    f"ほかに {count['had']} 件は、元から正しく既存の検査もあると、コードを読んで判定しています。{info['headline']}",
         "asks": info["asks"],
-        "issues": f"公式アプリの課題 1,191 件のうち、作業側が受け持つ {decided} 件をすべて読み、該当するかどうかと理由を記録しました。"
-                  "残りの 238 件は、誰も読む前に抽選で封印し、別の環境の検証チームだけが持っています。公開レビューの判定も同じ表にあります。",
+        "issues": f"公式アプリの課題 {decided + SEALED:,} 件のうち、作業側が受け持つ {decided} 件をすべて読み、該当するかどうかと理由を記録しました。"
+                  f"残りの {SEALED} 件は、誰も読む前に抽選で封印し、別の環境の検証チームだけが持っています。公開レビューの判定も同じ表にあります。",
         "numbers": [
-            {"name": "読んで判定した課題", "value": f"{decided:,}", "unit": "/ 953 件"},
+            {"name": "読んで判定した課題", "value": f"{decided:,}", "unit": "件"},
             {"name": "yebisu に当てはまる課題", "value": f"{applies}", "unit": "件"},
             {"name": "新しい検査が通った課題", "value": f"{done}", "unit": f"/ {applies} 件"},
             {"name": "判定した公開レビュー", "value": str(sum("app" in r for r in table)), "unit": "件"},

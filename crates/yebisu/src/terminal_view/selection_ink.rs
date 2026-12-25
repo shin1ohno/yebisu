@@ -4,7 +4,7 @@
 //! on the tint (issue #357); `Theme::ink` then finds one that reads.
 use super::{Highlight, Span, Tint, area::clip};
 use crate::{
-    terminal::{HIDDEN, cell_colors},
+    terminal::cell_background,
     theme::Theme,
     theme_picker::ink::{Highlighted, mix},
 };
@@ -35,7 +35,7 @@ impl Inks {
                 };
                 // Overlapping tints stack in the order they are painted.
                 let under = highlighted.entry(index).or_insert_with(|| Highlighted {
-                    ground: cell_colors(cell, theme).1,
+                    ground: cell_background(cell, theme),
                     selected: false,
                 });
                 under.ground = over(under.ground, color);
@@ -48,16 +48,6 @@ impl Inks {
     /// The colour the text of the cell at `index` is drawn in.
     pub(super) fn of(&self, index: usize, cell: &CellData, theme: &Theme) -> u32 {
         theme.ink(cell, self.highlighted.get(&index).copied())
-    }
-
-    /// The colour of a line, a block or a prompt separator. It meets the
-    /// backgrounds beside it, so it keeps its program's exact colour; only a
-    /// concealed one and a theme's own selection colour take its place.
-    pub(super) fn drawing(&self, index: usize, cell: &CellData, theme: &Theme) -> u32 {
-        let under = self.highlighted.get(&index).filter(|under| {
-            cell.modifier & HIDDEN != 0 || (under.selected && theme.selected.foreground.is_some())
-        });
-        theme.ink(cell, under.copied())
     }
 }
 

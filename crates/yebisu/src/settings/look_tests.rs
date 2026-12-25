@@ -65,6 +65,16 @@ fn issue_684_corners_follow_the_stored_multiplier() {
     }
 }
 
+/// Whether the rest of a `.rounded` call draws a corner the setting cannot
+/// change. Circles, half-height badges and the bar on a divider stay round.
+fn fixed(call: &str) -> bool {
+    let presets = ["_xs(", "_sm(", "_md(", "_lg(", "_xl(", "_2xl(", "_3xl("];
+    presets.iter().any(|preset| call.starts_with(preset))
+        || (call.starts_with("(px(") && !call.starts_with("(px(2.))"))
+            && !call.starts_with("(px(metrics.badge_height/2.)")
+        || call.starts_with("(rems(")
+}
+
 /// A view that rounds a corner without `radius::of` would stay round.
 #[test]
 fn issue_684_no_view_draws_a_radius_past_the_setting() {
@@ -73,17 +83,24 @@ fn issue_684_no_view_draws_a_radius_past_the_setting() {
             let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
             let name = path.to_string_lossy().into_owned();
             if path.is_dir() {
-                // The spike is a QA screen with its own corners.
+                // The spike is a QA screen with its own corners, like app.rs's
+                // first one below.
                 if !name.ends_with("tests") && !name.ends_with("settings_spike") {
                     visit(&path, found, seen);
                 }
-            } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
+            } else if name.ends_with(".rs")
+                && !name.ends_with("tests.rs")
+                && !name.ends_with("src/app.rs")
+            {
                 let source = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
                 *seen += source.matches("radius::of(").count();
-                let fixed = source.lines().filter(|line| {
-                    line.contains(".rounded(px(") && line.to_lowercase().contains("radius")
-                });
-                found.extend(fixed.map(|line| format!("{name}: {}", line.trim())));
+                // One line whatever rustfmt made of it.
+                let code: String = source.split_whitespace().collect();
+                let fixed = code.split(".rounded").skip(1).filter(|call| fixed(call));
+                found.extend(fixed.map(|call| {
+                    let call: String = call.chars().take(40).collect();
+                    format!("{name}: .rounded{call}")
+                }));
             }
         }
     }

@@ -70,7 +70,20 @@ impl InputGeometry {
     /// Project daemon cells into UIKit points. Split gutters in the daemon's
     /// frame can be zero or several cells depending on its configuration.
     /// Snap both sides of each gutter to its midpoint before opening an 8 pt gap.
+    /// None when a pane has no room for a cell inside its border.
     pub(crate) fn framed_panes<'a>(&self, surface: &'a PaneSurfaceFrame) -> Vec<PanePlacement<'a>> {
+        let panes = self.placed_panes(surface);
+        let empty = |pane: &PanePlacement<'_>| {
+            pane.room.size.width <= px(0.) || pane.room.size.height <= px(0.)
+        };
+        if panes.iter().any(empty) {
+            return Vec::new();
+        }
+        panes
+    }
+
+    /// `framed_panes`, also where a pane is too small for its own border.
+    fn placed_panes<'a>(&self, surface: &'a PaneSurfaceFrame) -> Vec<PanePlacement<'a>> {
         let frame = whole(&surface.frame);
         let area = self.pane_area();
         if surface.panes.len() < 2 || area.size.width <= px(0.) || area.size.height <= px(0.) {
@@ -104,9 +117,6 @@ impl InputGeometry {
                 );
                 let side = INNER_SIDE + metric::LINE;
                 let room = inset(outline, side, INNER_TOP + metric::LINE, side, side);
-                if room.size.width <= px(0.) || room.size.height <= px(0.) {
-                    return None;
-                }
                 let source = pane.inner_rect;
                 let body = self.centred(room, painted_columns(pane), source.height);
                 let frame_origin = body.origin
@@ -148,12 +158,32 @@ impl InputGeometry {
     /// rather than the frame's current size. Keep this threshold when zoomed.
     pub(crate) fn minimum_split_width(&self, surface: &PaneSurfaceFrame, text_width: f32) -> f32 {
         let span = f32::from(self.pane_area().size.width);
-        self.framed_panes(surface)
+        self.placed_panes(surface)
             .iter()
             .map(|pane| {
-                let chrome = f32::from(pane.slot.size.width - pane.room.size.width);
+                let chrome = f32::from(pane.slot.size.width - pane.outline.size.width)
+                    + 2. * (INNER_SIDE + metric::LINE);
                 let share = f32::from(pane.slot.size.width) / span;
                 (text_width + chrome) / share + 2. * OUTER_SIDE
+            })
+            .fold(0., f32::max)
+    }
+
+    /// Column height required by the lowest pane of a stack, as
+    /// `minimum_split_width`. A pane as high as the column needs none: a
+    /// low column does not hide panes that are only side by side.
+    pub(crate) fn minimum_split_height(&self, surface: &PaneSurfaceFrame, text_height: f32) -> f32 {
+        let span = f32::from(self.pane_area().size.height);
+        self.placed_panes(surface)
+            .iter()
+            .filter(|pane| f32::from(pane.slot.size.height) < span - SPAN_TOLERANCE)
+            .map(|pane| {
+                let chrome = f32::from(pane.slot.size.height - pane.outline.size.height)
+                    + INNER_TOP
+                    + INNER_SIDE
+                    + 2. * metric::LINE;
+                let share = f32::from(pane.slot.size.height) / span;
+                (text_height + chrome) / share + OUTER_TOP + OUTER_SIDE
             })
             .fold(0., f32::max)
     }

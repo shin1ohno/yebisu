@@ -4,6 +4,7 @@
 //! host; a long press offers Open and Stop (Dismiss once ended). The rows
 //! stay when their host is collapsed, so a running forward never hides.
 use super::long_press::{AGENT_MENU_WIDTH, PressedRow, long_press_layer};
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::{TextPoints as _, drawn};
 use crate::{
     app::Smoke,
@@ -151,12 +152,14 @@ impl Smoke {
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_owned())
                 .role(Role::Button)
                 .aria_label(label)
                 .flex()
                 .items_center()
                 .h(px(metric::MENU_ITEM))
                 .px(px(metric::SIDE))
+                .menu_hover(true)
                 .child(label)
         };
         if matches!(state, State::Listening { .. }) {

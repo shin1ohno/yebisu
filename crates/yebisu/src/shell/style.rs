@@ -110,6 +110,15 @@ pub(crate) mod tint {
         rgb: color::ACCENT,
         alpha: 0.38,
     };
+    /// What a text field paints under `selected` text, or as its caret when
+    /// nothing is selected: only the caret is solid, so text stays readable.
+    pub(crate) fn field_mark(selected: bool) -> gpui::Rgba {
+        if selected {
+            SELECTION.into()
+        } else {
+            gpui::rgb(color::ACCENT)
+        }
+    }
     /// Behind a sheet: `rgba(16,20,25,0.66)` (Settings.dc.html:22;
     /// AddHost.dc.html:27).
     pub(crate) const SHEET_SCRIM: Tint = Tint {
