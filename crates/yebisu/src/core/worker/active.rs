@@ -133,7 +133,7 @@ impl Active {
     }
 
     /// Esc to `address`: written to its pane when `saved`, the drawn tab,
-    /// has it, else sent without drawing it.
+    /// has it and can type, else sent without drawing it.
     pub(super) fn escape(
         &mut self,
         backend: &CoreBackend,
@@ -143,7 +143,9 @@ impl Active {
     ) {
         let pane = saved
             .and_then(|saved| saved.ids.iter().position(|id| id.as_str() == address))
-            .filter(|index| self.screens.get(*index).is_some_and(|s| !s.ended));
+            .filter(|index| self.screens.get(*index).is_some_and(|s| !s.ended))
+            // A watched pane types nothing: its client drops the key.
+            .filter(|index| !self.watching || self.sent(*index).is_some());
         match pane.and_then(|index| self.terminals.get_mut(index)) {
             Some(terminal) => reply.finish(terminal.input(&escape::key()).map_err(Into::into)),
             None => escape::undrawn(backend, address, reply),
