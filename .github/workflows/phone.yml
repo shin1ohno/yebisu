@@ -126,6 +126,8 @@ jobs:
         run: |
           cargo build --locked -p yebisu-bell -p yebisu-bell-trial
           target/debug/yebisu-bell-trial run --bell target/debug/yebisu-bell
+          target/debug/yebisu-bell-trial generate --seed "$GITHUB_RUN_ID" --count 100 --wide \
+            --bell target/debug/yebisu-bell
       # What phone-simulator.yml asks of the real app, here with a pretended one.
       - name: Rehearse the phone's end-to-end test
         if: ${{ !cancelled() }}
@@ -161,3 +163,5 @@ jobs:
         run: |
           cargo build --locked -p yebisu-bell -p yebisu-bell-trial
           target/debug/yebisu-bell-trial run --bell target/debug/yebisu-bell
+          target/debug/yebisu-bell-trial generate --seed "$GITHUB_RUN_ID" --count 100 --wide \
+            --bell target/debug/yebisu-bell

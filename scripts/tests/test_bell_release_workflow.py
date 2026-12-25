@@ -6,6 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/bell-release.yml").read_text()
+PHONE = (ROOT / ".github/workflows/phone.yml").read_text()
 SPEC = importlib.util.spec_from_file_location("bell_release", ROOT / "scripts/bell/release.py")
 RELEASE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RELEASE)
@@ -60,6 +61,18 @@ class BellReleaseWorkflowTests(unittest.TestCase):
             order = [body.index(text) for text in ("cargo test --locked", "build.sh", "yebisu-bell-trial run --bell",
                                                    "actions/upload-artifact")]
             self.assertEqual(order, sorted(order), name)
+
+    def test_every_trial_also_plays_a_linked_host_by_chance(self):
+        # Without --wide no made-up schedule has a second host, the end of a turn or
+        # a device that another one vouches for.
+        steps = [step for text in (WORKFLOW, PHONE) for step in text.split("\n      - ")
+                 if "yebisu-bell-trial run --bell" in step]
+        self.assertEqual(len(steps), 4, "two systems in each of the two workflows")
+        for step in steps:
+            drawn = [line for line in step.replace("\\\n", " ").splitlines() if "yebisu-bell-trial generate" in line]
+            wide = [line for line in drawn if "--wide" in line]
+            self.assertEqual(len(wide), 1, step)
+            self.assertRegex(wide[0], r'--seed "\$GITHUB_RUN_ID" --count 100 .*--bell')
 
 
 if __name__ == "__main__":
