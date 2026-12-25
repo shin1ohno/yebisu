@@ -228,6 +228,7 @@ impl Smoke {
                 ConnectOptions::default(),
             )
             .map_err(routed)
+            .inspect(|_| crate::settings::key_memory::accepted(&target))
         });
         cx.spawn(async move |weak, cx| {
             let result = work.await;

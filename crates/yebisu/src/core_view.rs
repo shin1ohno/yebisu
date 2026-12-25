@@ -439,6 +439,7 @@ impl TerminalView {
                 // The dial left a copy of its key and pins; this connection's
                 // generation is the only one it may be read under.
                 crate::host_settings::authority::owner().bind(&host, generation);
+                crate::settings::key_memory::accepted(&host);
                 Ok(backend)
             },
             root,

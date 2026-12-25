@@ -57,8 +57,9 @@ fn an_unreadable_record_says_nothing_and_blocks_nothing() {
     container.hosts(&["me@one"]);
     for body in ["", "[]", r#"{"fingerprint":1,"waiting":[]}"#] {
         let _ = fs::write(container.0.join(FILE), body);
-        assert!(waiting_hosts(&container.0, B).is_empty(), "{body}");
         signed_in(&container.0, "me@one");
+        assert!(waiting_hosts(&container.0, B).is_empty(), "{body}");
+        assert_eq!(waiting_hosts(&container.0, A), ["me@one"], "{body}");
     }
 }
 

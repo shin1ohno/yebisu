@@ -5,7 +5,8 @@
 //! The file beside the saved hosts holds the public key's SHA-256
 //! fingerprint and the saved hosts that have not signed in with this key
 //! yet. It never holds a key. It is only a notice: nothing is trusted or
-//! sent because of it, and a file that cannot be read says nothing.
+//! sent because of it. A damaged file says nothing and is written anew, so
+//! the next new key is noticed.
 use crate::{Error, Result, hosts::Store};
 use serde_json::{Value, json};
 use std::{
@@ -60,22 +61,26 @@ fn load(root: &Path) -> Result<Option<Memory>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let invalid = || Error::Settings("the last key's record is not readable".into());
-    if size > MAX_FILE_BYTES {
-        return Err(invalid());
+    let memory = if size > MAX_FILE_BYTES {
+        None
+    } else {
+        parse(&fs::read(&path)?)
+    };
+    if memory.is_none() {
+        tracing::warn!("the last key's record is damaged");
     }
-    let value: Value = serde_json::from_slice(&fs::read(&path)?).map_err(|_| invalid())?;
-    let fingerprint = value["fingerprint"].as_str().ok_or_else(invalid)?;
-    let waiting = value["waiting"]
-        .as_array()
-        .ok_or_else(invalid)?
-        .iter()
-        .map(|host| host.as_str().map(str::to_owned).ok_or_else(invalid))
-        .collect::<Result<_>>()?;
-    Ok(Some(Memory {
-        fingerprint: fingerprint.to_owned(),
-        waiting,
-    }))
+    Ok(memory)
+}
+
+fn parse(bytes: &[u8]) -> Option<Memory> {
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    let waiting = value["waiting"].as_array()?.iter();
+    Some(Memory {
+        fingerprint: value["fingerprint"].as_str()?.to_owned(),
+        waiting: waiting
+            .map(|host| host.as_str().map(str::to_owned))
+            .collect::<Option<_>>()?,
+    })
 }
 
 fn save(root: &Path, memory: &Memory) -> Result<()> {
@@ -129,10 +134,6 @@ pub(super) fn waiting_hosts(root: &Path, line: &str) -> Vec<String> {
 }
 
 /// `host` accepted this iPad's key: it needs no new line.
-#[cfg_attr(
-    not(any(target_os = "ios", test)),
-    allow(dead_code, reason = "the iOS Authenticate arm calls it")
-)]
 pub(crate) fn signed_in(root: &Path, host: &str) {
     let _held = FILE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let result = load(root).and_then(|memory| match memory {
@@ -144,6 +145,14 @@ pub(crate) fn signed_in(root: &Path, host: &str) {
     });
     if let Err(error) = result {
         tracing::warn!(%error, "A host's sign-in was not noted for this iPad's key");
+    }
+}
+
+/// As [`signed_in`], after a connection that opened, in the app's container.
+/// It reads a file: never on the UI thread.
+pub(crate) fn accepted(host: &str) {
+    if let Some(root) = app_root() {
+        signed_in(&root, host);
     }
 }
 
