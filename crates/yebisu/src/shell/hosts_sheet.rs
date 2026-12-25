@@ -47,7 +47,7 @@ pub(crate) use connect_errors::stored_chain;
 pub(crate) use connect_errors::{connect_error, saved_chain, tunnel_error};
 pub(crate) use field_paint::FieldPaint;
 /// The script a look on a saved host sends, for the wrapper's test.
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(test)]
 pub(crate) fn lookup_script() -> &'static str {
     nearby::lookup::COMMAND
 }
