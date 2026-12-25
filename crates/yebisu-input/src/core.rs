@@ -437,7 +437,7 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Whether UIKit has to be made to deliver, and told. That also ends a
     /// composition it has, or a syllable, so it is not for one that goes on.
-    fn must_deliver(&self) -> bool {
+    pub(crate) fn must_deliver(&self) -> bool {
         self.front != self.place
             || !self.late.is_empty()
             || (self.stale && !self.drained && !self.front_composing())

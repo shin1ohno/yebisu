@@ -215,6 +215,10 @@ impl UiKit {
         let mut down = self.down.iter();
         down.any(|down| down.key == Key::Delete && down.route == Route::UiKit)
     }
+    /// Whether the text of a letter is still to come.
+    pub fn has_letters(&self) -> bool {
+        self.queue.iter().any(|job| matches!(job, Job::Letter(_)))
+    }
     /// Whether a key waits on the main queue.
     pub fn types(&self) -> bool {
         self.queue.iter().any(|job| *job != Job::Marker)

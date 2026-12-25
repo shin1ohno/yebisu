@@ -6,7 +6,17 @@ the specification was blind to them.
 """
 from dataclasses import dataclass
 
-from input_mutation_cases import CORE, FIELD_RS, LET_GO, NATIVE, OUTBOX, PRESS, RELEASED
+from input_mutation_cases import (
+    AT_REST,
+    CORE,
+    FIELD_RS,
+    LET_GO,
+    NATIVE,
+    OUTBOX,
+    PRESS,
+    RELEASED,
+    TAPE,
+)
 
 __all__ = ["CORE", "SPECS", "Spec"]
 
@@ -49,11 +59,12 @@ SPECS = (
            "            || matches!(self.place, Place::Field(_))\n            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n"),)),
     # The state in which every letter is raw until somebody taps.
     Spec("raw-after-the-keyboard-was-lost", "find compose,responder 20000 ipad", ("raw", "dead"),
-         ((CORE, "    pub(crate) marker: bool,\n}\n", "    pub(crate) marker: bool,\n    pub(crate) resigned: bool,\n}\n"),
-          (CORE, "            marker: false,\n        }\n", "            marker: false,\n            resigned: false,\n        }\n"),
+         ((CORE, "    pub(crate) moving: bool,\n}\n", "    pub(crate) moving: bool,\n    pub(crate) resigned: bool,\n}\n"),
+          (CORE, "            moving: false,\n        }\n", "            moving: false,\n            resigned: false,\n        }\n"),
+          (TAPE, AT_REST, AT_REST.replace("moving,\n", "moving,\n            resigned: _,\n")),
           (CORE, "        self.native = native;\n", "        self.native = native;\n        self.resigned |= !native.responder;\n"),
-          (PRESS, "            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n",
-           "            || self.resigned\n            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n"))),
+          (PRESS, "            || self.takes_keys(keys)\n            || !self.late.is_empty()\n",
+           "            || self.resigned\n            || self.takes_keys(keys)\n            || !self.late.is_empty()\n"))),
     # Releases: the program that asked for them gets each one, once.
     Spec("no-release-when-a-key-goes-up", "find releases,keys 20000 ipad", ("stuck",),
          ((PRESS, "            self.send(to, Item::Key(stroke, Phase::Release), true, out);\n        }\n    }\n\n    /// The place changes",

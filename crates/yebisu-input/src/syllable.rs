@@ -289,7 +289,7 @@ impl<T: Clone + PartialEq> Core<T> {
 }
 
 /// The keys a Korean word was typed with, as jamo on their own.
-fn jamo(text: &str) -> String {
+pub(crate) fn jamo(text: &str) -> String {
     const FIRST: &str = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
     const MIDDLE: [&str; 21] = [
         "ㅏ", "ㅐ", "ㅑ", "ㅒ", "ㅓ", "ㅔ", "ㅕ", "ㅖ", "ㅗ", "ㅗㅏ", "ㅗㅐ", "ㅗㅣ", "ㅛ", "ㅜ",

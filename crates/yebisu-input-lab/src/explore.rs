@@ -167,14 +167,14 @@ impl Scope {
     }
     /// A letter can still be down as another key is pressed. Any other two keys
     /// at once are for the searches that hold keys or look at releases.
-    fn has_a_finger<M: Machine>(&self, sim: &Sim<M>, step: Step) -> bool {
+    pub(crate) fn has_a_finger<M: Machine>(&self, sim: &Sim<M>, step: Step) -> bool {
         let holds = [Group::Held, Group::Releases];
         !matches!(step, Step::Press(_))
             || holds.iter().any(|group| self.groups.contains(group))
             || sim.uikit.down.iter().all(|down| down.key.is_letter())
     }
 
-    fn allows(&self, step: Step) -> bool {
+    pub(crate) fn allows(&self, step: Step) -> bool {
         let opens = match step {
             Step::TapOpen(surface) | Step::Press(Key::Open(surface)) => {
                 self.surfaces.contains(&surface)

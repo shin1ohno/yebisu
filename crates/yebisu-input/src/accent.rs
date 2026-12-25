@@ -39,8 +39,12 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     fn is_here(&self, accent: &Accent<T>) -> bool {
-        let digits = matches!(accent.place, Place::Field(id) if self.wants_digits(id));
+        let digits = self.wants_digits_at(&accent.place);
         accent.place == self.place && !accent.void && !digits
+    }
+
+    fn wants_digits_at(&self, place: &Place<T>) -> bool {
+        matches!(place, Place::Field(id) if self.wants_digits(*id))
     }
 
     /// One waits, here or in a place that was left.
@@ -93,7 +97,7 @@ impl<T: Clone + PartialEq> Core<T> {
         };
         let here = self.is_here(accent);
         let plain = stroke.mods.is_empty();
-        if here && plain && stroke.key == "backspace" {
+        if here && plain && stroke.key == "backspace" && self.latch.is_empty() {
             self.accent = None;
             return true;
         }
@@ -131,6 +135,10 @@ impl<T: Clone + PartialEq> Core<T> {
     /// where it works.
     pub(crate) fn deletes_accent(&mut self) -> bool {
         let front = self.front.clone();
+        if self.wants_digits_at(&front) {
+            // There it is not drawn and nothing to delete.
+            return false;
+        }
         self.accent
             .as_mut()
             .filter(|accent| !accent.void && accent.place == front)

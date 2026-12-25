@@ -1,8 +1,11 @@
 //! The new input code: `yebisu_input::Core` with the thin layer the app puts
-//! around it.
+//! around it. `Fresh<Tape>` records as a device does.
+use std::{fmt, hash::Hash};
+
 use yebisu_input::{
-    Accept, Answer, Arrival, Core, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer,
-    LayerId, Mods, Native, Options, Place, Route, Stroke, Where, World,
+    Accept, Answer, Arrival, Dest, Effect, Field, FieldEvent, FieldId, Keymap, Layer, LayerId,
+    Mods, Native, Options, Place, Recorder, Route, Stroke, Where, World,
+    trace::{Keep, Off, Tape, Trace},
 };
 
 use crate::{
@@ -70,12 +73,26 @@ impl Keymap for Keys<'_> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Fresh {
-    core: Core<Term>,
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Fresh<K = Off> {
+    core: Recorder<Term, K>,
     /// The state of the app's shortcuts (`Keys::armed`).
     armed: bool,
     arrival: Arrival,
+}
+
+/// All of the core: what is typed here is made up.
+impl<K> fmt::Debug for Fresh<K> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let armed = if self.armed { "armed " } else { "" };
+        write!(f, "{armed}{:?}", *self.core)
+    }
+}
+
+impl Fresh<Tape<Term>> {
+    pub fn trace(&self) -> &Trace {
+        self.core.trace()
+    }
 }
 
 const FIELDS: u16 = 4;
@@ -96,7 +113,7 @@ fn request(name: Name) -> u64 {
     name as u64
 }
 
-fn layer(open: &Open) -> Layer {
+fn layer(app: &App, open: &Open) -> Layer {
     let surface = open.surface;
     Layer {
         id: layer_id(surface),
@@ -107,6 +124,7 @@ fn layer(open: &Open) -> Layer {
                 } else {
                     Accept::Line
                 },
+                enabled: !app.is_held(surface),
                 ..Field::line(field_id(surface, field), 64)
             })
             .collect(),
@@ -132,10 +150,17 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
         Dest::Gone | Dest::Expected(_) => None,
     };
     World {
-        layers: app.open.iter().map(layer).collect(),
+        layers: app.open.iter().map(|open| layer(app, open)).collect(),
         dest,
         answers: answers.into_iter().collect(),
-        waits: app.older.map(request).into_iter().collect(),
+        // A window that is too small shows no cursor, but the host still
+        // answers.
+        waits: app
+            .older
+            .into_iter()
+            .chain(app.asked.filter(|_| app.small && app.link == Link::Up))
+            .map(request)
+            .collect(),
         reach: [Name::A, Name::B, Name::Popup, Name::Other]
             .into_iter()
             .map(|name| app.term(name))
@@ -150,7 +175,7 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
     }
 }
 
-impl Fresh {
+impl<K: Keep<Term>> Fresh<K> {
     fn keys<'a>(app: &App, armed: &'a mut bool) -> Keys<'a> {
         Keys {
             top: app.top().map(|open| open.surface),
@@ -208,7 +233,7 @@ impl Fresh {
     }
 }
 
-impl Fresh {
+impl<K: Keep<Term>> Fresh<K> {
     /// Tab went to another field of the surface on top: the app is to know.
     fn tabbed(&self, app: &App, mut outs: Vec<Out>) -> Vec<Out> {
         if let Some(top) = app.top()
@@ -223,9 +248,9 @@ impl Fresh {
     }
 }
 
-impl Machine for Fresh {
+impl<K: Keep<Term> + Clone + Eq + Hash + Send> Machine for Fresh<K> {
     fn new(app: &App, timing: Timing) -> Self {
-        let mut core = Core::default();
+        let mut core = Recorder::default();
         core.keep_syllables(2);
         let mut armed = false;
         let arrival = match timing {

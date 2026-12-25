@@ -177,7 +177,11 @@ impl<T: Clone + PartialEq> Core<T> {
         self.end_ended(&mut out);
         let text = self.without_old(text);
         let marked = self.is_marked();
-        if marked && is_shorter(text, self.front_text()) {
+        let deletes = self.coming.front() == Some(&Coming::Delete);
+        if marked && text == self.front_text() {
+            // Only its candidates are new (F16).
+        } else if marked && (deletes || is_shorter(text, self.front_text())) {
+            // What it makes of the rest can be written in another way.
             self.pop_delete();
         } else {
             self.idle_deletes(keys, &mut out);
@@ -481,7 +485,7 @@ impl<T: Clone + PartialEq> Core<T> {
 /// Whether a Delete makes `new` of the composition `old`. A letter can make
 /// it shorter as well, but then its end is another one (`sh` and `し`). Pinyin
 /// moves the gaps between its syllables.
-fn is_shorter(new: &str, old: &str) -> bool {
+pub(crate) fn is_shorter(new: &str, old: &str) -> bool {
     let bare = |text: &str| text.replace([' ', '\'', crate::core::GAP], "");
     let (new, old) = (bare(new), bare(old));
     new != old && old.starts_with(&new)
