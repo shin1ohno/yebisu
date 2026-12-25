@@ -54,8 +54,9 @@ fn set_boot(this: &mut Smoke, boot: &str) -> String {
     if let Some(snapshot) = this.terminal.live.snapshot.as_mut() {
         old = std::mem::replace(&mut Arc::make_mut(snapshot).boot_id, boot.into());
     }
-    let Ok(mut inbox) = this.terminal.link.inbox.try_lock() else {
-        panic!("inbox busy")
+    // The reader may hold it for a moment.
+    let Ok(mut inbox) = this.terminal.link.inbox.lock() else {
+        panic!("inbox poisoned")
     };
     if let Some(snapshot) = inbox.snapshot.as_mut() {
         Arc::make_mut(snapshot).boot_id = boot.into();
