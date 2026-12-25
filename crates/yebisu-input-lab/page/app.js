@@ -41,8 +41,10 @@ let resting = 0;
 
 const same = (a, b) => a && b && (a.field ? a.field === b.field && a.index === b.index : a.terminal === b.terminal);
 const count = (text, char) => text.split(char).length - 1;
-/** `raw`: letters that the input source should have had and that arrived plain. */
-const blank = (state) => ({state, raw: new Set(), typed: [], faults: new Set(), down: null, text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: 0});
+/** `raw`: letters that the input source should have had and that arrived plain.
+    `syllables`: how many letters a Backspace deletes with the last of them.
+    UIKit gives 2c5fd08 a syllable whole, and the new core deletes letters. */
+const blank = (state) => ({state, raw: new Set(), syllables: new Map(), typed: [], faults: new Set(), down: null, text: {A: '$ ', B: '$ ', popup: '? ', other: '$ '}, notes: 0});
 
 /** What a step types, and at which place. `entry` is the lab's note of it;
     `text` is what the terminals show. The port of 2c5fd08 does not paste into
@@ -71,15 +73,21 @@ const arrive = (side, event, faults) => {
   const again = event.kind === 'repeat';
   // Behind an accent UIKit types Return as a character.
   const items = event.kind === 'text' ? [...event.text].map((char) => (char === '\r' ? {key: 'enter'} : {char})) : event.kind === 'paste' ? [{paste: true}] : [{key: event.text}];
+  // The syllable that was just taken back comes again, with a letter more.
+  if (event.kind === 'text' && side.back.length && event.text.startsWith(side.back.at(-1))) side.back[side.back.length - 1] = '';
   for (const item of items) {
     const before = side.text[at].at(-1);
     if (item.key === 'backspace' && isKorean(before)) {
-      // UIKit takes a syllable apart; the program sees it shorter.
-      side.text[at] = side.text[at].slice(0, -1);
-      const gone = side.typed.find((one) => one.char === before);
-      if (gone) gone.state = 'gone';
+      // UIKit takes back what it typed. That comes again in another syllable,
+      // or a person deleted it.
+      const size = side.syllables.get(before) ?? 1;
+      const back = side.text[at].slice(-size);
+      side.text[at] = side.text[at].slice(0, -size);
+      for (const one of side.typed) if (one.char && back.includes(one.char)) one.state = 'wait';
+      side.back.push(back);
       continue;
     }
+    if (item.char && isKorean(item.char) && side !== sides.new) side.syllables.set(item.char, event.text.length);
     if (faults.has('raw') && event.text.length === 1) side.raw.add(item.char);
     side.text[at] += item.char ?? (item.paste ? '［貼付］' : item.key === 'enter' ? '⏎\n$ ' : KEYS[item.key] ?? item.key);
     const match = side.typed.find((one) => ['wait', 'lost'].includes(one.state)
@@ -157,12 +165,16 @@ const follow = (side, step, char, answer) => {
   // The lab wants a key for Return, and for a program a character is as good.
   const returned = events.some((event) => event.kind === 'text' && event.text.includes('\r'));
   const faults = new Set(events.map((event) => event.fault).filter((fault) => fault && !(returned && fault === 'doubled')));
+  side.back = [];
+  for (const event of events) if (event.arrived && event.kind !== 'release') arrive(side, event, faults);
   for (const fault of faults) {
+    // To take a syllable back and give a longer one is how 2c5fd08 types Korean
+    // (src/legacy/README.md). A Backspace without that is a fault.
+    if (fault === 'doubled' && side.back.length && !side.back.join('')) continue;
     // A field for digits says no to a letter, and that is right.
     if (fault !== 'lost' || !side.typed.some(({state}) => state === 'refused')) side.faults.add(fault);
   }
   for (const event of events) {
-    if (event.arrived && event.kind !== 'release') arrive(side, event, faults);
     if (event.refused) side.notes++;
   }
   side.state = answer.state;
