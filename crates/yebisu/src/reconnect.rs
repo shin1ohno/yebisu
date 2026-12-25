@@ -77,6 +77,8 @@ impl Smoke {
         // since `lifecycle_inner` returns early while suspended.
         if phase != AppLifecyclePhase::Active && phase != AppLifecyclePhase::Foreground {
             self.abort_touch_selection(cx);
+            // The window may draw no more frame that would say so.
+            self.terminal.link.output.hide();
         }
         self.input_transition(|this| this.lifecycle_inner(phase, connections, cx));
         // Outside `lifecycle_inner`: its early return for a second Background

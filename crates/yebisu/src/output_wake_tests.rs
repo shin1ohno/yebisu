@@ -268,13 +268,49 @@ fn issue_794_an_inactive_window_keeps_to_the_poll(cx: &mut TestAppContext) {
     assert!(!view.read_with(cx, |this, _| this.terminal.link.output.shown()));
 }
 
-/// Notifications are collected with the poll: output taken in between must
-/// not carry one away.
+/// The app leaves the screen and draws no more frame: nothing wakes it.
 #[gpui::test]
-fn a_notification_taken_between_two_polls_waits_for_the_next(cx: &mut TestAppContext) {
+fn issue_794_a_window_that_leaves_the_screen_is_not_woken(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
     let _peer = herdr1(&view, cx, "A");
-    let event = SemanticNotification {
+    view.update(cx, |this, cx| {
+        assert!(this.terminal.link.output.shown());
+        this.lifecycle(gpui::AppLifecyclePhase::Inactive, cx);
+        assert!(!this.terminal.link.output.shown());
+    });
+}
+
+/// The same when another host is shown before the next poll.
+#[gpui::test]
+fn a_notification_taken_before_its_host_is_hidden_is_kept(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let _peer = herdr1(&view, cx, "A");
+    view.update(cx, |this, cx| {
+        let store = |terminal: &TerminalView, asks: bool| {
+            let mut live = terminal
+                .link
+                .inbox
+                .lock()
+                .unwrap_or_else(|e| panic!("inbox: {e}"));
+            if asks {
+                live.apply(asking());
+            }
+            live.dirty = true;
+        };
+        store(&this.terminal, true);
+        this.take_shown_output(cx);
+        assert_eq!(this.terminal.live.notifications.pending.len(), 1);
+        this.select_host("B");
+        store(&this.board.hidden["A"], false);
+        this.poll_terminal(cx);
+        let hidden = &this.board.hidden["A"];
+        assert!(!hidden.link.inbox.lock().is_ok_and(|live| live.dirty));
+        assert_eq!(hidden.live.notifications.pending.len(), 1, "lost");
+    });
+}
+
+fn asking() -> ClientEvent {
+    ClientEvent::Message(ServerMessage::SemanticNotification(SemanticNotification {
         kind: SemanticNotificationKind::NeedsAttention,
         title: "asks".into(),
         body: None,
@@ -284,9 +320,16 @@ fn a_notification_taken_between_two_polls_waits_for_the_next(cx: &mut TestAppCon
         tab_id: None,
         pane_id: Some("w1:p1".into()),
         position: None,
-    };
-    let message = ClientEvent::Message(ServerMessage::SemanticNotification(event));
-    for notification in [Some(message), None] {
+    }))
+}
+
+/// Notifications are collected with the poll: output taken in between must
+/// not carry one away.
+#[gpui::test]
+fn a_notification_taken_between_two_polls_waits_for_the_next(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let _peer = herdr1(&view, cx, "A");
+    for notification in [Some(asking()), None] {
         view.read_with(cx, |this, _| {
             let link = &this.terminal.link;
             let mut live = link.inbox.lock().unwrap_or_else(|e| panic!("inbox: {e}"));

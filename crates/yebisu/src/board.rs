@@ -96,6 +96,9 @@ impl TerminalView {
         live.clipboard.clear();
         let notified =
             !live.notifications.pending.is_empty() || live.notifications.failure.is_some();
+        // Taken while the terminal was shown, and not collected yet.
+        let earlier = std::mem::take(&mut self.live.notifications);
+        live.notifications.follow(earlier);
         self.live = live;
         self.note_listed();
         finish_navigation(self);
