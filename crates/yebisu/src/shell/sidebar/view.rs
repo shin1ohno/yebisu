@@ -6,8 +6,8 @@ use super::{
     long_press::{PressedRow, long_press_layer},
     marks::{host_mark, second_line},
     model::{
-        AgentLine, HostEntry, HostLink, OfflineReason, agents_list_with_pins, host_link,
-        order_hosts, record_live, snapshot_content,
+        AgentLine, HostEntry, HostLink, agents_list_with_pins, host_link, order_hosts, record_live,
+        snapshot_content,
     },
     terminals,
 };
