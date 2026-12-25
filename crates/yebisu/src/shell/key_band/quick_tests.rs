@@ -283,3 +283,99 @@ fn issue_2082_a_held_arrow_repeats_until_the_lift(cx: &mut TestAppContext) {
         assert_eq!(sent(&view, cx, &replies), [arrow(ClientKeyCode::Up)]);
     }
 }
+
+/// Issue 2156: a finger is on the arrow key as the app leaves the screen (the
+/// app switcher, a call), and its lift never arrives. The arrow stops there
+/// and stays stopped after the return.
+#[gpui::test]
+fn issue_2156_a_held_arrow_stops_when_the_app_leaves_without_the_lift(cx: &mut TestAppContext) {
+    use gpui::AppLifecyclePhase as Phase;
+    let (view, cx, replies) = bare(cx, 1376.);
+    let key = bounds(cx, "status-key-arrows");
+    let up = point(key.center().x, key.top() + px(4.));
+    let wait = |cx: &mut VisualTestContext, ms: u64| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+    };
+    let enter = |cx: &mut VisualTestContext, phase: Phase| {
+        view.update(cx, |app, cx| app.lifecycle(phase, cx));
+    };
+    touch(cx, 7, TouchPhase::Started, up);
+    wait(cx, 510);
+    enter(cx, Phase::Inactive);
+    wait(cx, 3000);
+    enter(cx, Phase::Active);
+    wait(cx, 1000);
+    assert_eq!(sent(&view, cx, &replies), [arrow(ClientKeyCode::Up)]);
+    // A lift that does come late sends nothing, and a new touch works.
+    touch(cx, 7, TouchPhase::Ended, up);
+    cx.run_until_parked();
+    assert_eq!(sent(&view, cx, &replies), [], "the late lift");
+    touch(cx, 7, TouchPhase::Started, up);
+    touch(cx, 7, TouchPhase::Ended, up);
+    cx.run_until_parked();
+    assert_eq!(sent(&view, cx, &replies), [arrow(ClientKeyCode::Up)]);
+}
+
+/// The same for a key of a hardware keyboard, which UIKit's text view repeats
+/// until it hears the release: what still repeats after the app left is not
+/// the person's, until the key is pressed again.
+#[gpui::test]
+fn issue_2156_a_hardware_key_without_its_release_stops_repeating(cx: &mut TestAppContext) {
+    use gpui::{AppLifecyclePhase as Phase, KeyDownEvent, KeyUpEvent, Keystroke};
+    let (view, cx, replies) = bare(cx, 1376.);
+    let key = |cx: &mut VisualTestContext, is_held: bool| {
+        cx.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse("down").unwrap_or_else(|e| panic!("{e}")),
+            is_held,
+            prefer_character_input: false,
+        });
+        cx.run_until_parked();
+    };
+    let down_key = |held: bool| match arrow(ClientKeyCode::Down) {
+        ClientPaneInputEvent::Key {
+            code, modifiers, ..
+        } => (code, modifiers, held),
+        event => panic!("{event:?}"),
+    };
+    let keys = |events: Vec<ClientPaneInputEvent>| {
+        events
+            .into_iter()
+            .map(|event| match event {
+                ClientPaneInputEvent::Key {
+                    code,
+                    modifiers,
+                    kind,
+                    ..
+                } => (
+                    code,
+                    modifiers,
+                    kind == sheprd_client::protocol::ClientKeyKind::Repeat,
+                ),
+                event => panic!("{event:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    key(cx, false);
+    key(cx, true);
+    view.update(cx, |app, cx| app.lifecycle(Phase::Inactive, cx));
+    for _ in 0..88 {
+        key(cx, true);
+    }
+    view.update(cx, |app, cx| app.lifecycle(Phase::Active, cx));
+    key(cx, true);
+    assert_eq!(
+        keys(sent(&view, cx, &replies)),
+        [down_key(false), down_key(true)]
+    );
+    // A new press of the key is the person's, and repeats.
+    key(cx, false);
+    key(cx, true);
+    cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("down").unwrap_or_else(|e| panic!("{e}")),
+    });
+    assert_eq!(
+        keys(sent(&view, cx, &replies)),
+        [down_key(false), down_key(true)]
+    );
+}

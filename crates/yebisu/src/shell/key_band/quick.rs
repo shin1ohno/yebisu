@@ -200,6 +200,10 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.phase != TouchPhase::Started && self.shell.frame.quick.finger.is_none() {
+            // The app left the screen under this finger (`release_arrow_key`).
+            return;
+        }
         let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let at = event.position - bounds.origin;
         let at = (f32::from(at.x), f32::from(at.y));
@@ -219,6 +223,14 @@ impl Smoke {
             TouchPhase::Cancelled => self.shell.frame.quick = QuickState::default(),
         }
         cx.notify();
+    }
+
+    /// The finger's lift may never come: the arrow stops repeating.
+    pub(crate) fn release_arrow_key(&mut self, cx: &mut Context<Self>) {
+        if self.shell.frame.quick.finger.is_some() {
+            self.shell.frame.quick = QuickState::default();
+            cx.notify();
+        }
     }
 
     fn set_flick_timer(&mut self, timer: Timer, window: &mut Window, cx: &mut Context<Self>) {
