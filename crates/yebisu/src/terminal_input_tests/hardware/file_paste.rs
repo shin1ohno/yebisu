@@ -286,3 +286,75 @@ fn a_file_that_still_comes_is_waited_for_no_longer_than_its_paste(cx: &mut TestA
         assert_eq!(stopped.load(Ordering::Acquire), cancelled);
     }
 }
+
+/// A selection, the background or a link that goes away while they are read,
+/// with keys typed behind the paste. The next Paste works.
+#[gpui::test]
+fn files_of_a_terminal_that_was_left_are_not_sent(cx: &mut TestAppContext) {
+    let folder = Folder::new();
+    let paths = [folder.file("a.txt", b"a"), folder.file("b.txt", b"b")];
+    for way in ["select", "background", "link"] {
+        let (view, cx, receipts) = herdr1(cx, false);
+        let stored = host(&view, cx, |_, _| Ok(()));
+        copy(cx, &paths);
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.start_paste(false, cx);
+            assert!(this.handoff.preparing, "{}", this.terminal.live.status);
+            match way {
+                "select" => this.toggle_selection(),
+                "background" => this.lifecycle(gpui::AppLifecyclePhase::Background, cx),
+                _ => this.terminal.link.handle = None,
+            }
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.handoff.workers, 0, "{way}");
+            assert!(!this.handoff.preparing && this.handoff.held.is_empty());
+        });
+        assert_ne!(notice(&view, cx), "", "{way}: no word");
+        if way == "select" {
+            assert!(names(&stored).is_empty());
+            view.update(cx, |this, _| this.toggle_selection());
+            paste(&view, cx, "cmd-v");
+            assert_eq!(
+                events(&view, cx, &receipts),
+                [text("/tmp/y\\ b/file-1.txt /tmp/y\\ b/file-2.txt")]
+            );
+        } else {
+            let pasted = |message| matches!(message, ClientMessage::ClientShellPaneInput { .. });
+            assert!(!receipts.try_iter().any(pasted), "{way}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_second_paste_of_files_is_refused_and_the_keys_keep_their_order(cx: &mut TestAppContext) {
+    let folder = Folder::new();
+    let (view, cx, receipts) = herdr1(cx, false);
+    let stored = host(&view, cx, |_, _| Ok(()));
+    copy(cx, &[folder.file("a.txt", b"a")]);
+    view.update(cx, |this, cx| {
+        this.terminal.size = None;
+        this.start_paste(false, cx);
+        let stamp = this.handoff.stamp.clone();
+        let destination = stamp.unwrap_or_else(|| panic!("stamp")).destination;
+        let mut key = |event| {
+            let destination = destination.clone();
+            this.send_terminal(GeneratedInput { destination, event })
+        };
+        assert!(key(text("one")));
+        assert!(key(text("two")));
+        this.start_paste(false, cx);
+        assert_eq!(
+            this.paste_notice_text(),
+            Some("Paste refused: the one before is not finished")
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(names(&stored), ["file-1.txt"]);
+    assert_eq!(
+        events(&view, cx, &receipts),
+        [text("/tmp/y\\ b/file-1.txt"), text("one"), text("two")]
+    );
+}

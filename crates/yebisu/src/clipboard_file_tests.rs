@@ -49,6 +49,11 @@ impl Drop for Folder {
     }
 }
 
+/// `name` as a host gets it.
+pub(crate) fn cleaned(name: &str) -> String {
+    clean_name(name)
+}
+
 pub(crate) fn picture(format: image::ImageFormat) -> Vec<u8> {
     picture_of(format, 24, 32)
 }
@@ -133,6 +138,8 @@ fn a_file_name_from_another_app_is_cleaned() {
         ("dir/", UNNAMED),
         ("\u{200b}", UNNAMED),
         ("", UNNAMED),
+        // No host path is a Windows one, so its device names are no danger.
+        ("con.txt", "con.txt"),
     ] {
         assert_eq!(clean_name(name), clean, "{name:?}");
     }
@@ -574,6 +581,28 @@ fn a_cancelled_paste_stops_in_the_middle_of_a_file() {
     };
     refuses(read(&[path], CORE, &pending), CANCELLED);
     assert_eq!(asked.get(), 3);
+}
+
+/// The files after the first are not there: a look at one would say so.
+#[test]
+fn a_cancelled_paste_reads_no_file_after_the_one_it_is_at() {
+    let folder = Folder::new();
+    let paths = [
+        folder.file("a.txt", b"a"),
+        folder.path("b.txt"),
+        folder.path("c.txt"),
+    ];
+    // Two looks at the paste are for the first file, the third for the next.
+    for allowed in 0..3 {
+        let asked = Cell::new(0);
+        let pending = || {
+            asked.set(asked.get() + 1);
+            asked.get() <= allowed
+        };
+        refuses(read(&paths, CORE, &pending), CANCELLED);
+        assert_eq!(asked.get(), allowed + 1);
+    }
+    refused(&paths, "b.txt is not downloaded, or is no file");
 }
 
 #[test]

@@ -373,6 +373,8 @@ mod choice;
 mod failures;
 #[path = "file_paste_tests.rs"]
 mod files;
+#[path = "paste_many_tests.rs"]
+mod many;
 #[path = "paste_table_tests.rs"]
 mod table;
 
