@@ -79,6 +79,15 @@ impl Default for Policy {
     }
 }
 
+impl Policy {
+    /// The keys that the owner has set and that nothing in this version acts
+    /// on. A setting that is silently ignored would be believed.
+    pub fn without_effect(&self) -> Vec<&'static str> {
+        let screen_channel = self.screen_channel.then_some("screen_channel");
+        screen_channel.into_iter().collect()
+    }
+}
+
 /// Why a call needs presence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Risk {

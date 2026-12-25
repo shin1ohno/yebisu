@@ -77,7 +77,7 @@ fn run(arguments: impl IntoIterator<Item = OsString>) -> Option<()> {
         started: None,
         parents: Vec::new(),
     };
-    if question {
+    if question || input.is_turn_end() {
         hello.started = process::started(hello.pid);
         hello.parents = process::parents(wait.parent());
     }

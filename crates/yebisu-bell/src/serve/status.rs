@@ -65,6 +65,9 @@ pub struct Status {
     pub now_ms: u64,
     /// Where devices reach this hub, best first.
     pub addresses: Vec<String>,
+    /// Keys of `[policy]` that are set and do nothing in this version.
+    #[serde(default)]
+    pub without_effect: Vec<String>,
     /// The record cannot be written. No answer is handed to an agent then.
     pub record_failing: bool,
     pub push_key: PushKey,
@@ -108,6 +111,13 @@ impl Program {
             started_ms: self.started_ms,
             now_ms: self.clock.wall_ms(),
             addresses: self.server.addresses().borrow().to_vec(),
+            without_effect: self
+                .config
+                .policy
+                .without_effect()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             record_failing: self.record.failing(),
             push_key: self.key.clone(),
             push_refused: self.health.refused(),

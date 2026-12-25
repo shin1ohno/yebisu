@@ -31,7 +31,17 @@ pub(super) fn started(status: &Status) -> String {
         out.push_str(TRIAL);
     }
     push_key(&mut out, &status.push_key);
+    without_effect(&mut out, &status.without_effect);
     out
+}
+
+fn without_effect(out: &mut String, keys: &[String]) {
+    for key in keys {
+        line!(
+            out,
+            "policy         {key} HAS NO EFFECT in this version; take it out of config.toml"
+        );
+    }
 }
 
 fn push_key(out: &mut String, key: &PushKey) {
@@ -81,6 +91,7 @@ pub(super) fn status(status: &Status, hooks: Option<&hooks_install::Status>) -> 
         "written"
     };
     line!(out, "record         {record}");
+    without_effect(&mut out, &status.without_effect);
     line!(
         out,
         "Claude hooks   {}",

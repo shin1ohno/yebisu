@@ -21,14 +21,16 @@ pub const MAX_FRAME: usize = MAX_PAYLOAD + 256 * 1024;
 /// What a client says after its hello is a word.
 pub const MAX_NOTE: usize = 256;
 pub const PERMISSION_REQUEST: &str = "PermissionRequest";
+/// The end of a session's own turn, or of a subagent's when it names one.
+pub const STOP: &str = "Stop";
 
 /// The first frame of every client.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Hello<P> {
     pub v: u8,
     pub event: String,
-    /// The hook input: whole for a question, only the identifying fields for
-    /// everything else.
+    /// The hook input: whole for a question, with the last message for the end
+    /// of a turn, only the identifying fields for everything else.
     pub payload: P,
     /// The variables of [`super::process::variables`] that are set.
     pub env: BTreeMap<String, String>,

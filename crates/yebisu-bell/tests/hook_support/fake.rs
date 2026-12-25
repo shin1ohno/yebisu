@@ -20,6 +20,22 @@ use yebisu_bell_core::{
 pub struct Fake;
 
 impl Adapter for Fake {
+    /// Every question mark asks.
+    fn turn_ended(&self, payload: &[u8]) -> Option<Ask> {
+        let payload: Value = serde_json::from_slice(payload).ok()?;
+        let message = payload["last_assistant_message"].as_str()?;
+        message.ends_with('?').then(|| Ask {
+            agent: "claude".into(),
+            place: String::new(),
+            kind: Kind::Text,
+            title: String::new(),
+            body: message.to_owned(),
+            parts: Vec::new(),
+            reply: Reply::None,
+            evidence: message.to_owned(),
+        })
+    }
+
     fn understand(&self, payload: &[u8]) -> Option<Question> {
         let payload: Value = serde_json::from_slice(payload).ok()?;
         let command = payload["tool_input"]["command"].as_str()?.to_owned();

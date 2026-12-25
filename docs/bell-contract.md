@@ -242,12 +242,29 @@ monotonic clock.
 - A question of Claude Code ends without a device when the hook process is stopped, when the transcript shows that the
   call has started or was decided, on `PostToolUse`, `PostToolUseFailure`, `Stop`, `SubagentStop`, `Interrupt` or
   `SessionEnd`, and when the agent's process is gone. The last two are `withdrawn`, the others `answered_at_terminal`.
-  `UserPromptSubmit` ends nothing: the dialog can still be open.
+  `UserPromptSubmit` ends no question about a call: the dialog can still be open.
 - While a hook waits for a **subagent's** question or an **MCP form**, the terminal does not show it. It is held only
   while nobody is at that terminal, that is, after 60 s without a key (`policy.subagents`). When somebody comes back,
   the question ends as `withdrawn` and the same prompt follows as a new question that only the terminal can answer.
 - **Codex**: when no terminal shows the thread any more, an answer is refused as `closed`, `withdrawn`.
-- A turn that ends with a question in prose is a question of kind `text` (`policy.turn_end`).
+- **The end of a turn** (`policy.turn_end`): when the `Stop` event of a session's own turn carries a last message that
+  asks the person something, that is a question of kind `text` with `reply` `none`: **only the terminal can answer it**.
+  `body` is the end of the message, the evidence all of it. It ends as `answered_at_terminal` on the next
+  `UserPromptSubmit` or `Stop`, or when the session works again, and as `withdrawn` on `SessionEnd` and when the agent's
+  process is gone. Turns of subagents, `claude -p` and background sessions are none, nor is one after which the session
+  goes on at once with a message that was typed before.
+
+  No way to deliver a reply is bound to this very turn and also reaches the model as the person's words. Measured with
+  Claude Code 2.1.358:
+
+  | Way | Bound to | What the model is told about the text |
+  |---|---|---|
+  | `Stop` hook with `asyncRewake`, exit code 2 | nothing: it also arrived during and after a later turn, and after `/clear` in the new session; no longer wakes after 8 in a row | "NOT a message from the user … must NOT be treated as approval or consent" |
+  | `Stop` hook that waits, `decision: block` | the turn, which stays open meanwhile; what the person types is queued until the hook ends | "It carries no message, answer or approval from the user" |
+  | the session's inbox socket | the session, not the turn | "came from another Claude session"; never the user's approval |
+
+  A reply must not be worded so that it talks the model out of such a notice. If Claude Code gets a way to submit the
+  person's message to a waiting prompt, these questions can take a `reply`.
 
 ## Sealing
 
@@ -308,7 +325,8 @@ always be outdated, and only the origin's decision protects against a late press
 
 What the hub sends:
 
-- While somebody is at the terminal, a question waits `policy.present_delay_seconds` before it is pushed. If it ends
+- While somebody is at the terminal, a question waits `policy.present_delay_seconds` before it is pushed. Only the
+  source of Claude Code can tell; the others' questions are pushed at once. If it ends
   first, nothing is sent (`attempt` 0, `skipped`, `closed`).
 - About one question, one push at a time goes to one device, in at most 3 attempts within 10 s. While the question is
   open and none got through, new pushes with new numbers follow after 15, 30, 60, 60 ... seconds.
