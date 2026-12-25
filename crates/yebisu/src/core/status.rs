@@ -422,8 +422,10 @@ impl StatusMailbox {
     ) -> Vec<CoreStatus> {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
-        let facts = Arc::new(super::kin::facts(terminals, own));
+        let mut facts = super::kin::facts(terminals, own);
         let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        super::kin::adopt(&listing.facts, &mut facts);
+        let facts = Arc::new(facts);
         listing.pids = terminals
             .iter()
             .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))

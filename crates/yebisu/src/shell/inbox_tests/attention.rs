@@ -36,8 +36,13 @@ fn lists(view: &Entity<Smoke>, cx: &mut VisualTestContext, list: Value) {
 }
 
 fn working(state: &str, parent: Value) -> Value {
-    json!([{"address": "t2", "state": "live", "parent": parent,
-            "status": {"state": state, "app": "claude", "title": "child"}}])
+    let mut list = vec![json!({"address": "t2", "state": "live", "parent": parent,
+            "status": {"state": state, "app": "claude", "title": "child"}})];
+    if let Some(parent) = parent.as_str() {
+        let status = json!({"state": "working", "app": "claude", "title": "parent"});
+        list.push(json!({"address": parent, "state": "live", "status": status}));
+    }
+    json!(list)
 }
 
 #[gpui::test]
@@ -159,4 +164,109 @@ fn issue_1772_the_banner_names_the_agent_and_not_the_tab_number(cx: &mut TestApp
     assert!(cx.debug_bounds(FIRST).is_some());
     let told = view.read_with(cx, |this, _| this.banner_texts());
     assert_eq!(told, [(title.to_owned(), "repo · a".to_owned())]);
+}
+
+/// Its parent has ended, so nobody else hears that the helper finished.
+#[gpui::test]
+fn a_helper_whose_parent_ended_tells_the_person(cx: &mut TestAppContext) {
+    let (view, _receipts, root, cx) = herdr2(cx, "orphan-alert");
+    toast(&view, cx);
+    let helper = |state: &str| working(state, json!("t9"))[0].clone();
+    let parent = json!({"address": "t9", "state": "live", "argv": ["claude"],
+        "status": {"state": "idle", "app": "claude", "title": "parent"}});
+    lists(&view, cx, json!([parent, helper("working")]));
+    lists(&view, cx, json!([parent, helper("done")]));
+    let told = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        let names = view.read_with(cx, |this, _| this.shell.inbox.banners.names());
+        names.contains(&"child".to_owned())
+    };
+    assert!(!told(&view, cx), "its parent hears of that");
+    lists(&view, cx, json!([parent, helper("working")]));
+    lists(&view, cx, json!([helper("working")]));
+    lists(&view, cx, json!([helper("done")]));
+    assert!(told(&view, cx));
+    end_herdr2(&view, cx, &root);
+}
+
+/// A bell asks for the person only while the agent works, and not when it is
+/// in front of them.
+#[gpui::test]
+fn a_bell_of_a_resting_or_a_watched_agent_is_silent(cx: &mut TestAppContext) {
+    let (view, _receipts, root, cx) = herdr2(cx, "bell-rest");
+    toast(&view, cx);
+    for state in ["idle", "other"] {
+        lists(&view, cx, working(state, Value::Null));
+        assert!(!rings(&view, cx), "{state}");
+    }
+    lists(&view, cx, working("working", Value::Null));
+    let front = [crate::shell::inbox::feed::core_key(
+        "pro-dev", "yebisu", "t2",
+    )]
+    .into();
+    let ring = |view: &Entity<Smoke>, cx: &mut VisualTestContext, viewed| {
+        view.update(cx, |this, cx| {
+            let core = this.terminal.core.as_ref();
+            core.unwrap_or_else(|| panic!("core")).ring_for_test("t2");
+            this.poll_bells(60_000, viewed, cx);
+            this.shell.inbox.banners.names()
+        })
+    };
+    let before = ring(&view, cx, &front);
+    assert!(before.is_empty(), "{before:?}");
+    assert_eq!(ring(&view, cx, &Default::default()), ["child"]);
+    end_herdr2(&view, cx, &root);
+}
+
+/// With System, a bell that rings on posts one notification, not one a bell.
+#[gpui::test]
+fn a_bell_that_rings_on_posts_once_in_five_seconds(cx: &mut TestAppContext) {
+    let (view, _receipts, root, cx) = herdr2(cx, "bell-posts");
+    lists(&view, cx, working("working", Value::Null));
+    view.update(cx, |this, _| {
+        this.notifications.policy.route = Route::System
+    });
+    let posted = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        rings(view, cx);
+        view.read_with(cx, |this, _| this.shell.inbox.banners.posted_to())
+    };
+    let first = posted(&view, cx);
+    assert!(first.is_some());
+    assert_eq!(posted(&view, cx), first);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    assert_ne!(posted(&view, cx), first);
+    end_herdr2(&view, cx, &root);
+}
+
+/// An agent whose turn is over while a shell it left still runs is news once,
+/// is not among the working ones, and is not news again when the shell ends.
+#[gpui::test]
+fn an_agent_that_left_a_shell_running_has_finished_once(cx: &mut TestAppContext) {
+    let (view, _receipts, root, cx) = herdr2(cx, "background");
+    toast(&view, cx);
+    let says = |state: &str, message: &str| {
+        let mut list = working(state, Value::Null);
+        list[0]["status"]["msg"] = json!(message);
+        list
+    };
+    lists(&view, cx, says("working", ""));
+    let later = std::time::Duration::from_secs(5);
+    cx.executor().advance_clock(later);
+    lists(&view, cx, says("working", "1 shell still running"));
+    assert_eq!(rows(&view, cx), ["Done: child*"]);
+    assert!(cx.debug_bounds(FIRST).is_some());
+    view.update(cx, |this, _| {
+        this.notifications.policy.badge = true;
+        this.notifications
+            .badge
+            .record(|count| assert_eq!(count, 1));
+        this.poll_badge();
+    });
+    cx.executor().advance_clock(later * 2);
+    tick(&view, cx);
+    assert!(cx.debug_bounds(FIRST).is_none());
+    lists(&view, cx, says("idle", ""));
+    assert_eq!(rows(&view, cx), ["Done: child*"]);
+    assert!(cx.debug_bounds(FIRST).is_none(), "told once");
+    end_herdr2(&view, cx, &root);
 }

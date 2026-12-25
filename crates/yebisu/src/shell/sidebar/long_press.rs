@@ -256,15 +256,48 @@ pub(crate) fn control_click(event: &gpui::ClickEvent) -> Option<Point<Pixels>> {
         .then_some(click.down.position)
 }
 
+/// The row under the last press.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pressed {
+    row: Bounds<Pixels>,
+    /// The top of the software keyboard, while it is up. GPUI places a menu
+    /// in the whole window, the part under the keyboard too.
+    keyboard: Option<Pixels>,
+}
+
+impl Pressed {
+    /// Whether a menu has more room over `above` than from `below` down to
+    /// the keyboard.
+    fn goes_up(self, above: Pixels, below: Pixels) -> bool {
+        self.keyboard.is_some_and(|top| top - below < above)
+    }
+}
+
+impl Smoke {
+    pub(crate) fn note_pressed(&mut self, row: Bounds<Pixels>, window: &Window) {
+        let covered = self.platform_insets(window).ime.bottom;
+        let keyboard = (covered > px(0.)).then(|| window.viewport_size().height - covered);
+        self.shell.sidebar.pressed = Some(Pressed { row, keyboard });
+    }
+}
+
 /// A menu opened at `at`: below the pressed row, or above it where there is
 /// no room, so that the row it is about stays in view.
-pub(crate) fn beside(row: Option<Bounds<Pixels>>, at: Point<Pixels>) -> Anchored {
+pub(crate) fn beside(pressed: Option<Pressed>, at: Point<Pixels>) -> Anchored {
     let menu = anchored().snap_to_window();
+    let up = |above, below| pressed.is_some_and(|pressed| pressed.goes_up(above, below));
+    let row = pressed.map(|pressed| pressed.row);
     match row.filter(|row| row.contains(&at)) {
         Some(row) => {
             let line = Bounds::new(point(at.x, row.top()), size(px(0.), row.size.height));
-            menu.attach(line, Anchor::BottomLeft)
+            if up(row.top(), row.bottom()) {
+                menu.attach(line, Anchor::TopLeft)
+                    .anchor(Anchor::BottomLeft)
+            } else {
+                menu.attach(line, Anchor::BottomLeft)
+            }
         }
+        None if up(at.y, at.y) => menu.position(at).anchor(Anchor::BottomLeft),
         None => menu.position(at),
     }
 }
@@ -284,9 +317,7 @@ pub(crate) fn row_press_layer(
             let (row, pressed) = (hitbox.clone(), entity.clone());
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture && row.is_hovered_at(event.position, window) {
-                    let _ = pressed.update(cx, |this, _| {
-                        this.shell.sidebar.pressed = Some(row.bounds);
-                    });
+                    let _ = pressed.update(cx, |this, _| this.note_pressed(row.bounds, window));
                 }
             });
             window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
@@ -298,7 +329,7 @@ pub(crate) fn row_press_layer(
                     return;
                 }
                 let _ = entity.update(cx, |this, cx| {
-                    this.shell.sidebar.pressed = Some(hitbox.bounds);
+                    this.note_pressed(hitbox.bounds, window);
                     open(this, event.start_position);
                     cx.notify();
                 });

@@ -153,12 +153,12 @@ impl Smoke {
 
     /// Whether another agent started this one: its finish is told to that
     /// agent, not to the person (herdr-app issue 1789). One that waits for the
-    /// person still tells the person.
+    /// person still tells the person, and so does one whose parents ended.
     fn is_helper(&self, key: &AgentKey) -> bool {
         let id = feed::identity(key);
         let (session, address) = split_pane_identity(&id.pane);
         let facts = self.session_facts(&id.host, session);
-        id.kind == HerdrKind::Herdr2 && facts.get(address).is_some_and(|fact| fact.parent.is_some())
+        id.kind == HerdrKind::Herdr2 && crate::core::kin::is_helper(&facts, address)
     }
 
     /// What a connected host's Herdr 2 session says of its terminals.
@@ -265,8 +265,10 @@ impl Smoke {
                     let who = format!("{}\0{}", key.host, key.pane);
                     let tag = self.notifications.post_plain(news.topic, &who);
                     let posted = &mut self.shell.inbox.banners.posted;
-                    posted.truncate(KEPT - 1);
+                    let full = posted.split_off(posted.len().min(KEPT - 1));
                     posted.push_front((tag, news.banner.key, news.epoch));
+                    let tags = full.into_iter().map(|(tag, ..)| tag).collect();
+                    self.notifications.withdraw(tags);
                 }
             }
             Route::Toast => {
@@ -394,8 +396,16 @@ impl Smoke {
         let banners = &mut self.shell.inbox.banners;
         banners.shown.retain(|shown| other(&shown.banner.key));
         banners.held.retain(|held| other(&held.banner.key));
-        banners.posted.retain(|(_, key, _)| other(key));
+        let mut tags = Vec::new();
+        banners.posted.retain(|(tag, key, _)| {
+            if !other(key) {
+                tags.push(tag.clone());
+            }
+            other(key)
+        });
         banners.tapped.take_if(|(key, ..)| !other(key));
+        self.notifications.withdraw(tags);
+        self.notifications.forget_host(host);
     }
 
     /// The name and second part of each banner, newest first.

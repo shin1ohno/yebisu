@@ -423,3 +423,50 @@ fn issue_442_hermes_behind_its_launcher_is_not_a_shell() {
     ];
     assert_eq!(agents(&list), ["t7: hermes (Hermes, Unknown)"]);
 }
+
+/// The one between them ended; what it started still works for the first.
+#[test]
+fn a_helper_whose_parent_ended_counts_for_the_one_above() {
+    let agent = |address: &str, parent: Option<&str>, state: &str| json!({"address": address, "parent": parent, "status": {"app": "claude", "state": state}});
+    let (mailbox, state) = (StatusMailbox::default(), SidebarState::default());
+    let list = |terminals: &[Value]| {
+        let statuses = mailbox.note_now(&wire(terminals));
+        let published = rows::Published {
+            current: "default",
+            catalog: &alpha(&[&["t1"]]),
+            statuses: &statuses,
+            facts: &[("default".to_owned(), mailbox.facts())].into(),
+        };
+        let (spaces, lines, _) = rows::content(("pro-dev", 1), published, &state);
+        let states = states(&lines)
+            .into_iter()
+            .map(|(pane, status)| (pane.to_owned(), status))
+            .collect::<Vec<_>>();
+        (states, spaces[0].dot)
+    };
+    let (first, last) = (
+        agent("t1", None, "done"),
+        agent("t4", Some("t3"), "working"),
+    );
+    let working = |panes: &[&str]| {
+        let row = |pane: &&str| ((*pane).to_owned(), SidebarStatus::Working);
+        (panes.iter().map(row).collect(), SidebarStatus::Working)
+    };
+    let (second, third) = (
+        agent("t2", Some("t1"), "idle"),
+        agent("t3", Some("t2"), "idle"),
+    );
+    assert_eq!(
+        list(&[first.clone(), second, third.clone(), last.clone()]),
+        working(&["t1", "t2", "t3", "t4"])
+    );
+    // One after the other, and the core still names the ended one.
+    assert_eq!(
+        list(&[first.clone(), third, last.clone()]),
+        working(&["t1", "t3", "t4"])
+    );
+    for _ in 0..2 {
+        assert_eq!(list(&[first.clone(), last.clone()]), working(&["t1", "t4"]));
+    }
+    assert_eq!(list(&[first]).0, [("t1".to_owned(), SidebarStatus::Done)]);
+}

@@ -18,6 +18,8 @@ use std::{
 
 /// How often the list is asked while the events come.
 const RESYNC: Duration = Duration::from_secs(60);
+/// Most terminals kept from events alone; the next list has the rest.
+const MOST: usize = 4096;
 /// How long a core that refused a stream is not asked for one again.
 const RETRY: Duration = Duration::from_secs(30);
 
@@ -41,7 +43,9 @@ pub(super) fn follow(
     // Titles that changed are looked at together: a spinner turns often.
     let mut titled = false;
     let mut noted = asked;
-    // An event was lost: one came of a terminal that is not listed.
+    // Events were lost since the last list: the core says so, or one came of a
+    // terminal that is not listed. A core that loses them all the time is
+    // still asked once every period only.
     let mut unsure = false;
     let mut failures = 0;
     while !stopped() {
@@ -93,7 +97,7 @@ pub(super) fn follow(
                 let mut update = false;
                 for notice in notices {
                     match notice {
-                        Notice::Missed { .. } => listed = None,
+                        Notice::Missed { .. } => unsure = true,
                         Notice::Event(event) => {
                             unsure |= is_unlisted(&records, &event);
                             titled |= matches!(event.change, TerminalChange::Title(_));
@@ -134,7 +138,8 @@ fn apply(records: &mut Vec<Terminal>, address: String, change: TerminalChange) -
     let at = records.iter().position(|record| record.address == address);
     let put = |records: &mut Vec<Terminal>, record: Terminal| match at {
         Some(at) => records[at] = record,
-        None => records.push(record),
+        None if records.len() < MOST => records.push(record),
+        None => {}
     };
     match change {
         TerminalChange::Created(record) | TerminalChange::Restarted(record) => {
@@ -174,3 +179,7 @@ fn apply(records: &mut Vec<Terminal>, address: String, change: TerminalChange) -
     }
     true
 }
+
+#[cfg(test)]
+#[path = "stream_tests.rs"]
+mod tests;

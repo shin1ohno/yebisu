@@ -63,6 +63,9 @@ pub(crate) struct State {
     /// Every system notification handed over: tag and title.
     #[cfg(test)]
     pub(crate) sent: Vec<(String, String)>,
+    /// The tags of those taken away again.
+    #[cfg(test)]
+    pub(crate) withdrawn: Vec<String>,
     pub(crate) badge: badge::Badge,
     sound: Option<notifications::sound::Service>,
     sound_context: Option<TargetContext>,
@@ -142,6 +145,8 @@ impl Default for State {
             sending: false,
             #[cfg(test)]
             sent: Vec::new(),
+            #[cfg(test)]
+            withdrawn: Vec::new(),
             badge: badge::Badge::default(),
             sound: None,
             sound_context: None,
@@ -227,7 +232,7 @@ impl State {
                 Some((_, lost)) => {
                     tags.push(posted.tag.clone());
                     if *lost {
-                        self.away.keep(posted);
+                        closed.extend(self.away.keep(posted));
                     } else {
                         closed.push(posted.tag);
                     }
@@ -246,12 +251,21 @@ impl State {
                 sound.cancel();
             }
         }
-        #[cfg(target_os = "ios")]
-        herdr_uikit::remove_notifications(&closed);
-        #[cfg(not(target_os = "ios"))]
-        drop(closed);
+        self.withdraw(closed);
         // A closed pane is no failure to draw over the terminal.
         self.note(format!("Notifications: {:?}", Failure::Stale));
+    }
+    /// Takes system notifications away: a tap on them would open nothing.
+    pub(crate) fn withdraw(&mut self, tags: Vec<String>) {
+        if tags.is_empty() {
+            return;
+        }
+        #[cfg(target_os = "ios")]
+        herdr_uikit::remove_notifications(&tags);
+        #[cfg(test)]
+        self.withdrawn.extend(tags);
+        #[cfg(not(any(target_os = "ios", test)))]
+        drop(tags);
     }
     pub fn invalidate(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
@@ -264,15 +278,9 @@ impl State {
         if let Some(sound) = &self.sound {
             sound.cancel();
         }
-        #[cfg(target_os = "ios")]
-        herdr_uikit::remove_notifications(
-            &self
-                .posted
-                .iter()
-                .map(|p| p.tag.clone())
-                .chain(self.away_tags())
-                .collect::<Vec<_>>(),
-        );
+        let posted = self.posted.iter().map(|posted| posted.tag.clone());
+        let tags = posted.chain(self.away_tags()).collect();
+        self.withdraw(tags);
         self.posted.clear();
         self.finished.clear();
         self.away = away::Away::default();
@@ -404,8 +412,7 @@ impl State {
             && let Some(old) = self.posted.pop_front()
         {
             self.finished.remove(&old.tag);
-            #[cfg(target_os = "ios")]
-            herdr_uikit::remove_notifications(&[old.tag]);
+            self.withdraw(vec![old.tag]);
         }
         if event.kind == Kind::Finished {
             let all = self.joined(topic, target.herdr);

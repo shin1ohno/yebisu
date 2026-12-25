@@ -460,3 +460,35 @@ fn issue_814_a_menu_leaves_its_row_in_view(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// The software keyboard covers the lower part of the window; no item of a
+/// menu may be under it.
+#[gpui::test]
+fn a_menu_opens_above_the_software_keyboard(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = herdr1(cx);
+    let height = px(1000.);
+    cx.simulate_resize(size(px(1200.), height));
+    cx.run_until_parked();
+    let top = px(600.);
+    view.update(cx, |this, cx| {
+        this.shell.fit.insets = Some(gpui::WindowInsets {
+            ime: gpui::Edges {
+                bottom: height - top,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for input in INPUTS {
+        send(cx, H1_ROW, input);
+        let row = cx.debug_bounds(H1_ROW).unwrap_or_else(|| panic!("row"));
+        let menu = cx.debug_bounds("sidebar-agent-menu");
+        let menu = menu.unwrap_or_else(|| panic!("menu"));
+        assert!(row.bottom() + menu.size.height > top, "no room below");
+        assert!(menu.bottom() <= top, "{input:?}: {menu:?} under {top:?}");
+        assert!(menu.top() >= px(0.) && !menu.intersects(&row), "{input:?}");
+        close_menu(&view, cx);
+    }
+}

@@ -146,3 +146,70 @@ fn a_lost_link_keeps_its_notification_and_leaves_the_rest(cx: &mut TestAppContex
         assert!(this.notifications.tap_away("open", received));
     });
 }
+
+fn posted(at: usize, host: &str) -> Posted {
+    let target = TargetContext {
+        host: host.into(),
+        herdr: crate::shell::HerdrKind::Herdr1,
+        generation: 1,
+        boot: "b".into(),
+        pane: Some(PANE.into()),
+        tab: None,
+        workspace: None,
+    };
+    let (tag, received) = (at.to_string(), Instant::now());
+    Posted {
+        tag,
+        target,
+        received,
+        with: Vec::new(),
+    }
+}
+
+/// The newest 64 can be tapped after the return; the system forgets the
+/// others, because a tap on one of them would open nothing.
+#[test]
+fn an_old_notification_that_makes_room_leaves_the_system_too() {
+    let mut state = State::default();
+    let tags = |range: std::ops::Range<usize>| range.map(|at| at.to_string()).collect::<Vec<_>>();
+    state.posted.extend((0..40).map(|at| posted(at, "A")));
+    state.leave();
+    state.posted.extend((40..70).map(|at| posted(at, "A")));
+    state.leave();
+    assert_eq!(state.away_tags().collect::<Vec<_>>(), tags(6..70));
+    assert_eq!(state.withdrawn, tags(0..6));
+    assert!(!state.tap_away("5", Instant::now()));
+    assert!(state.tap_away("6", Instant::now()));
+    // Away, connected or tapped: a deleted host's all go, no other's.
+    state.posted.push_back(posted(70, "A"));
+    state.posted.push_back(posted(71, "B"));
+    state.withdrawn.clear();
+    state.forget_host("A");
+    state.withdrawn.sort_by_key(|tag| tag.parse::<usize>().ok());
+    assert_eq!(state.withdrawn, tags(7..71));
+    assert_eq!(state.away.waits(), None);
+    assert_eq!(state.posted.len(), 1);
+}
+
+/// A tap waits a minute for its host, not longer, and the last tap counts.
+#[gpui::test]
+fn a_waiting_tap_gives_way_to_the_next_one_and_to_time(cx: &mut TestAppContext) {
+    let (view, _old, received, cx) = returned(cx, None);
+    view.update(cx, |this, _| {
+        let mut other = posted(1, "A");
+        let kept = this.notifications.away.first();
+        other.target = kept.unwrap_or_else(|| panic!("kept")).target.clone();
+        other.target.pane = Some("w1:p1".into());
+        let _ = this.notifications.away.keep(other);
+    });
+    let second = Duration::from_secs(1);
+    tap(&view, cx, received + second);
+    view.update(cx, |this, cx| {
+        this.open_notification_at("1", false, received + second, 30, cx);
+        this.open_tapped(received + second * 60, cx);
+        assert_eq!(this.notifications.away.waits(), Some("1"));
+        this.open_tapped(received + second * 62, cx);
+        assert_eq!(this.notifications.away.waits(), None);
+        assert!(this.notifications.status.contains("Stale"));
+    });
+}

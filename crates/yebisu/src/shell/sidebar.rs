@@ -82,7 +82,7 @@ pub(crate) struct SidebarState {
     /// The agents whose helpers are folded away (`family_rows.rs`).
     pub(in crate::shell) folded: BTreeSet<AgentIdentity>,
     /// The row under the last press, which its menu does not cover.
-    pub(crate) pressed: Option<gpui::Bounds<gpui::Pixels>>,
+    pub(crate) pressed: Option<long_press::Pressed>,
 }
 
 #[derive(Debug, Default)]

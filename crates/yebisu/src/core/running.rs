@@ -82,7 +82,9 @@ fn waits(argv: &[String]) -> bool {
         "cmd" => return !has(&["/c"]),
         "powershell" | "pwsh" => {
             let runs = ["-c", "-command", "-encodedcommand", "-f", "-file"];
-            return has(&["-noexit"]) || !has(&runs);
+            // The first word that is no option is a script: `pwsh agent.ps1`.
+            let script = |arg: &String| arg.to_lowercase().ends_with(".ps1");
+            return has(&["-noexit"]) || !(has(&runs) || rest.iter().any(script));
         }
         _ => {}
     }

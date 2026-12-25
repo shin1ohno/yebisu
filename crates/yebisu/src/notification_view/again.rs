@@ -43,7 +43,7 @@ impl State {
 
     /// The agents of `working` did not finish: takes back the notifications
     /// that tell of nobody else. True when there was one.
-    fn withdraw(&mut self, working: &[TargetContext]) -> bool {
+    fn take_back(&mut self, working: &[TargetContext]) -> bool {
         for target in working {
             let who = who(target);
             self.leave_join(Topic::Finished, target.herdr, &who);
@@ -59,8 +59,7 @@ impl State {
         if tags.is_empty() {
             return false;
         }
-        #[cfg(target_os = "ios")]
-        herdr_uikit::remove_notifications(&tags);
+        self.withdraw(tags.clone());
         self.unsend(&tags);
         self.finished.retain(|_, told| !told.is_empty());
         self.posted.retain(|posted| !tags.contains(&posted.tag));
@@ -116,6 +115,6 @@ impl Smoke {
         // Those that were tapped, closed or pushed out are over.
         let state = &mut self.notifications;
         state.finished.retain(|tag, _| known.contains(tag));
-        state.withdraw(&working)
+        state.take_back(&working)
     }
 }

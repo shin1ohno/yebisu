@@ -583,7 +583,7 @@ pub(super) fn long_press_layer(item: RailItem, cx: &mut Context<Smoke>) -> impl 
                     return;
                 }
                 let _ = entity.update(cx, |this, cx| {
-                    this.shell.sidebar.pressed = Some(hitbox.bounds);
+                    this.note_pressed(hitbox.bounds, window);
                     this.open_rail_menu(&item, event.start_position, window, cx);
                 });
                 window.prevent_default();

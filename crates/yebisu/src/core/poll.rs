@@ -96,14 +96,14 @@ pub(super) fn record_discovery_at(
             ))
         })
         .collect::<Vec<_>>();
-    let facts = observed
+    let mut facts = observed
         .iter()
         .filter_map(|(name, row)| {
             let row = row.as_ref()?;
             let facts = super::kin::facts(&row.terminals, (&row.core_id, ""));
-            Some((name.clone(), Arc::new(facts)))
+            Some((name.clone(), facts))
         })
-        .collect::<super::kin::SessionFacts>();
+        .collect::<BTreeMap<_, _>>();
     let (pinned, muted) = observed
         .iter()
         .filter_map(|(name, row)| {
@@ -204,6 +204,23 @@ pub(super) fn record_discovery_at(
         })
         .collect();
     discovery.vacancies.observe(now, vacant);
+    let core = |rows: &[super::SessionInfo], name: &str| {
+        let row = rows.iter().find(|row| row.name == name);
+        row.and_then(|row| row.core_id.clone())
+    };
+    let listed_before = discovery.rows.as_deref().unwrap_or_default();
+    for (name, next) in &mut facts {
+        // Another core has other terminals at the same addresses.
+        if let Some(before) = discovery.facts.get(name)
+            && core(listed_before, name) == core(&rows, name)
+        {
+            super::kin::adopt(before, next);
+        }
+    }
+    let facts = facts
+        .into_iter()
+        .map(|(name, facts)| (name, Arc::new(facts)))
+        .collect::<super::kin::SessionFacts>();
     let repinned = discovery.pinned != pinned;
     discovery.pinned = pinned;
     discovery.muted = muted;

@@ -28,11 +28,15 @@ pub(super) struct Away {
 }
 
 impl Away {
-    pub(super) fn keep(&mut self, posted: Posted) {
-        while self.kept.len() >= KEPT {
-            self.kept.pop_front();
-        }
+    /// Keeps `posted`; the tag of the one that made room for it is for the
+    /// system to forget.
+    #[must_use]
+    pub(super) fn keep(&mut self, posted: Posted) -> Option<String> {
         self.kept.push_back(posted);
+        let full = self.kept.len() > KEPT;
+        full.then(|| self.kept.pop_front())
+            .flatten()
+            .map(|old| old.tag)
     }
 }
 
@@ -45,10 +49,27 @@ impl State {
         let finished = std::mem::take(&mut self.finished);
         self.invalidate();
         self.finished = finished;
-        for posted in posted {
-            away.keep(posted);
-        }
+        let full = posted.into_iter().filter_map(|posted| away.keep(posted));
+        let full = full.collect();
+        self.withdraw(full);
         self.away = away;
+    }
+
+    /// A deleted saved host (#250): nothing of it can be opened any more.
+    pub(crate) fn forget_host(&mut self, host: &str) {
+        let mut tags = Vec::new();
+        for list in [&mut self.posted, &mut self.away.kept] {
+            list.retain(|posted| {
+                let other = posted.target.host != host;
+                if !other {
+                    tags.push(posted.tag.clone());
+                }
+                other
+            });
+        }
+        let tapped = &mut self.away.tapped;
+        tapped.take_if(|(posted, _)| posted.target.host == host);
+        self.withdraw(tags);
     }
 
     /// The person went on by hand: a tap that still waits is over.
@@ -68,7 +89,6 @@ impl State {
     }
 
     /// Every tag kept, for the system to forget.
-    #[cfg(target_os = "ios")]
     pub(super) fn away_tags(&self) -> impl Iterator<Item = String> + '_ {
         self.away.kept.iter().map(|kept| kept.tag.clone())
     }
@@ -137,5 +157,17 @@ impl Smoke {
             Verdict::Invalid(Failure::Disconnected) | Verdict::Undecided => Ok(None),
             Verdict::Invalid(error) => Err(error),
         }
+    }
+}
+
+#[cfg(test)]
+impl Away {
+    pub(super) fn first(&self) -> Option<&Posted> {
+        self.kept.front()
+    }
+
+    /// The tag of the tapped one that waits.
+    pub(super) fn waits(&self) -> Option<&str> {
+        self.tapped.as_ref().map(|(posted, _)| &*posted.tag)
     }
 }

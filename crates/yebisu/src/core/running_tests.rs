@@ -120,6 +120,13 @@ fn a_shell_with_a_script_or_a_command_is_not_at_its_prompt() -> Outcome {
         (&["bash", "-lc", "claude"], false),
         (&["fish", "--command=claude"], false),
         (&["pwsh", "-File", "x.ps1"], false),
+        (&["pwsh", "agent.ps1"], false),
+        (
+            &["powershell.exe", "-NoProfile", "C:\\x\\Agent.PS1", "-y"],
+            false,
+        ),
+        (&["pwsh", "-NoExit", "profile.ps1"], true),
+        (&["powershell", "-ExecutionPolicy", "Bypass"], true),
         (&["claude"], false),
     ] {
         let shown = terminal(

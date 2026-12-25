@@ -542,3 +542,33 @@ fn remembered_agents_outlive_the_app() -> crate::Result<()> {
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+/// A core that drops its events all the time is not asked all the time.
+#[test]
+fn a_flood_of_missed_events_asks_once_a_period() {
+    let followed = Followed::start(Duration::from_millis(200));
+    let doc = followed.host.doc();
+    let from = Instant::now();
+    while from.elapsed() < Duration::from_millis(600) {
+        doc.missed();
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    let most = 2 + from.elapsed().as_millis() as usize / 200;
+    let lists = followed.lists();
+    assert!((2..=most).contains(&lists), "{lists} lists, at most {most}");
+    doc.report_unheard("t1", report("idle"));
+    doc.missed();
+    followed.wait_for("idle");
+}
+
+/// A list that fails once leaves the state on screen; the next one, soon
+/// after, has what changed in between.
+#[test]
+fn a_failed_check_is_asked_again_soon() {
+    let followed = Followed::start(Duration::from_millis(50));
+    let doc = followed.host.doc();
+    doc.fail_lists(1);
+    doc.report_unheard("t1", report("idle"));
+    doc.missed();
+    followed.wait_for("idle");
+}
