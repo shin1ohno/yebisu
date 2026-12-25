@@ -11,8 +11,10 @@ pub(crate) use style::Style;
 use super::{
     Error, Result,
     motion::{self, Loop},
+    picture::{MAX_SCENE_BYTES, Picture},
     tables::{ON_CLICK, ON_KEY_DOWN},
 };
+use std::collections::BTreeMap;
 use yebisu_mod_wire as wire;
 
 /// The components the prototype draws; every other one is refused.
@@ -27,12 +29,15 @@ pub(crate) enum Kind {
     Button,
     /// `List` and `VirtualList`: a scrolling column ([`SceneNode::list`]).
     List,
+    Image,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SceneNode {
     pub(crate) kind: Kind,
     pub(crate) text: Option<String>,
+    /// A picture's asset.
+    pub(crate) asset: Option<String>,
     pub(crate) style: Style,
     /// What the manifest says of the rows; `Some` exactly for [`Kind::List`].
     pub(crate) list: Option<List>,
@@ -59,6 +64,10 @@ pub(crate) struct Scene {
     pub(crate) pub_rev: u64,
     pub(crate) root: usize,
     pub(crate) nodes: Vec<SceneNode>,
+    /// What the host says of each asset, to ask for it and check it by.
+    pub(crate) manifests: BTreeMap<String, wire::AssetManifest>,
+    /// The assets that arrived; the place of any other stays empty.
+    pub(crate) pictures: BTreeMap<String, Picture>,
 }
 
 impl Scene {
@@ -69,18 +78,44 @@ impl Scene {
         #[cfg(test)]
         DECODED.with(|decoded| decoded.set(decoded.get() + 1));
         let view = publish.views_full.first().ok_or(Error::NoView)?;
-        let nodes = view
+        let mut nodes = view
             .nodes
             .iter()
             .map(|wire| node(wire, view.generation, &publish.list_manifests))
             .collect::<Result<Vec<_>>>()?;
+        let manifests = publish.asset_manifests.iter();
+        let manifests: BTreeMap<_, _> = manifests
+            .map(|manifest| (manifest.id.clone(), manifest.clone()))
+            .collect();
+        for node in &mut nodes {
+            own_size(node, &manifests);
+        }
         Ok(Self {
             source,
             generation: view.generation.0,
             pub_rev: publish.pub_rev.0,
             root: view.root,
             nodes,
+            manifests,
+            pictures: BTreeMap::new(),
         })
+    }
+
+    /// Decodes the bytes of asset `id`, which the receiver checked against its
+    /// manifest. Not for the UI thread.
+    pub(crate) fn show(&mut self, id: &str, bytes: &[u8]) -> Result<()> {
+        let manifest = self.manifests.get(id);
+        let manifest = manifest.ok_or_else(|| Error::Picture(format!("no asset {id}")))?;
+        let picture = Picture::decode(bytes, manifest, self.room(id))?;
+        self.pictures.insert(id.to_owned(), picture);
+        Ok(())
+    }
+
+    /// What the pictures besides `id` leave for its frames.
+    pub(super) fn room(&self, id: &str) -> usize {
+        let others = self.pictures.iter().filter(|(shown, _)| *shown != id);
+        let taken: usize = others.map(|(_, picture)| picture.bytes()).sum();
+        MAX_SCENE_BYTES.saturating_sub(taken)
     }
 
     pub(crate) fn node(&self, index: usize) -> Option<&SceneNode> {
@@ -103,8 +138,30 @@ fn kind(component: wire::Component) -> Result<Kind> {
         wire::Component::Text => Kind::Text,
         wire::Component::Button => Kind::Button,
         wire::Component::List | wire::Component::VirtualList => Kind::List,
+        wire::Component::Image => Kind::Image,
         other => return Err(Error::UnsupportedComponent(other)),
     })
+}
+
+/// A picture is as large as its file says where the mod gave no size: its
+/// place is right before its bytes arrive.
+fn own_size(node: &mut SceneNode, manifests: &BTreeMap<String, wire::AssetManifest>) {
+    let manifest = node.asset.as_ref().and_then(|asset| manifests.get(asset));
+    let Some(manifest) = manifest.filter(|_| node.kind == Kind::Image) else {
+        return;
+    };
+    let style = &mut node.style;
+    let shape = manifest.width as f32 / manifest.height.max(1) as f32;
+    let (width, height) = match (style.width, style.height) {
+        (Some(width), None) => (width, width / shape),
+        (None, Some(height)) => (height * shape, height),
+        (Some(width), Some(height)) => (width, height),
+        (None, None) => (manifest.width as f32, manifest.height as f32),
+    };
+    style.height = Some(height);
+    if !(style.full_width || style.fill || style.grow) {
+        style.width = Some(width);
+    }
 }
 
 fn node(
@@ -121,6 +178,7 @@ fn node(
     let mut out = SceneNode {
         kind,
         text: wire.text.clone(),
+        asset: wire.asset.as_ref().map(|asset| asset.id.clone()),
         style: Style::default(),
         list,
         click: None,

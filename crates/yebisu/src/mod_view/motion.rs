@@ -9,9 +9,10 @@
 use super::{
     Error, Result,
     draw::{Painter, Room, Shared},
+    scene::SceneNode,
 };
 use crate::motion::Moving;
-use gpui::{AnyElement, App, Pixels, Size, Window, prelude::*, px};
+use gpui::{AnyElement, App, Div, Pixels, Size, Stateful, Window, prelude::*, px};
 use std::time::Duration;
 use yebisu_mod_wire as wire;
 
@@ -126,6 +127,21 @@ pub(super) fn check_transition(args: &[wire::Argument]) -> Result<()> {
     }
 }
 
+/// `element`, which is `node`'s, as its loops have it at `ms`.
+pub(super) fn looped(mut element: Stateful<Div>, node: &SceneNode, ms: f64) -> Stateful<Div> {
+    for motion in &node.loops {
+        let value = motion.value(ms);
+        element = match motion.property {
+            Property::Opacity => element.opacity(value.clamp(0., 1.)),
+            Property::Width => element.w(px(value.max(0.))),
+            Property::Height => element.h(px(value.max(0.))),
+            Property::Left => element.left(px(value)),
+            Property::Top => element.top(px(value)),
+        };
+    }
+    element
+}
+
 /// Looping node `index`, drawn by the motion layer in its own place.
 pub(super) struct Looping {
     pub(super) shared: Shared,
@@ -137,19 +153,10 @@ impl Moving for Looping {
         let Some(node) = self.shared.scene.node(self.index) else {
             return gpui::Empty.into_any_element();
         };
-        let mut element =
-            Painter::alone(&self.shared).element(self.index, node, Room::REGION, None);
-        element = element.flex_none().w(room.width).h(room.height);
-        for motion in &node.loops {
-            let value = motion.value(ms);
-            element = match motion.property {
-                Property::Opacity => element.opacity(value.clamp(0., 1.)),
-                Property::Width => element.w(px(value.max(0.))),
-                Property::Height => element.h(px(value.max(0.))),
-                Property::Left => element.left(px(value)),
-                Property::Top => element.top(px(value)),
-            };
-        }
+        let painter = Painter::alone(&self.shared, Some(ms));
+        let element = painter.element(self.index, node, Room::REGION, None);
+        let element = element.flex_none().w(room.width).h(room.height);
+        let element = looped(element, node, ms);
         // A root is never moved by its own insets.
         gpui::div()
             .size_full()

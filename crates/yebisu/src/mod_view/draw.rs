@@ -6,8 +6,9 @@ mod list;
 use super::{
     Kind, ModViewState, Scene, SceneNode, Style,
     heights::{Region, Scroller, is_text},
-    motion::Looping,
+    motion::{Looping, looped},
     notice,
+    picture::Playing,
 };
 use crate::{
     motion::Motions,
@@ -63,6 +64,7 @@ pub(crate) fn slot(
         let painter = Painter {
             shared: &shared,
             motions: (!inert).then_some(motions),
+            ms: None,
             view: height.map(|height| (ListView::new(handle, region.height), height)),
         };
         // The root fills the region; one that needs more is as tall as it
@@ -167,8 +169,10 @@ pub(super) struct Shared {
 /// What every node of one draw needs.
 pub(super) struct Painter<'a> {
     shared: &'a Shared,
-    /// Where looping nodes move; `None` in the motion layer itself.
+    /// Where looping nodes and pictures move; `None` in the motion layer.
     motions: Option<&'a Motions>,
+    /// The motion layer's time; what stands still is as at 0.
+    ms: Option<f64>,
     /// The part of the region on screen and the scene's height, once known.
     view: Option<(ListView, f32)>,
 }
@@ -181,10 +185,11 @@ thread_local! {
 
 impl<'a> Painter<'a> {
     /// For one node that the motion layer draws, with all its children.
-    pub(super) fn alone(shared: &'a Shared) -> Self {
+    pub(super) fn alone(shared: &'a Shared, ms: Option<f64>) -> Self {
         Self {
             shared,
             motions: None,
+            ms,
             view: None,
         }
     }
@@ -194,11 +199,14 @@ impl<'a> Painter<'a> {
     /// the motion layer draws it.
     fn node(&self, index: usize, room: Room, top: Option<f32>) -> Option<Stateful<Div>> {
         let node = self.shared.scene.node(index)?;
-        let element = self.element(index, node, room, top);
-        let motions = self.motions.filter(|_| !node.loops.is_empty());
-        let Some(motions) = motions.cloned() else {
-            return Some(element);
+        if let Some(ms) = self.ms {
+            return Some(looped(self.element(index, node, room, top), node, ms));
+        }
+        let Some(motions) = self.motions.filter(|_| !node.loops.is_empty()) else {
+            return Some(self.element(index, node, room, top));
         };
+        // The layer draws all of the node, so nothing in it moves by itself.
+        let element = Self::alone(self.shared, None).element(index, node, room, top);
         let key = SharedString::from(format!("mod-{}-{index}", self.shared.scene.generation));
         let looping = Looping {
             shared: self.shared.clone(),
@@ -230,7 +238,7 @@ impl<'a> Painter<'a> {
             Kind::Button => element
                 .role(Role::Button)
                 .aria_label(node.text.clone().unwrap_or_default()),
-            Kind::Div | Kind::Text | Kind::List => element,
+            Kind::Div | Kind::Text | Kind::List | Kind::Image => element,
         };
         element = styled(element, &node.style);
         if let Some(text) = &node.text {
@@ -254,6 +262,7 @@ impl<'a> Painter<'a> {
                 element.children(self.children(index, room.inside(node), top))
             }
         };
+        element = element.children(self.picture(index, node));
         if !self.shared.inert && (node.click.is_some() || node.key.is_some()) {
             let route = self.shared.route.clone();
             let focus = self.shared.focus.clone();
@@ -272,6 +281,22 @@ impl<'a> Painter<'a> {
 
     fn height(&self, index: usize) -> Option<f32> {
         self.shared.heights.get(index).copied().flatten()
+    }
+
+    /// The picture of an image node, once its bytes are here.
+    fn picture(&self, index: usize, node: &SceneNode) -> Option<Div> {
+        let scene = &self.shared.scene;
+        let picture = node.asset.as_ref().and_then(|id| scene.pictures.get(id))?;
+        let place = div()
+            .relative()
+            .size_full()
+            .child(picture.element(self.ms.unwrap_or_default()));
+        let Some(motions) = self.motions.filter(|_| picture.plays()) else {
+            return Some(place);
+        };
+        let key = SharedString::from(format!("mod-{}-picture-{index}", scene.generation));
+        let place = place.when(motions.takes(&key), Styled::invisible);
+        Some(place.child(motions.slot(key, true, Rc::new(Playing(picture.clone())))))
     }
 
     /// The children of `node`, the first of which is at `top`. A stack builds

@@ -54,7 +54,7 @@ fn left(cx: &mut VisualTestContext, node: usize) -> f32 {
 
 /// Puts the host under the app's root view, as the window has it, and counts
 /// its `cx.notify` calls.
-fn under_root(view: &Entity<Host>, cx: &mut VisualTestContext) -> Rc<Cell<usize>> {
+pub(super) fn under_root(view: &Entity<Host>, cx: &mut VisualTestContext) -> Rc<Cell<usize>> {
     let notified = Rc::new(Cell::new(0));
     let (count, host) = (notified.clone(), view.clone());
     cx.update(|window, cx| {
@@ -73,7 +73,7 @@ fn under_root(view: &Entity<Host>, cx: &mut VisualTestContext) -> Rc<Cell<usize>
 }
 
 /// Goes `ms` on, then delivers a frame of the display.
-fn step(cx: &mut VisualTestContext, ms: u64) {
+pub(super) fn step(cx: &mut VisualTestContext, ms: u64) {
     cx.executor().advance_clock(Duration::from_millis(ms));
     cx.run_until_parked();
     cx.update(|window, cx| window.simulate_next_frame(cx));

@@ -18,6 +18,7 @@ pub(crate) const CODES: &[&str] = &[
     "mod_refused_fixture",
     "mod_refused_no_view",
     "mod_refused_op",
+    "mod_refused_picture",
     "mod_refused_renderer",
     "mod_refused_style",
     "mod_refused_wire",
@@ -33,6 +34,7 @@ pub(super) fn code(error: &Error) -> &'static str {
         Error::UnsupportedComponent(_) => "mod_refused_component",
         Error::UnsupportedOp(_) => "mod_refused_op",
         Error::StyleArgument(_) => "mod_refused_style",
+        Error::Picture(_) => "mod_refused_picture",
         Error::UnknownFixture(_) => "mod_refused_fixture",
     }
 }

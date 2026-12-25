@@ -48,6 +48,7 @@ fn issue_639_each_refusal_is_logged_once_by_a_static_code() {
         Error::NoView,
         Error::UnsupportedComponent(Component::Progress),
         Error::UnsupportedOp("SECRET".into()),
+        Error::Picture("x".into()),
         Error::StyleArgument("w".into()),
         Error::UnknownFixture("missing".into()),
     ];

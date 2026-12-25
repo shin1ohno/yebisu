@@ -281,6 +281,55 @@ impl Session {
     }
 }
 
+#[cfg(test)]
+impl Session {
+    /// Asks for asset `id` of the adopted publication and receives `bytes` for
+    /// it, as the line would bring them. The receiver checks them.
+    pub(crate) fn deliver(
+        &mut self,
+        manifest: &wire::AssetManifest,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>> {
+        let request = "asset-1";
+        let asset = wire::AssetRef {
+            id: manifest.id.clone(),
+            digest: manifest.digest.clone(),
+        };
+        let mut scopes = SharedScopes {
+            host: &mut self.host,
+            app: &mut self.app,
+        };
+        let asked = wire::AssetRequest {
+            request_id: request.into(),
+            asset: asset.clone(),
+        };
+        self.receiver.request_asset(asked, &mut scopes)?;
+        let reply = wire::AssetReply {
+            request_id: request.into(),
+            asset,
+            channel: 7,
+            total_bytes: bytes.len(),
+            chunk_count: 1,
+        };
+        let envelope = wire::Envelope::new(
+            self.context.session.clone(),
+            self.context.scope.clone(),
+            self.context.owner_fence,
+            "message-asset".into(),
+            Counter(99),
+            reply,
+        );
+        self.receiver.begin_asset(&envelope)?;
+        let chunk = wire::DataChunk {
+            index: 0,
+            bytes: bytes.to_vec(),
+        };
+        self.receiver
+            .push_asset_frame(request, &chunk.to_frame(7)?)?;
+        Ok(self.receiver.finish_asset(request, &mut scopes)?)
+    }
+}
+
 /// The receiver refuses an operation outside its tables without its name.
 /// The bytes passed its size limit by then, so they are read again for it.
 fn named(

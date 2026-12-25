@@ -38,6 +38,9 @@ impl Smoke {
             // The view may be gone; nothing to draw then.
             weak.update(cx, |this, cx| {
                 this.install_mod_scene(result);
+                for picture in this.shell.mod_view.gone.drain(..) {
+                    cx.drop_image(picture, None);
+                }
                 cx.notify();
             })
             .ok();

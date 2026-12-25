@@ -13,6 +13,7 @@ mod fixtures;
 mod heights;
 mod motion;
 mod notice;
+mod picture;
 mod scene;
 mod tables;
 
@@ -44,6 +45,8 @@ pub(crate) enum Error {
     UnsupportedOp(String),
     #[error("style {0} needs exactly one argument of its kind")]
     StyleArgument(String),
+    #[error("picture: {0}")]
+    Picture(String),
     #[error("unknown mod fixture {0}")]
     UnknownFixture(String),
 }
@@ -54,6 +57,8 @@ pub(crate) type Result<T> = std::result::Result<T, Error>;
 pub(crate) struct ModViewState {
     /// The latest scene that could be drawn; a newer one replaces it whole.
     pub(crate) scene: Option<Arc<Scene>>,
+    /// Pictures of scenes that went, to be taken from the window's atlas.
+    pub(crate) gone: Vec<Arc<gpui::RenderImage>>,
     /// Why the latest publication was refused. The last scene stays, dimmed
     /// and without input, until a good publication clears this.
     pub(crate) error: Option<Error>,
@@ -79,6 +84,19 @@ impl ModViewState {
     /// order, so a scene older than the drawn one is dropped. A refused
     /// publication is never drawn, not even in part.
     pub(crate) fn install(&mut self, result: Result<Scene>) {
+        let before = self.scene.clone();
+        self.take(result);
+        let (Some(before), after) = (before, self.scene.as_ref()) else {
+            return;
+        };
+        let kept = |picture: &picture::Picture| {
+            after.is_some_and(|scene| scene.pictures.values().any(|p| p == picture))
+        };
+        let gone = before.pictures.values().filter(|picture| !kept(picture));
+        self.gone.extend(gone.map(|picture| picture.image.clone()));
+    }
+
+    fn take(&mut self, result: Result<Scene>) {
         match result {
             Ok(scene) => self.replace(scene),
             Err(error) => {
@@ -198,6 +216,10 @@ mod draw_tests;
 #[cfg(test)]
 #[path = "mod_view/motion_tests.rs"]
 mod motion_tests;
+
+#[cfg(test)]
+#[path = "mod_view/picture_tests.rs"]
+mod picture_tests;
 
 #[cfg(test)]
 #[path = "mod_view/bench_tests.rs"]
