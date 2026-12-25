@@ -278,8 +278,9 @@ impl<T: Clone + PartialEq> Tape<T> {
                 counts.add(Counted::KeyBeforeBlock, 1);
             }
             Word::Quiet if core.drained => {
-                let waits = |coming: &Coming<T>| !matches!(coming, Coming::Dead(..));
-                self.unanswered = core.marker && core.coming.iter().any(waits);
+                // Of the others UIKit need not say anything.
+                let types = |one: &Coming<T>| matches!(one, Coming::Text | Coming::Letter(_));
+                self.unanswered = core.marker && core.coming.iter().any(types);
             }
             Word::See(responder, keys) => {
                 if core.composes() && keys.get() > core.native.keys_down {

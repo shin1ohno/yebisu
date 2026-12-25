@@ -259,7 +259,7 @@ ones left out.
 |---|---|
 | `sync` | what changed, then `shown`: `gone`, `expected:r1`, `pending:t1`, `live:t1`; `surfaces:n` (n stay open), `surface:s1:f1` (`f1` has the cursor), `field:f1:digits:off`; `answer:r1:t2`, `owed:r1`, `reach:t1` (each with `:off`), `options:acrn` (Option is Alt, Command is Control, releases, a Mac) |
 | `key_down`, repeat, `key_up`, `tap` | `key:`, `again:`, `up`, `tap:` with a class, `/` and modifiers `csamf`, and `:h0` or `:w0` for the key at that place among those held or waiting. Behind the class: `~` a letter without its text, or a key with one; `^` it types something else than its name, as an accent on it (`^2`: two characters); `^^` the accent that waits, so the dead key again; `^+` that accent and then what the key is for |
-| `ime_press`, latches | `ime`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only. A press that UIKit gets unasked (`holds_press`) shows only as `see` |
+| `ime_press`, latches | `ime`, `latch:c`, `unlatch`. `keeps:2` is `keep_syllables`, in the lab only. A press in a composition that the app is not asked about shows only as `see` |
 | `insert`, `mark`, `unmark`, `select` | `insert:RANGE:TEXT`, `mark:RANGE:TEXT:SELECTION`, `unmark`, `select:RANGE`. A range is `-`, `marked`, `back2` (before the caret) or `3+2` (start and length) |
 | `observe`, `inactive` | `see:KEYS` and `:away` if not first responder, `inactive`. A look that changes nothing leaves no word |
 | the block of `AskQuiet` | `drains`, `quiet`, `tells`. What UIKit delivers because it is told stands behind the answer that tells it |
@@ -311,6 +311,10 @@ It cannot say:
 - whether an input source should have had a letter (`ime=n`), whether the
   modifiers and releases of a key arrived, or whether the drawing was right;
 - whether one letter that came again was typed again;
+- whether a Delete that UIKit was given (`key:delete=n`) took anything, or came
+  too late;
+- whether a key was rightly refused that waited behind a shortcut whose place
+  was left;
 - what depends on the content: a field that is full, word steps in text with
   spaces, more than 99 characters at once.
 
@@ -318,11 +322,10 @@ It takes eight answers of the app's shortcuts for one call. More keys than that
 can wait after a long stall, and the call is `PARTED` then.
 
 `scripts/input-mutations.py --trace` puts each past fault back into the core,
-records its order there and plays the trace: 24 of the 42 showed in the core
-before the front (rule 3 of `core.rs`). The others are the app's, take back or
-repeat one letter as a person can, or leave no letter in a wrong place. 22 of
-the changes do not fit the present core and have to be written anew. Of the
-other 20 the same 13 show as before.
+records its order there and plays the trace. The cases in `TRACED` have to show:
+22 of the 42. The others are the app's, take back or repeat one letter as a
+person can, leave no letter in a wrong place, or do no harm in the order they
+are played in (F06, F07.1, F15).
 
 ## Not covered here
 

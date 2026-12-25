@@ -157,7 +157,10 @@ impl Player {
             };
         }
         self.keys.begin(&entry.routes);
-        let mut spelled = Spelled::default();
+        let mut spelled = Spelled {
+            composes: self.core.composes(),
+            ..Spelled::default()
+        };
         let mut told = true;
         let before = self.core.world().layers.clone();
         let (answer, mut out) = self.act(word, &mut spelled, &mut told);
