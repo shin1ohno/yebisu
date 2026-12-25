@@ -225,7 +225,7 @@ impl Origin {
         let (card, evidence) = card(&event, frame, self.settings.mutant);
         let text = |name: &str| event[name].as_str().unwrap_or_default().to_owned();
         let mut line = json!({
-            "question": id, "host": host, "agent": agent_of(&text("session_id")),
+            "question": id, "host": host, "agent": card.agent,
             "source": "claude_hook", "kind": card.kind, "answerable": true,
             "seen_ms": now, "expires_ms": card.expires_ms,
         });
