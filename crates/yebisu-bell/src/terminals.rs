@@ -22,7 +22,7 @@ use crate::{
         directory::{Directory, Kind, Server},
         process,
     },
-    origin::{Input, Screen},
+    origin::{Input, MAX_TEXT, Screen},
     source::AgentKey,
 };
 use serde_json::{Value, json};
@@ -34,7 +34,6 @@ const MAX_READERS: usize = 32;
 /// The longest a call waits for a change, whatever it asked for.
 const MAX_WAIT: Duration = Duration::from_secs(25);
 const MAX_KEYS: usize = 64;
-const MAX_TEXT: usize = 16 * 1024;
 const GONE: Error = Error::NotFound("terminal");
 
 /// The terminals of every server in a [`Directory`].

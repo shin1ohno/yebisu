@@ -26,7 +26,9 @@ const WAITING: usize = 64;
 const TERMINALS: usize = 16;
 const MAX_KEYS: usize = 64;
 const MAX_KEY: usize = 32;
-const MAX_TEXT: usize = 4_096;
+/// Bytes of one text, for the devices, the origin and the terminals alike.
+pub(crate) const MAX_TEXT: usize = 4_096;
+const NOT_PLAIN: Error = Error::Unsupported("this input is empty, too long or not plain");
 const BEHIND_A_LOST_ONE: Error =
     Error::Unsupported("not typed, because an input before it did not arrive");
 
@@ -143,11 +145,11 @@ async fn type_in_order(
             lost.one_now();
             continue;
         }
-        let result = match check(&next.input) {
-            Ok(()) => timeout(ANSWER_IN, terminals.input(agent.clone(), next.input))
+        let result = match next.input.fits() {
+            true => timeout(ANSWER_IN, terminals.input(agent.clone(), next.input))
                 .await
                 .unwrap_or(Err(TOO_SLOW)),
-            Err(error) => Err(error),
+            false => Err(NOT_PLAIN),
         };
         if result.is_err() {
             lost.one_now();
@@ -156,25 +158,25 @@ async fn type_in_order(
     }
 }
 
-/// Text is text: control characters have names of their own among the keys.
-fn check(input: &Input) -> Result<()> {
-    let fits = match input {
-        Input::Keys(keys) => {
-            (1..=MAX_KEYS).contains(&keys.len())
-                && keys.iter().all(|key| {
-                    (1..=MAX_KEY).contains(&key.len()) && key.chars().all(text::is_plain)
-                })
+impl Input {
+    /// Whether this may be typed. Text is text: a control character in it could
+    /// end a paste early and turn the rest into commands, so those have names of
+    /// their own among the keys. The hub asks before it uses up the number of a
+    /// request, and each origin asks again.
+    pub(crate) fn fits(&self) -> bool {
+        match self {
+            Self::Keys(keys) => {
+                (1..=MAX_KEYS).contains(&keys.len())
+                    && keys.iter().all(|key| {
+                        (1..=MAX_KEY).contains(&key.len()) && key.chars().all(text::is_plain)
+                    })
+            }
+            Self::Text(typed) => {
+                let plain = |one| matches!(one, '\n' | '\t') || text::is_plain(one);
+                (1..=MAX_TEXT).contains(&typed.len()) && typed.chars().all(plain)
+            }
         }
-        Input::Text(typed) => {
-            (1..=MAX_TEXT).contains(&typed.len())
-                && typed
-                    .chars()
-                    .all(|character| matches!(character, '\n' | '\t') || text::is_plain(character))
-        }
-    };
-    fits.then_some(()).ok_or(Error::Unsupported(
-        "this input is empty, too long or not plain",
-    ))
+    }
 }
 
 #[cfg(test)]

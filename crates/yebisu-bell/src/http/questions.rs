@@ -121,8 +121,10 @@ struct Decided {
 }
 
 /// `POST /v1/answer`. The envelope proves itself, so a device answers with one
-/// request. The status is 200 for every decision, refusals included; anything
-/// else means that nothing was decided and the same press may be sent again.
+/// request. The status is 200 for every decision, refusals included. 504 means
+/// that nobody knows: the answer may have been applied, or may still be. After
+/// anything else nothing was decided. The same press may always be sent again,
+/// because its origin decides it once.
 pub(super) async fn answer(
     State(app): State<Arc<App>>,
     Extension(peer): Extension<Peer>,

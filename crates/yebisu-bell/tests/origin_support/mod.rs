@@ -254,6 +254,7 @@ impl Terminals for FakeTerminals {
                 rev: since.unwrap_or(0) + 1,
                 columns: 80,
                 rows: Vec::new(),
+                cut: false,
             })
         })
     }

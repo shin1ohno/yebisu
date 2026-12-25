@@ -9,6 +9,8 @@ use yebisu_bell_core::text::{REPLACEMENT, is_plain};
 
 /// The most screen text rendered; a visible screen is far smaller.
 const MAX_TEXT: usize = 256 * 1024;
+/// Far above any real window. The app refuses a wider screen as a whole.
+const MAX_COLUMNS: usize = 1_000;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Color {
@@ -37,30 +39,40 @@ pub(super) struct Style {
 pub(super) struct Screen {
     pub(super) lines: Vec<Vec<(Style, String)>>,
     pub(super) columns: usize,
+    /// Something was left out.
+    pub(super) cut: bool,
 }
 
 /// Parses `text` (lines of SGR-colored text), at most [`MAX_TEXT`]
 /// characters of it.
 pub(super) fn parse(text: &str) -> Screen {
-    let text = match text.char_indices().nth(MAX_TEXT) {
-        Some((cut, _)) => &text[..cut],
-        None => text,
+    let (text, mut cut) = match text.char_indices().nth(MAX_TEXT) {
+        Some((end, _)) => (&text[..end], true),
+        None => (text, false),
     };
     let mut style = Style::default();
     let mut columns = 0;
     let mut lines = Vec::new();
     for line in text.split('\n') {
-        let (runs, width) = runs(line.trim_end_matches('\r'), &mut style);
+        let (runs, width, too_wide) = runs(line.trim_end_matches('\r'), &mut style);
         columns = columns.max(width);
+        cut |= too_wide;
         lines.push(runs);
     }
-    Screen { lines, columns }
+    Screen {
+        lines,
+        columns,
+        cut,
+    }
 }
 
-/// One line as runs of equally styled text, and its width in columns.
-fn runs(line: &str, style: &mut Style) -> (Vec<(Style, String)>, usize) {
+/// One line as runs of equally styled text, its width in columns, and whether it
+/// was wider than [`MAX_COLUMNS`]. Its last styles count for the next line even
+/// then.
+fn runs(line: &str, style: &mut Style) -> (Vec<(Style, String)>, usize, bool) {
     let mut runs: Vec<(Style, String)> = Vec::new();
     let mut width = 0;
+    let mut cut = false;
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\x1b' {
@@ -116,13 +128,18 @@ fn runs(line: &str, style: &mut Style) -> (Vec<(Style, String)>, usize) {
         }
         // What is invisible or reorders text is shown as a replacement.
         let c = if is_plain(c) { c } else { REPLACEMENT };
-        width += c.width().unwrap_or_default();
+        let wider = width + c.width().unwrap_or_default();
+        cut |= wider > MAX_COLUMNS;
+        if cut {
+            continue;
+        }
+        width = wider;
         match runs.last_mut() {
             Some((last, text)) if last == style => text.push(c),
             _ => runs.push((*style, c.to_string())),
         }
     }
-    (runs, width)
+    (runs, width, cut)
 }
 
 /// Applies one SGR sequence's parameters.

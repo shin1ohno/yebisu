@@ -6,8 +6,8 @@ use yebisu_bell_core::framed;
 
 /// Rows sent at most, from the bottom.
 const MAX_ROWS: usize = 500;
-/// Bytes of the rows as JSON; an answer may have 512 KiB with what is around
-/// them. Text goes before styles, and the bottom before the top.
+/// Bytes of the rows as JSON, well below the 1.2 MiB that a reply may have. Text
+/// goes before styles, and the bottom before the top.
 const MAX_BYTES: usize = 500 * 1024;
 
 /// The 16 palette colors by name, normal then bright.
@@ -47,7 +47,12 @@ fn run((style, text): (Style, String)) -> Run {
 
 /// The screen that `text` describes. Its revision is a hash of what is shown.
 pub(super) fn screen(text: &str) -> Screen {
-    let ansi::Screen { lines, columns } = ansi::parse(text);
+    let ansi::Screen {
+        lines,
+        columns,
+        cut,
+    } = ansi::parse(text);
+    let all = lines.len();
     // From the bottom, which is what a person opens a terminal for.
     let mut room = MAX_BYTES;
     let plain: Vec<(Vec<Run>, usize)> = lines
@@ -83,10 +88,12 @@ pub(super) fn screen(text: &str) -> Screen {
     }
     rows.reverse();
     let columns = u16::try_from(columns).unwrap_or(u16::MAX);
+    let cut = cut || rows.len() < all;
     Screen {
-        rev: revision(columns, &rows),
+        rev: revision(columns, &rows, cut),
         columns,
         rows,
+        cut,
     }
 }
 
@@ -97,9 +104,9 @@ fn size(row: &[Run]) -> usize {
 
 /// Equal screens have equal revisions, also after a restart. It stays below
 /// 2^53, which every JSON reader keeps exactly.
-fn revision(columns: u16, rows: &[Vec<Run>]) -> u64 {
+fn revision(columns: u16, rows: &[Vec<Run>], cut: bool) -> u64 {
     // Runs hold text and flags only, which always serialise.
-    let shown = serde_json::to_vec(&(columns, rows)).unwrap_or_default();
+    let shown = serde_json::to_vec(&(columns, rows, cut)).unwrap_or_default();
     let [a, b, c, d, e, f, g, ..] = framed::sha256(&shown);
     u64::from_be_bytes([0, a >> 3, b, c, d, e, f, g])
 }
