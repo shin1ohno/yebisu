@@ -52,9 +52,12 @@ fn the_map_watches_nothing_while_the_app_is_away(cx: &mut TestAppContext) {
         this.grace.now = crate::grace::seams::now;
     });
     watching(&view, cx);
-    assert_eq!(observers(&host), 1);
     lifecycle(&view, cx, Phase::Inactive);
-    assert_eq!(observers(&host), 1, "still on the screen");
+    // The observer follows a new size by attaching again before it lets the
+    // old one go, so there can be two for a moment.
+    wait(&view, cx, "one observer", |this| {
+        shows(this) == 1 && observers(&host) == 1
+    });
     lifecycle(&view, cx, Phase::Background);
     assert!(
         view.read_with(cx, |this, _| this.terminal.core.is_some()),
