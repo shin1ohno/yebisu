@@ -186,4 +186,22 @@ fn issue_1732_a_double_click_on_herdr1_waits_for_the_focus(cx: &mut TestAppConte
     assert_eq!(selected(&view, cx).as_deref(), Some("needle"));
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("needle"), "Copy on selection");
+    // With After copying: Clear it goes too, and the next key types.
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("old".into()));
+    view.update(cx, |this, _| {
+        this.end_selection();
+        this.handoff.clear_after_copy = true;
+    });
+    publish(&view, cx, FOCUSED);
+    click(cx, at, 1);
+    click(cx, at, 2);
+    view.update(cx, |this, _| this.terminal.navigating = None);
+    publish(&view, cx, &other);
+    view.update(cx, |this, cx| this.poll_terminal(cx));
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("needle"), "Clear, copied");
+    view.read_with(cx, |this, _| {
+        assert!(this.handoff.selection.is_none(), "Clear: it stayed");
+        assert!(!this.handoff.blocks_input(), "Clear: typing is blocked");
+    });
 }
