@@ -74,16 +74,19 @@ fn review_9918424168_a_copied_file_is_sent_and_its_host_path_pasted_once(cx: &mu
             b"typed".to_vec()
         ]
     );
-    // Text beside the file stays text, and Paste Image takes no file.
-    copied.copy(cx, &["notes.txt"], Some("words"));
-    admit(&view, cx, false);
-    wait(&view, cx, |_| probe.lock().inputs.len() == 3);
-    copied.copy(cx, &["notes.txt"], None);
-    admit(&view, cx, true);
-    wait(&view, cx, |this| this.handoff.workers == 0);
-    assert_eq!(inputs(&probe)[2], b"words");
-    assert_eq!(probe.lock().puts.len(), 1);
-    assert_eq!(inputs(&probe).len(), 3);
+    // Text beside the file is its name or a preview, and Paste Image pastes
+    // what there is.
+    for (text, image_only) in [(Some("words"), false), (None, true)] {
+        let before = inputs(&probe).len();
+        copied.copy(cx, &["notes.txt"], text);
+        admit(&view, cx, image_only);
+        wait(&view, cx, |this| {
+            this.handoff.workers == 0 && probe.lock().inputs.len() > before
+        });
+        assert_eq!(inputs(&probe).len(), before + 1);
+        assert!(!inputs(&probe).contains(&b"words".to_vec()));
+    }
+    assert_eq!(names(&probe), ["notes.txt"; 3]);
 }
 
 #[gpui::test]

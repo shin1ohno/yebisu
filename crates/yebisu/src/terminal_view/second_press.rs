@@ -169,7 +169,7 @@ impl Smoke {
             this.handoff.selection = Some(selection);
         });
         if self.handoff.copy_on_select && !waiting.held && !waiting.released {
-            self.copy_selection(cx);
+            self.copy_late_selection(cx);
         }
         cx.notify();
     }

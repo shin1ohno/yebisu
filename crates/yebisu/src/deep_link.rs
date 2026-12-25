@@ -10,8 +10,9 @@
 //!
 //! After a cold launch or a return to the app the hosts are still connecting
 //! on their own. The link then waits for its host, but only while the shown
-//! terminal is itself not connected: a view the person can type in is never
-//! taken away later than the link was opened.
+//! terminal is itself not connected, and for the lists of a connected host.
+//! Typing, or going to another host, ends that wait: a view the person uses is
+//! never taken away later than the link was opened.
 use crate::{
     app::Smoke,
     board::{Target, rows, snapshot},
@@ -59,6 +60,8 @@ pub(crate) struct DeepLink {
 pub(crate) struct DeepLinks {
     arrived: Inbox,
     waiting: Option<(DeepLink, Instant)>,
+    /// The connected host on the screen while the link waits.
+    over: Option<String>,
 }
 
 /// Where the platform's callback leaves a link: the newest one only.
@@ -89,6 +92,11 @@ impl DeepLinks {
     /// has (`app.rs`).
     pub(crate) fn receive(&mut self, inbox: Option<Inbox>) {
         self.arrived = inbox.unwrap_or_default();
+    }
+
+    /// The person typed: a link that still waits takes nothing away now.
+    pub(crate) fn forget_waiting(&mut self) {
+        self.waiting = None;
     }
 }
 
@@ -191,11 +199,17 @@ impl Smoke {
         }
         if let Some(url) = self.deep_links.arrived.take() {
             self.deep_links.waiting = None;
+            self.deep_links.over = None;
             match parse(&url) {
                 Some(link) => self.open_deep_link(link, now + WAIT, now, cx),
                 None => self.refuse_deep_link("it is not a link yebisu made".into(), cx),
             }
         } else if let Some((link, until)) = self.deep_links.waiting.take() {
+            // The person went to another host meanwhile.
+            let over = self.deep_links.over.take();
+            if over.is_some_and(|host| host != self.terminal.reconnect.target) {
+                return;
+            }
             self.open_deep_link(link, until, now, cx);
         }
     }
@@ -241,6 +255,9 @@ impl Smoke {
                 self.deep_links.waiting = Some((link, until));
             }
             Found::Loading if now < until => {
+                let shown = &self.terminal;
+                self.deep_links.over =
+                    (shown.live.connected).then(|| shown.reconnect.target.clone());
                 self.deep_links.waiting = Some((link, until));
             }
             Found::NotYet => {

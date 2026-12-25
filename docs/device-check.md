@@ -374,7 +374,6 @@ private peer API receipts. The precise response/single-poll/key/late-projection
 order is covered by the same host regression with a gated private wire peer.
 None proves physical keyboard or Japanese IME.
 
-
 ## R6 — P7 UIKit symbol shortcuts and consumed Escape (owner)
 
 1. Unlock the login keychain locally in the system prompt; never share its password.
@@ -462,6 +461,7 @@ just binary with `ipad` in this repository. Record device/iPadOS and this PR hea
    multiline text is sent as semantic paste, not individual key presses.
 4. Copy an image in Photos/Files. Use **Paste image**. For an item offering both
    text and image, ordinary **Paste** prefers text and **Paste image** chooses image.
+   A copied file comes before both (see "Copied files, TIFF and HEIC").
 5. Copy a large PNG (encoded size above 16 MiB, below 128 MiB, dimensions below
    64 Mi pixels). Paste image; confirm the sandbox receives an image, UI stays
    responsive and subsequent typing follows the paste. Confirm transfer payload
@@ -624,7 +624,6 @@ client layout; remote terminals outlive detach.
 
 Soft-wrap leading spacers, trimming trailing spaces on full-row selection and
 wide-separator painter checks are separate follow-ups, not SH1-150 acceptance.
-
 
 ## SH1-151 selection defaults and persistence
 
@@ -1012,7 +1011,6 @@ source and the paths, not of real IME behavior.
 | D15 | ⌘B, ⌘F, ⌘W while open | Nothing happens; ⌘A, ⌘C, ⌘V work in the field |
 | D16 | Open in Slide Over or a 1/3 split (below 352 pt); swipe it down, then open it again and let a swipe go halfway | A sheet; the field stays visible with the keyboard up; swipe down closes it and keeps the filter; the abandoned swipe leaves it up |
 | D17 | Disconnect a host, then tap its result | The panel stays and shows "This space is no longer available." |
-
 
 ## #277 — the terminal's bottom inset with a split keyboard (owner, physical iPad mini)
 
@@ -1542,22 +1540,6 @@ in time and what a real swipe, update or memory kill does.
 | L3 | Copy any other text and tap Paste list | `The clipboard has no yebisu host list.` or `No host was added: …`; the list is unchanged |
 | L4 | iPad A has one computer under two addresses, both with `-o HostKeyAlias=studio`; move the list to an iPad without hosts and Scan one | Both came. Above Trust key: `This key will also be trusted for` the other. After Trust key both open |
 
-## Paste files copied in Files (App Store review 9918424168, herdr-app#810, #629, physical iPad)
-
-What Files puts on the clipboard cannot be tested on a host: check the name
-and every type below. Use a Herdr 2 terminal at a shell prompt.
-
-| # | Do | Expect |
-|---|---|---|
-| P1 | In Files, touch and hold a small PDF, Copy; in yebisu, Paste | `Sending files`, then the path of the file on the host at the prompt, spaces escaped, no Return. The host file is identical and has the PDF's name (`pasted-file.pdf` when iPadOS does not give the name) |
-| P2 | The same with a `.txt`, a `.zip`, a file with a Japanese name and one that is only in iCloud | As P1; the app stays responsive while iCloud fetches the file |
-| P3 | The same with a 100 MB video | A notice over the terminal says `Paste refused: … is too large; 2 MiB at most` for 8 seconds, also in a narrow window; nothing is typed |
-| P4 | Copy text, a picture and a link in Safari, and paste each | As before: the text, the picture's path; a link that has no text is refused, with the notice |
-| P5 | Select three files in Files, Copy, and paste | Three paths in the order of Files, one space between them |
-| P6 | Copy a file that is only in iCloud, turn Airplane Mode on, connect the host over a USB or LAN link that stays up, and paste | `… is not downloaded, or is no file`; nothing is sent |
-| P7 | Copy a PDF and a file with an extension no app knows (`a.xyzzy`) together, and paste | `Paste refused: iPadOS does not offer the contents of …`; nothing is sent. If iPadOS gives such a file no `public.file-url`, the name is `pasted-file` |
-| P8 | Paste three files over a slow link and go to another terminal at once | `Paste cancelled: the terminal changed`; at most the file being sent arrives on the host, and no path is typed anywhere |
-
 ## One machine under two addresses (herdr-app#1987, physical iPad)
 
 Two saved hosts are drawn as one when both were trusted, both have exactly the
@@ -1627,3 +1609,24 @@ Host tests hold what yebisu reports to iPadOS, not what iPadOS makes of it.
 | JD1 | With a hardware keyboard, switch between English and Japanese input at a prompt, then move the cursor with the arrow keys and type a line (herdr-app#1752) | The mark of the input language shows at the cursor and goes with it |
 | JD2 | With a hardware keyboard, Option set to Alt, press Option-P in Claude Code (herdr-app#1321) | Its model picker opens; no `π` is typed |
 | JD3 | Dictate a sentence into a prompt with a dictation keyboard of another maker (herdr-app#203, review 13769222693) | The sentence arrives once and whole |
+
+## Copied files, TIFF and HEIC (herdr-app#1867, #47, #629, #810, App Store review 9918424168, physical iPad)
+
+Host tests read files and TIFF pictures for real, but stand in for the iPad's
+pasteboard, for UIImage and for SSH. What Photos, Files and the screenshot
+editor write is taken from what is known of them. Run each row at a shell
+prompt of a Herdr 1 and of a Herdr 2 host, unless it names one.
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| PF1 | In Files, copy a PDF of about 1 MiB with spaces and Japanese in its name. In yebisu press Paste, then Command-V, then Control-V in an agent's pane, then **Paste image** | `Sending files`, then one path at the prompt, spaces escaped, no Return. It ends in the file's own name on Herdr 2 (`pasted-file.pdf` when iPadOS does not give the name) and in `file-1.pdf` on Herdr 1. The file there has the same `sha256sum`. iPadOS asks at most its own paste question, and none before the Paste | Pending |
+| PF2 | Copy in Photos and paste: a JPEG, a HEIC photo, a portrait HEIC, a Live Photo and two photos at once. Copy a screenshot from its thumbnail and one from Photos, and paste each. Do the same with the build before this one | Both builds paste the same: one upright PNG, named `paste` on Herdr 2 and typed by the bridge on Herdr 1. Never `IMG_….HEIC` or `file-1` | Pending |
+| PF3 | Paste into an agent: a HEIC photo copied in Files, and an app's TIFF-only copy | Each is an upright PNG on the host; the agent describes the right picture | Pending |
+| PF4 | Copy three files at once in Files, one of them a text file and one a JPEG, and paste; then ten; then eleven | One paste with the paths in the order of Files, one space between them; the JPEG is identical. Eleven: `Paste refused: 11 files; 10 at most` | Pending |
+| PF5 | Copy and paste: a folder; a Pages document that is a package; a file of 3 MiB and one of 6 MiB; a 100 MB video; an empty file; a file that was deleted after the copy | Nothing is typed. A notice over the terminal names the file and the reason for 8 seconds, also in a narrow window. The 3 MiB file is refused on Herdr 2 only (`is too large; 2 MiB at most`) and pasted on Herdr 1. A Pages document stored as one file is pasted | Pending |
+| PF6 | Copy an iCloud Drive file with a cloud badge and paste, once online and once in Airplane Mode with the host over a USB or LAN link that stays up | Online the path comes after the download and the app stays responsive. Offline a notice within 30 seconds says that it is still in iCloud, is not downloaded or cannot be read; nothing is sent | Pending |
+| PF7 | Copy a PDF and a file with an extension that no app knows (`a.xyzzy`) together, and paste | Either both arrive, or `Paste refused: iPadOS does not offer the contents of a.xyzzy` and nothing is sent. Note which | Pending |
+| PF8 | On a slow link, paste several files and switch the pane, then the host, then lock the iPad, each during its own paste | `Paste cancelled: the terminal changed`; at most the file being sent arrives, no path reaches any pane, and a fresh paste works afterwards | Pending |
+| PF9 | On Herdr 1, paste ten files of 4 MiB over a link of about 5 Mbit/s, and scroll and type meanwhile | Scrolling works while they are sent, and what was typed follows the ten paths, though it takes longer than a minute | Pending |
+| PF10 | Copy text, rich text from Notes, and a link in Safari, and paste each | As before: the text, the address; a link that has no text is refused, with the notice | Pending |
+| PF11 | Copy a PDF in Files, open a message and tap Paste | `A message takes text and pictures. Paste files into the terminal`; a file in iCloud is not downloaded | Pending |

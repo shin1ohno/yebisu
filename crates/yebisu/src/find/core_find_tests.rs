@@ -313,6 +313,11 @@ fn issue_89_a_step_before_the_last_one_is_drawn_still_arrives(cx: &mut TestAppCo
         }, 0)) if u64::from(*lines) == up),
         "{down:?} from {up}"
     );
+    // Only a row that is drawn needs no turn: not the one under the pane.
+    let top = last + 1 - u32::from(pane.inner_rect.height) - u32::try_from(up).unwrap_or(0);
+    let bottom = top + u32::from(pane.inner_rect.height) - 1;
+    let turns = [top - 1, top, bottom, bottom + 1].map(|row| wheel_to(&pane, up, row).is_some());
+    assert_eq!(turns, [true, false, false, true]);
     find.heading = Some((offset, Instant::now() - ARRIVES));
     assert_eq!(find.offset(&pane), 0, "a turn that never came");
 }

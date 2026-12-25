@@ -246,6 +246,11 @@ impl ModViewState {
         self.selection != before
     }
 
+    /// The app leaves the front: a range still dragged goes, uncopied.
+    pub(crate) fn end_unfinished_selection(&mut self) {
+        self.selection = self.selection.filter(|selection| !selection.dragging);
+    }
+
     /// Copies the selection. Whether there was one.
     fn copy(&mut self, scene: &Scene) -> bool {
         let selected = self.selection.filter(|selection| !selection.is_empty());

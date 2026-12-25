@@ -273,3 +273,43 @@ fn a_double_tap_on_send_presses_nothing_under_the_sheet(cx: &mut TestAppContext)
         assert!(view.read_with(cx, |this, _| this.compose_open()), "{width}");
     }
 }
+
+/// A second tap on Compose, in the status bar or in the menu, comes when the
+/// sheet is open: it neither closes the sheet nor presses one of its buttons.
+#[gpui::test]
+fn a_double_tap_on_compose_leaves_the_sheet_open(cx: &mut TestAppContext) {
+    for (width, button) in [
+        (340., "shell-compose"),
+        (834., "shell-compose"),
+        (1200., "shell-compose"),
+        (834., "shell-overflow-item-Compose"),
+    ] {
+        let (view, cx, peer) = connected(cx, false);
+        cx.simulate_resize(size(px(width), px(1000.)));
+        cx.run_until_parked();
+        if button != "shell-compose" {
+            view.update(cx, |this, cx| {
+                this.shell.frame.overflow_open = true;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        let at = cx
+            .debug_bounds(button)
+            .unwrap_or_else(|| panic!("no {button}"))
+            .center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        let open = |cx: &mut VisualTestContext| view.read_with(cx, |this, _| this.compose_open());
+        assert!(open(cx), "{button} {width}: the second tap");
+        assert_eq!(peer.received(&view, cx), [""; 0], "{button} {width}");
+        // Beside the sheet a later tap puts it away as before.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        cx.simulate_click(point(px(2.), px(2.)), Modifiers::default());
+        cx.run_until_parked();
+        assert!(!open(cx), "{button} {width}: a tap of its own");
+    }
+}

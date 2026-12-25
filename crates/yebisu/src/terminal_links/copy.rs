@@ -71,7 +71,7 @@ pub(super) fn path(text: &str, folder: Option<&str>) -> Option<String> {
         _ => without_position(text).to_owned(),
     };
     let path = match folder.filter(|folder| folder.starts_with('/')) {
-        Some(folder) if !path.starts_with(['/', '~']) => {
+        Some(folder) if !path.starts_with(['/', '~']) && !plain::windows_path(&path) => {
             let mut relative = path.as_str();
             while let Some(rest) = relative.strip_prefix("./") {
                 relative = rest;

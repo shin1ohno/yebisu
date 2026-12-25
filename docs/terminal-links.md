@@ -56,7 +56,7 @@ it`), with or without a keyboard attached. Owner decision 2026-12-01.
 | Open in Browser | Enabled only after the finger lifted and the address is proven; a fresh tap opens it once and closes the card |
 | Copy Link | Writes the whole address to the clipboard, never the label, and closes the card. Enabled after the lift, for a proven address and for a whole link yebisu does not open (`ssh://`, `mailto:`), which the person may take elsewhere |
 | Copy Path | In its place for a file path: the path as a terminal on the host finds it. A relative path goes on from the folder of the pane's foreground program, as the host last reported it; without one it is copied as shown. The `:12:3` after it is left out. A path with a control character is not copied, nor one whose end is not proven: the card names it whole and leaves the button off |
-| Go to Terminal | In place of Open in Browser for a terminal's address: the view moves there, as a tap on its AGENTS row moves it. A word is an address only while the host lists a live terminal with exactly that address; the pane's own is none, nor is one that touches the pane's right edge |
+| Go to Terminal | In place of Open in Browser for a terminal's address: the view moves there, as a tap on its AGENTS row moves it. A word is an address only while the host lists a live terminal with exactly that address; the pane's own is none, nor is one that touches the pane's right edge or ends a word that wrapped |
 | Copy/Paste… | Closes the card and opens the native edit menu where the press was, as a long press elsewhere does |
 | Cancel | Closes the card; nothing else changes |
 
@@ -154,7 +154,9 @@ name.
 
 After a cold launch or a return to the app its hosts connect on their own. A
 link then waits up to 20 s for its host, but only while the shown terminal is
-itself not connected, so a view someone can type in is never taken away late.
+itself not connected, or for the list of terminals of a connected host. Typing
+or going to another host ends the wait, so a view someone uses is never taken
+away late.
 
 The scheme is yebisu's own; the official app's `herdr://` is not claimed. A
 `yebisu://` link printed in a terminal is refused like any other scheme.

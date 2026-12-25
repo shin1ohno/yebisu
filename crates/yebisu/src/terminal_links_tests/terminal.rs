@@ -101,6 +101,12 @@ fn issue_15_a_terminals_address_goes_to_that_terminal(cx: &mut TestAppContext) {
         view.update(cx, |this, _| this.end_selection());
     }
     let point = at(&view, cx, cell_of("t2"));
+    // The line under it says that the press would do something.
+    cx.simulate_mouse_move(point, None, command());
+    cx.run_until_parked();
+    let line = view.update(cx, |this, _| this.terminal.link_hover.underlined().to_vec());
+    let (column, row) = cell_of("t2");
+    assert_eq!(line, [(row, column - 1..column + 1)]);
     press(cx, point, command());
     let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
     assert_eq!(shown.ready_terminal(), Some("t2"));
@@ -134,6 +140,8 @@ fn issue_15_a_held_address_that_ended_goes_nowhere(cx: &mut TestAppContext) {
         pane_context(&held).link
     );
     lift(cx, point);
+    let ready = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(ready.ready_terminal(), Some("box/t2"));
     let token = held.token;
     view.update(cx, |this, _| {
         if let Some(core) = this.terminal.core.as_ref() {
@@ -149,4 +157,65 @@ fn issue_15_a_held_address_that_ended_goes_nowhere(cx: &mut TestAppContext) {
             crate::terminal_links::touch::CHANGED
         );
     });
+}
+
+/// A helper that is in no tab: its AGENTS row looks at it, since opening it
+/// would make a tab and give it this iPad's size. So does its address.
+#[gpui::test]
+fn issue_15_a_helper_in_no_tab_is_looked_at_and_gets_no_tab(cx: &mut TestAppContext) {
+    use crate::core::kin::{Fact, Facts};
+    let (view, cx, _wire) = connected(cx, true);
+    show(
+        &view,
+        cx,
+        "see t2 there",
+        &[("t1", "shell"), ("t2", "helper")],
+    );
+    let tabs = view.update(cx, |this, _| {
+        let helper = Fact {
+            parent: Some("t1".into()),
+            ..Fact::default()
+        };
+        let core = this.terminal.core.as_ref();
+        let mailbox = core.unwrap_or_else(|| panic!("no core")).statuses_mailbox();
+        mailbox.publish_facts(Facts::from([
+            ("t1".to_owned(), Fact::default()),
+            ("t2".to_owned(), helper),
+        ]));
+        this.core_tabs().len()
+    });
+    let point = at(&view, cx, (6, 2));
+    press(cx, point, command());
+    tap_button(cx, "url-card-go");
+    cx.run_until_parked();
+    let until = Instant::now() + Duration::from_millis(150);
+    while Instant::now() < until {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.read_with(cx, |this, _| {
+        assert!(this.pane_map_open(), "it is not shown");
+        assert_eq!(focused(this).as_deref(), Some("t1"), "the view moved");
+        assert_eq!(this.core_tabs().len(), tabs, "it got a tab");
+    });
+}
+
+/// The end of a longer word that the terminal wrapped is no address.
+#[test]
+fn issue_15_the_wrapped_end_of_a_word_is_no_address() {
+    let word = |s: &_, column, row| {
+        crate::terminal_links::terminal::word_at(s, column, row).map(|(word, _)| word)
+    };
+    let mut s = super::surface();
+    super::write(&mut s, super::WIDTH - 4, 1, "src/");
+    super::write(&mut s, 0, 2, "t7 done");
+    assert_eq!(word(&s, 0, 2).as_deref(), Some("t7"), "a line of its own");
+    let last = usize::from(super::WIDTH) * 2 - 1;
+    s.frame.cells[last].modifier |= crate::terminal_links::SOFT_WRAP;
+    assert_eq!(word(&s, 0, 2), None);
+    assert_eq!(word(&s, 4, 2).as_deref(), Some("done"));
+    // A line that wrapped between two words.
+    s.frame.cells[last].symbol = " ".into();
+    assert_eq!(word(&s, 0, 2).as_deref(), Some("t7"));
 }

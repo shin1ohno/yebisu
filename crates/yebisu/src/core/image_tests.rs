@@ -371,6 +371,10 @@ mod cancellations;
 mod choice;
 #[path = "image_failure_tests.rs"]
 mod failures;
+#[path = "file_paste_tests.rs"]
+mod files;
+#[path = "paste_table_tests.rs"]
+mod table;
 
 #[test]
 fn empty_corrupt_unsupported_and_excess_pixel_images_are_refused() {
