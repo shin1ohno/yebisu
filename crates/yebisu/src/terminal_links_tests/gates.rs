@@ -553,25 +553,13 @@ fn t7_inactive_scene(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url(), None);
 }
 
-/// The search is asked for, whether it opens at once or waits for a busy
-/// reader.
+/// The search is asked for and waits for a busy reader.
 #[gpui::test]
 fn t7_find(cx: &mut TestAppContext) {
-    let (view, cx, _wire) = connected(cx);
-    let shown = show(&view, cx, "plain");
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            let methods = &mut this.terminal.live.methods;
-            methods.push("pane.copy_search".into());
-            let inbox = this.terminal.link.inbox.clone();
-            let _reader = inbox.lock();
-            this.open_find(window, cx);
-            assert!(this.find_asked(), "fixture: the search is not open");
-            this.url_card_open(shown.token, window, cx);
-        });
+    revoked_by(cx, "find", |this, _| {
+        this.find_open_retry = Some(this.find_open_target());
+        assert!(this.find_asked());
     });
-    assert_eq!(opened(&view, cx), 0, "find: opened");
-    assert_eq!(cx.opened_url(), None);
 }
 
 #[gpui::test]

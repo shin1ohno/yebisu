@@ -161,8 +161,8 @@ impl FieldPaint {
         }
     }
 
-    pub(super) fn caret(&self) -> Option<Bounds<Pixels>> {
-        Some(self.caret)
+    pub(super) fn caret(&self) -> Bounds<Pixels> {
+        self.caret
     }
 
     pub(super) fn bounds(&self) -> Option<Bounds<Pixels>> {

@@ -79,16 +79,18 @@ pub(super) fn edit(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str)
     cx.run_until_parked();
 }
 /// "pre:変😀中:post", the middle marked and the emoji selected.
-pub(super) fn compose_in_the_middle(
-    this: &mut Smoke,
-    window: &mut gpui::Window,
-    cx: &mut gpui::Context<Smoke>,
-) {
-    this.input_port.core.set_text(field::FIND, "pre::post");
-    this.replace_and_mark_text_in_range(Some(4..4), "変😀中", Some(1..3), window, cx);
-    assert_eq!(typed(this).text(), "pre:変😀中:post");
-    assert_eq!(typed(this).marked(), Some(4..8));
-    assert_eq!(typed(this).selected(), 5..7);
+pub(super) fn compose_in_the_middle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    view.update(cx, |this, cx| {
+        this.set_field_text(field::FIND, "pre::post", cx);
+        cx.notify();
+    });
+    cx.run_until_parked(); // UIKit is told of the new text
+    on(view, cx, |this, window, cx| {
+        this.replace_and_mark_text_in_range(Some(4..4), "変😀中", Some(1..3), window, cx);
+        assert_eq!(typed(this).text(), "pre:変😀中:post");
+        assert_eq!(typed(this).marked(), Some(4..8));
+        assert_eq!(typed(this).selected(), 5..7);
+    });
 }
 fn matched(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -245,9 +247,15 @@ fn d2_close_escape_owns_repeat_and_release_in_both_report_modes(cx: &mut TestApp
             this.input_key_down(&key("escape", false), window, cx);
             assert!(this.find.is_none(), "D2 Escape did not close search");
             this.terminal.size = None;
-            this.input_key_down(&key("escape", true), window, cx);
-            this.input_key_down(&key("escape", true), window, cx);
-            this.input_key_up(&up, window, cx);
+        });
+        for _ in 0..2 {
+            on(&view, cx, |this, window, cx| {
+                this.input_key_down(&key("escape", true), window, cx);
+            });
+            crate::input_port::tests::support::repeat_counts(cx);
+        }
+        on(&view, cx, |this, window, cx| {
+            this.input_key_up(&up, window, cx)
         });
         assert!(
             barrier(&view, cx, &receipts, "d2-closing").is_empty(),
@@ -284,8 +292,8 @@ fn d3_partial_mark_delete_replace_then_escape_keeps_search_open(cx: &mut TestApp
     let (client, receipts) = crate::find::peer::connect().unwrap();
     install(&view, cx, "d3", client);
     open(&view, cx);
+    compose_in_the_middle(&view, cx);
     on(&view, cx, |this, window, cx| {
-        compose_in_the_middle(this, window, cx);
         this.replace_text_in_range(Some(5..7), "", window, cx);
         assert_eq!(typed(this).text(), "pre:変中:post");
         assert_eq!(
@@ -320,8 +328,8 @@ fn d4_a_cut_keeps_the_rest_of_the_composition(cx: &mut TestAppContext) {
     let (client, receipts) = crate::find::peer::connect().unwrap();
     install(&view, cx, "d4", client);
     open(&view, cx);
+    compose_in_the_middle(&view, cx);
     on(&view, cx, |this, window, cx| {
-        compose_in_the_middle(this, window, cx);
         cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
         this.input_key_down(&key("cmd-x", false), window, cx);
         assert!(this.edit_composition(EditAction::Cut, window, cx));
@@ -362,8 +370,8 @@ fn d4_ime_commit_none_still_replaces_whole_marked_clause(cx: &mut TestAppContext
     let (client, receipts) = crate::find::peer::connect().unwrap();
     install(&view, cx, "d4-commit", client);
     open(&view, cx);
+    compose_in_the_middle(&view, cx);
     on(&view, cx, |this, window, cx| {
-        compose_in_the_middle(this, window, cx);
         this.replace_text_in_range(None, "確定", window, cx);
         assert_eq!(
             typed(this).text(),

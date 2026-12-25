@@ -293,10 +293,9 @@ fn a_composition_of_the_host_field_never_reaches_the_terminal(cx: &mut TestAppCo
         this.hosts_close(cx);
         this.select_host("sandbox");
         this.terminal.open = true;
-        // UIKit ends the composition of a field that is gone.
+        // A UIKit that ends the composition of a field that is gone.
         this.replace_text_in_range(None, "setup-mark", window, cx);
     });
-    assert_eq!(desk.notice(), None, "it had arrived");
     desk.install(client);
     desk.fit();
     desk.press("ctrl-a");

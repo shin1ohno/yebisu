@@ -211,7 +211,7 @@ impl Smoke {
         if !self.forward_sheet_open() {
             return;
         }
-        self.set_field_text(field::PORT, &port.to_string());
+        self.set_field_text(field::PORT, &port.to_string(), cx);
         self.shell.forward_sheet.selected_chip = Some(port);
         self.shell.forward_sheet.error = None;
         cx.notify();

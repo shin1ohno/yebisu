@@ -59,14 +59,17 @@ fn edit_sheet_of<'a>(
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1376.), px(1032.)));
     view.update(cx, |this, cx| {
-        this.apply_setup_result(Ok(Reply::Hosts(
-            SavedHosts {
-                selected: host.into(),
-                targets: vec![host.into()],
-                ..SavedHosts::default()
-            },
-            String::new(),
-        )));
+        this.apply_setup_result(
+            Ok(Reply::Hosts(
+                SavedHosts {
+                    selected: host.into(),
+                    targets: vec![host.into()],
+                    ..SavedHosts::default()
+                },
+                String::new(),
+            )),
+            cx,
+        );
         this.setup.loaded = true;
         this.shell.hosts_sheet.auto_opened = true;
         this.shell.hosts_sheet.et.root = Some(root.to_owned());

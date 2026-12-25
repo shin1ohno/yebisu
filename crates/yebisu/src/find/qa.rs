@@ -54,7 +54,7 @@ impl Smoke {
             4 => self.p13_press("enter", false, window, cx),
             5 => self.p13_press("shift-enter", false, window, cx),
             6 => {
-                self.p13_select_all();
+                self.p13_select_all(cx);
                 cx.write_to_clipboard(ClipboardItem::new_string("needle".into()));
                 self.p13_schedule(false);
             }

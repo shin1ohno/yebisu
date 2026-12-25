@@ -143,8 +143,19 @@ impl EntityInputHandler for Smoke {
         })
     }
 
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.input_port.core.document()?.marked()
+    /// A press goes to UIKit without a word if there is marked text. Until the
+    /// block ran, UIKit's document has that of the place before, and a new
+    /// press is not for it.
+    fn marked_text_range(
+        &self,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        let core = &self.input_port.core;
+        if self.routes_press(window) && !core.holds_press() {
+            return None;
+        }
+        core.document()?.marked()
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
@@ -214,12 +225,14 @@ impl EntityInputHandler for Smoke {
     ) -> Option<Bounds<Pixels>> {
         let document = self.input_port.core.document()?;
         if let Place::Field(id) = self.input_port.core.place() {
-            // UIKit can still have the document of the place that was left:
-            // its candidates go where the cursor is drawn now.
             let painted = self.input_port.painted.get(id)?;
-            return painted
-                .bounds_for_range(document, range)
-                .or_else(|| painted.caret());
+            let shown = self.input_port.core.field(*id);
+            if shown.is_some_and(|shown| std::ptr::eq(shown, document)) {
+                return painted.bounds_for_range(document, range);
+            }
+            // UIKit still has the document of the place that was left: its
+            // candidates go where the cursor is drawn now.
+            return Some(painted.caret());
         }
         let view = &self.terminal;
         // UIKit counts from the start of its document; what the program has

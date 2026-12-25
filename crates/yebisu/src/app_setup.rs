@@ -25,7 +25,7 @@ impl Smoke {
                 if this.setup.epoch != epoch {
                     return;
                 }
-                this.apply_setup_result(result);
+                this.apply_setup_result(result, cx);
                 this.open_pending_herdr(cx);
                 cx.notify();
             });
@@ -34,16 +34,20 @@ impl Smoke {
         cx.notify();
     }
 
-    pub(crate) fn apply_setup_result(&mut self, result: crate::Result<Reply>) {
+    pub(crate) fn apply_setup_result(
+        &mut self,
+        result: crate::Result<Reply>,
+        cx: &mut Context<Self>,
+    ) {
         self.shell.hosts_sheet.observe(&result);
         if let Ok(Reply::Loaded(target, _)) = &result {
-            self.set_host_text(target);
+            self.set_host_text(target, cx);
         }
         if let Ok(Reply::Hosts(hosts, _)) = &result {
-            self.set_host_text(&hosts.selected);
+            self.set_host_text(&hosts.selected, cx);
         }
         if let Ok(Reply::Deleted(hosts, deleted)) = &result {
-            self.hosts_after_delete(hosts, deleted);
+            self.hosts_after_delete(hosts, deleted, cx);
         }
         self.setup.apply(result);
     }

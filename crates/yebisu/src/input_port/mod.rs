@@ -236,9 +236,12 @@ impl Smoke {
 
     /// Puts `text` in an open field for the person, as a picked chip or a
     /// job's reply does. It is no edit, so no `Changed` follows.
-    pub(crate) fn set_field_text(&mut self, id: FieldId, text: &str) {
+    pub(crate) fn set_field_text(&mut self, id: FieldId, text: &str, cx: &mut Context<Self>) {
         if self.field_text(id).is_some_and(|shown| shown != text) {
             self.input_port.core.set_text(id, text);
+            // UIKit is told at once: what it types until then is for the old
+            // text and is dropped.
+            self.sync_input(None, cx);
         }
     }
 

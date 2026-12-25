@@ -566,8 +566,8 @@ impl Smoke {
     }
 
     fn add_host_sheet(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.hosts_sync_field();
-        let summary = self.hosts_sync_options();
+        self.hosts_sync_field(cx);
+        let summary = self.hosts_sync_options(cx);
         let Some(session) = self.shell.hosts_sheet.add.clone() else {
             return div().into_any_element();
         };

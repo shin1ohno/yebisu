@@ -197,7 +197,7 @@ impl Smoke {
 
     /// The middle of the block. A command that waited can open a surface, and
     /// the core has to know of it before UIKit is told of the new document.
-    fn input_quiet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn input_quiet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let effects = self.with_core(|core, keys| core.quiet(keys));
         self.carry_out(effects, Some(window), cx);
         self.sync_input(Some(window), cx);
@@ -212,16 +212,23 @@ impl Smoke {
     /// it. The core may ask again at once; that ends.
     fn ask_quiet(window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
-            if this.update(cx, |this, _| this.input_port.core.drains())? {
+            if this
+                .update(cx, |this, _| this.input_port.core.drains())
+                .ok()?
+            {
                 super::drain::tell_changed(cx);
             }
-            cx.update(|window, cx| this.update(cx, |this, cx| this.input_quiet(window, cx)))??;
-            if this.update(cx, |this, _| this.input_port.core.tells())? {
+            cx.update(|window, cx| this.update(cx, |this, cx| this.input_quiet(window, cx)))
+                .ok()?
+                .ok()?;
+            if this
+                .update(cx, |this, _| this.input_port.core.tells())
+                .ok()?
+            {
                 super::drain::tell_changed(cx);
             }
-            Ok::<_, gpui::Error>(())
+            Some(()) // else the window is gone
         })
-        // An error is a window or a view that is gone.
         .detach();
     }
 }

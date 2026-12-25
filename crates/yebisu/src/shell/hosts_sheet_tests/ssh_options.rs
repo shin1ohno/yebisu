@@ -36,8 +36,8 @@ fn saved_window(cx: &mut TestAppContext, routed: bool) -> (Entity<Smoke>, &mut V
     if routed {
         hosts.ssh_options.insert(T.into(), through(J));
     }
-    view.update(cx, |this, _| {
-        this.apply_setup_result(Ok(Reply::Hosts(hosts, String::new())));
+    view.update(cx, |this, cx| {
+        this.apply_setup_result(Ok(Reply::Hosts(hosts, String::new())), cx);
         this.setup.loaded = true;
         this.shell.hosts_sheet.auto_opened = true;
         // Host tests have no device key: each line names its set.
@@ -248,7 +248,7 @@ fn a_failed_sign_in_keeps_the_saved_options(cx: &mut TestAppContext) {
     view.update(cx, |this, cx| this.hosts_open_add(SheetMode::Edit, T, cx));
     cx.run_until_parked();
     type_options(&view, cx, "");
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         let Some(session) = this.shell.hosts_sheet.add.as_mut() else {
             panic!("the sheet is open");
         };
@@ -266,7 +266,7 @@ fn a_failed_sign_in_keeps_the_saved_options(cx: &mut TestAppContext) {
         );
         assert!(session.begin_sign_in().is_some());
         this.setup.busy = true;
-        this.apply_setup_result(Err(Error::Ssh("refused".into())));
+        this.apply_setup_result(Err(Error::Ssh("refused".into())), cx);
     });
     cx.run_until_parked();
     view.update(cx, |this, _| {

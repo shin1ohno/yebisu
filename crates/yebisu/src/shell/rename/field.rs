@@ -134,7 +134,7 @@ impl Smoke {
             let before: String = before.chars().take(room).collect();
             let after: String = after.chars().take(MAX_CHARS).collect();
             let caret = before.encode_utf16().count();
-            self.set_field_text(field::RENAME, &format!("{before}{after}"));
+            self.set_field_text(field::RENAME, &format!("{before}{after}"), cx);
             self.select_in_field(field::RENAME, caret..caret, cx);
             hint = Some(Hint::Length);
         } else if (hint == Some(Hint::Empty) && !empty)

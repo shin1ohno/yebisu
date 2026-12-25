@@ -254,13 +254,19 @@ fn real_key_adapter_runs_once_and_releases_without_terminal_input(cx: &mut TestA
                 assert!(this.terminal.navigating.is_some());
                 this.input_key_down(
                     &KeyDownEvent {
-                        keystroke: keystroke.clone(),
+                        keystroke,
                         is_held: true,
                         prefer_character_input: false,
                     },
                     window,
                     cx,
                 );
+            })
+        });
+        crate::input_port::tests::support::repeat_counts(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                let keystroke = uikit_event(base);
                 this.input_key_up(&KeyUpEvent { keystroke }, window, cx);
             })
         });

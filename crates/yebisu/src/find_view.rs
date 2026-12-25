@@ -208,7 +208,7 @@ impl Smoke {
         bar.end();
         true
     }
-    fn find_open_target(&self) -> OpenRetry {
+    pub(crate) fn find_open_target(&self) -> OpenRetry {
         OpenRetry {
             host: self.terminal.reconnect.target.clone(),
             generation: self.terminal.link.generation,

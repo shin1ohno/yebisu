@@ -66,12 +66,14 @@ impl Smoke {
         let frame = cx.background_executor().timer(FRAME);
         cx.spawn_in(window, async move |this, cx| {
             frame.await;
-            this.update_in(cx, |this, window, cx| {
-                if this.input_port.events == events {
-                    this.repeat_key(&stroke, window, cx);
-                }
+            cx.update(|window, cx| {
+                this.update(cx, |this, cx| {
+                    if this.input_port.events == events {
+                        this.repeat_key(&stroke, window, cx);
+                    }
+                })
             })
-            .ok();
+            .ok(); // else the window is gone
         })
         .detach();
     }
@@ -111,7 +113,10 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.before_input(window, cx);
+        // The core is not told of the keys that are down: a press that comes
+        // together with its modifier is in the count already, and herdr-uikit
+        // has not asked yet where it goes (`KeysDown::is_routing`).
+        self.sync_input(Some(window), cx);
         if self.terminal_has_keys() {
             self.link_hover_modifiers(event, cx);
         }

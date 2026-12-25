@@ -70,15 +70,28 @@ of key listeners, all at the root of the window.
 - Key down, key up, modifiers and the `InputHandler` methods call the core and
   carry out its effects. `prefers_ime_for_printable_keys` is `Core::ime_press`.
 - `Core::observe` gets the native text view's state (first responder, a
-  hardware key down) before each callback and with each frame.
-- `Effect::AskQuiet` asks for a block on the main queue. In it, outside any
-  borrow of the app or the view, the app asks `Core::drains`. If it says yes,
-  the app tells UIKit that the text changed (`textWillChange:` and
-  `textDidChange:`, always both), and UIKit calls back synchronously with the
-  text it still has. Then the app calls `Core::quiet` with what it did:
-  `Ran`, `Told` (a Mac) or `Delivered` (an iPad). The core may ask again; it
-  stops when a round brought nothing. If `drains` says no, a composition goes
-  on here and telling UIKit would end it (F9).
+  hardware key down) before each callback and with each frame, after `sync`.
+- `Effect::AskQuiet` asks for a block on the main queue, one task from start
+  to end. If `Core::drains` says yes, the app tells UIKit that the text
+  changed (`textWillChange:` and `textDidChange:`, always both), and UIKit
+  calls back synchronously with the text it still has. Then the app calls
+  `Core::quiet`, carries out its effects and calls `Core::sync`, as a command
+  that waited can open a field. If `Core::tells` says yes, UIKit is told once
+  more and reads the document of the new place. Each telling is outside any
+  borrow of the app or the view. The core may ask again.
+- A repeat of a held key waits for one frame (16 ms). It counts only if no
+  other key event and no text came since and the key is still down: after a
+  stall herdr-uikit's timer fires before the release behind it is seen.
+- UIKit reads `Core::document`, which is that of the place before until the
+  block ran. Its candidates go to the cursor that is drawn. herdr-uikit asks
+  for the marked text also to see where a press goes, once for each press and
+  before anything else; the app answers that by `Core::holds_press`. It knows
+  the question by the count of keys down, which is higher than the one the
+  core was told last.
+- After `Core::set_text` the app calls `Core::sync` at once, so that UIKit is
+  told: until then it can only speak of the old text, and is not listened to.
+- For a caret or a selection the app sets it calls `Core::select_in`;
+  `Core::select` is UIKit's.
 - What the terminal shows at the cursor is `Core::waiting`: text and its
   offset in the document UIKit reads. Drawing and candidate bounds subtract
   the same offset.

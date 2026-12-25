@@ -128,18 +128,23 @@ impl Smoke {
     }
 
     /// The name of a nearby device the person picked.
-    pub(super) fn suggest_host_name(&mut self, address: &str, name: String) {
+    pub(super) fn suggest_host_name(
+        &mut self,
+        address: &str,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
         if self.shell.hosts_sheet.name.suggest(address, name.clone()) {
-            self.set_field_text(field::HOST_NAME, &name);
+            self.set_field_text(field::HOST_NAME, &name, cx);
         }
     }
 
     /// Shows the texts of a sheet that opened: one that was open already,
     /// for another host, still has its fields.
-    pub(super) fn refill_host_fields(&mut self) {
+    pub(super) fn refill_host_fields(&mut self, cx: &mut Context<Self>) {
         for id in [field::HOST_OPTIONS, field::HOST_ET, field::HOST_NAME] {
             let text = self.host_field_opens(id).to_owned();
-            self.set_field_text(id, &text);
+            self.set_field_text(id, &text, cx);
         }
     }
 
