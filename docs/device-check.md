@@ -1590,10 +1590,10 @@ Run each row on a Herdr 1 and a Herdr 2 host.
 
 | # | Do | Expect | Result |
 |---|---|---|---|
-| CF1 | In Files, copy a PDF of about 1 MiB with spaces and Japanese in its name. In yebisu press Paste, then Command-V, then Control-V in an agent's pane, then **Paste image** | Each pastes one path ending in `file-1.pdf`; the file there has the same `sha256sum`. iPadOS asks at most its own paste question, and none before the Paste | Pending |
-| CF2 | Paste into an agent: a HEIC photo copied in Files, a portrait HEIC copied in Photos, and an app's TIFF-only copy | Each is an upright PNG on the host; the agent describes the right picture | Pending |
-| CF3 | Copy three files at once, one of them a text file, and paste | One paste with three paths, a space between two, in the order of the copy | Pending |
-| CF4 | Copy and paste: a folder; a Pages document that is a package; a file of 6 MiB; an empty file; a file that was deleted after the copy | Nothing is pasted, and the status gives a short reason that fits. A Pages document stored as one file is pasted | Pending |
-| CF5 | Copy an iCloud Drive file with a cloud badge and paste, once online and once in Airplane Mode | Online the path comes after the download. Offline the app stays usable and within 30 seconds says that it is still in iCloud or cannot be read | Pending |
-| CF6 | On a slow link, paste several files and switch the pane, then the host, then lock the iPad, each during its own paste | No path reaches any pane, and a fresh paste works afterwards | Pending |
-| CF7 | Copy text, a PNG in Photos and a link in Safari, and paste each | As before: the text, a `paste` PNG, the address | Pending |
+| PF1 | In Files, copy a PDF of about 1 MiB with spaces and Japanese in its name. In yebisu press Paste, then Command-V, then Control-V in an agent's pane, then **Paste image** | Each pastes one path ending in `file-1.pdf`; the file there has the same `sha256sum`. iPadOS asks at most its own paste question, and none before the Paste | Pending |
+| PF2 | Paste into an agent: a HEIC photo copied in Files, a portrait HEIC copied in Photos, and an app's TIFF-only copy | Each is an upright PNG on the host; the agent describes the right picture | Pending |
+| PF3 | Copy three files at once, one of them a text file, and paste | One paste with three paths, a space between two, in the order of the copy | Pending |
+| PF4 | Copy and paste: a folder; a Pages document that is a package; a file of 6 MiB; an empty file; a file that was deleted after the copy | Nothing is pasted, and the status gives a short reason that fits. A Pages document stored as one file is pasted | Pending |
+| PF5 | Copy an iCloud Drive file with a cloud badge and paste, once online and once in Airplane Mode | Online the path comes after the download. Offline the app stays usable and within 30 seconds says that it is still in iCloud or cannot be read | Pending |
+| PF6 | On a slow link, paste several files and switch the pane, then the host, then lock the iPad, each during its own paste | No path reaches any pane, and a fresh paste works afterwards | Pending |
+| PF7 | Copy text, a PNG in Photos and a link in Safari, and paste each | As before: the text, a `paste` PNG, the address | Pending |
