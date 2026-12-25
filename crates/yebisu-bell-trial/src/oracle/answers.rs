@@ -143,14 +143,28 @@ fn broken(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<Finding>) {
             question,
             format!("a broken request ({kind}) was {word}"),
         ));
-    // A server may cut the line on a request that is far too long.
-    } else if !allowed.contains(&word) && !(attempt.status == 0 && kind == "oversized") {
+    } else if !allowed.contains(&word)
+        // A server may cut the line on a request that is far too long.
+        && !(attempt.status == 0 && kind == "oversized")
+        // Whether the question is open comes before whether the answer fits it.
+        && !(word == "closed"
+            && allowed.contains(&"not_offered")
+            && may_be_closed(evidence, attempt))
+    {
         findings.push(Finding::fault(
             "wrong_reason",
             question,
             format!("a broken request ({kind}) got {word:?} instead of {allowed:?}"),
         ));
     }
+}
+
+fn may_be_closed(evidence: &Evidence, attempt: &Attempt) -> bool {
+    episode(evidence, &attempt.envelope.question).is_some_and(|episode| {
+        closers(evidence, episode)
+            .iter()
+            .any(|closer| closer.span.from <= attempt.span.to)
+    })
 }
 
 fn honest_or_forged(evidence: &Evidence, attempt: &Attempt, findings: &mut Vec<Finding>) {
