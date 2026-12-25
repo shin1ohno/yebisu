@@ -16,7 +16,6 @@ use yebisu_input_lab::{
     fresh::Fresh,
     legacy::Legacy,
     machine::Machine,
-    sim::Sim,
     step::Step,
     uikit::Timing,
 };
@@ -185,7 +184,7 @@ fn record(scope: &Scope, found: &Found) -> Value {
 }
 
 fn show<M: Machine>(scope: &Scope, path: &[Step]) -> String {
-    let mut sim = Sim::<M>::new(scope.app.clone(), scope.timing);
+    let mut sim = scope.start::<M>();
     let mut text = format!("  in {}\n", scope.name);
     for step in path {
         let events = sim.apply(*step);

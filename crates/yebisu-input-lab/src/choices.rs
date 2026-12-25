@@ -84,7 +84,7 @@ impl<M: Machine> Sim<M> {
                     }
                 }
             }
-            steps.push(Step::Drop);
+            steps.extend([Step::ReportAll, Step::Drop]);
         } else {
             if app.link == Link::Down {
                 steps.push(Step::Redial);

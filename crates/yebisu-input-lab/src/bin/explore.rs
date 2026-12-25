@@ -6,14 +6,13 @@ use yebisu_input_lab::{
     explore::{Group, Scope, explore},
     fresh::Fresh,
     machine::Machine,
-    sim::Sim,
     step::Step,
     uikit::Timing,
 };
 
 /// Prints what each step of `path` did.
 fn show(scope: &Scope, path: &[Step]) {
-    let mut sim = Sim::<Fresh>::new(scope.app.clone(), scope.timing);
+    let mut sim = scope.start::<Fresh>();
     for step in path {
         let events = sim.apply(*step);
         println!(

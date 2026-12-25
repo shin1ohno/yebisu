@@ -6,7 +6,7 @@ the specification was blind to them.
 """
 from dataclasses import dataclass
 
-from input_mutation_cases import CORE, NATIVE, PRESS
+from input_mutation_cases import CORE, LET_GO, NATIVE, OUTBOX, PRESS
 
 __all__ = ["CORE", "SPECS", "Spec"]
 
@@ -49,9 +49,24 @@ SPECS = (
            "            || matches!(self.place, Place::Field(_))\n            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n"),)),
     # The state in which every letter is raw until somebody taps.
     Spec("raw-after-the-keyboard-was-lost", "find compose,responder 20000 ipad", ("raw", "dead"),
-         ((CORE, "    pub(crate) telling: bool,\n}\n", "    pub(crate) telling: bool,\n    pub(crate) resigned: bool,\n}\n"),
-          (CORE, "            telling: false,\n        }\n", "            telling: false,\n            resigned: false,\n        }\n"),
+         ((CORE, "    pub(crate) marker: bool,\n}\n", "    pub(crate) marker: bool,\n    pub(crate) resigned: bool,\n}\n"),
+          (CORE, "            marker: false,\n        }\n", "            marker: false,\n            resigned: false,\n        }\n"),
           (CORE, "        self.native = native;\n", "        self.native = native;\n        self.resigned |= !native.responder;\n"),
           (PRESS, "            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n",
            "            || self.resigned\n            || keys.armed()\n            || !self.latch.is_empty()\n            || !self.late.is_empty()\n"))),
+    # Releases: the program that asked for them gets each one, once.
+    Spec("no-release-when-a-key-goes-up", "find releases,keys 20000 ipad", ("stuck",),
+         ((PRESS, "            self.send(to, Item::Key(stroke, Phase::Release), true, out);\n        }\n    }\n\n    /// The place changes",
+           "            let _ = (to, stroke);\n        }\n    }\n\n    /// The place changes"),)),
+    Spec("no-release-when-the-place-changes", "find releases,keys 20000 ipad", ("stuck",),
+         ((PRESS, LET_GO, LET_GO.replace("                    .push(to, Item::Key(stroke, Phase::Release), true);\n", "                    .retain_nothing(to, stroke);\n")),
+          (OUTBOX, "    pub(crate) fn len(&self) -> usize {\n", "    pub(crate) fn retain_nothing(&self, _: Slot<T>, _: crate::key::Stroke) {}\n    pub(crate) fn len(&self) -> usize {\n"))),
+    Spec("a-release-twice", "find releases,keys 20000 ipad", ("doubled",),
+         ((PRESS, "            self.send(to, Item::Key(stroke, Phase::Release), true, out);\n        }\n    }\n\n    /// The place changes",
+           "            self.send(to.clone(), Item::Key(stroke.clone(), Phase::Release), true, out);\n"
+           "            self.send(to, Item::Key(stroke, Phase::Release), true, out);\n        }\n    }\n\n    /// The place changes"),)),
+    Spec("a-release-nobody-asked-for", "find keys 20000 ipad", ("doubled",),
+         ((PRESS, "                    release: options.report_all,\n", "                    release: true,\n"),)),
+    Spec("a-release-for-the-terminal-shown-now", "find releases,keys,host 20000 ipad", ("misrouted",),
+         ((PRESS, LET_GO, LET_GO.replace("push(to,", "push(self.world.reach.first().cloned().map_or(to, Slot::Known),")),)),
 )

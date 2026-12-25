@@ -129,12 +129,7 @@ impl<M: Machine> Sim<M> {
                 // for the input source.
                 let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
                 let source = self.uikit.source == Source::Composing && !digits;
-                // Known fault of a burst: a letter behind a shortcut that
-                // waits, or right behind a place that is being left, goes
-                // out as the plain key. UIKit cannot be given it before the
-                // main queue ran.
-                let burst = self.uikit.timing == Timing::Announced && !self.uikit.queue.is_empty();
-                let free = self.uikit.responder && !self.latched && !burst;
+                let free = self.uikit.responder && !self.latched;
                 if source && free && cursor.is_some() {
                     self.ghost.composes();
                 }

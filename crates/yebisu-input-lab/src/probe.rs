@@ -29,6 +29,9 @@ impl<M: Machine> Sim<M> {
         if sim.pending() {
             faults.push(Fault::Lost);
         }
+        if sim.ghost.stuck() {
+            faults.push(Fault::Stuck);
+        }
         while sim.app.top().is_some() {
             run(&mut sim, Step::TapClose, &mut faults);
             sim.settle(&mut faults, &run);
