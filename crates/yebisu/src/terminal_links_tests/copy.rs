@@ -309,3 +309,34 @@ fn a_pressed_address_with_credentials_opens_nothing(cx: &mut TestAppContext) {
         assert_eq!(this.terminal_status(), Refusal::Credentials.reason());
     });
 }
+
+/// The second half of a wide character may not carry the link: a press there
+/// is a press on the character.
+#[gpui::test]
+fn a_refused_link_names_its_address_from_both_halves_of_a_character(cx: &mut TestAppContext) {
+    let (view, cx, _wire, (x, y)) = core_text(cx, "??", serde_json::json!([]));
+    view.update(cx, |this, cx| {
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("surface");
+        };
+        let mut surface = (**shown).clone();
+        surface.frame.hyperlinks = vec!["ssh://devbox/".into()];
+        let first = usize::from(y) * usize::from(surface.frame.width) + usize::from(x);
+        surface.frame.cells[first].symbol = "\u{8cc7}".into();
+        surface.frame.cells[first].hyperlink = Some(0);
+        surface.frame.cells[first + 1].symbol = String::new();
+        this.terminal.live.surface = Some(Arc::new(surface));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for half in [x, x + 1] {
+        let at = core_open::at(&view, cx, (half, y));
+        hold(cx, at);
+        lift(cx, at);
+        let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+        assert_eq!(shown.shown_target(), Some("ssh://devbox/"), "{half}");
+        tap_button(cx, "url-card-copy-link");
+        assert_eq!(clipboard(cx).as_deref(), Some("ssh://devbox/"), "{half}");
+        cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+    }
+}
