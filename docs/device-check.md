@@ -1291,6 +1291,8 @@ shows. Use a hardware keyboard unless the row says otherwise.
 - [ ] #1128: set Settings > Shortcuts > Control-J to Input method and press
       Control-J with a Japanese input method on. The input method gets it and
       `cat -v` shows nothing. The same on the Mac with an SKK input method.
+      Then hold Control-J for two seconds with an English keyboard: no Return
+      arrives. After letting go, Return on the software keyboard arrives.
 - [ ] #890, #891: hold Option by itself: the agents get numbers, and they go on
       release. Press Option-Command-2: the second agent opens. Type `é` with
       Option-E, E: no number appears.
