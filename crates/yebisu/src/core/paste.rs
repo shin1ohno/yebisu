@@ -176,16 +176,17 @@ impl Uploads {
                             let _ = send.send((serial, Err(failed(Error::Busy))));
                         };
                     }
-                    // One after another, and none after a cancelled paste or
-                    // one that the host cut.
+                    // One after another, each freed once it is there, and none
+                    // after a cancelled paste or one that the host cut.
+                    let count = files.len();
                     files
-                        .iter()
+                        .into_iter()
                         .enumerate()
                         .map(|(sent, (name, bytes))| {
                             if !ticket.pending() {
                                 return Err(failed(Error::Lost));
                             }
-                            let put = backend.core().put(&address, name, bytes);
+                            let put = backend.core().put(&address, &name, &bytes);
                             let whole = put.map_err(failed).and_then(|put| {
                                 let whole = put.bytes == bytes.len();
                                 whole.then_some(put).ok_or_else(|| {
@@ -193,7 +194,7 @@ impl Uploads {
                                 })
                             });
                             whole.map_err(|mut error| {
-                                error.text = part(error.text, name, sent, files.len());
+                                error.text = part(error.text, &name, sent, count);
                                 error
                             })
                         })

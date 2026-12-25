@@ -91,15 +91,17 @@ impl Ssh {
             .put
             .as_ref()
             .ok_or_else(|| failed("Paste failed: this host takes no files"))?;
-        let mut paths = Vec::with_capacity(files.len());
-        for (sent, File { name, bytes }) in files.iter().enumerate() {
+        let count = files.len();
+        let mut paths = Vec::with_capacity(count);
+        // Each is freed once it is on the host.
+        for (sent, File { name, bytes }) in files.into_iter().enumerate() {
             if stop.load(Ordering::Acquire) {
                 return Err(failed(CANCELLED));
             }
             let file = HostFile {
                 host: &self.host,
-                name: &plain_name(sent, name),
-                bytes,
+                name: &plain_name(sent, &name),
+                bytes: &bytes,
             };
             let path = put(file, stop).map_err(|failure| {
                 let why = match failure {
@@ -108,7 +110,7 @@ impl Ssh {
                     SendFailure::BadAnswer => "Paste failed: unexpected host answer",
                     _ => "Paste failed: the host took no file over SSH",
                 };
-                Error::Ssh(part(why.into(), name, sent, files.len()))
+                Error::Ssh(part(why.into(), &name, sent, count))
             })?;
             paths.push(path);
         }
