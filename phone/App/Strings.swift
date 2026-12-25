@@ -117,7 +117,7 @@ enum Strings {
     static let questionOver = "この質問にはもう回答できません。"
     static let nothingToAnswer = "回答は必要ありません"
     static let hostNotice = "エージェントからの質問ではありません。ホストの状態が元に戻ると、自動で終了します。"
-    static let noticeOver = "対応は必要ありません。"
+    static let noticeOver = "ホストの状態が変わったため、このお知らせは終わりました。"
     static let addedLine = "追加"
     static let removedLine = "削除"
 
