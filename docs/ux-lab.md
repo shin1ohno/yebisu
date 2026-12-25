@@ -35,6 +35,9 @@ scripts/ux-lab/tournament.py     a night, or two commits compared: the commands
   genome.py space.json designs/  what a design is, its values, the written-down ones
   jobs.py night.py               lab processes; rounds, shards, ranking
   stats.py report.py             bounds, veto, effects; Markdown and JSON
+scripts/ux-lab/sealed.py         tasks no designer has seen: totals only, five runs
+  jail.py submission.py vault.py the room, the lines to read, the private folder
+  situations.py example_…py      how a private set is written (both public)
 .github/workflows/ux-lab.yml     the night on 20 machines; before/after on a pull request
 crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   fleet.rs agent.rs face.rs      agents on a plan, their keys and their looks
@@ -166,10 +169,86 @@ tournament.py compare --before-lab W/a --after-lab W/b --before REV --after REV 
 
 ## Sealed runs
 
-A second set of tasks, fleets and seeds, and part of the owner's recordings, are
-held by a separate runner and are never in this repository. The runner builds the
-submitted commit itself, returns totals only, and logs and limits its runs. A
-design that wins here but not there is out.
+A second set of fleets, tasks and seeds is held by a separate session and is
+never in this repository. That session builds the submitted commit itself, runs
+it and 2c5fd08 on its own tasks, and gives back totals. A design that wins here
+but not there (its verdict is neither "better" nor "the goal is shown") is out: it
+learnt the open tasks and not the work.
+
+```
+sealed.py make --folder P --situations P.py --lab-from REV    the set, and 2c5fd08's runs on it
+sealed.py seal --folder P --to FILE --key K --new-key         a copy for outside the container
+sealed.py run  --folder P --commit REV --design JSON --last HASH
+sealed.py log  --folder P
+sealed.py open --from FILE --folder P --key K                 back from the copy
+```
+
+### How the separate session works
+
+1. It checks out the commit whose lab it trusts and stays on it; `git fetch` alone
+   brings the submissions. It needs root on Linux (`sudo python3 -I -B
+   scripts/ux-lab/tests/room.py` says whether the room of `jail.py` holds there), the
+   crates in Cargo's cache (`cargo fetch` in the checkout; a submission with other
+   crates does not build until it fetched those too), and `YEBISU_UX_WORK` of its own.
+2. It writes a situations file outside every repository: at least 12 kinds, each a
+   function that takes a fleet of the lab (from a seed nobody knows) and changes it
+   with `situations.py`. `example_situations.py` shows the form with 14 kinds; it is
+   public, so a set made from it is worthless and `make` wants `--throwaway` for it.
+   Hosts, times, questions, words, goals, devices and persons are data: another
+   mix of situations needs no change in Rust.
+3. `make` writes 20 fleets of each kind (`--seeds`, 5 at least), runs 2c5fd08 on all of
+   them with two people each (`--people`), and shows this session alone how the simulated
+   user copes and how many of the words are public. The line it prints may be published:
+   `commitment` fixes the set and tells nothing of it. A run took 18 s of one core, so
+   the 480 runs of 12 kinds take about 40 min on four free cores, once for 2c5fd08 and
+   once for each submission. Fewer do not answer the question: with the error rates of
+   the public example, "no more errors" is shown for a design that makes just as many
+   as 2c5fd08 in 8 % of resamplings with 70 runs, 22 % with 140, 40 % with 280 and
+   72 % with 560.
+4. It seals the folder after `make` and after every run, and stores file and key in
+   two places outside the container (AES-256 by openssl, with a MAC).
+5. It runs what it is given and passes on standard output, nothing else.
+
+### What an answer holds
+
+Time and touches against 2c5fd08 as ratios with bounds (`stats.py`: one-sided
+90 %, whole seeds drawn, two digits), errors and missed agents a run on both
+sides, the number of runs, whether each part of the goal is shown (a third of
+the time, half the touches, no more errors within 0.05 a run), a verdict, how
+many of the five runs are used, and the hash of the log. Situations are weighed
+like the open task with their goal, and those of one goal share its weight. The
+bounds are about other fleets and people in *these* kinds of situations; they
+say nothing of kinds nobody wrote.
+
+### Rules the program keeps
+
+- **The lab is the trusted commit's.** Tasks, person, score, GPUI patch, clock,
+  Cargo's configuration and the toolchain come from `--lab-from`, compared by content;
+  the submission gives the product. The program refuses to work from any other version
+  of itself. The lab uses a few names of the product (`shell::design`, the app's own
+  controls), so a set gets old: a product that renamed them no longer builds in it.
+- **Five runs in all.** The first record of a submission makes the run count, also
+  when it breaks off afterwards; what ends before (no build, unknown design, 2c5fd08
+  not repeating its records) does not. The same commit and design again gives the
+  old answer. `make --continues OLD` carries the count to a new set.
+- **The log is a chain**: each line has the hash of the line before, the commit, the
+  design's hash, the time and the totals.
+
+### What it protects against, and what not
+
+| Against | How | Not covered |
+|---|---|---|
+| Designs fitted to the open tasks, by plan or by accident | the set is written and drawn elsewhere, five looks, totals with two digits | five answers are still a little to learn from; a set close to the public example is no secret |
+| A submission that reads the set, while it is built or run | it is compiled and run in a room (`jail.py`): no network, no variable of the session, another user without rights, only system folders, crates and its own program to see; tasks come through pipes, so no file of the set exists there | the tasks it is being given are in its own memory; a hole in the kernel |
+| A submission that prints or sends the set | no network; output is searched for RECORD lines and thrown away | it could shape its totals to carry a few bits |
+| A made-up record | the lab names each job with a random word for that process; a record without it ends the run as failed | product and lab are **one program**: code that goes through its own memory or replaces standard output can change its record |
+| A submission that behaves differently in the lab | `submission.py` lists every changed line that names the lab, asks for its surroundings, touches files or the network, prints, or goes around the compiler; without `--read` nothing is built | **it can tell that it is in the lab, and that it is in the room.** The list points at the usual ways, it proves nothing; a purpose hidden in ordinary code is found by reading the commit or not at all |
+| A log that was improved afterwards | the chain shows a changed or missing line; `--last` with the hash of the last answer refuses an older copy | the separate session owns its folder: it can write a new chain, or run outside of the program. Only the hashes in earlier answers would show it |
+| A lost container | the sealed copy | runs after the last copy; without the key the set is gone |
+| A changed set | `commitment` covers every file that decides a result | a poor set: whoever writes the situations decides what is asked |
+
+The owner's recordings that are held back lie in `recordings/` of the private
+folder and are sealed with it; no command uses them yet.
 
 ## Fitting to the owner
 
