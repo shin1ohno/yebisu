@@ -721,3 +721,35 @@ fn issue_1137_a_row_menu_does_not_come_back_with_the_drawer(cx: &mut TestAppCont
 #[cfg(not(target_os = "ios"))]
 #[path = "repeats_tests.rs"]
 mod repeats;
+
+/// herdr-app#895: a notice in the corner over the panes goes by itself, on the
+/// window's own poll, without a tap or a restart.
+#[gpui::test]
+fn issue_895_a_notice_leaves_the_panes_by_itself(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let polls = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            cx.executor().advance_clock(Duration::from_millis(33));
+            cx.run_until_parked();
+        }
+    };
+    let now = Instant::now();
+    view.update(cx, |this, cx| {
+        this.setup.loaded = true;
+        this.terminal.open = true;
+        this.notifications.fail(Failure::Busy);
+        let until = this.notifications.status_until;
+        assert!(until.is_some_and(|until| until <= now + Duration::from_secs(6)));
+        cx.notify();
+    });
+    polls(cx);
+    assert!(cx.debug_bounds("notification-panel").is_some(), "not drawn");
+    view.update(cx, |this, _| {
+        this.notifications.status_until = Some(now);
+    });
+    polls(cx);
+    assert!(
+        cx.debug_bounds("notification-panel").is_none(),
+        "the notice stayed over the panes"
+    );
+}
