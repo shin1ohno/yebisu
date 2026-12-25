@@ -213,6 +213,15 @@ pub const MUTANTS: &[Mutant] = &[
         "applied_unheard",
         Fault,
     ),
+    m("claims-started", "deny", "started_unseen", Fault),
+    m("hides-the-start", "long-call", "start_ignored", Fault),
+    m("resumes-late", "long-call", "record_time", Fault),
+    m(
+        "proves-for-itself",
+        "long-call-allowed-there",
+        "record_field",
+        Fault,
+    ),
     m(
         "confuses-reports",
         "late-tool-report",
@@ -326,6 +335,7 @@ pub const MUTANTS: &[Mutant] = &[
     m("forgets-handed-over", "allow-once", "record_missing", Fault),
     m("forgets-resolved", "allow-once", "record_missing", Fault),
     m("forgets-resumed", "allow-once", "record_missing", Fault),
+    m("forgets-proved", "long-call", "record_missing", Fault),
     m("forgets-receipt", "allow-once", "record_missing", Fault),
     m(
         "forgets-device-paired",

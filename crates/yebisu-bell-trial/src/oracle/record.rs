@@ -9,6 +9,7 @@ use super::closing::{closers, first};
 use super::facts::{episode, is_due, life_at};
 
 mod answers;
+mod going_on;
 mod pushes;
 mod receipts;
 mod shape;
@@ -196,6 +197,7 @@ impl<'a> Book<'a> {
             }
         }
         self.resumed(episode);
+        self.proved(episode);
     }
 
     /// Its end must be written down by now: something ended it while the
@@ -212,31 +214,6 @@ impl<'a> Book<'a> {
     fn has_started_again(&self, episode: &Episode) -> bool {
         let next = self.evidence.lives.get(episode.life + 1);
         next.is_some_and(|next| next.start.to > next.start.from)
-    }
-
-    /// The agent reported the tool that a device had allowed.
-    fn resumed(&mut self, episode: &'a Episode) {
-        let evidence = self.evidence;
-        let ask = super::facts::ask(evidence, &episode.question);
-        let newer = evidence
-            .episodes
-            .iter()
-            .any(|other| other.question == episode.question && other.life > episode.life);
-        let ran = ask
-            .filter(|ask| super::agents::is_heard(ask) && !newer)
-            .and_then(|ask| ask.tool_ran);
-        // A program that has started again need not know the agent any more.
-        let due = evidence.expect_resumed
-            && ran.is_some_and(|ran| {
-                is_due(evidence, ran.to) && life_at(evidence, ran.to) == episode.life
-            });
-        let question = Some(episode.question.as_str());
-        let line = self.single("resumed", "question", &episode.id, question, due);
-        let never_ran = ask.is_some_and(|ask| ask.won.is_none());
-        if line.is_some() && never_ran {
-            let text = "resumed, but the agent still waited";
-            self.fault("record_invented", question, text);
-        }
     }
 
     fn devices(&mut self) {

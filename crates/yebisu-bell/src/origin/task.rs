@@ -10,7 +10,7 @@ use super::{
     journal::Journal,
     outbox::{Due, Outbox},
     post::Posted,
-    questions::{Live, Questions},
+    questions::{EpisodeOf, Live, Questions},
     terminal::{Place, Relay, Terminals},
 };
 use crate::{
@@ -29,7 +29,7 @@ use yebisu_bell_core::{
     ask::{Ask, Stamp},
     desk::{Closed, Desk, HandOver},
     id::{DeviceId, Epoch, HostId, QuestionId, RequestId},
-    record::{EndedBy, Event},
+    record::{EndedBy, Event, Proof},
     report::{SOURCES_GAP, TEST_SOURCE},
 };
 
@@ -306,7 +306,16 @@ impl Owner {
                     self.close(question, without_device(how)).await;
                 }
             }
-            SourceEvent::Resumed { source, episode } => self.resumed(source, episode).await,
+            SourceEvent::Resumed {
+                source,
+                episode,
+                seen_mono_ms,
+            } => self.resumed((source, episode), seen_mono_ms).await,
+            SourceEvent::Proved {
+                source,
+                episode,
+                result,
+            } => self.proved((source, episode), result).await,
             SourceEvent::Agents { source, agents } => {
                 self.agents.observe(source, agents);
                 self.merge_agents();
@@ -404,7 +413,8 @@ impl Owner {
             channel,
             expires_at,
             press: None,
-            resumed: false,
+            resumed: None,
+            proved: None,
             abandoned: false,
         });
         let card = Box::new(card);
@@ -412,12 +422,11 @@ impl Owner {
         self.merge_agents();
     }
 
-    async fn resumed(&mut self, source: SourceName, episode: Episode) {
-        let episode = (source, episode);
+    async fn resumed(&mut self, episode: EpisodeOf, seen_mono_ms: u64) {
         if let Some(live) = self.questions.find_mut(episode) {
             if live.press.is_some() {
                 // The result of the hand-over is on its way and comes first.
-                live.resumed = true;
+                live.resumed.get_or_insert(seen_mono_ms);
                 return;
             }
             // Working again without a device's answer.
@@ -425,8 +434,35 @@ impl Owner {
             self.close(question, Closed::AnsweredAtTerminal).await;
         }
         if let Some(question) = self.questions.resumed(episode) {
-            self.journal.note(vec![Event::Resumed { question }]).await;
+            let seen_ms = self.wall_at(seen_mono_ms);
+            let resumed = Event::Resumed { question, seen_ms };
+            self.journal.note(vec![resumed]).await;
         }
+    }
+
+    /// Only a line for the report: the device has its answer already.
+    async fn proved(&mut self, episode: EpisodeOf, result: Proof) {
+        if let Some(live) = self.questions.find_mut(episode) {
+            // An open question has no answer that this could be about.
+            if live.press.is_some() {
+                live.proved.get_or_insert(result);
+            }
+            return;
+        }
+        if let Some((question, request)) = self.questions.proved(episode) {
+            let proved = Event::Proved {
+                question,
+                request,
+                result,
+            };
+            self.journal.note(vec![proved]).await;
+        }
+    }
+
+    /// The wall clock at a moment of the monotonic one.
+    pub(super) fn wall_at(&self, mono_ms: u64) -> u64 {
+        let ago = self.clock.mono_ms().saturating_sub(mono_ms);
+        self.clock.wall_ms().saturating_sub(ago)
     }
 
     /// Changes may have been missed: the open questions `of` some sources end.
@@ -481,7 +517,7 @@ impl Owner {
             .collect();
         self.journal.note(lines).await;
         for question in questions {
-            self.forget_live(question, reason, None);
+            self.forget_live(question, reason, None, false);
         }
     }
 
@@ -491,6 +527,7 @@ impl Owner {
         question: QuestionId,
         reason: Closed,
         by: Option<(DeviceId, RequestId)>,
+        started: bool,
     ) {
         let until = self
             .clock
@@ -501,6 +538,7 @@ impl Owner {
             question,
             reason,
             by,
+            started,
         });
         self.merge_agents();
     }

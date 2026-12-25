@@ -188,7 +188,13 @@ fn a_question_nobody_wrote_down_is_reported() {
     }));
     assert!(named(|book| {
         let question = question(1);
-        book.event(10_000, Event::Resumed { question });
+        book.event(
+            10_000,
+            Event::Resumed {
+                question,
+                seen_ms: 0,
+            },
+        );
     }));
     // A device can name any question in an answer that is refused.
     assert!(!named(|book| {

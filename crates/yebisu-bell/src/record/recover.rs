@@ -151,7 +151,7 @@ impl Recovery {
                 result = Some(handed);
             }
             let (by, reason) = match result {
-                Some(Handed::Applied) => (EndedBy::Device, Closed::Answered),
+                Some(Handed::Applied | Handed::Started) => (EndedBy::Device, Closed::Answered),
                 Some(Handed::Lost) => (EndedBy::Terminal, Closed::AnsweredAtTerminal),
                 Some(Handed::Unknown) | None => (EndedBy::AgentGone, Closed::Withdrawn),
             };
@@ -172,6 +172,7 @@ impl Recovery {
 fn outcome(handed: Handed) -> Outcome {
     match handed {
         Handed::Applied => Outcome::Applied,
+        Handed::Started => Outcome::Started,
         Handed::Lost => Outcome::Lost,
         Handed::Unknown => Outcome::Unknown,
     }

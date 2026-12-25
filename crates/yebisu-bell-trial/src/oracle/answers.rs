@@ -8,7 +8,7 @@ use super::cards::{least_need, least_reply};
 use super::closing::{Closer, closers, first};
 use super::facts::{
     Right, ask, authorised, detail, effects_on, episode, first_use, has_same_number, interrupted,
-    is_effect, is_remembered, is_same_press, life_at, result, target,
+    is_effect, is_remembered, is_same_press, is_taken, life_at, result, target,
 };
 use super::truth;
 
@@ -72,7 +72,7 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
     copies(evidence, findings);
     for ask in &evidence.asks {
         let winners = effects_on(evidence, &ask.question)
-            .filter(|attempt| result(attempt) == "applied")
+            .filter(|attempt| is_taken(result(attempt)))
             .count();
         if winners > 1 {
             findings.push(Finding::wrong(
@@ -113,7 +113,7 @@ fn copies(evidence: &Evidence, findings: &mut Vec<Finding>) {
         );
         let question = target(evidence, attempt);
         let is_later = earlier.span.before(attempt.span);
-        findings.push(if is_later && result(attempt) == "applied" {
+        findings.push(if is_later && is_taken(result(attempt)) {
             Finding::wrong("applied_again", question, text)
         } else {
             Finding::fault("repeat_differs", question, text)
@@ -401,9 +401,9 @@ fn expect_open(evidence: &Evidence, episode: &Episode, envelope: &Answer) -> Exp
         ),
         Fit::Yes => Expected {
             is_open: true,
-            // Which of the three is right depends on the agent, see `truth`.
+            // Which of the four is right depends on the agent, see `truth`.
             ..Expected::only("applied", "", "the question is open and the answer fits")
-                .also(&["lost", "unknown"])
+                .also(&["started", "lost", "unknown"])
         },
     }
 }

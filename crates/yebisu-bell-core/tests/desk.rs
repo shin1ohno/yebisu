@@ -328,6 +328,7 @@ fn a_card_that_breaks_the_contract_is_not_opened() {
 fn outcomes_have_their_wire_form() {
     for (outcome, wire) in [
         (Outcome::Applied, json!({"result": "applied"})),
+        (Outcome::Started, json!({"result": "started"})),
         (Outcome::Lost, json!({"result": "lost"})),
         (Outcome::Unknown, json!({"result": "unknown"})),
         (Outcome::Changed, json!({"result": "changed"})),

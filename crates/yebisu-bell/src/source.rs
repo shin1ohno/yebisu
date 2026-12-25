@@ -12,6 +12,7 @@ use yebisu_bell_core::{
     ask::Ask,
     desk::{Closed, Commit, HandOver},
     fleet::AgentState,
+    record::Proof,
 };
 
 /// A source's own name for one waiting episode; never shown and never reused.
@@ -104,6 +105,15 @@ pub enum SourceEvent {
     Resumed {
         source: SourceName,
         episode: Episode,
+        /// When it was seen, on the monotonic clock; the event may come later.
+        seen_mono_ms: u64,
+    },
+    /// The agent has said who allowed the call of an episode whose hand-over
+    /// ended as [`HandOver::Started`].
+    Proved {
+        source: SourceName,
+        episode: Episode,
+        result: Proof,
     },
     /// The complete list of this source's agents; replaces the last one.
     Agents {

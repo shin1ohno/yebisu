@@ -54,7 +54,9 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
   Apple does not say whether an unlocked watch passes the gate while its iPhone
   is locked, so `policy.allow` is adjustable.
 - **Applied only with proof**: an answer counts as applied only when the agent's
-  own records say so. A hook that has printed an answer may have lost against a
+  own records say so. For a command that runs for minutes they say at once that
+  it began, and only at its end who had allowed it. Until then the word is
+  `started`, and the report counts it by what the agent said later. A hook that has printed an answer may have lost against a
   key at the terminal, and then the devices say so.
 - **The terminal comes first**: Claude Code draws its dialog beside the waiting
   hook. A question that would be hidden by waiting, such as that of a subagent,

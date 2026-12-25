@@ -123,7 +123,7 @@ impl Book {
         self
     }
 
-    fn wall(&self, at: u64) -> u64 {
+    pub fn wall(&self, at: u64) -> u64 {
         (T0 + at).checked_add_signed(self.wall_off).unwrap()
     }
 
@@ -358,6 +358,7 @@ impl Book {
 
     /// Everything from the accepted press to the agent working again.
     pub fn applied(&mut self, at: u64, number: u16, pressed: u16, device: DeviceId) -> &mut Self {
+        let seen_ms = self.wall(at + 300);
         self.commit(at, number, pressed, device)
             .hand(at + 10, number, pressed, Handed::Applied)
             .decide(at + 10, number, pressed, device, Outcome::Applied)
@@ -366,6 +367,7 @@ impl Book {
                 at + 300,
                 Event::Resumed {
                     question: question(number),
+                    seen_ms,
                 },
             )
     }

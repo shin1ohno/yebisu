@@ -186,6 +186,7 @@ fn plan_answer(plan: &mut Plan, dice: &mut Dice, number: u16, pressed: u16, at: 
     let result = dice.pick(&[
         Handed::Applied,
         Handed::Applied,
+        Handed::Started,
         Handed::Lost,
         Handed::Unknown,
     ]);

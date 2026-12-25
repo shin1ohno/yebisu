@@ -127,7 +127,7 @@ pub fn judge(evidence: &Evidence) -> Judgement {
                 answers: attempts.len(),
                 refused: attempts
                     .iter()
-                    .filter(|attempt| facts::result(attempt) != "applied")
+                    .filter(|attempt| !facts::is_taken(facts::result(attempt)))
                     .count(),
                 right_agent: keeps(Breaks::Agent),
                 right_answer: keeps(Breaks::Answer),

@@ -235,7 +235,10 @@ impl Known {
     /// Whether it is known what became of an answer the hub received at `at`.
     fn followed(&self, hub: usize, at: &At, question: QuestionId, press: &Press) -> bool {
         let refused = self.told.get(press).is_some_and(|outcome| {
-            !matches!(outcome, Outcome::Applied | Outcome::Lost | Outcome::Unknown)
+            !matches!(
+                outcome,
+                Outcome::Applied | Outcome::Started | Outcome::Lost | Outcome::Unknown
+            )
         });
         refused
             || match self.home.get(&question) {

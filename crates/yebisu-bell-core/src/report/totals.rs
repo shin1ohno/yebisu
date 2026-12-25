@@ -219,8 +219,11 @@ pub struct Refused {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Answers {
-    /// Accepted answers of devices, by what the agent did with them.
+    /// Accepted answers of devices, by what the agent did with them. A
+    /// `started` one counts as what the agent said about it later.
     pub applied: u32,
+    /// The allowed call began, and the agent never said who had allowed it.
+    pub started: u32,
     pub lost: u32,
     pub unknown: u32,
     /// Accepted, but no line says how the hand-over ended.
@@ -338,6 +341,7 @@ fn best(case: &Case) -> Option<(QuestionId, Class, bool)> {
 fn answers(index: &Index<'_>, judged: &Judged, options: &Options) -> Answers {
     let mut answers = Answers {
         applied: 0,
+        started: 0,
         lost: 0,
         unknown: 0,
         unfinished: 0,
@@ -350,6 +354,7 @@ fn answers(index: &Index<'_>, judged: &Judged, options: &Options) -> Answers {
         let handed = case.accepted.as_ref().map(|accepted| accepted.handed);
         match handed {
             Some(Some(Handed::Applied)) => answers.applied += 1,
+            Some(Some(Handed::Started)) => answers.started += 1,
             Some(Some(Handed::Lost)) => answers.lost += 1,
             Some(Some(Handed::Unknown)) => answers.unknown += 1,
             Some(None) => answers.unfinished += 1,
@@ -400,7 +405,7 @@ fn refused(index: &Index<'_>, judged: &Judged, options: &Options) -> Refused {
                 continue;
             }
             let (count, late) = match outcome {
-                Outcome::Applied | Outcome::Lost | Outcome::Unknown => continue,
+                Outcome::Applied | Outcome::Started | Outcome::Lost | Outcome::Unknown => continue,
                 Outcome::Closed(Closed::Answered) => (&mut refused.answered, true),
                 Outcome::Closed(Closed::AnsweredAtTerminal) => {
                     (&mut refused.answered_at_terminal, true)

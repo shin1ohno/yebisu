@@ -24,5 +24,7 @@ mod records;
 mod settled;
 #[path = "report/slow.rs"]
 mod slow;
+#[path = "report/started.rs"]
+mod started;
 #[path = "report/totals.rs"]
 mod totals;

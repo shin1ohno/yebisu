@@ -49,6 +49,24 @@ impl View {
         self.all(|call| call.seen.started)
     }
 
+    /// The same, and whether that was after `before`. `None` when the call has
+    /// not started, or when it can be one that had and one that had not.
+    pub fn started_since(&self, before: &Self) -> Option<bool> {
+        if !self.started() {
+            return None;
+        }
+        let had = |call: &Call| {
+            let earlier = before.calls.iter().find(|old| old.id == call.id);
+            earlier.is_some_and(|old| old.seen.settled())
+        };
+        let earlier = self.calls.iter().filter(|call| had(call)).count();
+        match earlier {
+            0 => Some(true),
+            all if all == self.calls.len() => Some(false),
+            _ => None,
+        }
+    }
+
     /// Whether the transcript says who decided it.
     pub fn named(&self) -> bool {
         self.all(|call| call.seen.by.is_some())
@@ -79,6 +97,8 @@ pub struct Watch {
     /// The question's dialog is not drawn, so the session's status is about
     /// other questions.
     hidden: bool,
+    /// The question is the last message of a turn, not a dialog.
+    turn_end: bool,
     looks: u32,
 }
 
@@ -98,7 +118,21 @@ impl Watch {
             asker,
             waited: false,
             hidden: false,
+            turn_end: false,
             looks: 0,
+        }
+    }
+
+    /// For a question that is the last message of a turn: it is open for as long
+    /// as the session does nothing.
+    pub(super) fn of_turn_end(
+        status: Option<PathBuf>,
+        session: String,
+        asker: Option<Asker>,
+    ) -> Self {
+        Self {
+            turn_end: true,
+            ..Self::new(status, session, None, asker)
         }
     }
 
@@ -155,6 +189,9 @@ impl Watch {
     /// settled, or the session waited for a person before and no longer does,
     /// so every dialog it had is closed.
     pub fn closed(&self, view: &View) -> bool {
+        if self.turn_end {
+            return view.status == Some(Status::Busy);
+        }
         view.settled() || (self.waited && !matches!(view.status, None | Some(Status::Waiting)))
     }
 }

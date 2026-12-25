@@ -63,6 +63,7 @@ fn words(events: Vec<SourceEvent>) -> Vec<String> {
                 ..
             } => Some(format!("folder {number}")),
             SourceEvent::Agents { .. } => None,
+            SourceEvent::Proved { .. } => Some("proved".to_owned()),
             SourceEvent::Gap { .. } => Some("gap".to_owned()),
         })
         .collect()

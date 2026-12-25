@@ -26,7 +26,8 @@ pub(super) fn question_of(event: &Event) -> Option<QuestionId> {
         | Event::Committed { question, .. }
         | Event::HandedOver { question, .. }
         | Event::Resolved { question, .. }
-        | Event::Resumed { question } => Some(*question),
+        | Event::Proved { question, .. }
+        | Event::Resumed { question, .. } => Some(*question),
         Event::PushSent { question, .. } | Event::Receipt { question, .. } => *question,
         _ => None,
     }
@@ -40,6 +41,7 @@ pub(super) fn plausible(line: &Line) -> bool {
             expires_ms,
             ..
         } => *seen_ms <= MAX_TIME && *expires_ms <= MAX_TIME,
+        Event::Resumed { seen_ms, .. } => *seen_ms <= MAX_TIME,
         _ => true,
     }
 }

@@ -64,12 +64,14 @@ async fn an_answer_reaches_the_agent_that_asked() {
     rig.send(SourceEvent::Resumed {
         source: SourceName::ClaudeHook,
         episode: question.episode,
+        seen_mono_ms: rig.clock.mono(),
     })
     .await;
     // An agent resumes once per question, however often its source says so.
     rig.send(SourceEvent::Resumed {
         source: SourceName::ClaudeHook,
         episode: question.episode,
+        seen_mono_ms: rig.clock.mono(),
     })
     .await;
     let (temp, _) = rig.end().await;

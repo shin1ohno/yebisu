@@ -448,6 +448,7 @@ impl Walk {
         let Some(index) = index else { return };
         let (result, outcome, reason) = *self.random.pick(&[
             (HandOver::Applied, Outcome::Applied, Closed::Answered),
+            (HandOver::Started, Outcome::Started, Closed::Answered),
             (HandOver::Lost, Outcome::Lost, Closed::AnsweredAtTerminal),
             (HandOver::Unknown, Outcome::Unknown, Closed::Withdrawn),
         ]);

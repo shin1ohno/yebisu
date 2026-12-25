@@ -218,6 +218,7 @@ async fn an_agent_that_works_again_has_no_open_question() {
     rig.send(SourceEvent::Resumed {
         source: SourceName::ClaudeHook,
         episode: question.episode,
+        seen_mono_ms: rig.clock.mono(),
     })
     .await;
     assert_eq!(rig.closed().await.1, Closed::AnsweredAtTerminal);
@@ -231,6 +232,7 @@ async fn an_agent_that_works_again_has_no_open_question() {
     rig.send(SourceEvent::Resumed {
         source: SourceName::ClaudeHook,
         episode: question.episode,
+        seen_mono_ms: rig.clock.mono(),
     })
     .await;
     rig.poke().await;

@@ -225,9 +225,15 @@ impl Pending {
         Ok(())
     }
 
-    /// Enter at the terminal, after `win`.
-    async fn allowed_there(&self) -> Result<()> {
-        self.place.transcript.started(self.call()).await?;
+    /// The call begins to run. Noted just before the line is written.
+    async fn begin(&self) -> Result<()> {
+        let now = self.book.now();
+        self.ask(|ask| ask.begun = Some(now));
+        self.place.transcript.started(self.call()).await
+    }
+
+    /// The call ends that somebody at the terminal had allowed.
+    async fn ended_there(&self) -> Result<()> {
         self.written();
         self.place.transcript.person_allowed(self.call()).await?;
         self.ran(&self.built.tool_input).await
@@ -282,6 +288,7 @@ impl Agent {
                 terminal: None,
                 known_by: 0,
                 won: None,
+                begun: None,
                 committed_before_output: None,
                 tool_ran: None,
                 swept: None,
@@ -337,10 +344,11 @@ impl Agent {
             return Ok(false);
         }
         match how {
-            Terminal::ToolRan => pending.allowed_there().await?,
-            Terminal::Started => {
-                pending.place.transcript.started(pending.call()).await?;
+            Terminal::ToolRan => {
+                pending.begin().await?;
+                pending.ended_there().await?;
             }
+            Terminal::Started => pending.begin().await?,
             Terminal::Refuse => {
                 self.order(Order::Terminate).await;
                 pending

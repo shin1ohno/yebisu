@@ -106,6 +106,9 @@ async fn listen(state: std::path::PathBuf) -> ExitCode {
                     println!("ended {} {how:?}", episode.0);
                 }
                 Some(SourceEvent::Resumed { episode, .. }) => println!("resumed {}", episode.0),
+                Some(SourceEvent::Proved { episode, result, .. }) => {
+                    println!("proved {} {result:?}", episode.0);
+                }
                 Some(SourceEvent::Folder { episode, folder, .. }) => {
                     if std::env::var_os("SHOW_AGENT").is_some() {
                         println!("folder {} {}", episode.0, folder.display());

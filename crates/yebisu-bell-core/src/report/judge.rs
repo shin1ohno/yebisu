@@ -6,7 +6,7 @@ use super::{
     classify::{Scene, alerts, class, pushed, settled},
     clock::{At, Claim, Span, place},
     device::Device,
-    history::{History, home},
+    history::{History, home, proof},
     in_range,
     index::{Index, Note, Question, Wait},
     line::is_test,
@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     id::{DeviceId, HostId, QuestionId, RequestId},
-    record::{Handed, Seen},
+    record::{Handed, Proof, Seen},
 };
 use std::collections::HashSet;
 
@@ -25,8 +25,18 @@ pub(super) struct Accepted {
     pub surface: String,
     pub pressed: Option<Span>,
     pub decided: Span,
+    /// With what the agent said later, if it did.
     pub handed: Option<Handed>,
     pub resumed: Option<Span>,
+}
+
+/// How the hand-over of an accepted press ended.
+struct Given {
+    after: Span,
+    result: Handed,
+    proof: Option<Proof>,
+    /// When the agent was seen working again because of it.
+    resumed: Option<Span>,
 }
 
 /// One real question in the range, with its rows.
@@ -106,7 +116,7 @@ impl Judge<'_, '_> {
 
     fn accepted(&self, question: &Question<'_>, wait: &Wait<'_>) -> Option<Accepted> {
         let (at, device, request) = home(&question.committed, wait, |(at, ..)| (true, at))?;
-        let (handed, resumed) = self.handed(question, wait, *request);
+        let given = self.given(question, wait, *request);
         let received = question
             .received
             .iter()
@@ -115,32 +125,26 @@ impl Judge<'_, '_> {
             surface: received.map_or("unknown", |press| press.surface).to_owned(),
             pressed: self.press(question, wait, *device, *request),
             decided: self.history.to(wait, at),
-            handed: handed.map(|(_, result)| result),
-            resumed,
+            handed: given.as_ref().map(|given| given.result.with(given.proof)),
+            resumed: given.and_then(|given| given.resumed),
         })
     }
 
-    /// How the hand-over of an accepted press ended, and when the agent was
-    /// seen working again because of it.
-    fn handed(
-        &self,
-        question: &Question<'_>,
-        wait: &Wait<'_>,
-        request: RequestId,
-    ) -> (Option<(Span, Handed)>, Option<Span>) {
+    fn given(&self, question: &Question<'_>, wait: &Wait<'_>, request: RequestId) -> Option<Given> {
         let handed = home(&question.handed, wait, |(at, held, _)| {
             (*held == request, at)
         });
-        let Some((at, _, result)) = handed else {
-            return (None, None);
-        };
-        let resumed = home(&question.resumed, wait, |at| {
-            (*result == Handed::Applied, at)
-        });
-        (
-            Some((self.history.to(wait, at), *result)),
-            resumed.map(|at| self.history.to(wait, at)),
-        )
+        let (at, _, result) = handed?;
+        let proof = proof(question, wait, request);
+        let because = matches!(result.with(proof), Handed::Applied | Handed::Started);
+        let resumed = home(&question.resumed, wait, |(at, _)| (because, at));
+        Some(Given {
+            after: self.history.to(wait, at),
+            result: *result,
+            proof,
+            resumed: resumed
+                .map(|(at, lead_ms)| self.history.to(wait, at).later_by(-lead_ms).not_negative()),
+        })
     }
 
     /// When the person pressed. The signed envelope says it for each press;
@@ -219,6 +223,7 @@ impl Judge<'_, '_> {
             surface: None,
             handed_over: None,
             handed: None,
+            proved: None,
             resumed: None,
             ended: scene.end.map(|(end, _)| end),
             class,
@@ -261,10 +266,11 @@ impl Judge<'_, '_> {
         let decided = committed.map(|(at, ..)| at).or(decision.map(|(at, ..)| at));
         row.decided = decided.map(|at| self.history.to(wait, at));
         if committed.is_some() {
-            let (handed, resumed) = self.handed(question, wait, request);
-            row.handed_over = handed.map(|(after, _)| after);
-            row.handed = handed.map(|(_, result)| result);
-            row.resumed = resumed;
+            let given = self.given(question, wait, request);
+            row.handed_over = given.as_ref().map(|given| given.after);
+            row.handed = given.as_ref().map(|given| given.result);
+            row.proved = given.as_ref().and_then(|given| given.proof);
+            row.resumed = given.and_then(|given| given.resumed);
         }
     }
 

@@ -156,6 +156,7 @@ impl Origin {
             question: card.question,
             reason,
             by: None,
+            started: false,
         };
         self.events.send(closed).await.unwrap();
     }
@@ -248,6 +249,7 @@ async fn hand_over(
             question,
             reason: Closed::Answered,
             by: Some(by),
+            started: false,
         };
         let _ = events.send(closed).await;
     }

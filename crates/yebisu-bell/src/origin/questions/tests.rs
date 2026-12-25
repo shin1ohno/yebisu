@@ -30,7 +30,8 @@ fn live(number: u8, evidence: usize, expires_at: u64) -> Result<Live> {
         channel: None,
         expires_at,
         press: None,
-        resumed: false,
+        resumed: None,
+        proved: None,
         abandoned: false,
     })
 }

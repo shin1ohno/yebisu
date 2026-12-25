@@ -138,6 +138,7 @@ impl Owner {
                 question,
                 Closed::Withdrawn,
                 Some((answer.device, answer.request)),
+                false,
             );
             return;
         }
@@ -174,9 +175,10 @@ impl Owner {
         let Some(live) = self.questions.get_mut(&question) else {
             return;
         };
-        let (Some(press), resumed) = (live.press.clone(), live.resumed) else {
+        let Some(press) = live.press.clone() else {
             return;
         };
+        let (resumed, proved) = (live.resumed, live.proved);
         let Some(outcome) = self.desk.settle(&question, result) else {
             return;
         };
@@ -196,14 +198,25 @@ impl Owner {
             },
             resolved(question, reason),
         ];
-        if resumed {
-            lines.push(Event::Resumed { question });
+        if let Some(seen) = resumed {
+            let seen_ms = self.wall_at(seen);
+            lines.push(Event::Resumed { question, seen_ms });
+        }
+        let started = result == HandOver::Started;
+        match proved.filter(|_| started) {
+            Some(result) => lines.push(Event::Proved {
+                question,
+                request: press.request,
+                result,
+            }),
+            None if started => self.questions.started(question, press.request),
+            None => {}
         }
         self.journal.note(lines).await;
         self.presses.reply(&question, outcome);
         // At the terminal somebody was faster: then no press closed it.
         let by = (result != HandOver::Lost).then_some((press.device, press.request));
-        self.forget_live(question, reason, by);
+        self.forget_live(question, reason, by, started);
     }
 }
 

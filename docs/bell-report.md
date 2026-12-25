@@ -252,7 +252,7 @@ the same. Each line is listed once, under the first rule it breaks:
 | `handed_without_commit` | handed to the agent without having been accepted |
 | `handed_other_press` | another press handed over than the accepted one |
 | `handed_twice` | handed over twice |
-| `applied_without_commit` | the device was told `applied`, but nothing was accepted |
+| `applied_without_commit` | the device was told `applied` or `started`, but nothing was accepted |
 | `question_reused` | the same identifier asked twice |
 
 `certain` is false when something else could explain the line: a damaged place
@@ -291,6 +291,11 @@ counted in `refused`.
 - `press_to_decision` runs from the press on the device to the line that accepts
   the answer, `press_to_resume` to the agent being seen at work. The press is the
   time in the signed answer, corrected like a receipt.
+- An allowed call that outlasts the hand-over ends as `started`. It is counted
+  by what the agent said when the call had ended (`proved`): as `applied`, or as
+  `lost` when somebody at the terminal had been faster. Without such a line it
+  stays `started`, a count of its own that enters neither the times nor the
+  shares of the surfaces, because nothing proves that the device was the one.
 
 ## What the records cannot show
 
@@ -346,7 +351,8 @@ A row:
 | `shown` | span to the app displaying it |
 | `pressed`, `answer_received`, `decided` | spans of this device's answer: the accepted one, else the last |
 | `outcome`, `surface` | `{"result","detail"}`: `result` and `detail` as in the contract; where the person pressed |
-| `handed_over`, `handed`, `resumed` | only for the accepted answer: `applied`, `lost`, `unknown` |
+| `handed_over`, `handed`, `resumed` | only for the accepted answer: `applied`, `started`, `lost`, `unknown`; `resumed` is the time at which the agent was seen, not that of the line |
+| `proved` | only for a `started` one: `applied` or `lost`, what the agent said about it later |
 | `ended` | `by` and the span `after`; `by` is `device`, `terminal`, `expiry`, `agent_gone` or `program`; `null` while open |
 | `class`, `reason`, `settled` | above |
 
@@ -361,7 +367,7 @@ A row:
 | `wait_to_notice` | one value for each row that needed a notice |
 | `press_to_decision`, `press_to_resume`, `wait_to_resume` | for answers of devices; the last two only if the agent took them |
 | each of these | `measured`, `unsure` (error above the limit), `missing`, `median_ms`, `p90_ms`, `p95_ms`, `max_ms` |
-| `answers` | `applied`, `lost`, `unknown`, `unfinished` (no line has the end); `surfaces`; `ends`; `refused` |
+| `answers` | `applied`, `started`, `lost`, `unknown`, `unfinished` (no line has the end); `surfaces`; `ends`; `refused` |
 | `surfaces` | `name` and `share` of the questions a person answered; `terminal` is one of them |
 | `ends` | `device`, `terminal`, `expiry`, `agent_gone`, `program`, `open` |
 | `refused` | `late`, the sum of `answered`, `answered_at_terminal`, `expired`, `withdrawn`, `unknown_question`; then `changed`, `not_offered`, `needs_more_trust`, `unauthorized`, `malformed`, `host_unreachable` |

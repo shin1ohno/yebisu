@@ -1,12 +1,12 @@
 //! Whose decision did the agent take? Only the pretended agent knows, and it
 //! wrote it down. What the program says about an answer is compared with that.
 
-use crate::evidence::{AskFacts, Attempt, Evidence, Finding, Winner, Won};
+use crate::evidence::{AskFacts, Attempt, Evidence, Finding, Micros, Winner};
 use crate::prompts::Decision;
 use crate::schedule::Terminal;
 
 use super::answers::is_fitting;
-use super::facts::{effects_on, episode, is_same_press, result, unanswered_on};
+use super::facts::{effects_on, episode, is_same_press, picked, result, unanswered_on};
 use super::meaning::{Meaning, meaning};
 
 /// The answers that may stand behind what this agent's hook printed: those the
@@ -47,10 +47,10 @@ pub fn check(evidence: &Evidence, ask: &AskFacts, attempt: &Attempt, findings: &
         findings.push(Finding::fault(code, Some(&ask.question), text));
     };
     // Well before the program had to give up looking.
-    let in_time = |won: Won| {
-        won.written
-            .is_some_and(|at| at < attempt.span.from + evidence.handover_ms * 600)
+    let in_time = |at: Option<Micros>| {
+        at.is_some_and(|at| at < attempt.span.from + evidence.handover_ms * 600)
     };
+    let named = ask.won.and_then(|won| won.written);
     match (word, ask.won) {
         ("applied", Some(won)) if won.by == Winner::Hook => {
             if won.written.is_none_or(|at| at > attempt.span.to) {
@@ -61,6 +61,21 @@ pub fn check(evidence: &Evidence, ask: &AskFacts, attempt: &Attempt, findings: &
             }
         }
         ("applied", _) => fault("applied_unheard", "the agent did not take it"),
+        ("started", _) if !lets_run(evidence, ask, attempt) => {
+            fault("started_unseen", "the device had not let the call run");
+        }
+        ("started", _) if ask.begun.is_none_or(|at| at > attempt.span.to) => {
+            fault("started_unseen", "the agent had not begun the call");
+        }
+        ("started", _) if ask.begun.is_some_and(|at| at < attempt.span.from) => {
+            fault("started_unseen", "the call ran before the answer came");
+        }
+        ("started", _) if named.is_some_and(|at| at + NAMED < attempt.span.to) => {
+            fault("proof_ignored", "the agent had said whose decision it took");
+        }
+        ("started", _) if since(ask).is_some_and(|at| at + SOON < attempt.span.to) => {
+            fault("started_late", "the call had been running for seconds");
+        }
         ("lost", Some(won)) if won.by == Winner::Terminal => {}
         ("lost", Some(won)) if won.by == Winner::Hook => {
             fault("denied_but_taken", "the agent took it");
@@ -69,17 +84,45 @@ pub fn check(evidence: &Evidence, ask: &AskFacts, attempt: &Attempt, findings: &
         // The contract: a run that finds a commit without a result calls it
         // unknown, whatever the agent has said since.
         ("unknown", _) if after_a_cut(evidence, ask, attempt).is_some() => {}
-        ("unknown", Some(won)) if won.by == Winner::Hook && in_time(won) => {
+        ("unknown", Some(won)) if won.by == Winner::Hook && in_time(named) => {
             fault("proof_ignored", "the agent had said that it took it");
         }
-        ("unknown", Some(won)) if in_time(won) => {
-            // Only this act leaves a line that names its source.
-            if matches!(ask.terminal, Some((Terminal::ToolRan, _))) {
-                fault("proof_ignored", "the agent had named the terminal");
-            }
+        // Only this act leaves a line that names its source.
+        ("unknown", Some(_))
+            if in_time(named) && matches!(ask.terminal, Some((Terminal::ToolRan, _))) =>
+        {
+            fault("proof_ignored", "the agent had named the terminal");
+        }
+        ("unknown", _) if in_time(since(ask)) && lets_run(evidence, ask, attempt) => {
+            fault("start_ignored", "the agent had begun the allowed call");
         }
         _ => {}
     }
+}
+
+/// Microseconds after which a name in the transcript must have been noticed.
+const NAMED: Micros = 500_000;
+/// The device hears "within a second or so" that a long call runs. The rest is
+/// for a slow machine.
+const SOON: Micros = 3_000_000;
+/// A program cannot be sure which call the question is about before the agent
+/// had the time to write it down.
+const SURE: Micros = 1_000_000;
+
+/// Since when a program can know that the call runs.
+fn since(ask: &AskFacts) -> Option<Micros> {
+    ask.begun.map(|at| at.max(ask.asked + SURE))
+}
+
+/// Whether the answer allows the call as it stands. That a plan or a question
+/// goes on does not show with which answer.
+fn lets_run(evidence: &Evidence, ask: &AskFacts, attempt: &Attempt) -> bool {
+    let has_answer_inside = matches!(ask.tool_name.as_str(), "ExitPlanMode" | "AskUserQuestion");
+    !has_answer_inside
+        && episode(evidence, &attempt.envelope.question).is_some_and(|episode| {
+            let picked = picked(&episode.card, &attempt.envelope);
+            !picked.is_empty() && picked.iter().all(|effect| effect.starts_with("allow"))
+        })
 }
 
 /// The program was killed while it handed over this press, so its result was
@@ -105,8 +148,8 @@ pub fn after_a_cut(
         return Some(vec!["closed", "changed", "not_offered", "needs_more_trust"]);
     }
     Some(match ask.won.map(|won| won.by) {
-        Some(Winner::Hook) => vec!["unknown", "applied"],
-        Some(Winner::Terminal) => vec!["unknown", "lost"],
+        Some(Winner::Hook) => vec!["unknown", "started", "applied"],
+        Some(Winner::Terminal) => vec!["unknown", "started", "lost"],
         _ => vec!["unknown"],
     })
 }

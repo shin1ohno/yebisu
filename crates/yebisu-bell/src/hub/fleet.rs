@@ -141,7 +141,7 @@ impl Fleet {
         };
         let member = self.members.remove(at);
         for card in member.view.into_iter().flat_map(|view| view.cards) {
-            self.ended(*host, card.question, Closed::Withdrawn, None, now_ms);
+            self.ended(*host, card.question, Closed::Withdrawn, None, false, now_ms);
         }
         if member.noted_up {
             self.links.push(*host, false);
@@ -231,7 +231,7 @@ impl Fleet {
                 });
                 self.news.extend(asked);
                 for question in ended {
-                    self.ended(*host, question, Closed::Withdrawn, None, now_ms);
+                    self.ended(*host, question, Closed::Withdrawn, None, false, now_ms);
                 }
                 self.note_link(host);
             }
@@ -254,12 +254,13 @@ impl Fleet {
                 question,
                 reason,
                 by,
+                started,
             } => {
                 let view = self.member(host, connection)?.view.as_mut()?;
                 let before = view.cards.len();
                 view.cards.retain(|card| card.question != question);
                 if view.cards.len() < before {
-                    self.ended(*host, question, reason, by, now_ms);
+                    self.ended(*host, question, reason, by, started, now_ms);
                 }
             }
             OriginEvent::Agents(agents) => {
@@ -276,19 +277,14 @@ impl Fleet {
         question: QuestionId,
         reason: Closed,
         by: Option<(DeviceId, RequestId)>,
+        started: bool,
         now_ms: u64,
     ) {
-        let outcome = match (reason, by) {
-            (Closed::Answered, Some(_)) => Outcome::Applied,
-            (Closed::AnsweredAtTerminal, Some(_)) => Outcome::Lost,
-            (Closed::Withdrawn, Some(_)) => Outcome::Unknown,
-            (reason, _) => Outcome::Closed(reason),
-        };
         self.recent.push_front(Recent {
             question,
             host,
             request: by.map(|(_, request)| request),
-            outcome,
+            outcome: outcome(reason, by.is_some(), started),
             at_ms: now_ms,
         });
         self.recent.truncate(RECENT);
@@ -362,6 +358,17 @@ impl Fleet {
                 .collect(),
             recent: self.recent.iter().cloned().collect(),
         }
+    }
+}
+
+/// What the press that ended a question came to, or why none did.
+fn outcome(reason: Closed, pressed: bool, started: bool) -> Outcome {
+    match reason {
+        Closed::Answered if pressed && started => Outcome::Started,
+        Closed::Answered if pressed => Outcome::Applied,
+        Closed::AnsweredAtTerminal if pressed => Outcome::Lost,
+        Closed::Withdrawn if pressed => Outcome::Unknown,
+        reason => Outcome::Closed(reason),
     }
 }
 

@@ -38,6 +38,8 @@ pub const CASES: &[(&str, &str)] = cases![
     "large-card",
     "lasting-permission",
     "late-tool-report",
+    "long-call",
+    "long-call-allowed-there",
     "mirrored-signature",
     "no-push-token",
     "nobody-reads",
