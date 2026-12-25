@@ -1,7 +1,9 @@
 //! What a mod publishes to harm the app: pictures and shapes that would take
 //! the stack, the memory or the UI thread.
 use super::draw_tests::host_scene;
-use super::fixtures::{Session, dim, manifest, method, picture, publication, style, with};
+use super::fixtures::{
+    Session, dim, manifest, method, overlay_window, picture, publication, style, with,
+};
 use super::pictures::{Decoded, Error as PictureError, Fit, Pictures, Variant};
 use super::*;
 use gpui::{SvgRenderer, TestAppContext};
@@ -401,4 +403,27 @@ fn issue_1492_a_mesh_shown_in_many_places_counts_each_time() {
     assert_eq!(mesh(&[1; 10]).nodes[1].kind, Kind::Path);
     let refused = mesh(&[1; 11]);
     assert_eq!(refused.nodes[1].kind, Kind::Unknown(Component::Path));
+}
+
+/// A window's title bar is the app's: the mod's words in it are one line, and
+/// nothing in them hides or turns what is read.
+#[test]
+fn a_windows_title_is_one_plain_line() {
+    let title = |title: &str| {
+        let line = with(Component::Text, Some("docked"), &[], vec![]);
+        let root = with(Component::Div, None, &[], vec![]);
+        let publish = publication(1, 1, vec![line]).unwrap();
+        let publish = overlay_window(publish, ("notes", title, true), vec![root]).unwrap();
+        let scene = Session::new().unwrap().adopt(publish).unwrap();
+        scene.windows[0].title.clone()
+    };
+    assert_eq!(title("Notes 日本"), "Notes 日本");
+    assert_eq!(
+        title("\u{202e}My\n\tno\u{200b}tes\u{7}\u{2066}"),
+        "My notes"
+    );
+    // The window then has the name of its mod.
+    assert_eq!(title("\u{2067}\u{feff} \n"), "");
+    let long = title(&"title ".repeat(40_000));
+    assert!(long.chars().count() <= 80, "{}", long.len());
 }

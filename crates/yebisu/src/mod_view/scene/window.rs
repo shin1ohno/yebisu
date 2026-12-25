@@ -4,7 +4,7 @@
 //! `overlay_window(id, title, resizable)` and where with its own `left`,
 //! `top`, `w` and `h`.
 use super::{Scene, Source};
-use crate::mod_view::{Result, tables};
+use crate::mod_view::{Result, notice, tables};
 use std::sync::Arc;
 use yebisu_mod_wire as wire;
 
@@ -13,6 +13,8 @@ const WINDOWS: usize = 8;
 /// A window without a size of its own, in points.
 const WIDTH: f32 = 360.;
 const HEIGHT: f32 = 280.;
+/// The characters of a title.
+const TITLE: usize = 80;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ModWindow {
@@ -53,7 +55,7 @@ pub(super) fn windows(source: &Source, publish: &wire::Publish) -> Result<Vec<Mo
         }
         windows.push(ModWindow {
             id: id.into(),
-            title: title.into(),
+            title: plain_title(title),
             resizable,
             place: style.left.zip(style.top),
             size: (style.width.unwrap_or(WIDTH), style.height.unwrap_or(HEIGHT)),
@@ -61,6 +63,13 @@ pub(super) fn windows(source: &Source, publish: &wire::Publish) -> Result<Vec<Mo
         });
     }
     Ok(windows)
+}
+
+/// The mod's words for the app's title bar, on one line.
+fn plain_title(title: &str) -> String {
+    let words = title.split_whitespace().take(TITLE);
+    let line = words.collect::<Vec<_>>().join(" ");
+    notice::plain(&line, TITLE).trim().to_owned()
 }
 
 fn named(root: &wire::Node) -> Option<(&str, &str, bool)> {
