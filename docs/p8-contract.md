@@ -104,8 +104,15 @@ as before.
 
 Native edit actions use the SDK's scoped origin, independent of Command mapping
 and shortcut priority: Paste starts normal paste; Copy and Cut copy the selection;
-Select All, offered only while an edit menu is open so that Command-A stays
-the program's, selects what the pane shows and leaves the edit bar with Copy. Neither edge of a native action sends terminal keys.
+Select All, offered only while an edit menu is open, and Command-A, unless
+Command types Control, take the terminal with its history
+(handoff_view/select_all.rs, parity #871). The pane stays highlighted whole while
+it prints. Copy then asks the host: Herdr 1 with `pane.selection.read`, Herdr 2
+with a second view that types nothing and reads the newest 10,000 rows at most;
+the status says when that is not all. A pane without a history, one the menu was
+opened on beside the focused one, and a host that cannot read it give what is
+drawn, and the edit bar offers Copy. Neither edge of a native action sends
+terminal keys.
 Physical Command-C/V retain the runtime Command/priority rule. Selection keeps
 native editing focus; text callbacks themselves enforce selection/input isolation.
 

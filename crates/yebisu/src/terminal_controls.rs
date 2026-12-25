@@ -519,11 +519,16 @@ impl Smoke {
             && !event.keystroke.modifiers.control
             && !event.keystroke.modifiers.function
             && ((event.keystroke.key == "v" && !event.keystroke.modifiers.alt)
+                || (event.keystroke.key == "a"
+                    && !self.terminal.input.options.command_control
+                    && event.keystroke.modifiers.number_of_modifiers() == 1)
                 || (event.keystroke.key == "c" && !event.keystroke.modifiers.shift))
             && !(self.actions.terminal_priority && self.terminal.input.options.command_control)
         {
             if !event.is_held {
-                if event.keystroke.key == "c" {
+                if event.keystroke.key == "a" {
+                    self.select_all(window, cx);
+                } else if event.keystroke.key == "c" {
                     if event.keystroke.modifiers.alt {
                         self.copy_selection_as_one_line(cx);
                     } else {

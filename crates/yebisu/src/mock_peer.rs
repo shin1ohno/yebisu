@@ -138,7 +138,7 @@ fn serve(
     if fault == "quiet-scroll"
         && let Some(methods) = welcome["methods"].as_array_mut()
     {
-        methods.push("pane.scroll".into());
+        methods.extend(["pane.scroll", "pane.selection.read"].map(Into::into));
     }
     // The P12 modal fixture opens Find over the OS menu (native_menus_qa.rs).
     if p12_observing()
@@ -513,7 +513,8 @@ pub(crate) fn connect() -> crate::Result<Client> {
 pub(crate) fn connect_quiet() -> crate::Result<(Client, std::sync::mpsc::Receiver<ClientMessage>)> {
     connect_mode(1, false, "quiet")
 }
-/// A quiet peer that also advertises `pane.scroll` (issue #137).
+/// A quiet peer that also advertises `pane.scroll` (issue #137) and
+/// `pane.selection.read` (parity #871).
 #[cfg(test)]
 pub(crate) fn connect_quiet_scroll()
 -> crate::Result<(Client, std::sync::mpsc::Receiver<ClientMessage>)> {

@@ -13,6 +13,8 @@ mod hold_selection;
 pub(crate) mod long_selection;
 #[path = "handoff_view/pane_tap.rs"]
 mod pane_tap;
+#[path = "handoff_view/select_all.rs"]
+pub(crate) mod select_all;
 #[path = "handoff_view/touch_selection.rs"]
 pub(crate) mod touch_selection;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
@@ -76,6 +78,10 @@ impl Smoke {
     }
     fn copy_selection_with(&mut self, join_wrapped: bool, cx: &mut Context<Self>) {
         self.sync_handoff();
+        if self.copy_all(join_wrapped, cx) {
+            cx.notify();
+            return;
+        }
         if let Some(text) = self.selected_text(join_wrapped) {
             #[cfg(test)]
             {

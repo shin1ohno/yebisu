@@ -1,6 +1,6 @@
 //! Local selection and a bounded asynchronous paste barrier.
 use crate::{
-    handoff_view::long_selection::Long,
+    handoff_view::{long_selection::Long, select_all::Reading},
     terminal_input::{Destination, GeneratedInput},
     terminal_painter::{Highlight, Tint},
 };
@@ -47,6 +47,8 @@ pub(crate) struct Handoff {
     /// What `selection` is the part on screen of, when it is longer
     /// (handoff_view/long_selection.rs).
     pub long: Option<Long>,
+    /// The text Copy waits for after Select All.
+    pub reading: Option<Arc<Reading>>,
     pub select_mode: bool,
     pub passive_highlight: bool,
     pub keep_highlight_on_key: bool,

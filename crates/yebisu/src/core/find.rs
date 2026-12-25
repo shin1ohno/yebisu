@@ -243,7 +243,7 @@ fn read(backend: &CoreBackend, first: Ask, asks: &Receiver<Ask>) -> crate::Resul
 
 /// Whether the history asked for is here: all `whole` rows, or what came
 /// before a pause of the link, `quiet` since the last bytes.
-fn arrived(rows: u64, whole: u64, quiet: Option<Duration>, waited: Duration) -> bool {
+pub(super) fn arrived(rows: u64, whole: u64, quiet: Option<Duration>, waited: Duration) -> bool {
     quiet.is_some_and(|quiet| rows >= whole || quiet >= QUIET) || waited >= FIRST_READ
 }
 

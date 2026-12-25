@@ -55,6 +55,8 @@ pub(crate) struct Long {
     rows: BTreeMap<u32, Vec<CellData>>,
     anchor: Place,
     end: Place,
+    /// Select All: whatever the pane has, now and later (`select_all.rs`).
+    all: bool,
     /// The drag is outside, and scrolls.
     edge: Option<Edge>,
     /// The offset from the bottom the pane had when a turn was sent.
@@ -63,7 +65,7 @@ pub(crate) struct Long {
     shown: Option<Part>,
 }
 
-fn pane_of<'a>(surface: &'a PaneSurfaceFrame, id: &str) -> Option<&'a PaneSurfacePane> {
+pub(super) fn pane_of<'a>(surface: &'a PaneSurfaceFrame, id: &str) -> Option<&'a PaneSurfacePane> {
     let panes = surface.popup.is_none().then_some(&surface.panes)?;
     panes.iter().find(|pane| pane.pane_id == id)
 }
@@ -93,10 +95,44 @@ impl Long {
             rows: BTreeMap::new(),
             anchor: place(selection.anchor),
             end: place(selection.end),
+            all: false,
             edge: None,
             sent: None,
             shown: None,
         })
+    }
+
+    /// Everything in the pane `id`, when it has a history.
+    pub(super) fn all(surface: &PaneSurfaceFrame, id: &str) -> Option<(Self, Selection)> {
+        let pane = pane_of(surface, id)?;
+        if pane.scroll.is_none() || pane.alternate_screen_active {
+            return None;
+        }
+        let mut long = Self {
+            pane: id.to_owned(),
+            rect: pane.inner_rect,
+            rows: BTreeMap::new(),
+            anchor: (0, pane.inner_rect.x),
+            end: (0, 0),
+            all: true,
+            edge: None,
+            sent: None,
+            shown: None,
+        };
+        let mut part = long.absorb(surface)?;
+        part.dragging = false;
+        Some((long, part))
+    }
+
+    pub(super) fn is_all(&self, selection: &Selection) -> bool {
+        self.all && self.shows(selection)
+    }
+
+    /// The pane and how many rows it has, history and screen.
+    pub(super) fn extent(&self, surface: &PaneSurfaceFrame) -> Option<(String, u64)> {
+        let pane = pane_of(surface, &self.pane)?;
+        let history = pane.scroll?.max_offset_from_bottom;
+        Some((self.pane.clone(), history + u64::from(self.rect.height)))
     }
 
     /// The ends, top first.
@@ -135,6 +171,12 @@ impl Long {
             return None;
         }
         let top = viewport_top(pane);
+        if self.all {
+            let last = self.extent(surface)?.1.checked_sub(1)?;
+            let right = self.rect.x + self.rect.width - 1;
+            self.end = (u32::try_from(last).ok()?, right);
+            return self.part(surface, top);
+        }
         let width = usize::from(surface.frame.width);
         for line in 0..self.rect.height {
             let row = top + u32::from(line);
@@ -305,7 +347,9 @@ impl Smoke {
         else {
             return false;
         };
-        let Some(pane) = pane_of(&surface, &long.pane).filter(|_| long.shows(selection)) else {
+        let Some(pane) =
+            pane_of(&surface, &long.pane).filter(|_| long.shows(selection) && !long.all)
+        else {
             return false;
         };
         if !in_rect(long.rect, cell.0, cell.1) {

@@ -127,6 +127,7 @@ pub(crate) mod preview;
 pub(crate) mod publication_probe;
 #[cfg(test)]
 mod quit_tests;
+pub(crate) mod read_all;
 #[cfg(test)]
 mod regression_tests;
 #[cfg(any(target_os = "ios", test))]

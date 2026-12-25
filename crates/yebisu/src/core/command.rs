@@ -1,7 +1,7 @@
 //! What the app asks of a Herdr 2 worker, in the order it was asked.
 #[cfg(test)]
 use super::publication_probe;
-use super::{escape, find, find_all, pane_tree, paste::Upload, tab_program, vacate};
+use super::{escape, find, find_all, pane_tree, paste::Upload, read_all, tab_program, vacate};
 use crate::terminal_input::Destination;
 use sheprd_backend::{ClientPaneInputEvent, Size};
 use std::sync::mpsc::SyncSender;
@@ -59,6 +59,8 @@ pub(crate) enum Command {
     Find(find::Ask),
     /// Searches every terminal of the connection.
     FindAll(find_all::AskAll),
+    /// Select All, then Copy (parity #871).
+    ReadAll(read_all::Ask),
     /// Close Space on the connected `space-<ms>` session (#249): its live
     /// terminals end, then its server is stopped as an empty space is
     /// (`vacate.rs`). `asked` are the busy terminals the user agreed to end;
