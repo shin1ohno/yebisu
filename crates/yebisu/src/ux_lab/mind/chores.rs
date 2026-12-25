@@ -87,20 +87,20 @@ impl Mind<'_> {
 
     // Starting
 
-    /// A new space on `host`, and `app` started in it.
-    pub(super) fn start(&mut self, host: &str, app: &str) -> Go {
-        self.think("a new space")?;
-        self.look()?;
+    /// Opens a new space on `host`. `false`: no shell came, as when the finger
+    /// took "Cancel".
+    fn new_space(&mut self, host: &str) -> Go<bool> {
         if self.pic.doing(Does::NewSpace).next().is_none() {
             self.unfold_list()?;
             self.wait(0.4)?;
         }
+        let home = self.pic.clone();
         let new = |p: &Picture| p.first(Does::NewSpace);
         let create = |p: &Picture| item(p, "Create").is_some();
         if !self.tap_until("the sheet", new, |p| item(p, host).is_some())?
             || !self.choose_named("host", host, create)?
         {
-            return Ok(());
+            return Ok(false);
         }
         self.wait(0.2)?;
         self.look()?;
@@ -111,12 +111,26 @@ impl Mind<'_> {
             let right = |p: &Picture| !another_marked(p, host);
             self.tap_until("host", |p| item(p, host), right)?;
         }
-        let before = self.pic.clone();
         if !self.choose_item("Create", |p| item(p, "Create").is_none())? {
-            return Ok(());
+            return Ok(false);
         }
         let patience = self.person.patience() + 2.0;
-        if !self.watch(patience, "the new shell", |p| p.turned(&before))? {
+        self.watch(patience, "the new shell", |p| p.turned(&home))
+    }
+
+    /// A new space on `host`, and `app` started in it.
+    pub(super) fn start(&mut self, host: &str, app: &str) -> Go {
+        self.think("a new space")?;
+        self.look()?;
+        let mut opened = false;
+        for _ in 0..3 {
+            opened = self.new_space(host)?;
+            if opened {
+                break;
+            }
+            self.note("no effect", "new space".into());
+        }
+        if !opened {
             return Ok(());
         }
         for _ in 0..3 {
@@ -299,6 +313,15 @@ impl Mind<'_> {
         Ok(())
     }
 
+    /// How often the browser came to the front. It covers the app on an iPad;
+    /// in the lab only the app's own word tells of it.
+    fn browsers(&self) -> usize {
+        let said = self.screen.world.said();
+        said.iter()
+            .filter(|(_, text)| text.starts_with("Opening "))
+            .count()
+    }
+
     pub(super) fn follow_link(&mut self, agent: &str, marker: &str) -> Go {
         if !self.go_to(Wanted::Name(agent))? {
             return Ok(());
@@ -337,10 +360,20 @@ impl Mind<'_> {
             self.read(&words, "read")?;
             let right = words.is_empty() || words.iter().any(|w| w.text.contains(marker));
             if right {
-                self.out.belief.done = self.choose_item("Open in Browser", |p| !card(p))?;
-                return Ok(());
+                let before = self.browsers();
+                self.choose_item("Open in Browser", |p| !card(p))?;
+                self.wait(0.3)?;
+                if self.browsers() > before {
+                    self.out.belief.done = true;
+                    return Ok(());
+                }
+                self.note("no effect", "Open in Browser".into());
             }
-            self.choose_item("Cancel", |p| !card(p))?;
+            let cancel = item(&self.pic, "Cancel").or_else(|| self.pic.first(Does::Cancel));
+            if let Some(cancel) = cancel {
+                self.tap(&cancel)?;
+                self.wait(0.3)?;
+            }
         }
         Ok(())
     }

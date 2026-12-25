@@ -189,7 +189,8 @@ What a daily user knows beforehand is the same for every design:
 - of a split tab, the pane with the coloured frame takes the keys;
 - an agent opened from AGENTS stands alone; its space shows both panes, once the
   keyboard, and in a narrow window the list, are out of the way;
-- a question cut off by a low terminal is read by moving the page;
+- a question cut off by a low terminal is read by moving the page; a card or a
+  terminal with no room above the software keyboard makes the person put it away;
 - the page that greets a return is put aside before a task that is no return;
 - a narrow control beside one that closes an agent is left alone if there is another way.
 

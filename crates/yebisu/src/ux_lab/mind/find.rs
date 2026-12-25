@@ -102,7 +102,8 @@ impl Mind<'_> {
                 return Ok(false);
             };
             let down = ends % 2 == 0;
-            if !self.flick(list, if down { 0.8 } else { -0.8 })? {
+            let page = self.page_of(list);
+            if !self.flick(list, if down { page } else { -page })? {
                 ends += 1;
                 if ends > 3 {
                     return Ok(false);
@@ -344,8 +345,16 @@ impl Mind<'_> {
                 let Some(list) = self.whole_list() else {
                     return Ok(false);
                 };
+                // The hosts stand together; past them there are only agents.
+                let away = up != self.hosts_first.unwrap_or(true);
+                let agents = self.pic.doing(Does::Agent).next().is_some();
+                let hosts = self.pic.doing(Does::Space).next().is_some();
+                if ends > 0 && away && agents && !hosts {
+                    (ends, up) = (ends + 1, !up);
+                }
                 // Back from the end the rows are read as they pass.
-                let share = if ends == 0 { 2.5 } else { 0.8 };
+                let page = self.page_of(list);
+                let share = if ends == 0 { 2.5 } else { page };
                 if !self.flick(list, if up { -share } else { share })? {
                     ends += 1;
                     up = !up;
@@ -402,7 +411,8 @@ impl Mind<'_> {
                 break;
             };
             // The end of the list shows itself by not moving on.
-            if !self.flick(list, 0.75)? {
+            let page = self.page_of(list).min(0.75);
+            if !self.flick(list, page)? {
                 break;
             }
         }

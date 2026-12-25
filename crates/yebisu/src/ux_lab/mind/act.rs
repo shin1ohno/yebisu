@@ -312,6 +312,16 @@ impl Mind<'_> {
         homing + self.person.mean_tap(self.finger, target, points_per_mm)
     }
 
+    /// How far to move `list` at once, as a share of it: so that a row cut by
+    /// one edge is whole after it, which in a low list is less than usual.
+    pub(super) fn page_of(&self, list: Rect) -> f32 {
+        const ROWS: [Does; 4] = [Does::Agent, Does::Card, Does::Space, Does::Host];
+        let rows = self.pic.things.iter().filter(|t| ROWS.contains(&t.does));
+        let rows = rows.filter(|t| list.holds(t.at.centre())).map(|t| t.at.h);
+        let tallest = rows.fold(0.0, f32::max);
+        (1.0 - 1.2 * tallest / list.h.max(1.0)).clamp(0.4, 0.8)
+    }
+
     /// Scrolls the list in `area` by about `share` of its height; positive
     /// shows what is further down. Returns whether the list moved.
     pub(super) fn flick(&mut self, area: Rect, share: f32) -> Go<bool> {

@@ -210,7 +210,8 @@ impl Mind<'_> {
                 {
                     return Ok(true);
                 }
-                let moved = self.flick(list, if down { 0.8 } else { -2.5 })?;
+                let page = self.page_of(list);
+                let moved = self.flick(list, if down { page } else { -2.5 })?;
                 if !moved && down {
                     self.scanned.0 = true;
                 } else if !moved {

@@ -424,7 +424,8 @@ impl Mind<'_> {
         }
         let mut away = false;
         while let Some(list) = self.list() {
-            if self.past_waiting() || !self.flick(list, 0.8)? {
+            let page = self.page_of(list);
+            if self.past_waiting() || !self.flick(list, page)? {
                 break;
             }
             away = true;
