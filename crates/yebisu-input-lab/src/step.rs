@@ -53,6 +53,9 @@ pub enum Step {
     Press(Key),
     Repeat,
     Lift(Key),
+    /// The hardware keyboard goes away. What was down on it never goes up.
+    Detach,
+    Attach,
     // The software keyboard and the key band.
     SoftLetter,
     SoftReturn,
@@ -100,6 +103,8 @@ pub enum Step {
     // The host.
     SwitchTab(Name),
     Answer,
+    /// The answer comes, and the frame of its terminal does not yet.
+    AnswerEarly,
     AnswerFailed,
     /// Another client or the program moves the focus.
     RemoteFocus(Name),
@@ -174,7 +179,10 @@ impl Step {
             Self::PasteFailed => "paste-failed",
             Self::SwitchTab(_) => "switch-asked",
             Self::Answer => "switch-answered",
+            Self::AnswerEarly => "switch-answered-early",
             Self::AnswerFailed => "switch-failed",
+            Self::Detach => "keyboard-detached",
+            Self::Attach => "keyboard-attached",
             Self::RemoteFocus(_) => "remote-focus",
             Self::Popup => "popup-open",
             Self::PopupGone => "popup-close",
@@ -218,7 +226,10 @@ impl Step {
                 | Self::PasteReady
                 | Self::PasteFailed
                 | Self::Answer
+                | Self::AnswerEarly
                 | Self::AnswerFailed
+                | Self::Detach
+                | Self::Attach
                 | Self::RemoteFocus(_)
                 | Self::Popup
                 | Self::PopupGone

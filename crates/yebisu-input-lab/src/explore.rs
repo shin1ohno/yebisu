@@ -47,10 +47,12 @@ pub enum Group {
     Host,
     /// Disconnect, redial, background, another host.
     Connection,
+    /// The hardware keyboard goes away and comes back.
+    Keyboard,
 }
 
 impl Group {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Held,
         Self::Keys,
         Self::Others,
@@ -66,6 +68,7 @@ impl Group {
         Self::Switch,
         Self::Host,
         Self::Connection,
+        Self::Keyboard,
     ];
     /// The group a step belongs to; `None` is in every search.
     pub fn of(step: Step) -> Option<Self> {
@@ -81,6 +84,7 @@ impl Group {
             ) => Self::Keys,
             Step::Press(Key::Tab | Key::Function) => Self::Others,
             Step::ReportAll => Self::Releases,
+            Step::Detach | Step::Attach => Self::Keyboard,
             Step::Press(Key::Accent) => Self::Accent,
             Step::SwitchSource
             | Step::Accept

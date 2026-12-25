@@ -101,7 +101,8 @@ fn world(app: &App, step: Option<Step>, arrival: Arrival) -> World<Term> {
         (Link::Up, None, Some(term)) => Dest::Live(term),
         _ => Dest::Gone,
     };
-    let answered = (step == Some(Step::Answer)).then_some(app.shown);
+    let answers = matches!(step, Some(Step::Answer | Step::AnswerEarly));
+    let answered = answers.then_some(app.shown);
     let answers = answered.map(|name| (request(name), app.term(name)));
     let named = match &dest {
         Dest::Pending(term) | Dest::Live(term) => Some(*term),

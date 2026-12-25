@@ -6,7 +6,7 @@ the specification was blind to them.
 """
 from dataclasses import dataclass
 
-from input_mutation_cases import CORE, LET_GO, NATIVE, OUTBOX, PRESS
+from input_mutation_cases import CORE, LET_GO, NATIVE, OUTBOX, PRESS, RELEASED
 
 __all__ = ["CORE", "SPECS", "Spec"]
 
@@ -99,4 +99,14 @@ SPECS = (
          ((PRESS, "        let alt_key = option_is_alt && stroke.mods.has(Mods::ALT);\n        if may_pass",
            '        if stroke.key == "f1" {\n            return Answer::Taken;\n        }\n'
            "        let alt_key = option_is_alt && stroke.mods.has(Mods::ALT);\n        if may_pass"),)),
+    # Orders the search did not offer before.
+    Spec("late-text-goes-to-the-place-shown-now", "find compose,host 40000 mac", ("misrouted",),
+         ((NATIVE, "                return awaited.place;\n", "                return self.place.clone();\n"),)),
+    Spec("an-answer-counts-only-with-its-frame", "find switch 20000 ipad", ("lost", "silent"),
+         ((CORE, "            self.answered(asked, &target);\n",
+           "            if matches!(self.world.dest, Dest::Live(_)) {\n                self.answered(asked, &target);\n            }\n"),)),
+    Spec("keys-of-a-lost-keyboard-stay-down", "find keyboard,releases,keys 20000 ipad", ("stuck",),
+         ((CORE, RELEASED, ""),)),
+    Spec("a-lost-keyboard-keeps-swallowing-letters", "find keyboard,compose,host 60000 ipad", ("lost", "raw", "misrouted"),
+         ((CORE, "        if !self.has_own_key() {\n", "        if false {\n"),)),
 )

@@ -474,12 +474,18 @@ impl<M: Machine> Sim<M> {
                 app.menu = false;
                 app.older = app.asked.replace(name);
             }
-            Step::Answer => {
+            Step::Detach | Step::Attach => {
+                app.hardware = step == Step::Attach;
+                self.uikit.down.clear();
+                self.uikit.repeating = None;
+                self.uikit.mixed = false;
+            }
+            Step::Answer | Step::AnswerEarly => {
                 if let Some(name) = app.older.take().or_else(|| app.asked.take()) {
                     let term = app.term(name);
                     self.ghost.answered(term);
                     app.shown = name;
-                    app.waiting = false;
+                    app.waiting = step == Step::AnswerEarly;
                 }
             }
             Step::AnswerFailed => {
