@@ -10,8 +10,7 @@ const LAN: &str = "me@192.0.2.10:22";
 const WAN: &str = "me@198.51.100.10:2222";
 
 fn accounts(root: &Root) -> Result<Accounts> {
-    let store = root.store();
-    Ok(Accounts::read(&store, &store.load_hosts()?))
+    Accounts::read(&root.store())
 }
 
 #[test]

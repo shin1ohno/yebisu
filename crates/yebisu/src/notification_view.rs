@@ -463,15 +463,15 @@ impl Smoke {
             let generation = terminal.link.generation;
             for event in terminal.live.notifications.pending.drain(..) {
                 let target = event.context(host.clone(), herdr, generation);
-                events.push((event, target));
+                events.push((event, target, terminal.link.trust));
             }
         }
         let mut changed = !events.is_empty();
-        for (event, target) in events {
+        for (event, target, dialed) in events {
             let new = self.notifications.repeats.first(
                 event,
                 target,
-                &self.setup.accounts,
+                (&self.setup.accounts, dialed),
                 Instant::now(),
             );
             let Some(pair) = new else { continue };

@@ -152,7 +152,12 @@ impl Smoke {
             .filter(|view| {
                 let host = &view.reconnect.target;
                 // The demo is no saved host; its made-up core is nobody else's.
-                accounts.several(host) && !super::demo::is(host)
+                let dialed = if view.live.connected {
+                    view.link.trust
+                } else {
+                    view.listed.trust
+                };
+                accounts.several(host, dialed) && !super::demo::is(host)
             })
             .collect::<Vec<_>>();
         let host = |view: &TerminalView| view.reconnect.target.clone();

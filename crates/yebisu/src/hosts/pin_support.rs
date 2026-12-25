@@ -238,7 +238,12 @@ pub(crate) fn accounts(targets: &[(&str, &str)]) -> Result<Accounts> {
             save_pinned(&root, &[*target])?;
         }
     }
-    Ok(Accounts::read(&store, &store.load_hosts()?))
+    known(&root, &Accounts::default())
+}
+
+/// The accounts of the hosts saved in `root`, read after `before`.
+pub(crate) fn known(root: &Root, before: &Accounts) -> Result<Accounts> {
+    Ok(Accounts::read(&root.store())?.after(before))
 }
 
 /// `Ok` when `condition` holds, else the failed check's text.

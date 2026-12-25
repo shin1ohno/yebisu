@@ -17,6 +17,7 @@ fn told_by_two(this: &mut Smoke, other: &str, one: bool) {
     hidden.reconnect.target = other.into();
     this.board.hidden.insert(other.into(), hidden);
     this.terminal.reconnect.target = HOST.into();
+    this.terminal.link = Default::default();
     for view in this.board.terminals_mut(&mut this.terminal) {
         let live = ready_live();
         let event = Event::capture(&live, semantic(&live), aged)
@@ -89,7 +90,7 @@ fn issue_1987_many_events_of_other_hosts_make_no_event_told_twice() {
     let mut tell = |host: &str| {
         let target = event.context(host.into(), crate::shell::HerdrKind::Herdr1, 1);
         repeats
-            .first(event.clone(), target, &accounts, now)
+            .first(event.clone(), target, (&accounts, Some(u64::MAX)), now)
             .is_some()
     };
     assert!(tell(HOST));
@@ -105,4 +106,21 @@ fn issue_1987_many_events_of_other_hosts_make_no_event_told_twice() {
         spares += 1;
     }
     assert_eq!(spares, 2, "another host pushed a spare out");
+}
+
+/// A link that was dialed with the keys of another machine keeps its events
+/// to itself.
+#[test]
+fn issue_1987_a_link_of_an_older_trust_silences_nothing() {
+    let accounts = accounts(&[(HOST, K1), (OTHER, K1)]).unwrap_or_else(|e| panic!("{e}"));
+    let (live, now) = (ready_live(), Instant::now());
+    let event = Event::capture(&live, semantic(&live), now).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut repeats = crate::notification_view::repeats::Repeats::default();
+    let mut told = |host: &str, dialed| {
+        let from = event.context(host.into(), crate::shell::HerdrKind::Herdr1, 1);
+        let first = repeats.first(event.clone(), from, (&accounts, dialed), now);
+        first.is_some()
+    };
+    assert!(told(OTHER, None) && told(HOST, Some(u64::MAX)));
+    assert!(!told(OTHER, Some(u64::MAX)));
 }

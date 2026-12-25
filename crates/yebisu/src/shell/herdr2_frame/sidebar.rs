@@ -31,6 +31,8 @@ pub(crate) struct Listed {
     pub(crate) pids: BTreeMap<String, i32>,
     /// Herdr 1: the boot ID of its last snapshot. It has no `rows`.
     pub(crate) boot: Option<String>,
+    /// `Link::trust` of the connection that listed it.
+    pub(crate) trust: Option<u64>,
 }
 
 impl Listed {
@@ -65,6 +67,7 @@ impl TerminalView {
         if !self.core_mode {
             if let Some(snapshot) = crate::board::snapshot(&self.live) {
                 self.listed.boot = Some(snapshot.boot_id.clone());
+                self.listed.trust = self.link.trust;
             }
             return;
         }
@@ -87,6 +90,7 @@ impl TerminalView {
                 core_id,
                 pids,
                 boot: None,
+                trust: self.link.trust,
             };
         }
     }

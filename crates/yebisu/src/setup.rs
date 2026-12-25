@@ -184,7 +184,7 @@ pub(crate) fn read_accounts() -> Option<Accounts> {
     #[cfg(target_os = "ios")]
     return Some(
         store()
-            .and_then(|store| Ok(Accounts::read(&store, &store.load_hosts()?)))
+            .and_then(|store| Accounts::read(&store))
             .unwrap_or_default(),
     );
     #[cfg(not(target_os = "ios"))]

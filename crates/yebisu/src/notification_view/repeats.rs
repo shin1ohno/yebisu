@@ -49,16 +49,16 @@ impl Repeats {
     }
 
     /// The event if it is new; one that another route already told is kept
-    /// as its spare.
+    /// as its spare. `dialed` is `Link::trust` of the connection.
     pub(super) fn first(
         &mut self,
         event: Event,
         target: Context,
-        accounts: &Accounts,
+        (accounts, dialed): (&Accounts, Option<u64>),
         now: Instant,
     ) -> Option<(Event, Context)> {
         self.expire(now);
-        if !accounts.several(&target.host) {
+        if !accounts.several(&target.host, dialed) {
             return Some((event, target));
         }
         let told = self.heard.iter_mut().find(|heard| {

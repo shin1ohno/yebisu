@@ -49,9 +49,12 @@ impl Smoke {
         cx.spawn(async move |weak, cx| {
             let Some(accounts) = read.await else { return };
             let _ = weak.update(cx, |this, cx| {
-                if this.setup.accounts_read == started && this.setup.accounts != accounts {
-                    this.setup.accounts = accounts;
-                    cx.notify();
+                if this.setup.accounts_read == started {
+                    let accounts = accounts.after(&this.setup.accounts);
+                    if this.setup.accounts != accounts {
+                        this.setup.accounts = accounts;
+                        cx.notify();
+                    }
                 }
             });
         })

@@ -6,7 +6,7 @@ use crate::{
     core_mock::Host,
     hosts::{
         SavedHosts,
-        pin_support::{K1, K2, accounts},
+        pin_support::{K1, K2, K3, Root, accounts, known, save_pinned},
     },
     live::Live,
     setup::{Job, Reply},
@@ -455,6 +455,44 @@ fn issue_1987_the_accounts_are_read_again_after_every_job(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     view.update(cx, |this, _| assert!(this.setup.accounts_read > before));
+}
+
+/// A key trusted again for an address does not end the link that was dialed
+/// with the old one: what that machine claims to be is not the new one's.
+#[gpui::test]
+fn issue_1987_a_link_dialed_under_an_older_trust_is_not_folded(cx: &mut TestAppContext) {
+    let good = core("c0ffee");
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let root = Root::new("same-host-retrust").unwrap_or_else(|error| panic!("{error}"));
+    let trusted = |hosts: &[(&str, &str)]| {
+        save_pinned(&root, hosts).unwrap_or_else(|error| panic!("pins: {error}"));
+    };
+    let read = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| {
+            this.setup.accounts = known(&root, &this.setup.accounts)
+                .unwrap_or_else(|error| panic!("accounts: {error}"));
+            this.setup.hosts = hosts(&[LAN, WAN]);
+        });
+    };
+    trusted(&[(LAN, K1), (WAN, K2)]);
+    read(&view, cx);
+    // Another machine at WAN, which calls itself LAN's core.
+    connect(WAN, &core("c0ffee"), &view, cx);
+    connect(LAN, &good, &view, cx);
+    let gone = root.store().delete(WAN, None);
+    gone.unwrap_or_else(|error| panic!("delete: {error}"));
+    trusted(&[(WAN, K1)]);
+    read(&view, cx);
+    view.update(cx, |this, _| {
+        assert!(this.setup.accounts.same(LAN, WAN));
+        assert_eq!(shown(this).0, hosts(&[LAN, WAN]), "the old machine");
+    });
+    // Dialed again, the address proves the key that is pinned now.
+    connect(WAN, &good, &view, cx);
+    // An unrelated host that is trusted changes nothing for them.
+    trusted(&[("me@203.0.113.9:22", K3)]);
+    read(&view, cx);
+    view.update(cx, |this, _| assert_eq!(shown(this).0, hosts(&[WAN])));
 }
 
 /// What the cores say of terminals of a machine they added, and of an agent
