@@ -380,3 +380,70 @@ fn a_frame_counts_the_cells_of_a_table() {
     assert_eq!(table.drawn_within(6), (0, 1));
     assert_eq!(table.drawn_within(0), (0, 0));
 }
+
+fn links(source: &str) -> Vec<String> {
+    let document = read(source);
+    let linked = |piece: &Piece| -> Vec<String> {
+        let parts = piece.ranges().filter(|(_, look)| look.link.is_some());
+        parts
+            .map(|(range, _)| piece.text[range].to_owned())
+            .collect()
+    };
+    document.pieces.iter().flat_map(linked).collect()
+}
+
+/// As in a terminal: `https://bank.example@evil.example/` opens nothing.
+#[test]
+fn an_address_with_a_user_name_is_no_link() {
+    for source in [
+        "[notes](https://bank.example@evil.example/)",
+        "<https://me:secret@evil.example/>",
+        "see https://bank.example@evil.example/ now",
+    ] {
+        assert_eq!(links(source), [""; 0], "{source}");
+    }
+    assert_eq!(links("[me](https://a.test/@me)"), ["me"]);
+}
+
+/// Words that are the address of one site never open another. The person sees
+/// no other address before the browser is there.
+#[test]
+fn words_that_name_another_site_are_no_link() {
+    for source in [
+        "[https://bank.example/](https://evil.example/)",
+        "[see HTTPS://Bank.example now](https://evil.example/)",
+        "[https://**bank**.example/](https://evil.example/)",
+        "[https://ba\u{200b}nk.example/](https://evil.example/)",
+        "[https://evil.example https://bank.example](https://evil.example/)",
+        "[https://bank.example@evil.example/](https://evil.example/)",
+        "[https://bank.example.](https://bank.example.evil.example/)",
+        "[http://bank.example/\u{3092}\u{958b}\u{304f}](https://evil.example/)",
+    ] {
+        assert_eq!(links(source), [""; 0], "{source}");
+    }
+    for source in [
+        "[notes](https://a.test/b)",
+        "[https://a.test/b](https://a.test/b?utm=1)",
+        "[http://A.test](https://www.a.test/)",
+        "[https://a.test\u{3092}\u{898b}\u{308b}](https://a.test/)",
+        "[https://a.test/lo\u{2026}](https://a.test/long)",
+        "<https://a.test/b>",
+        "https://a.test/b",
+    ] {
+        assert_eq!(links(source).len(), 1, "{source}");
+    }
+}
+
+/// The words of a link are read for addresses in time that grows with their
+/// length alone, whatever a mod fills them with.
+#[test]
+fn long_words_full_of_addresses_are_read_at_once() {
+    use crate::terminal_links::names_another_site;
+    let started = std::time::Instant::now();
+    let same = "https://a.test/".repeat(20_000);
+    assert!(!names_another_site(&same, "https://a.test/"));
+    let wide = format!("https://{}", "\u{65e5}".repeat(100_000));
+    assert!(names_another_site(&wide, "https://a.test/"));
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+}

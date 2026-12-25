@@ -71,6 +71,18 @@ fn issue_1071_a_link_in_a_mods_text_opens_in_the_browser(cx: &mut TestAppContext
     );
 }
 
+/// The last check before the browser is the one of a terminal's links.
+#[gpui::test]
+fn a_mods_address_with_a_user_name_is_refused(cx: &mut TestAppContext) {
+    let (view, cx) = text(cx, false);
+    view.update(cx, |this, cx| {
+        this.open_mod_link("https://bank.example@evil.example/", cx);
+        let said = this.terminal_status();
+        assert!(said.contains("user name"), "{said}");
+    });
+    assert_eq!(cx.opened_url(), None);
+}
+
 /// Issue 2155 for a mod's text: the app leaves with the button down, and its
 /// release is never seen. The range goes and is not copied after the return.
 #[gpui::test]

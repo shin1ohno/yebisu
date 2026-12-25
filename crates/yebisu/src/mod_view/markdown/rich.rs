@@ -1,6 +1,7 @@
 //! One piece of text while it is read: what was written so far, the styles
 //! over it, and the signs that turned out to be markup and are cut out.
 use super::{Budget, Image, Look, Part, Piece};
+use crate::terminal_links::names_another_site;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +78,13 @@ impl Rich {
         for (range, style) in &self.styles {
             let (from, to) = (cuts.after(range.start), cuts.after(range.end));
             // `get` also refuses an edge inside a character.
-            if text.get(from..to).is_some_and(|words| !words.is_empty()) {
+            let words = text.get(from..to).unwrap_or_default();
+            let link = match style {
+                Style::Link(index) => self.links.get(*index),
+                _ => None,
+            };
+            let misleads = link.is_some_and(|url| names_another_site(words, url));
+            if !words.is_empty() && !misleads {
                 edges.push((from, true, *style));
                 edges.push((to, false, *style));
             }

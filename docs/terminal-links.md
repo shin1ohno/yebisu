@@ -96,6 +96,10 @@ a small box under the pointer shows the address (at most three rows; it starts
 with the host). It takes no press and no layout room. A finger has no hover,
 so its Command tap on such a link shows the link card instead of opening.
 
+A link in a mod's text opens at the tap, so there words that are the address
+of another site, such as `[https://bank.example/](https://evil.example/)`, are
+no link, and neither is an address with a user name or password.
+
 ## Links from the keyboard
 
 The Command Palette lists the web links on the screen after its commands,

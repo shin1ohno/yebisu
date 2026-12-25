@@ -17,6 +17,7 @@ use std::ops::{Range, RangeInclusive};
 
 mod copy;
 mod hover;
+mod label;
 mod list;
 pub(crate) mod localhost;
 pub(crate) mod menu;
@@ -35,13 +36,17 @@ use wrap::Joins;
 use crate::handoff::cells::continuations;
 pub(crate) use copy::{all_shown, percent_decoded};
 pub(crate) use hover::Hover;
+pub(crate) use label::names_another_site;
 pub(crate) use list::ScreenLink;
 pub(crate) use touch::UrlActions;
 
 /// `value` when it is a web address a tap may open: the check every link of
 /// a pane passes, for text that names its addresses in another way.
 pub(crate) fn web_address(value: &str) -> Option<String> {
-    plain::web(value)
+    match plain::target(plain::web(value)?) {
+        Target::Web(url) => Some(url),
+        Target::Terminal(_) | Target::Refused(_) => None,
+    }
 }
 
 /// The web address `text` starts with, read as in a pane, but ended by the
@@ -60,7 +65,7 @@ pub(crate) fn web_token(text: &str) -> Option<&str> {
     let head = head.split(ends).next()?;
     let (range, _) = plain::plain_url(head, 0)?;
     let address = head.get(range)?;
-    plain::web(address)?;
+    web_address(address)?;
     text.starts_with(address).then_some(address)
 }
 
