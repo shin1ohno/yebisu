@@ -163,14 +163,18 @@ impl EntityInputHandler for Smoke {
             return painted.bounds_for_range(document, range);
         }
         let view = &self.terminal;
-        let range = if view.input.options.caret_anchor {
-            range.start..range.start
+        // UIKit counts from the start of its document; what the program has
+        // of it is not drawn here.
+        let (text, offset) = self.input_port.core.waiting();
+        let start = range.start.saturating_sub(offset);
+        let end = if view.input.options.caret_anchor {
+            start
         } else {
-            range
+            range.end.saturating_sub(offset)
         };
         Some(view.painter.composition_bounds(
-            document.text(),
-            range,
+            text,
+            start..end,
             view.geometry.cursor(view.live.surface.as_deref()),
             view.geometry.area(view.live.surface.as_deref()),
             &gpui::font(view.font.family.clone()),
@@ -193,14 +197,16 @@ impl EntityInputHandler for Smoke {
         if !view.geometry.contains(point) {
             return None;
         }
-        view.painter.composition_index(
-            document.text(),
+        let (text, offset) = self.input_port.core.waiting();
+        let index = view.painter.composition_index(
+            text,
             point,
             view.geometry.cursor(view.live.surface.as_deref()),
             view.geometry.area(view.live.surface.as_deref()),
             &gpui::font(view.font.family.clone()),
             window,
-        )
+        );
+        index.map(|index| index + offset)
     }
 }
 

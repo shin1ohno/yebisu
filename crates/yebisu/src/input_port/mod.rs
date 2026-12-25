@@ -27,7 +27,7 @@ pub(crate) use world::Surface;
 
 use crate::{app::Smoke, input_target::Target};
 use gpui::{AnyWindowHandle, Context, FocusHandle, Window};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Range};
 use yebisu_input::{Core, FieldId, Place};
 
 pub(crate) struct InputPort {
@@ -143,10 +143,19 @@ impl Smoke {
         window.request_virtual_keyboard();
     }
 
-    /// Whether text at the terminal's cursor is still being composed. An open
-    /// Korean syllable is, although UIKit marks none.
+    /// Whether the terminal's cursor shows text its program does not have: a
+    /// composition, or a Korean syllable, which UIKit does not mark.
     pub(crate) fn composing_at_terminal(&self) -> bool {
-        !self.input_port.core.composition().text().is_empty()
+        !self.input_port.core.waiting().0.is_empty()
+    }
+
+    /// The text to draw at the terminal's cursor, and what is selected of it.
+    pub(crate) fn composition_shown(&self) -> (String, Range<usize>) {
+        let core = &self.input_port.core;
+        let (text, offset) = core.waiting();
+        let selected = core.composition().selected();
+        let shown = |at: usize| at.saturating_sub(offset);
+        (text.to_owned(), shown(selected.start)..shown(selected.end))
     }
 
     /// Whether `id` shows the cursor.

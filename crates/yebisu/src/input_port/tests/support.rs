@@ -235,6 +235,22 @@ impl Desk<'_> {
             this.replace_and_mark_text_in_range(None, text, Some(end..end), window, cx);
         });
     }
+    /// A key of a Korean source: `syllable` is new, or `again` takes the place
+    /// of the one before the cursor.
+    pub(crate) fn korean(&mut self, again: bool, syllable: &str) {
+        self.update(|this, window, cx| {
+            let over = again.then(|| {
+                let selection = this.selected_text_range(false, window, cx);
+                let end = selection.map_or(0, |selection| selection.range.end);
+                end.saturating_sub(1)..end
+            });
+            if let Some(over) = over {
+                this.set_selected_text_range(over.clone(), window, cx);
+                this.replace_text_in_range(Some(over), "", window, cx);
+            }
+            this.replace_text_in_range(None, syllable, window, cx);
+        });
+    }
     /// `unmarkText`, as herdr-uikit hands it on.
     pub(crate) fn unmark(&mut self) {
         self.update(|this, window, cx| {

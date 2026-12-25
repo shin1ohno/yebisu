@@ -1,6 +1,6 @@
 //! Keys, text and compositions at the terminal.
 use super::support::terminal;
-use gpui::{TestAppContext, px, size};
+use gpui::{EntityInputHandler as _, TestAppContext, px, size};
 
 #[gpui::test]
 fn every_way_to_type_reaches_the_terminal_once_and_in_order(cx: &mut TestAppContext) {
@@ -97,4 +97,53 @@ fn text_uikit_still_holds_is_delivered_before_the_wait_ends(cx: &mut TestAppCont
     desk.press("a");
     assert_eq!(desk.received(), ["´", "a"].map(|e| format!("w1:p1:{e}")));
     assert!(desk.update(|this, _, _| this.input_port.core.is_idle()));
+}
+
+/// UIKit marks no Korean. It inserts a syllable and rewrites it: a selection
+/// over it, `deleteBackward`, `insertText` (F23). The program gets each
+/// syllable once, and the open one is drawn at the cursor meanwhile, where
+/// UIKit is told that it is.
+#[gpui::test]
+fn a_korean_word_arrives_whole_and_its_open_syllable_is_drawn(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.press("$");
+    for syllables in [&["ㅎ", "하", "한"][..], &["ㄱ", "그", "글"]] {
+        for (at, syllable) in syllables.iter().enumerate() {
+            desk.korean(at > 0, syllable);
+            let (drawn, marked) = desk.update(|this, window, cx| {
+                (
+                    this.composed().to_owned(),
+                    this.marked_text_range(window, cx),
+                )
+            });
+            assert!(drawn.ends_with(syllable), "{drawn} for {syllable}");
+            assert_eq!(marked, None, "UIKit marked nothing");
+        }
+    }
+    let caret = desk.update(|this, window, cx| {
+        let end = this.selected_text_range(false, window, cx)?.range.end;
+        let cursor = this
+            .terminal
+            .geometry
+            .cursor(this.terminal.live.surface.as_deref());
+        let drawn = this.bounds_for_range(end..end, cursor, window, cx)?;
+        Some((drawn.left() - cursor.left(), cursor.size.width))
+    });
+    let (from_cursor, cell) = caret.unwrap_or_else(|| panic!("no caret"));
+    assert!(
+        from_cursor > px(0.) && from_cursor <= cell * 4.,
+        "the caret stands after the text drawn at the cursor: {from_cursor:?}"
+    );
+    desk.press("enter");
+    assert_eq!(desk.update(|this, _, _| this.composed().to_owned()), "");
+    let sent = desk.received();
+    let mut line = String::new();
+    for event in &sent {
+        match event.strip_prefix("w1:p1:").unwrap_or(event) {
+            "Backspace" => drop(line.pop()),
+            "Enter" => line.push('\n'),
+            text => line.push_str(text),
+        }
+    }
+    assert_eq!(line, "$한글\n", "{sent:?}");
 }

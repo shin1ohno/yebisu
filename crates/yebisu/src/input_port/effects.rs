@@ -3,7 +3,7 @@ use super::{keymap::AppCommand, wire, world::field};
 use crate::{app::Smoke, input_target::Target};
 use gpui::{ClipboardItem, Context, Window};
 use sheprd_client::protocol::ClientPaneInputEvent;
-use yebisu_input::{Effect, FieldEvent, FieldId, Item, Phase, Why};
+use yebisu_input::{Effect, FieldEvent, FieldId, Item, Phase, Quiet, Why};
 
 pub(super) type Effects = Vec<Effect<Target, AppCommand>>;
 
@@ -38,14 +38,9 @@ impl Smoke {
                     self.field_event(id, event, window, cx);
                 }
                 (Effect::AskQuiet, Some(window)) => Self::ask_quiet(window, cx),
-                (Effect::AskTold, Some(window)) => Self::ask_told(window, cx),
-                (
-                    effect @ (Effect::Run(..)
-                    | Effect::Field(..)
-                    | Effect::AskQuiet
-                    | Effect::AskTold),
-                    None,
-                ) => self.input_port.later.push(effect),
+                (effect @ (Effect::Run(..) | Effect::Field(..) | Effect::AskQuiet), None) => {
+                    self.input_port.later.push(effect)
+                }
             }
         }
         if window.is_none() && !self.input_port.later.is_empty() {
@@ -182,45 +177,36 @@ impl Smoke {
         self.carry_out(effects, Some(window), cx);
     }
 
-    /// `Core::quiet` from a block of its own on the main queue. On a Mac the
-    /// text of every press so far came from earlier blocks. On an iPad UIKit
-    /// may still hold it: where the core says so, UIKit delivers it first.
-    /// Between two `update`s a foreground task holds nothing of the app, so
-    /// the callbacks can enter it.
+    /// `Core::quiet` from a block of its own on the main queue. Where the core
+    /// says so, UIKit is told that the text changed first. An iPad's UIKit
+    /// then delivers the text of every press it still has (F7 of
+    /// docs/uikit-facts.md); a Mac's had delivered it by itself. Between two
+    /// `update`s a foreground task holds nothing of the app, so the callbacks
+    /// can enter it. The core may ask again at once; that ends.
     fn ask_quiet(window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
-            let delivers = this.update(cx, |this, _| !this.on_mac && this.input_port.core.drains());
-            let Ok(delivers) = delivers else {
-                return;
+            let asked = this.update(cx, |this, _| (this.input_port.core.drains(), this.on_mac));
+            let done = match asked {
+                Ok((false, _)) => Quiet::Ran,
+                Ok((true, on_mac)) => {
+                    super::drain::tell_changed(cx);
+                    if on_mac {
+                        Quiet::Told
+                    } else {
+                        Quiet::Delivered
+                    }
+                }
+                Err(_) => return,
             };
-            if delivers {
-                super::drain::pending_text(cx);
-            }
             cx.update(|window, cx| {
                 this.update(cx, |this, cx| {
-                    let effects = this.with_core(|core, keys| core.quiet(delivers, keys));
+                    let effects = this.with_core(|core, keys| core.quiet(done, keys));
                     this.carry_out(effects, Some(window), cx);
                 })
             })
             .ok();
         })
         .detach();
-    }
-
-    /// `Core::told` once UIKit heard that the text changed. herdr-uikit
-    /// compares the text after the next frame and tells UIKit from the run
-    /// loop, so the frame after that one is the first that is surely later.
-    fn ask_told(window: &Window, cx: &mut Context<Self>) {
-        let weak = cx.weak_entity();
-        window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |window, cx| {
-                window
-                    .spawn(cx, async move |cx| {
-                        weak.update(cx, |this, _| this.input_port.core.told()).ok();
-                    })
-                    .detach();
-            });
-        });
     }
 }
 

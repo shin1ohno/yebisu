@@ -41,10 +41,7 @@ fn a_key_does_not_let_a_late_commit_through_again(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
     desk.mark("discard-me");
     desk.uikit_holds("discard-me");
-    desk.update(|this, window, cx| {
-        this.begin_settings_modal(window, cx);
-        this.end_settings_modal(window, cx);
-    });
+    desk.settings_and_back();
     desk.press("ctrl-a");
     assert_eq!(desk.received(), w1(&["discard-me", "ctrl-a"]));
 }
