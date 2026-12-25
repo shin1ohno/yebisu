@@ -16,7 +16,7 @@
 use super::{
     herdr2_frame::session::one_line,
     host_menus::MenuScope,
-    host_script::{Run, Script},
+    host_script::{Run, Script, hides},
     prompt_sheet::{Ask, Plan, Prompt},
 };
 use crate::{
@@ -250,12 +250,7 @@ fn fields(output: &[u8]) -> Option<Vec<String>> {
 /// A folder that reads on the sheet as what it is: whole, on one line and
 /// in its own order.
 fn shown_whole(folder: &str) -> bool {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{fffd}' | '\u{061c}' | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
-    };
-    folder.starts_with('/') && !folder.contains(hidden)
+    folder.starts_with('/') && !hides(folder)
 }
 
 /// The host's answer about `branch`, before anything is made.

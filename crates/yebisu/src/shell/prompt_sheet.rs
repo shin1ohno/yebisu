@@ -24,6 +24,12 @@ pub(crate) enum Ask {
     NamedTab,
     /// A row of the person's own: the one at this place, or a new one.
     Command(Option<usize>, Option<OwnCommand>),
+    /// A new tab for a command the host's files name, shown whole.
+    Program {
+        host: String,
+        generation: u64,
+        argv: Vec<String>,
+    },
     /// The branch of a new worktree of this space.
     Worktree(Origin),
 }
@@ -69,7 +75,7 @@ impl Prompt {
         let menu = command.as_ref().map(|c| c.menu).unwrap_or_default();
         let name = command.map(|c| c.name).unwrap_or_default();
         let (label, example, optional) = match ask {
-            Ask::NamedTab => ("Terminal name", "build", "Optional"),
+            Ask::NamedTab | Ask::Program { .. } => ("Terminal name", "build", "Optional"),
             Ask::Command(..) => ("Name", "New pi chat", "pi"),
             Ask::Worktree(_) => ("Branch", "fix/login", ""),
         };
@@ -78,7 +84,7 @@ impl Prompt {
             (label, cx.new(|cx| OptionsField::of(kind, text, cx)))
         };
         let mut fields = vec![field(label, "prompt-name", example, name)];
-        if !matches!(ask, Ask::Worktree(_)) {
+        if !matches!(ask, Ask::Worktree(_) | Ask::Program { .. }) {
             let line = line.unwrap_or_default();
             fields.push(field("Command", "prompt-command", optional, line));
         }
@@ -94,7 +100,7 @@ impl Prompt {
 
     fn title(&self) -> &'static str {
         match self.ask {
-            Ask::NamedTab => "New tab",
+            Ask::NamedTab | Ask::Program { .. } => "New tab",
             Ask::Command(None, _) => "Add a command",
             Ask::Command(Some(_), _) => "Edit command",
             Ask::Worktree(_) => "New worktree",
@@ -125,7 +131,7 @@ impl Prompt {
 
     fn done(&self, cx: &gpui::App) -> &'static str {
         match self.ask {
-            Ask::NamedTab => "Open",
+            Ask::NamedTab | Ask::Program { .. } => "Open",
             Ask::Command(..) => "Save",
             Ask::Worktree(ref origin) if !origin.asks_first() => "Make",
             Ask::Worktree(_) if self.planned(cx).is_some() => "Make",
@@ -138,6 +144,7 @@ impl Prompt {
         match self.ask {
             Ask::NamedTab => "Other agents on this host can call the terminal by its name.",
             Ask::Command(..) => "It runs in a new tab, without a shell around it.",
+            Ask::Program { .. } => "This host's programs.json names the command.",
             Ask::Worktree(ref origin) if !origin.asks_first() => {
                 "The branch gets a checkout and a space of its own."
             }
@@ -229,12 +236,25 @@ impl Smoke {
             return;
         };
         let name = prompt.typed(0, cx);
-        let argv = crate::core::words(&prompt.typed(1, cx));
+        let argv = match &prompt.ask {
+            Ask::Program { argv, .. } => Some(argv.clone()),
+            _ => crate::core::words(&prompt.typed(1, cx)),
+        };
         // The sheet is gone while its answer is used: a command to the core
         // is refused under any sheet.
         let result = match (&prompt.ask, argv) {
             (_, None) => Err("A quote is not closed".to_owned()),
-            (Ask::NamedTab, Some(argv)) => {
+            (
+                Ask::Program {
+                    host, generation, ..
+                },
+                _,
+            ) if self.terminal.reconnect.target != *host
+                || self.terminal.link.generation != *generation =>
+            {
+                Err("The host changed; choose it again".to_owned())
+            }
+            (Ask::NamedTab | Ask::Program { .. }, Some(argv)) => {
                 let started = self.start_tab(&name, argv);
                 started.map_err(|error| error.to_string())
             }
@@ -325,6 +345,15 @@ impl Smoke {
                         .child(text),
                 );
             }
+        }
+        if let Ask::Program { argv, .. } = &prompt.ask {
+            body = body.child(muted("Runs on the host")).child(
+                div()
+                    .debug_selector(|| "prompt-runs".into())
+                    .w_full()
+                    .min_w_0()
+                    .child(crate::core::line(argv)),
+            );
         }
         if let Some(place) = place {
             body = body.child(muted("Makes this folder")).child(

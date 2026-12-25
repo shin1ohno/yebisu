@@ -56,6 +56,16 @@ impl Script {
     }
 }
 
+/// Whether `text` holds a character that would not show, or would show the
+/// rest in another order: what the person is asked about must read whole.
+pub(crate) fn hides(text: &str) -> bool {
+    text.contains(|c: char| {
+        c.is_control()
+            || matches!(c, '\u{fffd}' | '\u{ad}' | '\u{061c}' | '\u{3164}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    })
+}
+
 /// Over the one way a script reaches a host (`core/remote.rs`): any login
 /// shell can start it, and the demo's host is refused.
 fn ssh(script: Script) -> Run {

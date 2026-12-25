@@ -8,7 +8,7 @@
 use super::{
     herdr2_frame::session::split_space_identity,
     host_menus::MenuScope,
-    host_programs::{Programs, shell_name},
+    host_programs::Programs,
     own_commands::{Menu, OwnCommand, Store},
     prompt_sheet::{Ask, Prompt},
     sidebar::long_press::row_press_layer,
@@ -45,6 +45,9 @@ pub(crate) struct NewTabMenuState {
 pub(crate) enum Row {
     /// Starts a program (the shell without one) in a new tab.
     Start(String, Vec<String>),
+    /// A program the host's own files name: the sheet shows its command
+    /// before it starts.
+    Review(String, Vec<String>),
     /// Starts this shell in a new tab; whether it is the one every new
     /// terminal of the host starts.
     Shell(String, bool),
@@ -63,8 +66,17 @@ pub(crate) fn rows(own: &Store, host: Option<&Programs>) -> Vec<Row> {
         rows.push(Row::Start(CLAUDE.0.to_owned(), vec![CLAUDE.1.to_owned()]));
     }
     let agents = agents.iter();
-    rows.extend(agents.map(|agent| Row::Start(agent.name.clone(), agent.argv.clone())));
-    if let Some(host) = host.filter(|host| host.shells.len() > 1) {
+    rows.extend(agents.map(|agent| {
+        let row = if agent.known() {
+            Row::Start
+        } else {
+            Row::Review
+        };
+        row(agent.name.clone(), agent.argv.clone())
+    }));
+    // A default stays in reach when only the login shell is left.
+    let choice = |host: &&Programs| host.shells.len() > 1 || !host.default.is_empty();
+    if let Some(host) = host.filter(choice) {
         rows.push(Row::Separator);
         let default = Some(&host.default).filter(|path| !path.is_empty());
         let default = default.unwrap_or(&host.login);
@@ -277,9 +289,21 @@ impl Smoke {
                         this.told(result, cx);
                     }))
                     .into_any_element(),
+                Row::Review(label, argv) => item(format!("new-tab-{index}"), format!("{label}…"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.shell.new_tab.at = None;
+                        let link = &this.terminal;
+                        let ask = Ask::Program {
+                            host: link.reconnect.target.clone(),
+                            generation: link.link.generation,
+                            argv: argv.clone(),
+                        };
+                        this.open_prompt(Prompt::new(ask, cx), window, cx);
+                    }))
+                    .into_any_element(),
                 Row::Shell(path, default) => {
                     let argv = vec![path.clone()];
-                    item(format!("new-tab-{index}"), shell_name(&path))
+                    whole_item(format!("new-tab-{index}"), path.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let result = this.start_tab("", argv.clone());
                             this.told(result, cx);
@@ -350,7 +374,7 @@ fn default_shell(index: usize, path: String, default: bool, cx: &mut Context<Smo
         ("Make default", color::ACCENT)
     };
     row_end(format!("new-tab-default-{index}"))
-        .aria_label(format!("{label}: {}", shell_name(&path)))
+        .aria_label(format!("{label}: {path}"))
         .text_color(rgb(ink))
         .child(label)
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -391,19 +415,30 @@ fn edit(place: usize, command: OwnCommand, cx: &mut Context<Smoke>) -> AnyElemen
 }
 
 fn item(id: String, label: String) -> gpui::Stateful<gpui::Div> {
+    let text = div().min_w_0().truncate().child(label.clone());
+    item_of(id, label, text)
+}
+
+/// An item whose label is what runs: it takes the lines it needs.
+fn whole_item(id: String, label: String) -> gpui::Stateful<gpui::Div> {
+    let text = div().min_w_0().flex_1().child(label.clone());
+    item_of(id, label, text)
+}
+
+fn item_of(id: String, label: String, text: gpui::Div) -> gpui::Stateful<gpui::Div> {
     let selector = id.clone();
     div()
         .id(gpui::ElementId::Name(id.into()))
         .debug_selector(move || selector)
         .role(Role::MenuItem)
-        .aria_label(label.clone())
+        .aria_label(label)
         .min_h(px(metric::MENU_ITEM.max(metric::TOUCH)))
         .px(px(metric::SIDE))
         .flex()
         .items_center()
         .justify_between()
         .gap(px(metric::INLINE_GAP))
-        .child(div().min_w_0().truncate().child(label))
+        .child(text)
 }
 
 fn separator() -> AnyElement {

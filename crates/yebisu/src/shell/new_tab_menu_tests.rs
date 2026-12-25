@@ -80,7 +80,7 @@ fn issue_1596_own_rows_follow_the_shipped_ones() {
     let mut store = Store::default();
     let labels = |rows: Vec<Row>| {
         let labels = rows.into_iter().map(|row| match row {
-            Row::Start(label, _) => label,
+            Row::Start(label, _) | Row::Review(label, _) => label,
             Row::Shell(path, _) => path,
             Row::Separator => "-".into(),
             Row::Own(_, command) => command.name,
