@@ -334,7 +334,6 @@ impl Smoke {
                 continue;
             }
             let terminals = core.terminals();
-            loading |= terminals.latest().is_none();
             let pane = |address: &str| match &link.session {
                 Some(session) => format!("{session}\0{address}"),
                 None => address.to_owned(),
@@ -342,6 +341,8 @@ impl Smoke {
             // Showing a terminal that has no tab would make one.
             let sessions = core.sessions(view.live.input_epoch);
             let session = sessions.iter().find(|row| row.name == core.name());
+            // The two lists come one after the other.
+            loading |= terminals.latest().is_none() || session.is_none();
             let mut in_tab = |address: &str| {
                 let tab = session.is_some_and(|row| has_tab(row, address));
                 untabbed |= !tab;

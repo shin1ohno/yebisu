@@ -258,6 +258,30 @@ fn issue_1826_a_link_waits_for_the_list_of_terminals(cx: &mut TestAppContext) {
     wait_focused(&view, cx, "t2");
 }
 
+/// The tabs come after the terminals: until then none is said to have no tab.
+#[gpui::test]
+fn issue_1826_a_link_waits_for_the_list_of_tabs(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = ready(cx);
+    let url = "yebisu://open?machine=private-core&terminal=review";
+    let start = Instant::now();
+    view.update(cx, |this, cx| {
+        let epoch = this.terminal.live.input_epoch;
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("no core"));
+        let rows = core.sessions(epoch);
+        assert!(!rows.is_empty());
+        core.publish_sessions(epoch, Vec::new());
+        this.deep_links.arrived.put(vec![url.into()]);
+        this.poll_deep_link_at(start, cx);
+        assert!(this.deep_links.waiting.is_some(), "given up at once");
+        let core = this.terminal.core.as_ref();
+        core.unwrap_or_else(|| panic!("no core"))
+            .publish_sessions(epoch, rows);
+        this.poll_deep_link_at(start, cx);
+    });
+    wait_focused(&view, cx, "t2");
+}
+
 /// A terminal in no tab would get one: a link changes no layout.
 #[gpui::test]
 fn issue_1826_a_link_makes_no_tab(cx: &mut TestAppContext) {
