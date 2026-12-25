@@ -69,7 +69,7 @@ class InputPageTests(unittest.TestCase):
         # What a family folds is named: the faulty groups first, then the open ones, with the surface.
         self.assertEqual([(one["name"], one["state"], [place["surface"] for place in one["places"]]) for one in atlas["open"]], [
             ("貼り付け", "faults", ["find"]), ("メニュー", "faults", ["find"]),
-            ("日本語・中国語", "open", ["rename"]), ("韓国語", "open", ["rename"]),
+            ("日本語", "open", ["rename"]), ("韓国語", "open", ["rename"]),
             ("画面のキーボード", "open", ["hosts"]), ("補助キー列", "open", ["hosts"]),
         ])
         self.assertEqual(len(atlas["whole"]) + len(atlas["open"]), len(module.GROUPS))
