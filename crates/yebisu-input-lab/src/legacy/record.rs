@@ -21,6 +21,8 @@ pub struct Recorded {
     /// Surfaces `Legacy` opened by itself: the lab tells it so at once, and
     /// the application needs no telling.
     opened: Vec<Surface>,
+    /// What UIKit has by itself, whatever the port makes of it.
+    keys_down: usize,
 }
 
 fn app(app: &App) -> Value {
@@ -115,6 +117,9 @@ impl Recorded {
             "focus": format!("{:?}", legacy.focus),
             "consumed": legacy.consumed,
             "preparing": legacy.handoff.preparing(),
+            "behind_paste": legacy.handoff.waiting(),
+            "flushed": input.flushed(),
+            "latched": legacy.band.control,
         })
     }
 
@@ -152,6 +157,7 @@ impl Machine for Recorded {
             legacy: Legacy::new(app, timing),
             log: Vec::new(),
             opened: Vec::new(),
+            keys_down: 0,
         };
         let state = recorded.state(app);
         recorded.add(json!({"call": "new", "state": state}), app, &[]);
@@ -226,6 +232,10 @@ impl Machine for Recorded {
         out
     }
 
+    fn observe(&mut self, app: &App, responder: bool, keys_down: usize) -> Vec<Out> {
+        self.keys_down = keys_down;
+        self.legacy.observe(app, responder, keys_down)
+    }
     fn drains(&mut self) -> bool {
         self.legacy.drains()
     }
@@ -239,7 +249,12 @@ impl Machine for Recorded {
         // first responder.
         let text = self.legacy.gate_takes_text(app);
         let out = self.legacy.quiet(app, delivered);
-        let call = json!({"call": "quiet", "task": task, "text": text});
+        let call = json!({
+            "call": "quiet",
+            "task": task,
+            "text": text,
+            "keys_down": self.keys_down,
+        });
         self.add(call, app, &out);
         out
     }

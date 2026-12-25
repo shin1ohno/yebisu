@@ -64,6 +64,9 @@ impl Handoff {
         self.held.push_back(event);
         true
     }
+    pub fn waiting(&self) -> usize {
+        self.held.len()
+    }
     pub fn preparing(&self) -> bool {
         self.preparing
     }

@@ -93,7 +93,7 @@ fn search(mut args: impl Iterator<Item = String>) {
         let scope = Scope {
             name: surface.name().into(),
             app: App::default(),
-            timing: Timing::AtOnce,
+            timing: Timing::Pad,
             groups: Group::ALL.to_vec(),
             surfaces: vec![surface],
             past_faults: false,
@@ -113,7 +113,7 @@ fn search(mut args: impl Iterator<Item = String>) {
 }
 
 fn show(args: impl Iterator<Item = String>) {
-    let mut sim = Sim::<Legacy>::new(App::default(), Timing::AtOnce);
+    let mut sim = Sim::<Legacy>::new(App::default(), Timing::Pad);
     for arg in args {
         let Some(step) = step(&arg) else {
             eprintln!("no step {arg:?}");

@@ -10,7 +10,11 @@ use yebisu_input::{Item, Phase};
 
 /// Applies `steps` and returns what arrived in terminals, as `pane:what`.
 fn run(steps: &str) -> (Vec<String>, Sim<Legacy>) {
-    let mut sim = Sim::<Legacy>::new(App::default(), Timing::AtOnce);
+    run_at(Timing::AtOnce, steps)
+}
+
+fn run_at(timing: Timing, steps: &str) -> (Vec<String>, Sim<Legacy>) {
+    let mut sim = Sim::<Legacy>::new(App::default(), timing);
     let mut arrived = Vec::new();
     for word in steps.split_whitespace() {
         let Some(step) = step(word) else {
@@ -158,4 +162,42 @@ fn a_resize_queues() {
         arrived("resize press:letter lift:letter press:return lift:return frame"),
         ["A:1", "A:<enter>"]
     );
+}
+
+/// docs/uikit-facts.md F1: the text of a key comes after its press. The app
+/// sends Return in its KeyDown, and Command-F moves the focus in its own.
+#[test]
+fn on_an_ipad_a_key_overtakes_the_letter_before_it() {
+    let arrived = |steps| run_at(Timing::Pad, steps).0;
+    assert_eq!(
+        arrived("press:letter turn press:return"),
+        ["A:1", "A:<enter>"]
+    );
+    assert_eq!(
+        arrived("press:letter press:return turn"),
+        ["A:<enter>", "A:1"]
+    );
+    let (_, sim) = run_at(Timing::Pad, "press:letter press:open:find turn");
+    assert_eq!(
+        crate::machine::Machine::field(&sim.input, crate::app::Surface::Find, 0),
+        "1"
+    );
+}
+
+/// action_view.rs:55-63: the host is not asked for a second tab while the
+/// first is on its way.
+#[test]
+fn a_second_switch_is_refused_while_one_waits() {
+    let (_, sim) = run("switch-tab:B switch-tab:A");
+    assert_eq!(sim.app.asked, Some(crate::app::Name::B));
+    assert_eq!(sim.app.older, None);
+}
+
+/// palette/field.rs:117-121 and forward_sheet/field.rs:82-85: after a dead
+/// key UIKit inserts the accent and the line break of Return as one text.
+#[test]
+fn a_line_break_in_text_is_refused_by_the_palette() {
+    let (_, sim) = run_at(Timing::Pad, "open:palette press:accent press:return");
+    let text = crate::machine::Machine::field(&sim.input, crate::app::Surface::Palette, 0);
+    assert_eq!(text, "^");
 }

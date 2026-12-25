@@ -365,6 +365,12 @@ impl TerminalInput {
         pending.fifo.pop_front()
     }
 
+    /// terminal_input.rs:461-470: ready, and nothing waits.
+    pub fn flushed(&self) -> bool {
+        let mut pending = self.pending.iter();
+        self.ready && pending.all(|pending| pending.fifo.is_empty())
+    }
+
     /// The text it keeps for the terminal.
     pub fn holds(&self, all: &mut String) {
         all.push_str(&self.composition.text);
