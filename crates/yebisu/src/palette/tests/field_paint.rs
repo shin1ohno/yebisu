@@ -1,6 +1,6 @@
 //! Issue 741: the palette's and Find's fields show the selected range, where
 //! the IME is told it is.
-use crate::shell::style::tint;
+use crate::shell::style::{color, tint};
 use gpui::{
     Background, Bounds, Context, EntityInputHandler, FocusHandle, Render, Rgba, ScaledPixels,
     TestAppContext, VisualTestContext, px, size,
@@ -8,12 +8,23 @@ use gpui::{
 
 /// The selection-coloured quads of the last frame, as far as they show.
 fn tinted(cx: &mut VisualTestContext) -> Vec<Bounds<ScaledPixels>> {
-    let selection: Background = Rgba::from(tint::SELECTION).into();
+    painted(cx, Rgba::from(tint::SELECTION))
+}
+
+/// Whether the caret is drawn: a quad of its colour taller than an underline.
+fn caret(cx: &mut VisualTestContext) -> bool {
+    painted(cx, gpui::rgb(color::TEXT))
+        .iter()
+        .any(|quad| quad.size.height > quad.size.width)
+}
+
+fn painted(cx: &mut VisualTestContext, colour: Rgba) -> Vec<Bounds<ScaledPixels>> {
+    let colour: Background = colour.into();
     cx.update(|window, _| {
         window
             .painted_quads()
             .into_iter()
-            .filter(|quad| quad.background == selection)
+            .filter(|quad| quad.background == colour)
             .map(|quad| quad.bounds)
             .collect()
     })
@@ -36,6 +47,7 @@ fn shows_its_selection<F: Render + EntityInputHandler>(
     });
     cx.run_until_parked();
     assert_eq!(tinted(cx), [], "{selector}: only a caret");
+    assert!(caret(cx), "{selector}: no caret");
     cx.simulate_keystrokes("cmd-a");
     cx.run_until_parked();
     let whole = cx
@@ -81,6 +93,7 @@ fn shows_its_selection<F: Render + EntityInputHandler>(
     };
     select(cx, None, 2..2);
     assert_eq!(tinted(cx), [], "{selector}: the caret alone again");
+    assert!(caret(cx), "{selector}: no caret in the text");
     // Longer than the field, the text shows its end: a range before that is
     // out of sight, and the whole range covers the field and no more.
     let long = "k".repeat(200);
