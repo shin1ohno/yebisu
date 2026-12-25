@@ -2,7 +2,7 @@
 //! arrives.
 use crate::{
     app::Link,
-    ghost::{Fault, State, What},
+    ghost::{Fault, State, Token, What},
     machine::Machine,
     sim::{Event, Sim},
     step::{Key, Reset, Source, Step},
@@ -82,10 +82,8 @@ impl<M: Machine> Sim<M> {
 
     /// Something typed has not arrived.
     fn pending(&self) -> bool {
-        self.ghost
-            .tokens
-            .iter()
-            .any(|token| token.state == State::Open)
+        let on_its_way = |token: &Token| token.state == State::Open;
+        self.ghost.tokens.iter().any(on_its_way) || !self.ghost.due.is_empty()
     }
 
     /// Lets time pass until nothing is on its way.

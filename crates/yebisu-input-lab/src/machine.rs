@@ -14,6 +14,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Out {
     Send(Term, Item),
+    /// The app was told of a key. Only from a `Machine::strict` version.
+    Did(Did),
     Open(Surface),
     /// The top surface closes.
     Close,
@@ -37,6 +39,17 @@ pub enum Out {
         /// It works while a key is held down; otherwise that refuses it.
         held_keys: bool,
     },
+}
+
+/// What a key came to, other than text or an item for a terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Did {
+    /// Return and Escape in a field, told to the surface.
+    Submit(Surface, u8),
+    Cancel(Surface, u8),
+    /// A shortcut of the app.
+    Open(Surface),
+    Close,
 }
 
 /// What came of `Out::Replace`.
@@ -101,6 +114,11 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// Whether the app asks for first responder with every frame in which the
     /// text view should have it and does not.
     fn reclaims(&self) -> bool {
+        false
+    }
+    /// Whether it is held to what only the new contract promises: the app is
+    /// told of every key that is no text.
+    fn strict(&self) -> bool {
         false
     }
     /// The marked text UIKit reads back.

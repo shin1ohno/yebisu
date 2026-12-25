@@ -5,7 +5,7 @@ use yebisu_input::{Item, Mods, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
-    ghost::{Fault, Ghost, What},
+    ghost::{Fault, Ghost, Way, What},
     machine::{Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
@@ -33,8 +33,6 @@ pub struct Sim<M> {
     pub paste: bool,
     /// Control is latched on the key band, for the next key here.
     pub latched: bool,
-    /// A deletion was typed and may still have to happen.
-    pub deleting: bool,
     /// The letter the next key types, when the page chooses it.
     pub next: Option<char>,
 }
@@ -73,7 +71,6 @@ impl<M: Machine> Sim<M> {
             ghost: Ghost::default(),
             paste: false,
             latched: false,
-            deleting: false,
             next: None,
         }
     }
@@ -102,15 +99,12 @@ impl<M: Machine> Sim<M> {
     pub fn apply(&mut self, step: Step) -> Vec<Event> {
         let mut events = Vec::new();
         let mut faults = Vec::new();
-        let mut deleted = self.deleting;
         let before = self.app.cursor();
         if step.is_by_hand() && !matches!(step, Step::Lift(_)) {
             self.uikit.overdue = self.uikit.tell || self.untold();
         }
         self.observe(&mut events, &mut faults);
-        self.act(step, &mut deleted, &mut events, &mut faults);
-        // The input code can hold a deletion back until UIKit has caught up.
-        self.deleting = deleted && !self.uikit.queue.is_empty();
+        self.act(step, &mut events, &mut faults);
         if self.uikit.queue.is_empty() {
             self.ghost
                 .tokens
@@ -119,9 +113,9 @@ impl<M: Machine> Sim<M> {
         let out = self.input.drawn(&self.app);
         self.take(out, &mut events, &mut faults);
         self.fit(&mut events, &mut faults);
-        self.first_responder(&mut deleted, &mut events, &mut faults);
+        self.first_responder(&mut events, &mut faults);
         if self.fit(&mut events, &mut faults) {
-            self.first_responder(&mut deleted, &mut events, &mut faults);
+            self.first_responder(&mut events, &mut faults);
         }
         self.observe(&mut events, &mut faults);
         let cursor = self.app.cursor();
@@ -147,8 +141,12 @@ impl<M: Machine> Sim<M> {
         let fields = self.fields();
         let mut held = self.input.holds();
         held.push_str(&self.uikit.holds());
-        self.ghost
-            .check(&self.app, &fields, &held, deleted, &mut faults);
+        let way = Way {
+            held: &held,
+            quiet: self.uikit.queue.is_empty(),
+            strict: self.input.strict(),
+        };
+        self.ghost.check(&self.app, &fields, way, &mut faults);
         faults.sort();
         faults.dedup();
         events.extend(faults.into_iter().map(Event::Fault));
@@ -168,12 +166,7 @@ impl<M: Machine> Sim<M> {
     }
 
     /// GPUI asks whether text is accepted, and UIKit follows the answer.
-    fn first_responder(
-        &mut self,
-        deleted: &mut bool,
-        events: &mut Vec<Event>,
-        faults: &mut Vec<Fault>,
-    ) {
+    fn first_responder(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let accepts = self.input.accepts(&self.app);
         // GPUI tells the window when the answer changes, and only then.
         let gained = !std::mem::replace(&mut self.uikit.accepted, accepts) && accepts;
@@ -182,7 +175,7 @@ impl<M: Machine> Sim<M> {
                 self.uikit.wanted = true;
             }
         } else if self.uikit.responder {
-            self.drain(deleted, events, faults);
+            self.drain(events, faults);
             self.uikit.responder = false;
             self.uikit.wanted = false;
             if !self.app.hardware && self.app.cursor().is_some() {
@@ -208,17 +201,11 @@ impl<M: Machine> Sim<M> {
         self.uikit.accent = None;
     }
 
-    fn act(
-        &mut self,
-        step: Step,
-        deleted: &mut bool,
-        events: &mut Vec<Event>,
-        faults: &mut Vec<Fault>,
-    ) {
+    fn act(&mut self, step: Step, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let cursor = self.app.cursor();
         match step {
-            Step::Press(key) => self.press(key, deleted, events, faults),
-            Step::Repeat => self.repeat(deleted, events, faults),
+            Step::Press(key) => self.press(key, events, faults),
+            Step::Repeat => self.repeat(events, faults),
             Step::Lift(key) => {
                 // The text of a key comes before a person has it up again.
                 self.uikit.accented &= !self.uikit.queue.is_empty();
@@ -249,7 +236,7 @@ impl<M: Machine> Sim<M> {
                 self.typed_accent(cursor);
                 self.ghost.typed_with(What::Char(char), cursor, control);
                 self.latched &= composing;
-                self.run(Job::Letter(char), deleted, events, faults);
+                self.run(Job::Letter(char), events, faults);
             }
             Step::Dictate => {
                 let Some(char) = self.letter() else {
@@ -270,7 +257,7 @@ impl<M: Machine> Sim<M> {
                 } else {
                     Job::Delete
                 };
-                self.run(job, deleted, events, faults);
+                self.run(job, events, faults);
             }
             Step::BandControl => {
                 self.latched =
@@ -288,7 +275,7 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Step::HideKeyboard => {
-                self.drain(deleted, events, faults);
+                self.drain(events, faults);
                 self.uikit.hidden = true;
                 self.uikit.responder = false;
                 self.uikit.wanted = false;
@@ -321,7 +308,7 @@ impl<M: Machine> Sim<M> {
                 let out = self.input.mark(&self.app, &self.uikit.marked);
                 self.take(out, events, faults);
             }
-            Step::Abandon => self.run(Job::Escape, deleted, events, faults),
+            Step::Abandon => self.run(Job::Escape, events, faults),
             Step::Turn => {
                 self.uikit.accented = false;
                 let queue = &mut self.uikit.queue;
@@ -334,7 +321,7 @@ impl<M: Machine> Sim<M> {
                     queue.pop_front()
                 };
                 if let Some(job) = next {
-                    self.run(job, deleted, events, faults);
+                    self.run(job, events, faults);
                 }
             }
             Step::Quiet => {
@@ -342,7 +329,7 @@ impl<M: Machine> Sim<M> {
                 let delivered = self.input.drains();
                 if delivered {
                     if self.uikit.types() {
-                        self.drain(deleted, events, faults);
+                        self.drain(events, faults);
                     } else {
                         // Telling it with no key on its way ends its
                         // composition without a word.
@@ -365,7 +352,7 @@ impl<M: Machine> Sim<M> {
                 if self.uikit.timing == Timing::Pad && self.uikit.types() {
                     // Telling makes UIKit deliver what it holds, and a
                     // composition survives it. The app tells again.
-                    self.drain(deleted, events, faults);
+                    self.drain(events, faults);
                     return;
                 }
                 if self.input.marked(&self.app).is_empty() {
@@ -389,7 +376,7 @@ impl<M: Machine> Sim<M> {
                 self.uikit.wanted = false;
             }
             Step::Resign => {
-                self.drain(deleted, events, faults);
+                self.drain(events, faults);
                 self.uikit.responder = false;
                 self.uikit.wanted = false;
                 self.commit_on_resign(events, faults);
@@ -508,6 +495,7 @@ impl<M: Machine> Sim<M> {
                     self.ghost.owes(term, &item, self.app.report_all);
                     events.push(Event::Arrived(term, item));
                 }
+                Out::Did(did) => self.ghost.did(did, faults),
                 Out::Open(surface) => {
                     self.change(Step::TapOpen(surface));
                     let out = self.input.app_changed(&self.app, Step::TapOpen(surface));
