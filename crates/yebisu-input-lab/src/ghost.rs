@@ -107,6 +107,10 @@ pub struct Ghost {
     pub said: bool,
     /// The program wants releases now.
     pub asks: bool,
+    /// Escape, an arrow and a Control chord have to arrive also while an
+    /// accent waits for its letter. The core cannot do that yet, so searches
+    /// leave it off (tests/open_accent.rs).
+    pub accents: bool,
     /// Fields in which an arrow moved the caret: what is typed next stands
     /// anywhere.
     pub moved: Vec<Spot>,

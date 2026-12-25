@@ -160,6 +160,17 @@ impl<M: Machine> Sim<M> {
             Key::Return if app_marked && self.accent_open() && !self.uikit.types() => {
                 self.expect_key("enter", cursor, control);
             }
+            // An open accent has no use for them.
+            Key::Escape | Key::Arrow | Key::Control
+                if app_marked && !waits && self.ghost.accents && self.accent_open() =>
+            {
+                if key == Key::Escape {
+                    // It may take the accent back as well.
+                    self.ghost.loosen(ACCENT);
+                }
+                let name = crate::ghost::name(&stroke.key);
+                self.expect_key(name, cursor, control || key == Key::Control);
+            }
             Key::Return | Key::Escape | Key::Delete | Key::Arrow if app_marked => {}
             // So they are when the letter before them is only on its way.
             Key::Return if !coming.is_empty() => {}
