@@ -141,6 +141,34 @@ fn allow_and_deny_keep_their_places() {
 
 #[test]
 #[ignore = "UX lab"]
+fn the_dock_steps_aside_while_its_owner_writes() {
+    choose(dock());
+    let words = Question {
+        kind: "question".into(),
+        msg: "Claude is waiting for your input".into(),
+        screen: vec![String::new(), "● Which Node version should CI use?".into()],
+        text: Some("22".into()),
+        ..Question::default()
+    };
+    let ask = run("cargo test", Some("cargo test"));
+    let screen = Screen::boot(&later(vec![(1.0, words), (1.5, ask)]), Device::default());
+    let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+    screen.hands.wait(Duration::from_secs(4));
+    // The first agent is on the screen and the keyboard is up.
+    assert!(screen.hands.keyboard.is_up());
+    assert!(names(&mut screen, "attention-dock").is_empty());
+    screen.hands.insert("22");
+    screen.hands.wait(Duration::from_millis(300));
+    screen.hands.return_key();
+    screen.hands.wait(Duration::from_millis(1500));
+    assert_eq!(reached(&screen), ["t1 22"]);
+    assert!(!screen.hands.keyboard.is_up());
+    press(&mut screen, "attention-answer-mini-t1-1", 1.0);
+    assert_eq!(reached(&screen), ["t1 22", "t1 1"]);
+}
+
+#[test]
+#[ignore = "UX lab"]
 fn the_dock_asks_what_the_terminal_above_it_asks() {
     let mut screen = at_work(dock(), three());
     press(&mut screen, "sidebar-core-agent-studio-t4", 1.0);

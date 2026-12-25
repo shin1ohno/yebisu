@@ -300,16 +300,21 @@ impl Smoke {
             .find(|card| wants_words(card) && self.shows_agent(card.id()));
         let above = above.map(|card| card.id().clone());
         cards.retain(|card| Some(card.id()) != above.as_ref());
-        if above.is_none()
+        let facts = design.question_form == QuestionForm::Facts;
+        let up = self.shell.fit.keyboard_placement != Placement::Hidden;
+        let written = std::mem::replace(&mut self.shell.attention.written_to, above.clone());
+        if facts && up && above.is_some() {
+            // Its owner writes there: the next question comes after it.
+            return None;
+        }
+        if facts
+            && up
             && !cards.is_empty()
-            && self.dock_folds(&design, room)
-            && let Some(written) = self.shell.attention.written_to.clone()
-            && self.shows_agent(&written)
+            && written.is_some_and(|written| self.shows_agent(&written))
         {
-            // It has its words: the keyboard makes room for the next question.
+            // It has its words, and the others wait for a tap.
             window.dismiss_virtual_keyboard();
         }
-        self.shell.attention.written_to = above;
         let held = cards
             .iter()
             .rfind(|card| matches!(card.phase, Phase::Held(_)));
