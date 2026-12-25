@@ -1,6 +1,6 @@
 // Everything on the page that changes as the work goes on.
 window.CONTENT = {
-  phase: "いまの段階（12月25日）：ホストの常駐プログラムは、本物のClaude CodeとHerdrを相手にした通し試験を終えました。iPhone・iPad・Watchのアプリはシミュレータで動いています。両方をつなぐ試験と、実機への通知はこれからです。",
+  phase: "いまの段階（12月25日）：ホストの常駐プログラムは、本物のClaude CodeとHerdrを相手にした通し試験を終えました。iPhoneのアプリは、シミュレータから本物の常駐プログラムにつながり、登録まで進みました。つないだ状態で質問に答える試験と、実機への通知はこれからです。",
   screensnote: "12月25日にシミュレータで撮った、実際のアプリの画面です。質問は見本で、ホストにはつながっていません。iPhoneとiPadで34件ずつの画面の試験が通っています。",
   shots: [
     { file: "iphone-list", text: "全ホストの質問とエージェントの一覧" },
