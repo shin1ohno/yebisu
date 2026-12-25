@@ -2,7 +2,7 @@
 //! function of the app's state: a surface takes part by appearing in
 //! `open_surfaces`, and a field by appearing in its layer.
 use crate::{app::Smoke, input_target::Target};
-use yebisu_input::{Field, FieldId, Layer, LayerId, Options, World};
+use yebisu_input::{Arrival, Field, FieldId, Layer, LayerId, Options, World};
 
 /// The surfaces that cover the terminal's cursor, in the order they are
 /// drawn: a later one covers an earlier one. In-app menus are not here; they
@@ -103,14 +103,17 @@ impl Smoke {
                 .collect(),
             dest: shown.dest,
             answers: shown.answers,
+            waits: shown.waits,
             reach: shown.reach,
             options: Options {
                 option_is_alt: options.option_alt,
                 command_is_control: options.command_control,
                 report_all: self.terminal.live.keyboard_report_all,
-                // Everywhere: UIKit types a press from its own task queue, on
-                // an iPad too (recordings F1 to F3).
-                text_is_late: true,
+                arrival: if self.on_mac {
+                    Arrival::NextTurn
+                } else {
+                    Arrival::AnyTime
+                },
             },
         }
     }

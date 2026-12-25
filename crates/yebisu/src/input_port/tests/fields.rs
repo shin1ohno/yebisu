@@ -95,10 +95,9 @@ fn a_tap_places_the_caret_where_the_text_is_drawn(cx: &mut TestAppContext) {
 fn a_composition_stays_in_its_field_when_the_sheet_loses_the_cursor(cx: &mut TestAppContext) {
     let mut desk = add_host(cx);
     desk.mark("ほ");
+    desk.uikit_holds("ほ"); // it ends the composition too
     desk.press("cmd-,");
     desk.press("escape");
-    // UIKit ends the composition it still has.
-    desk.insert("ほ");
     assert_eq!(host(&mut desk), "ほ");
     desk.press("s");
     assert_eq!(host(&mut desk), "ほs");

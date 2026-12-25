@@ -105,6 +105,11 @@ fn received(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire) -> St
     let mut all = String::new();
     loop {
         cx.run_until_parked();
+        // The peer never has the size a draw asked for.
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.sync_input(None, cx);
+        });
         match wire {
             Wire::Legacy(messages) => {
                 for message in messages.try_iter() {

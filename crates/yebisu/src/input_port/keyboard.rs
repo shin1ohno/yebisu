@@ -3,7 +3,7 @@
 use super::Surface;
 use crate::app::Smoke;
 use gpui::Window;
-use yebisu_input::{Dest, Place};
+use yebisu_input::Place;
 
 /// What the last frame showed, to see what changed since.
 #[derive(Default)]
@@ -34,11 +34,7 @@ impl Smoke {
         if !window.is_window_active() || self.search_open() || self.rename_open() {
             return;
         }
-        let world = self.input_port.core.world();
-        let switch = match world.dest {
-            Dest::Expected(asked) => Some(asked),
-            _ => world.answers,
-        };
+        let switch = self.terminal.switch.newest();
         let at_terminal = matches!(self.input_port.core.place(), Place::Terminal(_));
         let covered = self.top_surface();
         let last = &mut self.input_port.keyboard;

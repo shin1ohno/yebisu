@@ -16,8 +16,9 @@ pub(crate) struct CoreLive {
     pub published: bool,
     /// The last command whose result this state shows (`Session::send`).
     pub answered: u64,
-    /// The last command that did not happen.
-    pub refused: u64,
+    /// The terminal each of the last answered commands led to. One that is
+    /// not here did not happen.
+    pub led: Arc<Vec<(u64, String)>>,
     /// The terminals the worker is attached to: input reaches these.
     pub attached: Option<Arc<Vec<String>>>,
     /// The focused pane is attached and has not painted yet.

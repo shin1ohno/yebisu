@@ -237,7 +237,9 @@ fn pane_exit_in_a_split_closes_it_and_keeps_other_pane_live(cx: &mut TestAppCont
             this.replace_text_in_range(None, "exit\r", window, cx);
         })
     });
-    assert_eq!(receive(&view, cx, &wire), (1, b"exit\r".to_vec()));
+    // Return is a key of its own.
+    assert_eq!(receive(&view, cx, &wire), (1, b"exit".to_vec()));
+    assert_eq!(receive(&view, cx, &wire), (1, b"\r".to_vec()));
     // The ended pane closes, as the desktop client closes one in a split;
     // the session and the other pane stay (owner report 2026-11-24).
     wait_frame(&view, cx, |live| {

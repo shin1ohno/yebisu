@@ -17,7 +17,9 @@
 )]
 use gpui::AsyncWindowContext;
 
-/// Has UIKit deliver the text it holds back for the window's text view. The
+/// Has UIKit deliver the text it holds back for the window's text view. It
+/// also ends a composition UIKit has, without a word (F7), so this is for
+/// `Core::drains` alone. The
 /// callbacks enter the app, so nothing of it may be borrowed: call this from a
 /// task of the main thread, outside every `update`. Does nothing without a
 /// text view that is first responder or without a delegate.

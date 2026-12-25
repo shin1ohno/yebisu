@@ -188,17 +188,30 @@ impl Desk<'_> {
         });
         self.cx.run_until_parked();
     }
-    /// A key the app leaves to UIKit, which does not type it yet. Nothing
-    /// else runs before the next call.
-    pub(crate) fn down_without_text(&mut self, key: &'static str) {
+    /// A dead key of the layout: it has no text, and UIKit gets it.
+    pub(crate) fn dead_key(&mut self, key: &str) {
         let event = KeyDownEvent {
-            keystroke: keystroke(key),
+            keystroke: Keystroke {
+                key: key.into(),
+                key_char: None,
+                modifiers: Modifiers::default(),
+            },
             is_held: false,
             prefer_character_input: false,
         };
         self.cx.update(|window, cx| {
             let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
             assert!(result.propagate, "the app typed {key} itself");
+        });
+    }
+    /// Text UIKit has and does not say before the app makes it: the end of a
+    /// composition whose place is about to go, or a key it was given.
+    pub(crate) fn uikit_holds(&mut self, text: &'static str) {
+        let view = self.view.clone();
+        super::super::drain::test::hold(move |window, cx| {
+            view.update(cx, |this, cx| {
+                this.replace_text_in_range(None, text, window, cx);
+            });
         });
     }
     pub(crate) fn up(&mut self, key: &'static str) {
@@ -239,13 +252,6 @@ impl Desk<'_> {
         self.cx
             .simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
         self.cx.run_until_parked();
-    }
-    pub(crate) fn click_on(&mut self, element: &'static str) {
-        let bounds = self
-            .cx
-            .debug_bounds(element)
-            .unwrap_or_else(|| panic!("{element} is not drawn"));
-        self.click(bounds.center());
     }
     pub(crate) fn click_terminal(&mut self) {
         let g = self.view.update(self.cx, |this, _| this.terminal.geometry);

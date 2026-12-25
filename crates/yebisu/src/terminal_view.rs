@@ -228,6 +228,15 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn poll_terminal(&mut self, cx: &mut Context<Self>) {
+        self.poll_connections(cx);
+        self.poll_input_transport(std::time::Instant::now());
+        // What waited for this state goes out before it is drawn.
+        if !self.input_port.core.is_idle() {
+            self.sync_input(None, cx);
+        }
+    }
+
+    fn poll_connections(&mut self, cx: &mut Context<Self>) {
         // #139: UIKit showed or hid the input mode indicator, which draws
         // no GPUI frame; ask for one so qa.state carries it (QA only).
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -258,7 +267,6 @@ impl Smoke {
             self.start_herdr1_connection(host, cx);
         }
         self.poll_hidden(cx);
-        self.poll_input_transport(std::time::Instant::now());
         self.poll_removed_space(cx);
         self.poll_core_redial(cx);
         self.poll_launch_restore(cx);
@@ -292,8 +300,6 @@ impl Smoke {
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
-            // What waited for this frame goes out before it is drawn.
-            self.sync_input(None, cx);
             cx.notify();
         }
     }

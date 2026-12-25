@@ -14,7 +14,8 @@ impl Smoke {
     /// source composes (herdr-uikit `key_routing.rs`). Asked once per press.
     pub(crate) fn input_ime_press(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.before_input(window, cx);
-        let (first, effects) = self.with_core(|core, keys| core.ime_press(keys));
+        let option = window.modifiers().alt;
+        let (first, effects) = self.with_core(|core, keys| core.ime_press(option, keys));
         self.carry_out(effects, Some(window), cx);
         first
     }

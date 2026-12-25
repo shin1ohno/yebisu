@@ -291,6 +291,7 @@ fn a_pane_whose_program_ended_refuses_and_the_other_one_does_not() {
     let rig = Rig::start();
     let split = rig.ask(Command::Split);
     rig.answered(split);
+    assert!(led(&rig, split));
     rig.text("t2", "exit\r");
     rig.until("the pane to close", |core| {
         core.attached.as_deref().is_some_and(|all| all == &["t1"])
@@ -414,12 +415,16 @@ fn what_a_lost_link_did_not_write_is_counted() {
     ));
 }
 
+/// Whether command `serial` led to a terminal.
+fn led(rig: &Rig, serial: u64) -> bool {
+    rig.core().led.iter().any(|(of, _)| *of == serial)
+}
+
 #[test]
 fn a_switch_is_answered_by_the_state_that_shows_it() {
     let rig = Rig::start();
     let split = rig.ask(Command::Split);
     rig.answered(split);
-    assert_eq!(rig.core().refused, 0);
     rig.until("the new pane's frame", |core| !core.first_frame);
 
     for command in [
@@ -431,10 +436,10 @@ fn a_switch_is_answered_by_the_state_that_shows_it() {
     ] {
         let serial = rig.ask(command);
         rig.answered(serial);
-        assert_eq!(rig.core().refused, serial, "nothing happened");
+        assert!(!led(&rig, serial), "nothing happened");
     }
     // The pane that has the focus already: nothing moves, and it is there.
     let same = rig.ask(Command::FocusAddress("t2".into()));
     rig.answered(same);
-    assert_ne!(rig.core().refused, same);
+    assert!(led(&rig, same));
 }

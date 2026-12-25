@@ -302,14 +302,8 @@ impl Smoke {
         .detach();
     }
 
-    pub(crate) fn prepare_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
-        self.advance_wave1_fixture(window, cx);
-        self.remember_connected_core();
-    }
-
     #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
-    fn advance_wave1_fixture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn advance_wave1_fixture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::env::var_os("YEBISU_CORE_QA").is_none() || !self.terminal.live.connected {
             return;
         }

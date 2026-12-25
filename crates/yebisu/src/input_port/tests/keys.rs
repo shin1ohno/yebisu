@@ -102,9 +102,9 @@ fn a_composition_takes_return_and_escape_but_not_control_c(cx: &mut TestAppConte
     }
     for chord in ["ctrl-c", "ctrl-d"] {
         desk.mark("けす");
+        desk.uikit_holds("けす"); // it ends the composition too
         desk.press(chord);
         assert_eq!(desk.update(|this, _, _| this.composed().to_owned()), "");
-        desk.insert("けす"); // UIKit ends what it still has
         desk.press("z");
     }
     assert_eq!(desk.received(), w1(&["ctrl-c", "z", "ctrl-d", "z"]));

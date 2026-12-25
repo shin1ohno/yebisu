@@ -139,7 +139,7 @@ impl Smoke {
             self.board
                 .terminals(view)
                 .skip(1)
-                .map(|hidden| (&hidden.live, hidden.link.generation)),
+                .map(|hidden| (&hidden.live, hidden.link.generation, &hidden.switch)),
         )
     }
 
@@ -170,7 +170,8 @@ impl Smoke {
             view.watch_refusals();
             crate::board::expire_navigation(view, now);
             let coming = view.connection_coming();
-            view.switch.settle(&view.live, coming, now);
+            let generation = view.link.generation;
+            view.switch.settle(&view.live, generation, coming, now);
             refused.extend(view.take_refused());
         }
         for (why, _) in refused {

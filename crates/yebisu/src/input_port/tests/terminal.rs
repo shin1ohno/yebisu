@@ -1,6 +1,6 @@
 //! Keys, text and compositions at the terminal.
 use super::support::terminal;
-use gpui::{EntityInputHandler as _, TestAppContext, px, size};
+use gpui::{TestAppContext, px, size};
 
 #[gpui::test]
 fn every_way_to_type_reaches_the_terminal_once_and_in_order(cx: &mut TestAppContext) {
@@ -41,11 +41,10 @@ fn a_held_key_repeats_and_only_its_own_release_ends_it(cx: &mut TestAppContext) 
 fn typing_needs_no_tap_after_settings(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
     desk.mark("にほ");
+    desk.uikit_holds("にほ"); // it says the end once more
     desk.press("cmd-,");
     desk.press("q"); // for no place
     desk.press("escape");
-    // UIKit says the end of the composition once more, late.
-    desk.insert("にほ");
     desk.press("a");
     desk.mark("ん");
     desk.insert("ん");
@@ -91,16 +90,11 @@ fn a_window_too_small_keeps_the_keyboard_and_refuses_aloud(cx: &mut TestAppConte
 fn text_uikit_still_holds_is_delivered_before_the_wait_ends(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
     // UIKit holds the text of the press back; the next key overtakes it.
-    desk.down_without_text("'");
-    let view = desk.view.clone();
-    super::super::drain::test::hold(move |window, cx| {
-        view.update(cx, |this, cx| {
-            this.replace_text_in_range(None, "'", window, cx);
-        });
-    });
+    desk.uikit_holds("´");
+    desk.dead_key("'");
     desk.press("cmd-,");
     desk.press("escape");
     desk.press("a");
-    assert_eq!(desk.received(), ["'", "a"].map(|e| format!("w1:p1:{e}")));
+    assert_eq!(desk.received(), ["´", "a"].map(|e| format!("w1:p1:{e}")));
     assert!(desk.update(|this, _, _| this.input_port.core.is_idle()));
 }

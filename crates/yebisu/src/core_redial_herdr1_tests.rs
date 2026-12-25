@@ -206,16 +206,14 @@ fn a_redial_under_a_sheet_leaves_the_text_client_to_the_sheet(cx: &mut TestAppCo
         ended(&this.terminal.link)
     });
     let start = Instant::now();
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.redial.enabled = true;
-            this.terminal.test_client = Some(client());
-            this.poll_core_redial_at(start, cx);
-            this.poll_core_redial_at(start + Duration::from_secs(1), cx);
-            assert!(this.terminal.test_client.is_none(), "not dialed");
-            this.setup.busy = false;
-            this.type_text("me@", cx);
-        })
+    view.update(cx, |this, cx| {
+        this.redial.enabled = true;
+        this.terminal.test_client = Some(client());
+        this.poll_core_redial_at(start, cx);
+        this.poll_core_redial_at(start + Duration::from_secs(1), cx);
+        assert!(this.terminal.test_client.is_none(), "not dialed");
+        this.setup.busy = false;
+        this.type_text("me@", cx);
     });
     wait(&view, cx, "the shown view reconnects", |this| {
         this.terminal.live.connected

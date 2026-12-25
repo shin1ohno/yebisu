@@ -247,12 +247,10 @@ pub(crate) fn finish_navigation(terminal: &mut TerminalView) {
 pub(crate) fn expire_navigation(terminal: &mut TerminalView, now: Instant) {
     let Some(nav) = &terminal.navigating else {
         // Its request ended with the connection.
-        if terminal.switch.awaits_projection() {
-            terminal.switch.fail();
-        }
+        terminal.switch.end_projection(None);
         return;
     };
-    if terminal.switch.awaits_projection() && terminal.switch.expired(now) {
+    if terminal.switch.projection_expired(now) {
         let named = terminal
             .live
             .barrier
@@ -267,13 +265,12 @@ pub(crate) fn expire_navigation(terminal: &mut TerminalView, now: Instant) {
 
 fn end_navigation(terminal: &mut TerminalView, shown: bool) {
     terminal.navigating = None;
-    if terminal.switch.awaits_projection() {
-        if shown {
-            terminal.switch.answer();
-        } else {
-            terminal.switch.fail();
-        }
-    }
+    let shown = shown
+        .then(|| crate::input_target::place(&terminal.live, terminal.link.generation))
+        .flatten();
+    terminal
+        .switch
+        .end_projection(shown.map(|(target, _)| target));
 }
 
 impl Smoke {

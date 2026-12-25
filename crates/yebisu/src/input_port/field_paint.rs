@@ -167,10 +167,4 @@ impl FieldPaint {
         let index = self.line.closest_index_for_x(at.x - self.bounds.left());
         Some(self.text.get(..index)?.encode_utf16().count())
     }
-
-    /// The text the last frame drew, placeholder included.
-    #[cfg(test)]
-    pub(super) fn drawn(&self) -> &str {
-        self.line.text.as_ref()
-    }
 }

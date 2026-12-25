@@ -7,8 +7,6 @@ use crate::{
     settings_pages::{choices::Choice, toolbar_sync::ToolbarSetting},
 };
 use gpui::{AppContext as _, KeyDownEvent, Keystroke, TestAppContext};
-use sheprd_client::{ClientEvent, protocol::ClientPaneInputEvent};
-use std::sync::Arc;
 
 fn host(this: &mut Smoke) -> &mut SettingsHost {
     this.settings

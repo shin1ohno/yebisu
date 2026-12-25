@@ -282,7 +282,7 @@ pub(super) fn run(
                 ));
             }
             let serial = command.serial;
-            answers.take(serial);
+            answers.take(serial, &workspace);
             // The user acts: a failed stop's notice has been seen.
             if !matches!(command.command, Command::Resize(_)) {
                 clear_notice(session_list);
@@ -723,8 +723,9 @@ pub(super) fn run(
             if let Some(error) = command_error {
                 inbox.status = error;
             }
-            if let Some((answered, refused)) = news {
-                (inbox.core.answered, inbox.core.refused) = (answered, refused);
+            if let Some(news) = news {
+                inbox.core.answered = news.answered;
+                inbox.core.led = news.led;
             }
             inbox.dirty = true;
         }

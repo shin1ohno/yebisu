@@ -145,3 +145,25 @@ fn answered_under_a_surface(desk: &mut Desk<'_>, release: &Sender<()>) {
         this.terminal.navigating.is_none()
     });
 }
+
+/// Another host before the first switch is answered: what was typed for each
+/// waits for its own answer, and neither is refused.
+#[gpui::test]
+fn two_switches_keep_what_was_typed_for_each(cx: &mut TestAppContext) {
+    let (mut desk, release) = slow_host(cx);
+    desk.switch_to("w2:p2");
+    desk.press("a");
+    desk.view
+        .update(desk.cx, |this, _| this.select_host("other-host"));
+    desk.press("b");
+    let (client, first) = desk.next_peer_keeping_the_old();
+    desk.install(client);
+    desk.until("the other host", Smoke::typing_is_live);
+    desk.press("c");
+    assert_eq!(desk.received(), ["w1:p1:b", "w1:p1:c"]);
+    assert!(desk.update(|this, _, _| this.typing_waits()), "a waits");
+    release.send(()).unwrap_or_else(|e| panic!("release: {e}"));
+    desk.until("the first answer", |this| !this.typing_waits());
+    assert_eq!(texts(&first), ["a"]);
+    assert_eq!(desk.notice(), None);
+}

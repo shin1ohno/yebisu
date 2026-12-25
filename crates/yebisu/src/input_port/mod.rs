@@ -16,7 +16,7 @@ mod handler;
 mod keyboard;
 pub(crate) mod keymap;
 mod keys;
-mod native;
+pub(crate) mod native;
 pub(crate) mod paste;
 pub(crate) mod root;
 pub(crate) mod wire;
@@ -42,6 +42,8 @@ pub(crate) struct InputPort {
     /// What the core asked for while no window was at hand.
     later: effects::Effects,
     keyboard: keyboard::Keyboard,
+    #[cfg(any(target_os = "ios", test))]
+    keys_down: native::KeysDown,
     /// TEMPORARY: a field that is not the core's yet has the focus.
     foreign: bool,
     /// TEMPORARY (`foreign`): draws begun, to know when an entity field that
@@ -49,7 +51,7 @@ pub(crate) struct InputPort {
     pub(crate) frames: u64,
     /// Host tests stand in for UIKit's text view.
     #[cfg(test)]
-    pub(crate) native: Option<yebisu_input::Native>,
+    pub(crate) view: Option<native::View>,
 }
 
 impl InputPort {
@@ -66,10 +68,12 @@ impl InputPort {
             drag_from: 0,
             later: effects::Effects::new(),
             keyboard: keyboard::Keyboard::default(),
+            #[cfg(any(target_os = "ios", test))]
+            keys_down: native::KeysDown::default(),
             foreign: false,
             frames: 0,
             #[cfg(test)]
-            native: None,
+            view: None,
         }
     }
 }
@@ -95,6 +99,9 @@ impl Smoke {
             .filter(|id| core.field(*id).is_none())
             .collect();
         let effects = self.with_core(|core, keys| core.sync(world, keys));
+        for view in self.board.terminals_mut(&mut self.terminal) {
+            view.switch.forget_answers();
+        }
         for id in opened {
             let text = self.field_opens_with(id).to_owned();
             if !text.is_empty() {

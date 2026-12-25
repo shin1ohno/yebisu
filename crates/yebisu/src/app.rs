@@ -320,7 +320,9 @@ impl Render for Smoke {
                     }
                 }));
         }
-        self.prepare_new_space(window, cx);
+        #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
+        self.advance_wave1_fixture(window, cx);
+        self.remember_connected_core();
         self.schedule_find_open_retry(window, cx);
         self.reconcile_palette(window, cx);
         // Check the selection against the frame this draw shows before the

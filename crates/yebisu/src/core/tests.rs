@@ -225,7 +225,10 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
                 this.start_paste(false, cx);
                 assert_eq!(
                     this.input_port.pastes.clipboard_reads,
-                    if bits & 10 == 10 { 1 } else { 2 }
+                    if bits & 10 == 10 { 1 } else { 2 },
+                    "bits={bits} {:?} {}",
+                    this.input_port.core,
+                    this.terminal.live.status
                 );
                 let reads = this.input_port.pastes.clipboard_reads;
                 this.start_paste(true, cx);

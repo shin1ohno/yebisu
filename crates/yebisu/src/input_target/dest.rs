@@ -22,25 +22,31 @@ pub(crate) struct Drawn<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Shown {
     pub dest: Dest<Target>,
-    pub answers: Option<u64>,
+    pub answers: Vec<(u64, Target)>,
+    pub waits: Vec<u64>,
     pub reach: Vec<Target>,
 }
 
-/// `others`: the state and generation of every view that is not shown. What
-/// was typed for one of their terminals can still be sent.
+/// `others`: the state, the generation and the switches of every view that is
+/// not shown. What was typed for one of their terminals can still be sent.
 pub(crate) fn dest<'a>(
-    drawn: &Drawn<'_>,
-    others: impl IntoIterator<Item = (&'a Live, u64)>,
+    drawn: &Drawn<'a>,
+    others: impl IntoIterator<Item = (&'a Live, u64, &'a Switch)>,
 ) -> Shown {
-    let mut reach = Reach::of(drawn.live).targets(drawn.generation);
-    for (live, generation) in others {
-        reach.extend(Reach::of(live).targets(generation));
-    }
-    Shown {
+    let mut all = Shown {
         dest: shown(drawn),
-        answers: drawn.switch.answered(),
-        reach,
+        ..Shown::default()
+    };
+    let views = std::iter::once((drawn.live, drawn.generation, drawn.switch)).chain(others);
+    for (live, generation, switch) in views {
+        all.reach.extend(Reach::of(live).targets(generation));
+        all.answers.extend_from_slice(switch.answers());
+        all.waits.extend(switch.waits());
     }
+    if let Dest::Expected(next) = all.dest {
+        all.waits.retain(|asked| *asked != next);
+    }
+    all
 }
 
 fn shown(drawn: &Drawn<'_>) -> Dest<Target> {
@@ -58,7 +64,7 @@ fn shown(drawn: &Drawn<'_>) -> Dest<Target> {
 }
 
 /// The terminal that has the focus, and whether its frame is there.
-pub(super) fn place(live: &Live, generation: u64) -> Option<(Target, bool)> {
+pub(crate) fn place(live: &Live, generation: u64) -> Option<(Target, bool)> {
     if !live.link_up() {
         return None;
     }
