@@ -6,7 +6,7 @@ use yebisu_input::Answer;
 use crate::{
     app::Spot,
     ghost::{Fault, What},
-    letters::{but_last, syllable},
+    letters::{but_last, letters, syllable},
     machine::{Machine, Out},
     sim::{Event, Sim, stroke},
     step::{Key, Source},
@@ -78,7 +78,9 @@ impl<M: Machine> Sim<M> {
             self.take(out, events, faults);
             text = self.uikit.word.pop().unwrap_or_default();
         } else {
-            self.typed_again(&text);
+            let before = self.reads();
+            let kept = but_last(&before).chars().next_back();
+            self.typed_again(kept, &text);
             self.rewrite(&old, &syllable(&text), events, faults);
         }
         if text.is_empty() {
@@ -88,15 +90,25 @@ impl<M: Machine> Sim<M> {
     }
 
     /// The program can have the syllable already. Then the Delete takes it
-    /// there, and what is left of it is typed again (F50).
-    fn typed_again(&mut self, left: &str) {
+    /// there, and what is `left` of it is typed again (F50), as is the
+    /// character before it, which UIKit takes as well (F23).
+    fn typed_again(&mut self, kept: Option<char>, left: &str) {
         let spot = self.uikit.word_spot;
-        if matches!(spot, Some(Spot::Terminal(term)) if self.app.alive(term)) {
-            for char in left.chars() {
-                if self.ghost.has_arrived(char, spot) {
-                    self.ghost.typed(What::Char(char), spot);
-                }
-            }
+        if !matches!(spot, Some(Spot::Terminal(term)) if self.app.alive(term)) {
+            return;
+        }
+        let kept = kept.map_or_else(String::new, |char| letters(&char.to_string()));
+        let arrived = |char| self.ghost.has_arrived(char, spot);
+        let again = !kept.is_empty() && kept.chars().all(arrived);
+        let left: Vec<char> = left.chars().filter(|char| arrived(*char)).collect();
+        if left.is_empty() {
+            return;
+        }
+        if again {
+            self.ghost.typed(What::Key("backspace"), spot);
+        }
+        for char in kept.chars().filter(|_| again).chain(left) {
+            self.ghost.typed(What::Char(char), spot);
         }
     }
 

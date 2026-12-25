@@ -474,7 +474,13 @@ impl<M: Machine> Sim<M> {
     /// The input source works on one key.
     pub(crate) fn run(&mut self, job: Job, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let cursor = self.app.cursor();
-        let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
+        // UIKit types a letter in the place it was typed in, whatever is shown
+        // by now.
+        let typed_in = match job {
+            Job::Letter(char) => self.ghost.spot_of(char).or(cursor),
+            _ => cursor,
+        };
+        let digits = matches!(typed_in, Some(Spot::Field(surface, _)) if surface.digits());
         let composing = !self.uikit.marked.is_empty();
         if job == Job::Tapped {
             let control = std::mem::take(&mut self.latched);
