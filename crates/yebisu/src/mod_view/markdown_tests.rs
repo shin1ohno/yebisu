@@ -414,6 +414,7 @@ fn words_that_name_another_site_are_no_link() {
         "[see HTTPS://Bank.example now](https://evil.example/)",
         "[https://**bank**.example/](https://evil.example/)",
         "[https://ba\u{200b}nk.example/](https://evil.example/)",
+        "[ht\u{200b}tps://bank.example/](https://evil.example/)",
         "[https://evil.example https://bank.example](https://evil.example/)",
         "[https://bank.example@evil.example/](https://evil.example/)",
         "[https://bank.example.](https://bank.example.evil.example/)",

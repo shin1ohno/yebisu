@@ -15,7 +15,7 @@ use crate::{
         Refusal, Target,
         copy::path,
         plain, qa,
-        touch::{Phase, Proof},
+        touch::{CHANGED, Phase, Proof},
     },
 };
 use gpui::{
@@ -345,4 +345,75 @@ fn a_refused_link_names_its_address_from_both_halves_of_a_character(cx: &mut Tes
         assert_eq!(clipboard(cx).as_deref(), Some("ssh://devbox/"), "{half}");
         cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
     }
+}
+
+/// What the card copies is what the screen still shows, and only text whose
+/// every character the card can show.
+#[gpui::test]
+fn issue_1362_a_card_copies_nothing_changed_or_hidden(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+    let at = target(&view, cx, "osc8");
+    let shown = show(&view, cx, "osc8");
+    assert!(shown.copies().is_some(), "fixture");
+    // The tap meets a newer screen that no draw has seen yet.
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let Some(drawn) = this.terminal.live.surface.as_ref() else {
+                panic!("surface");
+            };
+            let mut surface = (**drawn).clone();
+            for link in &mut surface.frame.hyperlinks {
+                *link = "ssh://devbox/\u{202e}x".into();
+            }
+            this.terminal.live.surface = Some(Arc::new(surface));
+            this.url_card_copy(shown.token, window, cx);
+        });
+    });
+    assert_eq!(clipboard(cx).as_deref(), Some("sentinel"), "changed");
+    view.update(cx, |this, _| assert_eq!(this.terminal_status(), CHANGED));
+    right_click(cx, at);
+    let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(shown.proof, Proof::Refused(Refusal::Scheme("ssh".into())));
+    assert_eq!(shown.copies(), None, "hidden characters");
+}
+
+/// Herdr 1 says both the folder a pane started in and the one its program is
+/// in now.
+#[gpui::test]
+fn issue_426_a_herdr_1_path_goes_on_from_the_programs_folder(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    let at = target(&view, cx, "path");
+    view.update(cx, |this, _| {
+        let live = &mut this.terminal.live;
+        let (Some(surface), Some(snapshot)) = (&live.surface, &live.snapshot) else {
+            panic!("no frame");
+        };
+        let (mut surface, mut snapshot) = ((**surface).clone(), (**snapshot).clone());
+        let row = this.terminal.geometry.cell_at(&surface, at, None);
+        let row = usize::from(row.unwrap_or_else(|| panic!("cell")).1);
+        let width = usize::from(surface.frame.width);
+        for cell in &mut surface.frame.cells[row * width..(row + 1) * width] {
+            if cell.symbol == "/" {
+                // `/etc/hosts` becomes `./tc/hosts`.
+                cell.symbol = ".".into();
+                break;
+            }
+        }
+        let from = surface.frame.cells[row * width..(row + 1) * width]
+            .iter()
+            .position(|cell| cell.symbol == ".");
+        let from = row * width + from.unwrap_or_else(|| panic!("no path"));
+        surface.frame.cells[from + 1].symbol = "/".into();
+        for pane in &mut snapshot.panes {
+            pane.cwd = Some("/home/me".into());
+            pane.foreground_cwd = Some("/home/me/project".into());
+        }
+        live.surface = Some(Arc::new(surface));
+        live.snapshot = Some(Arc::new(snapshot));
+    });
+    hold(cx, at);
+    lift(cx, at);
+    let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(shown.shown_target(), Some("/home/me/project/tc/hosts"));
 }

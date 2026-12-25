@@ -176,6 +176,18 @@ fn issue_1826_a_link_that_leads_nowhere_changes_nothing(cx: &mut TestAppContext)
         "Link not opened: close the open panel first"
     );
     view.update(cx, |this, _| this.settings_modal = false);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            this.toggle_palette(window, cx)
+                .unwrap_or_else(|error| panic!("{error}"));
+        });
+    });
+    assert_eq!(
+        deliver(&view, cx, &link("machine=private-core&terminal=t2")),
+        "Link not opened: close the open panel first",
+        "the palette"
+    );
     // The worker did nothing for any of them.
     for _ in 0..20 {
         view.update(cx, |this, cx| {
@@ -427,14 +439,12 @@ fn issue_1826_typing_or_another_host_ends_a_waiting_link(cx: &mut TestAppContext
     let mut typed = String::new();
     wire.drain_text(&mut typed);
     assert_eq!(typed, "x", "fixture");
-    // The person is on another host by the time the list comes.
+    // The link came over another host, and the person went to this one.
     wait(&view, cx);
-    let shown = view.update(cx, |this, cx| {
-        let other = "me@other.example".to_owned();
-        let shown = std::mem::replace(&mut this.terminal.reconnect.target, other);
+    view.update(cx, |this, cx| {
+        let over = this.deep_links.over.replace("me@other.example".into());
+        assert_eq!(over.as_deref(), Some(HOST), "fixture");
         this.poll_deep_link(cx);
-        shown
     });
-    view.update(cx, |this, _| this.terminal.reconnect.target = shown);
     listed(&view, cx, "elsewhere");
 }

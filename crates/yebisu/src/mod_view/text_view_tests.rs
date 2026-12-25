@@ -1,7 +1,7 @@
 //! A mod's Markdown on the iPad: drawn on the first frame, read as typed
 //! where it is no markup, selected and copied by the person.
 use super::draw_tests::{Host, SLOT_W, SLOT_X, SLOT_Y, frame, host_nodes, ok};
-use super::fixtures::{Session, method, publication, style, with};
+use super::fixtures::{Session, callback, method, publication, style, with};
 use super::markdown::{Body, Document};
 use super::text_tests::{colour, scene};
 use super::*;
@@ -523,4 +523,33 @@ fn a_selection_cut_short_is_not_copied(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(clipboard(cx).as_deref(), Some("old"), "lost release");
     assert!(selected_quads(cx).is_empty(), "the range stayed");
+}
+
+/// A drag over a link is no tap on it, and a tap that opened a link is not
+/// told to the mod as a click on the node around the text.
+#[gpui::test]
+fn issue_1071_a_link_takes_its_tap_alone_and_no_drag(cx: &mut TestAppContext) {
+    let click = callback("on_click", 9);
+    let text = markdown("[this is a link](https://e.com/a)", vec![]);
+    let around = with(Component::Div, None, &[2], vec![click]);
+    let mut nodes = column(vec![around]);
+    nodes.push(text);
+    let (view, cx) = host_nodes(cx, nodes);
+    let bounds = cx
+        .debug_bounds("mod-text-2-0")
+        .unwrap_or_else(|| panic!("no text"));
+    let opened = |cx: &mut VisualTestContext| view.update(cx, |host, _| host.opened.len());
+    let row = bounds.center().y;
+    drag(
+        cx,
+        point(bounds.left() + px(10.), row),
+        point(bounds.right() - px(10.), row),
+    );
+    assert_eq!(opened(cx), 0, "a drag opened the link");
+    view.update(cx, |host, _| drop(host.state.events.drain()));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(opened(cx), 1);
+    let told = view.update(cx, |host, _| host.state.events.drain().len());
+    assert_eq!(told, 0, "the mod was told of the tap too");
 }

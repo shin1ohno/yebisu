@@ -487,3 +487,42 @@ fn issue_849_a_closed_window_stays_closed_until_the_person_opens_it(cx: &mut Tes
     list(cx);
     assert!(cx.debug_bounds(offer).is_none(), "it is open");
 }
+
+/// Issue 2155 in a mod's window: a range still dragged as the app leaves the
+/// front goes, and a finished one is there after the return.
+#[gpui::test]
+fn issue_2155_a_drag_in_a_mods_window_ends_as_the_app_leaves(cx: &mut TestAppContext) {
+    use gpui::{AppLifecyclePhase::Inactive, MouseButton};
+    let (view, cx) = terminal(cx);
+    let on = Op::Method {
+        name: "selectable".into(),
+        args: vec![Argument::Bool(true)],
+    };
+    let text = yebisu_mod_wire::Node {
+        text_format: Some(yebisu_mod_wire::TextFormat::Markdown),
+        ..with(Component::TextView, Some("one two three"), &[], vec![on])
+    };
+    publish_window(&view, cx, 1, "Notes", vec![text]);
+    let words = drawn(cx, "mod-text-0-0");
+    let row = words.center().y;
+    let selects = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| {
+            this.shell.mod_windows.open[0].state.selection.is_some()
+        })
+    };
+    for finished in [true, false] {
+        let from = point(words.left() + px(2.), row);
+        let to = point(words.left() + px(40.), row);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        if finished {
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        }
+        assert!(selects(&view, cx), "fixture");
+        view.update(cx, |this, cx| this.lifecycle(Inactive, cx));
+        assert_eq!(selects(&view, cx), finished);
+    }
+}

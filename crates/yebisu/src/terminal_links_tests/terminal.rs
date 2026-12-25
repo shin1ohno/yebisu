@@ -101,6 +101,12 @@ fn issue_15_a_terminals_address_goes_to_that_terminal(cx: &mut TestAppContext) {
         view.update(cx, |this, _| this.end_selection());
     }
     let point = at(&view, cx, cell_of("t2"));
+    // The line under it says that the press would do something.
+    cx.simulate_mouse_move(point, None, command());
+    cx.run_until_parked();
+    let line = view.update(cx, |this, _| this.terminal.link_hover.underlined().to_vec());
+    let (column, row) = cell_of("t2");
+    assert_eq!(line, [(row, column - 1..column + 1)]);
     press(cx, point, command());
     let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
     assert_eq!(shown.ready_terminal(), Some("t2"));
@@ -134,6 +140,8 @@ fn issue_15_a_held_address_that_ended_goes_nowhere(cx: &mut TestAppContext) {
         held.context.link
     );
     lift(cx, point);
+    let ready = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(ready.ready_terminal(), Some("box/t2"));
     let token = held.token;
     view.update(cx, |this, _| {
         if let Some(core) = this.terminal.core.as_ref() {

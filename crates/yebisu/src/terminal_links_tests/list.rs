@@ -30,3 +30,17 @@ fn issue_590_a_screen_of_near_links_is_read_so_far_only() {
     assert_eq!(urls(MAX_READS - 1), ["http://a.b"], "the last cell read");
     assert_eq!(urls(MAX_READS), [""; 0], "one more");
 }
+
+/// An address that may go on in the next row is not offered as if it were
+/// whole: Return would open another page.
+#[test]
+fn issue_590_an_address_with_no_proven_end_is_not_listed() {
+    let mut s = surface();
+    let long = format!("https://a.test/{}", "x".repeat(usize::from(WIDTH) - 15));
+    write(&mut s, 0, 1, &long);
+    write(&mut s, 0, 2, "yz");
+    write(&mut s, 0, 4, "http://a.b");
+    let links = screen_links(&s, false);
+    let urls: Vec<_> = links.iter().map(|link| link.url.as_str()).collect();
+    assert_eq!(urls, ["http://a.b"]);
+}
