@@ -2,7 +2,7 @@
 //! working on it.
 use std::collections::VecDeque;
 
-use yebisu_input::{Answer, Mods, Quiet, Stroke};
+use yebisu_input::{Answer, Mods, Stroke};
 
 use crate::{
     app::{Spot, Surface},
@@ -526,6 +526,17 @@ impl<M: Machine> Sim<M> {
         }
     }
 
+    /// The app tells UIKit that the text changed. It delivers what it has; with
+    /// no key on its way its composition ends without a word.
+    pub(crate) fn tell(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        if self.uikit.types() {
+            self.drain(events, faults);
+        } else {
+            self.uikit.marked.clear();
+            self.close_syllable();
+        }
+    }
+
     /// UIKit delivers all it holds, in order. Markers stay.
     pub(crate) fn drain(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         if self.uikit.timing != Timing::Pad {
@@ -691,9 +702,9 @@ impl<M: Machine> Sim<M> {
             Job::Marker => {
                 // The app tells UIKit in the same block. With a key on its
                 // way a composition survives that.
-                let mut did = Quiet::Ran;
+                let mut did = crate::machine::Quiet::Ran;
                 if self.input.drains() {
-                    did = Quiet::Told;
+                    did = crate::machine::Quiet::Told;
                     if !self.uikit.has_key() {
                         self.uikit.marked.clear();
                         self.close_syllable();

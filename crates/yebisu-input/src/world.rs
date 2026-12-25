@@ -98,19 +98,6 @@ pub enum Arrival {
     NextTurn,
 }
 
-/// What the app did in the block that `Effect::AskQuiet` asked for, before it
-/// calls `Core::quiet`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Quiet {
-    /// Nothing: `Core::drains` said no.
-    Ran,
-    /// It told UIKit that the text changed, on a Mac: UIKit had delivered
-    /// what was pressed before `AskQuiet`, and forgets its composition.
-    Told,
-    /// The same on an iPad, where UIKit delivers all it has as it is told.
-    Delivered,
-}
-
 /// Settings that change what a press means.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Options {

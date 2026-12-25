@@ -5,11 +5,11 @@
 //! and what comes back is named again.
 use std::ops::Deref;
 
-use yebisu_input::{Answer, Item, Quiet, Stroke};
+use yebisu_input::{Answer, Item, Stroke};
 
 use crate::{
     app::{App, Surface},
-    machine::{Machine, Out, Replaced},
+    machine::{Machine, Out, Quiet, Replaced},
     step::Step,
     uikit::Timing,
 };
@@ -154,6 +154,9 @@ impl<M: Machine> Machine for Letters<M> {
     }
     fn drains(&mut self) -> bool {
         self.0.drains()
+    }
+    fn tells(&mut self) -> bool {
+        self.0.tells()
     }
     fn forwarded_press(&mut self, repeat: bool) -> Vec<Out> {
         named(self.0.forwarded_press(repeat))
