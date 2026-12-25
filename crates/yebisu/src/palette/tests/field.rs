@@ -7,10 +7,7 @@ use gpui::{
 };
 use sheprd_client::scrollback::MAX_SEARCH_QUERY_BYTES;
 
-fn opened<'a>(
-    cx: &'a mut TestAppContext,
-    core: bool,
-) -> (Entity<Smoke>, &'a mut VisualTestContext, Wire) {
+fn opened(cx: &mut TestAppContext, core: bool) -> (Entity<Smoke>, &mut VisualTestContext, Wire) {
     let (view, cx, wire) = connected(cx, core);
     open(&view, cx);
     (view, cx, wire)

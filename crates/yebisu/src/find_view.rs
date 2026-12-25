@@ -239,6 +239,8 @@ impl Smoke {
             return;
         }
         self.sync_input(Some(window), cx);
+        // Select can be chosen in the same turn.
+        self.sync_handoff();
         cx.notify();
     }
     pub(crate) fn poll_find(&mut self, cx: &mut Context<Self>) {
@@ -547,6 +549,10 @@ mod edit_policy_tests;
 #[cfg(test)]
 #[path = "find/busy_open_tests.rs"]
 mod busy_open_tests;
+
+#[cfg(test)]
+#[path = "find/peer_tests.rs"]
+mod peer_tests;
 
 #[cfg(test)]
 #[path = "find/surface_tests.rs"]
