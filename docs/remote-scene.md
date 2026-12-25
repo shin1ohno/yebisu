@@ -149,7 +149,8 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 
 ## The client's rules
 
-`yebisu-scene-client` holds them; its tests run them over a socket pair.
+`yebisu-scene-client` holds them; its tests run them over a socket pair, and `tests/host.rs` runs them by hand against
+the windows of yebisu-modhost.
 
 - **Reconnecting.** The first `hello` has epoch 1, and epochs go on counting over later connections. So an epoch and a
   tile id name the same pixels for as long as the app runs, and textures can be cached by them. Waits double from 1 s
