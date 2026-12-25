@@ -3,12 +3,16 @@
 //! is decoded, and an SVG can name no file.
 use super::{
     Error, Result,
+    cost::largest_side,
     measure::is_small,
     resample::{Fit, resample},
 };
 use gpui::{DevicePixels, ParsedSvg, RenderImage, SvgRenderer, SvgSize, size};
 use image::{Frame, ImageFormat, ImageReader, Limits, RgbaImage};
-use std::{io::Cursor, sync::Arc};
+use std::{
+    io::Cursor,
+    sync::{Arc, LazyLock},
+};
 use yebisu_mod_wire::{AssetKind, AssetManifest, limits};
 
 /// The longest side an SVG is drawn at, in device pixels; larger it is
@@ -23,8 +27,21 @@ const VECTOR_STACK: usize = 32 << 20;
 #[derive(Clone)]
 pub(super) enum Source {
     Pixels(Arc<RenderImage>),
-    Vector(Arc<ParsedSvg>),
+    /// With the longest side it can be drawn at.
+    Vector(Arc<ParsedSvg>, u32),
 }
+
+/// How an SVG is read to know what drawing it takes. GPUI keeps what it read
+/// to itself; it looks for fonts in the same place.
+static MEASURED: LazyLock<usvg::Options<'static>> = LazyLock::new(|| {
+    let mut options = usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+    let known = usvg::FontResolver::default_font_selector();
+    options.font_resolver.select_font = Box::new(move |font, fonts| {
+        known(font, fonts).or_else(|| fonts.faces().next().map(|face| face.id))
+    });
+    options
+});
 
 /// How a picture is drawn: the drawn size, sharp pixels, and the colour of
 /// one that takes its text's, as 0xRRGGBBAA.
@@ -50,14 +67,19 @@ impl Source {
                 if names_files(bytes) {
                     return Err(Error::Files);
                 }
-                let parsed = roomy(|| {
-                    let small = std::str::from_utf8(bytes).is_ok_and(is_small);
-                    if !small {
+                let (parsed, side) = roomy(|| {
+                    let text = std::str::from_utf8(bytes).map_err(|_| Error::Files)?;
+                    if !is_small(text) {
                         return Err(Error::Large);
                     }
-                    vectors.parse_svg(bytes).map_err(|_| Error::Vector)
+                    let measured = usvg::Tree::from_str(text, &MEASURED);
+                    let measured = measured.map_err(|_| Error::Vector)?;
+                    let side = largest_side(&measured).ok_or(Error::Large)?;
+                    drop(measured);
+                    let parsed = vectors.parse_svg(bytes).map_err(|_| Error::Vector)?;
+                    Ok((parsed, side))
                 })?;
-                return Ok(Self::Vector(Arc::new(parsed)));
+                return Ok(Self::Vector(Arc::new(parsed), side));
             }
         };
         let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
@@ -95,8 +117,10 @@ impl Source {
                 let pixels = resample(bytes, width, height, fit).ok_or(Error::Size)?;
                 Arc::new(textured(fit.w, fit.h, pixels)?)
             }
-            Self::Vector(vector) => {
-                let side = |side: u32| DevicePixels(i32::try_from(side).unwrap_or(i32::MAX));
+            Self::Vector(vector, most) => {
+                // A smaller one is stretched where it is drawn.
+                let shrink = (*most as f32 / fit.width.max(fit.height) as f32).min(1.);
+                let side = |side: u32| DevicePixels(((side as f32 * shrink) as i32).max(1));
                 let drawn = SvgSize::ExactSize(size(side(fit.width), side(fit.height)));
                 roomy(|| {
                     let image = vectors.render_parsed(vector, drawn);
