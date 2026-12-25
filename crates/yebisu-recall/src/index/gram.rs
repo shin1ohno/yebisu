@@ -14,7 +14,7 @@ use super::marked::END;
 use super::marked::is_mark;
 
 /// Characters of the longest gram.
-const LONGEST: usize = 5;
+pub(super) const LONGEST: usize = 5;
 /// Bits of a stem: the first ones tell the gram's first character, so that a
 /// share of the stems is a share of the places in a text where one starts. The
 /// others tell the rest. Two grams with one stem cost a look, not a false hit.
@@ -227,6 +227,23 @@ pub(super) fn wanted(marked: &str, frequent: impl Fn(u32) -> bool) -> Wanted {
         greatest(&mut wanted.signs, key, number == 1)
     });
     wanted
+}
+
+/// The grams at so many places of a text, from both ends and the middle. The text
+/// goes on behind the last of them.
+pub(super) fn some_of(text: &[char], places: usize, frequent: impl Fn(u32) -> bool) -> Vec<u32> {
+    let starts = (text.len() + 1).saturating_sub(LONGEST);
+    let places = places.min(starts);
+    let mut keys = Vec::with_capacity(places);
+    for place in 0..places {
+        let from = place * starts / places;
+        let mut longest = 0;
+        grams(&text[from..], &frequent, |key, _| longest = key);
+        if !keys.contains(&longest) {
+            keys.push(longest);
+        }
+    }
+    spread(&keys)
 }
 
 /// Adds a key that starts anew or takes the place of the one before.

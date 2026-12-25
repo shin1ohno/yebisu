@@ -1,6 +1,7 @@
 //! Words that come back: news, or only drawn again.
 
 use super::play::{Play, START};
+use crate::model::{Event, PaintReason};
 
 const MINUTE: u64 = 60_000;
 
@@ -140,4 +141,48 @@ fn until_does_not_follow_a_line_above_the_screen() {
     let at = play.now - START;
     play.show(ran, 3_000);
     assert_eq!(play.spans("ran through"), [(at, at)]);
+}
+
+/// After an interruption the core draws what was printed meanwhile, far more than
+/// a screen, and then the screen again. Nobody draws any of it a second time, so
+/// nothing may wait for that.
+#[test]
+fn the_history_of_a_drawing_is_written() {
+    let row = |number: usize| format!("row {number} of a long night\r\n");
+    let rows = |range: std::ops::Range<usize>| range.map(row).collect::<String>();
+    // In one piece, and as the recorder stores it.
+    for cut in [usize::MAX, 20] {
+        let mut play = Play::new(80, 24);
+        play.show(rows(0..100), 2_000);
+        // The rows on the screen come once more, for the drawing begins with
+        // nothing.
+        let bytes = rows(60..3_000) + "\x1b[H\x1b[2J" + rows(2_977..3_000).trim_end();
+        let lines: Vec<&str> = bytes.split_inclusive('\n').collect();
+        for (at, part) in lines.chunks(cut).enumerate() {
+            let bytes = part.concat().into_bytes();
+            let reason = PaintReason::AttachedAgain;
+            let event = match at {
+                0 => Event::Paint { reason, bytes },
+                _ => Event::Output(bytes),
+            };
+            play.event(event, 0);
+        }
+        play.now += 20;
+        play.show("\r\n".to_owned() + &rows(3_000..3_100), 5_000);
+        let lines = play.end();
+        for number in 0..3_100 {
+            let row = row(number);
+            let mut places: Vec<u64> = lines
+                .iter()
+                .filter(|line| line.text == row.trim_end())
+                .map(|line| line.place.seq)
+                .collect();
+            places.dedup();
+            // The last row before goes with the first new one, for a phrase may run
+            // from one into the other.
+            let most = if number == 99 { 2 } else { 1 };
+            let fine = (1..=most).contains(&places.len());
+            assert!(fine, "{} {places:?}", row.trim_end());
+        }
+    }
 }

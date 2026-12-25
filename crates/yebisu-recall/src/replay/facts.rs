@@ -37,9 +37,22 @@ impl Facts {
                 self.record = Some(Arc::from(record));
                 return new;
             }
-            Event::Title(title) => self.title = Some(title.into()),
-            Event::Status(status) => self.status = status.map(Arc::from),
-            Event::Foreground(program) => self.foreground = program.map(Arc::from),
+            // A segment repeats at its start what holds; that is no news.
+            Event::Title(title) => {
+                let new = self.title.as_deref() != Some(title.as_str());
+                self.title = Some(title.into());
+                return new;
+            }
+            Event::Status(status) => {
+                let new = self.status.as_deref() != status.as_deref();
+                self.status = status.map(Arc::from);
+                return new;
+            }
+            Event::Foreground(program) => {
+                let new = self.foreground.as_deref() != program.as_deref();
+                self.foreground = program.map(Arc::from);
+                return new;
+            }
             Event::Turn(turns) => self.turns = turns,
             Event::Paused => self.paused = true,
             Event::Resumed => self.paused = false,

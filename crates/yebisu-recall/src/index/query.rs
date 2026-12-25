@@ -1,6 +1,10 @@
 //! What a person typed, ready to be compared with folded text.
 
-use super::marked::{LEAD, is_mark, mark, tail, unmark};
+use super::{
+    gram::LONGEST,
+    hit::Signed,
+    marked::{LEAD, is_mark, keep_signs, mark, tail, unmark},
+};
 use crate::normal::fold;
 use memchr::memmem::Finder;
 use std::sync::Arc;
@@ -11,13 +15,16 @@ pub struct Query(pub(super) Arc<Words>);
 
 #[derive(Debug)]
 pub(super) struct Words {
-    /// As typed, if it has signs that hits may agree with.
-    pub signed: Option<String>,
+    /// With its signs, if it has some that hits may agree with.
+    pub signed: Option<Signed>,
     /// Folded.
     pub text: String,
     /// The end of it, which the unit in which a match ends holds with its lead:
     /// marked, as it was indexed, and folded.
     pub marked: String,
+    /// The characters before that end, and as many of it as belong to a gram that
+    /// starts before it. Empty when there are none.
+    pub front: Vec<char>,
     pub end: Finder<'static>,
     pub whole: Finder<'static>,
 }
@@ -33,11 +40,22 @@ impl Query {
         }
         let mut whole = String::new();
         mark(typed, &mut whole);
-        let marked = tail(&whole, LEAD + 1).to_owned();
+        let marked = tail(&whole, LEAD + 1);
         let mut end = String::new();
         unmark(&marked, &mut end);
+        let before = text.len() - end.len();
+        let mut front: Vec<char> = text[..before].chars().collect();
+        if !front.is_empty() {
+            front.extend(end.chars().take(LONGEST - 1));
+        }
+        let signed = whole.contains(is_mark).then(|| {
+            let mut signed = String::new();
+            keep_signs(typed, &text, &mut signed);
+            Signed::new(signed)
+        });
         Some(Self(Arc::new(Words {
-            signed: whole.contains(is_mark).then(|| typed.to_owned()),
+            signed,
+            front,
             end: Finder::new(&end).into_owned(),
             whole: Finder::new(&text).into_owned(),
             text,

@@ -177,3 +177,36 @@ fn silence_with_a_hole_is_told_as_such() {
         "{facts:?}"
     );
 }
+
+/// Every terminal of a night begins a few milliseconds before it is recorded. A
+/// line for each would hide the gaps that matter.
+#[test]
+fn terminals_that_began_just_before_they_were_recorded_share_a_line() {
+    let began = |from: u64, ms: u64| {
+        Event::Gap(Gap {
+            cause: GapCause::BeforeRecording,
+            from: clock(from),
+            to: Moment(clock(from).0 + ms),
+            lines: None,
+        })
+    };
+    let plays = (0..5).map(|number| {
+        let mut play = Play::new(&format!("t{number}"), Some("job"), &["job"], 10 * number);
+        play.event(began(10 * number, 100 * number + 7))
+            .says("done");
+        play
+    });
+    let mut long = Play::new("t9", Some("long"), &["long"], 60);
+    long.event(began(60, 1_000)).says("done");
+    let report = night(plays.chain([long]).collect());
+    let missing = &report.missing;
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    let late = &missing[0];
+    assert!(late.is_late_start() && !missing[1].is_late_start());
+    assert_eq!((late.stretches, late.ms, late.uids.len()), (5, 407, 5));
+    let text = plain::render(&report, 0);
+    assert!(
+        text.contains("* 5 terminals began up to 407 ms before they were recorded\n"),
+        "{text}"
+    );
+}

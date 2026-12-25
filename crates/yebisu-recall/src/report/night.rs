@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     Error, Result,
-    model::{Gap, Moment, Origin, Place, TerminalUid},
+    model::{Gap, GapCause, Moment, Origin, Place, TerminalUid},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -31,6 +31,8 @@ use std::{
 
 /// Gaps listed one by one; beyond it they are summed up by cause.
 const MAX_MISSING: usize = 24;
+/// A terminal that was recorded so soon after it began is one of many.
+pub(super) const LATE_MS: u64 = 1_000;
 /// The same interruption reaches every terminal within this time.
 const TOGETHER_MS: u64 = 5_000;
 
@@ -568,6 +570,18 @@ fn missing(all: &[Read], host: &[Gap]) -> Vec<Missing> {
         })
         .collect();
     own.sort_by_key(|(_, gap)| (gap.from, gap.cause));
+    let is_late =
+        |gap: &Gap| gap.cause == GapCause::BeforeRecording && gap.to.since(gap.from) < LATE_MS;
+    let (late, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|(_, gap)| is_late(gap));
+    let late = late.into_iter().map(|(uid, gap)| entry(&gap, vec![uid]));
+    let late = late.reduce(|mut all, one| {
+        all.stretches = all.stretches.saturating_add(1);
+        all.ms = all.ms.max(one.ms);
+        all.to = all.to.max(one.to);
+        all.lines = add(all.lines, one.lines);
+        all.uids.extend(one.uids);
+        all
+    });
     let whole = found.len();
     for (uid, gap) in &own {
         let near = |a: Moment, b: Moment| a.0.abs_diff(b.0) <= TOGETHER_MS;
@@ -591,6 +605,7 @@ fn missing(all: &[Read], host: &[Gap]) -> Vec<Missing> {
     if found.len() > MAX_MISSING {
         found = summed(found);
     }
+    found.extend(late);
     found.sort_by_key(|one| (one.from, one.cause));
     found
 }

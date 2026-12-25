@@ -36,6 +36,21 @@ fn content_of_every_size_comes_back() {
         let opened = ok(Opened::open(&key, "a/0.seg", &sealed));
         assert_eq!((opened.len(), opened.is_empty()), (len as u64, len == 0));
         assert!(ok(opened.read_all()) == plain, "{len}");
+        // The same in parts, of any size.
+        let mut sealed = Vec::new();
+        let (first, rest) = plain.split_at(len.min(7));
+        let (second, third) = rest.split_at(rest.len() / 2);
+        ok(seal_to(
+            &key,
+            "a",
+            &[first, second, &[], third],
+            &mut |bytes| {
+                sealed.extend_from_slice(bytes);
+                Ok(())
+            },
+        ));
+        assert_eq!(sealed.len(), HEADER + len + blocks * TAG);
+        assert!(ok(read(&key, "a", &sealed)) == plain, "{len} in parts");
     }
 }
 

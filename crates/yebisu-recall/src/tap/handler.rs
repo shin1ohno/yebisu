@@ -38,6 +38,9 @@ impl<O: Observer> Tap<O> {
             op
         };
         self.tell(op, origin..(origin + count).min(region.end));
+        if O::MARKS {
+            self.marks.up(origin..region.end, count);
+        }
     }
 
     /// Rows about to leave through the bottom of the region.
@@ -46,6 +49,9 @@ impl<O: Observer> Tap<O> {
         let height = (region.end - region.start).min(region.end - origin).max(0);
         let count = count.min(height as usize) as i32;
         self.tell(op, region.end - count..region.end);
+        if O::MARKS {
+            self.marks.down(origin..region.end, count);
+        }
     }
 
     fn before_linefeed(&mut self) {
@@ -191,6 +197,7 @@ impl<O: Observer> Tap<O> {
             // and nothing else happens. `Term` would break the line later.
             return;
         }
+        let (wraps, old) = (self.wraps(width), self.cursor_line());
         let scrolls = self.before_input(new, width);
         let inserts = self.term.mode().contains(TermMode::INSERT);
         if inserts {
@@ -203,6 +210,20 @@ impl<O: Observer> Tap<O> {
         }
         if inserts {
             Handler::set_mode(&mut self.term, NamedMode::Insert.into());
+        }
+        // A character that wraps changes the row above. So does one that takes the
+        // place of a wide one, and with two columns it can do both.
+        let line = self.cursor_line();
+        if wraps {
+            self.changed(line - 2..line);
+        } else if O::MARKS {
+            self.marks.renumber(line - 1..line);
+        }
+        // Below the scroll region the last row goes on in itself.
+        if inserts || (wraps && !scrolls && line == old) {
+            self.changed(line..line + 1);
+        } else {
+            self.printed();
         }
     }
 
@@ -265,6 +286,7 @@ impl<O: Observer> Tap<O> {
         let saved = self.term.grid().saved_cursor.clone();
         // `Term` saves the primary screen's cursor, as only mode 1049 does.
         Handler::set_private_mode(&mut self.term, ALTERNATE);
+        self.changed(0..self.lines());
         self.shadow.shares_cursor = mode != ALTERNATE;
         self.shadow.primary_saved = (mode != ALTERNATE).then_some(saved);
     }
@@ -278,6 +300,7 @@ impl<O: Observer> Tap<O> {
         shadow.alt_saved = was.saved_cursor.clone();
         let cursor = was.cursor.clone();
         Handler::unset_private_mode(&mut self.term, ALTERNATE);
+        self.marks.change(0..self.term.screen_lines() as i32);
         let grid = self.term.grid_mut();
         if let Some(saved) = shadow.primary_saved.take() {
             grid.saved_cursor = saved;
@@ -320,6 +343,7 @@ impl<O: Observer> Tap<O> {
         let (line, column) = self.cursor();
         if self.origins.is_some() {
             forget_blank_origins(self.term.grid_mut(), 0);
+            self.changed(0..self.lines());
         }
         let grid = self.term.grid();
         let used = |line: &i32| !grid[Line(*line)][..].iter().all(GridCell::is_empty);
@@ -422,6 +446,7 @@ impl<O: Observer> Handler for Tap<O> {
         if width == 0 {
             if self.mark_fits() {
                 Handler::input(&mut self.term, c);
+                self.printed();
             }
             return;
         }
@@ -455,7 +480,13 @@ impl<O: Observer> Handler for Tap<O> {
             self.before_linefeed();
         }
         self.jumps += 1;
+        let wraps = self.term.grid().cursor.input_needs_wrap;
         Handler::put_tab(&mut self.term, count);
+        self.printed();
+        if wraps {
+            let line = self.cursor_line();
+            self.changed(line - 1..line + 1);
+        }
     }
 
     fn reverse_index(&mut self) {
@@ -504,6 +535,9 @@ impl<O: Observer> Handler for Tap<O> {
         }
         let count = count.min((region.end - line) as usize) as i32;
         self.tell(Op::DeleteLines, line..line + count);
+        if O::MARKS {
+            self.marks.up(line..region.end, count);
+        }
         self.jumps += 1;
         // `Term` would move lines deleted at the top into the history.
         let grid = self.term.grid_mut();
@@ -528,6 +562,7 @@ impl<O: Observer> Handler for Tap<O> {
                 self.screen_changes(Op::ClearAll);
                 // `Term` would scroll the primary screen into its history.
                 self.term.grid_mut().reset_region(..);
+                self.erased(0..self.lines(), 0);
                 return;
             }
             ClearMode::Below => {
@@ -548,20 +583,32 @@ impl<O: Observer> Handler for Tap<O> {
             }
         }
         self.jumps += 1;
+        let below = matches!(mode, ClearMode::Below);
         Handler::clear_screen(&mut self.term, mode);
+        if below {
+            self.erased(line..line + 1, column);
+            self.erased(line + 1..self.lines(), 0);
+        }
     }
 
     fn clear_line(&mut self, mode: LineClearMode) {
         self.row_changes(Op::ClearLine);
-        let (_, column) = self.cursor();
+        let (line, column) = self.cursor();
         // Else `Term` clears nothing to the right of a row that is just full.
         self.stay();
-        match mode {
-            LineClearMode::Right => self.part(column),
-            LineClearMode::Left => self.part(column + 1),
-            LineClearMode::All => {}
-        }
+        let blank_from = match mode {
+            LineClearMode::Right => {
+                self.part(column);
+                column
+            }
+            LineClearMode::Left => {
+                self.part(column + 1);
+                usize::MAX
+            }
+            LineClearMode::All => 0,
+        };
         Handler::clear_line(&mut self.term, mode);
+        self.erased(line..line + 1, blank_from);
     }
 
     fn erase_chars(&mut self, count: usize) {
@@ -591,11 +638,14 @@ impl<O: Observer> Handler for Tap<O> {
             self.part(edge);
         }
         Handler::insert_blank(&mut self.term, count);
+        let line = self.cursor_line();
+        self.changed(line..line + 1);
     }
 
     fn decaln(&mut self) {
         self.screen_changes(Op::Decaln);
         Handler::decaln(&mut self.term);
+        self.changed(0..self.lines());
         self.set_scrolling_region(1, None);
         Handler::goto(&mut self.term, 0, 0);
     }
@@ -607,6 +657,7 @@ impl<O: Observer> Handler for Tap<O> {
             rows: self.rows(),
         });
         Handler::reset_state(&mut self.term);
+        self.changed(0..self.lines());
     }
 
     fn set_private_mode(&mut self, mode: PrivateMode) {

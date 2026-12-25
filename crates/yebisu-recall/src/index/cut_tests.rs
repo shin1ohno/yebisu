@@ -1,5 +1,8 @@
 use super::*;
-use crate::{index::tests::line, normal::fold};
+use crate::index::{
+    tests::{line, ok},
+    unit::{Folded, MOST, Unit},
+};
 
 fn cuts(lines: &[Line]) -> Vec<Cut> {
     let mut cutter = Cutter::default();
@@ -74,16 +77,74 @@ fn a_long_line_is_cut_where_folding_does_not_notice() {
         format!("a{}", "\u{301}".repeat(20_000)),
         "\u{301}".repeat(20_000),
         "─".repeat(9_000),
+        "ab ".repeat(9_000),
     ];
     for (number, text) in texts.iter().enumerate() {
         let mut rest = text.as_str();
         let mut parts = String::new();
         while !rest.is_empty() {
-            let (part, after) = rest.split_at(cut_at(rest));
+            let (part, after) = rest.split_at(cut_at(rest, PIECE));
             assert!(!part.is_empty() && part.len() <= PIECE);
             fold(part, &mut parts);
             rest = after;
         }
         assert!(parts == folded(text), "{number}");
     }
+}
+
+/// Rows that hold nothing but signs hand on two of them, not all.
+#[test]
+fn rows_of_signs_do_not_pile_up() {
+    let mut rows = vec![line(1, 0, 0, "a letter", true)];
+    rows.extend((1..30_000).map(|at| line(1, at, at, "| > |", true)));
+    let largest = cuts(&rows).iter().map(|cut| cut.content.len()).max();
+    assert!(largest < Some(40_000), "{largest:?}");
+}
+
+/// U+FDFA is three bytes and folds to thirty.
+#[test]
+fn text_that_grows_makes_no_larger_units() {
+    let mut largest = 0;
+    let mut text = String::new();
+    for c in '\0'..=char::MAX {
+        text.clear();
+        text.push(c);
+        largest = largest.max(folded(&text).len() / c.len_utf8());
+    }
+    assert!((10..GROWS).contains(&largest), "{largest}");
+    let long = "\u{fdfa}".repeat(6_000);
+    let mut lines = vec![line(1, 0, 0, &long, true)];
+    lines.extend((0..90).map(|at| line(1, at, at, &long[..at as usize * 9], true)));
+    let mut text = String::new();
+    for cut in cuts(&lines) {
+        let unit = ok(Unit::read(cut.content, cut.lines as usize, cut.first));
+        let mut folded = Folded::default();
+        ok(unit.fold(&mut folded));
+        text.push_str(&folded.text[folded.own..]);
+    }
+    let whole: String = lines.iter().map(|line| folded(&line.text)).collect();
+    assert!(text == whole);
+}
+
+/// The most that a unit can take: long steps in every column, and a long line
+/// at its end.
+#[test]
+fn no_unit_is_too_large_to_be_read() {
+    let far = |at: usize| [0, u64::MAX / 2][at % 2];
+    let mut lines: Vec<Line> = (0..LINES)
+        .map(|at| line(1, 1 << 40, far(at), "─────", true))
+        .collect();
+    for (at, line) in lines.iter_mut().enumerate() {
+        line.until = Moment(far(at + 1));
+    }
+    lines[LINES - 1].text = "─ ".repeat(PIECE / 4);
+    let cuts = cuts(&lines);
+    assert!(cuts.len() == 1 && cuts[0].content.len() < MOST);
+    assert!(cuts[0].content.len() > 80 << 10);
+    let cut = &cuts[0];
+    ok(Unit::read(
+        cut.content.clone(),
+        cut.lines as usize,
+        cut.first,
+    ));
 }

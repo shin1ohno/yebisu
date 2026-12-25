@@ -22,7 +22,8 @@
 //! - Lines that stood directly under one another are searched as one text. A
 //!   match belongs to the line in which it ends.
 //!
-//! Every number in a file is untrusted, and every part has a checksum.
+//! Every number in a file is untrusted, and every part has a checksum. A file
+//! with larger units or a larger directory than a writer makes is refused.
 //!
 //! [`normal`]: crate::normal
 

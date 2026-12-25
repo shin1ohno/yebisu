@@ -5,6 +5,7 @@ use crate::{
         Found, Limits, Query,
         directory::FOOT,
         tests::{Dice, Scan, build, line, ok, some, uid, world},
+        unit::Folded,
     },
 };
 
@@ -181,4 +182,72 @@ fn damaged_files_are_errors_and_never_worse() {
     }
     let least = rounds() / 10;
     assert!(wrong.iter().all(|wrong| *wrong > least), "{wrong:?}");
+}
+
+/// Which units a phrase can run on into is told from the directory alone. It is
+/// never less than what the text allows, and next to nothing in full units.
+#[test]
+fn a_phrase_reaches_as_far_as_its_length() {
+    let mut dice = Dice(47);
+    let mut lines = Vec::new();
+    let mut clock = 0;
+    for _ in 0..80 {
+        // Text; signs with as few letters as can be; frames; a slow terminal.
+        let kind = dice.below(4);
+        for at in 0..[300, 2_100, 2_100, 40][kind] {
+            let text = match kind {
+                0 => "words that fill a unit ".repeat(4),
+                1 if dice.once_in(2) => "||".to_owned(),
+                1 => "a>|".repeat(dice.below(5)),
+                2 => "─".repeat([4, 300][at % 3 / 2]),
+                _ => "tick ".repeat(dice.below(60)),
+            };
+            clock += if kind == 3 { 2_000_000 } else { 9 };
+            lines.push((Origin::Core, line(1, clock, 1, &text, true)));
+        }
+    }
+    let file = ok(IndexFile::open(build(&lines)));
+    let ids = file.directory.units_of(0);
+    let texts: Vec<usize> = ids
+        .iter()
+        .map(|id| {
+            let mut folded = Folded::default();
+            ok(ok(file.unit(ok(file.entry(*id)))).fold(&mut folded));
+            folded.text.len() - folded.own
+        })
+        .collect();
+    assert!(ids.len() > 100, "{}", ids.len());
+    let (mut near, mut far) = (0, 0);
+    for bytes in [66, 300, 1_500, 5_000, 40_000] {
+        for from in 0..ids.len() {
+            let mut set = Set::empty(ids.len());
+            set.set(ids[from] as usize);
+            let reached = file.reached(&set, bytes);
+            assert!((0..from).all(|at| !reached.has(ids[at] as usize)));
+            let mut between = 0;
+            for at in from..ids.len().min(from + BACK + 1) {
+                // One byte of the phrase at least is in either end.
+                if between + 2 <= bytes {
+                    assert!(reached.has(ids[at] as usize), "{bytes}: {from} to {at}");
+                    far += usize::from(at > from + 1);
+                }
+                between += if at > from { texts[at] } else { 0 };
+            }
+            near += usize::from(bytes == 300 && reached.count() == 2);
+        }
+    }
+    assert!(near > 40 && far > 500, "{near} {far}");
+    // Through units with next to nothing, as far as the text itself is followed.
+    let slow: Vec<_> = (0..70)
+        .map(|at| (Origin::Core, line(1, at * 90_000_000, at, "tick", true)))
+        .collect();
+    let file = ok(IndexFile::open(build(&slow)));
+    let ids = file.directory.units_of(0);
+    let mut set = Set::empty(ids.len());
+    set.set(ids[1] as usize);
+    let reached = file.reached(&set, 300);
+    let far: Vec<usize> = (0..ids.len())
+        .filter(|at| reached.has(ids[*at] as usize))
+        .collect();
+    assert_eq!(far, (1..=1 + BACK).collect::<Vec<_>>());
 }

@@ -2,34 +2,38 @@
 
 use super::{
     BAD,
+    marked::{END, is_mark, keep_signs},
+    query::Words,
     unit::{Folded, Goes, Spot, Unit},
 };
 use crate::{
     Result,
     model::{Moment, Origin, Place, TerminalUid},
-    normal::{normalize, signs_agree},
+    normal::normalize,
 };
-use memchr::memmem::Finder;
-use std::{iter::successors, ops::Range};
+use std::ops::Range;
 
 /// Bytes of a hit's text: some before the match, and all together. A longer
 /// match shows its start.
 const BEFORE: usize = 160;
 const SHOWN: usize = 640;
-/// Matches that end in one line and are asked one by one whether their signs
-/// agree.
-const TRIES: usize = 64;
 
-/// The order of hits: the greater rank is the better hit.
+/// The order of hits: the greater rank is the better hit. No two hits of files
+/// with different names have the same one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Rank {
-    /// The text has the signs `>` and `|` where the query has them.
+    /// The text has the signs `>` and `|` where the query has them. One beside
+    /// the phrase must stand in the same line: a row above that ends with it does
+    /// not count.
     pub agrees: bool,
     pub at: Moment,
-    pub seq: u64,
     pub uid: TerminalUid,
-    /// Counts the lines of the stream in the file, for lines of one moment.
+    /// The file's name ([`super::Extent::id`]) and the line's number in it, counted
+    /// within the stream: for lines of one moment, as many of a session record
+    /// are.
+    pub file: u64,
     pub line: u64,
+    pub seq: u64,
 }
 
 /// A line that holds the phrase; the lines, when it runs on across several.
@@ -54,6 +58,54 @@ impl Hit {
             uid: self.rank.uid,
             at: self.rank.at,
             seq: self.rank.seq,
+        }
+    }
+}
+
+/// A phrase with its signs, and how to find it in one pass however often it
+/// begins: rows of dots with a sign here and there are nothing special.
+#[derive(Debug)]
+pub(super) struct Signed {
+    text: String,
+    /// For each byte, how many bytes at the start of the phrase also end there.
+    falls: Vec<usize>,
+    /// Signs before its first letter and behind the last.
+    beside: (usize, usize),
+}
+
+impl Signed {
+    pub fn new(text: String) -> Self {
+        let bytes = text.as_bytes();
+        let mut falls = vec![0; bytes.len()];
+        let mut held = 0;
+        for (at, byte) in bytes.iter().enumerate().skip(1) {
+            while held > 0 && bytes[held] != *byte {
+                held = falls[held - 1];
+            }
+            held += usize::from(bytes[held] == *byte);
+            falls[at] = held;
+        }
+        let before = text.len() - text.trim_start_matches(is_mark).len();
+        let behind = text.len() - text.trim_end_matches(is_mark).len();
+        Self {
+            falls,
+            beside: (before, behind),
+            text,
+        }
+    }
+
+    /// Calls `take` with the start of each match, also of those that overlap.
+    fn each(&self, text: &str, mut take: impl FnMut(usize)) {
+        let bytes = self.text.as_bytes();
+        let mut held = 0;
+        for (at, byte) in text.bytes().enumerate() {
+            while held > 0 && bytes.get(held) != Some(&byte) {
+                held = self.falls[held - 1];
+            }
+            held += usize::from(bytes.get(held) == Some(&byte));
+            if held == bytes.len() {
+                take(at + 1 - held);
+            }
         }
     }
 }
@@ -124,55 +176,110 @@ impl Passage {
             .unwrap_or(Goes::Ends)
     }
 
-    /// The lines of the last unit in which a match ends, each once. `find` looks
-    /// for the folded phrase of `len` bytes; `signed` is the query if it has
-    /// signs.
-    pub fn matches(&self, find: &Finder<'_>, signed: Option<&str>) -> Result<Vec<Match>> {
-        let len = find.needle().len();
+    /// The lines of the last unit in which a match ends, each once.
+    pub fn matches(&self, words: &Words) -> Result<Vec<Match>> {
+        let len = words.text.len();
         let look = |range: Range<usize>| -> Option<usize> {
             let start = range.start;
-            find.find(self.text.as_bytes().get(range)?)
-                .map(|at| at + start)
+            let text = self.text.as_bytes().get(range)?;
+            words.whole.find(text).map(|at| at + start)
         };
-        let mut matches = Vec::new();
-        for number in self.own..self.lines.len() {
-            let own = self.lines.get(number).map_or(0..0, |line| line.2.clone());
+        let own = self.lines.get(self.own..).unwrap_or_default();
+        let found = own.iter().map(|(_, _, own)| {
             // One that is whole in this line says more than one that runs in.
-            let inside = || look(own.clone());
-            let running_in = || {
+            look(own.clone()).or_else(|| {
                 let from = (own.start + 1).saturating_sub(len);
                 look(from..own.end).filter(|at| *at < own.start)
-            };
-            let Some(first) = inside().or_else(running_in) else {
-                continue;
-            };
-            let agreeing = signed.and_then(|query| {
-                let agrees = |at: &usize| signs_agree(&self.around(&(*at..at + len)), query);
-                let next = |at: &usize| look(at + 1..own.end);
-                if signs_agree(self.original(number), query) {
-                    // One of those in this line does; show it if it is near.
-                    let mut tries = successors(inside(), next).take(TRIES);
-                    return tries.find(agrees).or_else(inside);
-                }
-                let before = |at: &usize| *at < own.start;
-                let tries = successors(running_in(), |at| next(at).filter(before));
-                tries.take(TRIES).find(agrees)
-            });
+            })
+        });
+        let found: Vec<Option<usize>> = found.collect();
+        let signed = words.signed.as_ref();
+        let agreeing = signed.map(|signed| self.agreeing(signed, &found, len));
+        let mut matches = Vec::new();
+        for (line, any) in found.iter().enumerate() {
+            let of_line = |found: &Vec<_>| found.get(line).copied().flatten();
+            let agreeing: Option<usize> = agreeing.as_ref().and_then(of_line);
             let agrees = signed.is_none() || agreeing.is_some();
-            let start = agreeing.unwrap_or(first);
-            matches.push(self.matched(number, start..start + len, agrees)?);
+            if let Some(start) = agreeing.or(*any) {
+                matches.push(self.matched(self.own + line, start..start + len, agrees)?);
+            }
         }
         Ok(matches)
     }
 
-    /// The first of the lines that hold a part of `found`.
-    fn first_line(&self, found: &Range<usize>) -> usize {
-        self.lines
-            .partition_point(|(_, _, line)| line.end <= found.start)
+    /// For each line of the last unit, where in `text` a match starts that ends
+    /// in it and has the signs too. One that is whole in the line goes first.
+    /// `any` is the same for a match of `len` bytes with any signs or none.
+    fn agreeing(&self, signed: &Signed, any: &[Option<usize>], len: usize) -> Vec<Option<usize>> {
+        // Folding again costs more than the search, so only lines that a match can
+        // touch are. The others stay empty: all of them are further away from the
+        // line in which it ends than it is long.
+        let mut touched = vec![false; self.lines.len()];
+        let mut before = 0;
+        for (number, (_, _, line)) in self.lines.iter().enumerate().skip(self.own) {
+            if any.get(number - self.own).is_some_and(Option::is_some) {
+                let from = self.first_line((line.start + 1).saturating_sub(len));
+                if let Some(lines) = touched.get_mut(from.max(before)..=number) {
+                    lines.fill(true);
+                }
+                before = number + 1;
+            }
+        }
+        let mut text = String::new();
+        let mut lines = Vec::with_capacity(self.lines.len());
+        for (number, (_, _, folded)) in self.lines.iter().enumerate() {
+            let start = text.len();
+            if touched.get(number) == Some(&true) {
+                let folded = self.text.get(folded.clone()).unwrap_or_default();
+                keep_signs(self.original(number), folded, &mut text);
+            }
+            lines.push(start..text.len());
+            if self.goes(number) == Goes::Ends {
+                text.push(END);
+            }
+        }
+        let signs: Vec<usize> = text.match_indices(is_mark).map(|(at, _)| at).collect();
+        let mut found = vec![None; self.lines.len() - self.own];
+        // The lines of the first letter and of the last one. Matches come in
+        // their order, so these only rise.
+        let (mut first, mut last) = (0, 0);
+        let line = |number: usize| lines.get(number).cloned().unwrap_or(0..usize::MAX);
+        signed.each(&text, |at| {
+            let end = at + signed.text.len();
+            let letters = at + signed.beside.0..end - signed.beside.1;
+            while line(first).end <= letters.start {
+                first += 1;
+            }
+            while line(last).end < letters.end {
+                last += 1;
+            }
+            if at < line(first).start || end > line(last).end {
+                return;
+            }
+            let own = last.checked_sub(self.own).and_then(|at| found.get_mut(at));
+            if let Some(own) = own {
+                let is_better = |(before, _): &(usize, usize)| *before < last && first == last;
+                if own.as_ref().is_none_or(is_better) {
+                    *own = Some((first, letters.start));
+                }
+            }
+        });
+        // Without its signs, the line is what it is in the passage.
+        let letters = |at: usize| at - signs.partition_point(|sign| *sign < at);
+        let start = |(number, at): (usize, usize)| {
+            let folded = self.lines.get(number).map_or(0, |(_, _, line)| line.start);
+            folded + letters(at) - letters(line(number).start)
+        };
+        found.into_iter().map(|found| found.map(start)).collect()
+    }
+
+    /// The line that has the byte at `at` of the text.
+    fn first_line(&self, at: usize) -> usize {
+        self.lines.partition_point(|(_, _, line)| line.end <= at)
     }
 
     fn matched(&self, last: usize, found: Range<usize>, agrees: bool) -> Result<Match> {
-        let first = self.first_line(&found);
+        let first = self.first_line(found.start);
         let mut latest = (Moment(0), 0);
         let mut until = Moment(u64::MAX);
         for (unit, line, range) in self.lines.get(first..=last).ok_or(BAD)? {
@@ -203,33 +310,6 @@ impl Passage {
             .map_or(0..0, |(_, _, range)| range.clone());
         let inside = |at: usize| at.clamp(range.start, range.end) - range.start;
         inside(found.start)..inside(found.end)
-    }
-
-    /// The original text of a match with all that folding dropped beside it.
-    fn around(&self, found: &Range<usize>) -> String {
-        let first = self.first_line(found);
-        let mut out = String::new();
-        for line in first..self.lines.len() {
-            if self
-                .lines
-                .get(line)
-                .is_none_or(|(_, _, range)| range.start >= found.end)
-            {
-                break;
-            }
-            if line > first && self.goes(line - 1) == Goes::Joins {
-                out.push('\n');
-            }
-            let text = self.original(line);
-            let part = self.part(line, found);
-            let normal = normalize(text);
-            let from = part.start.checked_sub(1).and_then(|at| normal.back.get(at));
-            let to = normal.back.get(part.end);
-            let from = from.map_or(0, |(_, end)| *end as usize);
-            let to = to.map_or(text.len(), |(start, _)| *start as usize);
-            out.push_str(text.get(from..to).unwrap_or_default());
-        }
-        out
     }
 
     /// The text to show for a match, the matched bytes in it, and whether there

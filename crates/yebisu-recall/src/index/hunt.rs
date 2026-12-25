@@ -11,15 +11,22 @@ use super::{
     scan::{Candidate, Gained, Wanted, scan},
 };
 use crate::{Result, model::Moment};
-use std::cmp::Reverse;
+use std::{
+    cmp::Reverse,
+    sync::{Arc, Weak},
+};
 
-/// Units that one task reads, a tenth of a millisecond each.
-const UNITS: usize = 32;
+/// Units that one task reads, a tenth of a millisecond each. The first tasks
+/// are smaller: a common word is found at once, and what others read meanwhile
+/// is read for nothing.
+const FEWEST: usize = 4;
+const MOST: usize = 32;
 
 /// What one must know of a file before it is opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Extent {
-    /// The caller's name for the file.
+    /// The caller's name for the file. Of lines of one moment in two files, those
+    /// in the file with the greater name go first.
     pub id: u64,
     /// The last moment of any line in it.
     pub last: Moment,
@@ -32,7 +39,8 @@ pub struct Extent {
 pub struct Limits {
     /// How many at most.
     pub hits: usize,
-    /// Only hits below this one: the last one shown, for the page after it.
+    /// Only hits below this one: the last one shown, for the page after it. The
+    /// files must have the names that they had then.
     pub below: Option<Rank>,
 }
 
@@ -57,18 +65,19 @@ pub struct Found {
 
 impl<S: Source> IndexFile<S> {
     /// Searches this file alone, until the hits are found or `cancel` says so,
-    /// which is asked every few milliseconds.
+    /// which is asked before every unit of text.
     pub fn search(
         &self,
         query: &Query,
         limits: &Limits,
         cancel: impl Fn() -> bool,
     ) -> Result<Found> {
+        // Hits have the name 0 for this file.
         let mut hunt = Hunt::new(query.clone(), [self.extent(0)], limits);
         while !cancel()
             && let Some(task) = hunt.next_task()
         {
-            hunt.done(task.run(self)?);
+            hunt.done(task.run_until(self, &cancel)?);
         }
         let (more, exact) = hunt.more();
         Ok(Found {
@@ -96,20 +105,28 @@ impl<S: Source> IndexFile<S> {
 /// while let Some(task) = hunt.next_task() {
 ///     match task.run(&files[&task.file()]) {
 ///         Ok(done) => hunt.done(done),
-///         Err(_) => hunt.failed(task.file()),
+///         Err(_) => hunt.failed(&task),
 ///     }
 /// }
 /// ```
 ///
 /// With threads, each takes a task under a lock and runs it without one. When
-/// there is no task but [`Self::is_running`], another one may come up.
+/// there is no task but [`Self::is_running`], another one may come up. The hits
+/// can be shown as soon as [`Self::is_complete`], or before. Tasks that still run
+/// when the hunt is dropped end within a millisecond or two.
 #[derive(Debug, Clone)]
 pub struct Hunt {
+    /// Tasks see by it whether anybody waits for them.
+    waits: Arc<()>,
     query: Query,
     limits: Limits,
     files: Vec<File>,
     waiting: Vec<Waiting>,
-    running: usize,
+    /// Tasks that were given out, by number.
+    running: Vec<(u64, Best)>,
+    /// How many tasks and units were given out so far.
+    tasks: u64,
+    units: usize,
     hits: Vec<Hit>,
 }
 
@@ -134,11 +151,13 @@ struct Count {
     lines: u64,
 }
 
+/// Whether signs agree, and the last moment: the best that can come of a task.
+type Best = (bool, Moment);
+
 /// Work that nobody does yet.
 #[derive(Debug, Clone)]
 struct Waiting {
-    /// The best that can come of it: whether signs agree, and the last moment.
-    best: (bool, Moment),
+    best: Best,
     file: usize,
     work: Work,
 }
@@ -146,13 +165,15 @@ struct Waiting {
 #[derive(Debug, Clone)]
 enum Work {
     LookUp,
-    /// The newest unit last.
+    /// The best unit last.
     Read(Vec<Candidate>),
 }
 
 /// Some work on one file.
 #[derive(Debug, Clone)]
 pub struct Task {
+    waits: Weak<()>,
+    number: u64,
     query: Query,
     wanted: Wanted,
     file: usize,
@@ -163,11 +184,12 @@ pub struct Task {
 /// What came of a [`Task`].
 #[derive(Debug)]
 pub struct Done {
+    number: u64,
     file: usize,
     agreeing: bool,
     /// Units that may hold the phrase, and those that may have its signs too.
     found: Option<(Vec<Candidate>, Vec<Candidate>)>,
-    gained: Gained,
+    pub(super) gained: Gained,
 }
 
 impl Task {
@@ -176,19 +198,25 @@ impl Task {
         self.id
     }
 
-    /// Does the work, in a few milliseconds.
+    /// Does the work, in a few milliseconds; in text that was made to be slow,
+    /// in a few tens. It stops early once the [`Hunt`] is dropped.
     pub fn run(&self, file: &IndexFile<impl Source>) -> Result<Done> {
+        self.run_until(file, &|| self.waits.strong_count() == 0)
+    }
+
+    fn run_until(&self, file: &IndexFile<impl Source>, stop: &dyn Fn() -> bool) -> Result<Done> {
         let mut done = Done {
+            number: self.number,
             file: self.file,
             agreeing: self.wanted.agreeing,
             found: None,
             gained: Gained::default(),
         };
         match &self.work {
-            Work::LookUp => done.found = Some(file.candidates(&self.query.0.marked)?),
+            Work::LookUp => done.found = Some(file.candidates(&self.query.0)?),
             Work::Read(units) => {
-                let newest: Vec<Candidate> = units.iter().rev().copied().collect();
-                done.gained = scan(file, &self.query.0, self.wanted, &newest)?;
+                let best: Vec<Candidate> = units.iter().rev().copied().collect();
+                done.gained = scan(file, &self.query.0, self.wanted, &best, stop)?;
             }
         }
         Ok(done)
@@ -213,11 +241,14 @@ impl Hunt {
             work: Work::LookUp,
         };
         Self {
+            waits: Arc::new(()),
             waiting: files.iter().enumerate().map(look_up).collect(),
             query,
             limits: *limits,
             files,
-            running: 0,
+            running: Vec::new(),
+            tasks: 0,
+            units: 0,
             hits: Vec::new(),
         }
     }
@@ -252,42 +283,48 @@ impl Hunt {
         &self.query
     }
 
-    /// Whether anything that can come of this work is of use.
-    fn is_useful(&self, waiting: &Waiting) -> bool {
+    /// Whether anything that can come of such work is of use.
+    fn is_useful(&self, best: Best) -> bool {
         let last = self.hits.last().map(|hit| (hit.rank.agrees, hit.rank.at));
         let bar = last.filter(|_| self.hits.len() >= self.limits.hits);
-        self.limits.hits > 0 && bar.is_none_or(|bar| waiting.best >= bar)
+        self.limits.hits > 0 && bar.is_none_or(|bar| best >= bar)
     }
 
-    /// What to do next. `None` when nothing that waits can change the hits;
-    /// tasks that are running may still do so.
+    /// What to do next. `None` when nothing that waits can change the hits; if
+    /// [`Self::is_running`], a task that runs may bring more to do.
     pub fn next_task(&mut self) -> Option<Task> {
-        let waiting = self.waiting.iter().enumerate();
-        let (at, _) = waiting.max_by_key(|(_, waiting)| (waiting.best, Reverse(waiting.file)))?;
-        if !self
-            .waiting
-            .get(at)
-            .is_some_and(|waiting| self.is_useful(waiting))
-        {
+        // The newest file answers most phrases, so it goes first, alone.
+        let is_known = |file: &File| file.units.is_some() || file.failed;
+        if !self.running.is_empty() && !self.files.iter().any(is_known) {
             return None;
         }
+        let waiting = self.waiting.iter().enumerate();
+        let best = waiting.max_by_key(|(_, waiting)| (waiting.best, Reverse(waiting.file)));
+        let (at, _) = best.filter(|(_, waiting)| self.is_useful(waiting.best))?;
         let mut next = self.waiting.swap_remove(at);
         if let Work::Read(units) = &mut next.work {
             let mut rest = std::mem::take(units);
-            *units = rest.split_off(rest.len().saturating_sub(UNITS));
+            let count = (self.units / 2).clamp(FEWEST, MOST);
+            *units = rest.split_off(rest.len().saturating_sub(count));
+            self.units += units.len();
             self.wait(next.file, next.best.0, rest);
         }
-        self.running += 1;
-        let full = self.hits.len() >= self.limits.hits;
+        self.tasks += 1;
+        self.running.push((self.tasks, next.best));
+        let is_full = self.hits.len() >= self.limits.hits;
+        let id = self.files.get(next.file).map_or(0, |file| file.extent.id);
         Some(Task {
+            waits: Arc::downgrade(&self.waits),
+            number: self.tasks,
             query: self.query.clone(),
             wanted: Wanted {
                 hits: self.limits.hits,
-                above: self.hits.last().filter(|_| full).map(|hit| hit.rank),
+                above: self.hits.last().filter(|_| is_full).map(|hit| hit.rank),
                 below: self.limits.below,
                 agreeing: next.best.0,
+                file: id,
             },
-            id: self.files.get(next.file).map_or(0, |file| file.extent.id),
+            id,
             file: next.file,
             work: next.work,
         })
@@ -305,10 +342,11 @@ impl Hunt {
 
     /// Takes in what came of a task.
     pub fn done(&mut self, done: Done) {
-        self.running = self.running.saturating_sub(1);
+        self.running.retain(|(number, _)| *number != done.number);
         let Some(file) = self.files.get_mut(done.file) else {
             return;
         };
+        let is_lost = file.failed;
         let is_signed = self.query.has_signs();
         let count = if is_signed && done.agreeing {
             &mut file.signed
@@ -329,6 +367,10 @@ impl Hunt {
                 self.wait(done.file, false, all);
             }
         }
+        if !is_lost {
+            let left = done.gained.left.into_iter().rev().collect();
+            self.wait(done.file, done.agreeing, left);
+        }
         if !done.gained.hits.is_empty() {
             self.hits.extend(done.gained.hits);
             self.hits.sort_by_key(|hit| Reverse(hit.rank));
@@ -336,21 +378,20 @@ impl Hunt {
         }
     }
 
-    /// Says that a task failed: its file is left out from now on. The search is
+    /// Says that the task failed: its file is left out from now on. The search is
     /// then complete only if the file could not have changed the hits.
-    pub fn failed(&mut self, id: u64) {
-        self.running = self.running.saturating_sub(1);
-        for file in &mut self.files {
-            file.failed |= file.extent.id == id;
+    pub fn failed(&mut self, task: &Task) {
+        self.running.retain(|(number, _)| *number != task.number);
+        if let Some(file) = self.files.get_mut(task.file) {
+            file.failed = true;
         }
-        let files = &self.files;
-        let is_whole = |waiting: &Waiting| files.get(waiting.file).is_some_and(|file| !file.failed);
-        self.waiting.retain(is_whole);
+        self.waiting.retain(|waiting| waiting.file != task.file);
     }
 
-    /// Whether tasks were given out whose result is not known.
+    /// Whether a task was given out whose result can still change the hits, or
+    /// bring more to do.
     pub fn is_running(&self) -> bool {
-        self.running > 0
+        self.running.iter().any(|(_, best)| self.is_useful(*best))
     }
 
     /// The best hits so far, the best first.
@@ -358,21 +399,11 @@ impl Hunt {
         &self.hits
     }
 
-    /// Whether [`Self::hits`] is final.
+    /// Whether [`Self::hits`] is final. Tasks may still run, for nothing.
     pub fn is_complete(&self) -> bool {
-        let failed = self
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| file.failed);
-        let mut lost = failed.map(|(number, file)| Waiting {
-            best: (true, file.extent.last),
-            file: number,
-            work: Work::LookUp,
-        });
-        !self.is_running()
-            && !self.waiting.iter().any(|waiting| self.is_useful(waiting))
-            && !lost.any(|lost| self.is_useful(&lost))
+        let is_useful = |waiting: &Waiting| self.is_useful(waiting.best);
+        let is_lost = |file: &File| file.failed && self.is_useful((true, file.extent.last));
+        !self.is_running() && !self.waiting.iter().any(is_useful) && !self.files.iter().any(is_lost)
     }
 
     /// About how many more lines hold the phrase, and whether that was counted.

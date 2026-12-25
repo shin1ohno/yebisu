@@ -112,6 +112,9 @@ pub struct Extractor {
     top: usize,
     /// Since when the program is drawing its text again.
     redraw: Option<Moment>,
+    /// When the core or the recorder drew everything. The drawing goes on in the
+    /// output of the same moment, a screen at a time.
+    painted: Option<Moment>,
     /// Rows scrolled off the top so far.
     scrolled: u64,
     panes: Panes,
@@ -145,6 +148,7 @@ impl Extractor {
             shown: vec![Shown::default()],
             top: 1,
             redraw: None,
+            painted: None,
             scrolled: 0,
             panes: Panes::default(),
             news: News::new(),
@@ -165,8 +169,14 @@ impl Extractor {
         let whole = self.drawn && entry.seq == self.next;
         self.next = entry.seq.saturating_add(1);
         self.wait(entry.at, false);
+        self.painted = self.painted.filter(|painted| *painted == entry.at);
         match &entry.event {
-            Event::Output(bytes) => self.apply(bytes, place, sink),
+            Event::Output(bytes) => {
+                self.apply(bytes, place, sink);
+                if self.painted.is_some() && self.dirty {
+                    self.look(entry.at);
+                }
+            }
             // A keyframe repeats what the entries before it drew.
             Event::Paint {
                 reason: PaintReason::Keyframe,
@@ -175,7 +185,11 @@ impl Extractor {
             Event::Paint { bytes, .. } => {
                 self.begin(place);
                 self.tap.restart();
+                self.painted = Some(entry.at);
                 self.apply(bytes, place, sink);
+                if self.dirty {
+                    self.look(entry.at);
+                }
             }
             Event::Size { cols, rows } => {
                 self.begin(place);
@@ -344,9 +358,10 @@ impl Extractor {
         let clears: Vec<usize> = passing.clears.iter().map(|at| kept + at).collect();
         let torn = passing.torn;
         passing.reset();
-        let redraw = self.redraw.is_some();
+        let redraw = self.redraw.is_some() || self.painted.is_some();
         if cleared {
-            self.redraw = Some(self.last.at);
+            // A drawing is whole: what passes in it does not pass again.
+            self.redraw = self.painted.is_none().then_some(self.last.at);
             new[0] = Shown::default();
         }
         let look = Look {

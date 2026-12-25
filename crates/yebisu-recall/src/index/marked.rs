@@ -33,30 +33,45 @@ fn has_sign(text: &str) -> bool {
     memchr2(b'>', b'|', text.as_bytes()).is_some() || !text.is_ascii() && text.contains(is_sign)
 }
 
-/// Marks what was dropped between two characters: the first sign and the last.
-/// A person may type only a part of a row of them.
-fn mark_gap(gap: &str, out: &mut String) {
-    let mut signs = gap.chars().filter_map(sign);
-    out.extend(signs.next());
-    out.extend(signs.next_back());
-}
-
-/// Folds `text` with its signs marked, and appends it to `out`.
+/// Folds `text` with its signs marked, and appends it to `out`: of what was
+/// dropped between two characters, the first sign and the last. A person may
+/// type only a part of a row of them.
 pub(super) fn mark(text: &str, out: &mut String) {
     if !has_sign(text) {
         return fold(text, out);
     }
+    with_gaps(text, out, |gap, out| {
+        let mut signs = gap.chars().filter_map(sign);
+        out.extend(signs.next());
+        out.extend(signs.next_back());
+    });
+}
+
+/// Appends `text` as it folds when every sign is kept. `folded` is what it folds
+/// to without them.
+pub(super) fn keep_signs(text: &str, folded: &str, out: &mut String) {
+    if !has_sign(text) {
+        return out.push_str(folded);
+    }
+    with_gaps(text, out, |gap, out| {
+        out.extend(gap.chars().filter_map(sign));
+    });
+}
+
+/// Folds `text`; `mark` says something of all that was dropped between two
+/// characters.
+fn with_gaps(text: &str, out: &mut String, mark: impl Fn(&str, &mut String)) {
     let normal = normalize(text);
     // Where the character before this one ended in `text`.
     let mut from = 0;
     for (at, c) in normal.text.char_indices() {
         let (start, end) = normal.back.get(at).copied().unwrap_or_default();
         // Characters that came out of one have nothing between them.
-        mark_gap(text.get(from..start as usize).unwrap_or_default(), out);
+        mark(text.get(from..start as usize).unwrap_or_default(), out);
         out.push(c);
         from = end as usize;
     }
-    mark_gap(text.get(from..).unwrap_or_default(), out);
+    mark(text.get(from..).unwrap_or_default(), out);
 }
 
 /// Marked text without its marks for signs.
@@ -65,8 +80,9 @@ pub(super) fn unmark(marked: &str, out: &mut String) {
 }
 
 /// The last `most` characters of the text at the end of `marked`, with the marks
-/// around them.
-pub(super) fn tail(marked: &str, most: usize) -> &str {
+/// around them: the first and the last between two characters, for any number of
+/// rows may hold nothing but signs.
+pub(super) fn tail(marked: &str, most: usize) -> String {
     let mut left = most;
     let mut start = marked.len();
     for (at, c) in marked.char_indices().rev() {
@@ -78,7 +94,17 @@ pub(super) fn tail(marked: &str, most: usize) -> &str {
         }
         start = at;
     }
-    &marked[start..]
+    let mut out = String::new();
+    let mut was_mark = false;
+    let mut rest = marked[start..].chars().peekable();
+    while let Some(c) = rest.next() {
+        let is_between = was_mark && rest.peek().copied().is_some_and(is_mark);
+        was_mark = is_mark(c);
+        if !(was_mark && is_between) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

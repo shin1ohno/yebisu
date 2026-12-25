@@ -83,6 +83,7 @@ impl<O: Observer> Tap<O> {
         }
         grid.cursor.point.column = Column(end.min(last));
         grid.cursor.input_needs_wrap = end > last;
+        self.changed(line..line + 1);
         count
     }
 
@@ -108,6 +109,7 @@ impl<O: Observer> Tap<O> {
             self.term.grid_mut()[Line(line)][last]
                 .flags
                 .insert(Flags::WRAPLINE);
+            self.changed(line..line + 1);
             self.up(Op::ScrollLost, region.start, count);
             Handler::scroll_up(&mut self.term, count);
             let grid = self.term.grid_mut();
@@ -117,6 +119,7 @@ impl<O: Observer> Tap<O> {
                     grid[Line(new)][last].flags.insert(Flags::WRAPLINE);
                 }
             }
+            self.changed(region.clone());
         }
         self.jumps += 1;
         left / in_row * in_row

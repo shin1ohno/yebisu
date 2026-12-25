@@ -52,7 +52,12 @@ impl Set {
         }
     }
 
-    fn set(&mut self, at: usize) {
+    pub fn has(&self, at: usize) -> bool {
+        let word = self.words.get(at / 64).copied().unwrap_or(0);
+        word >> (at % 64) & 1 == 1
+    }
+
+    pub fn set(&mut self, at: usize) {
         if let Some(word) = self.words.get_mut(at / 64) {
             *word |= 1 << (at % 64);
         }

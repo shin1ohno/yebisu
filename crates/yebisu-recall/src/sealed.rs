@@ -250,6 +250,39 @@ fn seal_as(kind: Kind, key: &Key, label: &str, plain: &[u8]) -> Result<Vec<u8>> 
     Ok(out)
 }
 
+/// [`seal`] for `parts` that follow one another, a block at a time, so that a
+/// large file is never whole in memory once more.
+pub fn seal_to(
+    key: &Key,
+    label: &str,
+    parts: &[&[u8]],
+    put: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+) -> Result<()> {
+    let (cipher, header) = Cipher::create(Kind::File, key, label)?;
+    put(&header)?;
+    let mut block = Vec::with_capacity(BLOCK);
+    let mut sealed = Vec::with_capacity(BLOCK + TAG);
+    let mut number = 0;
+    for part in parts {
+        let mut part = *part;
+        while !part.is_empty() {
+            if block.len() == BLOCK {
+                sealed.clear();
+                cipher.seal(counted(number), number, false, &block, &mut sealed)?;
+                put(&sealed)?;
+                block.clear();
+                number += 1;
+            }
+            let (now, after) = part.split_at(part.len().min(BLOCK - block.len()));
+            block.extend_from_slice(now);
+            part = after;
+        }
+    }
+    sealed.clear();
+    cipher.seal(counted(number), number, true, &block, &mut sealed)?;
+    Ok(put(&sealed)?)
+}
+
 /// Bytes that can be read at any place, such as a file.
 pub trait ReadAt {
     /// Reads up to `buf.len()` bytes from `offset`; 0 means the end.

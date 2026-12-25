@@ -242,3 +242,27 @@ fn too_many_gaps_grow_together() {
     let last = Moment(2_000 + (3 * MAX_GAPS as u64 - 1) * 10 + 5);
     assert_eq!(history.gaps.last().map(|gap| gap.to), Some(last));
 }
+
+/// The history in front of a drawing is stored as output of the same moment. The
+/// program did not print it then, and what it drew before the recording began is
+/// not of this night.
+#[test]
+fn a_drawing_that_goes_on_is_no_output() {
+    let paint = |reason| Event::Paint {
+        reason,
+        bytes: b"old rows\r\n".to_vec(),
+    };
+    let again = history(&[
+        (500_000, 7, paint(PaintReason::AttachedAgain)),
+        (500_000, 8, text("more old rows\r\n")),
+        (500_001, 9, text("a new one")),
+    ]);
+    let shown: Vec<u64> = again.shown.iter().map(|one| one.first.seq).collect();
+    assert_eq!(shown, [9]);
+    let first = history(&[
+        (2_000, 0, paint(PaintReason::Attached)),
+        (2_000, 1, text("more old rows\r\n")),
+        (2_001, 2, text("a new one")),
+    ]);
+    assert_eq!(first.old.map(|old| old.seq), Some(1));
+}

@@ -128,6 +128,8 @@ pub struct Health {
     pub alive_at: Option<Moment>,
     pub terminals: u32,
     pub paused: u32,
+    /// Which those are, as far as their number is sensible.
+    pub paused_terminals: Vec<TerminalUid>,
     /// Losses the journal declares in the last 24 hours.
     pub gaps_today: u32,
     pub stored_bytes: u64,

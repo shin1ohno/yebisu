@@ -73,8 +73,8 @@ fn a_forgotten_terminal_leaves_no_trace() {
     assert!(without == build(&rest));
     assert!(!without.windows(16).any(|bytes| bytes == [3; 16]));
     let file = open(std::slice::from_ref(&without));
-    let marked = "quetzalcoatl";
-    let (grams, _) = ok(file[0].candidates(marked));
+    let query = some(Query::new("quetzalcoatl"));
+    let (grams, _) = ok(file[0].candidates(&query.0));
     assert!(grams.is_empty());
     assert!(ok(rewrite(&file, |_| false)).is_none());
 }
@@ -113,6 +113,16 @@ fn a_builder_says_when_a_file_is_large_enough() {
     ok(builder.push(Origin::Core, &line));
     let results: Vec<_> = (0..3).map(|_| builder.push(Origin::Core, &line)).collect();
     assert!(matches!(results[2], Err(Error::TooLarge { .. })));
+}
+
+/// Whatever goes wrong while a file is made: nobody gets one that does not open.
+#[test]
+fn a_file_that_does_not_open_is_an_error() {
+    let mut builder = ok(Builder::new());
+    let line = line(1, 0, 0, &"words ".repeat(3_000), false);
+    ok(builder.push(Origin::Core, &line));
+    builder.units[0].lines = u32::MAX;
+    assert!(builder.finish().is_err());
 }
 
 #[test]
@@ -158,4 +168,23 @@ fn frequent_grams_are_told_from_the_others() {
     assert!(stems.iter().all(|stem| frequent.has(*stem)));
     assert!(!frequent.has(5) || stems.contains(&5));
     assert!(!Frequent::new(&[]).has(0));
+}
+
+/// What a program prints cannot make a file that nobody can open.
+#[test]
+fn rows_of_signs_cost_nobody_the_file() {
+    let mut lines: Lines = (0..900)
+        .map(|at| line(2, at, at, &format!("work of another terminal {at}"), false))
+        .map(|line| (Origin::Core, line))
+        .collect();
+    let rows = (0..80_000).map(|at| line(1, 50, 9, "||", at < 79_999));
+    lines.extend(rows.map(|line| (Origin::ClaudeRecord, line)));
+    lines.push((Origin::ClaudeRecord, line(1, 60, 10, "> the end", false)));
+    let file = build(&lines);
+    let files = open(std::slice::from_ref(&file));
+    let found = |typed: &str| search_all(&files[0], &some(Query::new(typed))).hits;
+    assert_eq!(found("work of another terminal").len(), 900);
+    assert!(found("> the end")[0].rank.agrees);
+    let without = some(ok(rewrite(&files, |stream| stream.uid != uid(1))));
+    assert!(without == build(&lines[..900]));
 }

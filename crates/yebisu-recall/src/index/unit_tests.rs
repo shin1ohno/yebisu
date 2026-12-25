@@ -32,7 +32,7 @@ fn a_unit_comes_back() {
     );
     assert_eq!((unit.line(4), unit.goes(4)), ("", Goes::Ends));
     let mut folded = Folded::default();
-    unit.fold(&mut folded);
+    ok(unit.fold(&mut folded));
     assert_eq!((folded.text.as_str(), folded.own), ("でa検索の\nend", 3));
     let parts: Vec<&str> = folded
         .lines
@@ -60,7 +60,7 @@ fn damage_is_an_error_or_another_text() {
         }
         if let Ok(unit) = Unit::read(content, 4, Moment(900)) {
             let mut folded = Folded::default();
-            unit.fold(&mut folded);
+            ok(unit.fold(&mut folded));
             assert_eq!(folded.lines.len(), 4);
             assert!(
                 folded

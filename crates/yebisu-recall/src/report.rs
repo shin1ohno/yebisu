@@ -393,13 +393,22 @@ pub struct Missing {
     pub cause: GapCause,
     pub from: Moment,
     pub to: Moment,
-    /// How many stretches this stands for, and their length in milliseconds.
+    /// How many stretches this stands for, and their length in milliseconds;
+    /// that of the longest where terminals began just before they were recorded.
     pub stretches: u32,
     pub ms: u64,
     /// Lines known to be lost; `None` when nobody can tell.
     pub lines: Option<u64>,
     /// The terminals concerned; empty for the whole host.
     pub uids: Vec<TerminalUid>,
+}
+
+impl Missing {
+    /// Whether it stands for terminals that were recorded less than a second after
+    /// they began: all of the night share one line.
+    pub fn is_late_start(&self) -> bool {
+        self.cause == GapCause::BeforeRecording && self.ms < night::LATE_MS
+    }
 }
 
 /// A terminal that started others, and how their tasks stand.

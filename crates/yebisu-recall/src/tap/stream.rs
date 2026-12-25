@@ -15,6 +15,9 @@ const MAX_SEQUENCE: usize = 8 << 10;
 /// Bytes of one held update, as in `vte`; a longer one shows as it arrives.
 const MAX_HELD: usize = 2 << 20;
 
+/// Bytes of the numbers of a sequence that is taken in one go.
+const MAX_SIMPLE: usize = 64;
+
 const ESC: u8 = 0x1b;
 const BEGIN_UPDATE: &[u8] = b"\x1b[?2026h";
 pub(crate) const END_UPDATE: &[u8] = b"\x1b[?2026l";
@@ -260,19 +263,21 @@ impl Stream {
     }
 
     fn valid<O: Observer>(&mut self, tap: &mut Tap<O>, text: &str) {
-        if tap.origins.is_none() {
-            self.parser.advance(tap, text.as_bytes());
-            return;
-        }
-        let mut utf8 = [0; 4];
-        for character in text.chars() {
-            if character.is_control() {
-                let encoded = character.encode_utf8(&mut utf8).as_bytes();
-                self.parser.advance(tap, encoded);
-                advance(tap, encoded.len());
-            } else {
-                print(tap, character, character.len_utf8());
+        let mut rest = text;
+        while let Some(first) = rest.chars().next() {
+            let mut length = tap.print_plain(rest);
+            if length == 0 {
+                // One character in the parser's way, or a line end.
+                length = first.len_utf8();
+                match first {
+                    '\r' => Handler::carriage_return(tap),
+                    '\n' => Handler::linefeed(tap),
+                    _ if first.is_control() => self.parser.advance(tap, &rest.as_bytes()[..length]),
+                    _ => Handler::input(tap, first),
+                }
+                advance(tap, length);
             }
+            rest = &rest[length..];
         }
     }
 
@@ -285,6 +290,13 @@ impl Stream {
     }
 
     fn inside<'a, O: Observer>(&mut self, tap: &mut Tap<O>, bytes: &'a [u8]) -> &'a [u8] {
+        if self.state == State::Ground
+            && let Some(length) = simple(bytes)
+        {
+            self.parser.advance(tap, &bytes[..length]);
+            advance(tap, length);
+            return &bytes[length..];
+        }
         let mut from = 0;
         for (at, &byte) in bytes.iter().enumerate() {
             let was = self.state;
@@ -343,6 +355,21 @@ impl Stream {
         advance(tap, bytes.len());
         &[]
     }
+}
+
+/// The length of the control sequence at the start of `bytes`, if it is whole and
+/// one that only the parser has to see: a colour, a movement, an erasure.
+fn simple(bytes: &[u8]) -> Option<usize> {
+    let rest = bytes.strip_prefix(b"\x1b[")?;
+    let is_number = |byte: &u8| matches!(byte, b'0'..=b'9' | b';' | b':');
+    let end = rest.iter().take(MAX_SIMPLE).position(|b| !is_number(b))?;
+    match rest[end] {
+        b'A'..=b'D' | b'G' | b'H' | b'K' | b'X' | b'd' | b'f' | b'm' | b'r' => {}
+        // `CSI 22 J` is not one of them.
+        b'J' if end <= 1 => {}
+        _ => return None,
+    }
+    Some(end + 3)
 }
 
 /// Prints one character that `bytes` bytes stand for, from the current offset.

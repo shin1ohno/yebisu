@@ -14,7 +14,7 @@ use super::{
     BAD, Source,
     bits::{List, Set},
     gram::STEM_BITS,
-    unit::{LEAST, MOST},
+    unit::{LEAST, LINES, MOST},
 };
 use crate::{
     Error, Result,
@@ -26,13 +26,23 @@ const WHAT: &str = "index file";
 const MARK: [u8; 4] = *b"YRIX";
 const VERSION: u8 = 1;
 pub(super) const FOOT: usize = 4 + 4 + 1 + 4;
-/// Bytes of a directory. One of a full file takes about half a megabyte.
-const MAX_DIRECTORY: u64 = 32 << 20;
+/// Bytes of a directory. One of a full file takes about a quarter of a megabyte,
+/// one with as many units, streams and stems as there may be about nine.
+const MAX_DIRECTORY: u64 = 10 << 20;
 /// Units of a file: 64 MB of text have about 7,000.
-pub(super) const MAX_UNITS: usize = 1 << 18;
+pub(super) const MAX_UNITS: usize = 1 << 17;
+/// Every unit of a file with no more units is read on every search, which takes
+/// a few milliseconds; lists would take more room than its text.
+pub(super) const SMALL: usize = 32;
+/// Frequent stems of a file: a full one has about 16,000.
+pub(super) const MAX_FREQUENT: usize = 1 << 19;
 /// Bytes of text of a file, places included. It bounds what one search unpacks.
 pub(super) const MAX_TEXT: u64 = 256 << 20;
-const MAX_BUCKET: u64 = 1 << 20;
+/// Bytes at which a bucket ends. Each has as many, but the last.
+pub(super) const BUCKET: usize = 2 << 10;
+const MAX_BUCKET: u64 = 64 << 10;
+/// Its last list may take a bit for each unit.
+const _: () = assert!(BUCKET + MAX_UNITS / 8 + 16 < MAX_BUCKET as usize);
 /// Bytes of a bucket's checksum.
 pub(super) const SUM: usize = 4;
 
@@ -135,7 +145,7 @@ impl Directory {
             return Err(BAD);
         }
         let mut from = Reader::new(&directory);
-        let read = Self::parse(&mut from)?;
+        let read = Self::parse(&mut from, start)?;
         if from.is_empty() && u64::from(read.end) == start {
             Ok(read)
         } else {
@@ -143,10 +153,11 @@ impl Directory {
         }
     }
 
-    fn parse(from: &mut Reader<'_>) -> Result<Self> {
+    /// `end` is where the directory starts.
+    fn parse(from: &mut Reader<'_>, end: u64) -> Result<Self> {
         let mut read = Self::default();
         // Each count is bounded by the least that one of its things takes.
-        for _ in 0..from.count(from.remaining() / 17, WHAT)? {
+        for _ in 0..from.count(MAX_UNITS.min(from.remaining() / 17), WHAT)? {
             let uid = TerminalUid(from.array(WHAT)?);
             read.streams.push((uid, origin(from.byte(WHAT)?)?));
         }
@@ -155,17 +166,19 @@ impl Directory {
         }
         read.read_units(from)?;
         read.sort_units()?;
-        let count = from.count(from.remaining(), WHAT)?;
+        let count = from.count(MAX_FREQUENT, WHAT)?;
         read.frequent.reserve_exact(count);
         read.read_rising(from, count, STEM_BITS, |read, stem, _| {
             read.frequent.push(stem);
             Ok(())
         })?;
-        let count = from.count(from.remaining() / 2, WHAT)?;
+        let room = end.saturating_sub(u64::from(read.end)) as usize;
+        let count = from.count(room.div_ceil(BUCKET), WHAT)?;
         read.buckets.reserve_exact(count);
         read.read_rising(from, count, STEM_BITS + 1, |read, key, from| {
             let bytes = from.number(WHAT)?;
-            if bytes > MAX_BUCKET {
+            let is_short = |last: &Bucket| ((read.end - last.at) as usize) < BUCKET;
+            if bytes > MAX_BUCKET || read.buckets.last().is_some_and(is_short) {
                 return Err(BAD);
             }
             read.buckets.push(Bucket { key, at: read.end });
@@ -216,6 +229,7 @@ impl Directory {
             if unpacked as usize > MOST
                 || text > MAX_TEXT
                 || lines > unpacked / LEAST as u32
+                || lines as usize > LINES
                 || stream as usize >= self.streams.len()
                 || number as usize >= count
             {

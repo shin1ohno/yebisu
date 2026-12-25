@@ -19,6 +19,13 @@ pub fn render(report: &Report, offset: i32) -> String {
     out
 }
 
+/// What a statement says; terminals are named as in `report`.
+pub fn fact(report: &Report, fact: &Fact, offset: i32) -> String {
+    let mut text = Page { report, offset }.fact(fact);
+    text.retain(|c| !words::is_unsafe(c));
+    text
+}
+
 struct Page<'a> {
     report: &'a Report,
     offset: i32,
@@ -373,6 +380,19 @@ impl Page<'_> {
                 lines,
                 uids,
             } = one;
+            if one.is_late_start() {
+                writeln!(
+                    out,
+                    "* {} began up to {ms} ms before {} recorded",
+                    many(*stretches, "terminal"),
+                    if *stretches == 1 {
+                        "it was"
+                    } else {
+                        "they were"
+                    },
+                )?;
+                continue;
+            }
             write!(out, "* {} to {}", self.clock(*from), self.clock(*to))?;
             if *stretches > 1 {
                 write!(
@@ -435,7 +455,8 @@ impl Page<'_> {
     }
 }
 
-fn heading(row: &Row) -> &'static str {
+/// The title above the rows of this one's kind.
+pub fn heading(row: &Row) -> &'static str {
     match row.outcome {
         Outcome::Unwatched => "NOBODY SUPERVISED",
         Outcome::Waits => "WAITS FOR YOU",
@@ -460,7 +481,8 @@ fn silence(why: Silence) -> &'static str {
     }
 }
 
-fn why_missing(cause: GapCause) -> &'static str {
+/// Why nothing was recorded.
+pub fn why_missing(cause: GapCause) -> &'static str {
     match cause {
         GapCause::BeforeRecording => "it ran before the recording began",
         GapCause::RecorderDown => "the recorder was not running",
@@ -493,7 +515,8 @@ fn listed(names: &[String]) -> String {
     }
 }
 
-fn length(ms: u64) -> String {
+/// How long something took, to the minute.
+pub fn length(ms: u64) -> String {
     let minutes = ms.saturating_add(MINUTE_MS / 2) / MINUTE_MS;
     match (minutes / 60, minutes % 60) {
         (0, 0) => format!("{} s", ms / 1000),

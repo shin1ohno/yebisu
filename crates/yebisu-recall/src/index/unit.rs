@@ -8,7 +8,7 @@
 //! text     of all lines, one after the other
 //! ```
 //!
-//! Numbers are LEB128. A line above 8 KiB is several lines here, each with
+//! Numbers are LEB128. A line above [`PIECE`] is several lines here, each with
 //! [`Goes::On`] but the last.
 
 use super::{BAD, marked};
@@ -18,6 +18,20 @@ use std::ops::Range;
 const WHAT: &str = "index file";
 /// Bytes a unit's content can have.
 pub(super) const MOST: usize = 128 << 10;
+/// Bytes of a line that stay together, as it was shown and as it folds: no line
+/// that a terminal or a session record gives is longer.
+pub(super) const PIECE: usize = 16 << 10;
+/// Bytes of folded text of a full unit, and of text with much that folding
+/// drops. A unit has less before its last line. A reader holds everybody to
+/// that: a few bytes can unpack to 128 KiB and fold to ten times as much.
+pub(super) const FOLDED: usize = 8 << 10;
+pub(super) const TEXT: usize = 32 << 10;
+pub(super) const LINES: usize = 2048;
+/// A unit also ends when it spans more than an hour, unless it holds next to
+/// nothing, and in any case when it spans more than a day. Hits come by their
+/// lines' own moments, and a unit that spans a week is read for every recent one.
+/// Who reads a file relies on all of these: see [`super::IndexFile`].
+pub(super) const HOUR: u64 = 3_600_000;
 /// The least a line takes: a number in each column.
 pub(super) const LEAST: usize = 4;
 
@@ -93,10 +107,15 @@ impl Unit {
         let text = (whole - end as usize).checked_sub(columns).ok_or(BAD)?;
         let text = String::from_utf8(content.split_off(columns + text)).map_err(|_| BAD)?;
         content.drain(..columns);
-        if !read
-            .iter()
-            .all(|(end, _)| text.is_char_boundary(*end as usize))
-        {
+        let mut start = 0;
+        for (end, _) in &read {
+            let end = *end as usize;
+            if !text.is_char_boundary(end) || end - start > PIECE {
+                return Err(BAD);
+            }
+            start = end;
+        }
+        if text.len() > TEXT + PIECE {
             return Err(BAD);
         }
         Ok(Self {
@@ -154,7 +173,7 @@ impl Unit {
     }
 
     /// Folds the lead and the lines into `out`.
-    pub fn fold(&self, out: &mut Folded) {
+    pub fn fold(&self, out: &mut Folded) -> Result<()> {
         out.text.clear();
         out.lines.clear();
         marked::unmark(&self.lead, &mut out.text);
@@ -166,7 +185,11 @@ impl Unit {
             if self.goes(line) == Goes::Ends {
                 out.text.push(marked::END);
             }
+            if out.text.len() - out.own > FOLDED + PIECE {
+                return Err(BAD);
+            }
         }
+        Ok(())
     }
 
     /// The lead and the lines as they are indexed.
@@ -175,17 +198,11 @@ impl Unit {
         out.clear();
         out.push_str(&self.lead);
         for line in 0..self.len() {
-            mark_line(self.line(line), self.goes(line), out);
+            marked::mark(self.line(line), out);
+            if self.goes(line) == Goes::Ends {
+                out.push(marked::END);
+            }
         }
-    }
-}
-
-/// Appends a line as it is indexed.
-#[cfg(feature = "write")]
-pub(super) fn mark_line(text: &str, goes: Goes, out: &mut String) {
-    marked::mark(text, out);
-    if goes == Goes::Ends {
-        out.push(marked::END);
     }
 }
 

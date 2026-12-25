@@ -308,6 +308,36 @@ fn facts_are_those_of_the_moment() {
     assert_eq!(player.facts().ended, None);
 }
 
+/// Every segment says at its start what holds. Nobody has to see that again.
+#[test]
+fn what_is_said_again_is_no_news() {
+    let mut recorder = Recorder::new(10, 2);
+    let facts = || {
+        let status = Status {
+            state: "working".into(),
+            ..Status::default()
+        };
+        [
+            Event::Title("one".into()),
+            Event::Status(Some(Box::new(status))),
+            Event::Foreground(Some(Box::default())),
+        ]
+    };
+    for (at, event) in [10, 20, 30].into_iter().zip(facts()) {
+        recorder.push(at, event);
+    }
+    recorder.key(START.plus(40));
+    for event in facts() {
+        recorder.push(40, event);
+    }
+    recorder.push(50, Event::Status(None));
+    let mut player = player(recorder.finish().0);
+    assert!(player.advance(START.plus(30)).noted);
+    assert!(!player.advance(START.plus(45)).noted);
+    assert!(player.advance(START.plus(50)).noted);
+    assert_eq!(player.facts().title.as_deref(), Some("one"));
+}
+
 /// Four segments: "a" at 1 s, "b" at 11 s, "c" at 21 s, "d" at 31 s.
 fn four() -> Vec<Arc<Segment>> {
     let mut recorder = Recorder::new(10, 2);

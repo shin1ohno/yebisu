@@ -19,14 +19,19 @@
 //! core does as well.
 
 mod handler;
+mod marks;
 #[cfg(test)]
 pub(crate) mod noise;
+mod plain;
 mod repeat;
+mod rest;
 #[cfg(test)]
 pub(crate) mod state;
 mod stream;
 
 pub(crate) use handler::{columns, is_blank};
+pub use marks::{Mark, Marks};
+pub use rest::Resting;
 pub(crate) use stream::END_UPDATE;
 
 use alacritty_terminal::{
@@ -92,11 +97,18 @@ pub enum Op {
 pub trait Observer {
     /// Whether [`Op::Overwrite`] is wanted; it costs time per character.
     const OVERWRITE: bool = false;
+    /// Whether to keep [`Marks`] for it.
+    const MARKS: bool = false;
 
     /// `rows` are rows of `grid`, which still holds the old content. The
     /// cursor is where the program left it. Not every reported row changes:
     /// an erase of three cells reports their whole row.
     fn before(&mut self, op: Op, rows: Range<i32>, grid: &Grid<Cell>);
+
+    /// The same, with the marks of all rows as they are now.
+    fn before_marked(&mut self, op: Op, rows: Range<i32>, grid: &Grid<Cell>, _: &Marks) {
+        self.before(op, rows, grid);
+    }
 }
 
 /// Observes nothing.
@@ -206,6 +218,7 @@ const PLAIN_BG: Color = Color::Named(NamedColor::Background);
 /// started. `None` for a cell that nothing was printed on since it was last
 /// erased. Only a tap made with [`Tap::with_origins`] can be asked: in any
 /// other, a colour of the program would be read as an offset.
+#[inline]
 pub fn origin(cell: &Cell) -> Option<u64> {
     let (Color::Spec(high), Color::Spec(low)) = (cell.fg, cell.bg) else {
         return None;
@@ -248,6 +261,7 @@ impl Pen {
     }
 }
 
+#[inline]
 fn offset_and_pen(high: Rgb, low: Rgb) -> (u64, Pen) {
     let [a, b, c, d, e, f] = [high.r, high.g, high.b, low.r, low.g, low.b];
     let bits = u64::from_be_bytes([0, 0, a, b, c, d, e, f]);
@@ -278,6 +292,7 @@ pub struct Tap<O: Observer> {
     term: Term<Quiet>,
     observer: O,
     shadow: Shadow,
+    marks: Marks,
     history: usize,
     /// The rows that `Term` allocated in advance were given back.
     trimmed: bool,
@@ -302,10 +317,16 @@ impl<O: Observer> Tap<O> {
     pub fn new(cols: u16, rows: u16, history: usize, observer: O) -> Self {
         let dims = Dims::new(cols, rows);
         let history = history.min(MAX_CELLS / dims.cols);
+        let mut marks = Marks::default();
+        if O::MARKS {
+            marks.renew(dims.rows);
+            marks.erase(0..dims.rows as i32, 0);
+        }
         Self {
             term: Self::blank(dims, history),
             observer,
             shadow: Shadow::new(dims),
+            marks,
             history,
             trimmed: false,
             origins: None,
@@ -409,6 +430,7 @@ impl<O: Observer> Tap<O> {
             rows: self.rows(),
         };
         self.term = Self::blank(dims, self.history);
+        self.erased(0..self.lines(), 0);
         self.trimmed = false;
         self.shadow = Shadow::new(dims);
         if let Some(stream) = &mut self.stream {
@@ -458,6 +480,9 @@ impl<O: Observer> Tap<O> {
             point.line = (point.line + pulled).min(Line(dims.rows as i32 - 1));
             point.column = point.column.min(Column(dims.cols - 1));
         }
+        if O::MARKS {
+            self.marks.renew(dims.rows);
+        }
         // After that: it looks at the primary screen, and then a cursor that
         // `Grid::resize` has moved is mirrored as well.
         self.mark_rows_used();
@@ -473,12 +498,22 @@ impl<O: Observer> Tap<O> {
         self.term.grid()
     }
 
+    /// What tells which rows changed, if the observer wants it.
+    pub fn marks(&self) -> &Marks {
+        &self.marks
+    }
+
     pub fn observer(&self) -> &O {
         &self.observer
     }
 
     pub fn observer_mut(&mut self) -> &mut O {
         &mut self.observer
+    }
+
+    /// Shows the observer the screen as it is now.
+    pub fn show<R>(&mut self, see: impl FnOnce(&mut O, &Grid<Cell>, &Marks) -> R) -> R {
+        see(&mut self.observer, self.term.grid(), &self.marks)
     }
 
     pub fn cols(&self) -> usize {
@@ -555,6 +590,7 @@ impl<O: Observer> Tap<O> {
     }
 
     pub(crate) fn grid_mut(&mut self) -> &mut Grid<Cell> {
+        self.changed(0..self.lines());
         self.term.grid_mut()
     }
 
@@ -603,9 +639,40 @@ impl<O: Observer> Tap<O> {
         self.term.grid().cursor.point.line.0
     }
 
+    /// Whoever calls this changes the rows next, or moves them. If that can put
+    /// anything on them, [`changed`](Self::changed) or a sister has to follow.
     fn tell(&mut self, op: Op, rows: Range<i32>) {
         if rows.start < rows.end {
-            self.observer.before(op, rows, self.term.grid());
+            let grid = self.term.grid();
+            self.observer
+                .before_marked(op, rows.clone(), grid, &self.marks);
+            if O::MARKS {
+                self.marks.renumber(rows);
+            }
+        }
+    }
+
+    /// Anything may be on these rows now.
+    fn changed(&mut self, rows: Range<i32>) {
+        if O::MARKS {
+            self.marks.change(rows);
+        }
+    }
+
+    /// Something was printed in the cursor's row, up to where it stands.
+    fn printed(&mut self) {
+        if O::MARKS {
+            let cursor = &self.term.grid().cursor;
+            let (line, column) = (cursor.point.line.0, cursor.point.column.0);
+            let end = column + usize::from(cursor.input_needs_wrap);
+            self.marks.print(line, end);
+        }
+    }
+
+    /// These rows are blank from column `start` on.
+    fn erased(&mut self, rows: Range<i32>, start: usize) {
+        if O::MARKS {
+            self.marks.erase(rows, start);
         }
     }
 
@@ -683,3 +750,7 @@ pub fn row_text(cells: &[Cell], out: &mut String) -> bool {
 #[cfg(test)]
 #[path = "tap_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tap/marks_tests.rs"]
+mod marks_tests;

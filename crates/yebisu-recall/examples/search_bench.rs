@@ -128,7 +128,7 @@ fn run(files: &Files, query: &Query, threads: usize) -> Hunt {
                     now = lock();
                     match done {
                         Some(done) => now.done(done),
-                        None => now.failed(task.file()),
+                        None => now.failed(&task),
                     }
                     ready.notify_all();
                 }

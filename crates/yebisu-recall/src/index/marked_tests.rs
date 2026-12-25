@@ -53,4 +53,26 @@ fn a_tail_stops_at_the_end_of_a_text() {
     assert_eq!(tail("検索の結果>", 2), "結果>");
     assert_eq!(tail("abc\n", 2), "");
     assert_eq!(tail("", 2), "");
+    // Of signs in a row the outer two are left, wherever they stand.
+    assert_eq!(tail("a|>>|b||c>|>", 2), "||b||c>>");
+    assert_eq!(tail("|>|>|", 2), "||");
+}
+
+#[test]
+fn all_signs_can_be_kept() {
+    let kept = |text: &str| {
+        let mut out = String::new();
+        keep_signs(text, &folded(text), &mut out);
+        out
+    };
+    assert_eq!(kept("a >> B >>>| c |"), "a>>b>>>|c|");
+    assert_eq!(kept("─ > か\u{3099} ㍿｜≯"), ">が株式会社|≯");
+    assert_eq!(kept("No sign"), "nosign");
+    let mut text = String::new();
+    for c in ('\0'..=char::MAX).step_by(7) {
+        text.clear();
+        text.extend(['>', c, '|', c, 'x']);
+        let without: String = kept(&text).chars().filter(|c| !is_mark(*c)).collect();
+        assert_eq!(without, folded(&text), "{c:?}");
+    }
 }

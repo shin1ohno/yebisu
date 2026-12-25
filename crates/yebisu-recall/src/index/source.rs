@@ -68,12 +68,12 @@ mod sealed {
             atomic::{AtomicU64, Ordering},
         },
     };
-    use zeroize::Zeroizing;
 
     /// Bytes of a sealed block: what is unsealed at once.
     const BLOCK: u64 = 64 << 10;
 
-    type Block = Arc<Zeroizing<Vec<u8>>>;
+    struct Unsealed(Vec<u8>);
+    type Block = Arc<Unsealed>;
 
     /// Unsealed blocks of any number of files, up to a number of bytes. The next
     /// keystroke asks for most of what the last one asked for.
@@ -126,14 +126,14 @@ mod sealed {
         }
 
         fn put(&self, key: (u64, u64), block: Block) {
-            if block.len() > self.most {
+            if block.0.len() > self.most {
                 return;
             }
             let mut held = self.held();
             let clock = held.clock;
-            held.bytes += block.len();
+            held.bytes += block.0.len();
             if let Some((before, _)) = held.blocks.insert(key, (block, clock)) {
-                held.bytes -= before.len();
+                held.bytes -= before.0.len();
             }
             while held.bytes > self.most {
                 let oldest = held.blocks.iter().min_by_key(|(_, (_, used))| *used);
@@ -141,7 +141,7 @@ mod sealed {
                     break;
                 };
                 if let Some((block, _)) = held.blocks.remove(&key) {
-                    held.bytes -= block.len();
+                    held.bytes -= block.0.len();
                 }
             }
         }
@@ -178,8 +178,7 @@ mod sealed {
             }
             let from = number * BLOCK;
             let len = self.file.len().saturating_sub(from).min(BLOCK);
-            let block = self.file.read_at(from, len as usize)?;
-            let block = Arc::new(Zeroizing::new(block));
+            let block = Arc::new(Unsealed(self.file.read_at(from, len as usize)?));
             self.cache.put(key, Arc::clone(&block));
             Ok(block)
         }
@@ -198,7 +197,7 @@ mod sealed {
             }
             while !out.is_empty() {
                 let block = self.block(at / BLOCK)?;
-                let rest = block.get((at % BLOCK) as usize..).unwrap_or_default();
+                let rest = block.0.get((at % BLOCK) as usize..).unwrap_or_default();
                 let count = rest.len().min(out.len());
                 if count == 0 {
                     return Err(BAD);

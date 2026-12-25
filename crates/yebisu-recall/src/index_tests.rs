@@ -243,9 +243,10 @@ impl Scan {
                 ranks.push(Rank {
                     agrees: signed == phrase || agreeing.contains(&number),
                     at,
-                    seq,
                     uid: *uid,
+                    file: 0,
                     line: number as u64,
+                    seq,
                 });
             }
         }

@@ -2,24 +2,16 @@
 //! was merged is the file that would have been written at once.
 
 use super::{
-    marked::{LEAD, tail},
-    unit::{Goes, Spot, mark_line, write},
+    marked::{END, LEAD, mark, tail},
+    unit::{FOLDED, Goes, HOUR, LINES, PIECE, Spot, TEXT, write},
 };
 use crate::{extract::Line, model::Moment, normal::fold};
 
-/// Bytes of a line that stay together.
-const PIECE: usize = 8 << 10;
-/// Bytes of folded text of a full unit, and of text with much that folding
-/// drops.
-const FOLDED: usize = 8 << 10;
-const TEXT: usize = 32 << 10;
-const LINES: usize = 2048;
-/// A unit ends when it spans more than an hour, unless it holds next to nothing,
-/// and in any case when it spans more than a day. Hits come by their lines' own
-/// moments, and a unit that spans a week is read for every recent one.
-const HOUR: u64 = 3_600_000;
+/// What an hour must hold to be a unit.
 const LITTLE: usize = 1 << 10;
 const DAY: u64 = 24 * HOUR;
+/// No text folds to so many times its bytes.
+const GROWS: usize = 16;
 
 /// A unit, ready to be compressed.
 pub(super) struct Cut {
@@ -36,6 +28,8 @@ pub(super) struct Cutter {
     lead: String,
     /// The lines as they are indexed.
     marked: String,
+    /// And the one that is being added.
+    piece: String,
     text: String,
     lines: Vec<(usize, Goes, Spot)>,
     first: Moment,
@@ -56,8 +50,18 @@ impl Cutter {
             until: line.until,
         };
         let mut rest = line.text.as_str();
+        let mut most = PIECE;
         loop {
-            let (piece, after) = rest.split_at(cut_at(rest));
+            let (piece, after) = loop {
+                let parts = rest.split_at(cut_at(rest, most));
+                self.piece.clear();
+                mark(parts.0, &mut self.piece);
+                // Some characters fold to many, but none to so many (tested).
+                if self.piece.len() <= PIECE || most < PIECE / GROWS {
+                    break parts;
+                }
+                most /= 2;
+            };
             let goes = match (after.is_empty(), line.joins_next) {
                 (false, _) => Goes::On,
                 (true, true) => Goes::Joins,
@@ -92,7 +96,10 @@ impl Cutter {
         self.first = self.first.min(spot.at);
         self.last = self.last.max(spot.at);
         self.text.push_str(text);
-        mark_line(text, goes, &mut self.marked);
+        self.marked.push_str(&self.piece);
+        if goes == Goes::Ends {
+            self.marked.push(END);
+        }
         self.lines.push((text.len(), goes, spot));
         if self.marked.len() >= FOLDED || self.text.len() >= TEXT || self.lines.len() >= LINES {
             take(self.seal());
@@ -117,7 +124,7 @@ impl Cutter {
         self.lead = if ends {
             String::new()
         } else {
-            tail(&self.lead, LEAD).to_owned()
+            tail(&self.lead, LEAD)
         };
         self.marked.clear();
         self.text.clear();
@@ -126,10 +133,11 @@ impl Cutter {
     }
 }
 
-/// Where to cut a long line: before a character that stands for itself, so that
-/// no mark is parted from its letter, and no sign from the character before it.
-fn cut_at(text: &str) -> usize {
-    if text.len() <= PIECE {
+/// Where to cut a line above `most` bytes: before a character that stands for
+/// itself, so that no mark is parted from its letter, and no sign from the
+/// character before it.
+fn cut_at(text: &str, most: usize) -> usize {
+    if text.len() <= most {
         return text.len();
     }
     let stands = |c: char| {
@@ -137,7 +145,7 @@ fn cut_at(text: &str) -> usize {
         fold(c.encode_utf8(&mut [0; 4]), &mut folded);
         !folded.is_empty()
     };
-    let near = text.char_indices().take_while(|(at, _)| *at <= PIECE);
+    let near = text.char_indices().take_while(|(at, _)| *at <= most);
     let end = near.last().map_or(text.len(), |(at, _)| at);
     let mut starts = text[..end].char_indices().rev();
     let good = starts.find(|(_, c)| stands(*c)).map(|(at, _)| at);

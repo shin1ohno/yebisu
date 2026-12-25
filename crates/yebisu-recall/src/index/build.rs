@@ -7,7 +7,7 @@ use super::{
     BAD, IndexFile, Source, Stream,
     bits::pack,
     cut::{Cut, Cutter},
-    directory::{Bucket, Directory, Entry, MAX_TEXT, MAX_UNITS, SUM},
+    directory::{BUCKET, Bucket, Directory, Entry, MAX_FREQUENT, MAX_TEXT, MAX_UNITS, SMALL, SUM},
     gram::{each, stem_of, texts},
     unit::Unit,
 };
@@ -27,13 +27,8 @@ use zstd::bulk::{Compressor, Decompressor};
 /// Bytes of text, places included, at which a file is full.
 pub const FULL: u64 = 64 << 20;
 const LEVEL: i32 = 9;
-/// Every unit of a smaller file is read on every search, which takes a few
-/// milliseconds; lists would take more room than its text.
-const SMALL: usize = 32;
 /// Postings that are sorted at once, 8 bytes each.
 const POSTINGS: u64 = 7 << 19;
-/// Bytes at which a bucket ends.
-pub(super) const BUCKET: usize = 2 << 10;
 
 /// Turns lines into one index file.
 ///
@@ -155,7 +150,9 @@ impl Builder {
         for unit in &mut units {
             unit.stream = names[unit.stream as usize];
         }
-        units.sort_unstable_by_key(|unit| (Reverse(unit.last), unit.stream, Reverse(unit.number)));
+        // As hits are ranked, so that of units that end together the best is read
+        // first.
+        units.sort_unstable_by_key(|unit| Reverse((unit.last, unit.stream, unit.number)));
         let mut out = Vec::with_capacity(self.frames.iter().map(Vec::len).sum());
         for unit in &mut units {
             let frame = std::mem::take(&mut self.frames[unit.at as usize]);
@@ -175,6 +172,9 @@ impl Builder {
             index(&mut directory, &mut out)?;
         }
         directory.write(&mut out)?;
+        // Whoever gets the file may give up what it was made from. So it is
+        // opened once before anybody relies on it.
+        Directory::read(&out)?;
         out.shrink_to_fit();
         Ok(out)
     }
@@ -239,6 +239,7 @@ impl<'a> Texts<'a> {
             }
         })?;
         unique(&mut found);
+        found.truncate(MAX_FREQUENT);
         found.shrink_to_fit();
         Ok(found)
     }

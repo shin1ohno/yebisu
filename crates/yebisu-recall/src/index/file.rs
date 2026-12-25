@@ -3,10 +3,11 @@
 use super::{
     BAD, Source,
     bits::Set,
-    directory::{Directory, Entry, find},
-    gram::wanted,
-    scan::Candidate,
-    unit::{Goes, Unit},
+    directory::{Directory, Entry, SMALL, find},
+    gram::{some_of, wanted},
+    query::Words,
+    scan::{BACK, Candidate},
+    unit::{FOLDED, Goes, HOUR, LINES, TEXT, Unit},
 };
 use crate::{
     Result,
@@ -20,6 +21,11 @@ use std::ops::ControlFlow;
 const FEW: usize = 2;
 /// once so many grams were looked for.
 const ENOUGH: usize = 8;
+/// The least that a unit with enough text folds to. Of what is counted, two bytes
+/// may stand for signs at the start of each line and behind each character.
+const FULL: usize = (FOLDED - 2 * LINES) / 3;
+/// Places before the end of a long phrase whose grams are looked for.
+const PLACES: usize = 24;
 
 /// The text of one terminal, or of one imported session record, in a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,14 +35,15 @@ pub struct Stream {
     /// The first and the last moment of any of its lines.
     pub first: Moment,
     pub last: Moment,
-    /// Lines; one above 8 KiB counts once per 8 KiB.
+    /// Lines; one above 16 KiB counts as several. No terminal and no session
+    /// record gives such a line.
     pub lines: u64,
 }
 
 /// An index file. Its directory is in memory; everything else is read when it
 /// is asked for.
 pub struct IndexFile<S> {
-    source: S,
+    pub(super) source: S,
     pub(super) directory: Directory,
     streams: Vec<Stream>,
 }
@@ -142,12 +149,14 @@ impl<S: Source> IndexFile<S> {
     }
 
     /// The units in which a phrase may end, and those in which its signs may be
-    /// there too, the newest last. `marked` is the end of the phrase.
-    pub(super) fn candidates(&self, marked: &str) -> Result<(Vec<Candidate>, Vec<Candidate>)> {
-        let wanted = wanted(marked, |stem| self.directory.is_frequent(stem));
+    /// there too, the best last.
+    pub(super) fn candidates(&self, words: &Words) -> Result<(Vec<Candidate>, Vec<Candidate>)> {
+        let is_frequent = |stem| self.directory.is_frequent(stem);
+        let wanted = wanted(&words.marked, is_frequent);
         let mut set = Set::full(self.units());
         let mut signed = set.clone();
-        if !self.directory.buckets.is_empty() {
+        // A larger file without lists holds nothing that one can look for.
+        if self.units() > SMALL {
             let mut bucket = Vec::new();
             for (looked, key) in wanted.grams.iter().enumerate() {
                 let left = set.count();
@@ -155,35 +164,92 @@ impl<S: Source> IndexFile<S> {
                 if left == 0 || left <= FEW && looked >= ENOUGH {
                     break;
                 }
-                self.narrow(*key, &mut bucket, &mut set)?;
+                set.and(&self.holding(*key, &mut bucket)?);
+            }
+            // The end of a pasted text may be a common one.
+            let front = some_of(&words.front, PLACES, is_frequent);
+            for (looked, key) in front.iter().enumerate() {
+                let left = set.count();
+                if left <= FEW || looked > left {
+                    break;
+                }
+                let holding = self.holding(*key, &mut bucket)?;
+                set.and(&self.reached(&holding, words.text.len()));
             }
             signed = set.clone();
             for key in &wanted.signs {
                 if signed.count() > 0 {
-                    self.narrow(*key, &mut bucket, &mut signed)?;
+                    signed.and(&self.holding(*key, &mut bucket)?);
                 }
             }
         }
-        // The newest unit has the lowest number.
         let list = |set: Set| -> Result<Vec<Candidate>> {
             let units = set.numbers().map(|id| Ok((self.entry(id)?.last, id)));
             let mut units = units.collect::<Result<Vec<_>>>()?;
+            // The best unit has the lowest number, unless an older version wrote
+            // the file.
             units.reverse();
+            let rank = |(last, id): &Candidate| {
+                let unit = self.directory.units.get(*id as usize);
+                (*last, unit.map(|unit| (unit.stream, unit.number)))
+            };
+            if !units.is_sorted_by_key(rank) {
+                units.sort_unstable_by_key(rank);
+            }
             Ok(units)
         };
         Ok((list(set)?, list(signed)?))
     }
 
-    /// Keeps the units that hold a gram.
-    fn narrow(&self, key: u32, bucket: &mut Vec<u8>, set: &mut Set) -> Result<()> {
+    /// The units that hold a gram.
+    fn holding(&self, key: u32, bucket: &mut Vec<u8>) -> Result<Set> {
         let mut found = None;
         if let Some((at, bytes)) = self.directory.bucket(key) {
             bucket.resize(bytes as usize, 0);
             self.source.read_at(u64::from(at), bucket)?;
             found = find(bucket, key, self.units())?;
         }
-        set.and(&found.unwrap_or_else(|| Set::empty(self.units())));
-        Ok(())
+        Ok(found.unwrap_or_else(|| Set::empty(self.units())))
+    }
+
+    /// The units in which a phrase of so many bytes may end that began in one of
+    /// these.
+    fn reached(&self, units: &Set, bytes: usize) -> Set {
+        let mut reached = Set::empty(self.units());
+        for stream in 0..self.streams.len() {
+            // Units that are still in reach, and full ones that the phrase can
+            // run through.
+            let (mut left, mut through) = (0, 0);
+            let ids = self.directory.units_of(stream);
+            for (at, id) in ids.iter().enumerate() {
+                let id = *id as usize;
+                if units.has(id) {
+                    (left, through) = (BACK + 1, bytes / FULL);
+                } else if left > 0 && self.is_full(id, ids.get(at + 1)) {
+                    match through.checked_sub(1) {
+                        Some(less) => through = less,
+                        // It may still end here.
+                        None => left = 1,
+                    }
+                }
+                if left > 0 {
+                    reached.set(id);
+                    left -= 1;
+                }
+            }
+        }
+        reached
+    }
+
+    /// Whether a unit ended because it had enough folded text, and not for one of
+    /// the other reasons.
+    fn is_full(&self, id: usize, next: Option<&u32>) -> bool {
+        let unit = |id: usize| self.directory.units.get(id);
+        let Some((unit, next)) = unit(id).zip(next.and_then(|next| unit(*next as usize))) else {
+            return false;
+        };
+        let span = unit.last.max(next.last).since(unit.first.min(next.first));
+        span <= HOUR && (unit.lines as usize) < LINES && (unit.unpacked as usize) < TEXT
     }
 
     /// The lines of a stream whose moment is `from`, `to` or between them, in the

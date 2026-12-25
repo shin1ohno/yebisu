@@ -88,6 +88,8 @@ pub(super) struct Stretch {
 pub(super) struct Reader {
     history: History,
     ink: Ink,
+    /// When everything was drawn anew.
+    painted: Option<Moment>,
     last: Option<Place>,
 }
 
@@ -113,6 +115,7 @@ impl Reader {
                 slots: Vec::new(),
             },
             ink: Ink::default(),
+            painted: None,
             last: None,
         }
     }
@@ -135,13 +138,18 @@ impl Reader {
         }
         self.slot(place);
         let history = &mut self.history;
+        // A drawing goes on in the output of the same moment. The program did not
+        // print that now.
+        self.painted = self.painted.filter(|painted| *painted == entry.at);
         match &entry.event {
             Event::Record(record) => {
                 history.known.record = (**record).clone();
                 history.ended = None;
             }
             Event::Output(bytes) => {
-                if self.ink.draws(bytes) {
+                if self.painted.is_some() {
+                    history.old = history.old.map(|_| place);
+                } else if self.ink.draws(bytes) {
                     self.show(place);
                 }
             }
@@ -149,12 +157,16 @@ impl Reader {
             Event::Paint {
                 reason: PaintReason::FellBehind,
                 ..
-            } => self.show(place),
+            } => {
+                self.painted = Some(entry.at);
+                self.show(place);
+            }
             // What it had drawn before the recording began, no later than now.
             Event::Paint {
                 reason: PaintReason::Attached,
                 bytes,
             } => {
+                self.painted = Some(entry.at);
                 if !history.fresh {
                     history.old = Some(place);
                 }
@@ -162,7 +174,11 @@ impl Reader {
                     self.show(place);
                 }
             }
-            Event::Paint { .. } => {}
+            Event::Paint { reason, .. } => {
+                if *reason != PaintReason::Keyframe {
+                    self.painted = Some(entry.at);
+                }
+            }
             Event::Status(status) => {
                 let status = status.as_deref().map(short_status);
                 let known = history.changes.iter().rev().take(4);
