@@ -40,7 +40,7 @@ fn observe(watch: &mut Watch, terminals: &[Terminal]) {
     for _ in 0..500 {
         watch.observe(terminals);
         let kept = watch.seen.iter();
-        let kept = kept.map(|(at, seen)| (at.clone(), seen.kept.clone()));
+        let kept = kept.map(|(at, seen)| (at.clone(), seen.kept()));
         if watch.saved == kept.collect() {
             return;
         }
@@ -164,8 +164,8 @@ fn issue_288_the_record_holds_no_command_of_the_host() {
     let layout = layout.unwrap_or_else(|| panic!("no record"));
     assert!(!layout.to_string().contains("evil"), "{layout}");
     watch.observe(&after());
-    let offer = offers.get("t1").and_then(|offer| offer.command);
-    assert_eq!(offer.as_deref(), Some("claude --continue"));
+    let offer = offers.get("t1").and_then(|offer| offer.command());
+    assert_eq!(offer, Some("claude --continue"));
     // A changed file names no command either.
     let mut forged = layout;
     forged["terminals"]["t2"] = json!({"agent": "rm -rf", "pid": 1});
@@ -271,17 +271,17 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
         ),
     ]));
     watch.observe(&list);
-    let command = |address: &str| offers.get(address).map(|offer| offer.command);
+    let command = |address: &str| offers.get(address).map(|offer| offer.command());
     let offer = offers.get("t1").unwrap_or_else(|| panic!("no offer"));
     assert_eq!(
         (offer.app.as_str(), offer.folder.as_str()),
         ("claude", "/w/app")
     );
-    assert_eq!(offer.command.as_deref(), Some("claude --continue"));
-    assert_eq!(
-        command("t3"),
-        Some(Some("cd -- '/w/my it' && claude --continue".into()))
-    );
+    assert_eq!(offer.command(), Some("claude --continue"));
+    assert_eq!(offers.away("t1"), None, "its shell is where claude was");
+    // Its new shell is in /w/app: Resume names the folder and types nothing.
+    assert_eq!(command("t3"), Some(Some("claude --continue")));
+    assert_eq!(offers.away("t3").as_deref(), Some("/w/my it"));
     assert_eq!(command("t4"), Some(None), "no command is known: text only");
     for none in ["t2", "t5", "t6", "t7"] {
         assert_eq!(offers.get(none), None, "{none}");
@@ -294,33 +294,39 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The host names the folder: one that a shell, whichever it is, could read
-/// as more than a folder is shown and never typed.
+/// The host names the folder: whatever it is, it is shown and never typed.
+/// Without it the command could continue another folder's conversation, so an
+/// offer in another folder says so (`away`).
 #[test]
-fn issue_1568_a_folder_no_shell_may_misread_is_never_typed() {
-    let offer = |folder: &str| Offer::new("claude", folder, "/home/me");
-    for hostile in [
-        // The quoting of sh ends early in fish, and in PowerShell.
+fn issue_1568_a_folder_is_named_and_never_typed() {
+    let root = directory("folder");
+    let (mut watch, offers) = open(&root, "core");
+    for folder in [
+        "/w/app",
+        "/w/日本語 メモ",
+        r"C:\src\app",
         r"/w/x\'; touch owned #",
         "/w/x\u{2019}; touch owned; \u{2019}",
-        "/w/it's",
         "/w/$(touch owned)",
         "/w/`touch owned`",
-        "/w/a\nb",
         "/w/%PATH%",
         "/w/hidden\u{202e}txt",
-        r"C:\",
     ] {
-        let offer = offer(hostile);
-        assert_eq!(offer.command, None, "{hostile}");
-        assert!(!offer.folder.is_empty(), "{hostile} is still named");
+        let run = |app: &str, pid: i32, cwd: &str| {
+            terminals(json!([listed("t1", app, pid, json!({"cwd": cwd}))]))
+        };
+        observe(&mut watch, &run("claude", 100, folder));
+        let shell = |cwd: &str| {
+            let extra = json!({"cwd": cwd, "reason": "stopped_by_restart"});
+            terminals(json!([listed("t1", "", 200, extra)]))
+        };
+        watch.observe(&shell(folder));
+        assert_eq!(offers.away("t1"), None, "{folder}");
+        watch.observe(&shell("/home/me"));
+        let offer = offers.get("t1").unwrap_or_else(|| panic!("{folder}"));
+        assert_eq!(offer.command(), Some("claude --continue"), "{folder}");
+        assert_eq!(offer.folder, folder);
+        assert_eq!(offers.away("t1").as_deref(), Some(folder));
     }
-    for (plain, typed) in [
-        ("/w/app-1.2_x", "/w/app-1.2_x"),
-        ("/w/日本語 メモ", "'/w/日本語 メモ'"),
-        (r"C:\src\app", r"'C:\src\app'"),
-    ] {
-        let wanted = format!("cd -- {typed} && claude --continue");
-        assert_eq!(offer(plain).command, Some(wanted));
-    }
+    let _ = std::fs::remove_dir_all(&root);
 }

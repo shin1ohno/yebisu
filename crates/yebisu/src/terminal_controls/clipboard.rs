@@ -4,6 +4,7 @@ use crate::{
     app::Smoke,
     handoff::Payload,
     handoff_clipboard,
+    paste_notice::NO_INPUT,
     shell::herdr2_frame::core_status_to_sidebar,
     terminal::InputTarget,
     terminal_input::{Destination, GeneratedInput},
@@ -195,10 +196,12 @@ impl Smoke {
         self.terminal.input.discard();
         // Explicit Paste resumes input (docs/p8-contract.md, settled P8).
         self.terminal.input.fresh_gesture();
-        self.send_terminal(GeneratedInput {
+        if !self.send_terminal(GeneratedInput {
             destination: stamp.destination,
             event: sheprd_client::protocol::ClientPaneInputEvent::Paste(text),
-        });
+        }) {
+            self.refuse_paste(NO_INPUT, cx);
+        }
         cx.notify();
         true
     }

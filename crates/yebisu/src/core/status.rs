@@ -176,6 +176,8 @@ struct Listing {
     labels: BTreeMap<String, String>,
     /// The live terminals that run Vim (`running::runs_vim`).
     vim: BTreeSet<String>,
+    /// The live terminals with an agent in front (`running::runs_agent`).
+    at_agent: BTreeSet<String>,
     /// The live terminals of the last list.
     live: BTreeSet<String>,
     /// Those of them whose program was lost, and is started again.
@@ -285,7 +287,7 @@ impl StatusMailbox {
 
     /// Remembers the agents of the lists to come at `place`. Before the poll
     /// starts, on the connection's own thread: it reads the last record.
-    pub(super) fn watch_agents(&self, place: super::resume::Place) {
+    pub(crate) fn watch_agents(&self, place: super::resume::Place) {
         let watch = super::resume::Watch::open(place, self.offers.clone());
         *self.agents.lock().unwrap_or_else(PoisonError::into_inner) = Some(watch);
     }
@@ -351,6 +353,15 @@ impl StatusMailbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Whether `address` had an agent in front in the last list.
+    pub(super) fn runs_agent(&self, address: &str) -> bool {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .at_agent
+            .contains(address)
     }
 
     pub(crate) fn runs_vim(&self, address: &str) -> bool {
@@ -510,6 +521,11 @@ impl StatusMailbox {
         listing.vim = terminals
             .iter()
             .filter(|terminal| super::running::runs_vim(terminal))
+            .map(|terminal| terminal.address.clone())
+            .collect();
+        listing.at_agent = terminals
+            .iter()
+            .filter(|terminal| super::running::runs_agent(terminal))
             .map(|terminal| terminal.address.clone())
             .collect();
         listing.views = super::attach::views(terminals);

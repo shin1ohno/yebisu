@@ -248,8 +248,10 @@ fn issue_1683_the_app_is_not_suspended_before_its_mark_is_gone(cx: &mut TestAppC
 #[gpui::test]
 fn issue_1683_a_quit_is_no_crash(cx: &mut TestAppContext) {
     let root = Root::new("quit");
-    let (_view, cx) = start(&root, cx);
+    // The view stays: the app quits with its window open.
+    let _view = start(&root, cx).0;
     root.wait_marked(true);
+    // Through the test's own context: the quit frees the window's.
     cx.quit();
     assert!(!root.marked(), "the process ends when the quit returns");
 }

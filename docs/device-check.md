@@ -875,7 +875,7 @@ Watch the computer's window during every step: nothing there may change its size
 
 | # | Do | Expect |
 |---|---|---|
-| PM1 | Tap the current tab's small map; then close it and press Shift-Command-M | The map opens with every pane at its place and live text; Escape, Close and a tap beside it close it, and typing goes to the same terminal as before |
+| PM1 | Tap the current tab's small map; then close it and press Shift-Command-M | The map opens with every pane at its place and live text; Escape, Done and a tap beside it close it, and typing goes to the same terminal as before |
 | PM2 | In the map tap another tab, then a pane of it | Its panes are live too; the tap goes to that tab and that pane |
 | PM3 | Double-tap the tab's map | The tab's name can be edited; no map stays open |
 | PM4 | Open the map, go to the Home Screen for a minute, come back; then open Settings over it | The text is live again within a second; Settings closes the map |
@@ -893,14 +893,16 @@ Watch the computer's window during every step: nothing there may change its size
 
 | # | Do | Expect |
 |---|---|---|
-| KE1 | Tap ctrl, then c on the software keyboard; tap ctrl twice, then c | `^C` once and the key is no longer lit; then a plain `c` |
-| KE2 | Settings › Key bar, add shift; tap shift and Return, shift and Tab, alt and Delete | Each arrives with its modifier, once; the next Return is a plain one |
+| KE1 | Tap ctrl, then a on the software keyboard; tap ctrl twice, then a | `^A` once and the key is no longer lit; then a plain `a` |
+| KE2 | Settings › Key bar, add shift; tap shift and Tab, then alt and Delete; in Claude Code on Herdr 2 tap shift and Return, then Return | `^[[Z` and `^[^?`, once each; in Claude Code a new line, then the message is sent |
 | KE3 | Tap ctrl, compose `かな` with the Japanese keyboard and confirm it | The word arrives as it is; no letter of it becomes a control key |
-| KE4 | Tap ctrl, go to another pane or another tab, and type c | A plain `c`; the key is not lit |
-| KE5 | Move ctrl into ⋯, tap it there, look at ⋯, type c | ⋯ is lit while the latch waits; `^C` arrives |
+| KE4 | Tap ctrl, go to another pane or another tab, and type a | A plain `a`; the key is not lit |
+| KE5 | Move ctrl into ⋯, tap it there, look at ⋯, type a | ⋯ is lit while the latch waits; `^A` arrives |
 | KE6 | Narrowest window, no keyboard, a tap in the sidebar first: tap `prefix` on the compact row, then `tab` (Shortcut style: Herdr prefix) | The status bar shows the prefix with `…` until the second key; the software keyboard stays down |
 | KE7 | Key editor: type a label, then in turn Escape on a hardware keyboard, Cancel, a tap beside the sheet, another page | `This key is not saved.` under the title each time, above the keyboard; the same again or Discard goes on, Keep editing keeps the text |
 | KE8 | The same with nothing typed | It closes at once |
+| SW1 | … menu, Swipe for arrow keys, at a question of Claude Code: swipe up, down, and hold a swipe for two seconds; then tap, and touch and hold a word | One arrow for each swipe and a repeat while held, nothing scrolls or coasts; the tap raises the keyboard and the held finger selects, as before |
+| SW2 | Tap `Swipe: arrows ✕` in the status bar and swipe | It scrolls again; the mode is also off after a restart of the app |
 
 ## SH1-152
 
@@ -1185,6 +1187,12 @@ device, macOS or iPadOS version, the SHA and each result.
 5. On a Mac (needs herdr-uikit 9d0955f, herdr-uikit pull request 50), type
    some text and press Control+Return at once: the text arrives complete and
    in order, then the Control+Return key. Repeat with Shift+Return.
+
+6. On the iPad with a hardware keyboard and no on-screen one, on a Herdr 2 host
+   (herdr-app#1454): in Claude Code and in Codex type `a`, Shift+Return, `b`:
+   two lines, nothing is sent; Command+V adds the copied text; Return sends.
+   At a bash and a zsh prompt Shift+Return runs the line, and no `;2;13~`
+   appears.
 
 Known limits (herdr-uikit pull request 49):
 
@@ -1566,6 +1574,7 @@ a host of its own once both list a terminal of one address with other processes.
 | W4 | Let an agent finish in the background, both connected, notifications on | One notification |
 | W5 | Save the same Mac with another user | Two host rows |
 | W6 | Read one finished agent in the Inbox, leave another unread, then turn Wi-Fi off and on | Each agent stands once; the read one stays read and the unread one unread over either address; a banner's tap opens the agent over the address that is connected |
+| W7 | With both connected, read one finished agent and delete the address on screen | The agent stays, read, under the other address; no banner comes again |
 
 ## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
 
@@ -1600,3 +1609,21 @@ takes the size of a cell. They do not show the pictures on an iPad.
 | PI4 | Leave the tab and return; then press a key | The text is back, the picture is not; the status says so until the key |
 | PI5 | Leave a program that prints pictures running for ten minutes, app in front | Memory stays bounded; the app is not ended |
 | PI6 | Settings › Display, Pictures in Herdr 2 terminals: Off; open the tab again and repeat PI1; then On and again | Off: no block, `b` right below `a`; On: as PI1 |
+
+## An agent that a host restart ended (herdr-app#99, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Herdr 2: run `claude` in a project's folder in a tab, wait 5 s, restart the host's computer, connect again | The tab is a shell. AGENTS has `claude ended, open to resume` under Unknown, and nothing was typed |
+| R2 | Tap that row, then … › Resume claude | `claude --continue` runs once and the conversation goes on; the row is the agent's own again |
+| R3 | As R1, but `cd /` in the shell before Resume | Nothing is typed; the status line names the project's folder. After `cd` to it Resume works |
+
+## What judging the handled reports left to a device (physical iPad)
+
+Host tests hold what yebisu reports to iPadOS, not what iPadOS makes of it.
+
+| # | Do | Expect |
+|---|---|---|
+| JD1 | With a hardware keyboard, switch between English and Japanese input at a prompt, then move the cursor with the arrow keys and type a line (herdr-app#1752) | The mark of the input language shows at the cursor and goes with it |
+| JD2 | With a hardware keyboard, Option set to Alt, press Option-P in Claude Code (herdr-app#1321) | Its model picker opens; no `π` is typed |
+| JD3 | Dictate a sentence into a prompt with a dictation keyboard of another maker (herdr-app#203, review 13769222693) | The sentence arrives once and whole |

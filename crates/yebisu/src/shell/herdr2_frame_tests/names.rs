@@ -227,3 +227,38 @@ fn issue_208_linked_homes_and_curly_apostrophes_are_named() {
         .map(|folder| names.get(folder).map(String::as_str));
     assert_eq!(named, [Some("~"), Some("~"), Some(notes), Some("deep")]);
 }
+
+/// #130: spaces and parentheses in a folder's name, for a plain folder and
+/// for a checkout below one, with the host's own sh, python3 and git.
+#[cfg(unix)]
+#[test]
+fn issue_130_folders_with_spaces_and_parentheses_get_their_names() -> std::io::Result<()> {
+    let base = std::fs::canonicalize(std::env::temp_dir())?;
+    let root = base.join(format!("yebisu issue (130) {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let plain = root.join("my (test) folder");
+    let checkout = root.join("OneDrive - Company (ACME)/project");
+    let inside = checkout.join("src (old)");
+    std::fs::create_dir_all(&plain)?;
+    std::fs::create_dir_all(&inside)?;
+    let made = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(&checkout)
+        .status()?;
+    assert!(made.success(), "git init");
+    let folders = [&plain, &checkout, &inside].map(|path| path.to_string_lossy().into_owned());
+    let answer = std::process::Command::new("sh")
+        .args(["-c", &command(&folders)])
+        .output()?;
+    std::fs::remove_dir_all(&root)?;
+    assert!(answer.status.success(), "{answer:?}");
+    let names = parse(&answer.stdout);
+    let shown = folders
+        .each_ref()
+        .map(|folder| names.get(folder).map(String::as_str));
+    assert_eq!(
+        shown,
+        [Some("my (test) folder"), Some("project"), Some("project")]
+    );
+    Ok(())
+}

@@ -14,7 +14,8 @@ use crate::{
 };
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, Div, HitboxBehavior, MouseButton, Pixels, Point,
-    Role, Stateful, Task, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::*, px, rgb,
+    Role, Stateful, Task, TouchDragEvent, TouchPhase, Window, canvas, div, point, prelude::*, px,
+    rgb,
 };
 use std::time::Duration;
 use yebisu_parity::key_rows::{
@@ -47,6 +48,16 @@ struct Finger {
     /// The terminal that it presses for: the first one there since the
     /// finger landed (none between two frames).
     destination: Option<Destination>,
+    /// It is on the terminal (`swipe.rs`), not on the drawn key.
+    swipes: bool,
+}
+
+impl QuickState {
+    /// Where in the window the finger is that swipes over the terminal.
+    pub(super) fn swiped(&self) -> Option<Point<Pixels>> {
+        let finger = self.finger.as_ref().filter(|finger| finger.swipes)?;
+        Some(finger.key.origin + point(px(finger.at.0), px(finger.at.1)))
+    }
 }
 
 impl Finger {
@@ -94,7 +105,7 @@ impl Smoke {
         keys: &[Quick],
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !keys.contains(&Quick::Arrows) {
+        if !keys.contains(&Quick::Arrows) && self.shell.frame.quick.swiped().is_none() {
             // The key went from under the finger, and so did the lift.
             self.shell.frame.quick = QuickState::default();
         }
@@ -215,7 +226,7 @@ impl Smoke {
                             window.prevent_default();
                             cx.stop_propagation();
                             let _ = owner.update(cx, |this, cx| {
-                                this.flick_touch(event, bounds, window, cx);
+                                this.flick_touch(event, bounds, false, window, cx);
                             });
                         });
                     },
@@ -226,10 +237,12 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn flick_touch(
+    /// A touch on the arrow key at `bounds`, or on the terminal as one.
+    pub(super) fn flick_touch(
         &mut self,
         event: &TouchDragEvent,
         bounds: Bounds<Pixels>,
+        swipes: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -241,6 +254,7 @@ impl Smoke {
                 key: bounds,
                 at: (0.0, 0.0),
                 destination: now.clone(),
+                swipes,
             });
         }
         let aimed = event.phase != TouchPhase::Cancelled && self.still_aimed(&now);
@@ -278,7 +292,7 @@ impl Smoke {
     /// Whether `event` is of the touch that the arrow key has now.
     fn holds_flick(&self, event: &TouchDragEvent) -> bool {
         let finger = self.shell.frame.quick.finger.as_ref();
-        finger.is_some_and(|finger| finger.start == event.start_position)
+        finger.is_some_and(|finger| !finger.swipes && finger.start == event.start_position)
     }
 
     fn quick_destination(&mut self) -> Option<Destination> {

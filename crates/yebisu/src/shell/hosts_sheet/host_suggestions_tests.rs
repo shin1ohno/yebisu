@@ -270,6 +270,37 @@ fn issue_2076_asking_for_machines_starts_no_server(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Cancel while the files are read: the check for a running Herdr 2 would be
+/// one more connection to the host.
+#[test]
+fn issue_2076_after_a_cancel_the_host_is_not_even_checked() {
+    let root = std::env::temp_dir().join(format!("yebisu-only-stop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    const ONLY: &str = "me@only-stop.invalid";
+    running_only::set(&root, ONLY, true).unwrap_or_else(|e| panic!("{e}"));
+    let checks = Arc::new(Mutex::new(0));
+    let count = checks.clone();
+    let check = move |_: &str| {
+        *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Ok(["default".to_owned()].into())
+    };
+    running_only::fake::answer(ONLY, root.clone(), Arc::new(check));
+    let asker = Asker {
+        host: ONLY.into(),
+        session: Some("default".into()),
+        generation: 1,
+    };
+    let runner: Runner = Arc::new(|_, _, _| Ok(answer()));
+    for (stopped, answered) in [(true, false), (false, true)] {
+        let stop = Arc::new(AtomicBool::new(stopped));
+        let known = ask(&asker, &[], &stop, Some(&runner));
+        assert_eq!(known.answered, answered);
+        let checks = *checks.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(checks, usize::from(!stopped));
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// Without a saved host there is nothing to look on; one that is not
 /// connected is asked for its files alone.
 #[gpui::test]
@@ -409,8 +440,11 @@ fn issue_1761_one_look_gives_one_list(cx: &mut TestAppContext) {
             "DNSName": "work-pro.t.ts.net.", "OS": "macOS", "Online": true,
             "TailscaleIPs": ["100.64.0.7"]}}},
     });
+    // The person calls it "desk" in Herdr; the files have only its address.
+    let named = String::from_utf8_lossy(&answer()).replace(r#""name":"box""#, r#""name":"desk""#);
     view.update(cx, |this, _| {
         sources(this).run = Some(Arc::new(move |_, _| Ok(files.to_string().into_bytes())));
+        sources(this).runner = Some(Arc::new(move |_, _, _| Ok(named.clone().into_bytes())));
     });
     look(cx);
     let rows = view.read_with(cx, |this, _| {
@@ -425,7 +459,7 @@ fn issue_1761_one_look_gives_one_list(cx: &mut TestAppContext) {
     assert_eq!(
         rows,
         [
-            "box: sam@box:2222 [Herdr · online]",
+            "desk: sam@box:2222 [Herdr · online]",
             "lab: me@lab.invalid [SSH config]",
             "work-pro: work-pro.t.ts.net [Tailscale · online]",
         ]

@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -78,6 +79,14 @@ class OldestRuntimeTests(unittest.TestCase):
         step = workflow.split('- name: Launch on the oldest supported iPadOS\n', 1)[1].split('- name:', 1)[0]
         self.assertIn("if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", step)
         self.assertIn('run: just guarded python3 scripts/ios/ci-smoke.py --oldest', step)
+
+    def test_a_run_that_hangs_ends_before_the_job_does(self):
+        workflow = (HERE.parents[1] / '.github/workflows/ci.yml').read_text()
+        step = workflow.split('- name: Launch on the oldest supported iPadOS\n', 1)[1].split('- name:', 1)[0]
+        limit = re.search(r'^ +timeout-minutes: (\d+)$', step, re.M)
+        self.assertIsNotNone(limit, 'without its own limit the job is cancelled and keeps no log')
+        # Main's first two steps took up to 32 of the job's 75 minutes, a slow runner's 40.
+        self.assertLessEqual(int(limit[1]), 75 - 40 - 10)
 
 
 if __name__ == '__main__':

@@ -372,3 +372,54 @@ fn issue_48_an_icon_no_font_has_is_drawn_once_and_the_painter_returns(cx: &mut T
         .size_full()
     });
 }
+
+/// App Store review 2525446159: a joined emoji, one with a variation selector
+/// and a letter with a combining mark are shaped whole, not refused or cut.
+#[gpui::test]
+fn review_2525446159_emoji_and_combined_letters_are_drawn_whole(cx: &mut TestAppContext) {
+    const SYMBOLS: [&str; 4] = ["👩🏽\u{200d}💻", "✈\u{fe0f}", "e\u{301}", "界"];
+    let (_, cx) = cx.add_window_view(|_, _| Empty);
+    let painter = std::rc::Rc::new(std::cell::RefCell::new(TerminalPainter::default()));
+    let drawn = painter.clone();
+    cx.draw(Point::default(), size(px(800.), px(600.)), |_, _| {
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let skip = CellData {
+                    skip: true,
+                    ..cell("")
+                };
+                let cells = SYMBOLS.map(|symbol| [cell(symbol), skip.clone()]).concat();
+                let frame = FrameData {
+                    width: 8,
+                    height: 1,
+                    cells,
+                    cursor: None,
+                    hyperlinks: vec![],
+                    graphics: vec![],
+                };
+                drawn.borrow_mut().paint_frame(
+                    &frame,
+                    bounds.origin,
+                    None,
+                    Ground::Opaque,
+                    10.,
+                    &font("Courier"),
+                    &[],
+                    &[],
+                    None,
+                    None,
+                    window,
+                    cx,
+                );
+            },
+        )
+        .size_full()
+    });
+    let painter = painter.borrow();
+    let mut shaped: Vec<_> = painter.glyphs.iter().map(|(_, symbol, _)| symbol).collect();
+    shaped.sort_unstable();
+    let mut expected = SYMBOLS.map(String::from);
+    expected.sort_unstable();
+    assert_eq!(shaped, expected);
+}

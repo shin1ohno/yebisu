@@ -132,3 +132,71 @@ fn issue_85_escape_then_control_c_types_no_space(cx: &mut TestAppContext) {
         assert_eq!(band, expected, "key band, report_all={report_all}");
     }
 }
+
+/// The host lists the terminal in front with these `fields`, else as a shell.
+fn list(view: &Entity<Smoke>, cx: &mut VisualTestContext, fields: &serde_json::Value) {
+    view.read_with(cx, |this, _| {
+        let front = this.terminal.live.snapshot.as_ref();
+        let front = front.and_then(|shown| shown.focused_pane_id.as_deref());
+        let mut terminal = serde_json::json!({"address": front, "state": "live", "argv": ["zsh"]});
+        if let (Some(terminal), Some(fields)) = (terminal.as_object_mut(), fields.as_object()) {
+            terminal.extend(fields.clone());
+        }
+        let terminal = serde_json::from_value(terminal);
+        let terminal = terminal.unwrap_or_else(|error| panic!("{error}"));
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("no core"));
+        core.statuses_mailbox().publish_list(&[terminal]);
+    });
+}
+
+/// Typing, Return, Shift-Return, Option-Return and Command-V with a hardware
+/// keyboard, the on-screen one hidden, as bytes on the wire.
+#[gpui::test]
+fn issue_1454_shift_return_is_a_new_line_for_an_agent(cx: &mut TestAppContext) {
+    let status = serde_json::json!({"app": "claude-code", "state": "idle", "title": "x"});
+    let front = |name: &str| serde_json::json!({"pid": 9, "name": name, "argv": [name]});
+    let reported = serde_json::json!({"status": status, "foreground": front("node")});
+    let known = serde_json::json!({"foreground": front("claude")});
+    let ended = serde_json::json!({"status": status, "foreground": front("-zsh")});
+    let vim = serde_json::json!({"foreground": front("vim")});
+    // An agent that reported a status, a known one that did not, a shell, a
+    // shell whose agent ended, and another program.
+    let agent = &b"a\r\x1b[27;2;13~\x1b\rxEND"[..];
+    let other = &b"a\r\r\x1b\rxEND"[..];
+    for (listed, expected) in [
+        (reported.clone(), agent),
+        (known, agent),
+        (serde_json::json!({}), other),
+        (ended, other),
+        (vim, other),
+    ] {
+        let (view, cx, receipts) = herdr2(cx, false);
+        view.update(cx, |this, cx| {
+            this.shell.fit.keyboard_placement = crate::shell::key_band::bar::Placement::Hidden;
+            this.shell.fit.hardware_keyboard_attached = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        list(&view, cx, &listed);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("x".into()));
+        typed(&view, cx, "a");
+        for name in ["enter", "shift-enter", "alt-enter", "cmd-v"] {
+            down(cx, name, false);
+            up(cx, name);
+        }
+        let wire = bytes(&view, cx, &receipts);
+        assert_eq!(
+            String::from_utf8_lossy(&wire),
+            String::from_utf8_lossy(expected),
+            "{listed}"
+        );
+    }
+    // A program that asked for the kitty protocol gets its form.
+    let (view, cx, receipts) = herdr2(cx, true);
+    list(&view, cx, &reported);
+    down(cx, "shift-enter", false);
+    up(cx, "shift-enter");
+    let wire = bytes(&view, cx, &receipts);
+    assert_eq!(String::from_utf8_lossy(&wire), "\x1b[13;2u\x1b[13;2:3uEND");
+}

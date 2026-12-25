@@ -31,6 +31,7 @@ fn on_host(script: &str, home: &Path) -> Result<(Option<i32>, String)> {
         .args(["-c", script])
         .env_clear()
         .env("HOME", home)
+        .env("SHELL", "")
         .env("PATH", "/usr/bin:/bin")
         .output()?;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();

@@ -118,3 +118,33 @@ fn issue_89_the_first_answer_has_the_newest_rows_over_a_slow_link() {
     let found = answer(&bar).1.unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!((found.total, found.line.as_str()), (10_024, "t1:0011999"));
 }
+
+/// The drawn view gets new output first. A search asked for from what it shows
+/// waits for the same rows here, but not for rows that never come.
+#[test]
+fn issue_89_a_search_sees_the_rows_the_drawn_view_already_has() {
+    let host = Host::default();
+    host.history().enable(100_000);
+    host.history().print("t1", 300);
+    let (backend, _wire) = host.recorded(false).unwrap_or_else(|e| panic!("{e}"));
+    let mut finder = Finder::default();
+    let bar = Arc::new(Answers::default());
+    finder.ask(&backend, ask(&bar, "1", "99"));
+    assert_eq!(answer(&bar).1.map(|f| f.total), Ok(3));
+    let more = |id| Ask {
+        rows: 400,
+        ..ask(&bar, id, "99")
+    };
+    finder.ask(&backend, more("2"));
+    std::thread::sleep(Duration::from_millis(60));
+    host.history().print("t1", 100);
+    assert_eq!(answer(&bar).1.map(|f| f.total), Ok(4));
+    let never = |id| Ask {
+        rows: 500,
+        ..more(id)
+    };
+    for id in ["3", "4"] {
+        finder.ask(&backend, never(id));
+        assert_eq!(answer(&bar).1.map(|f| f.total), Ok(4));
+    }
+}

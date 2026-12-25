@@ -91,3 +91,36 @@ fn review_14725627305_a_long_paste_during_a_resize_arrives(cx: &mut TestAppConte
         received.len()
     );
 }
+
+/// So much waits already that the paste has no place in the line.
+fn paste_behind_a_full_line(this: &mut Smoke, _: &mut Window, cx: &mut Context<Smoke>) {
+    let Some(destination) = this.terminal.input.destination.clone() else {
+        panic!("no destination");
+    };
+    let key = |text: &str| GeneratedInput {
+        destination: destination.clone(),
+        event: ClientPaneInputEvent::TextCommit(text.into()),
+    };
+    let word = "x".repeat(1024);
+    assert!((0..100_000).any(|_| !this.send_terminal(key(&word))));
+    this.start_paste(false, cx);
+    assert_eq!(
+        this.paste_notice_text(),
+        Some(crate::paste_notice::NO_INPUT)
+    );
+    this.terminal.live.status.clear();
+}
+
+#[gpui::test]
+fn issue_810_a_paste_that_finds_no_place_in_the_line_says_so(cx: &mut TestAppContext) {
+    let (view, cx, _receipts) = herdr1(cx, false);
+    cx.write_to_clipboard(ClipboardItem::new_string(COMMANDS.into()));
+    while_resizing(&view, cx, paste_behind_a_full_line);
+}
+
+#[gpui::test]
+fn issue_810_a_herdr_2_paste_that_finds_no_place_in_the_line_says_so(cx: &mut TestAppContext) {
+    let (view, cx, _receipts) = herdr2(cx, false);
+    cx.write_to_clipboard(ClipboardItem::new_string(COMMANDS.into()));
+    while_resizing(&view, cx, paste_behind_a_full_line);
+}

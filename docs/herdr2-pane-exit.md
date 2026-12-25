@@ -43,6 +43,14 @@ text from the host is. The offer goes away when it is used, when an agent runs
 there again, or when another program does. It needs an agent that yebisu saw
 running, so Herdr 1 and agents started while yebisu was away have none.
 
+While it has an offer the agent keeps a row in AGENTS, under Unknown:
+`claude ended, open to resume` (#99). A tap opens its pane, where the offer
+is. The Inbox and the notifications do not count it. A shell that reports a
+status of its own has no offer. These commands continue the last conversation
+of the folder they run in, so the folder of the agent is remembered with it:
+when the shell is in another one, Resume types nothing and the status line
+says `Not resumed: go to its folder first` with that folder.
+
 ## Real-core tests
 
 `crates/yebisu/src/core/live_core_tests.rs` runs each case against a real

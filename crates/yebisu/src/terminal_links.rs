@@ -30,6 +30,8 @@ mod terminal;
 pub(crate) mod touch;
 mod wrap;
 
+use wrap::Joins;
+
 use crate::handoff::cells::continuations;
 pub(crate) use copy::{all_shown, percent_decoded};
 pub(crate) use hover::Hover;
@@ -160,7 +162,9 @@ pub(crate) struct Link {
     /// candidate there (`wrap`).
     pub(crate) unproven: bool,
     /// Whether the rows of this path were joined although the emulator marks
-    /// no wrap (`broken_path`): good enough to name it, not to copy it.
+    /// no wrap (`broken_path`): good enough to name it, not to copy it. Where
+    /// the frame shows that its program did not break the line, the path ends
+    /// at the edge and is no guess.
     pub(crate) guessed: bool,
 }
 
@@ -207,7 +211,7 @@ pub(crate) fn pane_line_at(
     marked: bool,
 ) -> Option<(Range<u16>, RangeInclusive<u16>)> {
     let (columns, rows) = pane_area(surface, column, row)?;
-    let area = wrap::Area::new(&surface.frame, columns.clone(), rows, marked);
+    let area = wrap::Area::new(&surface.frame, columns.clone(), rows, Joins::of(marked));
     Some((columns, area.line(row)))
 }
 
@@ -341,32 +345,34 @@ fn frame_link(
             guessed: false,
         });
     }
-    text_link(frame, (row, source), columns, rows, marked)
+    text_link(frame, (row, source), columns, rows, Joins::of(marked))
 }
 
-/// The path around cell `source` of `row` when it fills its row and goes on
-/// at the start of the next one, read without the frame's soft-wrap marks.
-/// Its first row must already look like part of a path.
+/// The path around cell `source` of `row` when it fills its row and may go on
+/// at the start of the next one, where only its program can have broken it
+/// (`Joins::Program`). Its first row must already look like part of a path.
 fn broken_path(
     frame: &FrameData,
     at: (u16, usize),
     columns: &Range<u16>,
     rows: &Range<u16>,
 ) -> Option<Link> {
-    let link = text_link(frame, at, columns.clone(), rows.clone(), false)?;
+    let link = text_link(frame, at, columns.clone(), rows.clone(), Joins::Program)?;
     let first = usize::from(link.row) * usize::from(frame.width);
     let begun = frame
         .cells
         .get(first + usize::from(link.columns.start)..first + usize::from(link.columns.end))?
         .iter()
         .any(|cell| matches!(shown(cell), "/" | "\\"));
-    (link.target == Target::Refused(Refusal::Path) && !link.continued.is_empty() && begun)
-        .then_some(Link {
-            // The emulator did say that it wrapped none of these rows.
-            unproven: false,
-            guessed: true,
-            ..link
-        })
+    // Rows that the emulator wrapped are no guess.
+    let area = wrap::Area::new(frame, columns.clone(), rows.clone(), Joins::Marks);
+    let broken = !link.continued.is_empty() && !area.wraps(link.row);
+    (link.target == Target::Refused(Refusal::Path) && broken && begun).then_some(Link {
+        // The emulator did say that it wrapped none of these rows.
+        unproven: false,
+        guessed: true,
+        ..link
+    })
 }
 
 /// The address or word read from the text around cell `source` of `row`.
@@ -375,12 +381,12 @@ fn text_link(
     (row, source): (u16, usize),
     columns: Range<u16>,
     rows: Range<u16>,
-    marked: bool,
+    joins: Joins,
 ) -> Option<Link> {
     // Most rows end their line before the right edge and are read alone;
     // an address that runs into the edge, or starts a row under one that
     // does, is read with the rows it may span, as one line.
-    let area = wrap::Area::new(frame, columns.clone(), rows.clone(), marked);
+    let area = wrap::Area::new(frame, columns.clone(), rows.clone(), joins);
     let lines = area.around(row, source);
     let run = area.read(lines.rows.clone())?;
     let found = plain::read(&run.text, run.start_of(row, source)?);
@@ -389,6 +395,7 @@ fn text_link(
     // opens nothing, so the guess only decides what is named; an address
     // never goes on without a mark.
     if proven
+        && joins == Joins::Marks
         && found
             .as_ref()
             .is_none_or(|found| found.target == Target::Refused(Refusal::Path))
@@ -401,7 +408,7 @@ fn text_link(
     // above, which the frame does not show: marks or not, it is read as a
     // frame without them reads it (owner decision Q1-B on #141).
     if proven && *lines.rows.start() == rows.start && found.range.start == 0 {
-        return text_link(frame, (row, source), columns, rows, false);
+        return text_link(frame, (row, source), columns, rows, Joins::Look);
     }
     let segments = run.segments(&found.range);
     // The address may go on past what was read: to the right edge of a row

@@ -5,16 +5,13 @@
 //! status poll sees each terminal's foreground program and process: yebisu
 //! remembers which one ran an agent, and when the same terminal comes back
 //! under another process with only a shell in it, it offers to continue the
-//! agent. It never types by itself, and the command comes from `Agent`, never
-//! from the host. The folder it goes back to is the host's word: it is typed
-//! only when no shell can read it as more than a folder (`PLAIN`), and the
-//! whole line is shown before.
+//! agent. It never types by itself, and what it types comes from `Agent`,
+//! never from the host.
 //!
 //! herdr-core's hello names no server process and no boot, so the evidence is
 //! the terminal's own process: only a new shell in the terminal changes it.
 //! Where the core says why, a reason other than its restart is none.
 use super::{running, store};
-use crate::shell::herdr2_frame::session::one_line;
 use serde_json::{Value, json};
 use sheprd_core_client::wire::Terminal;
 use std::{
@@ -33,12 +30,7 @@ const FRESH: Duration = Duration::from_secs(5);
 
 /// Why a kept terminal has a new shell, as the core says it.
 const RESTARTED: &str = "stopped_by_restart";
-/// What a folder typed for the user may hold beside letters and digits. The
-/// host names the folder and its shell is not known: a quote, a dollar sign
-/// or a backslash at the end can end the quotes of one shell or another.
-const PLAIN: &str = " -_./\\:@+,~";
-/// The longest folder and program name remembered.
-const LONGEST_FOLDER: usize = 256;
+/// The longest program name remembered.
 const LONGEST_NAME: usize = 64;
 
 /// The agents that can continue their last conversation in a folder.
@@ -98,35 +90,19 @@ impl Agent {
 pub(crate) struct Offer {
     /// The program's name.
     pub(crate) app: String,
-    /// The folder it ran in, on one line; empty when it is not known.
+    /// The folder it ran in, to be shown; empty when it is not known.
     pub(crate) folder: String,
-    /// What goes on with it, without the Return after it. `None` for a
-    /// program yebisu does not know and for a folder that is not safe to type.
-    pub(crate) command: Option<String>,
 }
 
 impl Offer {
-    /// `app`, that ran in `folder`, for a shell that is in `here` now.
-    fn new(app: &str, folder: &str, here: &str) -> Self {
-        let plain = |c: char| c.is_alphanumeric() || PLAIN.contains(c);
-        let typed = folder.chars().all(plain) && !folder.ends_with('\\');
-        let command = Agent::named(app).map(Agent::command).and_then(|command| {
-            if folder.is_empty() || folder == here {
-                return Some(command.to_owned());
-            }
-            let folder = super::line(&[folder.to_owned()]);
-            typed.then(|| format!("cd -- {folder} && {command}"))
-        });
-        Self {
-            app: app.to_owned(),
-            folder: one_line(folder),
-            command,
-        }
+    /// What goes on with it, without the Return after it. `None` for a
+    /// program yebisu does not know.
+    pub(crate) fn command(&self) -> Option<&'static str> {
+        Agent::named(&self.app).map(Agent::command)
     }
 
     /// The … menu's row, when there is something to type.
     pub(crate) fn label(&self) -> Option<&'static str> {
-        self.command.as_ref()?;
         Agent::named(&self.app).map(Agent::label)
     }
 }
@@ -134,7 +110,10 @@ impl Offer {
 #[cfg(test)]
 impl From<Agent> for Offer {
     fn from(agent: Agent) -> Self {
-        Self::new(agent.name(), "", "")
+        Self {
+            app: agent.name().to_owned(),
+            folder: String::new(),
+        }
     }
 }
 
@@ -143,14 +122,6 @@ fn plain_name(app: &str) -> Option<&str> {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
     let known = Agent::named(app).map_or(app, |agent| agent.name());
     (!app.is_empty() && app.len() <= LONGEST_NAME && app.chars().all(plain)).then_some(known)
-}
-
-/// Where the program in front is, else where the terminal began.
-fn folder(terminal: &Terminal) -> &str {
-    let front = terminal.foreground.as_ref().map(|front| front.cwd.as_str());
-    front
-        .filter(|folder| !folder.is_empty())
-        .unwrap_or(&terminal.cwd)
 }
 
 /// What a terminal's foreground says.
@@ -197,18 +168,40 @@ fn runs(terminal: &Terminal) -> Runs<'_> {
     }
 }
 
-/// What is remembered of an agent, on disk too.
+/// The folder the terminal's program works in; empty when it is not known. A
+/// core that names no foreground says where the terminal began.
+fn folder(terminal: &Terminal) -> String {
+    let front = terminal.foreground.as_ref().map(|now| now.cwd.as_str());
+    checked_folder(front.unwrap_or(&terminal.cwd))
+}
+
+/// `folder` as it is remembered: one that is no plain, bounded line is not
+/// known.
+fn checked_folder(folder: &str) -> String {
+    let plain = folder.len() <= MAX_FOLDER && !folder.chars().any(char::is_control);
+    if plain {
+        folder.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// What the file keeps of one terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Kept {
     app: String,
-    /// The terminal's process while the agent ran in it.
     pid: i32,
     folder: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Seen {
-    kept: Kept,
+    app: String,
+    /// The terminal's process while the agent ran in it.
+    pid: i32,
+    /// Where the agent worked: its last conversation is that folder's. It is
+    /// compared and shown, never typed.
+    folder: String,
     /// Only its own report told of it: a list without one, and without a
     /// foreground, shows that it ended.
     reported: bool,
@@ -217,11 +210,24 @@ struct Seen {
     doubted: bool,
 }
 
+impl Seen {
+    fn kept(&self) -> Kept {
+        Kept {
+            app: self.app.clone(),
+            pid: self.pid,
+            folder: self.folder.clone(),
+        }
+    }
+}
+
 /// What the view shows, apart from the poll's own record so that the UI
 /// thread never waits for a file.
 #[derive(Debug, Default)]
 struct Shown {
     offers: BTreeMap<String, Offer>,
+    /// The offered terminals whose shell is in another folder than the agent
+    /// was, with the agent's.
+    away: BTreeMap<String, String>,
     /// When the list that showed them came.
     listed: Option<Instant>,
     /// Accepted since the last list: not offered again while it starts.
@@ -236,7 +242,7 @@ impl Offers {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The agent the terminal `address` can continue.
+    /// The agent that ran in the terminal `address`.
     pub(crate) fn get(&self, address: &str) -> Option<Offer> {
         self.at(address, Instant::now())
     }
@@ -246,6 +252,19 @@ impl Offers {
         let listed = shown.listed?;
         let fresh = now.saturating_duration_since(listed) < FRESH;
         shown.offers.get(address).filter(|_| fresh).cloned()
+    }
+
+    /// The folder the agent of `address` worked in, when the shell there now
+    /// is in another one: its command would continue something else.
+    pub(crate) fn away(&self, address: &str) -> Option<String> {
+        self.lock().away.get(address).cloned()
+    }
+
+    /// Every terminal with an offer, for the AGENTS rows.
+    pub(crate) fn all(&self) -> BTreeMap<String, Offer> {
+        let shown = self.lock();
+        let listed = shown.listed.filter(|listed| listed.elapsed() < FRESH);
+        listed.map_or_else(BTreeMap::new, |_| shown.offers.clone())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -283,6 +302,10 @@ pub(crate) struct Place {
 
 /// More terminals than this are not remembered.
 const MAX_SEEN: usize = 256;
+/// The longest folder remembered, and all the folders of one file, in bytes:
+/// the file stays far below what `store::load_resume` reads.
+const MAX_FOLDER: usize = 512;
+const MAX_FOLDERS: usize = 16 * 1024;
 
 /// The status poll's record of agents, one per connection.
 pub(crate) struct Watch {
@@ -304,7 +327,9 @@ impl Watch {
             .iter()
             .map(|(address, kept)| {
                 let seen = Seen {
-                    kept: kept.clone(),
+                    app: kept.app.clone(),
+                    pid: kept.pid,
+                    folder: kept.folder.clone(),
                     reported: false,
                     doubted: false,
                 };
@@ -325,6 +350,7 @@ impl Watch {
             self.seen.remove(&address);
         }
         let mut offers = BTreeMap::new();
+        let mut away = BTreeMap::new();
         let mut listed = BTreeSet::new();
         for terminal in terminals {
             let Some(pid) = terminal.pid else { continue };
@@ -334,24 +360,30 @@ impl Watch {
             match (runs(terminal), self.seen.get_mut(address)) {
                 (Runs::Agent(app), _) => {
                     if self.seen.len() < MAX_SEEN || self.seen.contains_key(address) {
-                        let folder = folder(terminal);
-                        let folder = Some(folder).filter(|folder| folder.len() <= LONGEST_FOLDER);
                         let seen = Seen {
-                            kept: Kept {
-                                app: app.to_owned(),
-                                pid,
-                                folder: folder.unwrap_or_default().to_owned(),
-                            },
+                            app: app.to_owned(),
+                            pid,
+                            folder: folder(terminal),
                             reported: terminal.foreground.is_none(),
                             doubted: false,
                         };
                         self.seen.insert(address.clone(), seen);
                     }
                 }
-                (Runs::Shell, Some(seen)) if seen.kept.pid != pid && restarted => {
+                (Runs::Shell, Some(seen)) if seen.pid != pid && restarted => {
                     seen.doubted = false;
-                    let offer = Offer::new(&seen.kept.app, &seen.kept.folder, folder(terminal));
-                    offers.insert(address.clone(), offer);
+                    // A program that reports a status is no bare shell.
+                    if terminal.status.is_none() {
+                        let offer = Offer {
+                            app: seen.app.clone(),
+                            folder: seen.folder.clone(),
+                        };
+                        offers.insert(address.clone(), offer);
+                        let here = folder(terminal);
+                        if !here.is_empty() && !seen.folder.is_empty() && here != seen.folder {
+                            away.insert(address.clone(), seen.folder.clone());
+                        }
+                    }
                 }
                 (Runs::Unknown, Some(seen)) if !seen.reported => {}
                 // The agent ended by itself, or another program followed it.
@@ -375,6 +407,7 @@ impl Watch {
         // Accepted while this list was read.
         offers.retain(|address, _| !shown.taken.contains(address));
         shown.offers = offers;
+        shown.away = away;
         shown.listed = Some(Instant::now());
         drop(shown);
         self.save();
@@ -386,7 +419,7 @@ impl Watch {
         let now = self
             .seen
             .iter()
-            .map(|(address, seen)| (address.clone(), seen.kept.clone()))
+            .map(|(address, seen)| (address.clone(), seen.kept()))
             .collect::<BTreeMap<_, _>>();
         if now == self.saved {
             return;
@@ -397,10 +430,14 @@ impl Watch {
         if self.place.stop.load(Ordering::Acquire) {
             return;
         }
+        let mut room = MAX_FOLDERS;
         let terminals = now
             .iter()
             .map(|(address, kept)| {
-                let entry = json!({"agent": kept.app, "pid": kept.pid, "folder": kept.folder});
+                let left = room.checked_sub(kept.folder.len());
+                room = left.unwrap_or(room);
+                let folder = left.map_or("", |_| kept.folder.as_str());
+                let entry = json!({"agent": kept.app, "pid": kept.pid, "folder": folder});
                 (address.clone(), entry)
             })
             .collect::<serde_json::Map<_, _>>();
@@ -428,10 +465,8 @@ fn read(value: &Value) -> BTreeMap<String, Kept> {
         .filter_map(|(address, entry)| {
             let app = plain_name(entry["agent"].as_str()?)?.to_owned();
             let pid = i32::try_from(entry["pid"].as_i64()?).ok()?;
-            // A record of an earlier build names no folder.
-            let folder = entry["folder"].as_str().unwrap_or_default();
-            let folder = Some(folder).filter(|folder| folder.len() <= LONGEST_FOLDER)?;
-            let folder = folder.to_owned();
+            // A record of an older version has no folder.
+            let folder = checked_folder(entry["folder"].as_str().unwrap_or_default());
             Some((address.clone(), Kept { app, pid, folder }))
         })
         .collect()
@@ -440,3 +475,7 @@ fn read(value: &Value) -> BTreeMap<String, Kept> {
 #[cfg(test)]
 #[path = "resume_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "restarted_agents_tests.rs"]
+mod restarted_agents_tests;

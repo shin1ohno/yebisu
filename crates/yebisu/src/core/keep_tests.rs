@@ -41,6 +41,19 @@ fn wait(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// As `wait`, and says what was there instead.
+fn wait_for(what: &str, mut state: impl FnMut() -> (bool, String)) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (done, state) = state();
+        if done {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}: {state}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A host whose document has two spaces: `t1` is the first tab of the first.
 fn host() -> Result<Host, Box<dyn std::error::Error>> {
     let host = Host::default();

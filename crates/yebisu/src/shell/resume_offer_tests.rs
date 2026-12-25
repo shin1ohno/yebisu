@@ -1,13 +1,22 @@
 //! The offer in the … menu, and what a tap on it types (issues 288 and 1568).
 use crate::{
     app::Smoke,
-    core::resume::{Agent, Offer},
+    core::resume::{Agent, Offer, Place},
     core_mock::{Host, paste::Probe},
-    shell::shared_doc_rig::{Shared, block, redraw, tab},
+    shell::{
+        HerdrKind,
+        herdr2_frame::sidebar::herdr2_hosts,
+        shared_doc_rig::{Shared, block, redraw, tab},
+        sidebar::AgentIdentity,
+        sidebar_status::SidebarStatus,
+    },
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[path = "resume_offer/line_tests.rs"]
 mod line;
@@ -191,41 +200,26 @@ fn publish(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str, offer: 
     });
 }
 
-fn offered(app: &str, folder: &str, command: Option<&str>) -> Offer {
-    Offer {
-        app: app.into(),
-        folder: folder.into(),
-        command: command.map(str::to_owned),
-    }
-}
-
-/// The line under the row is what a tap types: when the shell went to another
-/// folder meanwhile, the menu has to show the new line first.
+/// The line under the row is what a tap types: when another agent ended in
+/// the pane meanwhile, the menu has to show its line first.
 #[gpui::test]
 fn issue_1568_only_the_line_that_was_shown_is_typed(cx: &mut TestAppContext) {
     let (view, host, probe, cx) = window(cx);
     let pane = focused(&view, cx);
     line::prints((&view, &host, &pane), cx, "\r\n$ ", "$ ");
-    let there = "cd -- '/w/my it' && claude --continue";
-    let offer = |command| offered("claude", "/w/my it", Some(command));
-    publish(&view, cx, &pane, offer("claude --continue"));
+    publish(&view, cx, &pane, Agent::Claude.into());
     open_menu(&view, cx);
-    let shown = |cx: &mut VisualTestContext| {
-        let line = cx.debug_bounds("resume-command");
-        line.unwrap_or_else(|| panic!("no command")).size
-    };
-    let short = shown(cx);
-    publish(&view, cx, &pane, offer(there));
+    let line = cx.debug_bounds("resume-command");
+    assert!(line.is_some(), "what the tap types is shown first");
+    publish(&view, cx, &pane, Agent::Codex.into());
     view.update(cx, |this, _| this.accept_resume_offer());
     let status = view.read_with(cx, |this, _| this.terminal.live.status.clone());
     assert_eq!(status, "Not resumed: open the menu again");
     assert_eq!(typed(&probe), "");
     open_menu(&view, cx);
-    let long = shown(cx);
-    assert!(long.height > short.height, "the longer line is cut");
     view.update(cx, |this, _| this.accept_resume_offer());
     wait(&view, cx, |_| typed(&probe).ends_with('\r'));
-    assert_eq!(typed(&probe), format!("{there}\r"));
+    assert_eq!(typed(&probe), "codex resume --last\r");
 }
 
 /// An agent yebisu cannot start again is named, and nothing offers to type.
@@ -233,7 +227,11 @@ fn issue_1568_only_the_line_that_was_shown_is_typed(cx: &mut TestAppContext) {
 fn issue_1568_an_agent_without_a_command_is_only_named(cx: &mut TestAppContext) {
     let (view, _host, probe, cx) = window(cx);
     let pane = focused(&view, cx);
-    publish(&view, cx, &pane, offered("goose", "/w/app", None));
+    let goose = Offer {
+        app: "goose".into(),
+        folder: "/w/app".into(),
+    };
+    publish(&view, cx, &pane, goose.clone());
     wait(&view, cx, |this| {
         this.notifications.visible_status_at(Instant::now())
             == "goose ended when the host restarted · it ran in /w/app"
@@ -242,6 +240,13 @@ fn issue_1568_an_agent_without_a_command_is_only_named(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("resume-command").is_none());
     view.update(cx, |this, _| this.accept_resume_offer());
     assert_eq!(typed(&probe), "");
+    // AGENTS names it too, and does not say that it can be resumed.
+    let pane = list(&view, cx, 200, ("zsh", "/w/app"), None);
+    publish(&view, cx, &pane, goose);
+    let title = "goose ended when the host restarted".to_owned();
+    view.read_with(cx, |this, _| {
+        assert_eq!(agents(this), [(pane, title, SidebarStatus::Unknown)]);
+    });
 }
 
 /// From the host's lists to the terminal: one tap types the command into that
@@ -320,4 +325,113 @@ fn issue_1568_a_tap_types_the_agents_command_once(cx: &mut TestAppContext) {
     assert_eq!(shown.matches("claude --continue").count(), 1);
     open_menu(&shared.view, cx);
     assert!(cx.debug_bounds(ROW).is_none());
+}
+
+/// The Herdr 2 rows of AGENTS: pane, shown name, status.
+fn agents(this: &Smoke) -> Vec<(String, String, SidebarStatus)> {
+    let hosts = herdr2_hosts(&this.shell.sidebar, &this.terminal, &this.board.hidden_core);
+    let lines = hosts.iter().flat_map(|host| &host.agents);
+    lines
+        .map(|line| {
+            let pane = line.row.identity.pane.clone();
+            (pane, line.shown.clone(), line.row.status)
+        })
+        .collect()
+}
+
+/// One list of the core: the focused pane, what runs in it and its status.
+fn list(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    pid: i32,
+    (program, cwd): (&str, &str),
+    status: Option<&str>,
+) -> String {
+    view.update(cx, |this, _| {
+        let snapshot = this.terminal.live.snapshot.as_ref();
+        let pane = snapshot.and_then(|snapshot| snapshot.focused_pane_id.clone());
+        let pane = pane.unwrap_or_else(|| panic!("no pane"));
+        let terminal = serde_json::from_value(serde_json::json!({
+            "address": &pane, "state": "live", "keep": true, "pid": pid,
+            "foreground": {"argv": [program], "name": program, "pid": pid + 1, "cwd": cwd},
+            "status": status.map(|state| serde_json::json!({
+                "app": "claude-code", "state": state, "title": "Fix login",
+            })),
+        }))
+        .unwrap_or_else(|e| panic!("terminal: {e}"));
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("no session"));
+        core.statuses_mailbox().publish_list(&[terminal]);
+        pane
+    })
+}
+
+#[gpui::test]
+fn issue_99_an_ended_agent_keeps_its_row_and_starts_once_in_its_folder(cx: &mut TestAppContext) {
+    let (view, _host, probe, cx) = window(cx);
+    view.update(cx, |this, _| {
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("no session"));
+        core.statuses_mailbox().watch_agents(Place {
+            root: None,
+            host: "resume-offer".into(),
+            session: "default".into(),
+            core: "core".into(),
+            stop: Arc::default(),
+        });
+    });
+    let (before, after) = (100, 200);
+    let pane = list(&view, cx, before, ("claude", "/w"), Some("working"));
+    view.read_with(cx, |this, _| {
+        assert_eq!(agents(this).len(), 1);
+    });
+    let inbox = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, cx| {
+            this.note_inbox_update();
+            this.poll_inbox(cx);
+            let kind = HerdrKind::Herdr2;
+            let host = "resume-offer".to_owned();
+            let pane = pane.clone();
+            let row = this.inbox_row(&AgentIdentity { host, kind, pane });
+            row.is_some()
+        })
+    };
+    assert!(inbox(&view, cx), "the inbox has the working agent");
+    view.read_with(cx, |this, _| {
+        assert_eq!(agents(this)[0].2, SidebarStatus::Working);
+    });
+    // The host restarted: a bare shell, no status, and in another folder.
+    list(&view, cx, after, ("zsh", "/home"), None);
+    let ended = "claude ended, open to resume".to_owned();
+    view.read_with(cx, |this, _| {
+        let row = (pane.clone(), ended, SidebarStatus::Unknown);
+        assert_eq!(agents(this), [row], "the agent left AGENTS");
+    });
+    assert!(!inbox(&view, cx), "an ended agent is no finished one");
+    view.update(cx, |this, _| {
+        assert_eq!(
+            this.resume_row(),
+            Some((Agent::Claude.label(), Agent::Claude.command()))
+        );
+        this.accept_resume_offer();
+        assert_eq!(
+            this.terminal.live.status,
+            "Not resumed: go to its folder first · /w"
+        );
+    });
+    assert!(probe.lock().inputs.is_empty(), "typed in the wrong folder");
+    list(&view, cx, after, ("zsh", "/w"), None);
+    view.update(cx, |this, _| {
+        this.accept_resume_offer();
+        this.accept_resume_offer();
+        assert!(agents(this).is_empty(), "the row outlived its offer");
+    });
+    wait(&view, cx, |_| typed(&probe).ends_with('\r'));
+    list(&view, cx, after, ("claude", "/w"), Some("working"));
+    view.update(cx, |this, _| {
+        assert_eq!(agents(this)[0].2, SidebarStatus::Working);
+        this.accept_resume_offer();
+    });
+    wait(&view, cx, |this| this.terminal.input.ready);
+    assert_eq!(typed(&probe), "claude --continue\r");
 }

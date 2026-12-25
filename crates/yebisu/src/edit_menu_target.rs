@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 /// How long a Paste waits for its pane to take the focus.
 const WAIT: Duration = Duration::from_secs(5);
 const GONE: &str = "Not pasted: the pane did not take the focus";
+/// Why a Paste is refused that the open menu may no longer give.
+pub(super) const STALE: &str = "Not pasted: the terminal changed under the menu";
 
 /// A Paste waiting for `pane`'s focus.
 pub(crate) struct PendingPaste {
@@ -40,10 +42,9 @@ impl Smoke {
             self.start_paste(false, cx);
             return;
         };
-        let Some(stamp) = self.handoff.stamp.clone() else {
-            return;
-        };
-        if self.focus_drawn_pane(&pane, cx) {
+        if let Some(stamp) = self.handoff.stamp.clone()
+            && self.focus_drawn_pane(&pane, cx)
+        {
             self.edit_menu.paste = Some(PendingPaste {
                 pane,
                 from: stamp.destination,

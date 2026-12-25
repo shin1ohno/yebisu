@@ -9,9 +9,10 @@
 //! edge, is opened only once Herdr says where it ends (`super::resolve`).
 //! Herdr 2 frames carry `SOFT_WRAP` on a wrapped row's last cell (the
 //! emulator's own wrap flag), which proves both a wrap and a line end, so
-//! there these guesses are not used. The fork also reads a program's own
-//! indented wrap, for paths only; web addresses never go on after an indent
-//! here either.
+//! there these guesses are not used. Only a path may there be read across
+//! rows that a program may have broken itself ([`Joins::Program`]). The fork
+//! also reads a program's own indented wrap, for paths only; web addresses
+//! never go on after an indent here either.
 use super::{MAX_ROW_BYTES, SOFT_WRAP, UNMARKED, continuations, shown};
 use sheprd_client::protocol::{CellData, FrameData};
 use std::ops::{Range, RangeInclusive};
@@ -27,13 +28,35 @@ fn blank(cell: &CellData) -> bool {
     !cell.skip && shown(cell).chars().all(char::is_whitespace)
 }
 
+/// Which rows of a pane are read as one line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Joins {
+    /// Those that look wrapped: the frame carries no marks (Herdr 1).
+    Look,
+    /// Those the emulator marked as wrapped (Herdr 2).
+    Marks,
+    /// Those too, and those a program may have broken itself.
+    Program,
+}
+
+impl Joins {
+    /// How a line is read, `marked` as for `pane_link_at`.
+    pub(super) fn of(marked: bool) -> Self {
+        if marked { Self::Marks } else { Self::Look }
+    }
+}
+
 /// The cells of one pane in its frame, which a link never leaves.
 pub(super) struct Area<'a> {
     frame: &'a FrameData,
     columns: Range<u16>,
     rows: Range<u16>,
-    /// Whether the frame carries soft-wrap marks (Herdr 2).
-    marked: bool,
+    joins: Joins,
+}
+
+/// How a cell is drawn, without the marks that are no part of it.
+fn look(cell: &CellData) -> (u32, u32, u16) {
+    (cell.fg, cell.bg, cell.modifier & !(SOFT_WRAP | UNMARKED))
 }
 
 /// The rows read around a press, and whether the text may go on above the
@@ -49,20 +72,20 @@ impl<'a> Area<'a> {
         frame: &'a FrameData,
         columns: Range<u16>,
         rows: Range<u16>,
-        marked: bool,
+        joins: Joins,
     ) -> Self {
         Self {
             frame,
             columns,
             rows,
-            marked,
+            joins,
         }
     }
 
     /// Whether `row`'s soft-wrap mark is to be trusted: a Herdr 2 frame, and
     /// a pane the composer did not mark `UNMARKED`.
     fn marked_row(&self, row: u16) -> bool {
-        self.marked
+        self.joins != Joins::Look
             && self
                 .cells(row)
                 .and_then(<[CellData]>::first)
@@ -71,7 +94,7 @@ impl<'a> Area<'a> {
 
     /// Whether the emulator wrapped `row` into the next: its last cell, a
     /// wide glyph's spacer included, carries `SOFT_WRAP`.
-    fn wraps(&self, row: u16) -> bool {
+    pub(super) fn wraps(&self, row: u16) -> bool {
         self.cells(row)
             .and_then(<[CellData]>::last)
             .is_some_and(|cell| cell.modifier & SOFT_WRAP != 0)
@@ -134,15 +157,29 @@ impl<'a> Area<'a> {
     /// marks, exactly when the emulator wrapped `above` into a row of the
     /// area.
     fn continues(&self, above: u16) -> bool {
-        if self.marked_row(above) {
-            return self.wraps(above)
-                && above
-                    .checked_add(1)
-                    .is_some_and(|below| self.cells(below).is_some());
+        let Some(below) = above.checked_add(1) else {
+            return false;
+        };
+        let looks = || (self.fills(above) || self.spacer(above)) && self.starts(below);
+        if !self.marked_row(above) {
+            return looks();
         }
-        above
-            .checked_add(1)
-            .is_some_and(|below| (self.fills(above) || self.spacer(above)) && self.starts(below))
+        let wrapped = self.wraps(above) && self.cells(below).is_some();
+        wrapped || self.joins == Joins::Program && looks() && self.may_break(above, below)
+    }
+
+    /// Whether a program may have ended row `above`, which the emulator did
+    /// not wrap, inside a word that goes on in row `below`. A program that
+    /// breaks its lines itself writes none that is too long for a row, so not
+    /// where the emulator wrapped the line of either row; and it draws one
+    /// word in one look.
+    fn may_break(&self, above: u16, below: u16) -> bool {
+        let wrapped = self.wraps(below) || above.checked_sub(1).is_some_and(|row| self.wraps(row));
+        let last = self
+            .cells(above)
+            .and_then(|cells| cells.iter().rev().find(|cell| !blank(cell)));
+        let first = self.cells(below).and_then(<[CellData]>::first);
+        !wrapped && last.zip(first).is_some_and(|(a, b)| look(a) == look(b))
     }
 
     /// The rows of the line that `row` is part of, as far as the area shows.

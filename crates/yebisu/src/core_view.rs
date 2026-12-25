@@ -290,11 +290,15 @@ impl Smoke {
             Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {
                 // Acquisition is bounded on the UI thread; mode-aware encoding
                 // and wire publication run in the same FIFO worker as keys.
-                self.send_terminal(crate::terminal_input::GeneratedInput {
+                let sent = self.send_terminal(crate::terminal_input::GeneratedInput {
                     destination,
                     event: sheprd_backend::ClientPaneInputEvent::Paste(text),
                 });
-                crate::qa_ax::core::count("pasted_texts");
+                if sent {
+                    crate::qa_ax::core::count("pasted_texts");
+                } else {
+                    self.refuse_paste(crate::paste_notice::NO_INPUT, cx);
+                }
             }
             Ok(payload @ crate::handoff::Payload::Image(_)) => self.start_core_image(payload, cx),
             Ok(_) => self.refuse_paste("Paste refused: text exceeds 2 MiB", cx),
