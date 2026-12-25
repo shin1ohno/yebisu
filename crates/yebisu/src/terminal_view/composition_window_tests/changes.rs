@@ -152,12 +152,14 @@ fn a_popup_that_opens_takes_the_input_and_drops_the_text(cx: &mut TestAppContext
 fn only_a_commit_reaches_the_program_and_only_once(cx: &mut TestAppContext) {
     Stage::both(cx, Layout::Single, |stage| {
         stage.show("Herdr", 4, 1);
+        let before = stage.drawn();
         for step in ["n", "に", "にh", "にほ", "日本"] {
             stage.mark(step, None);
             stage.nothing_sent();
         }
         stage.commit("日本");
         assert_eq!(stage.sent(), "日本");
+        assert!(stage.drawn() == before, "the composition left cells behind");
         // The IME cancels: an empty mark, or its text replaced by nothing.
         stage.mark("か", None);
         stage.mark("", None);

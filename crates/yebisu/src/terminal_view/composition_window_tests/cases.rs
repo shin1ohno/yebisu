@@ -125,6 +125,17 @@ fn a_composition_at_an_edge_stays_on_cells_inside_the_pane(cx: &mut TestAppConte
     }
 }
 
+/// A host that names no pane: the terminal's room is not whole cells.
+#[gpui::test]
+fn text_moved_back_stays_on_cells_without_a_pane(cx: &mut TestAppContext) {
+    let mut stage = Stage::new(cx, false, Layout::Single);
+    for x in [-1, -3] {
+        stage.show_with("", x, 1, |surface| surface.panes.clear());
+        stage.mark("にほんご", Some(0..2));
+        stage.check(&wide("にほんご"), x, 1);
+    }
+}
+
 #[gpui::test]
 fn a_conversion_longer_than_the_row_keeps_its_end_and_its_clause_in_view(cx: &mut TestAppContext) {
     let long = "変換した長い文章です。".repeat(40);

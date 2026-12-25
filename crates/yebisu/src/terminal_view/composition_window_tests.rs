@@ -243,7 +243,10 @@ impl<'a> Stage<'a> {
     }
 
     fn commit(&mut self, text: &str) {
-        self.act(|this, window, cx| this.replace_text_in_range(None, text, window, cx));
+        self.act(|this, window, cx| {
+            this.replace_text_in_range(None, text, window, cx);
+            assert_eq!(this.terminal.input.composition.text, "", "after {text}");
+        });
     }
 
     fn sent(&mut self) -> String {
@@ -294,6 +297,17 @@ impl<'a> Stage<'a> {
     fn hit(&mut self, at: Point<Pixels>) -> Option<usize> {
         self.view.update_in(self.cx, |this, window, cx| {
             this.character_index_for_point(at, window, cx)
+        })
+    }
+
+    /// Everything drawn, for a comparison of two frames.
+    fn drawn(&mut self) -> Vec<String> {
+        self.cx.update(|window, _| {
+            window
+                .painted_quads()
+                .iter()
+                .map(|quad| format!("{:?} {:?}", quad.bounds, quad.background))
+                .collect()
         })
     }
 
@@ -468,8 +482,10 @@ impl<'a> Stage<'a> {
                 "{context}: clause {mark:?}, not columns {clause:?}"
             );
         }
-        // Tapping outside the pane never reads the composition.
+        // Tapping outside the pane, or on another row, never reads it.
         for outside in [
+            point(area.left() + px(1.), px(top - 1.)),
+            point(area.left() + px(1.), px(top + height + 1.)),
             point(area.left() - px(3.), px(top + 1.)),
             point(area.right() + px(width), px(top + 1.)),
         ] {
