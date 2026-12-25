@@ -16,6 +16,7 @@ use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame};
 use std::ops::Range;
 
 mod hover;
+pub(crate) mod localhost;
 mod menu;
 mod open;
 mod plain;

@@ -467,6 +467,7 @@ impl Smoke {
             self.terminal.needs_focus = false;
         }
         self.restore_pending_terminal_keys(window, cx);
+        self.ask_for_page_forward(window, cx);
         // Submit once when an invalidated search hands focus back, again after
         // a NativeCallbackInFlight refusal, and again while the owner is busy
         // or moved (begin/complete_find_retirement); other refusals stay fenced.

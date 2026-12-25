@@ -10,6 +10,7 @@ This works on Herdr 1 and Herdr 2 panes.
 |---|---|
 | A plain `http://` or `https://` address in the text | Opens, exactly as shown |
 | An address that meets a row's edge: it may have been wrapped into the next row, or the line may have ended there (see below) | Herdr 1: opens what Herdr says the address covers, the whole wrapped address shown in the status line (`Opening https://…`). Herdr 2: nothing; `Not opened: the address meets the line edge and may go on · Herdr cannot say where it ends` |
+| An address on the host itself (`http://localhost:5173/a`) | Opens through that host's port forward, or asks for one (`port-forward.md`) |
 | An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target |
 | Another scheme (`mailto:`, `ssh://`, `javascript:` ...), as text or as an OSC 8 target | Nothing; the status line says `Not opened: <scheme>: link · only http and https addresses open` |
 | A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `c.rs:12:5`, `C:\a.txt`, `\\server\share`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |

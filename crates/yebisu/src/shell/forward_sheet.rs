@@ -33,6 +33,8 @@ pub(crate) const ROW_MIN_HEIGHT: f32 = 44.;
 /// The sheet is never wider than the window less this.
 pub(crate) const SIDE_MARGIN: f32 = 32.;
 pub(crate) const SUBMIT: &str = "Forward";
+/// Forward's name when an address pressed in the terminal waits for it.
+pub(crate) const SUBMIT_AND_OPEN: &str = "Forward and open";
 pub(crate) const TITLE: &str = "Forward port";
 pub(crate) const TOP: f32 = 96.;
 pub(crate) const WIDTH: f32 = 620.;
