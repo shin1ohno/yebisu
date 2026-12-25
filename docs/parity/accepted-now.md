@@ -3,7 +3,8 @@
 For the review of the work that landed at 60a81159 and 64b00ad0, and in "Connect, second part", "Machines, second part"
 and "Spaces" at 95d6c329, ed1516b1 and 465fddcf. For connect and look every commit was read for this list; for machines,
 layout and terminal the subjects of all commits, and the commits that touch SSH, files, the clipboard or links; for the
-second parts and spaces the message of every commit, and the code behind each row. Host keys are as strict as before: only a trusted key passes, and a new, changed or refused key is still refused
+second parts and spaces the message of every commit, and the code behind each row. Host keys are as strict as before:
+only a trusted key passes, and a new, changed or refused key is still refused
 (`review_12381026352_a_host_not_reached_is_not_called_untrusted`,
 `issue_100_a_changed_key_names_the_way_out_and_stays_refused`).
 
@@ -89,8 +90,8 @@ On disk: the named groups of spaces, by host (74db7bb5: `issue_1136_*`).
 | 7f494c95 | Quote puts the selected rows into the message draft, without the characters nobody sees. The clipboard and the terminal get nothing. | `issue_1110_*`, `issue_691_*` |
 
 On disk: the fingerprint of the public key this iPad had last, and the saved hosts that have not signed in with it yet
-(1a57bd9a, b1562a28: `review_8954263055_*`). It is only a notice. "Erase keys and hosts" takes this file, the hosts, their trusted
-keys and the SSH key (87540edc, e9f04b6f: `issue_269_*`).
+(1a57bd9a, b1562a28: `review_8954263055_*`). It is only a notice. "Erase keys and hosts" takes this file, the hosts,
+their trusted keys and the SSH key (87540edc, e9f04b6f: `issue_269_*`).
 
 ## Layout
 
