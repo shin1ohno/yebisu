@@ -116,7 +116,10 @@ class Room(unittest.TestCase):
         said = [subprocess.run([*rights, act, name], cwd='/', capture_output=True, text=True, check=True).stdout
                 for act in ('leave', 'find', 'take', 'find')]
         if said[0] != '1 1 1\n':  # some containers forbid it to all of their programs
-            self.assertEqual(said, ['- - -\n', '-\n', '-\n', '126\n'])
+            # `request_key` looks through the session's keys, and a session that
+            # `sudo` made has none of the user's: then it finds nothing (126).
+            self.assertIn(said[0], ('- - -\n', '- 126 -\n'))
+            self.assertEqual(said[1:], ['-\n', '-\n', '126\n'])
 
     def test_ordinary_programs_run_in_it(self):
         text, code = self.inside(f'/usr/bin/python3 -I -c {shlex.quote(ORDINARY)}')
