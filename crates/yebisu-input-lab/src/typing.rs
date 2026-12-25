@@ -662,7 +662,9 @@ impl<M: Machine> Sim<M> {
                 {
                     self.interrupt();
                 }
-                self.typed_nowhere(cursor);
+                if key != Key::Prefix || self.prefix_waits.is_none() {
+                    self.typed_nowhere(cursor);
+                }
                 let chorded = std::mem::take(&mut self.armed);
                 let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
                 if key == Key::Prefix {
@@ -829,7 +831,6 @@ impl<M: Machine> Sim<M> {
                     self.before_the_rest();
                 }
                 // Of two letters in one character the Delete stands for one.
-                let korean = self.uikit.source == Source::Syllables;
                 let before = self.input.before_caret(&self.app);
                 let delete = stroke(Key::Delete, ' ');
                 let (answer, mut out) = self.input.key_down(&self.app, &delete, false);
@@ -839,7 +840,7 @@ impl<M: Machine> Sim<M> {
                     out.extend(self.input.erase(&self.app, 1));
                 }
                 let after = self.input.before_caret(&self.app);
-                if korean && let Some(gone) = before.strip_prefix(after.as_str()) {
+                if let Some(gone) = before.strip_prefix(after.as_str()) {
                     self.ghost.loosen(but_last(gone));
                 }
                 out

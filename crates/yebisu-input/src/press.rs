@@ -90,6 +90,12 @@ impl<T: Clone + PartialEq> Core<T> {
             self.ask(&mut out);
             return (Answer::Taken, out);
         }
+        if !repeat && self.opens_unseen_accent(stroke) {
+            self.hold(&stroke.key, Claim::Spent);
+            self.pressed = false;
+            self.ask(&mut out);
+            return (Answer::Taken, out);
+        }
         if !repeat && self.takes_back(stroke) {
             self.take_back(&mut out);
             return (Answer::Taken, out);
@@ -169,15 +175,23 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     /// Latches or unlatches a modifier for the next key at the terminal.
-    pub fn toggle_latch(&mut self, mods: Mods) -> Mods {
+    pub fn toggle_latch<C>(&mut self, mods: Mods) -> (Mods, Out<T, C>) {
+        let mut out = Vec::new();
         if matches!(self.place, Place::Terminal(_)) {
+            if self.has_open_word() {
+                // The next letter is a key, and no part of a syllable.
+                self.edited_syllable();
+                self.finish(&mut out);
+                self.outbox.flush(&self.world, &mut out);
+                self.ask(&mut out);
+            }
             self.latch = if self.latch.has(mods) {
                 self.latch.without(mods)
             } else {
                 self.latch.with(mods)
             };
         }
-        self.latch
+        (self.latch, out)
     }
     pub fn clear_latch(&mut self) {
         self.latch = Mods::NONE;

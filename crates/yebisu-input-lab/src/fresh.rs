@@ -339,8 +339,8 @@ impl Machine for Fresh {
         self.tabbed(app, outs)
     }
     fn band_control(&mut self, _: &App) -> Vec<Out> {
-        self.core.toggle_latch(Mods::CONTROL);
-        Vec::new()
+        let (_, effects) = self.core.toggle_latch(Mods::CONTROL);
+        self.outs(effects)
     }
     fn band_key(&mut self, app: &App, stroke: &Stroke) -> Vec<Out> {
         let effects = self.core.tap(stroke, &mut Self::keys(app, &mut self.armed));

@@ -127,6 +127,9 @@ impl<T: Clone + PartialEq> Core<T> {
                         self.edit_word(None, &text, &mut out);
                     } else {
                         self.type_text(&text, keys, &mut out);
+                        // A jamo that was used as a key is no syllable to go
+                        // on with.
+                        self.edited_syllable();
                     }
                 }
                 Place::Terminal(_) if ends_in_syllable(&text) => {

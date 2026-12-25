@@ -136,6 +136,25 @@ impl<T: Clone + PartialEq> Core<T> {
         false
     }
 
+    /// A dead key while UIKit gets no keys: the next letter has the accent all
+    /// the same. What it looks like alone is known if the key is named for it.
+    pub(crate) fn opens_unseen_accent(&mut self, stroke: &Stroke) -> bool {
+        if self.native.responder
+            || !self.pressed
+            || stroke.text.is_some()
+            || !stroke.may_be_dead()
+            || self.world.options.arrival != Arrival::AnyTime
+        {
+            return false;
+        }
+        let named = !stroke.key.chars().any(char::is_alphanumeric);
+        self.accent = named.then(|| Accent {
+            place: self.place.clone(),
+            text: stroke.key.clone(),
+        });
+        true
+    }
+
     /// A letter comes before UIKit marked the accent, as after a stall. It is
     /// on the letter already, and what UIKit says of it is over.
     pub(crate) fn overtakes_accent(&mut self, stroke: &Stroke) {
