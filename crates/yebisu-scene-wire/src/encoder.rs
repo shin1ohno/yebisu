@@ -382,8 +382,8 @@ impl FrameEncoder {
         frame: u32,
         notes: &Notes,
     ) -> Result<usize> {
-        let mut body = Vec::new();
-        notes.put(&mut body, window, frame);
+        let before = self.windows.get(&window).map(|sent| &sent.notes);
+        let body = notes.to_body(window, frame, before);
         let start = bytes.len();
         self.sealer
             .seal(MessageType::Notes, self.epoch, &body, bytes)?;

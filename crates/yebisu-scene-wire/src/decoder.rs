@@ -17,7 +17,7 @@ use crate::{
         KEPT_LISTS, MAX_LIVE_PATH_SEGMENTS, MAX_PATHS, MAX_TILE_BYTES, MAX_TILES, MAX_WINDOWS,
     },
     message::Dropped,
-    notes::{NotesMessage, read_notes},
+    notes::{NotesMessage, read_notes, window_of},
     op::Resources,
     path::read_paths,
     scene::Used,
@@ -317,11 +317,17 @@ impl FrameDecoder {
     }
 
     fn notes(&mut self, body: &[u8]) -> Result<Update> {
+        // The last ones that came, also when their frame is still to come.
+        let before = self.shown.get(&window_of(body)?);
+        let before = before.map(|shown| match &shown.ahead {
+            Some((_, notes)) => notes.as_ref(),
+            None => shown.notes.as_ref(),
+        });
         let NotesMessage {
             window,
             frame,
             notes,
-        } = read_notes(body)?;
+        } = read_notes(body, before)?;
         if !self.windows.contains_key(&window) {
             return Err(Error::Missing {
                 what: "window",

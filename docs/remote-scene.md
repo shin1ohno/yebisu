@@ -84,7 +84,8 @@ The byte layouts are in the module comments of `yebisu-scene-wire` (`frame_body.
 - **Sizes** are 1/16 px steps for radii, border widths and sigma; positions are whole pixels.
 - **`NOTES`** use device pixels, like the operations. They come before the `FRAME` whose id they carry and are handed
   over with it, so the caret and the picture agree. Alone, with the id of the last frame, they replace its notes; a
-  frame without them keeps the ones before.
+  frame without them keeps the ones before. After the first of an epoch they may be told by the last ones of the window,
+  whether their frame was acknowledged or not: runs that stay or move by whole pixels, and what is new.
 - **The encoder tidies a scene first**: it joins the five pieces GPUI makes of a rounded quad, removes what paints
   nothing and clips that cut nothing, and leaves out single operations a receiver would refuse. So one broken
   operation of a mod costs itself, not the frame.

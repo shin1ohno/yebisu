@@ -2,12 +2,17 @@
 //! software keyboard use it; painting does not.
 //!
 //! ```text
-//! u32 window, u32 frame, u8 flags (1: caret follows, 2: accepts text), [area]
+//! u32 window, u32 frame, u8 flags (1: caret follows, 2: accepts text,
+//!   4: as changes of the notes before), [area]
 //! u16 regions, each: area, u16 kinds
 //! u16 lines, each: area, u16 bytes, UTF-8
 //! ```
 //!
-//! An area is `u16 x, y, width, height` in device pixels.
+//! An area is `u16 x, y, width, height` in device pixels. With flag 4 both lists
+//! are told by what the last `NOTES` of the window in this epoch had, whether
+//! their frame was acknowledged or not (`notes_delta.rs`).
+
+use std::hash::{DefaultHasher, Hash};
 
 use crate::{
     Error, Result,
@@ -15,6 +20,7 @@ use crate::{
     error::at_most,
     geometry::Area,
     limits::{MAX_LINE_BYTES, MAX_LINES, MAX_NOTES_MESSAGE, MAX_REGIONS},
+    notes_delta::{Entry, put_changes, read_changes},
 };
 
 /// All rectangles are in device pixels, like the operations. Later entries
@@ -86,6 +92,7 @@ pub struct TextLine {
 
 const CARET: u8 = 1;
 const ACCEPTS_TEXT: u8 = 2;
+const CHANGES: u8 = 4;
 
 const HEAD_BYTES: usize = 4 + 4 + 1 + 8 + 2 + 2;
 const REGION_BYTES: usize = 10;
@@ -140,26 +147,128 @@ impl Notes {
             .try_for_each(|area| area.check_inside(window))
     }
 
-    pub(crate) fn put(&self, out: &mut Vec<u8>, window: u32, frame: u32) {
-        let count = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
+    /// The body of the message, by what `before` had if that is shorter.
+    pub(crate) fn to_body(&self, window: u32, frame: u32, before: Option<&Self>) -> Vec<u8> {
+        let mut whole = self.head(window, frame, 0);
+        put_list(&self.regions, &mut whole);
+        put_list(&self.lines, &mut whole);
+        let Some(before) = before else {
+            return whole;
+        };
+        let mut changes = self.head(window, frame, CHANGES);
+        put_changes(&before.regions, &self.regions, &mut changes);
+        put_changes(&before.lines, &self.lines, &mut changes);
+        if changes.len() < whole.len() {
+            changes
+        } else {
+            whole
+        }
+    }
+
+    fn head(&self, window: u32, frame: u32, flags: u8) -> Vec<u8> {
+        let mut out = Vec::new();
         out.put_u32(window);
         out.put_u32(frame);
         let caret = if self.caret.is_some() { CARET } else { 0 };
-        out.put_u8(caret | if self.accepts_text { ACCEPTS_TEXT } else { 0 });
+        let text = if self.accepts_text { ACCEPTS_TEXT } else { 0 };
+        out.put_u8(flags | caret | text);
         if let Some(caret) = self.caret {
-            caret.put(out);
+            caret.put(&mut out);
         }
-        out.put_u16(count(self.regions.len()));
-        for region in &self.regions {
-            region.area.put(out);
-            out.put_u16(region.kinds.0);
-        }
-        out.put_u16(count(self.lines.len()));
-        for line in &self.lines {
-            line.area.put(out);
-            out.put_u16(count(line.text.len()));
-            out.put(line.text.as_bytes());
-        }
+        out
+    }
+}
+
+fn put_list<T: Entry>(entries: &[T], out: &mut Vec<u8>) {
+    out.put_u16(u16::try_from(entries.len()).unwrap_or(u16::MAX));
+    for entry in entries {
+        entry.put(out);
+    }
+}
+
+fn read_list<T: Entry>(
+    reader: &mut Reader<'_>,
+    (what, most): (&'static str, usize),
+) -> Result<Vec<T>> {
+    let count = usize::from(reader.u16()?);
+    at_most(what, count, most)?;
+    (0..count).map(|_| T::read(reader)).collect()
+}
+
+impl Entry for Region {
+    fn area(&self) -> Area {
+        self.area
+    }
+
+    fn area_mut(&mut self) -> &mut Area {
+        &mut self.area
+    }
+
+    fn looks_like(&self, other: &Self) -> bool {
+        let size = |area: Area| (area.w, area.h);
+        self.kinds == other.kinds && size(self.area) == size(other.area)
+    }
+
+    fn hash_looks(&self, state: &mut DefaultHasher) {
+        self.area.hash_size(state);
+        self.kinds.0.hash(state);
+    }
+
+    fn put(&self, out: &mut Vec<u8>) {
+        self.area.put(out);
+        out.put_u16(self.kinds.0);
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self> {
+        Ok(Self {
+            area: Area::read(reader)?,
+            kinds: Kinds(reader.u16()?),
+        })
+    }
+
+    fn bytes(&self) -> usize {
+        REGION_BYTES
+    }
+}
+
+impl Entry for TextLine {
+    fn area(&self) -> Area {
+        self.area
+    }
+
+    fn area_mut(&mut self) -> &mut Area {
+        &mut self.area
+    }
+
+    fn looks_like(&self, other: &Self) -> bool {
+        let size = |area: Area| (area.w, area.h);
+        size(self.area) == size(other.area) && self.text == other.text
+    }
+
+    fn hash_looks(&self, state: &mut DefaultHasher) {
+        self.area.hash_size(state);
+        self.text.hash(state);
+    }
+
+    fn put(&self, out: &mut Vec<u8>) {
+        self.area.put(out);
+        out.put_u16(u16::try_from(self.text.len()).unwrap_or(u16::MAX));
+        out.put(self.text.as_bytes());
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self> {
+        let area = Area::read(reader)?;
+        let bytes = usize::from(reader.u16()?);
+        at_most("text line bytes", bytes, MAX_LINE_BYTES)?;
+        let text = std::str::from_utf8(reader.take(bytes)?).map_err(|_| Error::Utf8)?;
+        Ok(Self {
+            area,
+            text: text.to_owned(),
+        })
+    }
+
+    fn bytes(&self) -> usize {
+        LINE_HEAD_BYTES + self.text.len()
     }
 }
 
@@ -178,11 +287,17 @@ pub(crate) struct NotesMessage {
     pub notes: Notes,
 }
 
-/// Rectangles are not yet known to be inside the window.
-pub(crate) fn read_notes(body: &[u8]) -> Result<NotesMessage> {
+/// Which window a message is for, to find the notes before.
+pub(crate) fn window_of(body: &[u8]) -> Result<u32> {
+    Reader::new(body).u32()
+}
+
+/// `before` are the last notes of this window. Rectangles are not yet known to
+/// be inside the window.
+pub(crate) fn read_notes(body: &[u8], before: Option<&Notes>) -> Result<NotesMessage> {
     let mut reader = Reader::new(body);
     let (window, frame, flags) = (reader.u32()?, reader.u32()?, reader.u8()?);
-    if flags & !(CARET | ACCEPTS_TEXT) != 0 {
+    if flags & !(CARET | ACCEPTS_TEXT | CHANGES) != 0 {
         return Err(Error::Unknown {
             what: "notes flags",
             value: flags.into(),
@@ -193,28 +308,23 @@ pub(crate) fn read_notes(body: &[u8]) -> Result<NotesMessage> {
     } else {
         None
     };
-    let count = usize::from(reader.u16()?);
-    at_most("regions", count, MAX_REGIONS)?;
-    let mut regions = Vec::new();
-    for _ in 0..count {
-        regions.push(Region {
-            area: Area::read(&mut reader)?,
-            kinds: Kinds(reader.u16()?),
-        });
-    }
-    let count = usize::from(reader.u16()?);
-    at_most("text lines", count, MAX_LINES)?;
-    let mut lines = Vec::new();
-    for _ in 0..count {
-        let area = Area::read(&mut reader)?;
-        let bytes = usize::from(reader.u16()?);
-        at_most("text line bytes", bytes, MAX_LINE_BYTES)?;
-        let text = std::str::from_utf8(reader.take(bytes)?).map_err(|_| Error::Utf8)?;
-        lines.push(TextLine {
-            area,
-            text: text.to_owned(),
-        });
-    }
+    let (regions, lines) = (("regions", MAX_REGIONS), ("text lines", MAX_LINES));
+    let (regions, lines) = if flags & CHANGES != 0 {
+        let before = before.ok_or(Error::Missing {
+            what: "notes before",
+            id: window,
+        })?;
+        let mut room = MAX_NOTES_MESSAGE - HEAD_BYTES;
+        (
+            read_changes(&mut reader, &before.regions, regions, &mut room)?,
+            read_changes(&mut reader, &before.lines, lines, &mut room)?,
+        )
+    } else {
+        (
+            read_list(&mut reader, regions)?,
+            read_list(&mut reader, lines)?,
+        )
+    };
     reader.finish()?;
     Ok(NotesMessage {
         window,

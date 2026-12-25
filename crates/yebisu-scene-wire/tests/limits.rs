@@ -620,7 +620,7 @@ fn notes() -> Outcome {
     let start = |win: u32, frame: u32, flags: u8| bytes().u32(win).u32(frame).u8(flags);
     let empty = |body: Bytes| message(NOTES, body.u16(0).u16(0));
     apply(&mut decoder, &empty(start(1, 1, 2)))?;
-    refuses(&mut decoder, &empty(start(1, 1, 4)), "notes flags")?;
+    refuses(&mut decoder, &empty(start(1, 1, 8)), "notes flags")?;
     refuses(&mut decoder, &empty(start(2, 1, 0)), "unknown window 2")?;
     refuses(&mut decoder, &empty(start(1, 0, 0)), "notes for frame 0")?;
     let caret = |area: [u16; 4]| empty(start(1, 1, 1).area(area));

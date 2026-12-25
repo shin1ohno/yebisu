@@ -25,6 +25,7 @@ pub mod limits;
 mod merge;
 mod message;
 mod notes;
+mod notes_delta;
 mod op;
 mod op_codec;
 mod path;
