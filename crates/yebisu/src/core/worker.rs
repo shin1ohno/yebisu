@@ -650,7 +650,11 @@ pub(super) fn run(
             }
         }
         let room = (size, column.latest());
-        if !qa_active && keep::follow(&backend, &mut workspace, &mut active, &statuses, room)? {
+        // Not while a paste waits for its files: it is typed at this size.
+        if !qa_active
+            && !uploads.waiting()
+            && keep::follow(&backend, &mut workspace, &mut active, &statuses, room)?
+        {
             changed = true;
         }
         let saving = (root.as_deref(), host.as_str(), name.as_str());
@@ -758,7 +762,7 @@ pub(super) fn run(
             uploads.drain(
                 destination.as_ref(),
                 saved.ids[saved.active].as_str(),
-                &mut active.terminals[saved.active],
+                active.terminals[saved.active].own(),
                 stop.load(Ordering::Acquire),
             );
         }

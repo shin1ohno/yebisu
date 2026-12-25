@@ -208,3 +208,59 @@ fn a_blank_screen_is_drawn_at_the_size_that_was_taken() -> Outcome {
     });
     Ok(())
 }
+
+/// `less` and `man` read a wheel turn as arrow keys without reading the
+/// mouse. They get it, at the size they have; a shell's history scrolls here.
+#[test]
+fn a_wheel_turn_reaches_a_pager_on_a_watched_tab() -> Outcome {
+    let fixture = Fixture::new("edge-pager", true)?;
+    fixture.input(wheel())?;
+    fixture.settle();
+    assert!(fixture.attached().is_some_and(|(observe, _)| observe));
+    const PAGER: &str = "\x1b[?1049h";
+    fixture.host.viewers().set_modes("t1", PAGER);
+    fixture.print("t1", &format!("{PAGER}\x1b[Hmanual page"));
+    wait("the pager", || fixture.drawn().contains("manual page"));
+    fixture.input(wheel())?;
+    assert_eq!(fixture.typed()?.1, b"\x1b[A");
+    fixture.settle();
+    assert!(fixture.live().watching);
+    assert_eq!(fixture.host.viewers().size("t1"), Some(THERE));
+    assert!(fixture.host.viewers().resizes().is_empty());
+    Ok(())
+}
+
+/// The computer changes the size just before a wheel turn: the program gets
+/// it at the new size, never at the one still drawn here.
+#[test]
+fn a_wheel_turn_never_brings_an_old_size_back() -> Outcome {
+    let fixture = Fixture::new("edge-size", true)?;
+    fixture.host.viewers().set_modes("t1", MOUSE);
+    fixture.print("t1", MOUSE);
+    wait("mouse reporting", || fixture.reads_the_mouse("t1"));
+    let go = fixture.hold()?;
+    fixture.host.viewers().size_elsewhere("t1", (120, 40));
+    fixture.input(wheel())?;
+    go.send(())?;
+    assert_eq!(fixture.typed()?.0, "t1");
+    assert_eq!(fixture.host.viewers().size("t1"), Some((120, 40)));
+    wait("the new size", || fixture.frame() == Some((120, 40)));
+    Ok(())
+}
+
+/// The computer pulls the pane to one column: the tab is still there, and
+/// comes back with the pane.
+#[test]
+fn a_watched_tab_of_one_column_keeps_the_session() -> Outcome {
+    let fixture = Fixture::new("edge-narrow", true)?;
+    for size in [(1, 24), THERE] {
+        fixture.host.viewers().size_elsewhere("t1", size);
+        wait("the new size", || {
+            fixture.frame() == Some((size.0.max(2), size.1))
+        });
+        assert!(fixture.live().connected);
+    }
+    fixture.type_text("a")?;
+    assert_eq!(fixture.typed()?, ("t1".to_owned(), b"a".to_vec()));
+    Ok(())
+}

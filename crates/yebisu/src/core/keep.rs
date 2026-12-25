@@ -73,7 +73,9 @@ impl Keep {
                 .iter()
                 .filter_map(|terminal| {
                     let size = Size::new(terminal.cols, terminal.rows).ok()?;
-                    Some((terminal.address.clone(), size))
+                    // A viewer of one column cannot hold a wide character.
+                    (size.cols() >= super::observer::LEAST)
+                        .then(|| (terminal.address.clone(), size))
                 })
                 .collect(),
             ..Self::default()
@@ -162,7 +164,7 @@ pub(super) fn input(
     let mut changed = false;
     if active.watching() {
         if matches!(event, ClientPaneInputEvent::Mouse { .. }) {
-            active.drive(backend, &id, index)?;
+            active.drive(backend, &id, (index, event))?;
         } else {
             changed = take(backend, workspace, active, room)?;
         }
@@ -205,12 +207,16 @@ pub(super) fn follow(
     let Some(tab) = workspace.tabs.get(workspace.active) else {
         return Ok(false);
     };
-    let elsewhere = tab.layout.ids.iter().enumerate().any(|(index, id)| {
+    let mut elsewhere = false;
+    for (index, id) in tab.layout.ids.iter().enumerate() {
         let listed = facts
             .get(id.as_str())
             .and_then(|fact| Size::new(fact.cols, fact.rows).ok());
-        listed.is_some_and(|listed| active.sent(index).is_some_and(|sent| sent != listed))
-    });
+        if let Some(listed) = listed {
+            active.follow(index, listed);
+            elsewhere |= active.sent(index).is_some_and(|sent| sent != listed);
+        }
+    }
     if !elsewhere {
         workspace.keep.lost = 0;
         return Ok(false);

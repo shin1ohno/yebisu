@@ -2,11 +2,14 @@
 //! out of `worker.rs` to keep it under the 1,000-line rule (#144 D2).
 use super::active_layout;
 use crate::core::{
-    ended, escape,
+    ended, escape, history,
+    observer::{self, Attached, Observer},
     screen::{self, Screen},
     store::{Saved, Workspace},
 };
-use sheprd_backend::{Backend as _, Role, Size, SurfaceUpdate, Terminal as _};
+use sheprd_backend::{
+    Backend as _, ClientPaneInputEvent, Role, Size, SurfaceUpdate, Terminal as _, TerminalId,
+};
 use sheprd_core_client::{CoreBackend, CoreTerminal};
 use std::time::{Duration, Instant};
 
@@ -16,7 +19,7 @@ const PAINT_WAIT: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub(in crate::core) struct Active {
-    pub(in crate::core) terminals: Vec<CoreTerminal>,
+    pub(in crate::core) terminals: Vec<Attached>,
     pub(in crate::core) screens: Vec<Screen>,
     fixed_columns: Option<u16>,
     /// The tab keeps the size it has on the computer (`core/keep.rs`).
@@ -75,18 +78,19 @@ impl Active {
             let mut terminals = Vec::with_capacity(saved.ids.len());
             let mut gone = None;
             let mut sent = Vec::with_capacity(saved.ids.len());
-            let role = if watching {
-                Role::Observer
-            } else {
-                Role::Active
-            };
             for (id, initial) in saved.ids.iter().zip(&sizes) {
                 let listed = workspace
                     .keep
                     .listed(id.as_str())
                     .filter(|_| fixed_columns.is_none());
                 let size = listed.or(*initial).unwrap_or(drawn);
-                match backend.attach(id, size, role) {
+                let attached = if watching {
+                    let lines = history::CORE_ATTACH_HISTORY_LINES;
+                    Observer::attach(backend, id.as_str(), size, lines).map(Attached::from)
+                } else {
+                    backend.attach(id, size, Role::Active).map(Attached::from)
+                };
+                match attached {
                     Ok(terminal) => {
                         terminals.push(terminal);
                         sent.push((!watching).then_some(size));
@@ -197,7 +201,7 @@ impl Active {
     /// A new pane at `index` of a tab that has this iPad's size, attached
     /// with `size`.
     pub(super) fn insert(&mut self, index: usize, terminal: CoreTerminal, size: Size) {
-        self.terminals.insert(index, terminal);
+        self.terminals.insert(index, terminal.into());
         self.screens.insert(index, Screen::default());
         self.sent.insert(index.min(self.sent.len()), Some(size));
     }
@@ -272,36 +276,49 @@ impl Active {
         Ok(())
     }
 
-    /// Lets the mouse into watched pane `index`: a viewer that types, of
-    /// exactly the size the pane has. A program that does not read the mouse
-    /// needs none, its history scrolls here.
+    /// Lets the mouse into watched pane `index` when its program takes
+    /// `event`: a viewer that types, of exactly the size the pane has. Any
+    /// other wheel turn scrolls the history here.
     pub(in crate::core) fn drive(
         &mut self,
         backend: &CoreBackend,
-        id: &sheprd_backend::TerminalId,
-        index: usize,
+        id: &TerminalId,
+        (index, event): (usize, &ClientPaneInputEvent),
     ) -> crate::Result<()> {
-        if self.driven.is_some_and(|(driven, _)| driven == index) {
+        let watched = self.terminals.get_mut(index).and_then(Attached::watched);
+        if !watched.is_some_and(|observer| observer.wants(event)) {
             return Ok(());
         }
-        let Some(size) = self
-            .screens
-            .get(index)
-            .filter(|screen| screen.mouse_reporting && !screen.ended)
-            .and_then(|screen| screen.frame.as_ref())
-            .and_then(|frame| Size::new(frame.width, frame.height).ok())
-        else {
-            return Ok(());
+        // Asked now: what the screen says can be from before a resize, and
+        // attaching with it would undo that.
+        let listed = backend.core().get(id.as_str());
+        let size = listed.and_then(|now| Ok(Size::new(now.cols, now.rows)?));
+        let attached = match size {
+            Ok(size) if size.cols() < observer::LEAST => return Ok(()),
+            Ok(size) => backend
+                .attach(id, size, Role::Active)
+                .map(|own| (own, size)),
+            Err(error) => Err(error),
         };
-        match backend.attach(id, size, Role::Active) {
-            Ok(terminal) => {
-                self.terminals[index] = terminal;
+        match attached {
+            Ok((terminal, size)) => {
+                self.terminals[index] = terminal.into();
                 self.driven = Some((index, size));
                 self.first_paint(index, Instant::now() + FIRST_PAINT)
             }
             // It ended meanwhile; the screen says so soon.
             Err(error) if ended::finished(&error) => Ok(()),
             Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The host's last list says that pane `index` has `listed` cells. A
+    /// refused attach is tried again with the next list.
+    pub(in crate::core) fn follow(&mut self, index: usize, listed: Size) {
+        if let Some(observer) = self.terminals.get_mut(index).and_then(Attached::watched)
+            && let Err(error) = observer.follow(listed)
+        {
+            tracing::debug!(%error, "Herdr 2 watched size");
         }
     }
 
@@ -454,6 +471,7 @@ impl Active {
         let terminal = self
             .terminals
             .get_mut(index)
+            .and_then(Attached::own)
             .ok_or(crate::Error::HistoryObservation("census terminal missing"))?;
         let screen = self
             .screens
@@ -479,6 +497,7 @@ impl Active {
         scanner.cancel(
             self.terminals
                 .get_mut(*index)
+                .and_then(Attached::own)
                 .ok_or(crate::Error::HistoryObservation("census terminal missing"))?,
         )
     }
@@ -500,6 +519,7 @@ impl Active {
         let terminal = self
             .terminals
             .get_mut(index)
+            .and_then(Attached::own)
             .ok_or(crate::Error::HistoryObservation("census terminal missing"))?;
         if let Some((screen, result)) = scanner.advance(terminal, updates)? {
             *self

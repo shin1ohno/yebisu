@@ -21,6 +21,10 @@ herdr-ssh.workspace = true
 sheprd-client.workspace = true
 sheprd-core-client.workspace = true
 sheprd-backend.workspace = true
+# The fork emulator, already built through sheprd-core-client: a terminal
+# that is only looked at (core/observer.rs), and the pin test in
+# core/screen_tests/wrap.rs (#141).
+sheprd-terminal.workspace = true
 sheprd-commands.workspace = true
 sheprd-i18n.workspace = true
 serde_json.workspace = true
@@ -67,9 +71,6 @@ libc = { version = "0.2", optional = true }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
-# The fork emulator, already built through sheprd-core-client: the pin test
-# in core/screen_tests/wrap.rs feeds it the Herdr 2 fixture (#141).
-sheprd-terminal.workspace = true
 # A software P-256 key for the P15 reader's tests and receiving fixtures; the
 # version and features herdr-ssh's own tests build.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
