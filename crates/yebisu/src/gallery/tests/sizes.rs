@@ -11,8 +11,9 @@ fn controls(hall: &mut Hall) -> Vec<(&'static str, Bounds<Pixels>)> {
 }
 
 /// What scrolls may reach out of the window; the rest may not.
-const SCROLLED: [&str; 9] = [
+const SCROLLED: [&str; 10] = [
     "gallery-close-it",
+    "gallery-dial",
     "gallery-install",
     "gallery-open",
     "gallery-read-again",
@@ -181,6 +182,53 @@ fn the_answers_to_an_approval_are_always_on_the_screen() -> Outcome {
             assert!(answer.top() >= body.bottom(), "{width}x{height}: {name}");
         }
     }
+    Ok(())
+}
+
+/// A page alone says why nothing can be done, and offers what the list would.
+#[test]
+fn a_narrow_page_says_that_the_link_is_lost() -> Outcome {
+    let mut app = app();
+    let mut hall = Hall::with_rows(&mut app, 3)?;
+    hall.choose_first()?;
+    hall.resize(375.0, 812.0);
+    assert!(hall.bounds("gallery-offline").is_none());
+    hall.is_down.store(true, Ordering::SeqCst);
+    hall.stage.host.stream.shutdown(std::net::Shutdown::Both)?;
+    hall.until("the loss", |gallery| !gallery.model.is_online())?;
+    assert!(hall.bounds("gallery-list").is_none());
+    assert!(hall.bounds("gallery-offline").is_some());
+    let again = hall.act(|gallery, _, cx| {
+        gallery.line.again = true;
+        cx.notify();
+        gallery.model.is_free()
+    })?;
+    assert!(!again);
+    check(&mut hall, 375.0, 812.0, "a page without a link")?;
+    assert!(hall.bounds("gallery-dial").is_some());
+    Ok(())
+}
+
+/// Textures would pile up otherwise.
+#[test]
+fn a_picture_goes_with_its_entry() -> Outcome {
+    let mut app = app();
+    let mut hall = Hall::with_rows(&mut app, 3)?;
+    hall.choose_first()?;
+    let keep = |hall: &mut Hall, path: &str| {
+        hall.act(|gallery, _, cx| {
+            let picture = picture::texture(RgbaImage::new(4, 4));
+            gallery.picture = Some((path.to_owned(), picture));
+            if let Some(entry) = &mut gallery.model.entry {
+                entry.picture.want("/a.png".into());
+            }
+            cx.notify();
+        })
+    };
+    keep(&mut hall, "/a.png")?;
+    assert!(hall.read(|gallery| gallery.picture.is_some())?);
+    keep(&mut hall, "/of-another.png")?;
+    assert!(hall.read(|gallery| gallery.picture.is_none())?);
     Ok(())
 }
 

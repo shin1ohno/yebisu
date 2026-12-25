@@ -470,6 +470,7 @@ impl Gallery {
             (Some(false), ..) => (format!("Asked {host} to start it again…"), look.muted),
             (None, Some(why), _) => (why.clone(), look.red),
             (None, None, Some(work)) => (format!("{}: {}…", work.name, work.words), look.muted),
+            _ if !model.is_online() => (format!("Not connected to {host}."), look.yellow),
             _ if is_stopped => (
                 format!("Stopped. Nothing of the gallery runs on {host}."),
                 look.yellow,
@@ -544,7 +545,7 @@ impl Render for Gallery {
             };
             list.child(self.render_list(&look, cx))
         });
-        let page = (place.is_wide || has_entry).then(|| self.render_page(&look, cx));
+        let page = (place.is_wide || has_entry).then(|| self.render_page(&place, &look, cx));
         let panel = div()
             .id("gallery-panel")
             .debug_selector(|| "gallery-panel".into())

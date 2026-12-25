@@ -1,6 +1,6 @@
 //! One entry: what it is, what it does on the host, and what can be done with it.
 use super::{
-    Gallery,
+    Gallery, Place,
     look::Look,
     model::{About, Deed, Entry, Known, Model},
     parts::{self, Tone},
@@ -91,7 +91,12 @@ fn acts(item: &GalleryItem, all_stopped: bool) -> Vec<Act> {
 }
 
 impl Gallery {
-    pub(super) fn render_page(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_page(
+        &self,
+        place: &Place,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let page = div()
             .id("gallery-page")
             .debug_selector(|| "gallery-page".into())
@@ -137,7 +142,10 @@ impl Gallery {
                 words::origin(item),
                 stars.unwrap_or_default()
             )));
+        // The list says it otherwise, and is not on the screen here.
+        let is_cut_off = !place.is_wide && !self.model.is_online();
         page.child(title)
+            .children(is_cut_off.then(|| self.offline(look, cx)))
             .child(self.render_acts(entry, look, cx))
             .children(self.render_news(entry, look))
             .children(self.render_about(entry, look, cx))

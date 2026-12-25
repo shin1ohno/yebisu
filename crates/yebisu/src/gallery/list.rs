@@ -126,7 +126,7 @@ impl Gallery {
         })
     }
 
-    fn offline(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn offline(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let words = self.line.trouble.clone();
         let words = words.unwrap_or_else(|| format!("Connecting to {}…", self.host).into());
         let retry = self.line.again.then(|| {
