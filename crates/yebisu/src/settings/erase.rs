@@ -3,8 +3,8 @@
 //! keeps a Keychain item when it deletes an app, so the device key would
 //! otherwise stay.
 //!
-//! Each host goes through `Store::delete`, a jump after the hosts it carries;
-//! the key goes last. A step that fails leaves the others done and is named.
+//! Each host goes through `Store::delete_everywhere`, a jump after the hosts
+//! it carries; the key goes last. A step that fails leaves the others done and is named.
 //! What the hosts hold stays: this iPad cannot reach their authorized_keys.
 use super::key_ops::{Failure, Provider};
 use crate::hosts::{SavedHosts, Store};
@@ -56,9 +56,8 @@ pub(crate) fn erase(
         kept.clear();
         let before = erased.len();
         for host in saved.targets.clone() {
-            match store.delete(&host, layouts) {
+            match store.delete_everywhere(&host, layouts) {
                 Ok(left) => {
-                    crate::et::settings::forget(&store.root, &host);
                     saved = left;
                     erased.push(host);
                 }
@@ -70,6 +69,10 @@ pub(crate) fn erase(
         }
     }
     let key = provider.erase();
+    // With a host left, the memory names it for the next key's notice.
+    if key.is_ok() && kept.is_empty() {
+        super::key_memory::forget(&store.root);
+    }
     Ok((saved, Report { erased, kept, key }))
 }
 

@@ -79,12 +79,39 @@ fn fixture(name: &str) -> (Store, PathBuf, PathBuf) {
         must(et::settings::change(&root, host, Some(et)));
     }
     must(fs::write(&layout, "{}"));
+    must(crate::core::running_only::set(&root, HOSTS[1], true));
+    // A new key on this iPad: both hosts wait for its line.
+    for key in KEYS {
+        crate::settings::key_memory::waiting_hosts(&root, &format!("ssh-ed25519 {key} ipad"));
+    }
     (store, layouts, layout)
+}
+
+/// The files below `root` that name a host or remember the key.
+fn naming(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in must(fs::read_dir(root)) {
+        let path = must(entry).path();
+        if path.is_dir() {
+            found.extend(naming(&path));
+            continue;
+        }
+        let text = String::from_utf8_lossy(&must(fs::read(&path))).into_owned();
+        let named = HOSTS
+            .iter()
+            .filter_map(|host| host.split_once('@'))
+            .any(|(_, machine)| text.contains(machine));
+        if named || text.contains("fingerprint") {
+            found.push(path);
+        }
+    }
+    found
 }
 
 #[test]
 fn issue_269_an_erase_leaves_no_host_pin_layout_or_key() {
     let (store, layouts, layout) = fixture("all");
+    assert_eq!(naming(&store.root).len(), 5, "a weak fixture");
     let provider = Recording::new(Ok(()));
     let (saved, report) = must(erase(&store, Some(&layouts), &provider));
     assert_eq!(provider.erases.load(Ordering::SeqCst), 1);
@@ -93,6 +120,7 @@ fn issue_269_an_erase_leaves_no_host_pin_layout_or_key() {
     let pins = must(fs::read_to_string(store.root.join("ssh/known_hosts")));
     assert_eq!(pins.trim(), "", "a pin is left");
     assert!(!layout.exists());
+    assert_eq!(naming(&store.root), Vec::<PathBuf>::new());
     for host in HOSTS {
         assert_eq!(et::settings::host_in(&store.root, host), None, "{host}");
     }

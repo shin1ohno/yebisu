@@ -128,6 +128,19 @@ pub(super) fn waiting_hosts(root: &Path, line: &str) -> Vec<String> {
     })
 }
 
+/// The key is erased with every host: its fingerprint and their names go.
+pub(super) fn forget(root: &Path) {
+    let _held = FILE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    for file in [FILE, PENDING] {
+        match fs::remove_file(root.join(file)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!(%error, "This iPad's last key was not forgotten");
+            }
+            _ => {}
+        }
+    }
+}
+
 /// `host` accepted this iPad's key: it needs no new line.
 pub(crate) fn signed_in(root: &Path, host: &str) {
     let _held = FILE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
