@@ -80,7 +80,9 @@ fn issue_493_a_long_tab_name_uses_the_rows_free_room(cx: &mut TestAppContext) {
     let close = bounds(cx, "shell-tab-close-0");
     assert_eq!(close.size.width, px(CLOSE_WIDTH));
     assert!(close.left() >= tab.left() && close.right() <= tab.right());
-    assert!(tab.size.width <= name + px(TAB_PADDING + CLOSE_WIDTH + 17.));
+    // Its map is drawn before the name.
+    let map = MapSpec::MINI.width + metric::INLINE_GAP;
+    assert!(tab.size.width <= name + px(TAB_PADDING + map + CLOSE_WIDTH + 17.));
     assert_eq!(bounds(cx, "shell-new-tab").left(), tab.right());
 
     // One no row holds stops before the actions, its × still inside.
