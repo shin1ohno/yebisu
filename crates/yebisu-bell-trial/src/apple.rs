@@ -62,8 +62,8 @@ struct Shared {
 /// new one, else Apple answers `TooManyProviderTokenUpdates`. No trial lasts
 /// that long.
 struct Signed {
-    /// Every one it has seen. A push that was signed before a new token arrived
-    /// can come after it, and is no update.
+    /// Those it took. A request with an older one may still be under way when
+    /// the sender has signed a new one.
     known: BTreeSet<String>,
     /// New ones that are fine: one per start of the program, and one more each
     /// time Apple called the old one expired.
@@ -163,8 +163,7 @@ impl Shared {
             return false;
         }
         signed.allowed -= 1;
-        signed.known.insert(authorization.to_owned());
-        true
+        signed.known.insert(authorization.to_owned())
     }
 
     fn with<R>(&self, change: impl FnOnce(&mut BTreeMap<String, Token>) -> R) -> R {
