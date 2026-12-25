@@ -1,7 +1,7 @@
 //! The two layers over a connection's socket, alone: a read ends for bytes, a
 //! nudge, the end, and a call's frame, never for the clock (the fallback is a
 //! minute here), and frames are announced once the client has them.
-use super::{Announced, CALLING, EventStream, Frames, Line, Listener, Nudge};
+use super::{Announced, CALLING, Calls, EventStream, Frames, Line, Listener, Lively, Nudge};
 use crate::core::{
     fake_core::{NEVER, SOON},
     signal::Signal,
@@ -10,7 +10,11 @@ use sheprd_core_client::frame::{Kind, encode};
 use std::{
     io::{self, Read, Write},
     os::unix::net::UnixStream,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -19,12 +23,7 @@ const PROMPT: Duration = Duration::from_secs(2);
 
 fn stream(idle: Duration) -> (EventStream<UnixStream>, Line, UnixStream) {
     let (near, far) = UnixStream::pair().unwrap_or_else(|e| panic!("pair: {e}"));
-    let (mut stream, line) = EventStream::new(near, idle).unwrap_or_else(|e| panic!("wake: {e}"));
-    // The handshake, before every frame.
-    assert!(stream.write_all(b"{}\n").is_ok());
-    let _ = timed(&mut stream);
-    let mut far = far;
-    assert!(far.read_exact(&mut [0; 3]).is_ok());
+    let (stream, line) = EventStream::new(near, idle).unwrap_or_else(|e| panic!("wake: {e}"));
     (stream, line, far)
 }
 
@@ -125,16 +124,32 @@ fn a_read_after_a_write_does_not_sleep() {
     assert!(waiting(&read) && took < PROMPT, "{took:?} {read:?}");
 }
 
+/// The stream as the client has it, and the calls that share it.
+fn called(
+    idle: Duration,
+) -> (
+    Announced<EventStream<UnixStream>>,
+    Arc<Calls>,
+    Line,
+    UnixStream,
+) {
+    let (stream, line, far) = stream(idle);
+    let calls = Arc::<Calls>::default();
+    let mut stream = Announced::new(stream, Listener::default(), Arc::clone(&calls));
+    assert!(stream.write_all(b"{}\n").is_ok());
+    let _ = timed(&mut stream);
+    (stream, calls, line, far)
+}
+
 /// A call's frame that is queued long after the call began still goes out at
 /// once, and the wait for its answer is a sleep.
 #[test]
 fn a_call_is_awaited_until_its_frame_is_out_and_no_longer() {
-    let (mut stream, line, _far) = stream(Duration::from_millis(300));
+    let (mut stream, calls, line, _far) = called(Duration::from_millis(300));
     let (queue, queued) = mpsc::channel::<Vec<u8>>();
     let (end, ended) = mpsc::channel::<()>();
-    let caller = line.clone();
     let call = std::thread::spawn(move || {
-        let _lively = caller.lively();
+        let _calling = calls.begin(&line);
         std::thread::sleep(Duration::from_millis(50));
         let sent = Instant::now();
         let _ = queue.send(frame(0, Kind::Data, b"{}"));
@@ -163,8 +178,8 @@ fn a_call_is_awaited_until_its_frame_is_out_and_no_longer() {
 
 #[test]
 fn a_call_that_never_queued_a_frame_leaves_the_reader_asleep() {
-    let (mut stream, line, _far) = stream(Duration::from_millis(60));
-    drop(line.lively());
+    let (mut stream, calls, line, _far) = called(Duration::from_millis(60));
+    drop(calls.begin(&line));
     let _ = timed(&mut stream);
     let (took, read) = timed(&mut stream);
     assert!(waiting(&read));
@@ -174,11 +189,54 @@ fn a_call_that_never_queued_a_frame_leaves_the_reader_asleep() {
     );
     // A frame of an earlier call that comes late does not hide the next one.
     assert!(stream.write_all(&frame(0, Kind::Data, b"{}")).is_ok());
-    let _held = line.lively();
+    let _held = calls.begin(&line);
     for _ in 0..3 {
         let (took, _) = timed(&mut stream);
         assert!(took < Duration::from_millis(50), "{took:?}");
     }
+}
+
+/// A carrier that keeps its reads short itself, as an ET session does.
+#[derive(Default)]
+struct Carrier(Arc<AtomicUsize>);
+struct Short(Arc<AtomicUsize>);
+impl Nudge for Carrier {
+    fn nudge(&self) {}
+    fn lively(&self) -> Lively {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        Lively::new(Short(Arc::clone(&self.0)))
+    }
+}
+impl Drop for Short {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Its reads are short from the call to the call's frame, not to its answer,
+/// which a slow network brings much later.
+#[test]
+fn a_carrier_is_held_until_the_last_calls_frame_is_out() {
+    let (mut stream, calls, _line, _far) = called(NEVER);
+    let carrier = Carrier::default();
+    let held = || carrier.0.load(Ordering::Acquire);
+    let mut write = |channel, kind| {
+        assert!(stream.write_all(&frame(channel, kind, b"{}")).is_ok());
+    };
+    let first = calls.begin(&carrier);
+    assert_eq!(held(), 1);
+    write(4, Kind::Data);
+    assert_eq!(held(), 1, "a key is not the call");
+    let second = calls.begin(&carrier);
+    assert_eq!(held(), 1, "one guard, whoever calls");
+    write(0, Kind::Data);
+    assert_eq!(held(), 1, "one of two frames is out");
+    write(0, Kind::Data);
+    assert_eq!(held(), 0, "both are out, neither is answered");
+    drop((first, second));
+    assert_eq!(held(), 0);
+    drop(calls.begin(&carrier));
+    assert_eq!(held(), 0, "a call that failed holds nothing");
 }
 
 #[test]
@@ -223,7 +281,7 @@ fn stream_frames_are_announced_at_the_next_read_and_answers_are_not() {
     let (signal, listener) = (Signal::default(), Listener::default());
     assert!(listener.set(signal.clone()).is_ok());
     let raised = || signal.wait_until(Instant::now());
-    let mut stream = Announced::new(Slow(near, signal.clone()), listener);
+    let mut stream = Announced::new(Slow(near, signal.clone()), listener, Arc::default());
     let mut pass = |bytes: &[u8]| {
         assert!(far.write_all(bytes).is_ok());
         let _ = timed(&mut stream);

@@ -41,32 +41,35 @@ Milliseconds:
 
 | | panes | mean, before | mean, now | p95, before | p95, now | max, before | max, now |
 |---|---|---|---|---|---|---|---|
-| SSH, send to wire | 1 | 11.9-12.3 | 0.17 | 20.3-21.1 | 0.22-0.25 | 25.5 | 0.4 |
-| SSH, send to wire | 2 | 12.2-12.9 | 0.17-0.19 | 20.7-21.7 | 0.21-0.24 | 27.4 | 2.8 |
-| SSH, wire to inbox | 1 | 0.79-0.88 | 0.57-0.59 | 0.93-1.07 | 0.72-0.73 | 2.7 | 0.9 |
-| SSH, wire to inbox | 2 | 3.1-3.5 | 0.69-0.71 | 8.4-8.8 | 0.86-0.97 | 9.8 | 2.9 |
-| ET, send to wire | 1 | 18.0-18.2 | 0.33-0.34 | 27.5-28.9 | 0.42-0.43 | 33.8 | 0.5 |
-| ET, send to wire | 2 | 18.2-18.7 | 0.35-0.36 | 28.3-28.9 | 0.42-0.44 | 35.7 | 1.0 |
-| ET, wire to inbox | 1 | 1.0-1.1 | 0.68-0.70 | 1.14-1.15 | 0.82-0.85 | 45.1 | 1.2 |
-| ET, wire to inbox | 2 | 2.6 | 0.79-0.80 | 8.6-8.9 | 0.95-0.96 | 9.7 | 1.3 |
+| SSH, send to wire | 1 | 11.9-12.3 | 0.14-0.18 | 20.3-21.1 | 0.19-0.26 | 25.5 | 0.7 |
+| SSH, send to wire | 2 | 12.2-12.9 | 0.16 | 20.7-21.7 | 0.20-0.21 | 27.4 | 0.8 |
+| SSH, wire to inbox | 1 | 0.79-0.88 | 0.52-0.53 | 0.93-1.07 | 0.63-0.65 | 2.7 | 0.8 |
+| SSH, wire to inbox | 2 | 3.1-3.5 | 0.59-0.60 | 8.4-8.8 | 0.70-0.71 | 9.8 | 1.2 |
+| ET, send to wire | 1 | 18.0-18.2 | 0.31-0.33 | 27.5-28.9 | 0.40 | 33.8 | 0.6 |
+| ET, send to wire | 2 | 18.2-18.7 | 0.33-0.34 | 28.3-28.9 | 0.42-0.43 | 35.7 | 1.9 |
+| ET, wire to inbox | 1 | 1.0-1.1 | 0.63-0.68 | 1.14-1.15 | 0.80-0.82 | 45.1 | 1.1 |
+| ET, wire to inbox | 2 | 2.6 | 0.74-0.79 | 8.6-8.9 | 0.90-0.94 | 9.7 | 1.1 |
 
-Both directions together: SSH 12.7-13.2 ms before and 0.74-0.76 ms now with
-one pane; ET 19.0-19.3 ms before and 1.01-1.04 ms now.
+Both directions together, one pane: SSH 12.7-13.2 ms before and 0.66-0.71 ms
+now; ET 19.0-19.3 ms before and 0.94-1.01 ms now. The probe of "before" could
+still take an event line for an echo, so its wire-to-inbox maxima may be too
+high; that was corrected before "now" was measured.
 
 A receipt (`Live::received`) for a key that a program neither echoes nor reads
-comes 0.66 ms after the key was sent (200 keys, p95 1.5, no network).
+comes 0.9 ms after the key was sent on average over SSH (200 keys, p50 0.5,
+p95 1.6, no network).
 
 Wakeups per second of an idle connection:
 
 | Thread | SSH, before | SSH, now | ET, before | ET, now |
 |---|---|---|---|---|
-| `herdr-core` (the client) | 61 | 1.7 | 159 | 2.4-2.7 |
-| `yebisu-core` | 118 | 0.2 | 118 | 0.2 |
-| `yebisu-core-status` | 21 | 0.2 | 20 | 0.2-0.3 |
+| `herdr-core` (the client) | 61-62 | 1.8-1.9 | 158-159 | 1.7-1.9 |
+| `yebisu-core` | 118-119 | 0.2 | 118 | 0.2 |
+| `yebisu-core-status` | 21 | 0.2 | 20-21 | 0.2 |
 | `yebisu-core-doc` | 4.4 | 0.6 | 4.4 | 0.6 |
-| `yebisu-doc-news`, `yebisu-receipt` | - | 0.1 | - | 0.1 |
-| `yebisu-et` | - | - | 60 | 1.1 |
-| All | 204-206 | 2.8 | 360-362 | 4.7-4.9 |
+| `yebisu-doc-news`, `yebisu-receipt` | - | 0.1 | - | 0.1-0.2 |
+| `yebisu-et` | - | - | 59-60 | 1.1 |
+| All | 204-206 | 2.9-3.0 | 360-362 | 3.9-4.2 |
 
 What is left is the document's read every 5 s (`DOC_POLL`), the core's
 heartbeats, the fallback timers, and over ET its keepalive every 5 s.

@@ -8,6 +8,11 @@ import XCTest
 // condition is not reached is logged, not failed, where it was before (the oracle decides); a press
 // that never reaches its control, or that something else takes, fails by name (QAAx.press).
 final class EditMenuQA: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        _ = QAIdleGuard.missing
+    }
+
     /// The issues XCTest records while one app.launch() runs (class L, issue #142 stage 4): a launch
     /// failure is a recorded issue ("Failed to launch ...", "... does not have a process ID"), and
     /// taking it here lets `start` launch once more when the app provably never started.
