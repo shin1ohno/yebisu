@@ -204,10 +204,8 @@ impl Event {
         Topic::from(self.kind).title(1)
     }
     fn same(&self, other: &Self) -> bool {
-        self.same_news(other) && self.sound == other.sound
-    }
-    fn same_news(&self, other: &Self) -> bool {
-        self.boot == other.boot
+        self.sound == other.sound
+            && self.boot == other.boot
             && self.pane == other.pane
             && self.tab == other.tab
             && self.workspace == other.workspace
@@ -237,6 +235,15 @@ fn current(live: &Live) -> Result<&sheprd_client::protocol::ClientShellSnapshot,
     Ok(snapshot)
 }
 impl Context {
+    /// The same pane of the same daemon, over whichever connection.
+    fn same_pane(&self, other: &Self) -> bool {
+        let generation = self.generation;
+        *self
+            == Self {
+                generation,
+                ..other.clone()
+            }
+    }
     pub fn validate(&self, live: &Live, host: &str, generation: u64) -> Result<(), Failure> {
         if !live.connected || live.version_mismatch.get().is_some() {
             return Err(Failure::Disconnected);
@@ -318,12 +325,32 @@ impl Validity {
         !self.0.load(Ordering::Acquire)
     }
 }
+/// The last sound played for each pane and kind: the same one again a moment
+/// later says nothing new. Only a played one counts, not one that was held
+/// back or turned off.
+#[derive(Default)]
+pub(crate) struct Chimes(VecDeque<(Context, Kind, Instant)>);
+impl Chimes {
+    pub fn played_lately(&self, target: &Context, kind: Kind, now: Instant) -> bool {
+        self.0.iter().any(|(pane, of, at)| {
+            *of == kind
+                && pane.same_pane(target)
+                && now.saturating_duration_since(*at) < CHIME_AGAIN
+        })
+    }
+    pub fn note(&mut self, target: &Context, kind: Kind, now: Instant) {
+        self.0
+            .retain(|(_, _, at)| now.saturating_duration_since(*at) < CHIME_AGAIN);
+        if self.0.len() >= LIMIT {
+            self.0.pop_front();
+        }
+        self.0.push_back((target.clone(), kind, now));
+    }
+}
 #[derive(Clone, Default)]
 pub(crate) struct Inbox {
     pub pending: VecDeque<Event>,
     recent: VecDeque<Event>,
-    /// The last chime of each pane and kind.
-    chimes: VecDeque<Event>,
     pub failure: Option<Failure>,
 }
 impl Inbox {
@@ -349,26 +376,7 @@ impl Inbox {
             self.recent.pop_front();
         }
         self.recent.push_back(event.clone());
-        let event = self.chime_once(event);
         self.pending.push_back(event);
-    }
-    /// Takes the sound from an event whose pane chimed for the same reason a
-    /// moment ago: a repeated sound says nothing new.
-    fn chime_once(&mut self, mut event: Event) -> Event {
-        if event.sound.is_none() {
-            return event;
-        }
-        self.chimes
-            .retain(|old| event.received.saturating_duration_since(old.received) < CHIME_AGAIN);
-        if self.chimes.iter().any(|old| old.same_news(&event)) {
-            event.sound = None;
-        } else {
-            if self.chimes.len() >= LIMIT {
-                self.chimes.pop_front();
-            }
-            self.chimes.push_back(event.clone());
-        }
-        event
     }
     pub fn clear(&mut self) {
         self.pending.clear();

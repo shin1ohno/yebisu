@@ -1,6 +1,6 @@
 //! Reports about the attention sounds and repeated events (docs/parity).
 use super::{
-    Event, Failure, Inbox, Kind, Sound,
+    Chimes, Event, Failure, HerdrKind, Inbox, Kind, Sound,
     sound::Service,
     tests::{ready, valid_event},
 };
@@ -121,6 +121,7 @@ fn review_7773661454_a_repeating_event_chimes_once() {
     let live = ready();
     let start = Instant::now();
     let mut inbox = Inbox::default();
+    let mut played = Chimes::default();
     let mut push = |pane: &str, kind, after: u64| {
         let at = start + Duration::from_secs(after);
         let event = Event::capture(&live, valid_event(&live), at)
@@ -134,7 +135,14 @@ fn review_7773661454_a_repeating_event_chimes_once() {
         let last = inbox.pending.back();
         let last = last.unwrap_or_else(|| panic!("the event is gone"));
         assert_eq!(last.received, at, "every event stays");
-        last.sound.is_some()
+        assert!(last.sound.is_some(), "the reader decides nothing");
+        // Another connection to the same daemon is no reason to chime.
+        let target = last.context("host".into(), HerdrKind::Herdr1, after);
+        let chimed = !played.played_lately(&target, kind, at);
+        if chimed {
+            played.note(&target, kind, at);
+        }
+        chimed
     };
     let mut chimes = Vec::new();
     for turn in 0..10 {
@@ -148,4 +156,9 @@ fn review_7773661454_a_repeating_event_chimes_once() {
     assert!(chimes[1..].iter().all(|chimed| !chimed), "{chimes:?}");
     assert!(push("w1:p1", Kind::NeedsAttention, 31), "much later");
     assert_eq!(inbox.pending.len(), 13);
+    let pane = inbox.pending.back().map(|event| {
+        let other = event.context("other".into(), HerdrKind::Herdr1, 1);
+        played.played_lately(&other, event.kind, event.received)
+    });
+    assert_eq!(pane, Some(false), "another host's pane of the same name");
 }

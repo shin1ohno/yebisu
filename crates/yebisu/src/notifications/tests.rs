@@ -276,3 +276,29 @@ fn a_decided_mismatch_in_a_snapshot_waiting_for_its_surface_is_invalid_not_undec
         Verdict::Undecided
     );
 }
+
+/// A file of another build, or a damaged one, may name a later choice that
+/// this build does not know: it loads its default and the rest of the
+/// settings stays, as everywhere in the file.
+#[test]
+fn an_unknown_later_choice_loads_its_default() {
+    let kept = Policy {
+        route: Route::System,
+        volume: 25,
+        ..Policy::default()
+    };
+    for (key, value) in [
+        ("corner", serde_json::json!("center")),
+        ("corner", serde_json::json!(4)),
+        ("blocked_delay", serde_json::json!(86_400)),
+        ("blocked_delay", serde_json::json!(-1)),
+        ("finished", serde_json::json!("some")),
+        ("badge", serde_json::json!(null)),
+        ("commands", serde_json::json!({"after": 10})),
+    ] {
+        let mut file = kept.encode();
+        file[key] = value;
+        let loaded = Policy::decode(Some(&file));
+        assert_eq!(loaded.ok().as_ref(), Some(&kept), "{key}");
+    }
+}

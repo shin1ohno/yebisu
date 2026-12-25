@@ -108,3 +108,39 @@ fn a_tap_never_opens_another_boots_pane_or_an_old_one(cx: &mut TestAppContext) {
         assert_eq!(focuses(&receipts), 0);
     }
 }
+
+/// A link that is lost while the app is in front keeps its own notification
+/// for a later tap, and touches no other host's news.
+#[gpui::test]
+fn a_lost_link_keeps_its_notification_and_leaves_the_rest(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = terminal(cx);
+    let received = Instant::now();
+    view.update(cx, |this, cx| {
+        this.notifications.policy.route = Route::System;
+        let snapshot = crate::board::snapshot(&this.terminal.live);
+        let boot = snapshot.map(|s| s.boot_id.clone()).unwrap_or_default();
+        let posted = |tag: &str, pane: &str| Posted {
+            tag: tag.into(),
+            target: TargetContext {
+                host: "A".into(),
+                herdr: crate::shell::HerdrKind::Herdr1,
+                generation: this.terminal.link.generation,
+                boot: boot.clone(),
+                pane: Some(pane.into()),
+                tab: None,
+                workspace: None,
+            },
+            received,
+        };
+        let news = [posted("open", PANE), posted("closed", "w9:p9")];
+        this.notifications.posted.extend(news);
+        this.collect_notifications(cx);
+        let tags = this.notifications.posted.iter().map(|posted| &*posted.tag);
+        assert_eq!(tags.collect::<Vec<_>>(), ["open"], "only the closed pane's");
+        assert!(!this.notifications.tap_away("closed", received));
+        this.terminal.link.generation += 1;
+        this.collect_notifications(cx);
+        assert!(this.notifications.posted.is_empty());
+        assert!(this.notifications.tap_away("open", received));
+    });
+}

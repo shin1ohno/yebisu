@@ -33,7 +33,7 @@ pub(super) struct Join {
 }
 
 pub(super) struct Post {
-    tag: String,
+    pub(super) tag: String,
     title: String,
     /// Notifications this one stands in for.
     replaces: Vec<String>,
@@ -77,6 +77,12 @@ impl State {
         joins
             .find(|join| join.topic == topic && join.herdr == herdr)
             .is_none_or(|join| !std::mem::replace(&mut join.sounded, true))
+    }
+
+    /// How many system notifications wait for their turn.
+    #[cfg(test)]
+    pub(crate) fn waiting_posts(&self) -> usize {
+        self.outbox.len()
     }
 
     /// Queues a system notification of `count` joined ones; returns its tag.

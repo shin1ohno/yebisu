@@ -14,7 +14,7 @@ use sheprd_client::protocol::SemanticNotificationSound as Sound;
 
 const PANEL: &str = "notification-panel";
 
-fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
+pub(super) fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(900.)));
     view.update(cx, |this, _| {
@@ -34,7 +34,7 @@ fn event(kind: Kind) -> Event {
     Event::capture(&live, message, received).unwrap_or_else(|e| panic!("capture: {e:?}"))
 }
 
-fn deliver(view: &Entity<Smoke>, cx: &mut VisualTestContext, event: Event) {
+pub(super) fn deliver(view: &Entity<Smoke>, cx: &mut VisualTestContext, event: Event) {
     view.update(cx, |this, cx| {
         let pending = &mut this.terminal.live.notifications.pending;
         pending.push_back(event);
@@ -71,7 +71,7 @@ fn issue_1808_a_toast_stands_out_and_tells_its_kind() {
     }
 }
 
-fn titles(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn titles(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
     view.read_with(cx, |this, _| {
         let toast = this.notifications.toast.as_ref();
         toast.map(|toast| toast.title.to_string())
@@ -79,7 +79,7 @@ fn titles(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
 }
 
 /// Moves what waits `by` into the past, as if that much time went by.
-fn pass(view: &Entity<Smoke>, cx: &mut VisualTestContext, by: Duration) {
+pub(super) fn pass(view: &Entity<Smoke>, cx: &mut VisualTestContext, by: Duration) {
     view.update(cx, |this, cx| {
         for (event, _) in &mut this.notifications.waiting {
             event.received -= by;
@@ -91,7 +91,12 @@ fn pass(view: &Entity<Smoke>, cx: &mut VisualTestContext, by: Duration) {
 }
 
 /// The connected host's fixture lists `panes`, all with `status`.
-fn lists(view: &Entity<Smoke>, cx: &mut VisualTestContext, panes: &[&str], status: AgentStatus) {
+pub(super) fn lists(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    panes: &[&str],
+    status: AgentStatus,
+) {
     view.update(cx, |this, _| {
         let mut live = ready_live();
         let mut snapshot = live.snapshot.as_deref().cloned();
@@ -117,7 +122,7 @@ fn lists(view: &Entity<Smoke>, cx: &mut VisualTestContext, panes: &[&str], statu
     });
 }
 
-fn from(pane: &str, kind: Kind) -> Event {
+pub(super) fn from(pane: &str, kind: Kind) -> Event {
     Event {
         pane: Some(pane.into()),
         tab: None,
@@ -476,11 +481,27 @@ fn review_14849838548_a_toast_never_takes_the_keys(cx: &mut TestAppContext) {
         view.update(cx, |this, cx| this.terminal_focus.focus(window, cx));
     });
     peer::sent(&view, &receipts, cx);
-    let mut shown = 0;
     for turn in 0..20 {
         // Through the window's focused input, as the keyboard does.
         cx.simulate_input("a");
         view.update(cx, |this, cx| {
+            // The agent asks anew at each turn, away from the person's eyes:
+            // each turn has a banner of its own.
+            this.shell.inbox.note_window(false);
+            for (step, status) in [AgentStatus::Working, AgentStatus::Blocked]
+                .into_iter()
+                .enumerate()
+            {
+                let live = &mut this.terminal.live;
+                let snapshot = live.snapshot.as_deref().cloned();
+                let mut snapshot = snapshot.unwrap_or_else(|| panic!("fixture snapshot"));
+                snapshot.agents[0].agent_status = status;
+                snapshot.agents[0].state_change_seq = 100 + turn * 2 + step as u64;
+                live.snapshot = Some(std::sync::Arc::new(snapshot));
+                this.note_inbox_update();
+                this.poll_inbox(cx);
+                assert_eq!(this.has_banners(), status == AgentStatus::Blocked);
+            }
             let live = &this.terminal.live;
             let message = sheprd_client::protocol::SemanticNotification {
                 kind: Kind::NeedsAttention,
@@ -495,10 +516,9 @@ fn review_14849838548_a_toast_never_takes_the_keys(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
-        if let Some(panel) = cx.debug_bounds(PANEL) {
-            shown += 1;
-            assert!(panel.size.width <= px(340.5), "{panel:?}");
-        }
+        let panel = cx.debug_bounds(PANEL);
+        let panel = panel.unwrap_or_else(|| panic!("turn {turn}: nothing is drawn"));
+        assert!(panel.size.width <= px(340.5), "{panel:?}");
         cx.update(|window, cx| {
             view.read_with(cx, |this, _| {
                 assert!(this.key_owner() == KeyOwner::Terminal, "turn {turn}");
@@ -507,7 +527,6 @@ fn review_14849838548_a_toast_never_takes_the_keys(cx: &mut TestAppContext) {
             });
         });
     }
-    assert!(shown > 0, "no notification was drawn");
     let typed = peer::sent(&view, &receipts, cx);
     let typed = typed.iter().filter(|e| e.contains(r#"TextCommit("a")"#));
     assert_eq!(typed.count(), 20);

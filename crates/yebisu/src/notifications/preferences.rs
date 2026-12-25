@@ -111,27 +111,17 @@ impl Policy {
             }
             _ => return Err(invalid()),
         };
-        let flag = |key: &str, default: bool| match value.get(key) {
-            None => Ok(default),
-            Some(value) => value.as_bool().ok_or_else(invalid),
-        };
-        let finished = flag("finished", true)?;
-        let badge = flag("badge", false)?;
-        let commands = flag("commands", false)?;
-        let blocked_delay = match value.get("blocked_delay") {
-            None => 0,
-            Some(value) => value
-                .as_u64()
-                .filter(|v| *v <= MAX_DELAY)
-                .ok_or_else(invalid)? as u16,
-        };
-        let corner = match value.get("corner") {
-            None => Corner::default(),
-            Some(value) => value
-                .as_str()
-                .and_then(Corner::from_key)
-                .ok_or_else(invalid)?,
-        };
+        // A later choice that this build does not know loads its default, as
+        // `settings::input_options` does: an error here would lose every
+        // other setting of the file.
+        let flag = |key: &str, default| value[key].as_bool().unwrap_or(default);
+        let finished = flag("finished", true);
+        let badge = flag("badge", false);
+        let commands = flag("commands", false);
+        let delay = value["blocked_delay"].as_u64();
+        let blocked_delay = delay.filter(|v| *v <= MAX_DELAY).unwrap_or(0) as u16;
+        let corner = value["corner"].as_str().and_then(Corner::from_key);
+        let corner = corner.unwrap_or_default();
         Ok(Self {
             route,
             sound,

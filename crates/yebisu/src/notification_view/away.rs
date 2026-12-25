@@ -27,16 +27,24 @@ pub(super) struct Away {
     tapped: Option<(Posted, Instant)>,
 }
 
+impl Away {
+    pub(super) fn keep(&mut self, posted: Posted) {
+        while self.kept.len() >= KEPT {
+            self.kept.pop_front();
+        }
+        self.kept.push_back(posted);
+    }
+}
+
 impl State {
-    /// The connections go, by Background or a lost link: what waits to be
+    /// The connections go, by Background: what waits to be
     /// shown is dropped, what the system shows stays and can be tapped.
     pub(crate) fn leave(&mut self) {
-        let mut posted = std::mem::take(&mut self.posted);
+        let posted = std::mem::take(&mut self.posted);
         let mut away = std::mem::take(&mut self.away);
         self.invalidate();
-        away.kept.append(&mut posted);
-        while away.kept.len() > KEPT {
-            away.kept.pop_front();
+        for posted in posted {
+            away.keep(posted);
         }
         self.away = away;
     }
@@ -65,6 +73,18 @@ impl State {
 }
 
 impl Smoke {
+    /// Whether `target`'s host is still there and only its connection went:
+    /// that takes no pane away.
+    pub(super) fn link_is_lost(&self, target: &super::TargetContext) -> bool {
+        self.notification_terminal(target).is_some_and(|terminal| {
+            let link = &terminal.link;
+            let verdict = target.verdict(&link.inbox, &terminal.reconnect.target, link.generation);
+            terminal.reconnect.suspended
+                || link.generation != target.generation
+                || matches!(verdict, Verdict::Invalid(Failure::Disconnected))
+        })
+    }
+
     /// Opens the pane of a tapped notification once its host is back.
     pub(super) fn open_tapped(&mut self, now: Instant, cx: &mut Context<Self>) {
         let Some((posted, tapped)) = self.notifications.away.tapped.take() else {

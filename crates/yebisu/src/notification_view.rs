@@ -50,6 +50,7 @@ pub(crate) struct State {
     away: away::Away,
     waiting: VecDeque<(Event, TargetContext)>,
     joins: Vec<outbox::Join>,
+    chimes: notifications::Chimes,
     outbox: VecDeque<outbox::Post>,
     /// The system has a request of ours it did not answer yet.
     sending: bool,
@@ -129,6 +130,7 @@ impl Default for State {
             away: away::Away::default(),
             waiting: VecDeque::new(),
             joins: Vec::new(),
+            chimes: notifications::Chimes::default(),
             outbox: VecDeque::new(),
             sending: false,
             #[cfg(test)]
@@ -189,9 +191,53 @@ impl State {
 
     pub fn set_policy(&mut self, policy: Policy) {
         if self.policy != policy {
+            // What waits for its delay is judged by the settings of its time.
+            let mut held = std::mem::take(&mut self.waiting);
+            held.retain(|(event, _)| {
+                let delay = policy.delay(event.kind.into());
+                !delay.is_zero() && delay == self.policy.delay(event.kind.into())
+            });
             self.invalidate();
+            self.waiting = held;
             self.policy = policy;
         }
+    }
+    /// Takes back what was told of `gone` targets, and nothing else: another
+    /// agent's news, told or held, is as true as before. Where only the link
+    /// was lost (`true`), what the system shows stays and can be tapped.
+    fn revoke(&mut self, gone: &[(TargetContext, bool)]) {
+        let (mut tags, mut closed) = (Vec::new(), Vec::new());
+        for posted in std::mem::take(&mut self.posted) {
+            match gone.iter().find(|(target, _)| *target == posted.target) {
+                None => self.posted.push_back(posted),
+                Some((_, lost)) => {
+                    tags.push(posted.tag.clone());
+                    if *lost {
+                        self.away.keep(posted);
+                    } else {
+                        closed.push(posted.tag);
+                    }
+                }
+            }
+        }
+        if self.toast.as_ref().is_some_and(|t| tags.contains(&t.tag)) {
+            self.toast = None;
+        }
+        self.outbox.retain(|post| !tags.contains(&post.tag));
+        if (self.sound_context.as_ref())
+            .is_some_and(|target| gone.iter().any(|(gone, _)| gone == target))
+        {
+            self.sound_context = None;
+            if let Some(sound) = &self.sound {
+                sound.cancel();
+            }
+        }
+        #[cfg(target_os = "ios")]
+        herdr_uikit::remove_notifications(&closed);
+        #[cfg(not(target_os = "ios"))]
+        drop(closed);
+        // A closed pane is no failure to draw over the terminal.
+        self.note(format!("Notifications: {:?}", Failure::Stale));
     }
     pub fn invalidate(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
@@ -199,6 +245,7 @@ impl State {
         self.sound_context = None;
         self.waiting.clear();
         self.joins.clear();
+        self.chimes = notifications::Chimes::default();
         self.outbox.clear();
         if let Some(sound) = &self.sound {
             sound.cancel();
@@ -294,6 +341,7 @@ impl State {
         if self.active
             && self.policy.sound
             && let Some(sound) = event.sound
+            && !self.chimes.played_lately(&target, event.kind, now)
             && self.first_sound(topic, target.herdr)
         {
             if self.sound.is_none() {
@@ -302,10 +350,11 @@ impl State {
                     Err(error) => self.fail_event(error),
                 }
             }
-            if let Some(service) = &self.sound
-                && let Err(error) = service.submit(sound, self.policy.volume, current.clone())
-            {
-                self.fail_event(error);
+            if let Some(service) = &self.sound {
+                match service.submit(sound, self.policy.volume, current.clone()) {
+                    Ok(()) => self.chimes.note(&target, event.kind, now),
+                    Err(error) => self.fail_event(error),
+                }
             }
             self.sound_context = Some(target.clone());
         }
@@ -383,8 +432,10 @@ impl State {
             }
         }
         self.flush_outbox();
+        // A sound that was cancelled, or whose target went, is no failure.
         if let Some(sound) = &self.sound
             && let Some(Err(error)) = sound.result()
+            && error != Failure::Stale
         {
             self.fail_event(error);
             changed = true;
@@ -439,14 +490,33 @@ impl Smoke {
         if delay.is_zero() || Instant::now() + delay < event.received + Duration::from_secs(1) {
             return false;
         }
+        let Some(pane) = &target.pane else {
+            return false;
+        };
+        // An agent that is not listed any more has ended.
         self.notification_terminal(target)
             .and_then(|terminal| crate::board::snapshot(&terminal.live))
             .filter(|snapshot| snapshot.boot_id == target.boot)
-            .and_then(|snapshot| {
+            .is_some_and(|snapshot| {
                 let mut agents = snapshot.agents.iter();
-                agents.find(|agent| Some(&agent.pane_id) == target.pane.as_ref())
+                !agents.any(|agent| {
+                    agent.pane_id == *pane && agent.agent_status == AgentStatus::Blocked
+                })
             })
-            .is_some_and(|agent| agent.agent_status != AgentStatus::Blocked)
+    }
+
+    /// The generation of the connection that `target`'s daemon has now, for
+    /// an alert that was held while the connection was replaced.
+    fn generation_now(&self, event: &Event, target: &TargetContext) -> u64 {
+        if self.notifications.policy.delay(event.kind.into()).is_zero() {
+            return target.generation;
+        }
+        self.notification_terminal(target)
+            .filter(|terminal| {
+                crate::board::snapshot(&terminal.live)
+                    .is_some_and(|snapshot| snapshot.boot_id == target.boot)
+            })
+            .map_or(target.generation, |terminal| terminal.link.generation)
     }
 
     pub(crate) fn collect_notifications(&mut self, cx: &mut Context<Self>) {
@@ -459,12 +529,12 @@ impl Smoke {
             self.notifications.fail(error);
             cx.notify();
         }
-        let invalidated = self
+        let gone = self
             .notifications
             .sound_context
             .iter()
             .chain(self.notifications.posted.iter().map(|p| &p.target))
-            .any(|target| {
+            .filter(|target| {
                 let terminal = self.notification_terminal(target);
                 // Lock contention or a transient projection is undecided, never
                 // grounds to cancel a valid notification; it is re-checked next tick.
@@ -479,26 +549,11 @@ impl Smoke {
                             Verdict::Invalid(_)
                         )
                 })
-            });
-        // A lost link takes no pane away: its notifications can be tapped once
-        // the link is back.
-        let lost = self.notifications.posted.iter().any(|posted| {
-            let terminal = self.notification_terminal(&posted.target);
-            terminal.is_some_and(|terminal| {
-                let link = &terminal.link;
-                let host = &terminal.reconnect.target;
-                let verdict = posted.target.verdict(&link.inbox, host, link.generation);
-                terminal.reconnect.suspended
-                    || link.generation != posted.target.generation
-                    || matches!(verdict, Verdict::Invalid(Failure::Disconnected))
             })
-        });
-        if invalidated && lost {
-            self.notifications.leave();
-            cx.notify();
-        } else if invalidated {
-            self.notifications.invalidate();
-            self.notifications.fail_event(Failure::Stale);
+            .map(|target| (target.clone(), self.link_is_lost(target)))
+            .collect::<Vec<_>>();
+        if !gone.is_empty() {
+            self.notifications.revoke(&gone);
             cx.notify();
         }
         let mut events = Vec::new();
@@ -538,7 +593,8 @@ impl Smoke {
         // busy, projection in flux) stays queued without holding back events for
         // other hosts, and ages out as Stale.
         let mut kept = VecDeque::new();
-        for (event, target) in std::mem::take(&mut self.notifications.waiting) {
+        for (event, mut target) in std::mem::take(&mut self.notifications.waiting) {
+            target.generation = self.generation_now(&event, &target);
             if self.answered_while_held(&event, &target) {
                 continue;
             }
@@ -698,6 +754,9 @@ pub(crate) mod badge;
 mod outbox;
 mod panel;
 pub(crate) mod style;
+
+#[cfg(test)]
+mod held_tests;
 
 #[cfg(test)]
 mod issue_tests;
