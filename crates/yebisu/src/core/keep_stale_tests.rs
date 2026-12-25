@@ -112,3 +112,88 @@ fn issue_2152_keys_typed_while_the_tab_attaches_anew_keep_their_order() -> Outco
     }
     Ok(())
 }
+
+/// A tab of this iPad's size is sized by the computer while the person is
+/// there: what the program draws for that size is broken here. Nobody takes
+/// the size back meanwhile; the return does, or the first key.
+#[test]
+fn issue_2155_a_tab_sized_elsewhere_is_drawn_anew_for_who_is_back() -> Outcome {
+    let fixture = Fixture::new("keep-elsewhere", false)?;
+    let viewers = fixture.host.viewers();
+    let own = || fixture.frame() == Some(HERE) && viewers.size("t1") == Some(HERE);
+    wait("the iPad's size", own);
+    // The return, before and after the lists told of the size, and a key.
+    for (settled, typed) in [(false, false), (true, false), (true, true)] {
+        viewers.size_elsewhere("t1", THERE);
+        fixture.deliver(&format!(
+            "\x1b[3;1H{MARKED}{}\x1b[0m",
+            " ".repeat(usize::from(THERE.0))
+        ));
+        wait("broken rows", || fixture.light(None) > 0);
+        if settled {
+            fixture.settle();
+            assert_eq!(viewers.size("t1"), Some(THERE), "the computer's meanwhile");
+        }
+        if typed {
+            fixture.type_text("a")?;
+            let (_, sent) = fixture.wire.recv_timeout(Duration::from_secs(5))?;
+            assert_eq!(sent, b"a");
+        } else {
+            fixture.session.send(Command::Returned)?;
+        }
+        wait("drawn anew", || own() && fixture.light(None) == 0);
+        assert_eq!(fixture.attached(), Some((false, HERE)));
+        // The size sent with that attach has arrived too.
+        fixture.settle();
+    }
+    let attaches = fixture.attaches();
+    fixture.session.send(Command::Returned)?;
+    fixture.settle();
+    assert_eq!(fixture.attaches(), attaches, "nothing changed meanwhile");
+    Ok(())
+}
+
+/// The app itself tells its session of the return.
+#[gpui::test]
+fn issue_2155_the_app_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext) {
+    use gpui::AppLifecyclePhase::{Active as Front, Background, Inactive};
+    let name = "keep-app-back";
+    rule(name).store(false, Ordering::Release);
+    let host = host().unwrap_or_else(|e| panic!("host: {e}"));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(points(px(1100.), px(800.)));
+    let _wire = view.update(cx, |this, _| {
+        this.on_mac = false;
+        this.grace.begin = crate::grace::seams::granted;
+        this.grace.now = crate::grace::seams::now;
+        this.select_host(name);
+        let generation = this.terminal.link.reset_for_core();
+        this.terminal.core_mode = true;
+        this.terminal.live = Live::default();
+        this.terminal.open = true;
+        let (inbox, column) = (
+            this.terminal.link.inbox.clone(),
+            this.shell.single_pane.mailbox(),
+        );
+        let (session, wire) = session(&host, name, &inbox, generation, column)
+            .unwrap_or_else(|e| panic!("session: {e}"));
+        this.terminal.core = Some(session);
+        wire
+    });
+    let own = |this: &Smoke| {
+        let size = this.terminal.size.map(|size| size.surface_size);
+        size.is_some_and(|size| {
+            let size = (size.cols, size.rows);
+            frame(this) == Some(size) && host.viewers().size("t1") == Some(size)
+        })
+    };
+    poll(&view, cx, "this iPad's size", own);
+    for phase in [Inactive, Background] {
+        view.update(cx, |this, cx| this.lifecycle(phase, cx));
+    }
+    host.viewers().size_elsewhere("t1", THERE);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(host.viewers().size("t1"), Some(THERE));
+    view.update(cx, |this, cx| this.lifecycle(Front, cx));
+    poll(&view, cx, "this iPad's size again", own);
+}

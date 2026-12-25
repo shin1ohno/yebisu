@@ -10,6 +10,9 @@
 //! has: that pane attaches as a viewer of exactly that size, and nothing else
 //! changes. Tabs the computer does not show, and terminals this iPad started,
 //! have its size from the start. A host can be set to fit every tab at once.
+//! When another screen sizes one of those, this iPad reads what the program
+//! draws since at the wrong size: it is attached anew, at this iPad's size, as
+//! soon as the person is here again, with the app in front or a key.
 use super::{status::StatusMailbox, store::Workspace, worker::Active};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::{ClientPaneInputEvent, Size};
@@ -27,6 +30,8 @@ const STARTED: usize = 256;
 /// Lists in a row that must show another size before the tab is given back:
 /// the first ones after a resize can be from before it.
 const LOST: u8 = 2;
+/// Lists after a return that may still tell of a size given meanwhile.
+const BACK: u8 = LOST + 1;
 
 /// Tabs open without the computer's terminals changing, unless a host is set
 /// to fit them. Tests set the rule they are about; the others size every tab
@@ -58,6 +63,10 @@ pub(super) struct Keep {
     /// The list read last, and how many in a row said another size.
     read: u64,
     lost: u8,
+    /// Another screen sized the drawn tab, which is this iPad's.
+    elsewhere: bool,
+    /// The lists since the person came back that are still to come.
+    back: u8,
     /// The size each terminal had when the session began: the first attach
     /// asks for it, so connecting changes none.
     listed: BTreeMap<String, Size>,
@@ -107,6 +116,9 @@ impl Workspace {
             return false;
         };
         let keep = &mut self.keep;
+        keep.lost = 0;
+        keep.elsewhere = false;
+        keep.back = 0;
         if keep.taken.as_ref().is_some_and(|taken| *taken != tab.id) {
             keep.taken = None;
         }
@@ -151,10 +163,15 @@ pub(super) fn before_input(
     (index, event): (usize, &ClientPaneInputEvent),
     room: Room,
 ) -> crate::Result<bool> {
+    let mouse = matches!(event, ClientPaneInputEvent::Mouse { .. });
     if !active.watching() {
-        return Ok(false);
+        let anew = workspace.keep.elsewhere && !mouse;
+        if anew {
+            active.attach_again(backend, workspace, room)?;
+        }
+        return Ok(anew);
     }
-    if matches!(event, ClientPaneInputEvent::Mouse { .. }) {
+    if mouse {
         let id = workspace
             .tabs
             .get(workspace.active)
@@ -165,6 +182,25 @@ pub(super) fn before_input(
         return Ok(false);
     }
     take(backend, workspace, active, room)
+}
+
+/// The app is in front again. A tab of this iPad's size that another screen
+/// sized meanwhile is attached anew; the lists may tell of that only now.
+pub(super) fn returned(
+    backend: &CoreBackend,
+    workspace: &mut Workspace,
+    active: &mut Active,
+    room: Room,
+) -> crate::Result<bool> {
+    if active.watching() {
+        return Ok(false);
+    }
+    if workspace.keep.elsewhere {
+        active.attach_again(backend, workspace, room)?;
+        return Ok(true);
+    }
+    workspace.keep.back = BACK;
+    Ok(false)
 }
 
 /// Follows a changed rule, and what the host's lists say of the sizes: a tab
@@ -197,6 +233,8 @@ pub(super) fn follow(
         return Ok(false);
     }
     workspace.keep.read = read;
+    let back = workspace.keep.back > 0;
+    workspace.keep.back = workspace.keep.back.saturating_sub(1);
     let Some(tab) = workspace.tabs.get(workspace.active) else {
         return Ok(false);
     };
@@ -220,8 +258,10 @@ pub(super) fn follow(
         active.attach_again(backend, workspace, room)?;
         return Ok(true);
     }
-    if workspace.keep.taken.take().is_none() {
-        // Not a tab of the computer's: it keeps this iPad's size.
+    if workspace.keep.taken.take().is_none() && !back {
+        // Not a tab of the computer's: it is not watched, and has this iPad's
+        // size again when the person is back.
+        workspace.keep.elsewhere = true;
         return Ok(false);
     }
     active.attach_again(backend, workspace, room)?;
