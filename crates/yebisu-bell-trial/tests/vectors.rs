@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::Value;
+use yebisu_bell_trial::pairing::six_digits;
 use yebisu_bell_trial::wire::answer::Answer;
 use yebisu_bell_trial::wire::card::{Card, collapse_id};
 use yebisu_bell_trial::wire::frame::{b64, from_uuid, hex, sha256, unb64, unhex, uuid};
@@ -132,4 +133,15 @@ fn identifiers() {
     assert_eq!(unb64(&b64(&id)), Some(id.to_vec()));
     // The contract allows no padding.
     assert_eq!(unb64("AA=="), None);
+}
+
+/// The examples of docs/bell-api.md.
+#[test]
+fn six_digits_of_a_pairing() {
+    let public = |byte| Key::from_bytes(&[byte; 32]).unwrap().public();
+    let (token, nonce) = ([9; 32], [8; 32]);
+    let phone = [public(1), public(2), public(3)];
+    assert_eq!(six_digits(&token, &phone, &nonce), "256274");
+    let watch = [public(1), Vec::new(), public(3)];
+    assert_eq!(six_digits(&token, &watch, &nonce), "909282");
 }

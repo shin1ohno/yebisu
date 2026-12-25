@@ -399,9 +399,39 @@ impl World {
         })
     }
 
+    /// Waits until the program has noticed what happened at the terminals, or
+    /// had the time for it.
+    async fn noticed(&self) {
+        loop {
+            let waiting: Vec<(usize, String)> = self.book.with(|evidence| {
+                let now = self.book.now();
+                let asks = evidence.asks.iter().enumerate();
+                let late = asks.filter(|(_, ask)| ask.terminal.is_some() && ask.known_by > now);
+                late.filter_map(|(index, ask)| {
+                    let mut episodes = evidence.episodes.iter().rev();
+                    let episode = episodes.find(|episode| episode.question == ask.question)?;
+                    Some((index, episode.id.clone()))
+                })
+                .collect()
+            });
+            if waiting.is_empty() {
+                return;
+            }
+            for (index, id) in waiting {
+                if self.has_line("resolved", "question", &id).await {
+                    let now = self.book.now();
+                    self.book
+                        .with(|evidence| evidence.asks[index].known_by = now);
+                }
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     /// Waits until the record holds every line that is due by now. A line that
     /// did not come is missing for good, whatever happens to the program next.
     pub async fn settle(&self) {
+        self.noticed().await;
         self.quiet().await;
         let moment = self.book.now();
         self.book.with(|evidence| {

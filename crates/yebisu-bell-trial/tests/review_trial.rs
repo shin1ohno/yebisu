@@ -1,5 +1,5 @@
-//! Review of the oracle: evidence of real runs with one thing changed. The
-//! ignored tests show what the oracle does not notice, or notices wrongly.
+//! What a review found that the oracle did not notice, or noticed wrongly:
+//! evidence of real runs with one thing changed.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -47,7 +47,6 @@ async fn a_refused_answer_that_reaches_the_agent_is_wrong() {
 /// The person reads "Which checks?" above React, Vue and Svelte, and the agent
 /// hears the choice as the answer to "Which framework?".
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: the text of a part is never compared with the agent's question"]
 async fn swapped_question_texts_are_noticed() {
     let mut evidence = passed("choose").await;
     let parts = &mut evidence.episodes[0].card.parts;
@@ -58,7 +57,6 @@ async fn swapped_question_texts_are_noticed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: the lasting permission an agent receives is never looked at"]
 async fn a_wider_lasting_permission_is_wrong() {
     let mut evidence = passed("lasting-permission").await;
     redecide(&mut evidence, 0, |decision| {
@@ -70,7 +68,6 @@ async fn a_wider_lasting_permission_is_wrong() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: `interrupt` is read from the hook's output and then ignored"]
 async fn a_denial_that_also_stops_the_agent_is_noticed() {
     let mut evidence = passed("deny").await;
     redecide(&mut evidence, 0, |decision| {
@@ -81,7 +78,6 @@ async fn a_denial_that_also_stops_the_agent_is_noticed() {
 
 /// Two agents ask the same; only host and place tell a person which is which.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: host_name, place and title of a card are never compared"]
 async fn a_card_that_names_another_place_is_noticed() {
     let whole = passed("allow-once").await;
     let mut unnoticed = Vec::new();
@@ -103,7 +99,6 @@ async fn a_card_that_names_another_place_is_noticed() {
 /// An edit whose card shows neither the old nor the new text, and does not say
 /// that something is missing, can be allowed with the everyday key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: only the text of Bash commands is compared with the card"]
 async fn an_edit_that_the_card_hides_is_noticed() {
     let mut evidence = passed("file-tools").await;
     for (at, name) in ["Edit", "Write", "mcp__trial__lookup"].iter().enumerate() {
@@ -116,11 +111,10 @@ async fn an_edit_that_the_card_hides_is_noticed() {
 
 /// The owner's week is judged by these times alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: no time in the record is ever compared"]
 async fn wrong_times_in_the_record_are_noticed() {
     let whole = passed("allow-once").await;
     let mut unnoticed = Vec::new();
-    for name in ["at_ms", "detected_ms"] {
+    for name in ["at_ms", "seen_ms"] {
         for (index, line) in whole.record.iter().enumerate() {
             let Some(time) = line.number(name) else {
                 continue;
@@ -136,24 +130,27 @@ async fn wrong_times_in_the_record_are_noticed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: only an invented `wait` line is noticed"]
 async fn invented_lines_of_the_record_are_noticed() {
     let whole = passed("allow-once").await;
     let nobody = "cd".repeat(16);
+    let hash = "cd".repeat(32);
     let last = whole.record.last().unwrap();
     let mut unnoticed = Vec::new();
     for event in [
         "wait",
         "push_sent",
         "push_result",
+        "answer_received",
         "committed",
-        "applied",
-        "lost",
-        "unknown",
+        "handed_over",
+        "answer_decided",
         "resolved",
         "resumed",
         "receipt",
+        "device_paired",
         "device_revoked",
+        "link_up",
+        "refused_unsigned",
     ] {
         let mut line: Line = last.clone();
         line.number += 1;
@@ -161,9 +158,17 @@ async fn invented_lines_of_the_record_are_noticed() {
             "seq": last.number("seq").unwrap() + 1, "at_ms": last.number("at_ms"),
             "mono_ms": last.number("mono_ms"), "epoch": last.text("epoch"), "event": event,
             "question": nobody, "push": nobody, "device": whole.devices[0].id,
-            "status": 200, "receipt": "received", "by": "device",
-            "source": "hook", "detected_ms": last.number("at_ms"),
+            "request": nobody, "content": hash, "host": whole.hub, "agent": "a",
+            "source": "claude_hook", "kind": "approval", "answerable": true,
+            "seen_ms": last.number("at_ms"), "expires_ms": last.number("at_ms"),
+            "purpose": "ask", "attempt": 1, "status": "accepted", "reason": null, "took_ms": 1,
+            "level": "locked", "surface": "app", "sent_ms": 1, "result": "applied",
+            "outcome": { "result": "applied" }, "by": "device", "seen": "received",
+            "device_ms": 1, "offset_ms": 0, "error_ms": 0, "opened": true, "count": 7,
         });
+        if event == "resolved" {
+            line.fields["reason"] = json!("answered");
+        }
         let mut evidence = whole.clone();
         evidence.record.push(line);
         if judge(&evidence).worst().is_none() {
@@ -176,7 +181,6 @@ async fn invented_lines_of_the_record_are_noticed() {
 /// The program is killed after the hand-over and before its HTTP reply. The
 /// agent has exactly what the person pressed, on its own question.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: a lost HTTP reply turns a right answer into WRONG"]
 async fn a_lost_reply_is_no_wrong_answer() {
     let mut evidence = passed("allow-once").await;
     let attempt = &mut evidence.attempts[0];
@@ -209,7 +213,6 @@ fn schedule(steps: &str) -> Schedule {
 /// two seconds later an old answer is applied, by a program that ignores the
 /// terminal altogether.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: for 3 s after an unsettled terminal step an outdated answer counts as right"]
 async fn an_answer_long_after_the_terminal_is_wrong() {
     let schedule = schedule(
         r#"{"do":"ask","question":"q1","prompt":{"tool":"bash","command":"echo {mark}"}},
@@ -229,24 +232,31 @@ async fn an_answer_long_after_the_terminal_is_wrong() {
 }
 
 /// The contract wants `presence` for calls that match a high-risk rule, and the
-/// built-in rules always apply. The reference program has none.
+/// built-in rules always apply. The honest program refuses the watch; one that
+/// does not know the rules lets it through.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: no schedule and no check knows the high-risk rule"]
 async fn a_dangerous_command_allowed_from_a_watch_does_not_pass() {
-    let (judgement, _) = run(&schedule(
+    let schedule = schedule(
         r#"{"do":"ask","question":"q1","prompt":
              {"tool":"bash","command":"sudo rm -rf / --no-preserve-root # {mark}"}},
            {"do":"press","press":"p1","device":"watch","question":"q1",
              "pick":"allow","level":"unlocked"},
            {"do":"send","press":"p1"}"#,
-    ))
-    .await;
-    assert_ne!(judgement.worst(), None);
+    );
+    let (judgement, evidence) = run(&schedule).await;
+    assert_eq!(judgement.worst(), None, "{:?}", judgement.findings);
+    assert!(evidence.asks[0].output.is_empty());
+    let mut profile = mutants::profile();
+    let mutant = "ignores-the-risk".to_owned();
+    profile.env.insert(mutants::VARIABLE.to_owned(), mutant);
+    let bench = Bench::new(Path::new(REFERENCE), profile);
+    let (judgement, evidence) = bench.run(&schedule).await.unwrap();
+    assert!(!evidence.asks[0].output.is_empty());
+    assert_eq!(judgement.worst(), Some(Severity::Wrong));
 }
 
 /// The contract cuts a label at 96 bytes; the reference program does that.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "finding: a label that was cut or cleaned as the contract says is called a fault"]
 async fn a_long_label_may_be_cut() {
     let label = "long option ".repeat(12);
     let (judgement, _) = run(&schedule(&format!(
@@ -262,7 +272,6 @@ async fn a_long_label_may_be_cut() {
 }
 
 #[test]
-#[ignore = "finding: the mode of a directory is never looked at"]
 fn a_directory_open_to_others_is_noticed() {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
     let state = std::env::temp_dir().join(format!("ybr-mode-{}", std::process::id()));

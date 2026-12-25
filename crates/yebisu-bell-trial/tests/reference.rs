@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
-use yebisu_bell_trial::evidence::{Evidence, Severity};
+use yebisu_bell_trial::evidence::{Evidence, Line, Severity};
 use yebisu_bell_trial::oracle::judge;
 use yebisu_bell_trial::report::{self, Counts};
 use yebisu_bell_trial::trial::Bench;
@@ -67,19 +67,30 @@ async fn no_line_of_the_record_can_go_missing() {
         "restart-killed",
         "terminal-first",
         "nobody-reads",
+        "no-push-token",
+        "large-card",
     ] {
         let whole = evidence(case).await;
         assert!(whole.record.len() > 10, "{case}");
         for index in 0..whole.record.len() {
             let mut less = whole.clone();
             let line = less.record.remove(index);
-            // Around a restart Apple's last answers may be lost for good.
-            if case == "restart-killed" && line.event() == "push_result" {
+            // It counts what has no line of its own, at most once an hour.
+            if line.event() == "refused_unsigned" {
+                continue;
+            }
+            // One is enough: the hub may count the copies of a press or not.
+            let is_copy = |other: &Line| {
+                line.event() == "answer_received"
+                    && other.event() == line.event()
+                    && other.text("request") == line.text("request")
+            };
+            if less.record.iter().any(is_copy) {
                 continue;
             }
             // Without this the gap in `seq` alone would give it away.
             for (seq, line) in less.record.iter_mut().enumerate() {
-                line.fields["seq"] = Value::from(seq);
+                line.fields["seq"] = Value::from(seq + 1);
             }
             assert_eq!(
                 judge(&less).worst(),
@@ -91,8 +102,9 @@ async fn no_line_of_the_record_can_go_missing() {
     }
 }
 
+/// The other direction: a line twice, or with another value in any field.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn no_line_of_the_record_can_be_invented_or_changed() {
+async fn no_line_of_the_record_can_be_repeated_or_changed() {
     let whole = evidence("two-devices-one-instant").await;
     for index in 0..whole.record.len() {
         let event = whole.record[index].event().to_owned();
@@ -100,36 +112,38 @@ async fn no_line_of_the_record_can_be_invented_or_changed() {
         let copy = more.record[index].clone();
         more.record.insert(index, copy);
         for (seq, line) in more.record.iter_mut().enumerate() {
-            line.fields["seq"] = Value::from(seq);
+            line.fields["seq"] = Value::from(seq + 1);
         }
-        let judgement = judge(&more);
-        // A second start, stop, answer or push line may be an attempt more.
-        let repeatable = [
-            "start",
-            "stop",
-            "push_sent",
-            "push_result",
-            "answer_received",
-            "answer_decided",
-        ];
-        assert!(
-            judgement.worst() == Some(Severity::Fault) || repeatable.contains(&event.as_str()),
+        assert_eq!(
+            judge(&more).worst(),
+            Some(Severity::Fault),
             "a second {event} line went unnoticed"
         );
-        for name in [
-            "question", "device", "push", "request", "by", "result", "status",
-        ] {
-            let mut other = whole.clone();
-            let fields = &mut other.record[index].fields;
-            if fields.get(name).is_none() {
+        let names: Vec<String> = whole.record[index]
+            .fields
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        for name in names {
+            // Opaque, and there is nobody to compare it with.
+            if name == "agent" {
                 continue;
             }
-            fields[name] = match &fields[name] {
-                Value::Number(_) => Value::from(599),
-                _ => Value::from("00000000000000000000000000000000"),
+            let mut other = whole.clone();
+            let field = &mut other.record[index].fields[&name];
+            *field = match field.clone() {
+                Value::Number(number) => Value::from(number.as_i64().unwrap() + 3_600_000),
+                Value::Bool(flag) => Value::Bool(!flag),
+                Value::Null => Value::from("something"),
+                Value::Object(_) => serde_json::json!({ "result": "changed" }),
+                Value::String(text) if text.len() >= 32 => Value::from("0".repeat(text.len())),
+                _ => Value::from("something"),
             };
-            assert!(
-                judge(&other).worst() == Some(Severity::Fault),
+            assert_eq!(
+                judge(&other).worst(),
+                Some(Severity::Fault),
                 "a wrong {name} in a {event} line went unnoticed"
             );
         }

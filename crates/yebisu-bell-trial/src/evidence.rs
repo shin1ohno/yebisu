@@ -104,8 +104,8 @@ pub struct AskFacts {
     pub committed_before_output: Option<bool>,
     /// The agent reported the tool as done, whoever had allowed it.
     pub tool_ran: Option<Span>,
-    /// The trial ended this agent only to clean up.
-    pub swept: bool,
+    /// When the trial ended this agent only to clean up.
+    pub swept: Option<Micros>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

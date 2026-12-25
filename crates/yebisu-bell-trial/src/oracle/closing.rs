@@ -115,7 +115,10 @@ pub fn closers<'a>(evidence: &'a Evidence, episode: &'a Episode) -> Vec<Closer<'
     if let Some((how, span)) = ask.terminal
         && let Some(cause) = cause_of(how)
     {
-        close(span, cause);
+        // An answer that comes before the program can know of it may still be
+        // handed over. The agent does not take it, see `truth`.
+        let to = span.to.max(ask.known_by);
+        close(Span { to, ..span }, cause);
     }
     let lifetime = evidence.lifetime_ms * 1000;
     // The question was made between the hook's start and its first card. A
@@ -146,10 +149,10 @@ pub fn closers<'a>(evidence: &'a Evidence, episode: &'a Episode) -> Vec<Closer<'
         && ask.output.is_empty()
     {
         let span = Span {
-            from: ended,
+            from: ask.swept.unwrap_or(ended),
             to: ended,
         };
-        if ask.swept {
+        if ask.swept.is_some() {
             close(span, Cause::Sweep);
         } else if !found.iter().any(|closer| closer.span.from <= ended) {
             found.push(Closer {

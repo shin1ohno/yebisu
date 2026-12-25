@@ -8,6 +8,9 @@ use crate::schedule::Kind;
 use super::super::facts::{episode, is_due};
 use super::Book;
 
+/// Milliseconds that a program may need besides Apple, on a busy machine.
+const SLOW: u64 = 8_000;
+
 /// The words of `status` and `reason` for what Apple answered.
 fn fits(line: &Line, push: &PushFacts) -> bool {
     let (status, reason) = (line.text("status"), line.text("reason"));
@@ -189,8 +192,9 @@ impl<'a> Book<'a> {
                 }
                 Some(result) => {
                     let apple = push.answered_at.saturating_sub(push.at) / 1000;
-                    if result.number("took_ms").is_none_or(|took| took + 5 < apple) {
-                        let text = "push_result: took_ms is shorter than Apple's answer";
+                    let is_right = |took| (apple..apple + SLOW).contains(&(took + 5));
+                    if !result.number("took_ms").is_some_and(is_right) {
+                        let text = "push_result: took_ms is not how long Apple took";
                         self.fault("record_field", question, text);
                     }
                 }

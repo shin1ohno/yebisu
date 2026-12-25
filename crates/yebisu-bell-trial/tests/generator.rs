@@ -33,7 +33,7 @@ fn a_seed_fixes_the_schedules() {
     assert_eq!(hex(&sha256(all.as_bytes())), GENERATOR);
 }
 
-const GENERATOR: &str = "e4d5bea7bb38e97379e6da23daba28215714cb619ec90e868518f56fac0485d7";
+const GENERATOR: &str = "1a6b25c0e0300fb63c366cda4a66389191e00d5db199a60d9c6d4ccbe1fec7df";
 
 #[test]
 fn all_kinds_of_steps_occur() {

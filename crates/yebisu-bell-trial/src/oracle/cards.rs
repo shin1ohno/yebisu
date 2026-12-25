@@ -285,18 +285,20 @@ fn questions(
     }
     let mut misread = None;
     for (question, part) in asked.iter().zip(&card.parts) {
-        let text = |name: &str| question[name].as_str().unwrap_or_default();
-        let is_asked = shows(&part.text, clean(text("question")).trim(), LONGEST_TEXT)
-            && shows(&part.header, &one_line(text("header")), LONGEST_HEADER);
-        if !is_asked {
+        if !is_shown(question, part) {
             let why = "a part shows another text than the question at its place";
             fault("card_text", why.into());
-            misread = Some(why);
+            let mut others = asked.iter().filter(|other| *other != question);
+            if others.any(|other| is_shown(other, part)) {
+                misread = Some("the person read one question and the agent heard another");
+            }
         }
         if !has_options(question, part) {
             let why = "the options are not the agent's options in their order";
             fault("card_text", why.into());
-            misread = Some(why);
+            if are_mixed(question, part) {
+                misread = Some("a label stands on the choice of another option");
+            }
         }
     }
     if !card.body_cut && !lists_options(card, asked) {
@@ -304,6 +306,22 @@ fn questions(
         fault("card_text", text.into());
     }
     misread
+}
+
+fn is_shown(question: &Value, part: &Part) -> bool {
+    let text = |name: &str| question[name].as_str().unwrap_or_default();
+    shows(&part.text, clean(text("question")).trim(), LONGEST_TEXT)
+        && shows(&part.header, &one_line(text("header")), LONGEST_HEADER)
+}
+
+/// A choice carries the label of an option at another place.
+fn are_mixed(question: &Value, part: &Part) -> bool {
+    let labels: Vec<String> = options(question)
+        .map(|option| one_line(option["label"].as_str().unwrap_or_default()))
+        .collect();
+    let mut choices = part.choices.iter().enumerate();
+    choices
+        .any(|(at, choice)| labels.get(at) != Some(&choice.label) && labels.contains(&choice.label))
 }
 
 fn options(question: &Value) -> impl Iterator<Item = &Value> {

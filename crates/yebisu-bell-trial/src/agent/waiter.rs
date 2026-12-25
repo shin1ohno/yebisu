@@ -223,16 +223,15 @@ impl Pending {
         let transcript = &self.place.transcript;
         if !decision.allow {
             let words = decision.message.unwrap_or_default();
-            transcript.hook_decided(self.call(), Some(&words)).await?;
             self.written();
-            return Ok(());
+            return transcript.hook_decided(self.call(), Some(&words)).await;
         }
         transcript.started(self.call()).await?;
         if let Some(slow) = &self.slow {
             slow.notified().await;
         }
-        transcript.hook_decided(self.call(), None).await?;
         self.written();
+        transcript.hook_decided(self.call(), None).await?;
         let input = decision
             .updated_input
             .unwrap_or_else(|| self.built.tool_input.clone());

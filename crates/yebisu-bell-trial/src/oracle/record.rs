@@ -2,6 +2,8 @@
 //! that is missing, invented or wrong is a fault: the owner's week of real use
 //! will be judged by these lines alone.
 
+use std::collections::BTreeMap;
+
 use crate::evidence::{Episode, Evidence, Finding, Line, Micros};
 use crate::schedule::Stop;
 
@@ -30,6 +32,7 @@ pub fn check(evidence: &Evidence, findings: &mut Vec<Finding>) {
     book.answers();
     book.effects();
     book.receipts();
+    book.agents();
     book.devices();
     book.known();
     book.times();
@@ -221,6 +224,28 @@ impl<'a> Book<'a> {
         if line.is_some() && never_ran {
             let text = "resumed, but the agent still waited";
             self.fault("record_invented", question, text);
+        }
+    }
+
+    /// One agent keeps its identifier, and no two share one.
+    fn agents(&mut self) {
+        let evidence = self.evidence;
+        let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+        for line in evidence.record.iter().filter(|line| line.event() == "wait") {
+            let ask = episode(evidence, line.text("question"))
+                .and_then(|episode| super::facts::ask(evidence, &episode.question));
+            let Some(ask) = ask else {
+                continue;
+            };
+            let id = line.text("agent");
+            let shared = names
+                .iter()
+                .any(|(name, other)| *name != ask.agent && *other == id);
+            let first = names.entry(&ask.agent).or_insert(id);
+            if shared || *first != id {
+                let text = "wait: two agents share an identifier, or one has two";
+                self.fault("record_field", Some(&ask.question), text);
+            }
         }
     }
 

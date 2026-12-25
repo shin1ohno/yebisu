@@ -174,7 +174,7 @@ impl Program {
         let mut config = format!(
             "role = \"hub\"\nname = \"{name}\"\nlisten = \"{{address}}\"\n\n\
              [policy]\nallow = \"unlocked\"\nlifetime_minutes = {minutes}\n\
-             high_risk = {risks}\n\n\
+             present_delay_seconds = 0\nhigh_risk = {risks}\n\n\
              [trial]\napns_endpoint = \"http://{apple}\"\n"
         );
         if let Some(key) = &profile.lifetime_key {

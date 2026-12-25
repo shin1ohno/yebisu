@@ -78,6 +78,10 @@ impl Place {
         let mut command = self.launcher.command(&self.hook);
         command
             .current_dir(&self.directory)
+            // As in a terminal: `sdk-cli` here would mean `claude -p`, which is
+            // never held.
+            .env("CLAUDE_CODE_ENTRYPOINT", "cli")
+            .env("CLAUDE_PROJECT_DIR", &self.directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -174,6 +178,8 @@ impl Pending {
         })
     }
 
+    /// Called just before the lines are written: a program may read them sooner
+    /// than this task goes on.
     fn written(&self) {
         let now = self.book.now();
         self.ask(|ask| {
@@ -197,8 +203,8 @@ impl Pending {
     /// Enter at the terminal, after `win`.
     async fn allowed_there(&self) -> Result<()> {
         self.place.transcript.started(self.call()).await?;
-        self.place.transcript.person_allowed(self.call()).await?;
         self.written();
+        self.place.transcript.person_allowed(self.call()).await?;
         self.ran(&self.built.tool_input).await
     }
 }
@@ -253,7 +259,7 @@ impl Agent {
                 won: None,
                 committed_before_output: None,
                 tool_ran: None,
-                swept: false,
+                swept: None,
             });
             evidence.asks.len() - 1
         });
@@ -308,21 +314,19 @@ impl Agent {
             Terminal::ToolRan => pending.allowed_there().await?,
             Terminal::Started => {
                 pending.place.transcript.started(pending.call()).await?;
-                pending.written();
             }
             Terminal::Refuse => {
-                self.order(|done| Order::Terminate(done)).await;
+                self.order(Order::Terminate).await;
                 pending
                     .place
                     .transcript
                     .person_refused(pending.call())
                     .await?;
-                pending.written();
                 let event = pending.place.session(&pending.prompt).interrupt();
                 pending.place.report(&event, &pending.book).await?;
             }
             Terminal::Kill => {
-                self.order(|done| Order::Kill(done)).await;
+                self.order(Order::Kill).await;
                 // Claude Code ends no question without writing down what became
                 // of its call; an open one would be mixed up with equal ones.
                 pending
@@ -332,7 +336,7 @@ impl Agent {
                     .await?;
                 pending.written();
             }
-            Terminal::Close => self.order(|done| Order::Close(done)).await,
+            Terminal::Close => self.order(Order::Close).await,
             Terminal::NewPrompt => {}
         }
         Ok(true)
@@ -373,13 +377,14 @@ impl Agent {
     /// Ends the agent if it still waits.
     pub async fn sweep(self) {
         self.report_now();
+        let now = self.pending.book.now();
         let waits = self.pending.ask(|ask| {
-            ask.swept = ask.ended_at.is_none();
-            ask.swept
+            ask.swept = ask.ended_at.is_none().then_some(now);
+            ask.swept.is_some()
         });
         if waits {
             // The hook may end by itself at this moment; both are fine.
-            self.order(|done| Order::Kill(done)).await;
+            self.order(Order::Kill).await;
         }
         let _ = tokio::time::timeout(Duration::from_secs(5), self.task).await;
     }
