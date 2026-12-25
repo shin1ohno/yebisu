@@ -1,5 +1,6 @@
 //! Container-local draft ownership. Disk work is serialized off the UI thread.
 pub(crate) mod agent_groups;
+pub(crate) mod erase;
 pub(crate) mod font;
 pub(crate) mod input_options;
 pub(crate) mod key_memory;
@@ -126,6 +127,7 @@ pub(crate) struct SettingsHost {
     pub keys: key_ops::Owner,
     /// The key bar, in a file of its own.
     pub(crate) key_rows: key_rows::Owner,
+    pub(crate) erase: erase::EraseState,
     pub draft: Values,
     pub error: Option<String>,
     revision: u64,
@@ -153,6 +155,7 @@ impl SettingsHost {
         Ok(Self {
             keys: key_ops::Owner::default(),
             key_rows: key_rows::Owner::default(),
+            erase: erase::EraseState::default(),
             draft: Values::default(),
             error: None,
             revision: 0,

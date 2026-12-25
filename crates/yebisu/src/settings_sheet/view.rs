@@ -76,7 +76,7 @@ impl Smoke {
             .on_click(cx.listener(|this, _, window, cx| this.begin_settings_modal(window, cx)))
             .into_any_element()
     }
-    /// Escape cancels a pending key confirmation first, then closes the sheet.
+    /// Escape cancels a pending key or erase question first, then closes the sheet.
     pub(crate) fn settings_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.escape_key_editor(window, cx) {
             return;
@@ -86,7 +86,7 @@ impl Smoke {
                 h.keys.cancel();
             }
             cx.notify();
-        } else {
+        } else if !self.cancel_erase(cx) {
             self.end_settings_modal(window, cx);
         }
     }
@@ -563,6 +563,7 @@ impl Smoke {
             }
             if let Some(host) = &mut this.settings {
                 host.keys.view_open();
+                host.erase.leave();
             }
             this.settings_family.close();
             this.settings_page = page;
@@ -776,7 +777,7 @@ impl Smoke {
                     this.confirm_device_key(ticket,visible);this.key_ticket=None;cx.notify();
                 })));
         }
-        view.into_any_element()
+        view.children(self.settings_erase(cx)).into_any_element()
     }
 }
 

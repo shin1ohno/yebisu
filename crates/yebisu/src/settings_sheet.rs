@@ -1,3 +1,4 @@
+mod erase;
 mod view;
 pub(crate) use view::{
     FeedbackState, button, family::Picker as FamilyPicker, key_rows::KeyRowsView,
@@ -64,6 +65,7 @@ impl Smoke {
         self.settings_focus.focus(window, cx);
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
+            host.erase.leave();
         }
         self.key_ticket = None;
         self.read_key_on_page_open(cx);
@@ -138,6 +140,7 @@ impl Smoke {
         self.key_ticket = None;
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
+            host.erase.leave();
         }
         self.retire_host_entry(cx);
         self.leave_feedback(window, cx);
