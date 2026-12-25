@@ -82,7 +82,7 @@ fn parts(nodes: &[SceneNode], order: &[usize]) -> Vec<Deep> {
         let node = &nodes[index];
         let mut inside = node.children.iter();
         around[index] = inside.any(|&child| {
-            nodes.get(child).is_some_and(|node| takes_tap(node)) || around.get(child) == Some(&true)
+            nodes.get(child).is_some_and(takes_tap) || around.get(child) == Some(&true)
         });
         parts[index] = if takes_tap(node) && !around[index] {
             Deep::Line
