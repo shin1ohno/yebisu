@@ -81,6 +81,9 @@ impl<T: Clone + PartialEq> Core<T> {
             // What UIKit takes back it puts back before the next press.
             self.took.clear();
         }
+        if !repeat {
+            self.overtakes_accent(stroke);
+        }
         if !repeat && self.follows_accent(stroke, &mut out) {
             self.hold_on(stroke);
             self.pressed = false;
@@ -199,6 +202,8 @@ impl<T: Clone + PartialEq> Core<T> {
         {
             return (false, out);
         }
+        // An input source that composes puts no accent on a letter.
+        self.end_accent(&mut out);
         self.pressed = false;
         self.owed = None;
         self.took.clear();
@@ -333,7 +338,9 @@ impl<T: Clone + PartialEq> Core<T> {
                 continue;
             }
             let before = out.len();
-            self.press(&late.stroke, false, keys, out);
+            if !self.follows_accent(&late.stroke, out) {
+                self.press(&late.stroke, false, keys, out);
+            }
             for _ in 0..late.repeats {
                 self.repeat(&late.stroke, keys, out);
             }

@@ -278,6 +278,13 @@ impl<M: Machine> Sim<M> {
 
     fn act(&mut self, step: Step, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let cursor = self.app.cursor();
+        if matches!(
+            step,
+            Step::SoftLetter | Step::SoftReturn | Step::SoftDelete | Step::Dictate
+        ) {
+            // Not known: whether a dead key outlives typing on glass.
+            self.uikit.dead = false;
+        }
         match step {
             Step::Press(key) => self.press(key, events, faults),
             Step::Repeat => self.repeat(events, faults),
@@ -368,6 +375,7 @@ impl<M: Machine> Sim<M> {
                     self.accept(false, events, faults);
                 }
                 self.uikit.accent = None;
+                self.uikit.dead = false;
                 self.uikit.source = match self.uikit.source {
                     Source::Plain => Source::Composing,
                     Source::Composing | Source::Syllables => Source::Plain,
@@ -379,6 +387,7 @@ impl<M: Machine> Sim<M> {
                     self.accept(false, events, faults);
                 }
                 self.uikit.accent = None;
+                self.uikit.dead = false;
                 self.uikit.open.clear();
                 self.uikit.source = Source::Syllables;
             }
@@ -531,6 +540,9 @@ impl<M: Machine> Sim<M> {
                 app.older = app.asked.replace(name);
             }
             Step::Detach | Step::Attach => {
+                // The keyboard took its dead key with it.
+                self.uikit.dead = false;
+                self.ghost.loosen(ACCENT);
                 app.hardware = step == Step::Attach;
                 self.uikit.down.clear();
                 self.uikit.repeating = None;

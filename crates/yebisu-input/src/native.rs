@@ -52,9 +52,15 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         let mut out = Vec::new();
         self.dead = false;
-        if !text.is_empty() {
-            self.end_accent(&mut out);
-        }
+        let text = if text.is_empty() {
+            text
+        } else if let Some(text) = self.beside_accent(text, &mut out) {
+            text
+        } else {
+            self.said = true;
+            self.ask(&mut out);
+            return out;
+        };
         self.busy = true;
         self.said = true;
         self.repeats |= self.has_own_key();

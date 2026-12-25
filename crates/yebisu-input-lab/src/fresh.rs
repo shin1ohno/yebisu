@@ -286,6 +286,9 @@ impl Machine for Fresh {
             document.text()[..caret].to_owned()
         })
     }
+    fn accent_waits(&self) -> bool {
+        self.core.accent_waits()
+    }
     fn waiting(&self) -> String {
         if self.core.has_open_word() {
             self.core.waiting().0.to_owned()

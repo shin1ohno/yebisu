@@ -202,9 +202,13 @@ impl<M: Machine> Sim<M> {
         let app_marked = !self.input.marked(&self.app).is_empty();
         // Whatever the key is, it uses the accent up.
         let dead = std::mem::take(&mut self.uikit.dead) && !self.latched;
-        let accented = dead && key.is_letter();
+        let types = matches!(key, Key::Option)
+            && !(self.app.option_is_alt
+                && matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_))));
+        let accented = dead && (key.is_letter() || types);
         if accented {
-            stroke.text = Some(format!("{ACCENT}{char}"));
+            let typed = stroke.text.take().unwrap_or_default();
+            stroke.text = Some(format!("{ACCENT}{typed}"));
             self.ghost.accent_follows(takes_accent(cursor));
         } else if dead {
             self.ghost.accent_stays(&self.app);
@@ -752,6 +756,14 @@ impl<M: Machine> Sim<M> {
                 }
             }
             Job::Escape => Vec::new(),
+            Job::Tapped
+                if self.input.accent_waits() && self.ghost.accent_at(takes_accent(cursor)) =>
+            {
+                self.uikit.marked.clear();
+                self.uikit.dead = false;
+                self.ghost.void(ACCENT);
+                self.tap(Key::Delete)
+            }
             Job::Delete | Job::Again | Job::Tapped | Job::Declined | Job::OldDelete
                 if composing =>
             {

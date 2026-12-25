@@ -116,9 +116,12 @@ impl<M: Machine> Sim<M> {
 
     /// It goes out with the next key.
     pub(crate) fn waits_for_a_key(&self) -> bool {
+        if self.app.hardware && self.input.accent_waits() {
+            return self.uikit.queue.is_empty() && self.uikit.down.is_empty();
+        }
         self.uikit.responder
             && self.uikit.queue.is_empty()
             && self.uikit.down.is_empty()
-            && (self.waits_unmarked() || self.uikit.dead)
+            && self.waits_unmarked()
     }
 }

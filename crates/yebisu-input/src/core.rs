@@ -184,6 +184,8 @@ pub struct Core<T> {
     pub(crate) outbox: Outbox<T>,
     /// Modifiers tapped on the key band, for the next key.
     pub(crate) latch: Mods,
+    /// UIKit still marks an accent that is over here.
+    pub(crate) marked_over: bool,
     /// The accent of a dead key that waits for the next key.
     pub(crate) accent: Option<Accent<T>>,
     /// UIKit holds a dead key; the next key is its too.
@@ -239,6 +241,7 @@ impl<T> Default for Core<T> {
             took: String::new(),
             outbox: Outbox::default(),
             latch: Mods::NONE,
+            marked_over: false,
             accent: None,
             dead: false,
             hidden: false,
@@ -584,7 +587,7 @@ impl<T: Clone + PartialEq> Core<T> {
             || !self.late.is_empty()
             || self.ending.is_some()
             || self.left.is_some()
-            || (self.retell && !self.composing())
+            || ((self.retell || self.marked_over) && !self.composing())
             || self.owes_deletes()
             || self.muted_up.is_some()
             || echo == Some(true)
@@ -634,6 +637,7 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         let changed = self.left.take().is_some() || self.retell;
         self.retell = changed && (!told || self.said);
+        self.marked_over &= !told || self.said;
         if delivered || !self.composing() {
             self.busy = false;
         }

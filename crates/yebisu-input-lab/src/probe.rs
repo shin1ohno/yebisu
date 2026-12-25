@@ -39,7 +39,9 @@ impl<M: Machine> Sim<M> {
             run(&mut sim, Step::TapClose, &mut faults);
             sim.settle(&mut faults, &run);
         }
-        sim.ghost.tokens.clear();
+        // An accent whose keyboard is gone can come with the next key.
+        let accent = |token: &Token| token.what == What::Char('^') && token.state == State::Loose;
+        sim.ghost.tokens.retain(accent);
         for source in [Source::Plain, Source::Composing] {
             if sim.uikit.source != source {
                 run(&mut sim, Step::SwitchSource, &mut faults);
