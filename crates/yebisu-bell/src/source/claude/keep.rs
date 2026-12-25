@@ -18,6 +18,7 @@ use crate::{
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     sync::{OwnedSemaphorePermit, oneshot},
+    task::spawn_blocking,
     time::{Instant, sleep, sleep_until},
 };
 use yebisu_bell_core::{
@@ -203,8 +204,12 @@ pub(super) async fn held(
         }
         End::Answer(HandOff { commit, done }) => {
             let until = Instant::now() + answer::RESULT;
-            let line = answering(&commit).filter(|line| hook::is_decision(line));
-            let line = line.and_then(|line| Some((Wanted::of(&line)?, line)));
+            // It can repeat a question that is megabytes long.
+            let line = spawn_blocking(move || {
+                let line = answering(&commit).filter(|line| hook::is_decision(line))?;
+                Some((Wanted::of(&line)?, line))
+            });
+            let line = line.await.ok().flatten();
             let wanted = line.as_ref().map(|(wanted, _)| *wanted);
             let result = match line {
                 Some((wanted, line)) => open.give(&mut client, line, wanted, until).await,

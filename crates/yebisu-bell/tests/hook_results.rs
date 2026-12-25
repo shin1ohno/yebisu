@@ -141,7 +141,25 @@ fn a_report_ends_the_question_of_the_call_it_names() {
     assert!(one.is_running());
 }
 
-/// The same without a transcript that could name the calls.
+/// Two equal questions are open, and the key at the terminal was for the second.
+#[test]
+fn a_started_call_ends_its_own_question_only() {
+    let (state, agent) = (State::new(), Agent::new());
+    let daemon = Daemon::start(state.path());
+    let mut one = agent.asks(state.path(), "t1", "ls");
+    assert_eq!(daemon.line(), "asked 1 once ls");
+    // Long enough for the transcript to say which call is the first one's.
+    daemon.quiet_for(Duration::from_millis(1_500));
+    let two = agent.asks(state.path(), "t2", "ls");
+    assert_eq!(daemon.line(), "asked 2 once ls");
+    agent.starts("t2");
+    assert_eq!(daemon.line(), "ended 2 AnsweredAtTerminal");
+    two.finish().assert_silent();
+    daemon.quiet_for(Duration::from_millis(400));
+    assert!(one.is_running());
+}
+
+/// Reports name calls that no transcript has explained.
 #[test]
 fn a_late_report_finds_its_question_without_the_transcript() {
     let state = State::new();

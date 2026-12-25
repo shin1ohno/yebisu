@@ -78,6 +78,9 @@ pub(super) async fn ps(columns: &[&str], pid: u32) -> Option<String> {
     let mut ps = Command::new("ps");
     ps.args(columns.iter().flat_map(|column| ["-o", column]))
         .args(["-p", &pid.to_string()])
+        // A start is compared as text, so a laptop that travels must not
+        // change how it is written.
+        .envs([("LC_ALL", "C"), ("TZ", "UTC")])
         .stdin(Stdio::null())
         .kill_on_drop(true);
     let output = timeout(PS, ps.output()).await.ok()?.ok()?;
