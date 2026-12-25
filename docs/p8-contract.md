@@ -20,9 +20,9 @@ Copy reads and that does not pause typing (`terminal_view/kept_selection.rs`,
 issue 1521). Paste from a menu opened over an unfocused pane focuses that pane
 first (`edit_menu_target.rs`, issue 6).
 
-Pastes reserve FIFO order before acquisition. Normal paste prefers text, except
-text that only names the image beside it (one path, file URL, web address or file
-name of an image): then the image is pasted. Paste image ignores text while there
+Pastes reserve FIFO order before acquisition. Normal paste prefers text. Only in a
+pane whose host reports an agent, text that only names the image beside it (one
+path, file URL, web address or file name of an image) gives way to that image. Paste image ignores text while there
 is an image, and pastes the text when there is none. UIKit access stays on the main thread. Image
 decoding/encoding and transfer execute off-thread. One outstanding paste preparation (below the reference ceiling of four) and
 256 held input events are accepted. A second paste is visibly refused while busy; only input after that refusal is discarded. Keys made after an unfinished

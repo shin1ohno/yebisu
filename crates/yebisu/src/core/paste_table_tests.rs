@@ -10,12 +10,41 @@ use crate::{
     },
 };
 
+/// The table is about a pane with an agent, which looks at pictures. What a
+/// shell gets instead is in `paste_choice_tests.rs`.
+fn run_an_agent(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext) {
+    let status = serde_json::from_value(json!({"app":"claude","state":"idle","title":"Claude"}))
+        .unwrap_or_else(|e| panic!("status: {e}"));
+    wait(view, cx, |this| this.terminal.input.destination.is_some());
+    view.update(cx, |this, _| {
+        let target = this
+            .terminal
+            .input
+            .destination
+            .as_ref()
+            .map(|at| &at.target);
+        let Some(crate::terminal::InputTarget::Pane(address)) = target else {
+            panic!("no pane takes the keys");
+        };
+        let address = address.clone();
+        let Some(core) = &this.terminal.core else {
+            panic!("no Herdr 2 session");
+        };
+        core.statuses_mailbox()
+            .publish(vec![sheprd_core_client::CoreStatus {
+                address,
+                status: Some(status),
+            }]);
+    });
+}
+
 #[gpui::test]
 fn each_kind_of_clipboard_item_on_herdr_2(cx: &mut TestAppContext) {
     let folder = Folder::new();
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let probe = Probe::default();
     connect(&view, cx, probe.clone(), Control::default(), "table-host");
+    run_an_agent(&view, cx);
     HEIC_DECODER.with(|slot| slot.set(Some(decoded_heic)));
     for case in cases(&folder) {
         let what = case.what;

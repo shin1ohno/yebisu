@@ -147,6 +147,25 @@ fn control_v_goes_to_the_program_when_the_settings_say_so(cx: &mut TestAppContex
     assert_eq!(events(&view, cx, &receipts), [paste("paste-probe")]);
 }
 
+/// A clipboard with a picture and its address: a shell gets the address.
+#[gpui::test]
+fn a_picture_copied_with_its_address_gives_a_shell_the_address(cx: &mut TestAppContext) {
+    let (view, cx, receipts) = herdr1(cx, false);
+    close_agent(&view, cx);
+    let address = "https://example.com/a/shot.png";
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![0]);
+    cx.write_to_clipboard(ClipboardItem {
+        entries: vec![
+            gpui::ClipboardEntry::String(address.to_owned().into()),
+            gpui::ClipboardEntry::Image(image),
+        ],
+    });
+    let key = keystroke("cmd-v", None);
+    press(&view, cx, key.clone(), false);
+    lift(cx, key);
+    assert_eq!(events(&view, cx, &receipts), [paste(address)]);
+}
+
 #[gpui::test]
 fn issue_1285_paste_image_with_only_text_pastes_the_text(cx: &mut TestAppContext) {
     let (view, cx, receipts) = herdr1(cx, false);

@@ -198,7 +198,7 @@ impl Smoke {
             cx.background_executor()
                 .spawn(async move { ssh.send(files, &stop) })
         } else {
-            let payload = crate::terminal_controls::clipboard::read(image_only, cx);
+            let payload = self.read_for(&stamp.destination, image_only, cx);
             cx.background_executor().spawn(async move {
                 payload.and_then(|payload| {
                     crate::handoff::prepare(

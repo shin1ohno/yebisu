@@ -138,7 +138,7 @@ fn issue_1758_control_v_in_a_shell_or_an_editor_stays_a_key(cx: &mut TestAppCont
 
 #[gpui::test]
 fn issue_104_an_image_copied_with_its_path_is_attached(cx: &mut TestAppContext) {
-    let (view, cx, probe) = focused(cx, false);
+    let (view, cx, probe) = focused(cx, true);
     let names = [
         "/Users/a/Pictures/shot.png",
         "/Users/a/My Pictures/Screen Shot 1.PNG\n",
@@ -163,9 +163,22 @@ fn issue_104_an_image_copied_with_its_path_is_attached(cx: &mut TestAppContext) 
     assert_eq!((image.width(), image.height()), (24, 32));
 }
 
+/// No agent there: Paste types the address, as it always did, and Paste
+/// image is the way to the picture.
+#[gpui::test]
+fn a_picture_copied_with_its_address_gives_a_shell_the_address(cx: &mut TestAppContext) {
+    let (view, cx, probe) = focused(cx, false);
+    for name in ["shot.png", "~/shot.jpeg", "https://example.com/a/shot.webp"] {
+        write(cx, Some(name), true);
+        assert_eq!(press(&view, cx, &probe, "cmd-v"), [name]);
+    }
+    assert!(probe.lock().puts.is_empty());
+    assert_eq!(press(&view, cx, &probe, "cmd-shift-v"), [uploaded(0)]);
+}
+
 #[gpui::test]
 fn issue_104_text_that_is_more_than_an_images_name_is_typed(cx: &mut TestAppContext) {
-    let (view, cx, probe) = focused(cx, false);
+    let (view, cx, probe) = focused(cx, true);
     // With an image: words, a file that is no image, a page's address.
     for text in [
         "shadow",

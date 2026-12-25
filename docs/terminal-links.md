@@ -345,7 +345,7 @@ its own pane's target.
 
 - `yebisu://` links: `cargo test --locked -p yebisu deep_link`; the mark of an
   address is `deep_link::tests::address`. The system
-  handing a link over is not tested here: O7, O8 and O11 below.
+  handing a link over is not tested here: O7, O8 and O13 below.
 
 ## Device checks (owner)
 
@@ -361,12 +361,12 @@ first row, as an address from its top-left cell stays refused.
 | O4 | An address with Japanese (wide) characters that meets the row edge opens whole, with no stray space | | | | 2 | not run |
 | O5 | Back from Safari, a tap without Command opens nothing (focus and selection as before) | | | | 2 | not run |
 | O7 | Copy Link on an AGENTS row, paste it in Notes, tap it with yebisu in the background: that terminal is in front | | | | 2 | not run |
-| O11 | Copy Link on a terminal without a name; open it after a reconnect, after a restart of Herdr 2, and, on a sandbox host, after its state was wiped: the terminal is in front twice, then `may be another terminal now` | | | | 2 | not run |
 | O8 | The same with yebisu closed: it starts, connects as always, then shows the terminal | | | | 2 | not run |
 | O9 | Trackpad: Command held over a labelled link shows its address; a two-finger tap on a link shows the card | | | | 2 | not run |
 | O10 | A build with `YEBISU_MOD_FIXTURE=text`: touch and hold the link in the mod's text, lift, Open: Safari shows the card's address. A tap on the link opens nothing | | | | any | not run |
 | O11 | The same with a trackpad and hardware keyboard: Command held over the link shows its address, Command and click opens it, a two-finger tap shows the card; Command and a finger tap shows the card | | | | any | not run |
 | O12 | A quick double Command + click, and a quick double tap on the card's Open and on a mod's card: Safari has one new page each time; a double click on a plain word still selects it | | | | 2 | not run |
+| O13 | Copy Link on a terminal without a name; open it after a reconnect, after a restart of Herdr 2, and, on a sandbox host, after its state was wiped: the terminal is in front twice, then `may be another terminal now` | | | | 2 | not run |
 | O6 | A Herdr 1 pane behaves as before (the daemon's `pane.link.resolve`) | | | | 1 | not run |
 
 ## Files on the host (parity #958, #452, #228, #1577)

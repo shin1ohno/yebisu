@@ -150,7 +150,7 @@ the next day.
 | Japanese for 30 minutes without a break | Typing #562 | Takes the whole half hour. Daily use shows it |
 | Other languages, layouts and input methods | RK1, RK3, RK4, Typing #1940, #93, #231, #392, #239, #766, #1252, #1128; issues.json #4, review 11048544912; a dictation keyboard of another maker (JD3) | Need Korean, Chinese, Vietnamese or German input, or SKK |
 | Trackpad, mouse and Pencil | RK5, all of "Pointer selection", SH1-152 2, P8 review repairs, secondary click | Needs a trackpad or mouse; a host test sends the same events |
-| Links | Option B D1 to D6, terminal-links.md O1 to O6 and O9 | Touch and hold was in yebisu before this work, and the rules have host tests. O7 and O8 wait for the owner's yes to `yebisu://`, O10 and O11 for a build with a fixture |
+| Links | Option B D1 to D6, terminal-links.md O1 to O6 and O9 | Touch and hold was in yebisu before this work, and the rules have host tests. O7, O8 and O13 wait for the owner's yes to `yebisu://`, O10 and O11 for a build with a fixture |
 | More of selection and the edit menu | selection-device-check.md HW2 to HW7, the rest of "Finger drag selection", P8 / M5 1 to 3 and 7, SH1-150, SH1-151, SH1-152 1 and 3 to 14, SH1-153, RK9 | In yebisu before this work; step 10 takes the most used way |
 | Search, Find and the palette | #138 D1 to D17, P13, command-palette.md, Typing #196 | Simulator checks exist for the fields; a failure there loses a search, not text |
 | More keys | P4 2 to 4, P7 4, R6, P8 extra-modifier regression, Enter 1 to 5, JD2, Typing #1795, #1217, #890, #891 | Rare chords or settings; Enter 1 to 5 also need a Mac |

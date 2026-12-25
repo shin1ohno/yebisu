@@ -101,14 +101,32 @@ pub(crate) fn read(image_only: bool, cx: &mut App) -> crate::Result<Payload> {
 }
 
 impl Smoke {
-    /// Whether the terminal that takes the keys runs an agent, as its host
-    /// says.
+    /// The clipboard for a paste into the terminal at `destination`. `read`
+    /// makes its choices for an agent, which looks at pictures. A shell or an
+    /// editor gets the text that was copied, also when it is the address or
+    /// the name of the picture beside it.
+    pub(crate) fn read_for(
+        &self,
+        destination: &Destination,
+        image_only: bool,
+        cx: &mut App,
+    ) -> crate::Result<Payload> {
+        if image_only || self.runs_agent(destination) {
+            read(image_only, cx)
+        } else {
+            handoff_clipboard::read(image_only, cx)
+        }
+    }
+
+    /// Whether the terminal that takes the keys runs an agent.
     fn types_into_agent(&self) -> bool {
-        let Some(Destination {
-            target: InputTarget::Pane(id),
-            ..
-        }) = &self.terminal.input.destination
-        else {
+        let destination = self.terminal.input.destination.as_ref();
+        destination.is_some_and(|destination| self.runs_agent(destination))
+    }
+
+    /// Whether the terminal at `destination` runs an agent, as its host says.
+    fn runs_agent(&self, destination: &Destination) -> bool {
+        let InputTarget::Pane(id) = &destination.target else {
             return false;
         };
         if let Some(core) = &self.terminal.core {
@@ -198,7 +216,7 @@ impl Smoke {
         let Some(stamp) = self.handoff.stamp.clone() else {
             return false;
         };
-        let Ok(Payload::Text(text)) = read(image_only, cx) else {
+        let Ok(Payload::Text(text)) = self.read_for(&stamp.destination, image_only, cx) else {
             return false;
         };
         if !self.terminal.core_mode && text.len() > QUEUED_TEXT_LIMIT {
