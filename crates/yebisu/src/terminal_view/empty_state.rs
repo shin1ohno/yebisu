@@ -37,8 +37,9 @@ impl Smoke {
             return None;
         }
         let chrome = self.chrome_state();
-        // The frames of a new Herdr 1 connection follow within moments.
-        if chrome.connected && !terminal.core_mode {
+        // The frames of a new Herdr 1 connection follow within moments, and a
+        // pane whose frame is on its way has its own notice (`loading.rs`).
+        if chrome.connected && (!terminal.core_mode || terminal.waiting_name().is_some()) {
             return None;
         }
         // A Herdr 1 link that waits for its first event is a dial. A Herdr 2

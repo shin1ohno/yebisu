@@ -93,6 +93,10 @@ fn check(
 
 /// The check before every Herdr 2 dial; on the dial's own thread.
 pub(crate) fn admit(host: &str, session: &str) -> Result<()> {
+    // The demo runs inside the app: nothing is started for it.
+    if crate::shell::demo::is(host) {
+        return Ok(());
+    }
     #[cfg(test)]
     {
         match fake::of(host) {

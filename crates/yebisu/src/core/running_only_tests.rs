@@ -65,3 +65,19 @@ fn a_damaged_list_starts_nothing_and_is_not_replaced() {
     }
     let _ = fs::remove_dir_all(root);
 }
+
+/// The demo runs inside the app: there is no server to start and no host to
+/// ask, so a damaged list, which counts as on, does not close it.
+#[test]
+fn a_damaged_list_leaves_the_demo_open() {
+    let demo = yebisu_parity::demo::HOST;
+    let root = container("damaged-demo");
+    assert!(fs::create_dir_all(&root).is_ok());
+    assert!(fs::write(root.join(FILE), "").is_ok());
+    let asked =
+        std::sync::Arc::new(|_: &str| Err(Error::Ssh("the demo has no host to ask".into())));
+    fake::answer(demo, root.clone(), asked);
+    let opened = admit(demo, "default");
+    let _ = fs::remove_dir_all(root);
+    assert!(opened.is_ok(), "{opened:?}");
+}

@@ -187,6 +187,20 @@ fn review_14751665083_a_long_wait_offers_a_reload(cx: &mut TestAppContext) {
 }
 
 /// Offline and connecting have words of their own.
+/// A Herdr 2 pane that waits for its frame is in a tab: the notice is the only
+/// thing the empty terminal says.
+#[gpui::test]
+fn a_pane_that_is_loading_is_not_called_a_missing_tab(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    focus_moves(&view, cx, "codex");
+    view.update(cx, |this, _| {
+        this.terminal.core_mode = true;
+        assert!(this.terminal.waiting_name().is_some());
+        assert!(!this.terminal.retains_frame(), "nothing to draw");
+        assert_eq!(this.terminal_empty_state(), None);
+    });
+}
+
 #[gpui::test]
 fn a_view_that_is_not_connected_is_not_loading(cx: &mut TestAppContext) {
     let (view, cx, _wire) = connected(cx);

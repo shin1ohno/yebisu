@@ -361,6 +361,35 @@ fn a_host_can_be_set_to_fit_every_tab_at_once() -> Outcome {
     Ok(())
 }
 
+/// The shell of a watched tab is replaced on the computer: the pane comes back
+/// as it was, watched and at the size it has there.
+#[test]
+fn issue_920_a_watched_pane_that_comes_back_is_still_only_watched() -> Outcome {
+    let fixture = Fixture::new("keep-rejoin", true)?;
+    let faults = fixture.host.faults();
+    faults.runs("t1", 200, "BACK");
+    faults.close_streams("t1", "signaled");
+    wait("the new shell", || {
+        fixture.live().surface.is_some_and(|surface| {
+            let cells = surface.frame.cells.iter();
+            let text: String = cells.map(|cell| cell.symbol.as_str()).collect();
+            text.contains("BACK")
+        })
+    });
+    fixture.settle();
+    let viewers = fixture.host.viewers();
+    let attaches = viewers.attaches();
+    assert!(attaches.len() > 1, "{attaches:?}");
+    assert!(attaches.iter().all(|viewer| viewer.observe), "{attaches:?}");
+    assert!(viewers.resizes().is_empty(), "{:?}", viewers.resizes());
+    assert_eq!(viewers.size("t1"), Some(THERE));
+    assert!(fixture.live().watching);
+    fixture.type_text("x")?;
+    let (_, typed) = fixture.wire.recv_timeout(Duration::from_secs(5))?;
+    assert_eq!(typed, b"x", "a key still takes it");
+    Ok(())
+}
+
 /// Issue 2141: a terminal that is one column wide on the computer, drawn here
 /// or only sent an Esc, is attached with the two the emulator needs.
 #[test]
