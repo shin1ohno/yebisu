@@ -537,8 +537,10 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
                 works_in,
             },
             (TokenFate::Unclear, Some(_)) => PushNews::TokenUnclear { device, token },
-            (TokenFate::Alive, line) if delivered.is_refusal() => {
-                if let Some(line) = line {
+            (TokenFate::Alive, _) if delivered.is_refusal() => {
+                // Also when the device has just registered again: what is said about
+                // the push itself does not hang on the token.
+                if let Some(line) = self.lines.get_mut(&device) {
                     line.refused.insert(token);
                 }
                 PushNews::Refused {

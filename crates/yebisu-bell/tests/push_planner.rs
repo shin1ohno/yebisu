@@ -11,7 +11,7 @@ use push_support::*;
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -370,6 +370,30 @@ async fn a_push_that_is_taken_after_a_refusal_is_news_once() {
     apple.count(6).await;
     rest(200).await;
     assert!(hub.news.try_recv().is_err());
+}
+
+/// The app was opened while the push was on its way, so its token is a new one.
+#[tokio::test]
+async fn a_refusal_is_not_forgotten_with_a_token() {
+    let count = AtomicUsize::new(0);
+    let apple = Apple::start(move |_| match count.fetch_add(1, Ordering::SeqCst) {
+        0 => Act::Say {
+            status: 403,
+            body: r#"{"reason":"InvalidProviderToken"}"#,
+            after: Duration::from_millis(200),
+        },
+        _ => ok(),
+    })
+    .await;
+    let mut hub = Setup::of(vec![device(1)]).start(&apple);
+    hub.ask(1).await;
+    apple.count(1).await;
+    let mut newer = device(1);
+    newer.registered_ms += 1;
+    hub.devices.send_replace(vec![newer].into());
+    assert!(matches!(hub.next_news().await, PushNews::Refused { .. }));
+    hub.ask(2).await;
+    assert!(matches!(hub.next_news().await, PushNews::TakenAgain { .. }));
 }
 
 #[tokio::test]
