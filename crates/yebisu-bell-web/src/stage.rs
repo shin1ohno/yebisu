@@ -227,6 +227,7 @@ impl Playing {
                 Event::DevicePaired {
                     device,
                     kind: kind.into(),
+                    by: None,
                 },
             );
         }

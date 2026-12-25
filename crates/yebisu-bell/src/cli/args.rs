@@ -17,7 +17,8 @@ yebisu-bell - answer waiting agents from the iPhone, the iPad and the Apple Watc
   unlink HOST                 take one out; HOST is an identifier or a name
   join CODE                   connect this host to a hub
   devices accept DEVICE       on a joined host: a device that was paired after it
-                              joined may answer here, too
+                              joined may answer here, too; DEVICE is best the 16
+                              digits that it shows
   unlink                      on a joined host: forget the hub
   apns check                  ask Apple whether the push key is accepted
   ask-test                    send a harmless question through the whole path
@@ -140,6 +141,10 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Line, Wron
         },
         ["devices", "accept", device] => Command::Accept {
             device: (*device).to_owned(),
+        },
+        // The digits as the device shows them.
+        ["devices", "accept", a, b, c, d] => Command::Accept {
+            device: format!("{a}{b}{c}{d}"),
         },
         ["devices", "accept"] => {
             return Err("accept needs a device; `yebisu-bell devices` lists them".into());

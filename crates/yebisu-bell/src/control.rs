@@ -62,9 +62,11 @@ pub enum Request {
     },
     /// On a satellite: forgets the hub.
     Leave,
-    /// On a satellite: the answers of this device count from now on.
+    /// On a satellite: the answers of this device count from now on. `check`
+    /// has the digits that stood in its list.
     Accept {
         device: DeviceId,
+        check: String,
     },
 }
 

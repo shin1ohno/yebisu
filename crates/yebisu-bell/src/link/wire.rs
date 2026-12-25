@@ -7,6 +7,7 @@
 //! Proof                                    ->
 //!                                          <- Verdict: welcome with Known, or refused
 //! Event 1: a snapshot, Event 2, ...        ->
+//! Refuses, whenever that changes           ->
 //!                                          <- Known, whenever something of it changes
 //!                                          <- Ask 7
 //! Reply 7                                  ->
@@ -18,7 +19,7 @@
 //! ends; the satellite comes back as a linked host.
 
 use crate::{
-    devices::{DeviceKind, Voucher},
+    devices::{DeviceKind, Endorsement, Voucher},
     link,
     origin::{Changes, Input, OriginEvent, Screen},
 };
@@ -113,11 +114,16 @@ pub(super) struct Listed {
     pub name: String,
     pub kind: DeviceKind,
     pub keys: DeviceKeys,
+    /// This host seals nothing. A signature and the digits cover it.
+    pub seal: PublicKey,
     /// The phone that enrolled this watch, and its signature under that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enrolled_by: Option<DeviceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voucher: Option<Voucher>,
+    /// Signatures of other devices, one of each at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub endorsements: Vec<Endorsement>,
 }
 
 /// A message of the hub, and when it was sent on the hub's clock for ages.
@@ -172,6 +178,9 @@ pub(super) enum FromSatellite {
         id: u64,
         reply: Reply,
     },
+    /// The devices on the hub's list whose answers do not count at this host;
+    /// replaces the last one.
+    Refuses(Vec<DeviceId>),
     /// At most [`BATCH`] lines; the next ones come after `Took`.
     Lines(Vec<Copied>),
 }

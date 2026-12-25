@@ -98,6 +98,20 @@ impl Phone {
         self.prove(&challenge, key, more)
     }
 
+    /// What this device signs to vouch for `other`, written out like the others.
+    pub fn vouches(&self, other: &Self) -> String {
+        let keys = other.keys();
+        let presence = keys.presence.as_ref().map(PublicKey::point);
+        let signed = Framed::new("yebisu-bell-endorse-v1")
+            .bytes(self.hub.as_bytes())
+            .bytes(other.device.as_bytes())
+            .bytes(&keys.everyday.point())
+            .bytes(&presence.unwrap_or_default())
+            .bytes(&public(&other.seal).point())
+            .finish();
+        sign(&self.presence, &signed)
+    }
+
     /// Written out here instead of using the server's own function, so that
     /// both have to agree with the contract.
     pub fn prove(&self, challenge: &Value, key: &SigningKey, more: &[&[u8]]) -> Value {

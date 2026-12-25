@@ -25,6 +25,7 @@ use yebisu_bell_core::{
     answer::{Answer, PartAnswer},
     card::{Card, Draft, Effect, Kind, Reply},
     desk::Closed,
+    endorse,
     fleet::AgentState,
     framed,
     id::PushId,
@@ -32,7 +33,7 @@ use yebisu_bell_core::{
     receipt::{self, ClockSample, Receipt, ReceiptBatch},
     record::{Event, Seen},
     seal, session,
-    trust::{Level, PublicKey, sign},
+    trust::{DeviceKeys, Level, PublicKey, sign},
 };
 
 fn hex(bytes: &[u8]) -> String {
@@ -441,6 +442,56 @@ fn session_and_link() {
                 "framed_hex": hex(&linked),
                 "signature": sign(&signing("satellite"), &linked),
             },
+        }),
+    );
+}
+
+/// A known phone vouches for the device with the private keys 32 x 01, 02 and 03.
+#[test]
+fn endorsements() {
+    let point = |byte: u8| {
+        let secret = SecretKey::from_slice(&[byte; 32]).unwrap();
+        PublicKey::from_point(&secret.public_key().to_sec1_bytes()).unwrap()
+    };
+    let phone = Device::new("phone", true);
+    let presence = phone.keys.presence.as_ref().unwrap();
+    let device = phone.id;
+    let case = |kind: &str| {
+        let keys = DeviceKeys {
+            everyday: point(1),
+            presence: (kind != "watch").then(|| point(2)),
+        };
+        let signed = endorse::endorse_bytes(&host(), &device, &keys, &point(3));
+        let signature = sign(&phone.presence, &signed);
+        endorse::verify_endorsement(presence, &signature, &host(), &device, &keys, &point(3))
+            .unwrap();
+        json!({
+            "kind": kind,
+            "keys": keys,
+            "seal": point(3),
+            "framed_hex": hex(&signed),
+            "sha256": hex(&framed::sha256(&signed)),
+            "digits": endorse::digits(&host(), &keys, &point(3)),
+            "signature": signature,
+        })
+    };
+    let cases = [case("tablet"), case("watch")];
+    // Computed by a separate program.
+    let hashes = [
+        "ba75ef8960eb5b05821621d709e57014f1016f0439ec3591ed167b6c2302653b",
+        "22e22a3b46c944bfc9d292ef33c52490995bb317f56099ebe7688f78f1300c59",
+    ];
+    assert_eq!([&cases[0]["sha256"], &cases[1]["sha256"]], hashes);
+    vectors(
+        "endorse",
+        &json!({
+            "about": "The new device has the private keys 32 x 01 (everyday), 02 (presence) and 03 \
+                      (seal). Each signature is over its framed_hex, with presence of a known \
+                      device. digits are for a person to compare.",
+            "hub": host(),
+            "device": device,
+            "presence": key("phone presence"),
+            "cases": cases,
         }),
     );
 }

@@ -88,7 +88,7 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 | Dangerous call that no rule recognises | rules raise the need for what they know and for what they cannot read | they help against slips and are no security boundary; a script file is not opened |
 | A key pressed at the terminal just after a device answered | nothing: it reaches the agent's next question, as it does without yebisu-bell whenever a question changes under a person's hands | glance at the terminal before typing when a phone may have answered |
 | Another program of the same user on a host | nothing: it can already type into every terminal of that user | use a separate user for agents you do not trust |
-| Compromised hub | satellites check each signature themselves, against the devices the owner accepted on that host; it cannot add one, bring a revoked one back, or type into their terminals | it can hide questions, see their text and terminals, hold back a genuine answer and deliver it later while the question is still open, and keep quiet about a revoked device; `yebisu-bell unlink` on the satellite ends all of it |
+| Compromised hub | satellites check each signature themselves, against the devices the owner accepted on that host or let in with a known device's Face ID; it cannot add one, bring a revoked one back, or type into their terminals | it can list a key of its own as "iPad" and hope that the owner vouches for it without comparing the sixteen digits; it can hide questions, see their text and terminals, hold back a genuine answer and deliver it later while the question is still open, and keep quiet about a revoked device; `yebisu-bell unlink` on the satellite ends all of it |
 | Compromised satellite | it speaks for itself only | it can show made-up questions of its own, and it sees the public keys of the devices |
 | Somebody sees a join code | it works once, for ten minutes, and `link new` names who used it | whoever is faster joins as a host; `yebisu-bell unlink HOST` |
 
@@ -157,7 +157,7 @@ the sandbox. What they cannot read counts as risky, too.
 | `yebisu-bell devices`, `revoke DEVICE` | list, remove |
 | `yebisu-bell link new`, `links`, `unlink HOST` | on the hub: let another host join, list, take out |
 | `yebisu-bell join CODE`, `unlink` | on the other host: join the hub, forget it |
-| `yebisu-bell devices accept DEVICE` | on a joined host: a device that was paired after it joined may answer here too |
+| `yebisu-bell devices accept DEVICE` | on a joined host: a device that was paired after it joined may answer here too. `DEVICE`: its sixteen digits, identifier or name |
 | `yebisu-bell apns check` | ask Apple whether the key, team and topic are accepted |
 | `yebisu-bell ask-test` | a harmless question through the whole path; the report leaves it out |
 | `yebisu-bell status`, `report [--since DATE] [--json]` | health; the one-by-one comparison |
@@ -174,9 +174,15 @@ Every command that prints for people has `--json` for programs.
    `yebisu-bell ask-test`.
 
 A satellite dials the hub and listens nowhere. It needs no push key and no
-pairing. When a device is paired later, run `yebisu-bell devices accept` on each satellite;
-the watch of an accepted phone needs nothing, and neither does the first device of
-a hub that had none.
+pairing. When a device is paired later, open the app on one that the satellites know,
+compare the sixteen digits on both screens and confirm with Face ID; that is good for
+all satellites. This keeps a hub that was taken over from making a key of its own count
+on another host. It does not help when you confirm digits that you did not compare, and
+such a hub can still keep quiet about a device that you revoked. Without a known device
+at hand, run `yebisu-bell devices accept` on each satellite with the digits that the new
+one shows. The watch of an accepted phone needs nothing, and neither does the first
+device of a hub that had none. When a lost device had vouched for others, `yebisu-bell
+status` on the satellite names them.
 
 On macOS a launch agent may need "Local Network" in the privacy settings before
 it can dial an address of the LAN. This was not tried yet.

@@ -8,6 +8,7 @@ pub const ANSWER: &str = "yebisu-bell-answer-v1";
 pub const RECEIPT: &str = "yebisu-bell-receipt-v1";
 pub const SESSION: &str = "yebisu-bell-session-v1";
 pub const LINK: &str = "yebisu-bell-link-v1";
+pub const ENDORSE: &str = "yebisu-bell-endorse-v1";
 
 /// Builds framed bytes field by field.
 #[derive(Clone, Debug)]

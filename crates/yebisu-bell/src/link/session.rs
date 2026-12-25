@@ -7,7 +7,7 @@ use super::{
     dial::{FromHubEnd, ToHubEnd},
     membership::Membership,
     mirror::Mirror,
-    satellite::{Local, note, show},
+    satellite::{Local, show},
     transit::Transit,
     wire::{Ask, BATCH, Copied, FromHub, FromSatellite, Reply, Sent, Trouble},
 };
@@ -82,9 +82,11 @@ impl Session<'_> {
                 FromHub::Alive => {}
                 FromHub::Known(known) => {
                     let news = self.membership.known(*known);
+                    // Their lines come before those of their first answers.
+                    news.write(self.record).await;
                     // Beside the reading: the change holds already.
-                    let (membership, record) = (Arc::clone(self.membership), self.record.clone());
-                    asked.spawn(async move { note(&membership, &record, news).await });
+                    let membership = Arc::clone(self.membership);
+                    asked.spawn(async move { news.keep(&membership).await });
                 }
                 FromHub::Took(seq) => {
                     self.record.copies().taken(seq);
@@ -126,6 +128,9 @@ impl Session<'_> {
         };
         let event = FromSatellite::Event { n, event: snapshot };
         writing.send(&event).await?;
+        let mut refused = self.membership.refused();
+        let refuses = refused.borrow_and_update().clone();
+        writing.send(&FromSatellite::Refuses(refuses)).await?;
         let copies = self.record.copies();
         let mut newest = copies.newest();
         // The last line that has left. One batch at a time.
@@ -155,6 +160,10 @@ impl Session<'_> {
                     show(self.local, mirror);
                     n += 1;
                     FromSatellite::Event { n, event }
+                }
+                changed = refused.changed() => {
+                    changed.map_err(|_| Error::Gone)?;
+                    FromSatellite::Refuses(refused.borrow_and_update().clone())
                 }
                 changed = newest.changed(), if free => {
                     changed.map_err(|_| Error::Gone)?;

@@ -1,0 +1,34 @@
+{
+  "about": "The new device has the private keys 32 x 01 (everyday), 02 (presence) and 03 (seal). Each signature is over its framed_hex, with presence of a known device. digits are for a person to compare.",
+  "cases": [
+    {
+      "digits": "1299 5AF0 33A9 30D4",
+      "framed_hex": "7965626973752d62656c6c2d656e646f7273652d763100000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000001082caed2779b88165098ef5fe6280e54600000041046ff03b949241ce1dadd43519e6960e0a85b41a69a05c328103aa2bce1594ca163c4f753a55bf01dc53f6c0b0c7eee78b40c6ff7d25a96e2282b989cef71c144a0000004104550f471003f3df97c3df506ac797f6721fb1a1fb7b8f6f83d224498a65c88e24136093d7012e509a73715cbd0b00a3cc0ff4b5c01b3ffa196ab1fb327036b8e60000004104591ab771ebbcfd6d9cb9094d106528add1a69d44c2c1f627f089ec58b9c61adf9f4e6abf0d045c0c693a3c68ad7c97ca72be64def4a26fecd263dd98a92780f0",
+      "keys": {
+        "everyday": "BG_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWPE91OlW_AdxT9sCwx-7ni0DG_30lqW4igrmJzvccFEo",
+        "presence": "BFUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kE2CT1wEuUJpzcVy9CwCjzA_0tcAbP_oZarH7MnA2uOY"
+      },
+      "kind": "tablet",
+      "seal": "BFkat3HrvP1tnLkJTRBlKK3Rpp1EwsH2J_CJ7Fi5xhrfn05qvw0EXAxpOjxorXyXynK-ZN70om_s0mPdmKkngPA",
+      "sha256": "ba75ef8960eb5b05821621d709e57014f1016f0439ec3591ed167b6c2302653b",
+      "signature": "8OZO6CJVIVv0SwduUracUukmnENwW2jm-hlVMlcBWfd0FZo_O7b7Sc11ePcSF2uNCnk9YF-vzJzH7oA1oWZ3Fg"
+    },
+    {
+      "digits": "3256 85C3 95F4 5FC5",
+      "framed_hex": "7965626973752d62656c6c2d656e646f7273652d763100000000204740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f4751450000001082caed2779b88165098ef5fe6280e54600000041046ff03b949241ce1dadd43519e6960e0a85b41a69a05c328103aa2bce1594ca163c4f753a55bf01dc53f6c0b0c7eee78b40c6ff7d25a96e2282b989cef71c144a000000000000004104591ab771ebbcfd6d9cb9094d106528add1a69d44c2c1f627f089ec58b9c61adf9f4e6abf0d045c0c693a3c68ad7c97ca72be64def4a26fecd263dd98a92780f0",
+      "keys": {
+        "everyday": "BG_wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWPE91OlW_AdxT9sCwx-7ni0DG_30lqW4igrmJzvccFEo"
+      },
+      "kind": "watch",
+      "seal": "BFkat3HrvP1tnLkJTRBlKK3Rpp1EwsH2J_CJ7Fi5xhrfn05qvw0EXAxpOjxorXyXynK-ZN70om_s0mPdmKkngPA",
+      "sha256": "22e22a3b46c944bfc9d292ef33c52490995bb317f56099ebe7688f78f1300c59",
+      "signature": "E-atoSZDGCwMYX9N-2lSsEdZ0sviTooOAFsSjRWy4KDICK_KEibJZ73DfJ_AbmG9bN7zMtwxxt_X5xP2Vqtayg"
+    }
+  ],
+  "device": "82caed2779b88165098ef5fe6280e546",
+  "hub": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145",
+  "presence": {
+    "private_hex": "5a0d7f6975d2707ef291dfafd3918a1bdf22389dfbf84ce6a088c650b1c5b107",
+    "public": "BFmowoJGokBPf_KwvQ5f76CScvQrLNCYBMp-1DeBIh9e0m7RKs6qEHJ1sF9RpNPgLsRVr3TQHcIzta2FuJFVSDU"
+  }
+}

@@ -9,12 +9,14 @@
 //!
 //! - `fleet`: what all origins reported, and what is told of it;
 //! - `answers`: presses on their way, and what their devices were told;
+//! - `strangers`: devices that linked hosts do not know yet;
 //! - `receipts`, `links`: lines for the record.
 
 mod answers;
 mod fleet;
 mod links;
 mod receipts;
+mod strangers;
 
 pub use answers::{DecidedPress, Signed};
 pub use receipts::{REMEMBERED_RECEIPTS, ReceiptKey};

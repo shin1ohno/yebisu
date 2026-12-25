@@ -73,8 +73,9 @@ pub(super) fn not_accepting(state: &StateDir) -> Result<String> {
         String::new()
     } else {
         format!(
-            "The hosts that joined before do not accept its answers yet. Run `yebisu-bell \
-             devices accept` with this identifier on: {}\n",
+            "The hosts that joined before do not accept its answers yet: {}\nVouch for it in the \
+             app of a device that they know, or run `yebisu-bell devices accept` there with the \
+             16 digits that the new device shows.\n",
             names.join(", ")
         )
     })
@@ -190,6 +191,27 @@ pub(super) fn hub_devices(devices: &[HubDevice], out: &Out) -> Result<bool> {
     Ok(true)
 }
 
+/// The device with these digits, this identifier or this name.
+fn find_device<'a>(devices: &'a [HubDevice], wanted: &str) -> Result<&'a HubDevice> {
+    let bare = |digits: &str| -> String {
+        let shown = digits.chars().filter(|one| !one.is_whitespace());
+        shown.map(|one| one.to_ascii_uppercase()).collect()
+    };
+    let digits = bare(wanted);
+    if digits.len() == 16 && digits.chars().all(|one| one.is_ascii_hexdigit()) {
+        // Never taken as a name: the hub chooses the names, and could give a key
+        // of its own the name that the owner is about to type.
+        let found = devices.iter().find(|known| bare(&known.check) == digits);
+        return found.ok_or(Error::NotFound(
+            "device with these digits; the hub lists other keys, or has not heard of it",
+        ));
+    }
+    let names = devices.iter().map(|known| (known.device, &*known.name));
+    let device: DeviceId = super::remote::find(names, wanted)?;
+    let mut devices = devices.iter();
+    devices.find(|known| known.device == device).ok_or(ODD)
+}
+
 pub(super) fn accept(state: &StateDir, wanted: &str, out: &Out) -> Result<bool> {
     let devices = match ask(state, &Request::Devices)? {
         Reply::HubDevices { devices } => devices,
@@ -200,14 +222,17 @@ pub(super) fn accept(state: &StateDir, wanted: &str, out: &Out) -> Result<bool> 
         }
         _ => return Err(ODD),
     };
-    let names = devices.iter().map(|known| (known.device, &*known.name));
-    let device: DeviceId = super::remote::find(names, wanted)?;
-    let reply = ask(state, &Request::Accept { device })?;
+    let known = find_device(&devices, wanted)?;
+    let accept = Request::Accept {
+        device: known.device,
+        check: known.check.clone(),
+    };
+    let reply = ask(state, &accept)?;
     if !matches!(reply, Reply::Accepted {}) {
         return Err(ODD);
     }
     if !out.json(&reply)? {
-        out.text("Accepted. Its answers count on this host.\n")?;
+        out.text(&print::accepted(known))?;
     }
     Ok(true)
 }

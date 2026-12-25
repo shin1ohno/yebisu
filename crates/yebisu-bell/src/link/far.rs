@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     Error as Failure,
+    devices::MAX_DEVICES,
     origin::{Changes, OriginEvent, OriginHandle, OriginRequest, Screen},
 };
 use std::{
@@ -151,6 +152,12 @@ impl Connection<'_> {
                     events.send(event).await.map_err(|_| Error::Gone)?;
                 }
                 FromSatellite::Reply { id, reply } => self.reply(id, reply)?,
+                FromSatellite::Refuses(devices) => {
+                    if devices.len() > MAX_DEVICES {
+                        return Err(Error::Protocol("there are not so many devices"));
+                    }
+                    self.door.hub.refuses(&self.host, devices);
+                }
                 FromSatellite::Lines(lines) => {
                     if lines.is_empty() || lines.len() > BATCH || batches.try_send(lines).is_err() {
                         return Err(Error::Protocol("too many lines at once"));
@@ -185,6 +192,7 @@ impl Connection<'_> {
     ) -> Result<()> {
         let door = self.door;
         let mut roster = door.devices.roster();
+        let mut news = door.devices.news();
         let mut addresses = door.addresses()?;
         // Whatever changed since the greeting has to come before any answer.
         let known = FromHub::Known(Box::new(door.known()?));
@@ -200,6 +208,10 @@ impl Connection<'_> {
             let say = tokio::select! {
                 biased;
                 changed = roster.changed() => {
+                    changed.map_err(|_| Error::Gone)?;
+                    FromHub::Known(Box::new(door.known()?))
+                }
+                changed = news.changed() => {
                     changed.map_err(|_| Error::Gone)?;
                     FromHub::Known(Box::new(door.known()?))
                 }

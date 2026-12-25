@@ -51,7 +51,7 @@ struct Done {
     now_ms: u64,
 }
 
-fn done(app: &App) -> Reply {
+pub(super) fn done(app: &App) -> Reply {
     json(
         &Done {
             v: 1,

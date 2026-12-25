@@ -35,7 +35,8 @@ async fn a_phone_enrols_its_watch_and_takes_it_along_when_revoked() {
     assert_eq!(stored.enrolled_by, Some(phone.device));
     assert!(rig.record.lines().contains(&Event::DevicePaired {
         device: watch.device,
-        kind: "watch".to_owned()
+        kind: "watch".to_owned(),
+        by: None
     }));
 
     // It answers and reads on its own.

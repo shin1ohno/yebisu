@@ -72,6 +72,8 @@ u8(x), u64(x)              = the big-endian integer as a field; u8 of a flag is 
 | `yebisu-bell-session-v1` | hub, device, nonce, `elevate` | signature, `presence`: type into terminals |
 | `yebisu-bell-session-v1` | hub, device, nonce, `watch`, name, everyday point, seal point | signature, `presence`: pair this watch |
 | `yebisu-bell-pair-v1` | token, everyday point, presence point or empty, seal point, nonce | SHA-256: the six digits |
+| `yebisu-bell-endorse-v1` | hub, new device, its everyday point, presence point or empty, seal point | signature, `presence` of a known device: vouch for the new one |
+| `yebisu-bell-endorse-v1` | hub, everyday point, presence point or empty, seal point | SHA-256: the sixteen digits that people compare |
 | `yebisu-bell-link-v1` | hub, satellite, nonce | signature, the satellite's identity key |
 
 Identifiers, hashes, points, tokens and nonces (32 bytes) enter as raw bytes, words and names as UTF-8.
@@ -444,7 +446,7 @@ the fields of its event. `?`: may be `null`.
 | `resolved` | `question`, `by`, `reason` | the wait ended. `by` and `reason`: `device` `answered`, `terminal` `answered_at_terminal`, `expiry` `expired`, `agent_gone` `withdrawn`. The last also stands for a question that the program gave up: at a `gap`, a `stop`, a restart, or because 256 were open. The lines around it say which |
 | `resumed` | `question`, `seen_ms` | the agent was seen working again, at `seen_ms` on the wall clock of its host. The line can come later, after those about the result |
 | `receipt` | `push`, `question`?, `device`, `seen` (the receipt's `event`), `device_ms`, `offset_ms`, `error_ms`, `opened`, `surface` | a receipt arrived for the first time |
-| `device_paired` | `device`, `kind` (`phone`, `tablet`, `watch`) | before the device learns of it |
+| `device_paired` | `device`, `kind` (`phone`, `tablet`, `watch`), `by` (optional) | before the device learns of it. On a satellite: when its answers begin to count there after the host had joined; `by` is the device that vouched for it |
 | `device_revoked` | `device` | a device lost its rights; one line for each |
 | `link_up`, `link_down` | `host` | a satellite connected or went away. A replaced connection writes both |
 | `refused_unsigned` | `count` | at most once an hour, and before `stop`: envelopes since the last such line that were `unauthorized` or `malformed`. They have no line of their own |
@@ -475,8 +477,8 @@ for each press. It writes both for a press on one of its own questions, too, whe
   key. The hub checks that the key hashes to the host identifier and that the owner has approved this host.
 - The satellite repeats every check of an answer against the public keys of the devices. It got them when the owner
   approved the link, and it hears of a revocation at once, or before the next answer if it was away. The hub alone
-  cannot give a device a right there: one that is paired later must be accepted on the satellite, or be the watch of an
-  accepted phone.
+  cannot give a device a right there: one that is paired later must be accepted on the satellite, be vouched for by an
+  accepted device with its `presence` key, or be the watch of an accepted phone.
 - After every connect the satellite sends a snapshot: its name, epoch, open cards and agents. It replaces everything the
   hub knew; a question that is missing from it ended as `withdrawn`. Then follow the events `asked` (card and `source`),
   `closed` (question, reason, the press that closed it and whether that press was `started`), `resumed` and `agents` (the

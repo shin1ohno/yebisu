@@ -4,7 +4,7 @@
 use super::{
     Error, Result, Why,
     dial::{Caller, Target, dial},
-    membership::{Joined, Membership, News},
+    membership::{Joined, Membership},
     mirror::Mirror,
     session::Session,
 };
@@ -203,7 +203,8 @@ impl Link {
         age: &mut Age,
     ) -> Result<()> {
         let news = self.membership.known(line.known);
-        note(&self.membership, &self.record, news).await;
+        news.write(&self.record).await;
+        news.keep(&self.membership).await;
         let copies = self.record.copies();
         // A question from before this membership is none of its hub's business.
         copies.forget_before(joined.joined_ms);
@@ -245,16 +246,6 @@ impl Link {
                 why: why.unwrap_or_else(|| "it is being dialled".to_owned()),
             };
         });
-    }
-}
-
-/// Writes down what came of a list of the hub. It holds already.
-pub(super) async fn note(membership: &Arc<Membership>, record: &RecordHandle, news: News) {
-    if let Some(accepted) = news.accepted {
-        let _ = record.append(accepted.line()).await;
-    }
-    if news.changed {
-        let _ = membership.keep().await;
     }
 }
 
