@@ -74,6 +74,7 @@ fn metadata_ahead_of_its_screen_keeps_the_composition(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_new_size_keeps_the_composition_in_the_window(cx: &mut TestAppContext) {
     type Change = fn(&mut Smoke);
+    type Step = (&'static str, f32, f32, Box<dyn Fn(&mut Smoke)>);
     let keyboard = |height: f32| {
         move |this: &mut Smoke| {
             this.shell.fit.insets = Some(WindowInsets {
@@ -85,7 +86,7 @@ fn a_new_size_keeps_the_composition_in_the_window(cx: &mut TestAppContext) {
             });
         }
     };
-    let changes: Vec<(&str, f32, f32, Box<dyn Fn(&mut Smoke)>)> = vec![
+    let changes: Vec<Step> = vec![
         ("portrait", 834., 1194., Box::new(|_| ())),
         ("landscape", 1194., 834., Box::new(|_| ())),
         ("keyboard docks", 1194., 834., Box::new(keyboard(380.))),

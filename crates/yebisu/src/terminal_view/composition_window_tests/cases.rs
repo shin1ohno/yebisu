@@ -170,7 +170,7 @@ fn odd_ranges_answer_inside_the_text(cx: &mut TestAppContext) {
             (3..3, 4..4),
             (90..99, 9..9),
             (0..99, 0..9),
-            (2..1, 2..2),
+            (Range { start: 2, end: 1 }, 2..2),
         ] {
             stage.mark(&text(&cells), Some(selected.clone()));
             let got = stage.view.read_with(stage.cx, |this, _| {
