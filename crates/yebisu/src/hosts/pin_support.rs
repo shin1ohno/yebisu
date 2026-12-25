@@ -3,6 +3,7 @@
 //! invariant P oracle (C1.3) read from the real `ssh/known_hosts` file.
 use super::{
     SavedHosts, Store,
+    accounts::Accounts,
     commit::{Baseline, OfferedKey},
     routes,
     ssh_options::SshOptions,
@@ -223,6 +224,26 @@ pub(crate) fn save_pinned(root: &Root, targets: &[(&str, &str)]) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// The accounts of `targets`, each saved and trusted with its key. Users of
+/// one address share its pins, so only the first of them trusts.
+pub(crate) fn accounts(targets: &[(&str, &str)]) -> Result<Accounts> {
+    let root = Root::new("accounts")?;
+    let store = root.store();
+    for target in targets {
+        if root.pinned(super::parse(target.0)?.pin_name().as_str())? == [target.1] {
+            store.save_host(target.0, None, None, None)?;
+        } else {
+            save_pinned(&root, &[*target])?;
+        }
+    }
+    known(&root, &Accounts::default())
+}
+
+/// The accounts of the hosts saved in `root`, read after `before`.
+pub(crate) fn known(root: &Root, before: &Accounts) -> Result<Accounts> {
+    Ok(Accounts::read(&root.store())?.after(before))
 }
 
 /// `Ok` when `condition` holds, else the failed check's text.

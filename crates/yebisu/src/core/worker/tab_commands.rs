@@ -1,21 +1,68 @@
 //! Existing tab commands kept separate from the worker loop.
-use super::{Active, DocTabs, ListedTerminal, Workspace, label, new_tab, spawn_tab};
-use crate::core::{Observations, SessionInfo, TabInfo, sort_sessions, store};
+use super::{Active, DocTabs, ListedTerminal, Workspace, failure, label, new_tab, spawn_tab};
+use crate::core::{
+    Command, Observations, SessionInfo, TabInfo, folder, herdr_doc::Intent,
+    herdr_doc_sync::DocWriter, sort_sessions, store, tab_program::TabProgram,
+};
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
 use sheprd_core_client::CoreBackend;
 use sheprd_core_client::wire::TerminalState;
 use std::path::Path;
 
+/// What the new tab of `command` runs.
+pub(super) fn program(command: &Command) -> TabProgram {
+    match command {
+        Command::RunTab(program) => program.clone(),
+        _ => TabProgram::default(),
+    }
+}
+
+/// New space, Rename Space, Close Space or Rename Tab: a change of the
+/// `herdr-app` document, drawn once a read after the write has it.
+pub(super) fn in_document(
+    command: Command,
+    backend: &CoreBackend,
+    (doc, writer): (&mut DocTabs, Option<&DocWriter>),
+    workspace: &mut Workspace,
+) -> crate::Result<()> {
+    match command {
+        Command::NewDocSpace(ticket) => doc.new_space(ticket, backend, writer, workspace),
+        Command::RenameSpace { id, name } => doc.rename(writer, Intent::RenameSpace { id, name }),
+        Command::CloseDocSpace(id) => doc.close_space(backend, writer, &id),
+        Command::RenameTab { id, name } => doc.rename(writer, Intent::RenameTab { id, name }),
+        _ => Ok(()),
+    }
+}
+
+/// A new tab, or `Err` with what the core said when it started no terminal:
+/// the tabs are as they were then. A lost link is the outer error.
 pub(super) fn create(
     backend: &CoreBackend,
     workspace: &mut Workspace,
-    size: Size,
-    column: Option<ColumnMetrics>,
-) -> crate::Result<Active> {
-    workspace.tabs.push(spawn_tab(backend)?);
-    workspace.active = workspace.tabs.len() - 1;
-    Active::attach(backend, workspace, size, column)
+    doc: &mut DocTabs,
+    (size, column): (Size, Option<ColumnMetrics>),
+    program: &TabProgram,
+) -> crate::Result<Result<Active, String>> {
+    let folder = folder::in_use(backend, workspace, None);
+    let tab = match spawn_tab(backend, folder.as_deref(), program) {
+        Ok(tab) => tab,
+        Err(error) if failure::one_request(&error) => return Ok(Err(failure::said(&error))),
+        Err(error) => return Err(error),
+    };
+    let id = tab.id.clone();
+    doc.opened(&id, workspace);
+    workspace.tabs.push(tab);
+    let place = workspace.tabs.len() - 1;
+    workspace.active = place;
+    let active = Active::attach(backend, workspace, size, column)?;
+    if workspace.tabs.iter().any(|tab| tab.id == id) {
+        return Ok(Ok(active));
+    }
+    // It ended before it was drawn: back to the tab it was opened from.
+    drop(active);
+    doc.closed(&id, place, workspace);
+    Active::attach(backend, workspace, size, column).map(Ok)
 }
 
 pub(super) fn select(
@@ -37,6 +84,8 @@ pub(super) fn select(
     Ok(Some(Active::attach(backend, workspace, size, column)?))
 }
 
+/// Draws `address` in its tab, or in a new tab of the iPad's own. False,
+/// with the drawn tab as it was, when the terminal does not run any more.
 pub(super) fn focus_address(
     backend: &CoreBackend,
     workspace: &mut Workspace,
@@ -46,6 +95,16 @@ pub(super) fn focus_address(
     size: Size,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<bool> {
+    // Asked before anything moves: what is drawn stays attached otherwise.
+    let available = if locate(workspace, address).is_some() || doc.holds(address) {
+        Vec::new()
+    } else {
+        let listed = backend.core().list(false)?.terminals;
+        if !listed.iter().any(|info| runs(info, address)) {
+            return Ok(false);
+        }
+        listed
+    };
     let switched = doc.focus(address, workspace);
     if let Some((tab, pane)) = locate(workspace, address) {
         if switched || tab != workspace.active {
@@ -57,14 +116,18 @@ pub(super) fn focus_address(
             active.focus(saved, pane)?;
         }
     } else {
-        let available = backend.core().list(false)?.terminals;
-        if !focus_existing_or_create(workspace, address, &available) {
+        // What was drawn has moved away: attach what is drawn now either way.
+        if !focus_existing_or_create(workspace, address, &available) && !switched {
             return Ok(false);
         }
         *active = Active::attach(backend, workspace, size, column)?;
     }
     doc.note_tab(workspace);
     Ok(true)
+}
+
+fn runs(info: &ListedTerminal, address: &str) -> bool {
+    info.address == address && info.state == TerminalState::Live
 }
 
 pub(super) fn reconcile(workspace: &mut Workspace, available: &[ListedTerminal]) {
@@ -146,10 +209,7 @@ pub(super) fn focus_existing_or_create(
         workspace.tabs[tab].layout.active = pane;
         return true;
     }
-    let Some(info) = available
-        .iter()
-        .find(|info| info.address == address && info.state == TerminalState::Live)
-    else {
+    let Some(info) = available.iter().find(|info| runs(info, address)) else {
         if available.iter().any(|info| info.address == address) {
             tracing::warn!(%address, "Herdr 2 terminal is no longer running");
         }

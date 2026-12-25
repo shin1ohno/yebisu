@@ -14,13 +14,16 @@ use sheprd_client::{
     MAX_IMAGE_SIDE, SurfaceImage, SurfaceImages,
     protocol::{
         SurfaceGraphicsAssetKey, SurfaceGraphicsFormat, SurfaceGraphicsPlacement,
-        SurfaceGraphicsSource, SurfaceGraphicsTarget,
+        SurfaceGraphicsSource, SurfaceGraphicsTarget, SurfaceRect,
     },
 };
 use std::{
     collections::HashMap,
     io::Cursor,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -81,15 +84,120 @@ impl ImageTarget<'_> {
     }
 }
 
+/// An image this app read itself (Herdr 2), ready to draw.
+#[derive(Clone, Debug)]
+pub(crate) struct ReadyImage {
+    serial: u64,
+    texture: Arc<RenderImage>,
+    size: (u32, u32),
+    bytes: usize,
+}
+
+impl ReadyImage {
+    /// `pixels` as `fit_bgra` left them, of an image of `size` pixels.
+    pub(crate) fn new(pixels: RgbaImage, size: (u32, u32)) -> Self {
+        // The other half of the serials numbers the daemon's images.
+        static NEXT: AtomicU64 = AtomicU64::new(1 << 63);
+        Self {
+            serial: NEXT.fetch_add(1, Ordering::Relaxed),
+            bytes: pixels.as_raw().len(),
+            texture: Arc::new(texture(pixels)),
+            size,
+        }
+    }
+
+    pub(crate) fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pixels(&self) -> &[u8] {
+        self.texture.as_bytes(0).unwrap_or_default()
+    }
+}
+
+/// A ready image on the frame, in its cells. It can begin before the frame
+/// and reach past it; `clip` is what it may paint.
+#[derive(Clone, Debug)]
+pub(crate) struct PlacedReady {
+    pub(crate) pane_id: Arc<str>,
+    pub(crate) image: ReadyImage,
+    /// Left, top, width and height.
+    pub(crate) at: [f32; 4],
+    /// The part of the image shown, in its pixels: x, y, width, height.
+    pub(crate) source: [u32; 4],
+    pub(crate) clip: SurfaceRect,
+    pub(crate) z: i32,
+}
+
+impl PlacedReady {
+    fn geometry(
+        &self,
+        origin: gpui::Point<Pixels>,
+        cell: (f32, f32),
+        grid: Bounds<Pixels>,
+    ) -> Option<ImageGeometry> {
+        let cells = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(
+                origin + point(px(x * cell.0), px(y * cell.1)),
+                size(px(width * cell.0), px(height * cell.1)),
+            )
+        };
+        let [left, top, width, height] = self.at;
+        let [x, y, w, h] = self.source.map(|side| side as f32);
+        if width <= 0. || height <= 0. || w <= 0. || h <= 0. {
+            return None;
+        }
+        let clip = self.clip;
+        let clip = cells(
+            clip.x.into(),
+            clip.y.into(),
+            clip.width.into(),
+            clip.height.into(),
+        );
+        let visible = cells(left, top, width, height)
+            .intersect(&clip)
+            .intersect(&grid);
+        if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
+            return None;
+        }
+        let (across, down) = (width / w, height / h);
+        let image = cells(
+            left - x * across,
+            top - y * down,
+            self.size().0 * across,
+            self.size().1 * down,
+        );
+        Some(ImageGeometry { visible, image })
+    }
+
+    fn size(&self) -> (f32, f32) {
+        (self.image.size.0 as f32, self.image.size.1 as f32)
+    }
+}
+
 /// The placements one frame paints, with the pixels they refer to.
 #[derive(Clone, Copy)]
 pub(crate) struct PlacedImages<'a> {
     pub(crate) placements: &'a [SurfaceGraphicsPlacement],
     pub(crate) images: &'a SurfaceImages,
+    pub(crate) ready: &'a [PlacedReady],
     pub(crate) target: ImageTarget<'a>,
 }
 
 impl<'a> PlacedImages<'a> {
+    fn ready(self) -> impl Iterator<Item = &'a PlacedReady> {
+        self.ready.iter().filter(move |placed| match self.target {
+            ImageTarget::Main => true,
+            ImageTarget::Pane(id) => *id == *placed.pane_id,
+            ImageTarget::Popup(_) => false,
+        })
+    }
+
     fn resolved(self) -> impl Iterator<Item = (&'a SurfaceGraphicsPlacement, &'a SurfaceImage)> {
         self.placements
             .iter()
@@ -219,6 +327,8 @@ struct Entry {
     bytes: usize,
     used: Instant,
     tick: u64,
+    /// The window frame that placed it last.
+    frame: u64,
 }
 
 /// What a paint should do about one image.
@@ -241,10 +351,20 @@ pub(crate) struct ImageCache {
     bytes: usize,
     decoding: usize,
     tick: u64,
+    /// Window frames so far; each paints every pane, one `tick` a pane.
+    frame: u64,
     finished: Finished,
+    /// Textures `has_room` gave up, released by the next paint; at most
+    /// `MAX_DECODES` of them for each paint.
+    replaced: Vec<Arc<RenderImage>>,
 }
 
 impl ImageCache {
+    /// Starts a window frame, before the paints of its panes.
+    pub(crate) fn begin_frame(&mut self) {
+        self.frame += 1;
+    }
+
     /// Starts a paint: applies finished decodes and returns textures to
     /// release from the atlas.
     pub(crate) fn begin(&mut self, now: Instant) -> Vec<Arc<RenderImage>> {
@@ -261,12 +381,13 @@ impl ImageCache {
         if let Some(entry) = self.entries.get_mut(&serial) {
             entry.used = now;
             entry.tick = self.tick;
+            entry.frame = self.frame;
             return match &entry.state {
                 State::Ready(texture) => Lookup::Ready(texture.clone()),
                 State::Decoding | State::Failed => Lookup::Wait,
             };
         }
-        if self.decoding >= MAX_DECODES || self.entries.len() >= MAX_ENTRIES {
+        if self.decoding >= MAX_DECODES || !self.has_room() {
             return Lookup::Wait;
         }
         self.decoding += 1;
@@ -277,9 +398,56 @@ impl ImageCache {
                 bytes: 0,
                 used: now,
                 tick: self.tick,
+                frame: self.frame,
             },
         );
         Lookup::Decode
+    }
+
+    /// Whether one more image fits. A program that draws a new picture several
+    /// times a second fills the set long before any is idle, so a full set
+    /// gives up the entry unused for longest. Entries of this window frame and
+    /// the one before stay: another pane shows them, or this frame may come to
+    /// them yet, and giving them up would decode them again without end.
+    fn has_room(&mut self) -> bool {
+        if self.entries.len() < MAX_ENTRIES {
+            return true;
+        }
+        let oldest = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| {
+                !matches!(entry.state, State::Decoding) && entry.frame + 1 < self.frame
+            })
+            .min_by_key(|(_, entry)| entry.tick)
+            .map(|(serial, _)| *serial);
+        let Some(entry) = oldest.and_then(|serial| self.entries.remove(&serial)) else {
+            return false;
+        };
+        self.bytes -= entry.bytes;
+        if let State::Ready(texture) = entry.state {
+            self.replaced.push(texture);
+        }
+        true
+    }
+
+    /// The texture of an image that needs no decoding, kept like the others
+    /// so that it leaves the atlas once no paint uses it.
+    fn ready(&mut self, image: &ReadyImage, now: Instant) -> Arc<RenderImage> {
+        let entry = self.entries.entry(image.serial).or_insert_with(|| {
+            self.bytes += image.bytes;
+            Entry {
+                state: State::Ready(image.texture.clone()),
+                bytes: image.bytes,
+                used: now,
+                tick: self.tick,
+                frame: self.frame,
+            }
+        });
+        entry.used = now;
+        entry.tick = self.tick;
+        entry.frame = self.frame;
+        image.texture.clone()
     }
 
     pub(crate) fn finish(&mut self, serial: u64, result: Result<Arc<RenderImage>>) {
@@ -310,7 +478,7 @@ impl ImageCache {
     /// Drops idle entries, then the least recently used ones while over
     /// budget. Decodes in flight and anything this paint used stay.
     fn evict(&mut self, now: Instant) -> Vec<Arc<RenderImage>> {
-        let mut released = Vec::new();
+        let mut released = std::mem::take(&mut self.replaced);
         let mut remove = |entries: &mut HashMap<u64, Entry>, bytes: &mut usize, serial| {
             if let Some(entry) = entries.remove(&serial) {
                 *bytes -= entry.bytes;
@@ -345,6 +513,12 @@ impl ImageCache {
             remove(&mut self.entries, &mut self.bytes, serial);
         }
         released
+    }
+
+    /// The entries and texture bytes kept, for tests of a long run.
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> (usize, usize) {
+        (self.entries.len(), self.bytes)
     }
 
     /// Starts a paint and drops the textures it evicts from the atlas. A
@@ -382,6 +556,11 @@ impl ImageCache {
                 Lookup::Wait => {}
             }
         }
+        for ready in images.ready() {
+            if let Some(geometry) = ready.geometry(origin, cell, grid) {
+                placed.push((ready.z, geometry, self.ready(&ready.image, now)));
+            }
+        }
         // Lower z paints first; equal z keeps the scene's order.
         placed.sort_by_key(|(z, ..)| *z);
         placed
@@ -409,6 +588,14 @@ impl ImageCache {
                 let _ = cx.update(|window, _| window.refresh());
             })
             .detach();
+    }
+}
+
+#[cfg(test)]
+impl super::TerminalPainter {
+    /// Where paints since the last call drew images, and their z.
+    pub(crate) fn drawn_images(&mut self) -> Vec<(i32, Bounds<Pixels>)> {
+        std::mem::take(&mut self.painted_images)
     }
 }
 

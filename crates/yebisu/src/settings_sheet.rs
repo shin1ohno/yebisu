@@ -1,8 +1,25 @@
+mod erase;
 mod view;
-pub(crate) use view::button;
+pub(crate) use view::{
+    FeedbackState, button, family::Picker as FamilyPicker, key_rows::KeyRowsView,
+};
 // Modal adapter shared by production sheet and nested confirmation.
 use crate::app::Smoke;
 use gpui::{Context, Window};
+
+#[cfg(test)]
+thread_local! {
+    /// How often `installed_families` ran on this thread.
+    static FAMILY_LISTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The families the Fonts page offers. It reads every installed font, so it
+/// never runs at launch or on the UI thread (issue 1304).
+fn installed_families(text_system: &gpui::TextSystem, shown: bool) -> Vec<String> {
+    #[cfg(test)]
+    FAMILY_LISTS.with(|lists| lists.set(lists.get() + 1));
+    view::family::offered(text_system, text_system.all_font_names(), shown)
+}
 
 impl Smoke {
     pub(crate) fn install_settings_shortcut(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -13,12 +30,19 @@ impl Smoke {
         let owner = window.window_handle();
         let view = cx.entity().downgrade();
         self.settings_shortcut = Some(cx.intercept_keystrokes(move |event, window, app| {
-            if window.window_handle() != owner
-                || !crate::terminal_controls::is_settings_shortcut(&event.keystroke)
-            {
+            if window.window_handle() != owner {
                 return;
             }
+            let shortcut = crate::terminal_controls::is_settings_shortcut(&event.keystroke);
             let _ = view.update(app, |this, cx| {
+                if !shortcut {
+                    // The Host field is no element of its own to hear keys.
+                    if this.host_field_line_edit(&event.keystroke, window, cx) {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                    }
+                    return;
+                }
                 // If the terminal owns the key path, its handler opens Settings once.
                 let terminal_receives_key = this.terminal.open
                     && this.shell.fit.too_small.is_none()
@@ -38,6 +62,7 @@ impl Smoke {
         if self.settings_modal {
             return;
         }
+        self.put_compose_away(cx);
         self.settings_modal = true;
         self.actions.host_keys.clear_press();
         self.actions.key_status = None;
@@ -47,6 +72,7 @@ impl Smoke {
         self.settings_focus.focus(window, cx);
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
+            host.erase.leave();
         }
         self.key_ticket = None;
         self.read_key_on_page_open(cx);
@@ -55,21 +81,11 @@ impl Smoke {
         }
         if self.settings_fonts.is_empty() && !self.settings_fonts_loading {
             self.settings_fonts_loading = true;
+            let shown = self.settings_family.shown;
             let text_system = cx.text_system().clone();
-            let work = cx.background_executor().spawn(async move {
-                let mut fonts = text_system.all_font_names();
-                fonts.retain(|family| {
-                    crate::settings::font::TerminalFont {
-                        size: None,
-                        family: family.clone(),
-                    }
-                    .validate()
-                    .is_ok()
-                });
-                fonts.sort();
-                fonts.dedup();
-                fonts
-            });
+            let work = cx
+                .background_executor()
+                .spawn(async move { installed_families(&text_system, shown) });
             cx.spawn(async move |weak, cx| {
                 let fonts = work.await;
                 let _ = weak.update(cx, |this, cx| {
@@ -86,7 +102,7 @@ impl Smoke {
         // (settings_sheet/tests.rs, sh1_156_tap_tests.rs). A detach alone no
         // longer invents a discard (SH1-156 D1).
         self.terminal.input.fence();
-        self.handoff.sync(None);
+        self.cover_selection();
         self.handoff.cancel();
         self.handoff.select_mode = false;
         self.terminal.needs_focus = false;
@@ -131,10 +147,14 @@ impl Smoke {
         self.key_ticket = None;
         if let Some(host) = &mut self.settings {
             host.keys.view_open();
+            host.erase.leave();
         }
         self.retire_host_entry(cx);
+        self.leave_feedback(window, cx);
+        self.close_key_rows(cx);
         self.poll_settings(cx);
         self.settings_modal = false;
+        self.settings_family.close();
         // Recompute from current live state. No opening-time destination is retained.
         self.refresh_terminal_input();
         if self.terminal.open && self.terminal.input.ready {
@@ -176,6 +196,12 @@ mod publication_tests;
 mod publication_reproducers;
 
 #[cfg(test)]
+#[path = "settings_sheet/tests/look.rs"]
+mod look_tests;
+#[cfg(test)]
+#[path = "settings_sheet/tests/pictures.rs"]
+mod pictures_tests;
+#[cfg(test)]
 #[path = "settings_sheet/tests/wave_one.rs"]
 mod wave_one_tests;
 
@@ -186,3 +212,11 @@ mod key_on_open_tests;
 #[cfg(test)]
 #[path = "settings_sheet/tests/window_controls.rs"]
 mod window_controls_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/close_keys.rs"]
+mod close_keys_tests;
+
+#[cfg(test)]
+#[path = "settings_sheet/tests/look_choices.rs"]
+mod look_choices_tests;

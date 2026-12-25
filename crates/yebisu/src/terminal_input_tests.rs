@@ -11,8 +11,14 @@ use gpui::{
 use sheprd_client::{ClientEvent, protocol::*};
 use std::sync::Arc;
 
+#[path = "terminal_input_tests/hardware.rs"]
+mod hardware;
 #[path = "terminal_input_tests/key_drop.rs"]
 mod key_drop;
+#[path = "terminal_input_tests/w0i1_burst.rs"]
+mod w0i1_burst;
+#[path = "terminal_input_tests/w0i1_typing.rs"]
+mod w0i1_typing;
 
 fn live() -> Live {
     let mut live = Live::default();
@@ -280,13 +286,11 @@ fn keyboard_resize_keeps_composition_and_fifo_only_for_same_target() {
     input.sync(&live, 1, None);
     assert_eq!(
         input.next(),
-        Some(ClientPaneInputEvent::TextCommit("first".into()))
+        Some(ClientPaneInputEvent::TextCommit("firstsecond".into())),
+        "held text leaves in order as one event"
     );
-    assert_eq!(
-        input.next(),
-        Some(ClientPaneInputEvent::TextCommit("second".into()))
-    );
-    for _ in 0..64 {
+    assert!(input.next().is_none());
+    for _ in 0..crate::link::HELD_TEXT {
         assert!(queue_text(&mut input, "x"));
     }
     assert!(!queue_text(&mut input, "overflow"));
@@ -307,6 +311,7 @@ fn mid_clause_rotation_keyboard_resize_share_paint_hit_and_candidate_geometry(
                 input.mark("kanakana", Some(2..4));
                 for (width, height) in [(120., 300.), (260., 140.), (120., 100.)] {
                     let geometry = InputGeometry {
+                        margin: Default::default(),
                         grid: Bounds::new(point(px(20.), px(80.)), size(px(width), px(height))),
                         cell_width,
                         cell_height: 20.,
@@ -540,6 +545,7 @@ fn popup_paint_and_candidate_use_the_same_center_and_cursor() {
         pixel_height: 0,
     }));
     let geometry = InputGeometry {
+        margin: Default::default(),
         grid: Bounds::new(point(px(20.), px(80.)), size(px(800.), px(480.))),
         cell_width: 10.,
         cell_height: 20.,

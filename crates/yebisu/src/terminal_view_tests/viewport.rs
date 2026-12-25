@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "cell_width.rs"]
+mod cell_width;
 #[path = "reclaim.rs"]
 mod reclaim;
 
@@ -84,6 +86,51 @@ fn resize_fits_the_painted_terminal_across_chrome_states(cx: &mut TestAppContext
         let sent = previous.unwrap_or_else(|| panic!("no resize for {width}×{height}"));
         assert_fits(&view, cx, sent, slot);
     }
+}
+
+/// App Store review 14713472104: the screen changes its shape while the app is
+/// open, folded and unfolded. The link stays, the narrow frame is drawn only
+/// while the window is narrow, and the host gets the first size back.
+#[gpui::test]
+fn review_14713472104_a_fold_and_unfold_keeps_the_link_and_the_size(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1024.), px(834.)));
+    let (client, receipts) =
+        mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("private peer: {e}"));
+    install(&view, cx, client);
+    let link = view.read_with(cx, |this, _| this.terminal.link.generation);
+    let mut sent = Vec::new();
+    for (width, narrow) in [(1024., false), (340., true), (1024., false)] {
+        cx.simulate_resize(size(px(width), px(834.)));
+        for _ in 0..5 {
+            view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            cx.debug_bounds("shell-compact-frame").is_some(),
+            narrow,
+            "{width}"
+        );
+        let slot = painted(cx, "shell-terminal");
+        let expected = view
+            .read_with(cx, |this, _| this.terminal.size.map(|s| s.surface_size))
+            .unwrap_or_else(|| panic!("no size for {width}"));
+        next_message(
+            &receipts,
+            |message| matches!(message, ClientMessage::ClientShellResize { surface_size, .. } if *surface_size == expected),
+        );
+        assert_fits(&view, cx, expected, slot);
+        sent.push(expected);
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.terminal.link.generation, link, "{width}: a new link");
+            assert!(this.terminal.live.connected, "{width}");
+        });
+    }
+    assert!(sent[1].cols < sent[0].cols, "{sent:?}");
+    assert_eq!(sent[2], sent[0]);
 }
 
 #[gpui::test]

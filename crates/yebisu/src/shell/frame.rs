@@ -9,7 +9,7 @@
 use super::{ChromeState, HerdrKind, fit, key_band, rail::SidebarMode, style::color};
 use crate::{
     app::Smoke,
-    layout::{self, ControlsReach, Insets, Layout, RULE, Rect, Size},
+    layout::{self, ControlsReach, Insets, Layout, RULE, Rect, SidebarSide, Size},
 };
 use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
 
@@ -19,8 +19,15 @@ pub(crate) struct FrameState {
     /// The tab row's ... menu is open.
     pub(crate) overflow_open: bool,
     pub(crate) key_band: key_band::State,
+    /// The keys on each surface, and the custom keys; the settings store
+    /// has the file (`settings::key_rows`).
+    pub(crate) key_rows: std::sync::Arc<yebisu_parity::key_rows::KeyRows>,
     /// The keyboard bar's last buttons and its press reader (#229).
     pub(crate) key_bar: key_band::sync::BarSync,
+    /// A finger on the status bar's arrow key (issue 2082).
+    pub(crate) quick: key_band::quick::QuickState,
+    /// A finger's swipe on the terminal is an arrow key (`swipe.rs`).
+    pub(crate) swipe_arrows: bool,
     /// L0 collapsed the sidebar in the last frame. `board_in_band` reads it
     /// before the body is built, so the board moves in the same frame as the
     /// body; only a resize across the collapse width takes one more frame.
@@ -60,12 +67,18 @@ pub(crate) fn frame_input(window: Size, insets: Insets, find_bar_open: bool) -> 
 /// The frame's rects. With the sidebar column empty (hidden by the user, or
 /// collapsed with no rail yet) the terminal column takes its width too.
 pub(crate) fn frame_geometry(layout: &Layout, sidebar_drawn: bool) -> FrameGeometry {
-    let shift = if sidebar_drawn {
-        0.0
+    let (before, after) = if sidebar_drawn {
+        (0.0, 0.0)
     } else {
-        (layout.tab_row.x - layout.sidebar.x).max(0.0)
+        (
+            (layout.tab_row.x - layout.sidebar.x).max(0.0),
+            (layout.sidebar.right() - layout.tab_row.right()).max(0.0),
+        )
     };
-    let widen = |rect: Rect| Rect::new(rect.x - shift, rect.y, rect.width + shift, rect.height);
+    let widen = |rect: Rect| {
+        let width = rect.width + before + after;
+        Rect::new(rect.x - before, rect.y, width, rect.height)
+    };
     FrameGeometry {
         sidebar: sidebar_drawn.then_some(layout.sidebar),
         tab_row: widen(layout.tab_row),
@@ -140,11 +153,13 @@ impl Smoke {
             connecting,
             herdr2_document: core && self.doc_names().is_some(),
             selecting: self.handoff.select_mode || self.handoff.selection.is_some(),
+            quotes: self.offers_quote(),
             sheet_open: self.settings_modal,
             find_available: crate::find_view::available(&self.terminal),
             // The rail is on screen when the user chose it or the width forces it.
             sidebar_hidden: self.actions.board_hidden || self.shell.frame.sidebar_collapsed,
-            sidebar_forced: self.sidebar_forced_rail(),
+            // A compact window has its drawer instead of a rail.
+            sidebar_forced: self.sidebar_forced_rail() && !self.compact_active(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
         }
     }
@@ -205,7 +220,6 @@ impl Smoke {
     }
 
     /// A latch applies while its keys show, on the keyboard's bar or the band.
-    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn key_band_can_apply(&self, window: &Window) -> bool {
         self.shell.frame.key_band.is_armed()
             && self.key_surface_now(window) != key_band::bar::Surface::None
@@ -258,7 +272,10 @@ impl Smoke {
         // (#208), when that gives it more room.
         let switcher =
             !self.terminal.core_mode && (self.actions.board_hidden || in_band.sidebar_collapsed);
-        let content = |layout: &Layout| layout.tab_row.width - layout.controls.tab_row_trailing;
+        let content = |layout: &Layout| {
+            let leading = layout.right_sidebar.tab_row_leading;
+            layout.tab_row.width - layout.controls.tab_row_trailing - leading
+        };
         if content(&in_band) >= super::tab_row::tab_row_min_content(switcher) {
             return in_band;
         }
@@ -302,6 +319,7 @@ impl Smoke {
         let input = layout::Input {
             // Command-B and the rail's button collapse to 72 at any width (L4).
             sidebar_rail: self.sidebar_user_mode() == SidebarMode::Rail,
+            sidebar_side: self.look.sidebar_side,
             // L9: the requested mod regions, size 0 once the line has been
             // down for 30 s.
             regions: self.requested_mod_regions(self.fit_now()),
@@ -331,6 +349,7 @@ impl Smoke {
         // #238 E-1 spike: the QA fixture for M2, read once.
         self.mod_view_tick(cx);
         if self.compact_window_at(window) {
+            self.shell.inbox.close_drawer();
             return self.render_compact_frame(body, window, cx);
         }
         let layout = self.frame_layout(window);
@@ -349,14 +368,22 @@ impl Smoke {
         }
         let sidebar = self.render_sidebar_column(&layout, cx);
         let geometry = frame_geometry(&layout, sidebar.is_some());
-        let tab_row_leading = layout.controls.tab_row_leading(
-            self.platform_traffic_lights_over_content(),
-            layout.sidebar.x,
-            geometry.tab_row.x,
-        );
+        let sidebar_side = self.look.sidebar_side;
+        let tab_row_leading = match sidebar_side {
+            SidebarSide::Left => layout.controls.tab_row_leading(
+                self.platform_traffic_lights_over_content(),
+                layout.sidebar.x,
+                geometry.tab_row.x,
+            ),
+            SidebarSide::Right => layout.right_sidebar.tab_row_leading,
+        };
         let mut body = Some(body);
+        // The tab row and the status bar span the mod dock too; everything
+        // between them stops at its edge, so the terminal measures, draws and
+        // hit-tests only what the dock leaves (issue 1809).
+        let beside_dock = geometry.find_bar.width;
         // The bar fits the terminal column it floats over (L5 N-3).
-        self.set_edit_bar_width(Some(geometry.tab_row.width));
+        self.set_edit_bar_width(Some(beside_dock), window);
         let mut column = div()
             .relative()
             .flex()
@@ -372,10 +399,14 @@ impl Smoke {
                         tab_row_leading,
                         layout.controls.tab_row_trailing,
                         geometry.tab_row.width,
+                        window,
                         cx,
                     ))
                     .child(rule()),
-                ColumnSlot::FindBar => column.children(self.render_find_bar(cx)),
+                ColumnSlot::FindBar => column.children(
+                    self.render_find_bar(false, cx)
+                        .map(|bar| div().flex_none().w(px(beside_dock)).child(bar)),
+                ),
                 // The edit bar is absolute (edit_bar.rs): placed inside the
                 // relative terminal slot it floats over the terminal's top
                 // edge, never over the tab row above it (review SF-1).
@@ -386,14 +417,18 @@ impl Smoke {
                         .relative()
                         .flex_1()
                         .min_h_0()
-                        .w_full()
+                        .w(px(beside_dock))
                         .children(body.take())
                         .children(self.render_edit_bar(cx))
                         .children(self.render_pane_controls(window, cx))
+                        .children(self.render_size_chip(cx))
                         .children(self.render_url_card(window, cx)),
                 ),
                 ColumnSlot::EditBar => column,
-                ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),
+                ColumnSlot::QaStrip => column.children(
+                    self.render_qa_strip(cx)
+                        .map(|strip| div().flex_none().w(px(beside_dock)).child(strip)),
+                ),
                 ColumnSlot::StatusBar => column
                     .child(rule())
                     .children(self.render_status_bar(window, cx)),
@@ -404,13 +439,15 @@ impl Smoke {
             .children(self.render_overflow_menu(cx));
         let columns = div()
             .flex()
-            .flex_row()
+            .when(sidebar_side == SidebarSide::Right, |row| {
+                row.flex_row_reverse()
+            })
             .flex_1()
             .min_h_0()
             .pt(px(layout.tab_row.y))
-            .pl(px(layout.sidebar.x))
+            .pl(px(layout.sidebar.x.min(layout.tab_row.x)))
             .pr(px((f32::from(window.viewport_size().width)
-                - layout.tab_row.right())
+                - layout.tab_row.right().max(layout.sidebar.right()))
             .max(0.0)))
             .when_some(sidebar, |view, sidebar| {
                 view.child(sidebar).child(
@@ -427,6 +464,8 @@ impl Smoke {
         }
         // #238 E-1 spike: the mod scene at L0's M2 rectangle.
         let dock = self.render_mod_dock(layout.m2, cx);
+        let inbox = self.render_inbox_drawer(&layout, window, cx);
+        let mod_windows = self.render_mod_windows(window, cx);
         div()
             .id("shell-frame")
             .size_full()
@@ -438,10 +477,12 @@ impl Smoke {
             .relative()
             .child(columns)
             .children(dock)
+            .children(inbox)
             .when_some(layout.key_band, |frame, band| {
                 let pager = self.render_pane_pager(cx);
                 frame.child(key_band::render_pager_band(band.height, pager))
             })
+            .children(mod_windows)
             .into_any_element()
     }
 
@@ -495,7 +536,13 @@ impl Smoke {
                 .flex()
                 .flex_col()
                 .bg(rgb(color::SURFACE))
-                .child(self.render_sidebar_header(layout.controls.header_leading, cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .pr(px(layout.right_sidebar.header_trailing))
+                        .child(self.render_sidebar_header(layout.controls.header_leading, cx)),
+                )
+                .child(self.render_sidebar_switch(cx))
                 .child(
                     div()
                         .id("shell-sidebar-list")
@@ -503,8 +550,16 @@ impl Smoke {
                         .flex_1()
                         .min_h_0()
                         // A rename's row scrolls into view (issue #143 B-5).
+                        // A sideways swipe on a row must not scroll the list.
+                        .restrict_scroll_to_axis()
                         .overflow_y_scroll()
                         .track_scroll(&self.shell.rename.sidebar_scroll)
+                        // A sideways swipe on a row is the row's own.
+                        .restrict_scroll_to_axis()
+                        .on_scroll(cx.listener(|this, event, window, cx| {
+                            this.pull_sidebar(event, false, window, cx);
+                        }))
+                        .children(self.render_pull_hint())
                         .child(list)
                         .child(self.shell.indicators.sidebar.thumb()),
                 )
@@ -567,3 +622,7 @@ mod fill_screen_tests;
 #[cfg(test)]
 #[path = "frame_reconnecting_tests.rs"]
 mod reconnecting_tests;
+
+#[cfg(test)]
+#[path = "frame_right_sidebar_tests.rs"]
+mod right_sidebar_tests;

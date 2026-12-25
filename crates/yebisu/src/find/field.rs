@@ -2,7 +2,11 @@
 //! while it is the search field. Once retired it stays GPUI's platform input
 //! handler until the next draw; only then, behind the terminal's own guards,
 //! does it hand callbacks to the terminal input path.
-use crate::{app::Smoke, input::Input, terminal_painter::TerminalPainter};
+use crate::{
+    app::Smoke,
+    input::{Input, LineEdit},
+    terminal_painter::TerminalPainter,
+};
 use gpui::{prelude::*, *};
 use sheprd_client::scrollback::MAX_SEARCH_QUERY_BYTES;
 use std::ops::Range;
@@ -12,6 +16,8 @@ pub(crate) enum Event {
     Close,
     OwnEscape,
     Next(bool),
+    /// Down or up in the list under the bar.
+    Move(bool),
 }
 pub(crate) struct Field {
     pub focus: FocusHandle,
@@ -20,6 +26,8 @@ pub(crate) struct Field {
     bounds: Option<Bounds<Pixels>>,
     painter: TerminalPainter,
     oversized: bool,
+    /// A list hangs under the bar, so the arrows move in it.
+    pub list: bool,
     successor: Option<(WeakEntity<Smoke>, u64)>,
 }
 impl EventEmitter<Event> for Field {}
@@ -34,6 +42,7 @@ impl Field {
             bounds: None,
             painter,
             oversized: false,
+            list: false,
             successor: None,
         }
     }
@@ -187,6 +196,17 @@ impl Field {
             window.prevent_default();
             return;
         }
+        if let Some(edit) = self.input.line_edit(&event.keystroke) {
+            match edit {
+                LineEdit::Caret(at) => self.input.selected = at..at,
+                LineEdit::Delete(range) if range.is_empty() => {}
+                LineEdit::Delete(range) => self.replace(Some(range), "", false, None, window, cx),
+            }
+            self.changed(window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         let key = event.keystroke.key.as_str();
         if key == "escape" {
             if !event.is_held {
@@ -202,6 +222,8 @@ impl Field {
             if !event.is_held {
                 cx.emit(Event::Next(event.keystroke.modifiers.shift));
             }
+        } else if self.list && matches!(key, "up" | "down") && self.input.marked.is_none() {
+            cx.emit(Event::Move(key == "down"));
         } else if event.keystroke.modifiers.platform && matches!(key, "a" | "c" | "x" | "v") {
             match key {
                 "a" => {
@@ -272,15 +294,14 @@ impl Render for Field {
                                 window,
                             );
                             if let Some(cursor) = this.cursor() {
-                                let caret = this.painter.composition_bounds(
+                                this.painter.paint_field_selection(
                                     &this.input.text,
-                                    this.input.selected.end..this.input.selected.end,
+                                    this.input.selected.clone(),
                                     cursor,
                                     bounds,
                                     &font("SauceCodePro Nerd Font Mono"),
                                     window,
                                 );
-                                window.paint_quad(fill(caret, rgb(0xd8dee9)));
                             }
                             let _ = cx;
                         });
@@ -465,3 +486,7 @@ impl EntityInputHandler for Field {
         self.changed(window, cx);
     }
 }
+
+#[cfg(test)]
+#[path = "field_legibility_tests.rs"]
+mod tests;

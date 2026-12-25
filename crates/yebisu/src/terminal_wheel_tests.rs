@@ -26,8 +26,14 @@ mod jump;
 mod links;
 #[path = "terminal_wheel_tests/sheets.rs"]
 mod sheets;
+#[path = "terminal_wheel_tests/sideways.rs"]
+mod sideways;
+#[path = "terminal_wheel_tests/slide_selection.rs"]
+mod slide_selection;
 #[path = "terminal_wheel_tests/smooth.rs"]
 mod smooth;
+#[path = "terminal_wheel_tests/swipe.rs"]
+mod swipe;
 
 const END: &str = "issue-137-end";
 const FOCUSED: &str = "w1:p1";

@@ -8,7 +8,7 @@ use crate::{
     app::Smoke,
     board::{Navigation, Target, snapshot},
     core::{
-        Command as CoreCommand, SessionInfo, TabInfo,
+        Command as CoreCommand, DocRows, SessionInfo, TabInfo,
         pane_tree::{Direction, Layout, layout, neighbour},
     },
     terminal_view::TerminalView,
@@ -22,9 +22,14 @@ pub(crate) struct Actions {
     pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
     pub consumed: BTreeSet<String>,
+    pub held_key: crate::terminal_controls::unfinished::HeldKey,
+    /// When the app was away from the front last, its return included: every
+    /// press from before is over.
+    pub away_at: Option<std::time::Instant>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
+    pub key_style: herdr_keys::Style,
     /// Why the last key binding's command did not run. Kept apart from the
     /// live status, which each live update replaces (L57).
     pub key_status: Option<KeyStatus>,
@@ -62,9 +67,12 @@ impl Default for Actions {
             palette: crate::palette::PaletteState::default(),
             terminal_priority: false,
             consumed: BTreeSet::new(),
+            held_key: crate::terminal_controls::unfinished::HeldKey::default(),
+            away_at: None,
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
+            key_style: herdr_keys::Style::default(),
             key_status: None,
         }
     }
@@ -82,6 +90,8 @@ impl Actions {
             .labels(terminal, self.use_server_keybindings, command)
     }
 
+    /// The key to show beside `command`, or `None` when no key runs it: no
+    /// Herdr binding, or a ⌘ key that terminal priority gives to the program.
     pub(crate) fn first_shortcut(
         &self,
         terminal: &TerminalView,
@@ -93,7 +103,7 @@ impl Actions {
                 .into_iter()
                 .next()
         } else {
-            Some(ipad.into())
+            (!command_priority_masked(terminal, self)).then(|| ipad.into())
         }
     }
 }
@@ -245,7 +255,8 @@ fn core_recognizes(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Tab | CloseTab
+        Find | Tab
+            | CloseTab
             | SplitRight
             | SplitDown
             | TabNumber(1..=9)
@@ -292,6 +303,15 @@ fn core_action(
             .ok_or(R::MissingTarget)
     };
     match command {
+        // With nothing open and a shared layout that can be read, a new tab
+        // is a new shared space, not a tab only the iPad has.
+        Tab if session.tabs.is_empty()
+            && session.doc.as_ref().is_some_and(
+                |doc| matches!(&doc.state, DocRows::Readable(spaces) if spaces.is_empty()),
+            ) =>
+        {
+            Ok(CoreCommand::NewDocSpace(0))
+        }
         Tab => Ok(CoreCommand::NewTab),
         CloseTab => current
             .map(|tab| CoreCommand::CloseTab(tab.id.clone()))
@@ -539,6 +559,9 @@ impl Smoke {
                 "terminal action blocked by settings".into(),
             ));
         }
+        if matches!(command, Command::CloseTab | Command::ClosePane) {
+            self.note_close();
+        }
         self.handoff.cancel();
         self.handoff.selection = None;
         if !catalog(&self.terminal)
@@ -548,6 +571,7 @@ impl Smoke {
             return Err(crate::Error::Ssh("Action unavailable".into()));
         }
         match command {
+            Command::ToggleSidebar if self.toggle_compact_sidebar() => return Ok(()),
             Command::ToggleSidebar => {
                 // Command-B and the palette row would change nothing while
                 // the width forces the rail: say why (L4 review F1).
@@ -564,6 +588,12 @@ impl Smoke {
             // `run_command` runs these.
             Command::IncreaseFontSize | Command::DecreaseFontSize | Command::ResetFontSize => {
                 return Err(crate::Error::PaletteUiContext);
+            }
+            // Asks first (`close_ask.rs`); the answer sends it.
+            Command::CloseTab | Command::ClosePane => {
+                if let Some(asked) = self.ask_close_command(command) {
+                    return asked;
+                }
             }
             Command::ResizeMode if self.terminal.core_mode => {
                 self.toggle_resize_mode();
@@ -614,7 +644,7 @@ impl Smoke {
         {
             return Err(crate::Error::Ssh("Focus changed; try again".into()));
         }
-        let (method, params) = sheprd_commands::request(command, current)
+        let (method, params) = availability::request(command, current)
             .ok_or_else(|| crate::Error::Ssh("Target unavailable".into()))?;
         if !live
             .methods

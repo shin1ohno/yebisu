@@ -6,6 +6,7 @@
 //! opens. A default value is not written, which keeps the file of an owner
 //! who never changed these options identical to the one older builds wrote.
 use super::Values;
+use crate::input_geometry::TerminalMargin;
 use serde_json::{Map, Value};
 
 /// One stored two-way choice: `off` is the name for `false`, `on` for `true`.
@@ -75,6 +76,61 @@ pub(crate) const RETURN_POLICY: Field = Field {
     get: |v| v.reconnect_automatic,
     set: |v, on| v.reconnect_automatic = on,
 };
+/// Settings › Sidebar: whether closing a plain idle shell asks (F25).
+pub(crate) const CLOSE_IDLE_SHELL: Field = Field {
+    key: "close_idle_shell",
+    off: "at-once",
+    on: "ask",
+    default: true,
+    get: |v| v.ask_idle_shell,
+    set: |v, on| v.ask_idle_shell = on,
+};
+/// Settings › Shortcuts: whether a tap shows its key (`shell/key_hint.rs`).
+pub(crate) const KEY_HINTS: Field = Field {
+    key: "key_hints",
+    off: "off",
+    on: "on",
+    default: true,
+    get: |v| v.key_hints,
+    set: |v, on| v.key_hints = on,
+};
+/// Settings › Shortcuts: how long the Herdr prefix lasts (#53).
+pub(crate) const PREFIX_REPEAT: Field = Field {
+    key: "prefix_keys",
+    off: "once",
+    on: "repeat",
+    default: false,
+    get: |v| v.prefix_repeat,
+    set: |v, on| v.prefix_repeat = on,
+};
+/// Settings › Shortcuts: who gets the pane keys in Vim (#679, #745).
+pub(crate) const VIM_MOVES: Field = Field {
+    key: "vim_pane_keys",
+    off: "herdr",
+    on: "vim",
+    default: false,
+    get: |v| v.vim_moves,
+    set: |v, on| v.vim_moves = on,
+};
+/// Settings › Shortcuts: who gets Control-J (#1128).
+pub(crate) const CONTROL_J: Field = Field {
+    key: "control_j",
+    off: "terminal",
+    on: "input-method",
+    default: false,
+    get: |v| v.control_j_ime,
+    set: |v, on| v.control_j_ime = on,
+};
+/// Settings › Input: whether a program that asks gets the clipboard
+/// (`terminal_view/clipboard_reads.rs`).
+const CLIPBOARD_READS: Field = Field {
+    key: "clipboard_reads",
+    off: "never",
+    on: "allow",
+    default: false,
+    get: |v| v.clipboard_reads,
+    set: |v, on| v.clipboard_reads = on,
+};
 
 const SHORTCUT_STYLE: Field = Field {
     key: "shortcut_style",
@@ -93,6 +149,22 @@ const SERVER_KEYBINDINGS: Field = Field {
     set: |v, on| v.use_server_keybindings = on,
 };
 
+/// Settings › Fonts: the gap around the terminal's cells.
+pub(crate) const TERMINAL_MARGIN: Field = Field {
+    key: "terminal_margin",
+    off: "standard",
+    on: "narrow",
+    default: false,
+    get: |v| v.margin == TerminalMargin::Narrow,
+    set: |v, on| {
+        v.margin = if on {
+            TerminalMargin::Narrow
+        } else {
+            TerminalMargin::Standard
+        }
+    },
+};
+
 /// Every two-way choice the settings file stores, in edit-tracking order
 /// (`Edited::choices` has one flag per entry).
 pub(crate) const FIELDS: &[&Field] = &[
@@ -103,6 +175,19 @@ pub(crate) const FIELDS: &[&Field] = &[
     &CANDIDATES,
     &RETURN_POLICY,
     &super::sidebar_density::SIDEBAR_DENSITY,
+    &super::sidebar_view::SIDEBAR_VIEW,
+    &super::sidebar_view::HOSTS_SECTION,
+    &CLOSE_IDLE_SHELL,
+    &TERMINAL_MARGIN,
+    &crate::terminal_view::typing_pulse::TYPING_PULSE,
+    &super::nav_order::NAV_ORDER,
+    &super::after_copy::AFTER_COPY,
+    &super::pictures::PICTURES,
+    &KEY_HINTS,
+    &PREFIX_REPEAT,
+    &VIM_MOVES,
+    &CONTROL_J,
+    &CLIPBOARD_READS,
 ];
 
 /// Reads every field of `document` into `values`.

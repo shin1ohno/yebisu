@@ -1,16 +1,25 @@
 //! Translate the worker's session catalog and terminal statuses to sidebar rows.
-use super::{CoreStatus, HERDR2_SESSION, core_status_to_sidebar};
+use super::{
+    CoreStatus, HERDR2_SESSION, core_status_to_sidebar,
+    machine_rows::{self, MachineTerminal},
+};
 use crate::{
-    core::{DocRows, SessionInfo, TabInfo, other_machine},
+    core::{
+        DocRows, SessionInfo,
+        kin::{Fact, Facts, SessionFacts},
+        other_machine,
+    },
     shell::{
         HerdrKind,
         sidebar::{
             AgentIdentity, AgentRow, Observed, SidebarState,
             agent_icon::AgentIcon,
             model::{AgentLine, HostEntry, HostLink, SpaceEntry, SpaceInput, space_entry},
+            terminals::{self, HostTerminal},
         },
     },
 };
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The legacy shared tab strip continues to use this until C2 connects
 /// `Smoke::core_tabs` and the shared command entry points.
@@ -27,20 +36,32 @@ pub(crate) fn one_line(text: &str) -> String {
         .to_owned()
 }
 
-fn agent_name(status: &CoreStatus) -> String {
-    status
-        .status
-        .as_ref()
-        .into_iter()
-        .flat_map(|s| [s.title.as_str(), s.app.as_str()])
-        .map(one_line)
-        .find(|name| !name.is_empty())
-        .unwrap_or_else(|| one_line(&status.address))
+/// What an agent's row calls it: first the name a person gave its tab (not
+/// when another agent shares the tab: the rows would start alike), then what
+/// it says it does, else its terminal's own title or name; else its program.
+pub(crate) fn agent_name(status: &CoreStatus, fact: Option<&Fact>, tab: Option<&str>) -> String {
+    let report = status.status.as_ref();
+    let app = report.map_or("", |report| report.app.as_str());
+    let first = |names: &[&str]| {
+        let mut names = names.iter().map(|name| one_line(name));
+        names.find(|name| !name.is_empty())
+    };
+    let title = first(&[
+        report.map_or("", |report| report.title.as_str()),
+        fact.and_then(|fact| fact.task(app)).unwrap_or_default(),
+        fact.map_or("", |fact| fact.name.as_str()),
+    ]);
+    match (tab, title) {
+        (Some(tab), Some(title)) if title != tab => format!("{tab} · {title}"),
+        (Some(name), _) => name.to_owned(),
+        (None, Some(title)) => title,
+        (None, None) => first(&[app]).unwrap_or_else(|| one_line(&status.address)),
+    }
 }
 
 /// A pane address is local to a core daemon, so named sessions namespace
 /// their pane identities. Preserve identities already stored for default.
-fn pane_identity(session: &str, address: &str) -> String {
+pub(crate) fn pane_identity(session: &str, address: &str) -> String {
     if session == HERDR2_SESSION {
         address.to_owned()
     } else {
@@ -48,7 +69,7 @@ fn pane_identity(session: &str, address: &str) -> String {
     }
 }
 
-pub(super) fn split_pane_identity(identity: &str) -> (&str, &str) {
+pub(crate) fn split_pane_identity(identity: &str) -> (&str, &str) {
     identity
         .split_once('\0')
         .unwrap_or((HERDR2_SESSION, identity))
@@ -56,7 +77,7 @@ pub(super) fn split_pane_identity(identity: &str) -> (&str, &str) {
 
 /// A document space row is `default\0<space id>`, NUL-namespaced like the
 /// agent rows (#144 D2); session names cannot hold NUL (`parse_discovery`).
-fn space_identity(space: &str) -> String {
+pub(crate) fn space_identity(space: &str) -> String {
     format!("{HERDR2_SESSION}\0{space}")
 }
 
@@ -75,58 +96,49 @@ const IPAD_ONLY: &str = "iPad only";
 /// The `default` row of a document the official app could not read (Q1).
 const UNREADABLE: &str = "Can't read the herdr-app layout";
 
-/// Where a terminal's tab is: its space row, and its position there.
-struct Place {
-    space_id: String,
-    space: String,
-    tab: usize,
+/// Whether `address` is in a tab of `session`.
+pub(crate) fn has_tab(session: &SessionInfo, address: &str) -> bool {
+    terminals::places(session).contains_key(address)
 }
 
-/// The tab of `address` in `session`: in a document space, else among the
-/// session's own tabs (the iPad-only ones of a session with the document).
-/// `None` for a terminal in no tab. The core lists those too: one another
-/// client runs, and every terminal of the machines it added (`box/t7`).
-fn place(session: &SessionInfo, address: &str) -> Option<Place> {
-    let holds = |panes: &[String]| panes.iter().any(|pane| pane == address);
-    let in_tabs = |tabs: &[TabInfo]| tabs.iter().position(|tab| holds(&tab.panes));
-    let own = match &session.doc {
-        None => in_tabs(&session.tabs),
-        Some(doc) => {
-            if let DocRows::Readable(spaces) = &doc.state
-                && let Some((space, tab)) = spaces
-                    .iter()
-                    .find_map(|space| Some((space, in_tabs(&space.tabs)?)))
-            {
-                return Some(Place {
-                    space_id: space_identity(&space.id),
-                    space: space.name.clone(),
-                    tab,
-                });
-            }
-            doc.local.iter().position(|panes| holds(panes))
+/// The name of the space `address` has its tab in.
+pub(crate) fn space_name(session: &SessionInfo, address: &str) -> Option<String> {
+    let place = terminals::places(session).remove(address);
+    place.map(|place| place.space)
+}
+
+/// The agents of each space row, by its id.
+type SpaceAgents<'a> = HashMap<&'a str, Vec<AgentRow>>;
+
+fn agents_by_space(lines: &[AgentLine]) -> SpaceAgents<'_> {
+    let mut spaces = SpaceAgents::new();
+    for line in lines {
+        if let Some(id) = &line.space_id {
+            spaces.entry(id).or_default().push(line.row.clone());
         }
-    };
-    own.map(|tab| Place {
-        space_id: session.name.clone(),
-        space: one_line(&session.name),
-        tab,
-    })
-}
-
-/// The agents whose tab is in the space row `id`.
-fn agents_in(lines: &[AgentLine], id: &str) -> Vec<AgentRow> {
-    lines
-        .iter()
-        .filter(|line| line.space_id.as_deref() == Some(id))
-        .map(|line| line.row.clone())
-        .collect()
+    }
+    spaces
 }
 
 fn batch_key(generation: u64) -> String {
     format!("herdr2-{generation}")
 }
 
-/// One observation batch per host includes every confirmed session.
+/// What a host's connection published last.
+#[derive(Clone, Copy)]
+pub(crate) struct Published<'a> {
+    /// The session it serves; `statuses` are its own.
+    pub(crate) current: &'a str,
+    pub(crate) catalog: &'a [SessionInfo],
+    pub(crate) statuses: &'a [CoreStatus],
+    pub(crate) facts: &'a SessionFacts,
+}
+
+/// The rows of a host's spaces and agents, and all its terminals.
+pub(crate) type Content = (Vec<SpaceEntry>, Vec<AgentLine>, Vec<HostTerminal>);
+
+/// `content` for a host that says no more than its statuses.
+#[cfg(test)]
 pub(crate) fn catalog_content(
     host: &str,
     generation: u64,
@@ -135,24 +147,51 @@ pub(crate) fn catalog_content(
     statuses: &[CoreStatus],
     state: &SidebarState,
 ) -> (Vec<SpaceEntry>, Vec<AgentLine>) {
-    let reported = catalog
-        .iter()
-        .filter(|session| session.confirmed)
-        .flat_map(|session| {
-            let statuses = if session.name == current {
-                statuses
-            } else {
-                &session.statuses
-            };
-            statuses
-                .iter()
-                .map(move |entry| ((session, entry), core_status_to_sidebar(Some(entry))))
-        })
-        .filter(|(_, status)| status.is_agent())
-        .collect::<Vec<_>>();
+    let published = Published {
+        current,
+        catalog,
+        statuses,
+        facts: &SessionFacts::default(),
+    };
+    let (spaces, agents, _) = content((host, generation), published, state);
+    (spaces, agents)
+}
+
+/// One observation batch per host includes every confirmed session.
+pub(crate) fn content(
+    (host, generation): (&str, u64),
+    published: Published<'_>,
+    state: &SidebarState,
+) -> Content {
+    let Published {
+        current, catalog, ..
+    } = published;
+    let nothing = Facts::default();
+    let mut reported = Vec::new();
+    let mut all = Vec::new();
+    for session in catalog.iter().filter(|session| session.confirmed) {
+        let statuses = if session.name == current {
+            published.statuses
+        } else {
+            &session.statuses
+        };
+        let facts = published
+            .facts
+            .get(&session.name)
+            .map_or(&nothing, |facts| facts.as_ref());
+        let placed = terminals::placed_all(session, statuses, facts);
+        all.extend(terminals::herdr2(session, statuses, facts, &placed));
+        for (entry, place) in statuses.iter().zip(placed) {
+            let status = core_status_to_sidebar(Some(entry));
+            if status.is_agent() {
+                let fact = facts.get(&entry.address);
+                reported.push((session, entry, status, fact, place));
+            }
+        }
+    }
     let observed = reported
         .iter()
-        .map(|((session, entry), status)| Observed {
+        .map(|(session, entry, status, _, _)| Observed {
             pane: pane_identity(&session.name, &entry.address),
             status: *status,
             seq: 0,
@@ -160,63 +199,73 @@ pub(crate) fn catalog_content(
         .collect::<Vec<_>>();
     state.observe(host, HerdrKind::Herdr2, &batch_key(generation), &observed);
 
-    let places = reported
-        .iter()
-        .map(|((session, entry), _)| place(session, &entry.address))
-        .collect::<Vec<_>>();
+    // A tab's name names its agent, unless two agents share the tab.
+    let mut in_tab = BTreeMap::<(&str, usize), usize>::new();
+    for (_, _, _, _, place) in &reported {
+        if let Some((place, true)) = place {
+            *in_tab
+                .entry((place.space_id.as_str(), place.tab))
+                .or_default() += 1;
+        }
+    }
     let rows = reported
-        .into_iter()
-        .zip(&places)
-        .map(|(((session, entry), status), place)| {
+        .iter()
+        .map(|(session, entry, status, fact, place)| {
             let identity = AgentIdentity {
                 host: host.to_owned(),
                 kind: HerdrKind::Herdr2,
                 pane: pane_identity(&session.name, &entry.address),
             };
+            let own = place.as_ref().filter(|(_, own)| *own).map(|(p, _)| p);
+            let named = own
+                .filter(|place| in_tab.get(&(place.space_id.as_str(), place.tab)) == Some(&1))
+                .and_then(|place| place.named.as_deref());
             AgentRow {
                 received: state.received(&identity),
                 identity,
-                name: agent_name(entry),
-                tab: place.as_ref().map_or(0, |place| place.tab as u64 + 1),
-                status,
+                name: agent_name(entry, *fact, named),
+                tab: own.map_or(0, |place| place.tab as u64 + 1),
+                status: *status,
                 icon: AgentIcon::from_app(entry.status.as_ref().map(|s| s.app.as_str())),
             }
         })
         .collect::<Vec<_>>();
     let lines = rows
         .iter()
-        .zip(places)
-        .map(|(row, place)| {
+        .zip(&reported)
+        .map(|(row, (_, entry, _, _, place))| {
+            let own = place.as_ref().filter(|(_, own)| *own);
+            let tab_name = own.and_then(|(place, _)| place.named.clone());
             let (space_id, space) = match place {
-                Some(place) => (Some(place.space_id), Some(place.space)),
-                None => {
-                    let (_, address) = split_pane_identity(&row.identity.pane);
-                    (
-                        None,
-                        other_machine(address).map(|(machine, _)| one_line(machine)),
-                    )
-                }
+                Some((place, _)) => (Some(place.space_id.clone()), Some(place.space.clone())),
+                None => (
+                    None,
+                    other_machine(&entry.address).map(|(machine, _)| one_line(machine)),
+                ),
             };
             AgentLine {
                 shown: crate::shell::sidebar::display_name(row, &rows),
                 space,
                 space_id,
+                tab_name,
                 row: row.clone(),
             }
         })
         .collect::<Vec<_>>();
-    (project_spaces(current, catalog, &lines), lines)
+    (project_spaces(current, catalog, &lines), lines, all)
 }
 
 fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -> Vec<SpaceEntry> {
     let documented = catalog
         .iter()
         .find(|entry| entry.name == HERDR2_SESSION && entry.doc.is_some());
+    let agents = agents_by_space(lines);
+    let agents_in = |id: &str| agents.get(id).map_or(&[][..], Vec::as_slice);
     catalog
         .iter()
         .flat_map(|entry| {
             if let Some(doc) = &entry.doc {
-                return doc_rows(entry, doc, lines, entry.name == current);
+                return doc_rows(entry, doc, &agents_in, entry.name == current);
             }
             let mut space = space_entry(
                 HerdrKind::Herdr2,
@@ -227,7 +276,7 @@ fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -
                     branch: None,
                     current: entry.name == current,
                 },
-                &agents_in(lines, &entry.name),
+                agents_in(&entry.name),
             );
             if !entry.confirmed {
                 space.detail = "Session unconfirmed".into();
@@ -242,10 +291,10 @@ fn project_spaces(current: &str, catalog: &[SessionInfo], lines: &[AgentLine]) -
 /// The `default` session's rows when it read the document (Design F): one
 /// per document space in its order, then the iPad-only tabs as `default`
 /// while there are any. An unreadable document is one `default` row.
-fn doc_rows(
+fn doc_rows<'a>(
     entry: &SessionInfo,
     doc: &crate::core::DocCatalog,
-    lines: &[AgentLine],
+    agents_in: &impl Fn(&str) -> &'a [AgentRow],
     current: bool,
 ) -> Vec<SpaceEntry> {
     let local = |tabs: usize, detail: &str| {
@@ -258,7 +307,7 @@ fn doc_rows(
                 branch: None,
                 current: current && doc.selected.is_none(),
             },
-            &agents_in(lines, &entry.name),
+            agents_in(&entry.name),
         );
         space.detail = detail.into();
         space
@@ -270,7 +319,7 @@ fn doc_rows(
         .iter()
         .map(|space| {
             let id = space_identity(&space.id);
-            let agents = agents_in(lines, &id);
+            let agents = agents_in(&id);
             space_entry(
                 HerdrKind::Herdr2,
                 SpaceInput {
@@ -280,7 +329,7 @@ fn doc_rows(
                     branch: None,
                     current: current && doc.selected.as_deref() == Some(space.id.as_str()),
                 },
-                &agents,
+                agents,
             )
         })
         .collect::<Vec<_>>();
@@ -300,7 +349,7 @@ pub(super) fn bootstrap_catalog(name: &str, statuses: &[CoreStatus]) -> Vec<Sess
         created: 0,
         statuses: Vec::new(),
         doc: None,
-        tabs: vec![TabInfo {
+        tabs: vec![crate::core::TabInfo {
             id: name.to_owned(),
             label: name.to_owned(),
             active: true,
@@ -319,33 +368,82 @@ pub(super) fn bootstrap_catalog(name: &str, statuses: &[CoreStatus]) -> Vec<Sess
     }]
 }
 
-/// A Herdr 2 host keeps its identity when disconnected and forgets its
-/// agents and receive order until a new connection publishes them. Its
-/// spaces stay as `listed` last had them, each not connected, so a tap can
-/// open one again (`sidebar::Listed`).
+/// `describe` for a host that says no more than its statuses.
+#[cfg(test)]
 pub(crate) fn host_entry(
-    mut entry: HostEntry,
+    entry: HostEntry,
     current: &str,
     (catalog, listed): (&[SessionInfo], &[SessionInfo]),
     statuses: &[CoreStatus],
     state: &SidebarState,
 ) -> HostEntry {
-    if entry.link != HostLink::Connected {
-        state.forget(&entry.host, HerdrKind::Herdr2);
-        entry.spaces = listed_spaces(current, listed);
-        return entry;
-    }
-    let (spaces, agents) = catalog_content(
-        &entry.host,
-        entry.generation,
+    let published = Published {
         current,
         catalog,
         statuses,
-        state,
-    );
+        facts: &SessionFacts::default(),
+    };
+    describe(entry, published, listed, state)
+}
+
+/// A Herdr 2 host keeps its identity when disconnected and forgets its
+/// agents and receive order until a new connection publishes them. Its
+/// spaces stay as `listed` last had them, each not connected, so a tap can
+/// open one again (`sidebar::Listed`).
+pub(crate) fn describe(
+    mut entry: HostEntry,
+    published: Published<'_>,
+    listed: &[SessionInfo],
+    state: &SidebarState,
+) -> HostEntry {
+    if entry.link != HostLink::Connected {
+        state.forget(&entry.host, HerdrKind::Herdr2);
+        entry.spaces = listed_spaces(published.current, listed);
+        return entry;
+    }
+    let place = (entry.host.as_str(), entry.generation);
+    let (spaces, agents, terminals) = content(place, published, state);
     entry.spaces = spaces;
     entry.agents = agents;
+    entry.terminals = terminals;
+    entry.machine_terminals = machine_terminals(
+        &entry,
+        published.current,
+        published.catalog,
+        published.statuses,
+    );
     entry
+}
+
+/// The plain terminals of other machines that no tab of this host shows.
+fn machine_terminals(
+    entry: &HostEntry,
+    current: &str,
+    catalog: &[SessionInfo],
+    statuses: &[CoreStatus],
+) -> Vec<MachineTerminal> {
+    // `entry.terminals` knows already which of them a tab here holds.
+    let in_tabs = entry
+        .terminals
+        .iter()
+        .filter(|terminal| terminal.tab > 0)
+        .map(|terminal| terminal.pane.as_str())
+        .collect::<HashSet<_>>();
+    let of = |session: &SessionInfo| {
+        let listed = if session.name == current {
+            statuses
+        } else {
+            &session.statuses
+        };
+        listed
+            .iter()
+            .map(|status| (pane_identity(&session.name, &status.address), status))
+            .filter(|(pane, _)| !in_tabs.contains(pane.as_str()))
+            .filter_map(|(pane, status)| machine_rows::plain(entry, pane, status))
+            .collect::<Vec<_>>()
+    };
+    let sessions = catalog.iter().filter(|session| session.confirmed);
+    sessions.flat_map(of).collect()
 }
 
 /// One row per confirmed space a host listed last, without agents: drawn

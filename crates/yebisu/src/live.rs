@@ -15,6 +15,8 @@ pub(crate) struct Live {
     pub search: crate::find::adapter::Mailbox,
     /// Preserves target changes even when the latest-state mailbox skips a frame.
     pub input_epoch: u64,
+    /// Herdr 2: the tab is drawn at the size it has on the computer.
+    pub watching: bool,
     /// `input_epoch` as of the last completed `apply`, readable without this
     /// mailbox's lock. Shared with Link like `version_mismatch`.
     pub published_epoch: Arc<AtomicU64>,
@@ -23,6 +25,8 @@ pub(crate) struct Live {
     pub surface: Option<Arc<PaneSurfaceFrame>>,
     pub surface_images: Arc<sheprd_client::SurfaceImages>,
     pub pending_surface_images: Option<Arc<sheprd_client::SurfaceImages>>,
+    /// Herdr 2: the pictures on `surface`, read by this app itself.
+    pub pictures: Arc<[crate::terminal_painter::PlacedReady]>,
     future_surface: Option<Arc<PaneSurfaceFrame>>,
     pub keyboard_report_all: bool,
     pub status: String,
@@ -33,6 +37,8 @@ pub(crate) struct Live {
     pub version: String,
     pub boot: Option<String>,
     pub clipboard: VecDeque<String>,
+    /// Herdr 2 panes whose program asked for the clipboard, each once.
+    pub clipboard_asks: Vec<String>,
     pub pending_request: Option<String>,
     /// The one rename in flight and Herdr's answer, apart from navigation's
     /// `pending_request` so navigation goes on while it waits (issue #143).
@@ -43,6 +49,8 @@ pub(crate) struct Live {
     pub navigation: Option<crate::board::Navigation>,
     /// Reader-side history survives coalescing and focus moving on again.
     pub observed_navigation: Option<(String, u64)>,
+    /// The last space Herdr said it made, by the request that asked for it.
+    pub created_space: Option<(String, String)>,
     pub dirty: bool,
     /// L66: the one `pane.link.resolve` in flight and Herdr's answer.
     pub link_resolve: crate::terminal_links::resolve::Mailbox,
@@ -53,6 +61,11 @@ pub(crate) fn coherent(snapshot: &ClientShellSnapshot, surface: &PaneSurfaceFram
 }
 
 impl Live {
+    /// Forgets what programs copied and asked for and nobody took.
+    pub fn drop_clipboard(&mut self) {
+        self.clipboard.clear();
+        self.clipboard_asks.clear();
+    }
     pub fn begin_navigation(&mut self, navigation: Option<crate::board::Navigation>) {
         self.pending_request = navigation.as_ref().map(|n| n.request.clone());
         self.navigation = navigation;
@@ -97,6 +110,9 @@ impl Live {
             } => {
                 crate::find::adapter::receive(self, &request_id, &response);
                 crate::terminal_links::resolve::receive(self, &request_id, &response);
+                if let Some(id) = crate::shell::space_groups::created_space(&response) {
+                    self.created_space = Some((request_id.clone(), id));
+                }
                 if crate::shell::rename::RenameTicket::answer(
                     &mut self.rename,
                     &request_id,
@@ -148,7 +164,7 @@ impl Live {
                 self.future_surface = None;
                 self.pending_snapshot = None;
                 self.keyboard_report_all = false;
-                self.clipboard.clear();
+                self.drop_clipboard();
                 self.surface_images = Arc::default();
                 self.pending_surface_images = None;
             }
@@ -167,6 +183,8 @@ impl Live {
                             self.clipboard.pop_front();
                         }
                         self.clipboard.push_back(text);
+                    } else if crate::osc52::oversized(&data) {
+                        self.status = "Not copied: the text is over 2 MiB".into();
                     }
                 }
                 ServerMessage::Welcome { .. }

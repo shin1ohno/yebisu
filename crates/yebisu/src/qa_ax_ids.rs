@@ -78,13 +78,16 @@ pub(crate) const PAGER_PANE_1: &str = "qa.pager.pane.1";
 pub(crate) const PAGER_PANE_2: &str = "qa.pager.pane.2";
 /// The overflow menu's items (shell/overflow_menu.rs, `OverflowItem`), one
 /// per item in `OverflowItem` order.
+pub(crate) const MENU_COMPOSE: &str = "qa.menu.compose";
 pub(crate) const MENU_PASTE: &str = "qa.menu.paste";
 pub(crate) const MENU_PASTE_IMAGE: &str = "qa.menu.paste-image";
 pub(crate) const MENU_SELECT_TEXT: &str = "qa.menu.select-text";
 pub(crate) const MENU_COPY: &str = "qa.menu.copy";
+pub(crate) const MENU_QUOTE: &str = "qa.menu.quote";
 /// The floating selection edit bar buttons.
 pub(crate) const EDIT_BAR_COPY: &str = "qa.edit-bar.copy";
 pub(crate) const EDIT_BAR_COPY_ONE_LINE: &str = "qa.edit-bar.copy-one-line";
+pub(crate) const EDIT_BAR_QUOTE: &str = "qa.edit-bar.quote";
 pub(crate) const EDIT_BAR_PASTE: &str = "qa.edit-bar.paste";
 pub(crate) const EDIT_BAR_PASTE_IMAGE: &str = "qa.edit-bar.paste-image";
 pub(crate) const EDIT_BAR_CANCEL: &str = "qa.edit-bar.cancel";
@@ -109,6 +112,15 @@ pub(crate) const MENU_NEXT_PANE: &str = "qa.menu.next-pane";
 pub(crate) const MENU_ZOOM_PANE: &str = "qa.menu.zoom-pane";
 pub(crate) const MENU_CLOSE_PANE: &str = "qa.menu.close-pane";
 pub(crate) const MENU_RESIZE_PANES: &str = "qa.menu.resize-panes";
+/// The pane map sheet: the menu's row, Done, and a peek's Open as tab.
+pub(crate) const MENU_PANE_MAP: &str = "qa.menu.pane-map";
+pub(crate) const PANE_MAP_CLOSE: &str = "qa.pane-map.close";
+pub(crate) const PANE_MAP_OPEN_TAB: &str = "qa.pane-map.open-tab";
+/// The size of a tab that is open on the computer too: the menu's rows and
+/// the button over the terminal.
+pub(crate) const MENU_FIT_TAB: &str = "qa.menu.fit-tab";
+pub(crate) const MENU_KEEP_SIZE: &str = "qa.menu.keep-size";
+pub(crate) const FIT_TAB: &str = "qa.terminal.fit-tab";
 /// N panes: the compact pager's dots for panes 3 to 6.
 pub(crate) const PAGER_PANE_3: &str = "qa.pager.pane.3";
 pub(crate) const PAGER_PANE_4: &str = "qa.pager.pane.4";
@@ -126,6 +138,9 @@ pub(crate) const RESIZE_DONE: &str = "qa.resize.done";
 /// The in-app key band's ctrl key (shell/key_band, #229): the band has no
 /// accessibility elements of its own.
 pub(crate) const KEY_BAND_CTRL: &str = "qa.keyband.ctrl";
+/// Enter at the end of the status bar while the keyboard is down
+/// (shell/key_band/quick.rs, issue 1168).
+pub(crate) const STATUS_KEY_ENTER: &str = "qa.status.key-enter";
 /// The QA band's input controls (terminal_controls.rs, `YEBISU_INPUT_QA`).
 #[cfg_attr(
     not(all(target_os = "ios", target_abi = "sim")),
@@ -179,10 +194,23 @@ pub(crate) const SETTINGS_PAGE_DISPLAY: &str = "qa.settings.page.display";
 pub(crate) const SETTINGS_PAGE_THEME: &str = "qa.settings.page.theme";
 pub(crate) const SETTINGS_PAGE_INPUT: &str = "qa.settings.page.input";
 pub(crate) const SETTINGS_PAGE_SHORTCUTS: &str = "qa.settings.page.shortcuts";
+pub(crate) const SETTINGS_PAGE_KEY_BAR: &str = "qa.settings.page.key-bar";
+/// Settings › Key bar: Add key… and the key editor.
+pub(crate) const SETTINGS_KEY_BAR_ADD: &str = "qa.settings.key-bar.add";
+pub(crate) const SETTINGS_KEY_BAR_LABEL: &str = "qa.settings.key-bar.label";
+pub(crate) const SETTINGS_KEY_BAR_TEXT: &str = "qa.settings.key-bar.text";
+pub(crate) const SETTINGS_KEY_BAR_SAVE: &str = "qa.settings.key-bar.save";
 pub(crate) const SETTINGS_PAGE_CONNECTION: &str = "qa.settings.page.connection";
 pub(crate) const SETTINGS_PAGE_NOTIFICATIONS: &str = "qa.settings.page.notifications";
 pub(crate) const SETTINGS_PAGE_HOSTS_AND_KEYS: &str = "qa.settings.page.hosts-and-keys";
 pub(crate) const SETTINGS_PAGE_ABOUT: &str = "qa.settings.page.about";
+/// About's Send feedback row and that page's controls
+/// (settings_sheet/view/feedback.rs).
+pub(crate) const SETTINGS_FEEDBACK_ROW: &str = "qa.settings.feedback.row";
+pub(crate) const SETTINGS_FEEDBACK_FIELD: &str = "qa.settings.feedback.field";
+pub(crate) const SETTINGS_FEEDBACK_LEAVE_OUT: &str = "qa.settings.feedback.leave-out-details";
+pub(crate) const SETTINGS_FEEDBACK_OPEN: &str = "qa.settings.feedback.open";
+pub(crate) const SETTINGS_FEEDBACK_COPY: &str = "qa.settings.feedback.copy";
 /// The Display page's density buttons (settings_sheet/view.rs,
 /// `settings_fonts`).
 pub(crate) const SETTINGS_DENSITY_REGULAR: &str = "qa.settings.density.regular";
@@ -196,6 +224,8 @@ pub(crate) const TOO_SMALL_ZOOM_RESET: &str = "qa.too-small.zoom-reset";
 /// The terminal's input area (terminal_view.rs, `terminal-input`): a tap
 /// there gives the terminal the keyboard.
 pub(crate) const TERMINAL_INPUT: &str = "qa.terminal.input";
+/// Reconnect in the empty terminal area (terminal_view/empty_state.rs).
+pub(crate) const TERMINAL_EMPTY_RECONNECT: &str = "qa.terminal.empty-reconnect";
 /// A pane's Jump to bottom button (terminal_jump.rs), shown while it
 /// shows its scrollback (issue #137 PR 5).
 pub(crate) const TERMINAL_JUMP_BOTTOM: &str = "qa.terminal.jump_bottom";
@@ -353,6 +383,9 @@ pub(crate) const SETTINGS_START_DOUBLE_TAP: &str = "qa.settings.start-selection.
 pub(crate) const SETTINGS_START_DRAG: &str = "qa.settings.start-selection.drag";
 pub(crate) const SETTINGS_COPY_MANUAL: &str = "qa.settings.copy.manual";
 pub(crate) const SETTINGS_COPY_ON_SELECTION: &str = "qa.settings.copy.on-selection";
+/// The Display page's Pictures in Herdr 2 terminals.
+pub(crate) const SETTINGS_PICTURES_OFF: &str = "qa.settings.pictures.off";
+pub(crate) const SETTINGS_PICTURES_ON: &str = "qa.settings.pictures.on";
 /// P12's fixture controls (native_menus_qa.rs, `YEBISU_P12_QA`), one per
 /// setup step, in the order the panel draws them (UI test redesign S5).
 #[cfg_attr(
@@ -512,6 +545,10 @@ pub(crate) const SETTINGS_FONT_LARGER: &str = "qa.settings.font.larger";
 /// `theme_picker::SUPPORTED` palette, which P15 presses.
 pub(crate) const SETTINGS_THEME_OWNER_DEFAULT: &str = "qa.settings.theme.owner-default";
 pub(crate) const SETTINGS_THEME_HIGH_CONTRAST: &str = "qa.settings.theme.high-contrast";
+/// The third choice, a host's Ghostty colours, and the row that reads them
+/// (theme_picker/ghostty/view.rs).
+pub(crate) const SETTINGS_THEME_GHOSTTY: &str = "qa.settings.theme.ghostty";
+pub(crate) const SETTINGS_THEME_GHOSTTY_READ: &str = "qa.settings.theme.ghostty-read";
 /// P11's "Probe modal callbacks" (settings_sheet/qa.rs, `YEBISU_P11_QA`
 /// without the `test-support` feature).
 #[cfg_attr(
@@ -583,6 +620,9 @@ pub(crate) const SIDEBAR_SPACE_RENAME: &str = "qa.sidebar.space-rename";
 pub(crate) const SIDEBAR_SPACE_CLOSE: &str = "qa.sidebar.space-close";
 pub(crate) const SIDEBAR_SPACE_CLOSE_CONFIRM: &str = "qa.sidebar.space-close-confirm";
 pub(crate) const SIDEBAR_SPACE_CLOSE_CANCEL: &str = "qa.sidebar.space-close-cancel";
+/// A space row's menu's Changes (shell/changes.rs) and the view's Close.
+pub(crate) const SIDEBAR_SPACE_CHANGES: &str = "qa.sidebar.space-changes";
+pub(crate) const CHANGES_CLOSE: &str = "qa.changes.close";
 /// Delete Host (#250, shell/hosts_sheet/delete_view.rs): the saved-host
 /// fixture's Hosts row (a left swipe on it shows its Delete), that Delete,
 /// the Edit sheet's Delete Host, and the confirmation's two buttons.
@@ -594,6 +634,10 @@ pub(crate) const HOSTS_DELETE_CANCEL: &str = "qa.hosts.delete-cancel";
 /// The Hosts sheet's Add host and the Add host sheet's two text fields
 /// (shell/hosts_sheet/view.rs, name_field.rs).
 pub(crate) const HOSTS_ADD: &str = "qa.hosts.add";
+/// The demo herd (shell/demo.rs): Try the demo in the Add host sheet, and
+/// Leave demo in the Hosts sheet's row of a running demo.
+pub(crate) const DEMO_TRY: &str = "qa.demo.try";
+pub(crate) const DEMO_LEAVE: &str = "qa.demo.leave";
 pub(crate) const HOSTS_HOST_FIELD: &str = "qa.hosts.host-field";
 pub(crate) const HOSTS_NAME_FIELD: &str = "qa.hosts.name-field";
 /// SSH options in the Add host and Edit host sheets (U1, plan 3.9): the
@@ -630,11 +674,26 @@ pub(crate) const SIDEBAR_AGENT_RENAME: &str = "qa.sidebar.agent-rename";
 /// to dismiss a menu.
 pub(crate) const SIDEBAR_AGENT_OPEN: &str = "qa.sidebar.agent-open";
 pub(crate) const SIDEBAR_AGENT_PIN: &str = "qa.sidebar.agent-pin";
+/// Its Mark Read or Mark Unread, and Send Esc.
+pub(crate) const SIDEBAR_AGENT_READ: &str = "qa.sidebar.agent-read";
+pub(crate) const SIDEBAR_AGENT_ESC: &str = "qa.sidebar.agent-esc";
 pub(crate) const SIDEBAR_CORE_AGENT: &str = "qa.sidebar.core-agent";
 pub(crate) const SIDEBAR_AGENTS_HEADING: &str = "qa.sidebar.agents-heading";
+/// The Hosts / Inbox switch above the sidebar's list (shell/inbox/view.rs).
+pub(crate) const SIDEBAR_VIEW_HOSTS: &str = "qa.sidebar.view-hosts";
+pub(crate) const SIDEBAR_VIEW_INBOX: &str = "qa.sidebar.view-inbox";
+/// The newest banner of the Inbox (shell/inbox/banner.rs).
+pub(crate) const INBOX_BANNER: &str = "qa.inbox.banner";
+/// The rail's Inbox button (shell/rail/view.rs).
+pub(crate) const RAIL_INBOX: &str = "qa.rail.inbox";
 pub(crate) const RAIL_MENU_RENAME: &str = "qa.rail.menu-rename";
 pub(crate) const TAB_MENU_RENAME: &str = "qa.tab.menu-rename";
 pub(crate) const TAB_MENU_CLOSE: &str = "qa.tab.menu-close";
+/// The question before a tab or a terminal closes (`shell/close_ask.rs`).
+pub(crate) const CLOSE_ASK_CONFIRM: &str = "qa.close.confirm";
+pub(crate) const CLOSE_ASK_CANCEL: &str = "qa.close.cancel";
+pub(crate) const SIDEBAR_AGENT_CLOSE: &str = "qa.sidebar.agent-close";
+pub(crate) const SIDEBAR_SPACE_TERMINALS: &str = "qa.sidebar.space-terminals";
 /// The current space's name in its sidebar row and the current tab's label,
 /// where the rename QA (SmokeQA+Rename.swift) long-presses and double-taps.
 pub(crate) const SIDEBAR_CURRENT_SPACE: &str = "qa.sidebar.current-space";
@@ -653,15 +712,31 @@ pub(crate) const FORWARD_FIELD: &str = "qa.forward.field";
 pub(crate) const FORWARD_SUBMIT: &str = "qa.forward.submit";
 pub(crate) const FORWARD_CLOSE: &str = "qa.forward.close";
 pub(crate) const FORWARD_CHIP: &str = "qa.forward.chip";
+/// The compose sheet (shell/compose_sheet/view.rs) and the button in the
+/// status bar that opens it.
+pub(crate) const COMPOSE_OPEN: &str = "qa.compose.open";
+pub(crate) const COMPOSE_FIELD: &str = "qa.compose.field";
+pub(crate) const COMPOSE_PHOTO: &str = "qa.compose.photo";
+pub(crate) const COMPOSE_SCREENSHOT: &str = "qa.compose.screenshot";
+pub(crate) const COMPOSE_DICTATE: &str = "qa.compose.dictate";
+pub(crate) const COMPOSE_PASTE: &str = "qa.compose.paste";
+pub(crate) const COMPOSE_REMOVE: &str = "qa.compose.remove";
+pub(crate) const COMPOSE_RETURN: &str = "qa.compose.return";
+pub(crate) const COMPOSE_SEND: &str = "qa.compose.send";
+pub(crate) const COMPOSE_CLOSE: &str = "qa.compose.close";
+pub(crate) const COMPOSE_DISCARD: &str = "qa.compose.discard";
 /// The sidebar's first forward row (shell/sidebar/forward_row.rs): a tap
 /// opens a listening forward's page in Safari.
 pub(crate) const FORWARD_ROW: &str = "qa.forward.row";
 /// Forward port… in a host row's long-press menu (shell/sidebar/long_press.rs).
 pub(crate) const HOST_MENU_FORWARD: &str = "qa.host-menu.forward";
 /// The touch-and-hold link card (terminal_links/menu.rs, option B): the card
-/// itself and its Open in Browser, Copy/Paste… and Cancel buttons.
+/// itself and its Open in Browser, Copy Link or Copy Path, Copy/Paste… and
+/// Cancel buttons.
 pub(crate) const URL_CARD: &str = "qa.url-card";
 pub(crate) const URL_CARD_OPEN: &str = "qa.url-card.open";
+pub(crate) const URL_CARD_GO: &str = "qa.url-card.go";
+pub(crate) const URL_CARD_COPY: &str = "qa.url-card.copy";
 pub(crate) const URL_CARD_COPY_PASTE: &str = "qa.url-card.copy-paste";
 pub(crate) const URL_CARD_CANCEL: &str = "qa.url-card.cancel";
 

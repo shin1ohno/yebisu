@@ -2,11 +2,12 @@
 use super::{
     Entry, Owner, PaletteSession,
     field::{Event, Field},
-    model::{BrowseRow, Selection, browse, rank_matches},
+    model::{BrowseRow, Panel, Selection, browse, rank_matches},
 };
 use crate::{
     actions::{self, Action, presentation::UiContext},
     app::Smoke,
+    core::tab_program::Telnet,
 };
 use gpui::{AppContext, Context, Window};
 use sheprd_commands::Command;
@@ -106,10 +107,9 @@ impl Smoke {
         }
         let query = session.field.read(cx).query().map(str::to_owned);
         let current = session.selected;
-        let rows = self.palette_catalog();
         let available = query
             .as_deref()
-            .map_or_else(Vec::new, |query| selections(&rows, query));
+            .map_or_else(Vec::new, |query| self.palette_choices(query));
         if !current.is_some_and(|selected| available.contains(&selected))
             && let Some(session) = self.actions.palette.session.as_mut()
         {
@@ -234,11 +234,11 @@ impl Smoke {
             match event {
                 Event::Changed => {
                     let query = field.read(cx).query().map(str::to_owned);
-                    let rows = this.palette_catalog();
+                    let first = query
+                        .as_deref()
+                        .and_then(|query| this.palette_choices(query).first().copied());
                     if let Some(session) = this.actions.palette.session.as_mut() {
-                        session.selected = query
-                            .as_deref()
-                            .and_then(|query| selections(&rows, query).first().copied());
+                        session.selected = first;
                         session.scroll.scroll_to_item(0);
                         session.notice = None;
                     }
@@ -257,6 +257,7 @@ impl Smoke {
         });
         let selected = selections(&self.palette_catalog(), "").first().copied();
         self.actions.host_keys.clear_press();
+        self.keep_selection();
         self.handoff.cancel();
         self.handoff.selection = None;
         self.handoff.select_mode = false;
@@ -272,6 +273,7 @@ impl Smoke {
             #[cfg(target_os = "ios")]
             retired_origin,
             selected,
+            links: self.terminal.screen_links(),
             scroll: gpui::ScrollHandle::new(),
             notice: None,
             retirement_prepared: false,
@@ -315,7 +317,7 @@ impl Smoke {
         let selected = session.selected;
         let rows = self.palette_catalog();
         let Some(query) = query else { return };
-        let candidates = selections(&rows, &query);
+        let candidates = self.palette_choices(&query);
         if candidates.is_empty() {
             return;
         }
@@ -331,7 +333,7 @@ impl Smoke {
         if let Some(session) = self.actions.palette.session.as_mut() {
             session.selected = candidates.get(next).copied();
             if let Some(selected) = session.selected
-                && let Some(index) = visual_index(&rows, &query, selected)
+                && let Some(index) = visual_index(&rows, &query, selected, &candidates)
             {
                 session.scroll.scroll_to_item(index);
             }
@@ -397,6 +399,34 @@ impl Smoke {
         else {
             return;
         };
+        if selected == Selection::Telnet {
+            self.actions.consumed.insert("enter".into());
+            let query = self.actions.palette.session.as_ref();
+            let query = query.and_then(|session| session.field.read(cx).query());
+            let query = query.unwrap_or_default().to_owned();
+            match self.run_palette_telnet(&query) {
+                Ok(()) => self.close_palette_for(window, cx, "command"),
+                Err(reason) => {
+                    if let Some(session) = self.actions.palette.session.as_mut() {
+                        session.notice = Some(reason);
+                    }
+                }
+            }
+            return;
+        }
+        if let Selection::Panel(index) = selected {
+            let Some(panel) = self.palette_panels().into_iter().nth(index) else {
+                return;
+            };
+            self.actions.consumed.insert("enter".into());
+            self.close_palette_for(window, cx, "command");
+            self.toggle_mod_panel(&panel.id, window, cx);
+            return;
+        }
+        if let Selection::Link(index) = selected {
+            self.open_palette_link(index, window, cx);
+            return;
+        }
         let Selection::Command(command) = selected else {
             if let Selection::MissingTabs(number) = selected {
                 let rows = self.palette_catalog();
@@ -481,24 +511,53 @@ impl Smoke {
         }
     }
 
+    /// The mods of this host that are on.
+    pub(crate) fn palette_panels(&self) -> Vec<Panel> {
+        let dock = crate::shell::mods::region_label(crate::layout::Region::M2);
+        let entries = self.mod_entries().into_iter().filter(|entry| !entry.off);
+        entries
+            .map(|entry| Panel {
+                label: format!(
+                    "{} {} · {dock}",
+                    if entry.shown { "Hide" } else { "Show" },
+                    entry.label
+                ),
+                id: entry.id,
+            })
+            .collect()
+    }
+
     pub(crate) fn palette_catalog(&self) -> Vec<Action> {
-        actions::presentation::command_rows(
+        let mut rows: Vec<Action> = actions::presentation::command_rows(
             &self.terminal,
             &self.actions,
             UiContext {
                 focused: true,
                 sidebar_forced: self.chrome_state().sidebar_forced,
             },
-        )
+        );
+        // A tab is found by what it is called too, not only by its number.
+        let titles = self.tab_titles();
+        for row in &mut rows {
+            if let Command::TabNumber(number) = row.info.command
+                && let Some(title) = usize::from(number)
+                    .checked_sub(1)
+                    .and_then(|index| titles.get(index)?.as_ref())
+            {
+                row.label = format!("{} · {title}", row.label);
+            }
+        }
+        rows
     }
 }
 
 pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
     if !query.trim().is_empty() {
-        return rank_matches(rows, query)
+        let telnet = Telnet::parse(query).map(|_| Selection::Telnet);
+        let commands = rank_matches(rows, query)
             .into_iter()
-            .map(|index| Selection::Command(rows[index].info.command))
-            .collect();
+            .map(|index| Selection::Command(rows[index].info.command));
+        return telnet.into_iter().chain(commands).collect();
     }
     browse(rows)
         .into_iter()
@@ -516,12 +575,16 @@ pub(super) fn selections(rows: &[Action], query: &str) -> Vec<Selection> {
         .collect()
 }
 
-fn visual_index(rows: &[Action], query: &str, wanted: Selection) -> Option<usize> {
+/// The drawn row of `wanted`, one of `choices`, headings counted.
+fn visual_index(
+    rows: &[Action],
+    query: &str,
+    wanted: Selection,
+    choices: &[Selection],
+) -> Option<usize> {
+    let place = choices.iter().position(|item| *item == wanted)?;
     if !query.trim().is_empty() {
-        return selections(rows, query)
-            .iter()
-            .position(|item| *item == wanted)
-            .map(|index| index + 1);
+        return Some(place + 1);
     }
     let mut last_group = None;
     let mut index = 0;
@@ -545,5 +608,19 @@ fn visual_index(rows: &[Action], query: &str, wanted: Selection) -> Option<usize
         }
         index += 1;
     }
-    None
+    // After every command row: the mods' panels under their heading, then the links under theirs.
+    let first = |kind: fn(&Selection) -> bool| choices.iter().position(kind);
+    let panels = choices
+        .iter()
+        .filter(|item| matches!(item, Selection::Panel(_)))
+        .count();
+    let (first, above) = match wanted {
+        Selection::Panel(_) => (first(|item| matches!(item, Selection::Panel(_)))?, 0),
+        Selection::Link(_) => (
+            first(|item| matches!(item, Selection::Link(_)))?,
+            if panels == 0 { 0 } else { panels + 1 },
+        ),
+        _ => return None,
+    };
+    Some(index + above + 1 + place.checked_sub(first)?)
 }

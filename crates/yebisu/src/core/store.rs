@@ -1,5 +1,6 @@
 //! Persist tab layouts per host and named Herdr 2 session.
 use super::pane_tree::{Axis, Node};
+use crate::settings::pictures::Switch;
 use sheprd_backend::TerminalId;
 use std::{
     collections::HashSet,
@@ -27,6 +28,9 @@ pub(super) struct Saved {
     /// root block): it is drawn one pane at a time and never changed.
     /// Never saved; the document says it again on every read.
     pub protected: bool,
+    /// The size each pane has on the computer, while the tab is drawn at it
+    /// (`keep.rs`). Never saved.
+    pub watched: Option<Vec<(u16, u16)>>,
 }
 
 impl Saved {
@@ -135,6 +139,10 @@ pub(super) struct Workspace {
     /// The document version the saved `default` tabs moved in at (#144
     /// Design G); `None` until then. Never migrated twice (AC12).
     pub migrated: Option<u64>,
+    /// Whose size the drawn tab has. Never saved.
+    pub keep: super::keep::Keep,
+    /// Whether terminals attach with pictures. A setting, not saved here.
+    pub pictures: Switch,
 }
 
 /// The iPad's own view of the `herdr-app` document (#144 decision 11): the
@@ -175,12 +183,16 @@ fn prefix(host: &str) -> String {
 }
 
 fn path(root: &Path, host: &str, session: &str) -> PathBuf {
+    root.join(format!("{}.json", stem(host, session)))
+}
+
+fn stem(host: &str, session: &str) -> String {
     let suffix = if session == "default" {
         "default".to_owned()
     } else {
         hex(session)
     };
-    root.join(format!("{}{suffix}.json", prefix(host)))
+    format!("{}{suffix}", prefix(host))
 }
 
 pub(super) fn sessions(root: Option<&Path>, host: &str) -> crate::Result<Vec<String>> {
@@ -257,6 +269,7 @@ fn layout(value: &serde_json::Value) -> crate::Result<Saved> {
         tree,
         zoomed: value["zoomed"].as_bool().unwrap_or(false),
         protected: false,
+        watched: None,
     })
 }
 
@@ -276,6 +289,36 @@ fn index(value: &serde_json::Value, count: usize) -> crate::Result<usize> {
         return Err(crate::Error::CoreState);
     }
     Ok(active)
+}
+
+/// `load_workspace` for a connection, which holds `LOCK`. A file that is not
+/// JSON at all, such as one a power loss left full of zeros (herdr-app
+/// #2135), is set aside and the host opens with an empty layout. A file this
+/// build only does not understand (a newer version) is still refused, and
+/// stays where it is.
+pub(super) fn open_workspace(
+    root: Option<&Path>,
+    host: &str,
+    session: &str,
+) -> crate::Result<Workspace> {
+    let error = match load_workspace(root, host, session) {
+        Ok(workspace) => return Ok(workspace),
+        Err(error) => error,
+    };
+    let Some(path) = root.map(|root| path(root, host, session)) else {
+        return Err(error);
+    };
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)?
+        .take((MAX_STATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_STATE_BYTES || serde_json::from_slice::<serde_json::Value>(&bytes).is_ok()
+    {
+        return Err(error);
+    }
+    let aside = crate::persist::set_aside(&path)?;
+    tracing::warn!(aside = %aside.display(), "Herdr 2 layout file was damaged; starting empty");
+    Ok(Workspace::default())
 }
 
 pub(super) fn load_workspace(
@@ -316,8 +359,7 @@ pub(super) fn load_workspace(
             created: legacy_created,
             tabs: tabs.into_iter().collect(),
             active: 0,
-            doc_view: DocView::default(),
-            migrated: None,
+            ..Workspace::default()
         });
     }
     if value["version"] != 2 && value["version"] != 3 {
@@ -354,6 +396,7 @@ pub(super) fn load_workspace(
         active,
         doc_view: DocView::read(&value),
         migrated: value["migrated"].as_u64(),
+        ..Workspace::default()
     })
 }
 
@@ -482,7 +525,9 @@ pub(super) fn remove_workspace(
     let Some(root) = root else {
         return Ok(());
     };
-    match std::fs::remove_file(path(root, host, session)) {
+    let layout = path(root, host, session);
+    let _ = std::fs::remove_file(layout.with_extension(RESUME));
+    match std::fs::remove_file(layout) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }
@@ -526,6 +571,44 @@ pub(super) fn forget_host(root: Option<&Path>, host: &str) -> crate::Result<()> 
     Ok(())
 }
 
+/// The extension of the record of running agents (`resume.rs`), beside the
+/// layout: the host's prefix forgets both, and it is no session's layout.
+const RESUME: &str = "resume";
+
+/// The record of running agents, or `None` without a readable one.
+pub(super) fn load_resume(
+    root: Option<&Path>,
+    host: &str,
+    session: &str,
+) -> Option<serde_json::Value> {
+    let file = path(root?, host, session).with_extension(RESUME);
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take((MAX_STATE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_STATE_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Writes that record; the caller holds `LOCK`.
+pub(super) fn save_resume(
+    root: Option<&Path>,
+    host: &str,
+    session: &str,
+    value: &serde_json::Value,
+) -> crate::Result<()> {
+    let Some(root) = root else {
+        return Ok(());
+    };
+    let bytes = serde_json::to_vec(value).map_err(|_| crate::Error::CoreState)?;
+    let name = format!("{}.{RESUME}", stem(host, session));
+    write_whole(root, &name, &format!("{name}.pending"), &bytes)
+}
+
 fn save_value(
     root: Option<&Path>,
     host: &str,
@@ -539,21 +622,18 @@ fn save_value(
     if bytes.len() > MAX_STATE_BYTES {
         return Err(crate::Error::CoreState);
     }
-    std::fs::create_dir_all(root)?;
-    let path = path(root, host, session);
-    let pending = path.with_extension("pending");
-    let result = (|| {
-        let mut file = std::fs::File::create(&pending)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&pending, &path)?;
-        std::fs::File::open(root)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(pending);
-    }
-    result
+    let stem = stem(host, session);
+    write_whole(
+        root,
+        &format!("{stem}.json"),
+        &format!("{stem}.pending"),
+        &bytes,
+    )
+}
+
+/// Replaces the file `name` with `bytes`, or leaves it as it was.
+fn write_whole(root: &Path, name: &str, pending: &str, bytes: &[u8]) -> crate::Result<()> {
+    Ok(crate::persist::write_atomic(root, name, pending, bytes)?)
 }
 
 #[cfg(test)]

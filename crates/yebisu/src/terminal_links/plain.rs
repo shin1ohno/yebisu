@@ -6,8 +6,13 @@
 use super::{Refusal, Target};
 use std::ops::Range;
 
+#[path = "text_end.rs"]
+mod text_end;
+pub(super) use text_end::{address_end, file_position, windows_path};
+use text_end::{ends_clause, path_like};
+
 /// The longest address accepted, the bound the fork's `WebUrl` keeps.
-const MAX_URL_BYTES: usize = 8192;
+pub(super) const MAX_URL_BYTES: usize = 8192;
 
 /// The schemes read from plain text as web addresses.
 const WEB_SCHEMES: [&str; 2] = ["http://", "https://"];
@@ -32,10 +37,46 @@ const FORBIDDEN_HOST: [char; 9] = ['<', '>', '"', '\\', '^', '`', '{', '|', '}']
 /// host, and nothing in it a browser would read differently from how the
 /// pane shows it: no blank and no control character.
 pub(super) fn web(value: &str) -> Option<String> {
-    if value.len() > MAX_URL_BYTES || value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if !copyable(value) {
         return None;
     }
     host(value).map(|_| value.to_owned())
+}
+
+/// Whether `value` is bounded and shows every character it has.
+pub(super) fn copyable(value: &str) -> bool {
+    value.len() <= MAX_URL_BYTES
+        && !value
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || unseen(c))
+}
+
+/// Characters that draw nothing or turn the text around them, so an address
+/// with one reads differently from what it is: zero-width characters, and the
+/// marks that set the writing direction.
+pub(super) fn unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}'
+    )
+}
+
+/// What the web address `value` (`web`) opens: itself, unless it carries a
+/// user name or password. Those would leave the app with it, and
+/// `https://bank.example@evil.example/` reads as an address of the first.
+pub(super) fn target(value: String) -> Target {
+    let authority = value
+        .split_once("://")
+        .map_or("", |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.contains('@') {
+        Target::Refused(Refusal::Credentials)
+    } else {
+        Target::Web(value)
+    }
 }
 
 /// The host of an `http` or `https` address, as in `example.com`: what a
@@ -46,6 +87,10 @@ pub(crate) fn host(value: &str) -> Option<&str> {
         return None;
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // Browsers end the host at a backslash; what follows would hide it.
+    if authority.contains('\\') {
+        return None;
+    }
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
@@ -81,14 +126,15 @@ fn address_starts(text: &str) -> Vec<(usize, &'static str)> {
 }
 
 /// Whether `c` ends a word of printed text.
-fn separates(c: char) -> bool {
+pub(super) fn separates(c: char) -> bool {
     c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\'' | '`')
 }
 
 /// `candidate` without the prose punctuation after it, and without closing
 /// brackets it does not open, as in `(see https://a.test/x).`.
 fn trimmed(candidate: &str) -> &str {
-    let mut candidate = candidate.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    let mut candidate =
+        candidate.trim_end_matches(['.', ',', ';', ':', '!', '?', '．', '：', '！', '？']);
     for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')] {
         let excess = candidate
             .matches(close)
@@ -113,7 +159,7 @@ pub(super) fn plain_url(text: &str, hit: usize) -> Option<(Range<usize>, bool)> 
             break;
         }
         let tail = &text[start..];
-        let end = tail.find(separates).unwrap_or(tail.len());
+        let end = address_end(tail);
         // The original token decides: punctuation at the edge may be part of
         // a destination that goes on past the text read.
         let open = end == tail.len();
@@ -145,25 +191,14 @@ fn word(text: &str, hit: usize) -> Option<(Range<usize>, bool)> {
     if !text.is_char_boundary(hit) {
         return None;
     }
-    let start = text[..hit].rfind(separates).map_or(0, |at| {
+    let edge = |c| separates(c) || ends_clause(c);
+    let start = text[..hit].rfind(edge).map_or(0, |at| {
         at + text[at..].chars().next().map_or(1, char::len_utf8)
     });
-    let end = text[hit..]
-        .find(separates)
-        .map_or(text.len(), |at| hit + at);
+    let end = start + address_end(text.get(start..)?);
     let candidate = trimmed(text.get(start..end)?);
     (!candidate.is_empty() && hit < start + candidate.len())
         .then(|| (start..start + candidate.len(), end == text.len()))
-}
-
-/// Whether a printed word names a file: it starts as a path does, or names a
-/// folder.
-fn path_like(word: &str) -> bool {
-    word.starts_with('/')
-        || word.starts_with("~/")
-        || word.starts_with("./")
-        || word.starts_with("../")
-        || word.contains('/')
 }
 
 /// What `text` may link to at the byte at `hit`. A web address there is
@@ -171,7 +206,7 @@ fn path_like(word: &str) -> bool {
 /// path, is named so the press can refuse it.
 pub(super) fn read(text: &str, hit: usize) -> Option<Found> {
     if let Some((range, open)) = plain_url(text, hit) {
-        let target = Target::Web(web(text.get(range.clone())?)?);
+        let target = target(web(text.get(range.clone())?)?);
         return Some(Found {
             target,
             range,
@@ -181,11 +216,13 @@ pub(super) fn read(text: &str, hit: usize) -> Option<Found> {
     let (range, open) = word(text, hit)?;
     let found = text.get(range.clone())?;
     let refusal = match scheme(found) {
+        // A drive letter is no scheme.
+        _ if windows_path(found) => Refusal::Path,
         // A web scheme in capitals, which the fork leaves as text, or a web
         // address without a host.
         Some(name) if name.eq_ignore_ascii_case("http") || name.eq_ignore_ascii_case("https") => {
             return Some(Found {
-                target: web(found).map_or(Target::Refused(Refusal::Malformed), Target::Web),
+                target: web(found).map_or(Target::Refused(Refusal::Malformed), target),
                 range,
                 open,
             });

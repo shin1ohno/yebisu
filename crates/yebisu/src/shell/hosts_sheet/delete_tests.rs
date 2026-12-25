@@ -13,6 +13,7 @@ use gpui::{
 };
 use herdr_ssh::PinName;
 use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering};
+use yebisu_parity::gesture::settle;
 
 /// The saved-host QA fixture: its row and Delete carry QA identifiers.
 const A: &str = "qa@qa-alpha.invalid";
@@ -238,6 +239,31 @@ fn a_left_swipe_shows_the_rows_delete_and_a_vertical_pan_still_scrolls(cx: &mut 
     assert_eq!(row_offset(&view, cx, A), -SWIPE_DELETE_WIDTH);
 }
 
+/// A pan that iPadOS takes away leaves no row half open, and no row open that
+/// its owner did not open.
+#[gpui::test]
+fn a_cancelled_swipe_closes_the_row(cx: &mut TestAppContext) {
+    use crate::shell::swipe::touch::drag;
+    let (view, cx) = window(cx, &[A, B]);
+    let row = bounds(cx, "hosts-row-0");
+    let at = point(row.left() + px(40.), row.center().y);
+    for x in [-40., -90., -200.] {
+        drag(cx, at, x, 0., TouchPhase::Cancelled);
+        assert_eq!(row_offset(&view, cx, A), 0., "cancelled after {x} points");
+    }
+    pan(cx, at, -200., 0.);
+    assert_eq!(row_offset(&view, cx, A), -SWIPE_DELETE_WIDTH);
+    drag(cx, at, 30., 0., TouchPhase::Cancelled);
+    assert_eq!(
+        row_offset(&view, cx, A),
+        0.,
+        "cancelled on its way to close"
+    );
+    view.update(cx, |this, _| {
+        assert!(this.shell.hosts_sheet.delete.is_none(), "nothing was asked");
+    });
+}
+
 #[gpui::test]
 fn a_rows_delete_asks_first_and_cancel_changes_nothing(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, &[A, B]);
@@ -439,4 +465,99 @@ fn delete_waits_for_a_running_job_and_ignores_an_unsaved_host(cx: &mut TestAppCo
             "a confirmation answered while a job runs waits"
         );
     });
+}
+
+/// Issue 1161: a host whose reconnect failed is deleted. Its error leaves the
+/// sidebar and the launch record, and a late answer of its last dial does not
+/// bring it back.
+#[gpui::test]
+fn issue_1161_a_deleted_host_leaves_no_failed_row(cx: &mut TestAppContext) {
+    use crate::shell::sidebar::model::{HostLink, OfflineReason};
+    const REFUSED: &str = "Connection refused";
+    let refused = || crate::Error::Ssh(REFUSED.into());
+    for shown in [true, false] {
+        let (view, cx) = window(cx, &[A, B]);
+        let (generation, inbox) = view.update(cx, |this, _| {
+            this.select_host(B);
+            this.terminal.open = true;
+            let generation = this.terminal.link.reset();
+            this.terminal.link.install(generation, Err(refused()));
+            if let Some(live) = this.terminal.link.take_update() {
+                this.terminal.live = live;
+            }
+            (generation, this.terminal.link.inbox.clone())
+        });
+        view.update(cx, |this, cx| {
+            if !shown {
+                this.select_host(A);
+                this.terminal.open = true;
+            }
+            this.shell.herdr2.confirm_session(B, "space-1");
+            let row = this
+                .sidebar_rows("")
+                .hosts
+                .into_iter()
+                .find(|entry| entry.host == B)
+                .unwrap_or_else(|| panic!("B has a row"));
+            assert_eq!(
+                row.link,
+                HostLink::Offline(OfflineReason::HerdrNotRunning),
+                "the failed reconnect shows"
+            );
+            let record = this.launch_snapshot();
+            assert!(
+                record
+                    .selected
+                    .iter()
+                    .chain(&record.others)
+                    .any(|e| e.host == B),
+                "{record:?}"
+            );
+
+            this.hosts_ask_delete(B, cx);
+            this.hosts_confirm_delete(cx);
+            // The dial that was under way answers after the delete.
+            this.terminal.link.install(generation, Err(refused()));
+            if let Ok(mut live) = inbox.lock() {
+                live.status = REFUSED.into();
+                live.dirty = true;
+            }
+            this.apply_setup_result(Ok(Reply::Deleted(
+                SavedHosts {
+                    targets: vec![A.into()],
+                    selected: A.into(),
+                    names: Default::default(),
+                    ssh_options: Default::default(),
+                },
+                B.into(),
+            )));
+            this.poll_terminal(cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |this, _| {
+            let rows = this.sidebar_rows("");
+            assert!(rows.hosts.iter().all(|entry| entry.host != B));
+            assert!(!format!("{:?}", rows.rows).contains(B), "{:?}", rows.rows);
+            assert!(!this.terminal.live.status.contains(REFUSED));
+            let record = this.launch_snapshot();
+            assert!(
+                record
+                    .selected
+                    .iter()
+                    .chain(&record.others)
+                    .all(|e| e.host != B),
+                "{record:?}"
+            );
+            // Added again: a host like any other that is not connected.
+            this.setup.hosts.push(B.into());
+            let row = this
+                .sidebar_rows("")
+                .hosts
+                .into_iter()
+                .find(|entry| entry.host == B)
+                .unwrap_or_else(|| panic!("B has a row again"));
+            assert_eq!(row.link, HostLink::Offline(OfflineReason::NotConnected));
+            assert_eq!(this.shell.herdr2.selected_session(B), "default");
+        });
+    }
 }

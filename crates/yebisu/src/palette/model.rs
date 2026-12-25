@@ -12,6 +12,32 @@ pub(super) enum BrowseRow {
 pub(crate) enum Selection {
     Command(Command),
     MissingTabs(u8),
+    /// The telnet tab the typed text names (`telnet.rs`).
+    Telnet,
+    /// The mod at this place of `Smoke::mod_entries`.
+    Panel(usize),
+    /// A link on the screen, by its place in the session's list.
+    Link(u16),
+}
+
+/// A mod's panel in the palette: it opens or closes like a command.
+pub(crate) struct Panel {
+    pub(super) id: String,
+    pub(crate) label: String,
+}
+
+/// The panels that match `query`, or all without one.
+pub(super) fn panels(panels: &[Panel], query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    let mut found: Vec<_> = panels
+        .iter()
+        .enumerate()
+        .map(|(index, panel)| (index, score(&panel.label, &query)))
+        .filter(|(_, score)| *score > 0)
+        .collect();
+    // The best first; the sort keeps the order of the others.
+    found.sort_by(|(_, a), (_, b)| b.cmp(a));
+    found.into_iter().map(|(index, _)| index).collect()
 }
 
 fn browse_order(command: Command) -> Option<(u8, u8)> {
@@ -109,6 +135,11 @@ pub(super) fn counts(rows: &[Action]) -> (usize, usize) {
     let total = commands.clone().count();
     let available = commands.filter(|row| row.available).count();
     (available, total)
+}
+
+/// Whether `label` has every word of `query`, given in lower case.
+pub(super) fn matches_words(label: &str, query: &str) -> bool {
+    score(label, query) > 0
 }
 
 fn score(label: &str, query: &str) -> u8 {

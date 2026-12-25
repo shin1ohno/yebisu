@@ -1,5 +1,5 @@
 //! Root-mounted command palette overlay.
-use super::model::{BrowseRow, Selection, browse, rank_matches};
+use super::model::{BrowseRow, Panel, Selection, browse, rank_matches};
 use crate::{
     actions::{self, Action},
     app::Smoke,
@@ -52,6 +52,7 @@ impl Smoke {
         let width = (usable_width - 32.).min(680.);
         let max_height = (usable_height - 32.).min(780.);
         let rows = self.palette_catalog();
+        let panels = self.palette_panels();
         let query = session.field.read(cx).query().map(str::to_owned);
         let selection = session.selected;
         let mut list = div()
@@ -148,8 +149,18 @@ impl Smoke {
                         }
                     }
                 }
+                if !panels.is_empty() {
+                    let heading = div().px_4().py_2().text_color(rgb(color::MUTED));
+                    list = list.child(heading.child("MODS"));
+                }
+                for (index, panel) in panels.iter().enumerate() {
+                    list = list.child(self.palette_panel(index, panel, selection, cx));
+                }
+                list = list.children(self.palette_link_rows(&query, selection, cx));
             } else {
                 let ranked = rank_matches(&rows, &query);
+                let found = super::model::panels(&panels, &query);
+                let links = self.palette_link_rows(&query, selection, cx);
                 list = list.child(
                     div()
                         .px_4()
@@ -157,17 +168,23 @@ impl Smoke {
                         .text_color(rgb(color::MUTED))
                         .child("RESULTS"),
                 );
-                if ranked.is_empty() {
-                    list = list.child(
-                        div()
-                            .px_4()
-                            .py_3()
-                            .child(format!("No command matches {query}")),
-                    );
+                let picked = selection == Some(Selection::Telnet);
+                let telnet = self.palette_telnet_row(&query, picked, cx);
+                if ranked.is_empty() && found.is_empty() && telnet.is_none() && links.is_empty() {
+                    let none = super::telnet::usage(&query)
+                        .map_or_else(|| format!("No command matches {query}"), str::to_owned);
+                    list = list.child(div().px_4().py_3().child(none));
                 }
+                list = list.children(telnet);
                 for index in ranked {
                     list = list.child(self.palette_row(&rows[index], selection, cx));
                 }
+                for index in found {
+                    let row = panels.get(index);
+                    list =
+                        list.children(row.map(|row| self.palette_panel(index, row, selection, cx)));
+                }
+                list = list.children(links);
             }
         } else {
             list = list.child(div().px_4().py_3().child("Query is too long"));
@@ -205,7 +222,7 @@ impl Smoke {
             .max_h(px(max_height))
             .flex()
             .flex_col()
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
@@ -338,6 +355,35 @@ impl Smoke {
                 .child(panel)
                 .into_any_element(),
         )
+    }
+
+    /// The row that opens or closes a mod's panel.
+    fn palette_panel(
+        &self,
+        index: usize,
+        panel: &Panel,
+        selection: Option<Selection>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let choice = Selection::Panel(index);
+        div()
+            .id(("palette-panel", index))
+            .debug_selector(move || format!("palette-panel-{index}"))
+            .min_h(px(metric::TOUCH))
+            .px_4()
+            .py_2()
+            .when(selection == Some(choice), |row| {
+                row.bg(Rgba::from(tint::SELECTED))
+            })
+            .child(panel.label.clone())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some(session) = this.actions.palette.session.as_mut() {
+                    session.selected = Some(choice);
+                }
+                this.activate_palette(window, cx);
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     fn palette_row(

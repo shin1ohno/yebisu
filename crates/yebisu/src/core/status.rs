@@ -8,17 +8,18 @@
 //! dirty so the UI draws again, and the UI reads the list from the session.
 //! The poll stops when its guard drops (the worker returned) or the session
 //! is dropped, and the guard joins it within `JOIN_BOUND`.
+use super::kin::Facts;
 use crate::{live::Live, shell::herdr2_frame::CoreStatus};
-use sheprd_core_client::wire::Terminal;
+use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How often the statuses are listed.
@@ -86,11 +87,13 @@ impl PollPlan {
             StatusSource::Core => {
                 let backend = backend.clone();
                 let mailbox = mailbox.clone();
+                let own = own_names(&backend);
                 Some(Box::new(move || {
+                    let asked = Instant::now();
                     // A failed list only skips this poll; the worker's own
                     // reads end the connection when the link is gone.
                     let list = backend.core().list(false).ok()?;
-                    Some(mailbox.note(&list.terminals))
+                    Some(mailbox.note(asked, &list.terminals, (&own.0, &own.1)))
                 }))
             }
             #[cfg(test)]
@@ -100,10 +103,20 @@ impl PollPlan {
             #[cfg(test)]
             StatusSource::Terminals(mut list) => {
                 let mailbox = mailbox.clone();
-                Some(Box::new(move || Some(mailbox.note(&list()?))))
+                let own = own_names(backend);
+                Some(Box::new(move || {
+                    let asked = Instant::now();
+                    Some(mailbox.note(asked, &list()?, (&own.0, &own.1)))
+                }))
             }
         }
     }
+}
+
+/// The id and name of the backend's own core: a parent may name either.
+fn own_names(backend: &sheprd_core_client::CoreBackend) -> (String, String) {
+    let core = &backend.core().hello().core;
+    (core.id.clone(), core.name.clone())
 }
 
 /// The latest statuses a session listed. `None` until the first list
@@ -116,6 +129,13 @@ pub(crate) struct StatusMailbox {
     busy: Arc<Mutex<Option<Vec<String>>>>,
     /// The processes and views of the same list, kept and cleared together.
     listing: Arc<Mutex<Listing>>,
+    /// The last list described a terminal in a new way (`kin::Facts`), which
+    /// the next `publish` reports as a change even with the same statuses.
+    described: Arc<AtomicBool>,
+    /// The agents these lists showed (`resume.rs`): only the poll's thread
+    /// takes this lock, which it may hold over a file.
+    agents: Arc<Mutex<Option<super::resume::Watch>>>,
+    offers: super::resume::Offers,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -127,9 +147,145 @@ struct Listing {
     /// Each terminal that only shows another (`hc attach`), and the address
     /// of the one it shows (`attach::views`).
     views: BTreeMap<String, String>,
+    /// The parent, names, folder and size of each terminal (`kin::facts`).
+    facts: Arc<Facts>,
+    /// The folder of each terminal's foreground program. The folder a
+    /// terminal started in is not it: a shell moves on (parity #426).
+    folders: BTreeMap<String, String>,
+    /// Each live terminal, and what it says it is; empty when it says
+    /// nothing (parity #15).
+    titles: BTreeMap<String, String>,
+    /// The name a person gave a live terminal, for those that have one.
+    names: BTreeMap<String, String>,
+    /// Counts the lists.
+    serial: u64,
+    /// The terminals that a Herdr client pinned (`agent_labels`).
+    pinned: super::agent_labels::Pinned,
+    /// What a tab of each terminal is called (`worker::label`).
+    labels: BTreeMap<String, String>,
+    /// The live terminals that run Vim (`running::runs_vim`).
+    vim: BTreeSet<String>,
+    /// The live terminals with an agent in front (`running::runs_agent`).
+    at_agent: BTreeSet<String>,
+    /// The live terminals of the last list.
+    live: BTreeSet<String>,
+    /// Those of them whose program was lost, and is started again.
+    lost: BTreeSet<String>,
+    /// When the list was asked for: it says nothing about a later moment.
+    asked: Option<Instant>,
+    /// Terminals that ended, so closing them loses nothing: listed as ended,
+    /// or of this machine, live in an earlier list of this connection and
+    /// left out of a later one. Another machine's (`box/t7`) can be left out
+    /// only because that machine does not answer.
+    ended: BTreeSet<String>,
+}
+
+/// What a list says about one terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Seen {
+    /// It runs a program.
+    Live,
+    /// Kept, between a lost program and the shell that replaces it.
+    Restarting,
+    /// Finished, or not listed.
+    Gone,
+}
+
+/// The live terminals of a list, and those that ended before it.
+pub(crate) type Lives = (BTreeSet<String>, BTreeSet<String>);
+
+/// The most ended terminals remembered; past it one asks again.
+const ENDED_BOUND: usize = 1024;
+
+/// The name a person gave the terminal, or else its agent's or its own title.
+fn title(terminal: &Terminal) -> String {
+    let agent = terminal.status.as_ref().map(|status| &status.title);
+    [terminal.name.as_ref(), agent, terminal.title.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|title| !title.trim().is_empty())
+        .cloned()
+        .unwrap_or_default()
+}
+
+impl Listing {
+    /// The lives of `terminals`, one list, after those of this one.
+    fn lives(&mut self, terminals: &[Terminal]) {
+        let live = terminals
+            .iter()
+            .filter(|terminal| terminal.state == TerminalState::Live)
+            .map(|terminal| terminal.address.clone())
+            .collect::<BTreeSet<_>>();
+        let listed = terminals
+            .iter()
+            .map(|terminal| terminal.address.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut ended = std::mem::take(&mut self.ended);
+        ended.extend(
+            std::mem::take(&mut self.live)
+                .into_iter()
+                .filter(|address| super::other_machine(address).is_none()),
+        );
+        ended.retain(|address| !listed.contains(address.as_str()));
+        ended.extend(
+            terminals
+                .iter()
+                .filter(|terminal| super::ended_spaces::closed(terminal))
+                .map(|terminal| terminal.address.clone()),
+        );
+        while ended.len() > ENDED_BOUND {
+            ended.pop_first();
+        }
+        (self.live, self.ended) = (live, ended);
+    }
 }
 
 impl StatusMailbox {
+    /// Names each of `tabs` after its first terminal as listed last; true
+    /// when a name changed. A terminal not listed keeps its tab's name.
+    pub(super) fn label(&self, tabs: &mut [super::store::Tab]) -> bool {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changed = false;
+        for tab in tabs {
+            if let Some(id) = tab.layout.ids.first()
+                && let Some(label) = listing.labels.get(id.as_str())
+                && *label != tab.label
+            {
+                tab.label.clone_from(label);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// What the last list says about `address`, when that list was asked for
+    /// after `since`; an older one cannot tell.
+    pub(crate) fn seen_since(&self, address: &str, since: Instant) -> Option<Seen> {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        if listing.asked.is_none_or(|asked| asked <= since) {
+            return None;
+        }
+        Some(if !listing.live.contains(address) {
+            Seen::Gone
+        } else if listing.lost.contains(address) {
+            Seen::Restarting
+        } else {
+            Seen::Live
+        })
+    }
+
+    /// Remembers the agents of the lists to come at `place`. Before the poll
+    /// starts, on the connection's own thread: it reads the last record.
+    pub(crate) fn watch_agents(&self, place: super::resume::Place) {
+        let watch = super::resume::Watch::open(place, self.offers.clone());
+        *self.agents.lock().unwrap_or_else(PoisonError::into_inner) = Some(watch);
+    }
+
+    /// The agents a host restart ended, by terminal.
+    pub(crate) fn resume_offers(&self) -> &super::resume::Offers {
+        &self.offers
+    }
+
     pub(crate) fn latest(&self) -> Option<Vec<CoreStatus>> {
         self.statuses
             .lock()
@@ -145,12 +301,36 @@ impl StatusMailbox {
             .clone()
     }
 
+    /// Whether `address` had an agent in front in the last list.
+    pub(super) fn runs_agent(&self, address: &str) -> bool {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .at_agent
+            .contains(address)
+    }
+
+    pub(crate) fn runs_vim(&self, address: &str) -> bool {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .vim
+            .contains(address)
+    }
+
     pub(crate) fn pids(&self) -> BTreeMap<String, i32> {
         self.listing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pids
             .clone()
+    }
+
+    /// The live terminals of the last list, and those that ended since an
+    /// earlier list of this connection.
+    pub(crate) fn lives(&self) -> Lives {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        (listing.live.clone(), listing.ended.clone())
     }
 
     /// The terminal each viewer of the last list shows.
@@ -162,21 +342,161 @@ impl StatusMailbox {
             .clone()
     }
 
-    /// Keeps what `terminals`, one list, says beside the statuses: which
-    /// live terminals run a program or an agent (Close Space, #249), the
-    /// process of each and the terminal each viewer shows. Returns their
-    /// statuses.
-    fn note(&self, terminals: &[Terminal]) -> Vec<CoreStatus> {
+    /// What live terminal `address` says it is; `None` when the last list
+    /// has no such live terminal.
+    pub(crate) fn title(&self, address: &str) -> Option<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .titles
+            .get(address)
+            .cloned()
+    }
+
+    /// The name a person gave live terminal `address`.
+    pub(crate) fn name(&self, address: &str) -> Option<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .names
+            .get(address)
+            .cloned()
+    }
+
+    /// The live terminals a person named `name`.
+    pub(crate) fn named(&self, name: &str) -> Vec<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .names
+            .iter()
+            .filter(|(_, given)| *given == name)
+            .map(|(address, _)| address.clone())
+            .collect()
+    }
+
+    /// The folder of the program in terminal `address`, if the last list
+    /// said one.
+    pub(crate) fn folder(&self, address: &str) -> Option<String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .folders
+            .get(address)
+            .cloned()
+    }
+
+    pub(crate) fn pinned(&self) -> super::agent_labels::Pinned {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pinned
+            .clone()
+    }
+
+    /// What the last list says of each terminal beside its status.
+    pub(crate) fn facts(&self) -> Arc<Facts> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .facts
+            .clone()
+    }
+
+    /// The name each terminal of the last list was given; none for the others.
+    pub(crate) fn names(&self) -> BTreeMap<String, String> {
+        self.facts()
+            .iter()
+            .filter(|(_, fact)| !fact.name.is_empty())
+            .map(|(address, fact)| (address.clone(), fact.name.clone()))
+            .collect()
+    }
+
+    /// The number of the last list, and what it says (`keep.rs`).
+    pub(super) fn sizes(&self) -> (u64, Arc<Facts>) {
+        let listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        (listing.serial, listing.facts.clone())
+    }
+
+    /// Keeps what `terminals`, one list of the core whose id and name are
+    /// `own`, says beside the statuses: which live terminals run a program
+    /// or an agent (Close Space, #249), the process of each, the terminal
+    /// each viewer shows and what each one is (`kin.rs`). `asked` is when the
+    /// list was asked for. Returns their statuses.
+    pub(crate) fn note(
+        &self,
+        asked: Instant,
+        terminals: &[Terminal],
+        own: (&str, &str),
+    ) -> Vec<CoreStatus> {
+        let mut agents = self.agents.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(watch) = agents.as_mut() {
+            watch.observe(terminals);
+        }
+        drop(agents);
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
-        *self.listing.lock().unwrap_or_else(PoisonError::into_inner) = Listing {
-            pids: terminals
-                .iter()
-                .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
-                .collect(),
-            views: super::attach::views(terminals),
-        };
+        let facts = Arc::new(super::kin::facts(terminals, own));
+        let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
+        listing.pids = terminals
+            .iter()
+            .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
+            .collect();
+        listing.vim = terminals
+            .iter()
+            .filter(|terminal| super::running::runs_vim(terminal))
+            .map(|terminal| terminal.address.clone())
+            .collect();
+        listing.at_agent = terminals
+            .iter()
+            .filter(|terminal| super::running::runs_agent(terminal))
+            .map(|terminal| terminal.address.clone())
+            .collect();
+        listing.views = super::attach::views(terminals);
+        listing.pinned = super::agent_labels::pinned(terminals);
+        listing.labels = terminals
+            .iter()
+            .map(|terminal| (terminal.address.clone(), super::worker::label(terminal)))
+            .collect();
+        listing.folders = terminals
+            .iter()
+            .filter_map(|terminal| {
+                let folder = &terminal.foreground.as_ref()?.cwd;
+                (!folder.is_empty()).then(|| (terminal.address.clone(), folder.clone()))
+            })
+            .collect();
+        listing.titles = terminals
+            .iter()
+            .filter(|terminal| terminal.state == TerminalState::Live)
+            .map(|terminal| (terminal.address.clone(), title(terminal)))
+            .collect();
+        listing.names = terminals
+            .iter()
+            .filter(|terminal| terminal.state == TerminalState::Live)
+            .filter_map(|terminal| Some((terminal.address.clone(), terminal.name.clone()?)))
+            .collect();
+        listing.lives(terminals);
+        listing.lost = terminals
+            .iter()
+            .filter(|terminal| terminal.state == TerminalState::Live)
+            .filter(|terminal| terminal.pid.is_none() && terminal.reason.is_some())
+            .map(|terminal| terminal.address.clone())
+            .collect();
+        listing.asked = Some(asked);
+        listing.serial += 1;
+        if listing.facts != facts {
+            self.described.store(true, Ordering::Release);
+        }
+        listing.facts = facts;
+        drop(listing);
         terminals.iter().map(CoreStatus::from).collect()
+    }
+
+    /// Publishes one list as the poll does.
+    #[cfg(test)]
+    pub(crate) fn publish_list(&self, terminals: &[Terminal]) {
+        let statuses = self.note(Instant::now(), terminals, ("", ""));
+        self.publish(statuses);
     }
 
     #[cfg(test)]
@@ -188,6 +508,26 @@ impl StatusMailbox {
             .iter()
             .map(|(address, pid)| ((*address).to_owned(), *pid))
             .collect();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_facts(&self, facts: Facts) {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .facts = Arc::new(facts);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_names(&self, names: &[(&str, &str)]) {
+        let named = |(address, name): &(&str, &str)| {
+            let fact = super::kin::Fact {
+                name: (*name).to_owned(),
+                ..super::kin::Fact::default()
+            };
+            ((*address).to_owned(), fact)
+        };
+        self.publish_facts(names.iter().map(named).collect());
     }
 
     #[cfg(test)]
@@ -220,11 +560,13 @@ impl StatusMailbox {
             .is_some()
     }
 
-    /// Stores `next`; true when it differs from what was there.
+    /// Stores `next`; true when it, or what its list says of a terminal,
+    /// differs from what was there.
     pub(crate) fn publish(&self, next: Vec<CoreStatus>) -> bool {
+        let described = self.described.swap(false, Ordering::AcqRel);
         let mut slot = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.as_ref() == Some(&next) {
-            return false;
+            return described;
         }
         *slot = Some(next);
         true

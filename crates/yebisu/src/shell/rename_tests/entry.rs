@@ -67,7 +67,10 @@ fn rename_enabled_on_another_space_row() {
     assert!(
         entries
             .iter()
-            .filter(|e| e.item != RENAME && e.item != close)
+            .filter(|e| {
+                let changes = MenuItemId::Space(SpaceMenuItem::Changes);
+                e.item != RENAME && e.item != close && e.item != changes
+            })
             .all(|e| !e.enabled && e.reason == Some("Open this space first")),
         "the other items still need their space open"
     );
@@ -221,4 +224,58 @@ fn double_tap_space_moves_once(cx: &mut gpui::TestAppContext) {
             Some(space("w2"))
         );
     });
+}
+
+/// Issue #401: a second Rename while the field is open stacked another
+/// prompt, and each needed its own Esc. Every way in shares one session.
+#[gpui::test]
+fn issue_401_rename_again_keeps_the_one_open_field(cx: &mut gpui::TestAppContext) {
+    use crate::shell::search::tests::typed_once;
+    let (view, receipts, cx) = terminal(cx);
+    let fake = install_fake(&view, cx);
+    cx.update(|window, _| window.activate_window());
+    for (round, command, object, anchor) in [
+        (1, Command::RenameTab, tab("w1:t1"), RenameAnchor::TabLabel),
+        (
+            2,
+            Command::RenameWorkspace,
+            space("w1"),
+            RenameAnchor::SpaceRow,
+        ),
+    ] {
+        sent(&view, &receipts, cx);
+        let session = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |this, _| {
+                this.shell.rename.session.as_ref().map(|s| s.id)
+            })
+        };
+        let run = |cx: &mut VisualTestContext| {
+            // A refusal is fine for a repeated press; a second field is not.
+            let ran = view.update(cx, |this, cx| {
+                cx.notify();
+                this.run_action(command).is_ok()
+            });
+            draw(&view, cx);
+            ran
+        };
+        assert!(run(cx), "{command:?} was refused");
+        assert_eq!(fake.presents(), round, "{command:?} opened no field");
+        push(&fake, cx, FieldEvent::Opened);
+        let first = session(cx);
+        assert!(first.is_some());
+        for press in 2..=3 {
+            run(cx);
+            // The menu and the double tap come here without the command.
+            begin(&view, cx, object.clone(), anchor);
+            assert_eq!(fake.presents(), round, "{command:?} press {press}");
+            assert_eq!(session(cx), first, "{command:?} press {press}");
+            assert_eq!(phase(&view, cx), Some(Phase::Open));
+        }
+        close(&fake, cx, FieldDismiss::Escape, FieldRestored::Text);
+        assert!(
+            !view.read_with(cx, |this, _| this.rename_open()),
+            "{command:?} needs another Esc"
+        );
+        typed_once(&view, &receipts, cx, "w1:p1", "z");
+    }
 }

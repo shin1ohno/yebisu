@@ -10,9 +10,12 @@ This works on Herdr 1 and Herdr 2 panes.
 |---|---|
 | A plain `http://` or `https://` address in the text | Opens, exactly as shown |
 | An address that meets a row's edge: it may have been wrapped into the next row, or the line may have ended there (see below) | Herdr 1: opens what Herdr says the address covers, the whole wrapped address shown in the status line (`Opening https://…`). Herdr 2: nothing; `Not opened: the address meets the line edge and may go on · Herdr cannot say where it ends` |
-| An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target |
+| An address on the host itself (`http://localhost:5173/a`) | Opens through that host's port forward, or asks for one (`port-forward.md`) |
+| An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target, once the person saw it: the pane draws the address itself, over as many rows as it takes, or the preview below shows it beside the pointer. Otherwise the link card (below) names it and asks |
+| A web address with a user name or password (`https://user@host/`) | Nothing; `Not opened: the address has a user name or password in it` |
 | Another scheme (`mailto:`, `ssh://`, `javascript:` ...), as text or as an OSC 8 target | Nothing; the status line says `Not opened: <scheme>: link · only http and https addresses open` |
-| A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |
+| A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `c.rs:12:5`, `C:\a.txt`, `\\server\share`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |
+| The address of another live Herdr 2 terminal of this host, as a whole word (`t1q`, `box/t7`) | The link card names the terminal and offers Go to Terminal; nothing moves before that tap |
 | An OSC 8 hyperlink with no readable target | Nothing; `Not opened: the link names no web address` |
 | Anything else | The press is an ordinary tap or click |
 
@@ -32,6 +35,10 @@ that is no link is an ordinary press too. A press that opens or refuses a link
 reaches nothing else: no focus change, no selection, no keyboard request and no
 byte for the terminal.
 
+A secondary click (a trackpad's two-finger tap, or Control and click) on a
+link shows the same link card at once, with Copy/Paste… for the edit menu it
+replaces there. Elsewhere it opens the edit menu, as before.
+
 The status line names only the host of an opened address (`Opening example.com
 in the browser`), since a path or query may hold a token.
 
@@ -47,6 +54,9 @@ it`), with or without a keyboard attached. Owner decision 2026-12-01.
 |---|---|
 | The destination | The exact address that would open, drawn whole (it wraps inside the card and scrolls). For an OSC 8 link the label it is drawn as is shown beside it as `Link text: …`, never used as the address |
 | Open in Browser | Enabled only after the finger lifted and the address is proven; a fresh tap opens it once and closes the card |
+| Copy Link | Writes the whole address to the clipboard, never the label, and closes the card. Enabled after the lift, for a proven address and for a whole link yebisu does not open (`ssh://`, `mailto:`), which the person may take elsewhere |
+| Copy Path | In its place for a file path: the path as a terminal on the host finds it. A relative path goes on from the folder of the pane's foreground program, as the host last reported it; without one it is copied as shown. The `:12:3` after it is left out. A path with a control character is not copied, nor one whose end is not proven: the card names it whole and leaves the button off |
+| Go to Terminal | In place of Open in Browser for a terminal's address: the view moves there, as a tap on its AGENTS row moves it. A word is an address only while the host lists a live terminal with exactly that address; the pane's own is none, nor is one that touches the pane's right edge |
 | Copy/Paste… | Closes the card and opens the native edit menu where the press was, as a long press elsewhere does |
 | Cancel | Closes the card; nothing else changes |
 
@@ -78,6 +88,77 @@ the terminal only closes the card (neither its press nor its release reaches
 the terminal), a scroll elsewhere closes it and scrolls as usual, Escape only
 closes it, and another key closes it and is typed as usual.
 
+## Links in a mod's text
+
+A link in the text of a mod follows the same rule, in the dock, over the
+terminal and in the mod's own windows (`shell/mod_links.rs`); its words can
+name another address than it has. A plain tap or click opens nothing: it is a
+tap on the mod's text as on any other word, so a box around it that takes taps
+gets it, as a plain tap on a link in a pane is the terminal's. Command and
+press opens the address once the preview below shows it, and shows the card
+otherwise. That is so for words that are the address too, unlike in a pane: a
+mod can cut, cover or fade its own words. Touch and hold, or a secondary click,
+shows the card. An address with a user name or password is refused with the
+same words.
+
+The card has no Copy/Paste…, which is the terminal's edit menu. It is tied to
+the mod's publication: any new one, a refusal, a closed window or panel, or a
+switch to another space closes it, so a mod that publishes often can close a
+card early. The reasons that keep a card off the terminal (Find, a sheet, a
+lost connection and so on) keep it off a mod too; the press then selects the
+word, where the text can be selected, as off a link.
+
+The palette's LINKS ON SCREEN list has no links of mods. It reads the
+terminal's shown frame; a mod's text also holds what is scrolled out of sight.
+
+## Where a labelled link goes
+
+An OSC 8 hyperlink can be drawn as one address and open another. While
+Command is held and the pointer rests on a link whose text is not its address,
+a small box under the pointer shows the address (at most three rows). It takes
+no press and no layout room. A finger has no hover, so its Command tap on such
+a link shows the link card instead of opening; so does a click on one whose
+address is too long for the box.
+
+## Links from the keyboard
+
+The Command Palette lists the web links on the screen after its commands,
+under LINKS ON SCREEN, top to bottom, each address once (at most 100). Typing
+`link`, a link's text or part of its address finds them; Return opens the
+chosen one. A row shows the whole address and, for a labelled link, its text.
+The list is read when the palette opens, and what opens is the address the row
+shows. An address whose end is not proven is not listed: Herdr 1 is asked only
+about a press.
+
+## Links into yebisu
+
+Not registered yet: a URL scheme is a contract with other apps, and the owner
+has not agreed to it (`deep_link::REGISTERED`). Until then the system hands
+yebisu no link and the menu has no Copy Link.
+
+`yebisu://open?machine=<saved host>&terminal=<address or name>` brings one
+terminal to the front, for an alert, a note or a shortcut. Copy Link in an
+AGENTS row's menu makes one, by the names a person gave when each names one
+thing. `machine` is a saved host's name or destination; `session` names a
+Herdr 2 session other than `default`; anything else in a link is not read
+(`deep_link.rs`).
+
+Any app or web page can open such a link, so all it can do is show a terminal
+that already exists on a saved host that is already connected. It never
+connects, trusts or saves a host, opens another session, types, pastes, runs
+or closes anything. It is refused, with the reason in the status overlay and
+the view unmoved, for an unknown or unconnected host, an unknown terminal, a
+name two of them share, an open panel, or a value that is empty, given twice,
+over 256 bytes or not wholly visible. The title a program gives itself is no
+name.
+
+After a cold launch or a return to the app its hosts connect on their own. A
+link then waits up to 20 s for its host, but only while the shown terminal is
+itself not connected, so a view someone can type in is never taken away late.
+
+The scheme is yebisu's own; the official app's `herdr://` is not claimed. A
+`yebisu://` link printed in a terminal is refused like any other scheme.
+
 ## The Command underline
 
 While Command is held and the pointer rests on a web address that would
@@ -99,6 +180,12 @@ Terminal content is untrusted (AGENTS.md):
   names, byte for byte. Nothing is resolved, completed, unescaped or run, and
   no shell is involved. Blanks and control characters end an address; an
   address with one inside it is not opened.
+- An address with a user name or password before its host never opens: they
+  would leave the app with it, and `https://bank.example@evil.example/` reads
+  as the first site. An address with zero-width or direction-changing
+  characters is no address, and the card draws `U+FFFD` for each.
+- The person sees the real target before anything leaves the app. Copying
+  writes to the clipboard only, after a tap on the card.
 - The open is GPUI's platform open. On iPadOS that is UIKit's
   `openURL:options:completionHandler:` on the main thread (herdr-uikit
   `platform/system.rs`), which returns at once, so rendering never waits.
@@ -117,6 +204,25 @@ Terminal content is untrusted (AGENTS.md):
   `http://` or `https://` stands and ends at a blank, a control character or
   one of `<>"'` and the backtick; prose punctuation after it (`.,;:!?`) and
   closing brackets it did not open are left out.
+- Chinese, Japanese or Korean text right after a letter or digit ends an
+  address or path too, as in `https://example.com/pathを参照`, and so do `、`
+  and `。`. Such text stays where it starts a path segment or a value
+  (`/wiki/日本語`) or is part of a host name (`terminal_links/text_end.rs`).
+  It also stays after a letter where the address visibly goes on
+  (`/API仕様書.html`), and in a query, a fragment or a wiki's page name
+  (`/wiki/C言語`), unless it starts as a sentence goes on: with hiragana, a
+  Korean particle or punctuation.
+  Herdr 1's answer for a wrapped address is cut the same way.
+- A word is a path only with the shape of one: it starts with `~/`, `./` or
+  `../`, is absolute with two folders or names, or ends in a file name with an
+  extension. `/help`, `and/or` and `example.com/docs` are ordinary text.
+- A path that fills its Herdr 2 row and goes on at the start of the next is one
+  path, also without the emulator's wrap mark, as a program that breaks its own
+  lines leaves none. The touch card names it whole, and Copy Path stays off, as
+  this is a guess. It is not made where the emulator wrapped the path's own line
+  or the next one (a program that breaks its lines leaves no such line), nor
+  where the next row starts in another colour or style: the path then ends at
+  the edge and can be copied. Web addresses need the mark.
 - Wide characters are read by their lead cell, with either continuation shape
   Herdr 1 sends (a blank or an empty cell, `skip` false) and Herdr 2's.
 
@@ -205,6 +311,9 @@ its own pane's target.
   once its point and frame (`url_targets.surface`) held for two seconds, and
   `qa.state` `url_press` records the cell and row text each press read.
 
+- `yebisu://` links: `cargo test --locked -p yebisu deep_link`. The system
+  handing a link over is not tested here: O7 and O8 below.
+
 ## Device checks (owner)
 
 Hardware keyboard and trackpad on the owner's iPad; Simulator checks do not
@@ -218,4 +327,9 @@ first row, as an address from its top-left cell stays refused.
 | O3 | Rotate the iPad (width change), then O1 and O2 again | | | | 2 | not run |
 | O4 | An address with Japanese (wide) characters that meets the row edge opens whole, with no stray space | | | | 2 | not run |
 | O5 | Back from Safari, a tap without Command opens nothing (focus and selection as before) | | | | 2 | not run |
+| O7 | Copy Link on an AGENTS row, paste it in Notes, tap it with yebisu in the background: that terminal is in front | | | | 2 | not run |
+| O8 | The same with yebisu closed: it starts, connects as always, then shows the terminal | | | | 2 | not run |
+| O9 | Trackpad: Command held over a labelled link shows its address; a two-finger tap on a link shows the card | | | | 2 | not run |
+| O10 | A build with `YEBISU_MOD_FIXTURE=text`: touch and hold the link in the mod's text, lift, Open: Safari shows the card's address. A tap on the link opens nothing | | | | any | not run |
+| O11 | The same with a trackpad and hardware keyboard: Command held over the link shows its address, Command and click opens it, a two-finger tap shows the card; Command and a finger tap shows the card | | | | any | not run |
 | O6 | A Herdr 1 pane behaves as before (the daemon's `pane.link.resolve`) | | | | 1 | not run |

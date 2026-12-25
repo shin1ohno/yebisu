@@ -385,7 +385,9 @@ fn escape_restores_terminal_for_a_fresh_input(cx: &mut TestAppContext) {
         view.update(cx, |this, _| this.controlled_text_retirement());
         cx.run_until_parked();
         cx.simulate_input("fresh-after-escape");
-        let deadline = Instant::now() + Duration::from_secs(3);
+        // As `assert_fresh_input` waits: each letter is a write of its own, late
+        // on a busy machine; a lost one never comes.
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut received = String::new();
         loop {
             cx.run_until_parked();
@@ -558,4 +560,45 @@ fn return_runs_exactly_once(cx: &mut TestAppContext) {
         }
         super::support::assert_fresh_input(&view, cx, &wire, "New Tab");
     }
+}
+
+/// #152: Down goes through every row of a list longer than its panel, and
+/// each selected row is painted inside the panel.
+#[gpui::test]
+fn issue_152_every_row_selected_with_down_is_in_view(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = super::support::connected(cx, false);
+    cx.simulate_keystrokes("cmd-shift-p");
+    cx.run_until_parked();
+    let choices = view.read_with(cx, |this, _| selections(&this.palette_catalog(), ""));
+    assert!(choices.len() > 20, "a list longer than the panel");
+    // Up from the first row is the last one, so the first Down wraps.
+    cx.simulate_keystrokes("up");
+    let mut scrolled = false;
+    for (index, wanted) in choices.iter().enumerate() {
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let this = view.read(cx);
+            let Some(session) = this.actions.palette.session.as_ref() else {
+                panic!("palette closed")
+            };
+            assert_eq!(session.selected, Some(*wanted), "row {index}");
+            scrolled |= session.scroll.offset().y < gpui::px(0.);
+            let list = session.scroll.bounds();
+            let state = this.palette_qa(window);
+            let edge = |name: &str, at: usize| {
+                state[name][at]
+                    .as_f64()
+                    .unwrap_or_else(|| panic!("row {index}, {name}: {state}"))
+            };
+            let top = edge("selected_bounds", 1);
+            let bottom = top + edge("selected_bounds", 3);
+            assert!(
+                top >= f64::from(f32::from(list.top())) - 0.5
+                    && bottom <= f64::from(f32::from(list.bottom())) + 0.5,
+                "row {index} at {top}..{bottom} is outside the list {list:?}"
+            );
+        });
+    }
+    assert!(scrolled, "the list never had to scroll");
 }

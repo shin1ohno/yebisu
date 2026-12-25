@@ -1,9 +1,10 @@
 //! L9: the Mods status item and overlay (Q3). Owner: L9.
 //!
-//! Mods shows in the status bar only while L0 has withdrawn a requested,
-//! version-matched mod region; a region with a mismatched version is absent,
-//! not withdrawn, and never counts (q1). Tapping Mods lists the withdrawn
-//! regions in overlay O (ModsMax.dc.html, SplitHalf.dc.html).
+//! Mods shows in the status bar while the host has a mod, or while L0 has
+//! withdrawn a requested, version-matched mod region; a region with a
+//! mismatched version is absent, not withdrawn, and never counts (q1).
+//! Tapping Mods lists the mods (`mods_list.rs`) and the withdrawn regions in
+//! overlay O (ModsMax.dc.html, SplitHalf.dc.html).
 use super::{
     style::{color, metric, radius, text, weight},
     tab_row::icons::Icon,
@@ -79,12 +80,21 @@ pub(crate) fn mods_overlay_rows(withdrawn: &[Region]) -> Vec<String> {
 }
 
 impl Smoke {
+    /// The words of the Mods item, if it shows.
+    pub(super) fn mods_words(&self, withdrawn: usize) -> Option<String> {
+        let here = || (!self.mod_entries().is_empty()).then(|| "Mods".to_owned());
+        mods_item(withdrawn).or_else(here)
+    }
+
     pub(super) fn render_mods_status(
         &self,
         withdrawn: &[Region],
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let label = mods_accessibility_label(withdrawn)?;
+        let label = match mods_accessibility_label(withdrawn) {
+            Some(label) => label,
+            None => self.mods_words(0)?,
+        };
         Some(
             div()
                 .id("shell-status-mods")
@@ -100,22 +110,24 @@ impl Smoke {
                 .text_color(rgb(color::MUTED))
                 .child(Icon::Mods.muted())
                 .child("Mods")
-                .child(
-                    div()
-                        .debug_selector(|| "shell-status-mods-count".into())
-                        .min_w(px(MODS_BADGE_SIZE))
-                        .h(px(MODS_BADGE_SIZE))
-                        .px_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(radius::CONTROL))
-                        .bg(rgb(color::SLATE))
-                        .text_color(rgb(color::TEXT))
-                        .text_points(text::SMALL)
-                        .font_weight(weight::BOLD)
-                        .child(withdrawn.len().to_string()),
-                )
+                .when(!withdrawn.is_empty(), |item| {
+                    item.child(
+                        div()
+                            .debug_selector(|| "shell-status-mods-count".into())
+                            .min_w(px(MODS_BADGE_SIZE))
+                            .h(px(MODS_BADGE_SIZE))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(radius::of(radius::CONTROL))
+                            .bg(rgb(color::SLATE))
+                            .text_color(rgb(color::TEXT))
+                            .text_points(text::SMALL)
+                            .font_weight(weight::BOLD)
+                            .child(withdrawn.len().to_string()),
+                    )
+                })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle_mods_overlay();
                     cx.notify();
@@ -134,14 +146,24 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let cover = self.render_mod_cover(window, cx);
+        // The dock and the cover are built by now.
+        self.settle_mod_region(window, cx);
         if !self.shell.fit.mods_open {
-            return None;
+            return cover;
         }
-        let withdrawn = self.frame_layout(window).withdrawn;
-        // The list closes by itself once every region fits again.
-        if withdrawn.is_empty() {
+        let mut withdrawn = self.withdrawn_mod_regions(window);
+        let count = withdrawn.len();
+        let fits = !withdrawn.contains(&Region::M2);
+        let mods = self.render_mod_rows(fits, cx);
+        // The list closes by itself once it has nothing to say.
+        if withdrawn.is_empty() && mods.is_empty() {
             self.shell.fit.mods_open = false;
-            return None;
+            return cover;
+        }
+        if !mods.is_empty() {
+            // The mods' own rows say it.
+            withdrawn.retain(|region| *region != Region::M2);
         }
         let width =
             DIALOG_WIDTH.min((f32::from(window.viewport_size().width) - OVERLAY_MARGIN).max(0.0));
@@ -155,6 +177,7 @@ impl Smoke {
                 .flex()
                 .items_center()
                 .justify_center()
+                .occlude()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.shell.fit.mods_open = false;
                     cx.notify();
@@ -167,7 +190,7 @@ impl Smoke {
                         .flex_col()
                         .gap_1()
                         .p(px(metric::SIDE))
-                        .rounded(px(radius::RAIL_ITEM))
+                        .rounded(radius::of(radius::RAIL_ITEM))
                         .bg(rgb(color::SURFACE))
                         .border_1()
                         .border_color(rgb(color::RAISED))
@@ -175,8 +198,9 @@ impl Smoke {
                         .child(
                             div()
                                 .text_points(text::NAME)
-                                .child(mods_item(withdrawn.len()).unwrap_or_default()),
+                                .child(mods_item(count).unwrap_or_else(|| "Mods".into())),
                         )
+                        .children(mods)
                         .children(rows.into_iter().map(|row| {
                             div()
                                 .text_points(text::NAME)

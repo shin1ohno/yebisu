@@ -68,20 +68,32 @@ fn connection_phase(phase: AppLifecyclePhase, on_mac: bool) -> AppLifecyclePhase
 impl Smoke {
     pub(crate) fn lifecycle(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
         // An iPad's Background holds the links for a grace, as Inactive.
+        self.copies.lifecycle(connection_phase(phase, self.on_mac));
+        self.clipboard_reads.lifecycle(phase);
         let entered = self.enter_grace(phase, connection_phase(phase, self.on_mac), cx);
         let connections = entered.connections;
+        crate::shell::swipe::motion::reduce_motion_at(phase, cx);
         // An inactive scene (app switcher, Control Center) may never deliver
-        // the finger's end: drop a claimed touch range without copying. Here,
-        // since `lifecycle_inner` returns early while suspended.
+        // the end of a touch or a key press: a range still being dragged goes
+        // without copying, and nothing repeats
+        // (`terminal_controls/unfinished.rs`). Here, since `lifecycle_inner`
+        // returns early while suspended.
         if phase != AppLifecyclePhase::Active && phase != AppLifecyclePhase::Foreground {
-            self.abort_touch_selection(cx);
+            self.end_unfinished_presses(cx);
         }
+        self.actions.away_at = Some(cx.background_executor().now());
         self.input_transition(|this| this.lifecycle_inner(phase, connections, cx));
+        if phase == AppLifecyclePhase::Active {
+            self.terminal.session_returned();
+        }
         // Outside `lifecycle_inner`: its early return for a second Background
         // or a Disconnected while already suspended must not skip the flush.
         self.flush_before_suspension(phase);
+        self.launch_lifecycle(phase);
         // Outside it as well, so that early return cannot keep the display lit.
         self.keep_awake.lifecycle(phase);
+        self.pane_map_lifecycle(phase);
+        self.mods_lifecycle(phase);
         // And so it cannot keep a port forward listening off screen.
         self.forwards_lifecycle(connections);
         if let Some(reopen) = entered.held {
@@ -203,6 +215,8 @@ impl Smoke {
                     && self.terminal.open
                     && !self.terminal.reconnect.parked
                     && self.terminal.reconnect.automatic
+                    && (!self.launch.guard.holds()
+                        || crate::shell::demo::is(&self.terminal.reconnect.target))
                     && self.terminal.live.version_mismatch.get().is_none()
                 {
                     self.connect_terminal(cx);

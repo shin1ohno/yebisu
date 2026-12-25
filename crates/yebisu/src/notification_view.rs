@@ -45,6 +45,7 @@ pub(crate) struct State {
     pub toast: Option<Toast>,
     posted: VecDeque<Posted>,
     waiting: VecDeque<(Event, TargetContext)>,
+    repeats: repeats::Repeats,
     sound: Option<notifications::sound::Service>,
     sound_context: Option<TargetContext>,
     session: String,
@@ -112,6 +113,7 @@ impl Default for State {
             toast: None,
             posted: VecDeque::new(),
             waiting: VecDeque::new(),
+            repeats: Default::default(),
             sound: None,
             sound_context: None,
             session,
@@ -126,6 +128,7 @@ impl State {
     pub fn pause_foreground(&mut self) {
         self.toast = None;
         self.waiting.clear();
+        self.repeats.clear_spares();
         if let Some(sound) = &self.sound {
             sound.cancel();
         }
@@ -173,6 +176,7 @@ impl State {
         self.toast = None;
         self.sound_context = None;
         self.waiting.clear();
+        self.repeats.clear_spares();
         if let Some(sound) = &self.sound {
             sound.cancel();
         }
@@ -212,6 +216,7 @@ impl State {
         target: TargetContext,
         active: std::sync::Arc<std::sync::atomic::AtomicBool>,
         inbox: std::sync::Arc<std::sync::Mutex<crate::live::Live>>,
+        told: bool,
     ) {
         let now = Instant::now();
         if now.saturating_duration_since(event.received) >= notifications::MAX_AGE {
@@ -257,6 +262,8 @@ impl State {
                 self.fail(Failure::Inactive);
                 return;
             }
+            // The Inbox's banner names the agent (shell/inbox/banner.rs).
+            Route::Toast if told => return,
             _ => {}
         }
         let Some(sequence) = self.sequence.checked_add(1) else {
@@ -318,6 +325,31 @@ impl State {
             }
             self.set_status("Notifications: OS submission pending");
         }
+    }
+    /// Posts `title` to the system without any host text; returns its tag.
+    pub(crate) fn post_plain(&mut self, title: &'static str) -> String {
+        self.sequence = self.sequence.wrapping_add(1);
+        let tag = format!("yebisu-{}-inbox-{}", self.session, self.sequence);
+        let (sender, epoch) = (self.sender.clone(), self.epoch);
+        #[cfg(target_os = "ios")]
+        herdr_uikit::post_notification_when(
+            SystemNotification {
+                tag: tag.clone().into(),
+                title: title.into(),
+                body: "Open current status in yebisu".into(),
+                actions: vec![],
+            },
+            || true,
+            move |result| {
+                let _ = sender.try_send((epoch, result.map_err(|_| Failure::Native)));
+            },
+        );
+        #[cfg(not(target_os = "ios"))]
+        {
+            let _ = title;
+            let _ = sender.try_send((epoch, Err(Failure::Native)));
+        }
+        tag
     }
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
@@ -431,11 +463,18 @@ impl Smoke {
             let generation = terminal.link.generation;
             for event in terminal.live.notifications.pending.drain(..) {
                 let target = event.context(host.clone(), herdr, generation);
-                events.push((event, target));
+                events.push((event, target, terminal.link.trust));
             }
         }
         let mut changed = !events.is_empty();
-        for pair in events {
+        for (event, target, dialed) in events {
+            let new = self.notifications.repeats.first(
+                event,
+                target,
+                (&self.setup.accounts, dialed),
+                Instant::now(),
+            );
+            let Some(pair) = new else { continue };
             if self.notifications.waiting.len() >= notifications::LIMIT {
                 self.notifications.waiting.pop_front();
                 self.notifications.fail(Failure::Overflow);
@@ -471,8 +510,22 @@ impl Smoke {
             };
             changed = true;
             match valid {
-                Ok((active, inbox)) => self.notifications.submit(event, target, active, inbox),
-                Err(error) => self.notifications.fail(error),
+                Ok((active, inbox)) => {
+                    use sheprd_client::protocol::SemanticNotificationKind as Kind;
+                    let told = matches!(event.kind, Kind::NeedsAttention | Kind::Finished)
+                        && target.herdr == crate::shell::HerdrKind::Herdr1
+                        && (target.pane.as_deref())
+                            .is_some_and(|pane| self.inbox_tells_of(&target.host, pane));
+                    self.notifications
+                        .submit(event, target, active, inbox, told);
+                }
+                Err(error) => {
+                    let accounts = &self.setup.accounts;
+                    match self.notifications.repeats.spare(&event, &target, accounts) {
+                        Some(spare) => kept.push_back(spare),
+                        None => self.notifications.fail(error),
+                    }
+                }
             }
         }
         self.notifications.waiting = kept;
@@ -482,6 +535,9 @@ impl Smoke {
         }
     }
     pub(crate) fn open_notification(&mut self, tag: &str, action: bool, cx: &mut Context<Self>) {
+        if !action && self.open_posted_banner(tag, cx) {
+            return;
+        }
         let local = chrono::Local::now();
         self.open_notification_at(
             tag,
@@ -561,6 +617,7 @@ impl Smoke {
             self.select_host_kind(&target.host, target.herdr);
             self.terminal.input.detach();
             self.terminal.navigating = Some(navigation);
+            self.show_only_terminal();
             Ok(())
         })();
         if let Err(error) = result {
@@ -588,12 +645,14 @@ impl Smoke {
         let controls: Vec<AnyElement> = Vec::new();
         // Nothing to show: draw nothing, so no filled box sits over the terminal.
         if !overlay_needed(
-            self.notifications.toast.is_some(),
+            self.notifications.toast.is_some() || self.has_banners(),
             status,
             !controls.is_empty(),
         ) {
             return div().absolute().size_0().into_any_element();
         }
+        let plain =
+            self.notifications.toast.is_some() || !status.is_empty() || !controls.is_empty();
         let mut panel = div()
             .debug_selector(|| "notification-panel".into())
             .absolute()
@@ -602,8 +661,13 @@ impl Smoke {
             // L9: overlay O's toast width, 340 shrunk to the window width − 32.
             .max_w(self.toast_max_width(window))
             .p_2()
-            .bg(rgb(0x3b4252))
-            .text_color(rgb(0xeceff4));
+            .when(plain, |panel| panel.bg(rgb(0x3b4252)))
+            .text_color(rgb(0xeceff4))
+            .when(self.has_banners(), |panel| {
+                panel
+                    .w(self.toast_max_width(window))
+                    .children(self.render_banners(cx))
+            });
         if let Some(toast) = &self.notifications.toast {
             let tag = toast.tag.clone();
             panel = panel.child(
@@ -630,6 +694,8 @@ impl Smoke {
         panel.children(controls).into_any_element()
     }
 }
+
+mod repeats;
 
 #[cfg(test)]
 mod tests;

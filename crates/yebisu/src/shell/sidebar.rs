@@ -17,12 +17,18 @@ use std::{
 
 pub(crate) mod agent_icon;
 pub(crate) mod agent_menu;
+mod agent_row;
+pub(crate) mod family_rows;
 pub(crate) mod forward_row;
+pub(crate) mod grouping;
 pub(crate) mod icons;
 pub(crate) mod long_press;
+mod marks;
 pub(crate) mod model;
-mod pins;
+pub(crate) mod pins;
+mod section;
 pub(crate) mod target;
+pub(crate) mod terminals;
 pub(crate) mod view;
 
 /// AGENTS row height in points (SidebarSpec 5).
@@ -45,18 +51,28 @@ pub(crate) struct SidebarState {
     /// Settings › Sidebar as stored (Wave 0a): the settings sheet writes it
     /// through `apply_settings`, a load sets it, the sidebar draws by it.
     pub(crate) density: crate::settings::sidebar_density::SidebarDensity,
+    /// The Hosts / Inbox switch as stored (docs/parity.md).
+    pub(crate) view: crate::settings::sidebar_view::SidebarView,
+    /// The headings of AGENTS, and HOSTS folded by its own, as stored.
+    pub(crate) agent_groups: crate::settings::agent_groups::AgentGroups,
+    pub(crate) hosts_folded: bool,
+    revealed: Option<section::Shown>,
     /// Saved Hosts order (L7's Hosts list); hosts not in it follow by name.
     pub(crate) host_order: Vec<String>,
     /// The open long-press menu of a host or space row (L6, Q8).
     pub(crate) long_press: Option<long_press::LongPressMenu>,
     /// The open Close Space confirmation (#231).
     pub(crate) close_confirm: Option<super::space_close::CloseConfirm>,
+    /// The named groups of spaces (#1136).
+    pub(crate) groups: super::space_groups::SpaceGroups,
     order: RefCell<ReceiveOrder>,
     collapsed_hosts: BTreeSet<String>,
     selected_host: String,
     pins: RefCell<pins::Pins>,
     pin_store: pins::Store,
-    agent_menu: Option<agent_menu::AgentMenu>,
+    pub(in crate::shell) agent_menu: Option<agent_menu::AgentMenu>,
+    /// The agents whose helpers are folded away (`family_rows.rs`).
+    pub(in crate::shell) folded: BTreeSet<AgentIdentity>,
 }
 
 #[derive(Debug, Default)]
@@ -84,6 +100,14 @@ pub(crate) struct Observed {
 }
 
 impl SidebarState {
+    /// Closes a row's open menu or its Close Space question.
+    pub(crate) fn dismiss_menus(&mut self) {
+        self.long_press = None;
+        self.agent_menu = None;
+        self.close_confirm = None;
+        self.groups.close_menu();
+    }
+
     pub(super) fn host_collapsed(&self, host: &str) -> bool {
         self.collapsed_hosts.contains(host)
     }
@@ -103,8 +127,10 @@ impl SidebarState {
     pub(crate) fn forget_host(&mut self, host: &str) {
         self.forget(host, HerdrKind::Herdr1);
         self.forget(host, HerdrKind::Herdr2);
+        self.groups.forget_host(host);
         self.collapsed_hosts.remove(host);
         self.host_order.retain(|saved| saved != host);
+        self.folded.retain(|id| id.host != host);
         if self.selected_host == host {
             self.selected_host.clear();
         }
@@ -120,17 +146,36 @@ impl SidebarState {
         }
     }
 
-    pub(super) fn sidebar_row_height(&self, base: f32) -> f32 {
+    pub(crate) fn sidebar_row_height(&self, base: f32) -> f32 {
         use crate::settings::sidebar_density::SidebarDensity;
+        let scale = super::text_size::interface_scale();
         // SidebarSpec.dc.html:27–30 defines Dense. Roomy adds one 8 pt gap.
         match self.density {
-            SidebarDensity::Dense => row_height(base, 1.),
-            SidebarDensity::Roomy => row_height(base, 1.) + super::style::metric::INLINE_GAP,
+            SidebarDensity::Dense => row_height(base, scale),
+            SidebarDensity::Roomy => row_height(base, scale) + super::style::metric::INLINE_GAP,
         }
     }
 
+    /// Closes the row menus: the rows they were opened for change.
+    pub(crate) fn close_menus(&mut self) {
+        self.long_press = None;
+        self.agent_menu = None;
+    }
+
     pub(crate) fn is_agent_pinned(&self, id: &AgentIdentity, boot: &str) -> bool {
-        self.pins.borrow().index(id, boot).is_some()
+        self.pin_index(id, boot).is_some()
+    }
+
+    /// What the Herdr 2 sessions said last about their terminals.
+    pub(crate) fn take_core_pins(&self, cores: BTreeMap<(String, String), pins::CorePins>) {
+        if let Ok(mut pins) = self.pins.try_borrow_mut() {
+            pins.take_cores(cores);
+        }
+    }
+
+    /// An agent's place among the pins, newest first; `None` when unpinned.
+    pub(crate) fn pin_index(&self, id: &AgentIdentity, boot: &str) -> Option<usize> {
+        self.pins.borrow().index(id, boot)
     }
 
     /// Records one snapshot of a connection (see `ReceiveOrder::observe`).
@@ -326,4 +371,4 @@ pub(crate) fn row_height(base: f32, text_scale: f32) -> f32 {
 
 #[cfg(test)]
 #[path = "sidebar_tests.rs"]
-mod tests;
+pub(crate) mod tests;

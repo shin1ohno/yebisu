@@ -35,6 +35,13 @@ impl Smoke {
             .count()
     }
 
+    /// The host of each agent on the rail.
+    #[cfg(all(test, not(target_os = "ios")))]
+    pub(crate) fn rail_agent_hosts(&self) -> Vec<String> {
+        let items = self.rail_agent_items();
+        items.into_iter().map(|item| item.host).collect()
+    }
+
     pub(super) fn rail_agent_items(&self) -> Vec<RailItem> {
         let state = &self.shell.sidebar;
         let mut hosts = sources(
@@ -45,6 +52,7 @@ impl Smoke {
             ),
             self.rail_core_hosts(),
         );
+        self.same_host_folds().apply(&mut hosts);
         if state.host_order.is_empty() {
             order_hosts(&mut hosts, &self.setup.hosts);
         }
@@ -64,7 +72,7 @@ impl Smoke {
                     herdr: id.kind,
                     status: Some(line.row.status),
                     connected: true,
-                    current: false,
+                    current: self.agent_in_front(&id),
                     pinned: state.is_agent_pinned(&id, &host.boot),
                     needs: 0,
                     error: 0,

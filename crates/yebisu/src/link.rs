@@ -7,6 +7,10 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
+pub(crate) mod escape;
+/// The status of a link until its first event.
+pub(crate) const CONNECTING: &str = "Connecting…";
+
 /// The next connection generation. One counter for every view of every
 /// host, so no two connections of the process share a generation: a key
 /// copy, a navigation or a callback of one never matches another's
@@ -17,9 +21,17 @@ fn next_generation() -> u64 {
     NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
+fn trust_now() -> Option<u64> {
+    let revisions = crate::host_settings::authority::owner().revisions();
+    revisions.ok().map(|(_, trust)| trust)
+}
+
 pub(crate) struct Link {
     pub notification_active: Arc<AtomicBool>,
     pub generation: u64,
+    /// The trust revision before this connection was dialed: the pins it is
+    /// checked against are those or newer ones. `None`: unknown.
+    pub trust: Option<u64>,
     pub stop_reason: Arc<OnceLock<sheprd_client::VersionMismatch>>,
     pub reader: Option<JoinHandle<()>>,
     retired_readers: Vec<JoinHandle<()>>,
@@ -40,6 +52,7 @@ impl Default for Link {
         Self {
             notification_active: Arc::new(AtomicBool::new(true)),
             generation: 0,
+            trust: trust_now(),
             stop_reason: live.version_mismatch.clone(),
             published_epoch: live.published_epoch.clone(),
             reader: None,
@@ -84,10 +97,11 @@ impl Link {
             self.retired_readers.push(reader);
         } // Never join on the UI thread.
         self.generation = next_generation();
+        self.trust = trust_now();
         let mut live = Live::default();
         live.version_mismatch = self.stop_reason.clone();
         self.published_epoch = live.published_epoch.clone();
-        live.status = "Connecting…".into();
+        live.status = CONNECTING.into();
         live.dirty = true;
         self.inbox = Arc::new(Mutex::new(live));
         self.drained = Arc::new(AtomicBool::new(false));
@@ -174,13 +188,32 @@ impl Link {
         }
         live.dirty = false;
         let clipboard = std::mem::take(&mut live.clipboard);
+        let clipboard_asks = std::mem::take(&mut live.clipboard_asks);
         let notifications = std::mem::take(&mut live.notifications.pending);
         let failure = live.notifications.failure.take();
         let mut result = live.clone();
         result.notifications.pending = notifications;
         result.notifications.failure = failure;
         result.clipboard = clipboard;
+        result.clipboard_asks = clipboard_asks;
         Some(result)
+    }
+    /// Drops the copies nobody took yet; false while the reader holds the
+    /// mailbox.
+    pub fn drop_copies(&self) -> bool {
+        let Ok(mut live) = self.inbox.try_lock() else {
+            return false;
+        };
+        live.drop_clipboard();
+        true
+    }
+    /// Drops the requests for the clipboard nobody took yet, as `drop_copies`.
+    pub fn drop_asks(&self) -> bool {
+        let Ok(mut live) = self.inbox.try_lock() else {
+            return false;
+        };
+        live.clipboard_asks.clear();
+        true
     }
     pub fn current(&self, generation: u64) -> bool {
         self.generation == generation
@@ -208,12 +241,40 @@ impl Drop for Link {
     }
 }
 
+/// Adds the typed text `next` to `last`, so that a fast run of letters waits as
+/// one event. A control character stays its own event: programs read a Return
+/// inside a run of text as a pasted line break.
+pub(crate) fn join_typed(
+    last: &mut sheprd_client::protocol::ClientPaneInputEvent,
+    next: &sheprd_client::protocol::ClientPaneInputEvent,
+) -> bool {
+    use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
+    let (TextCommit(last), TextCommit(next)) = (last, next) else {
+        return false;
+    };
+    let plain = |text: &str| !text.contains(char::is_control);
+    let joins = plain(last) && plain(next);
+    if joins {
+        last.push_str(next);
+    }
+    joins
+}
+
+/// The most events, and the most bytes of typed text, a `HeldInput` keeps.
+const HELD_EVENTS: usize = 64;
+pub(crate) const HELD_TEXT: usize = 16 * 1024;
+
 /// P4 input queue: a bounded FIFO tied to a boot and Pane/Popup, never replayed.
+/// Text typed in a row shares one slot, so a snippet that a text expander or
+/// dictation types one character at a time does not use up the slots.
 #[allow(dead_code)]
 pub(crate) struct HeldInput {
     pub boot: String,
     pub target: crate::terminal::InputTarget,
     fifo: std::collections::VecDeque<sheprd_client::protocol::ClientPaneInputEvent>,
+    /// Something was refused, so nothing more is taken until what waits has
+    /// left: a Return after a hole in the text would run another command.
+    refused: bool,
 }
 #[allow(dead_code)]
 impl HeldInput {
@@ -222,14 +283,58 @@ impl HeldInput {
             boot,
             target,
             fifo: Default::default(),
+            refused: false,
         }
     }
     pub fn push(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
-        if self.fifo.len() >= 64 {
+        self.refused = (self.refused && !self.fifo.is_empty()) || !self.hold(event);
+        !self.refused
+    }
+    /// Holds every event of `run`, which its maker bounds, or none when
+    /// something waits already.
+    pub fn push_run(
+        &mut self,
+        run: impl IntoIterator<Item = sheprd_client::protocol::ClientPaneInputEvent>,
+    ) -> bool {
+        if !self.fifo.is_empty() {
+            return false;
+        }
+        self.refused = false;
+        self.fifo.extend(run);
+        true
+    }
+    fn hold(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
+        use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
+        if let TextCommit(text) = &event {
+            let held: usize = self
+                .fifo
+                .iter()
+                .map(|event| match event {
+                    TextCommit(text) => text.len(),
+                    _ => 0,
+                })
+                .sum();
+            if held > 0 && held + text.len() > HELD_TEXT {
+                return false;
+            }
+        }
+        if self
+            .fifo
+            .back_mut()
+            .is_some_and(|last| join_typed(last, &event))
+        {
+            return true;
+        }
+        if self.fifo.len() >= HELD_EVENTS {
             return false;
         }
         self.fifo.push_back(event);
         true
+    }
+    /// Puts back the event `pop` just gave, which the connection had no room
+    /// for. It is still the oldest.
+    pub fn put_back(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) {
+        self.fifo.push_front(event);
     }
     pub fn is_empty(&self) -> bool {
         self.fifo.is_empty()
@@ -302,7 +407,10 @@ impl Link {
                 handle.send_popup_input(&destination.boot, id, [event])
             }
         }
-        .map_err(|e| crate::Error::Ssh(e.to_string()))
+        .map_err(|error| match error {
+            sheprd_client::Error::Full => crate::Error::InputQueueFull,
+            error => crate::Error::Ssh(error.to_string()),
+        })
     }
 
     /// Wheel input for `pane`, which need not be the focused pane. The

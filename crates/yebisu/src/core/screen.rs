@@ -1,5 +1,6 @@
 use super::{
     pane_tree::{self, Layout, Node},
+    pictures::Item,
     store::Saved,
 };
 use crate::shell::herdr2_frame::panes::{PaneRect, tree_lines};
@@ -7,6 +8,7 @@ use crate::{
     layout::{PaneMode, herdr2_pane_mode},
     live::Live,
     shell::single_pane::ColumnMetrics,
+    terminal_painter::PlacedReady,
 };
 use sheprd_backend::{FrameData, KeyReporting, ScrollPosition, Size, SurfaceUpdate};
 use sheprd_client::protocol::{
@@ -20,11 +22,18 @@ pub(super) struct Screen {
     pub frame: Option<FrameData>,
     pub keys: KeyReporting,
     pub ended: bool,
+    /// The program's exit code, when the stream's end gave one.
+    pub exit_code: Option<i32>,
+    /// The terminal could not be attached; `frame` says so. `ended` is set
+    /// too: the pane reads nothing and takes no input.
+    pub absent: bool,
     pub title: Option<String>,
     /// Where the view is in the terminal's history (issue #137 PR 6).
     pub scroll: Option<ScrollPosition>,
     /// Whether the program reads the mouse, so the wheel reaches it.
     pub mouse_reporting: bool,
+    /// The pictures its program printed, in its own cells.
+    pub pictures: Arc<[Item]>,
 }
 impl Screen {
     pub fn apply(&mut self, update: SurfaceUpdate) {
@@ -49,17 +58,78 @@ impl Screen {
             SurfaceUpdate::KeyReporting(keys) => self.keys = keys,
             SurfaceUpdate::MouseReporting(on) => self.mouse_reporting = on,
             SurfaceUpdate::Scroll(position) => self.scroll = Some(position),
-            SurfaceUpdate::Ended(_) => self.ended = true,
+            SurfaceUpdate::Ended(exit) => {
+                self.ended = true;
+                self.exit_code = exit.code;
+            }
             SurfaceUpdate::Title(title) => {
                 self.title = (!title.trim().is_empty()).then_some(title);
             }
             _ => {}
         }
     }
+
+    /// The pane of the terminal `address`, which could not be attached.
+    pub fn absent(address: &str, size: Size) -> Self {
+        // One cell a character: a name the host chose, in ASCII only.
+        let first = match super::other_machine(address) {
+            Some((machine, _)) => {
+                let name = machine.chars().filter(char::is_ascii_graphic);
+                format!("{} is not reachable", name.take(40).collect::<String>())
+            }
+            None => "This terminal did not open".into(),
+        };
+        let lines = [first.as_str(), "", "Trying again by itself"];
+        let (width, height) = (size.cols(), size.rows());
+        let cells = (0..usize::from(height) * usize::from(width)).map(|at| {
+            let (row, column) = (at / usize::from(width), at % usize::from(width));
+            let symbol = lines.get(row).and_then(|line| line.chars().nth(column));
+            CellData {
+                symbol: symbol.unwrap_or(' ').to_string(),
+                ..blank()
+            }
+        });
+        Self {
+            frame: Some(FrameData {
+                width,
+                height,
+                cells: cells.collect(),
+                cursor: None,
+                hyperlinks: vec![],
+                graphics: vec![],
+            }),
+            ended: true,
+            absent: true,
+            ..Self::default()
+        }
+    }
+
+    /// The terminal is attached again: its next frame replaces the last.
+    pub fn rejoined(&mut self) {
+        *self = Self {
+            frame: self.frame.take(),
+            title: self.title.take(),
+            pictures: std::mem::take(&mut self.pictures),
+            ..Self::default()
+        };
+    }
 }
-/// A tab's panes as drawn in one frame: the tree's cell layout, and whether
-/// one pane takes the whole frame.
+
+fn blank() -> CellData {
+    CellData {
+        symbol: " ".into(),
+        fg: 0,
+        bg: 0,
+        modifier: 0,
+        skip: false,
+        hyperlink: None,
+    }
+}
+
+/// A tab's panes as drawn in one frame: the frame's size, the tree's cell
+/// layout, and whether one pane takes the whole frame.
 pub(super) struct Arranged {
+    pub(super) frame: Size,
     pub(super) layout: Layout,
     pub(super) single: bool,
 }
@@ -75,11 +145,52 @@ pub(super) struct Arranged {
 /// neighbours (plan v2 7.14), so this rule, the size sent and the rect drawn
 /// agree. A frame too small to hold the panes and their lines is one pane.
 pub(super) fn arrange(size: Size, saved: &Saved, column: Option<ColumnMetrics>) -> Arranged {
+    watched(saved, column).unwrap_or_else(|| fitted(size, saved, column))
+}
+
+/// The layout of a tab that keeps the size it has on the computer: every
+/// pane at its own size, or the drawn pane alone where one pane is drawn at
+/// a time. `None` for a tab of this iPad's size.
+fn watched(saved: &Saved, column: Option<ColumnMetrics>) -> Option<Arranged> {
+    let sizes = saved.watched.as_ref()?;
+    let count = saved.ids.len();
+    let narrow = column.is_some_and(|column| {
+        herdr2_pane_mode(column.width, count, column.focus_only) == PaneMode::Single
+    });
+    let tree = saved.layout()?;
+    let shared = (count > 1 && !saved.zoomed && !saved.protected && !narrow)
+        .then(|| pane_tree::natural(&tree, sizes))
+        .flatten();
+    if let Some(natural) = shared {
+        return Some(Arranged {
+            frame: Size::new(natural.cols, natural.rows).ok()?,
+            layout: natural.layout,
+            single: false,
+        });
+    }
+    let alone = pane_tree::natural(&Node::leaf("-"), sizes.get(saved.active..=saved.active)?)?;
+    Some(Arranged {
+        frame: Size::new(alone.cols, alone.rows).ok()?,
+        layout: Layout {
+            rects: alone.layout.rects.repeat(count),
+            dividers: Vec::new(),
+            fits: true,
+        },
+        single: count > 1,
+    })
+}
+
+/// The layout of a tab that has this iPad's size.
+fn fitted(size: Size, saved: &Saved, column: Option<ColumnMetrics>) -> Arranged {
     let cell = column.map(|c| (c.cell_width, c.cell_height));
     let tree = saved.layout().unwrap_or_else(|| Node::leaf("-"));
     let layout = pane_tree::layout(&tree, size.cols(), size.rows(), cell);
     let single = is_single(size, saved, (&tree, &layout), column);
-    Arranged { layout, single }
+    Arranged {
+        frame: size,
+        layout,
+        single,
+    }
 }
 
 fn is_single(
@@ -108,6 +219,29 @@ fn is_single(
     })
 }
 
+/// The size to attach the tab with before any frame showed its panes: a
+/// split leaves room for their borders, which `size`, the view's guess
+/// without a frame, does not know (herdr-app #1276).
+pub(super) fn first_size(size: Size, saved: &Saved, column: Option<ColumnMetrics>) -> Size {
+    if saved.ids.len() < 2 || arrange(size, saved, column).single {
+        return size;
+    }
+    saved
+        .layout()
+        .zip(column)
+        .and_then(|(tree, column)| column.split_size(&tree))
+        .unwrap_or(size)
+}
+
+/// The fewest columns a terminal is given (issue 2141). In one column the
+/// emulator has no room for a wide character: it panics, or never ends.
+pub(super) const LEAST_COLUMNS: u16 = crate::terminal::LEAST_COLUMNS;
+
+/// The size `size` a terminal has, or the next one that it can be given.
+pub(super) fn wide(size: Size) -> crate::Result<Size> {
+    Ok(Size::new(size.cols().max(LEAST_COLUMNS), size.rows())?)
+}
+
 /// What to send each terminal of the tab (plan v2 6.3, Herdr 2): its own
 /// tree rect while the panes share the column, else the whole column for
 /// the drawn pane and `None` for the others, which keep the size they last
@@ -117,19 +251,20 @@ pub(super) fn sizes(
     saved: &Saved,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<Vec<Option<Size>>> {
-    let arranged = arrange(size, saved, column);
+    let arranged = fitted(size, saved, column);
     let count = saved.ids.len().max(1);
+    let drawn = wide(size)?;
     let sizes = (0..count)
         .map(|index| {
             if arranged.single {
-                return Ok((index == saved.active).then_some(size));
+                return Ok((index == saved.active).then_some(drawn));
             }
             let rect = arranged
                 .layout
                 .rects
                 .get(index)
                 .ok_or(crate::Error::CoreState)?;
-            Ok(Some(Size::new(rect.cols, rect.rows)?))
+            Ok(Some(wide(Size::new(rect.cols, rect.rows)?)?))
         })
         .collect::<crate::Result<Vec<_>>>()?;
     #[cfg(test)]
@@ -183,6 +318,15 @@ pub(super) fn pane_sizes(
 ) -> crate::Result<Vec<Option<Size>>> {
     sizes(size, &flat(count, vertical, active)?, column)
 }
+/// The view of a session with no tab to draw.
+pub(super) fn no_tabs(epoch: u64) -> Live {
+    let mut live = Live::default();
+    live.connected = true;
+    live.dirty = true;
+    live.status = "Herdr 2 · No tabs".into();
+    live.input_epoch = epoch;
+    live
+}
 pub(super) fn publish(
     screens: &[Screen],
     saved: &Saved,
@@ -215,18 +359,11 @@ pub(super) fn publish_for(
         arrange(size, &drawn, column)
     };
     let single = arranged.single;
-    let blank = CellData {
-        symbol: " ".into(),
-        fg: 0,
-        bg: 0,
-        modifier: 0,
-        skip: false,
-        hyperlink: None,
-    };
+    let size = arranged.frame;
     let mut frame = FrameData {
         width: size.cols(),
         height: size.rows(),
-        cells: vec![blank; usize::from(size.cols()) * usize::from(size.rows())],
+        cells: vec![blank(); usize::from(size.cols()) * usize::from(size.rows())],
         cursor: None,
         hyperlinks: vec![],
         graphics: vec![],
@@ -420,11 +557,13 @@ pub(super) fn publish_for(
         graphics: Default::default(),
     };
     let mut live = Live::default();
+    live.pictures = pictures(screens, saved, &rects, single);
     // The session's link, not its panes: a pane whose program ended keeps
     // its final screen and the session stays connected (input to that pane
     // is refused above, through `focused_pane_id`).
     live.connected = screens.iter().any(|s| s.frame.is_some() || s.ended);
     live.input_epoch = epoch;
+    live.watching = saved.watched.is_some();
     live.snapshot = Some(Arc::new(snapshot));
     live.surface = Some(Arc::new(surface));
     live.keyboard_report_all = screens
@@ -446,18 +585,68 @@ pub(super) fn publish_for(
             "Side by side"
         }
     );
-    let ended: Vec<_> = screens
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| s.ended)
-        .map(|(index, _)| (index + 1).to_string())
-        .collect();
-    if !ended.is_empty() {
-        live.status
-            .push_str(&format!(" · ended: {}", ended.join(", ")));
+    for (what, absent) in [("ended", false), ("not reachable", true)] {
+        let panes: Vec<_> = screens
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.ended && s.absent == absent)
+            .map(|(index, _)| (index + 1).to_string())
+            .collect();
+        if !panes.is_empty() {
+            live.status
+                .push_str(&format!(" · {what}: {}", panes.join(", ")));
+        }
     }
     live.dirty = true;
     live
+}
+
+/// The pictures of the drawn panes, each inside its pane.
+fn pictures(
+    screens: &[Screen],
+    saved: &Saved,
+    rects: &[PaneRect],
+    single: bool,
+) -> Arc<[PlacedReady]> {
+    let mut placed = Vec::new();
+    for (index, ((screen, rect), id)) in screens.iter().zip(rects).zip(&saved.ids).enumerate() {
+        if screen.pictures.is_empty() || (single && index != saved.active) {
+            continue;
+        }
+        let pane_id: Arc<str> = id.as_str().into();
+        for item in screen.pictures.iter() {
+            // Cells to the pane's edge that its terminal lacks stay blank.
+            let (cols, rows) = screen
+                .frame
+                .as_ref()
+                .map_or((0, 0), |frame| (frame.width, frame.height));
+            let clip = item.clip.unwrap_or(SurfaceRect {
+                x: 0,
+                y: 0,
+                width: cols,
+                height: rows,
+            });
+            placed.push(PlacedReady {
+                pane_id: pane_id.clone(),
+                image: item.picture.image.clone(),
+                at: [
+                    f32::from(rect.x) + item.left,
+                    f32::from(rect.y) + item.top,
+                    item.width,
+                    item.height,
+                ],
+                source: item.source,
+                clip: SurfaceRect {
+                    x: rect.x.saturating_add(clip.x),
+                    y: rect.y.saturating_add(clip.y),
+                    width: clip.width.min(rect.cols.saturating_sub(clip.x)),
+                    height: clip.height.min(rect.rows.saturating_sub(clip.y)),
+                },
+                z: item.z,
+            });
+        }
+    }
+    placed.into()
 }
 
 /// Whether a tree has a split inside a split.

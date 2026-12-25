@@ -57,6 +57,10 @@ pub(crate) mod color {
     /// No agent and no status, an unfocused pane's border, the Mods count
     /// badge (SidebarSpec.dc.html:38; Herdr2.dc.html:96; ModsMax.dc.html:192).
     pub(crate) const SLATE: u32 = 0x4c566a;
+    /// The dot of an agent that finished unseen, and the unread count. Not
+    /// from the canvas, which has no unread state: the official app's dot is
+    /// blue, and this is a blue of the palette the canvas uses (Nord 10).
+    pub(crate) const UNREAD: u32 = 0x5e81ac;
     /// A disabled menu item's text (Herdr2.dc.html:129).
     pub(crate) const DISABLED: u32 = 0x6c7480;
 }
@@ -106,11 +110,26 @@ pub(crate) mod tint {
         rgb: color::ACCENT,
         alpha: 0.38,
     };
+    /// What a text field paints under `selected` text, or as its caret when
+    /// nothing is selected: only the caret is solid, so text stays readable.
+    pub(crate) fn field_mark(selected: bool) -> gpui::Rgba {
+        if selected {
+            SELECTION.into()
+        } else {
+            gpui::rgb(color::ACCENT)
+        }
+    }
     /// Behind a sheet: `rgba(16,20,25,0.66)` (Settings.dc.html:22;
     /// AddHost.dc.html:27).
     pub(crate) const SHEET_SCRIM: Tint = Tint {
         rgb: color::BACKGROUND,
         alpha: 0.66,
+    };
+    /// Behind the compose sheet: light, so that the question an agent asks
+    /// stays readable while the person answers it.
+    pub(crate) const COMPOSE_SCRIM: Tint = Tint {
+        rgb: color::BACKGROUND,
+        alpha: 0.25,
     };
     /// Behind the Shortcuts popover, above the status bar:
     /// `rgba(16,20,25,0.45)` (Shortcuts.dc.html:20).
@@ -173,8 +192,26 @@ pub(crate) mod shadow {
     };
 }
 
-/// Corner radii.
+/// Corner radii as designed. Views draw them through [`radius::of`].
 pub(crate) mod radius {
+    use gpui::{Pixels, px};
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Settings › Display › Corners: 1 as designed, 0 square. The root sets
+        /// it before each frame, as `text_size` does its scale.
+        static FACTOR: Cell<f32> = const { Cell::new(1.0) };
+    }
+
+    pub(crate) fn set_factor(factor: f32) {
+        FACTOR.set(factor);
+    }
+
+    /// The radius this frame draws for one designed as `points`.
+    pub(crate) fn of(points: f32) -> Pixels {
+        px(points * FACTOR.get())
+    }
+
     /// Sheets (Settings.dc.html:24; AddHost.dc.html:29).
     pub(crate) const SHEET: f32 = 18.;
     /// The ... menu and the Shortcuts popover (Herdr2.dc.html:123;

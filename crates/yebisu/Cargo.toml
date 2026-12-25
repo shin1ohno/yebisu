@@ -21,6 +21,11 @@ herdr-ssh.workspace = true
 sheprd-client.workspace = true
 sheprd-core-client.workspace = true
 sheprd-backend.workspace = true
+# The fork emulator, already built through sheprd-core-client: a terminal
+# that is only looked at (core/observer.rs), Find in a Herdr 2 terminal's
+# history (core/find.rs, #89), and the pin test in
+# core/screen_tests/wrap.rs (#141).
+sheprd-terminal.workspace = true
 sheprd-commands.workspace = true
 sheprd-i18n.workspace = true
 serde_json.workspace = true
@@ -28,6 +33,15 @@ unicode-width.workspace = true
 tracing.workspace = true
 toml.workspace = true
 image.workspace = true
+# Skips to the next escape in terminal output (core/clipboard.rs); GPUI and the
+# emulator already build this version.
+memchr = "2"
+# Reads the host of a pressed address as a browser does
+# (terminal_links/localhost.rs); GPUI and the mod wire already build this version.
+url = "2"
+# Inflates images programs print, never past a given size (core/pictures/);
+# the lock file has this version for flate2.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The QA layer's pasteboard read-back digest (qa_ax_keys.rs); herdr-ssh already
 # builds this version for every target, so no new crate is compiled.
@@ -35,20 +49,29 @@ sha2 = "0.11"
 # Option E (#238): mod_view/ draws what this receiver adopts.
 yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true
+# Measures a mod's SVG before usvg, which already builds this version, reads it.
+roxmltree = "0.21.1"
+# Counts what drawing a mod's SVG takes; GPUI builds this version and features.
+usvg = { version = "0.46.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 # The ET client of Herdr 2 links (et/client.rs, docs/et-transport.md).
 yebisu-et = { path = "../yebisu-et" }
+# Pure logic of the inbox, swipes, pane map, compose, key bar and demo; the
+# browser demo runs the same crate.
+yebisu-parity = { path = "../yebisu-parity" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui.workspace = true
 # Named only to match the SDK's typed device-key errors in key_ops/provider.rs.
 sheprd-credentials.workspace = true
 herdr-uikit.workspace = true
+# The photo picker and dictation of the compose sheet.
+yebisu-native = { path = "../yebisu-native" }
 # Polls herdr-uikit's NativeSearchEvents (a futures::Stream) in shell/search.rs;
 # the same version and features herdr-uikit already builds.
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3", "tracing"] }
 objc2 = "0.6.4"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSString", "NSDictionary", "std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSProcessInfo", "NSString", "NSDictionary", "std"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UICommand", "UIEditMenuInteraction", "UIMenu", "UIMenuElement", "UIPasteboard", "std"] }
 
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
@@ -62,9 +85,6 @@ libc = { version = "0.2", optional = true }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
-# The fork emulator, already built through sheprd-core-client: the pin test
-# in core/screen_tests/wrap.rs feeds it the Herdr 2 fixture (#141).
-sheprd-terminal.workspace = true
 # A software P-256 key for the P15 reader's tests and receiving fixtures; the
 # version and features herdr-ssh's own tests build.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }

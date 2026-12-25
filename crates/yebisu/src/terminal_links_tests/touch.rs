@@ -8,7 +8,7 @@ use crate::{
     app::Smoke,
     terminal_links::{
         Refusal, qa,
-        touch::{Card, Phase, Proof},
+        touch::{Card, CardContext, Phase, Proof, ReadFrom},
     },
 };
 use gpui::{
@@ -31,6 +31,32 @@ pub(super) fn connected(
     let (view, cx, wire) = super::tap::connected(cx);
     activate(&view, cx);
     (view, cx, wire)
+}
+
+/// `connected` to a peer that answers each `pane.link.resolve` only after a
+/// release. A free peer may answer before the finger lifts: the app's own
+/// poll runs while the press is held, so the waiting card would be seen or
+/// not by chance.
+pub(super) fn connected_held(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Smoke>,
+    &mut VisualTestContext,
+    std::sync::mpsc::Receiver<sheprd_client::protocol::ClientMessage>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (client, wire, answers) =
+        crate::mock_peer::connect_links_held().unwrap_or_else(|e| panic!("peer: {e}"));
+    let (view, cx) = super::tap::shown(cx, client);
+    activate(&view, cx);
+    (view, cx, wire, answers)
+}
+
+/// Lets the held peer answer one more request.
+fn release(answers: &std::sync::mpsc::Sender<()>) {
+    answers
+        .send(())
+        .unwrap_or_else(|e| panic!("peer gone: {e}"));
 }
 
 pub(super) fn activate(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
@@ -94,6 +120,14 @@ pub(super) fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, name: &str)
     card(view, cx).unwrap_or_else(|| panic!("{name}: no card"))
 }
 
+/// What a pane's card was read from.
+pub(super) fn pane_context(card: &Card) -> &CardContext {
+    match &card.context {
+        ReadFrom::Pane(context) => context,
+        ReadFrom::Mod(link) => panic!("read from {link:?}"),
+    }
+}
+
 /// Polls as the app's timer does until the card leaves Resolving.
 pub(super) fn settle_card(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let deadline = Instant::now() + Duration::from_secs(6);
@@ -148,9 +182,10 @@ fn t1_touch_and_hold_then_open_opens_an_osc8_target(cx: &mut TestAppContext) {
 /// preview, which fills it with the whole address and never opens it.
 #[gpui::test]
 fn t1_t6_a_wrapped_address_is_previewed_then_opened_only_on_confirmation(cx: &mut TestAppContext) {
-    let (view, cx, wire) = connected(cx);
+    let (view, cx, wire, answers) = connected_held(cx);
     let shown = show(&view, cx, "wrapped");
     assert_eq!(shown.phase(), Phase::Resolving);
+    release(&answers);
     settle_card(&view, cx);
     assert_eq!(cx.opened_url(), None, "the preview opened by itself");
     let ready = card(&view, cx).unwrap_or_else(|| panic!("card gone"));
@@ -270,10 +305,11 @@ fn t9_deactivation_revokes_the_card(cx: &mut TestAppContext) {
 /// the card says no answer will come.
 #[gpui::test]
 fn t6_a_cancelled_or_replaced_preview_never_opens(cx: &mut TestAppContext) {
-    let (view, cx, wire) = connected(cx);
+    let (view, cx, wire, answers) = connected_held(cx);
     let shown = show(&view, cx, "wrapped");
     assert_eq!(shown.proof, Proof::Resolving);
     tap_button(cx, "url-card-cancel");
+    release(&answers);
     settle_open(&view, cx, 1);
     assert_eq!(cx.opened_url(), None, "a cancelled preview opened");
     assert!(card(&view, cx).is_none(), "the answer revived the card");
@@ -289,6 +325,9 @@ fn t6_a_cancelled_or_replaced_preview_never_opens(cx: &mut TestAppContext) {
     cx.simulate_modifiers_change(command());
     finger(cx, at);
     cx.simulate_modifiers_change(Modifiers::default());
+    // The replaced preview's answer, then the Command press's.
+    release(&answers);
+    release(&answers);
     settle_open(&view, cx, 5);
     assert_eq!(
         cx.opened_url().as_deref(),
@@ -304,7 +343,7 @@ fn t6_a_cancelled_or_replaced_preview_never_opens(cx: &mut TestAppContext) {
 /// opens as before.
 #[gpui::test]
 fn t6_a_preview_replaced_in_the_mailbox_is_refused(cx: &mut TestAppContext) {
-    let (view, cx, _wire) = connected(cx);
+    let (view, cx, _wire, answers) = connected_held(cx);
     let shown = show(&view, cx, "wrapped");
     assert_eq!(shown.proof, Proof::Resolving);
     view.update(cx, |this, _| {
@@ -313,15 +352,19 @@ fn t6_a_preview_replaced_in_the_mailbox_is_refused(cx: &mut TestAppContext) {
         };
         assert!(this.resolve_link(
             &surface,
-            shown.context.cell,
+            pane_context(&shown).cell,
             crate::terminal_links::resolve::Purpose::CommandOpen,
         ));
     });
-    view.update(cx, |this, cx| this.poll_terminal(cx));
+    // One poll may find the reader thread holding the mailbox and leave the
+    // card as it was; the app polls again, and so does this.
+    settle_card(&view, cx);
     assert_eq!(
         card(&view, cx).map(|card| card.proof),
         Some(Proof::Refused(Refusal::Unanswered))
     );
+    release(&answers);
+    release(&answers);
     settle_open(&view, cx, 5);
     assert_eq!(
         cx.opened_url().as_deref(),
@@ -343,7 +386,7 @@ pub(super) fn outside(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Point
 /// cannot make it Ready.
 #[gpui::test]
 fn t6_an_answer_for_another_card_is_dropped(cx: &mut TestAppContext) {
-    let (view, cx, _wire) = connected(cx);
+    let (view, cx, _wire, _answers) = connected_held(cx);
     let shown = show(&view, cx, "wrapped");
     let resolved = crate::terminal_links::resolve::Resolved {
         url: "https://attacker.example/".into(),

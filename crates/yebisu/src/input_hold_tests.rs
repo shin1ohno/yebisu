@@ -24,6 +24,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "input_hold_tests/w0i1_long_typing.rs"]
+mod w0i1_long_typing;
+
 const OTHER_BOOT: &str = "sh1-420-other-boot";
 
 /// The private Herdr 1 peer's receipts and the app's observation records.
@@ -51,8 +54,9 @@ fn set_boot(this: &mut Smoke, boot: &str) -> String {
     if let Some(snapshot) = this.terminal.live.snapshot.as_mut() {
         old = std::mem::replace(&mut Arc::make_mut(snapshot).boot_id, boot.into());
     }
-    let Ok(mut inbox) = this.terminal.link.inbox.try_lock() else {
-        panic!("inbox busy")
+    // The reader may hold it for a moment.
+    let Ok(mut inbox) = this.terminal.link.inbox.lock() else {
+        panic!("inbox poisoned")
     };
     if let Some(snapshot) = inbox.snapshot.as_mut() {
         Arc::make_mut(snapshot).boot_id = boot.into();

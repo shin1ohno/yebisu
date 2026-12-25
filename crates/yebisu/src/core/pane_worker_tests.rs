@@ -330,7 +330,9 @@ fn a_narrow_column_draws_one_pane_and_the_tree_comes_back(cx: &mut TestAppContex
         height: 900.0,
         cell_width: 8.0,
         cell_height: 16.0,
+        scale: 1.,
         focus_only: false,
+        margin: Default::default(),
     };
     // Below the two-pane width: one pane, all four stay in the tab.
     rig.column.publish(Some(metrics(500.0)));
@@ -373,4 +375,305 @@ fn a_narrow_column_draws_one_pane_and_the_tree_comes_back(cx: &mut TestAppContex
     assert_eq!(again.tree, saved.tree);
     rig.stop(cx);
     let _ = std::fs::remove_dir_all(&rig.root);
+}
+
+/// A tab that has no name of its own is called after the program running in
+/// it now, not after the one it was opened with.
+#[gpui::test]
+fn issue_1446_a_tab_is_named_after_the_program_running_now(cx: &mut TestAppContext) {
+    use super::status::{PollPlan, StatusSource};
+    use serde_json::json;
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let host = crate::core_mock::Host::default();
+    let runs =
+        |program: &str| json!({"foreground": {"pid": 9, "name": program, "argv": [program]}});
+    for (id, extra) in [
+        ("t1", json!({"title": "Claude Code"})),
+        (
+            "t2",
+            json!({"title": "Claude Code", "name": "Release notes"}),
+        ),
+    ] {
+        host.doc().describe(id, extra);
+        host.doc().describe(id, runs("claude"));
+    }
+    let (backend, _receipts) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
+    view.update(cx, |this, _| {
+        this.select_host("core-names");
+        this.terminal.core_mode = true;
+        let generation = this.terminal.link.reset();
+        this.terminal.core = Some(
+            Session::start_with(
+                "core-names".into(),
+                generation,
+                this.terminal.link.inbox.clone(),
+                move || Ok(backend),
+                None,
+                Mailbox::detached(),
+                PollPlan {
+                    source: StatusSource::Core,
+                    period: Duration::from_millis(20),
+                },
+            )
+            .unwrap_or_else(|e| panic!("start: {e}")),
+        );
+    });
+    let labels = |cx: &mut VisualTestContext, want: [&str; 2]| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let shown = view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                this.core_tabs()
+                    .into_iter()
+                    .map(|tab| tab.label)
+                    .collect::<Vec<_>>()
+            });
+            if shown == want {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{shown:?}, not {want:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let focus = |cx: &mut VisualTestContext, id: &str| {
+        view.update(cx, |this, _| {
+            this.terminal
+                .core
+                .as_ref()
+                .unwrap_or_else(|| panic!("core"))
+                .send(Command::FocusAddress(id.into()))
+                .unwrap_or_else(|e| panic!("send: {e}"));
+        });
+    };
+    // Both terminals get an iPad-only tab.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        this.terminal.live.connected
+    }) {
+        assert!(Instant::now() < deadline, "not connected");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let spawned = view.read_with(cx, |this, _| this.core_tabs()[0].id.clone());
+    focus(cx, "t1");
+    focus(cx, "t2");
+    view.update(cx, |this, _| {
+        this.terminal
+            .core
+            .as_ref()
+            .unwrap_or_else(|| panic!("core"))
+            .send(Command::CloseTab(spawned))
+            .unwrap_or_else(|e| panic!("send: {e}"));
+    });
+    labels(cx, ["claude", "Release notes"]);
+    // `/exit`: the title of the agent stays, the shell runs.
+    host.doc().describe("t1", runs("-zsh"));
+    host.doc().describe("t2", runs("-zsh"));
+    labels(cx, ["zsh", "Release notes"]);
+    host.doc().describe("t1", runs("codex"));
+    host.doc().describe("t2", runs("codex"));
+    labels(cx, ["codex", "Release notes"]);
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}
+
+/// herdr-app #386: moving to a neighbour while zoomed shows the neighbour
+/// alone at once; the split is never drawn between, and an edge changes
+/// nothing.
+#[gpui::test]
+fn issue_386_moving_while_zoomed_never_shows_the_split(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("zoom-move"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let _receipts = Rig::start(cx, view.clone(), &rig);
+    four(cx, &rig);
+    let all = ids(&rig.saved())
+        .iter()
+        .map(|id| (*id).to_owned())
+        .collect::<Vec<_>>();
+    let tree = rig.saved().tree;
+    rig.send(cx, Command::ToggleZoom);
+    rig.until(cx, "zoomed", |live| {
+        live.status.contains("Zoomed") && panes(live) == 1
+    });
+    let drawn = |live: &crate::live::Live| {
+        let panes = live.surface.iter().flat_map(|surface| &surface.panes);
+        panes.map(|pane| pane.pane_id.clone()).collect::<Vec<_>>()
+    };
+    // `[ 0 | 1 / 2 | 3 ]`, from the lower middle pane.
+    use sheprd_commands::Command as Action;
+    for (action, to) in [
+        (Action::FocusRight, 3),
+        (Action::FocusLeft, 1),
+        (Action::FocusDown, 2),
+        (Action::FocusUp, 1),
+        (Action::FocusLeft, 0),
+    ] {
+        view.update(cx, |this, _| {
+            this.run_action(action)
+                .unwrap_or_else(|e| panic!("{action:?}: {e}"));
+        });
+        let seen = std::cell::RefCell::new(Vec::new());
+        rig.until(cx, "the neighbour", |live| {
+            seen.borrow_mut().push(drawn(live));
+            drawn(live) == [all[to].clone()]
+        });
+        for shown in seen.into_inner() {
+            assert_eq!(shown.len(), 1, "{action:?} drew {shown:?}");
+        }
+        let saved = rig.saved();
+        assert!(saved.zoomed, "{action:?} ended Zoom");
+        assert_eq!((saved.active, &saved.tree), (to, &tree), "{action:?}");
+    }
+    // The first pane has nothing to its left.
+    view.update(cx, |this, _| {
+        assert!(this.run_action(Action::FocusLeft).is_err(), "an edge moved");
+        assert_eq!(drawn(&this.terminal.live), [all[0].clone()]);
+    });
+    assert!(rig.saved().zoomed);
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}
+
+/// herdr-app #2135: a power loss left the layout file full of zeros. The
+/// host still opens; the file is set aside, and a later save is read back.
+#[gpui::test]
+fn issue_2135_a_zero_filled_layout_file_does_not_block_the_host(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("zeros"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let hex = "core-panes".bytes().map(|b| format!("{b:02x}"));
+    let file = rig
+        .root
+        .join(format!("core-{}-default.json", hex.collect::<String>()));
+    std::fs::create_dir_all(&rig.root).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&file, [0; 700]).unwrap_or_else(|e| panic!("{e}"));
+    let _receipts = Rig::start(cx, view, &rig);
+    rig.until(cx, "the host", |live| live.status.contains("1 pane(s)"));
+    assert_eq!(rig.saved().ids.len(), 1);
+    let aside = std::fs::read(file.with_extension("damaged"));
+    let aside = aside.unwrap_or_else(|e| panic!("set aside: {e}"));
+    assert_eq!(aside, [0; 700]);
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}
+
+/// A tap on another agent of a zoomed tab: the zoom follows the focus, so
+/// the keys never go to a pane that is not drawn.
+#[gpui::test]
+fn issue_503_focusing_a_hidden_pane_of_a_zoomed_tab_shows_it(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("zoom-focus"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let receipts = Rig::start(cx, view.clone(), &rig);
+    four(cx, &rig);
+    rig.send(cx, Command::Focus(3));
+    rig.until(cx, "the last pane", |live| live.status.contains("active 4"));
+    rig.send(cx, Command::ToggleZoom);
+    rig.until(cx, "zoomed", |live| {
+        live.status.contains("Zoomed") && panes(live) == 1
+    });
+    let hidden = ids(&rig.saved())[1].to_owned();
+    rig.send(cx, Command::FocusAddress(hidden.clone()));
+    rig.until(cx, "the tapped agent has the focus", |live| {
+        live.snapshot
+            .as_ref()
+            .is_some_and(|s| s.focused_pane_id.as_deref() == Some(&hidden))
+    });
+    let destination = view.update(cx, |this, _| {
+        let surface = this
+            .terminal
+            .live
+            .surface
+            .clone()
+            .unwrap_or_else(|| panic!("surface"));
+        let drawn = surface
+            .panes
+            .iter()
+            .map(|pane| pane.pane_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(drawn, [&*hidden], "the focused pane is not the drawn one");
+        assert!(this.terminal.live.status.contains("Zoomed"));
+        crate::terminal_input::destination(&this.terminal.live, this.terminal.link.generation)
+            .unwrap_or_else(|| panic!("destination"))
+    });
+    assert!(rig.saved().zoomed, "the tab is still zoomed");
+    // The mock numbers the attachments from 1, in order, and each screen
+    // names its own: the pane's program is drawn, not only its id.
+    let attached = rig.host.doc().attachments();
+    let channel = attached
+        .iter()
+        .rposition(|address| *address == hidden)
+        .map_or(0, |index| index as u32 + 1);
+    let own = format!("· pane {channel} ");
+    rig.until(cx, "the tapped agent's screen", |live| {
+        live.surface.as_ref().is_some_and(|surface| {
+            let cells = surface.frame.cells.iter();
+            let text = cells.map(|cell| cell.symbol.as_str()).collect::<String>();
+            text.contains(&own)
+        })
+    });
+    rig.send(
+        cx,
+        Command::Input(destination, ClientPaneInputEvent::TextCommit("503".into())),
+    );
+    loop {
+        let (to, bytes) = receipts
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap_or_else(|e| panic!("wire {e}"));
+        if bytes == b"503" {
+            assert_eq!(to, channel, "{attached:?}");
+            break;
+        }
+    }
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+}
+
+/// A new terminal takes the core's environment: it brings none of yebisu's own,
+/// such as the NO_COLOR that turned every program's colours off. What a core
+/// that yebisu starts gets is in `remote_env_tests.rs`.
+#[gpui::test]
+fn issue_514_new_terminals_get_no_environment_of_yebisus(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("environment"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let _receipts = Rig::start(cx, view, &rig);
+    rig.send(
+        cx,
+        Command::Resize(Size::new(200, 60).unwrap_or_else(|e| panic!("{e}"))),
+    );
+    rig.until(cx, "first pane", |live| live.status.contains("1 pane(s)"));
+    rig.send(cx, Command::SplitInDirection(false));
+    rig.until(cx, "split", |live| live.status.contains("2 pane(s)"));
+    rig.send(cx, Command::NewTab);
+    rig.until(cx, "new tab", |live| live.status.contains("1 pane(s)"));
+    rig.stop(cx);
+    let _ = std::fs::remove_dir_all(&rig.root);
+    let runs = rig.host.asked("terminal.run");
+    assert!(runs.len() >= 2, "a split and a tab: {runs:?}");
+    for run in &runs {
+        let env = &run["env"];
+        assert!(
+            env.is_null() || env.as_object().is_some_and(serde_json::Map::is_empty),
+            "{run}"
+        );
+    }
 }

@@ -5,6 +5,7 @@ use super::{
     herdr2_frame::panes,
     style::{color, metric, radius, shadow, text},
 };
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{actions, app::Smoke};
 use gpui::{AnyElement, Context, MouseButton, Window, div, prelude::*, px, rgb};
@@ -28,10 +29,14 @@ const HERDR2_TAB_COMMANDS: [(OverflowItem, Command, &str, &str); 3] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OverflowItem {
+    /// The compose sheet: write a longer message, then send it as one paste.
+    Compose,
     Paste,
     PasteImage,
     SelectText,
     Copy,
+    /// The edit bar's Quote, which a narrow bar has no room for.
+    Quote,
     Find,
     CommandPalette,
     Reconnect,
@@ -49,15 +54,27 @@ pub(crate) enum OverflowItem {
     ZoomPane,
     ClosePane,
     ResizePanes,
+    /// Every pane of the tab, live (`pane_map/sheet.rs`).
+    PaneMap,
+    /// The tab takes this iPad's size now.
+    FitTab,
+    /// Whether this host's tabs keep the computer's size until a key.
+    KeepSize,
+    /// A finger's swipe on the terminal: arrow keys, or scrolling again.
+    SwipeArrows,
+    /// Continue the agent a host restart ended; drawn only with an offer.
+    Resume,
 }
 
 impl OverflowItem {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::Compose => super::compose_sheet::LABEL,
             Self::Paste => "Paste",
             Self::PasteImage => "Paste image",
             Self::SelectText => "Select text",
             Self::Copy => "Copy",
+            Self::Quote => super::edit_bar::EditBarItem::Quote.label(),
             Self::Find => "Find",
             Self::CommandPalette => "Command palette",
             Self::Reconnect => "Reconnect",
@@ -72,6 +89,11 @@ impl OverflowItem {
             Self::ZoomPane => "Zoom pane",
             Self::ClosePane => "Close pane…",
             Self::ResizePanes => "Resize panes",
+            Self::PaneMap => "Show all panes",
+            Self::FitTab => "Fit to iPad",
+            Self::KeepSize => "Keep the computer's size",
+            Self::SwipeArrows => "Swipe for arrow keys",
+            Self::Resume => "Resume agent",
         }
     }
 }
@@ -82,10 +104,12 @@ impl OverflowItem {
     fn qa_mark(self, label: &'static str) -> Option<AnyElement> {
         use crate::qa_ax::ids;
         match self {
+            Self::Compose => crate::qa_ax::mark(ids::MENU_COMPOSE, label),
             Self::Paste => crate::qa_ax::mark(ids::MENU_PASTE, label),
             Self::PasteImage => crate::qa_ax::mark(ids::MENU_PASTE_IMAGE, label),
             Self::SelectText => crate::qa_ax::mark(ids::MENU_SELECT_TEXT, label),
             Self::Copy => crate::qa_ax::mark(ids::MENU_COPY, label),
+            Self::Quote => crate::qa_ax::mark(ids::MENU_QUOTE, label),
             Self::Find => crate::qa_ax::mark(ids::MENU_FIND, label),
             Self::CommandPalette => crate::qa_ax::mark(ids::MENU_COMMAND_PALETTE, label),
             Self::Reconnect => crate::qa_ax::mark(ids::MENU_RECONNECT, label),
@@ -100,6 +124,10 @@ impl OverflowItem {
             Self::ZoomPane => crate::qa_ax::mark(ids::MENU_ZOOM_PANE, label),
             Self::ClosePane => crate::qa_ax::mark(ids::MENU_CLOSE_PANE, label),
             Self::ResizePanes => crate::qa_ax::mark(ids::MENU_RESIZE_PANES, label),
+            Self::PaneMap => crate::qa_ax::mark(ids::MENU_PANE_MAP, label),
+            Self::FitTab => crate::qa_ax::mark(ids::MENU_FIT_TAB, label),
+            Self::KeepSize => crate::qa_ax::mark(ids::MENU_KEEP_SIZE, label),
+            Self::SwipeArrows | Self::Resume => None,
         }
     }
 }
@@ -128,6 +156,7 @@ fn entry(item: OverflowItem, enabled: bool, reason: &'static str) -> OverflowEnt
 pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
     let online = state.connected;
     let paste = [
+        entry(OverflowItem::Compose, online, NOT_CONNECTED),
         entry(OverflowItem::Paste, online, NOT_CONNECTED),
         entry(OverflowItem::PasteImage, online, NOT_CONNECTED),
     ];
@@ -187,6 +216,11 @@ pub(crate) fn overflow_menu_items(state: &ChromeState) -> Vec<OverflowEntry> {
             }
         }
     }
+    if state.quotes
+        && let Some(copy) = items.iter().position(|row| row.item == OverflowItem::Copy)
+    {
+        items.insert(copy + 1, entry(OverflowItem::Quote, true, NOT_CONNECTED));
+    }
     items
 }
 
@@ -198,6 +232,14 @@ fn menu_entries_for_frame(state: &ChromeState, compact: bool) -> Vec<OverflowEnt
             0,
             entry(OverflowItem::NewTab, state.connected, NOT_CONNECTED),
         );
+    }
+    if compact && state.kind == HerdrKind::Herdr2 {
+        // Compact has no × on a tab either.
+        items.push(entry(
+            OverflowItem::CloseTab,
+            state.connected,
+            NOT_CONNECTED,
+        ));
     }
     items
 }
@@ -225,7 +267,27 @@ impl Smoke {
             .flatten();
         let split = current.as_ref().is_some_and(|tab| tab.panes.len() > 1);
         let mut rows = Vec::new();
-        for mut menu_entry in menu_entries_for_frame(&state, compact_top.is_some()) {
+        if let Some(agent) = self.resume_row() {
+            let offer = entry(OverflowItem::Resume, true, NOT_CONNECTED);
+            rows.push(overflow_row(0, offer, agent.label(), None, None, cx));
+            rows.push(menu_divider().into_any_element());
+        }
+        let map = entry(OverflowItem::PaneMap, state.connected, NOT_CONNECTED);
+        let entries = menu_entries_for_frame(&state, compact_top.is_some());
+        let own = |item| entry(item, state.connected, NOT_CONNECTED);
+        let fit = (herdr2 && self.terminal.live.watching).then(|| own(OverflowItem::FitTab));
+        // Rarely used, so it moves no other row.
+        let keep = herdr2.then(|| own(OverflowItem::KeepSize));
+        let swipe = own(OverflowItem::SwipeArrows);
+        // Beside Next pane, with the other pane controls.
+        let at = entries
+            .iter()
+            .position(|row| row.item == OverflowItem::NextPane)
+            .map_or(0, |next| next + 1);
+        let mut entries = entries;
+        entries.insert(at, map);
+        let entries = fit.into_iter().chain(entries).chain(keep).chain([swipe]);
+        for mut menu_entry in entries {
             let item = menu_entry.item;
             if item == OverflowItem::CommandPalette {
                 menu_entry.enabled = !self.input_modal()
@@ -266,7 +328,7 @@ impl Smoke {
             if let Some(catalog) = &catalog {
                 if matches!(
                     item,
-                    OverflowItem::Paste | OverflowItem::Reconnect | OverflowItem::SelectText
+                    OverflowItem::Compose | OverflowItem::Reconnect | OverflowItem::SelectText
                 ) {
                     rows.push(menu_divider().into_any_element());
                 }
@@ -299,14 +361,29 @@ impl Smoke {
                     continue;
                 }
             }
+            // Herdr 1's Close pane, while the tab has another one (F26).
+            if !herdr2 && item == OverflowItem::CloseTab && self.herdr1_tab_split() {
+                let entry = entry(OverflowItem::ClosePane, state.connected, NOT_CONNECTED);
+                let label = OverflowItem::ClosePane.label();
+                rows.push(overflow_row(rows.len(), entry, label, None, None, cx));
+            }
             let label = if item == OverflowItem::Detach {
                 DETACH_LABEL
             } else if item == OverflowItem::ZoomPane && current.as_ref().is_some_and(|t| t.zoomed) {
                 "Unzoom pane"
+            } else if item == OverflowItem::KeepSize && self.keeps_computer_size() {
+                "Always fit to iPad"
+            } else if item == OverflowItem::SwipeArrows && self.shell.frame.swipe_arrows {
+                "Swipe to scroll"
             } else {
                 item.label()
             };
-            rows.push(overflow_row(rows.len(), menu_entry, label, None, None, cx));
+            let keys = match item {
+                OverflowItem::Compose => Some(super::compose_sheet::SHORTCUT.to_owned()),
+                OverflowItem::PaneMap => Some("⇧⌘M".to_owned()),
+                _ => None,
+            };
+            rows.push(overflow_row(rows.len(), menu_entry, label, None, keys, cx));
         }
         Some(
             div()
@@ -333,7 +410,7 @@ impl Smoke {
                         .py(px(metric::MENU_PADDING))
                         .flex()
                         .flex_col()
-                        .rounded(px(radius::POPOVER))
+                        .rounded(radius::of(radius::POPOVER))
                         .shadow(vec![shadow::POPOVER.box_shadow()])
                         .bg(rgb(color::RAISED))
                         .text_color(rgb(color::TEXT))
@@ -375,6 +452,19 @@ impl Smoke {
         )
     }
 
+    /// Whether Herdr 1's focused tab has two panes or more.
+    fn herdr1_tab_split(&self) -> bool {
+        crate::board::snapshot(&self.terminal.live).is_some_and(|shown| {
+            let tab = shown.focused_tab_id.as_ref();
+            shown
+                .panes
+                .iter()
+                .filter(|pane| Some(&pane.tab_id) == tab)
+                .count()
+                > 1
+        })
+    }
+
     fn run_overflow_item(
         &mut self,
         item: OverflowItem,
@@ -383,6 +473,10 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         let result = match item {
+            OverflowItem::Compose => {
+                self.open_compose(window, cx);
+                Ok(())
+            }
             OverflowItem::Paste => {
                 self.start_paste(false, cx);
                 Ok(())
@@ -397,6 +491,10 @@ impl Smoke {
             }
             OverflowItem::Copy => {
                 self.copy_selection(cx);
+                Ok(())
+            }
+            OverflowItem::Quote => {
+                self.quote_selection(window, cx);
                 Ok(())
             }
             OverflowItem::Find => {
@@ -433,6 +531,23 @@ impl Smoke {
             OverflowItem::ZoomPane => self.run_action(Command::Zoom),
             OverflowItem::ClosePane => self.run_action(Command::ClosePane),
             OverflowItem::ResizePanes => self.run_action(Command::ResizeMode),
+            OverflowItem::PaneMap => {
+                self.open_pane_map(None, window, cx);
+                Ok(())
+            }
+            OverflowItem::FitTab => self.try_core_command(crate::core::Command::TakeSize),
+            OverflowItem::KeepSize => {
+                self.set_keeps_computer_size(!self.keeps_computer_size(), cx);
+                Ok(())
+            }
+            OverflowItem::SwipeArrows => {
+                self.toggle_swipe_arrows(cx);
+                Ok(())
+            }
+            OverflowItem::Resume => {
+                self.accept_resume_offer();
+                Ok(())
+            }
         };
         if let Err(e) = result {
             self.terminal.live.status = e.to_string();
@@ -503,6 +618,7 @@ fn pane_row(
             5 => crate::qa_ax::mark(crate::qa_ax::ids::MENU_PANE_6, "Pane 6"),
             _ => None,
         })
+        .menu_hover(enabled)
         .when(enabled, |row| {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.shell.frame.overflow_open = false;
@@ -530,6 +646,16 @@ fn overflow_shortcut(
     actions.first_shortcut(terminal, command, ipad)
 }
 
+/// The QA id of a split row: both are `OverflowItem::Split`, so the command
+/// tells them apart.
+fn split_id(command: Option<Command>) -> Option<&'static str> {
+    match command? {
+        Command::SplitRight => Some(crate::qa_ax::ids::MENU_SPLIT),
+        Command::SplitDown => Some(crate::qa_ax::ids::MENU_SPLIT_DOWN),
+        _ => None,
+    }
+}
+
 fn overflow_row(
     index: usize,
     entry: OverflowEntry,
@@ -539,11 +665,12 @@ fn overflow_row(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let item = entry.item;
-    // Split down has its own id; every other row its item's.
-    let qa_mark = if command == Some(Command::SplitDown) {
-        crate::qa_ax::mark(crate::qa_ax::ids::MENU_SPLIT_DOWN, label)
-    } else {
-        item.qa_mark(label)
+    use crate::qa_ax::{self, ids};
+    // The checker of the ids reads each constant where it is marked.
+    let qa_mark = match split_id(command) {
+        Some(ids::MENU_SPLIT_DOWN) => qa_ax::mark(ids::MENU_SPLIT_DOWN, label),
+        Some(_) => qa_ax::mark(ids::MENU_SPLIT, label),
+        None => item.qa_mark(label),
     };
     div()
         .id(("shell-overflow-item", index))
@@ -587,6 +714,7 @@ fn overflow_row(
                 .child(reason)
         }))
         .children(qa_mark)
+        .menu_hover(entry.enabled)
         .when(entry.enabled, |row| {
             row.on_click(cx.listener(move |this, _, window, cx| {
                 this.shell.frame.overflow_open = false;

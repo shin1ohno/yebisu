@@ -4,6 +4,8 @@ use crate::{
     find::{
         Search, State, adapter,
         closing_press::ClosingPress,
+        core_find::{self, CoreFind},
+        everywhere::Everywhere,
         field::{Event, Field},
     },
     live::Live,
@@ -25,7 +27,12 @@ pub(crate) struct FindBar {
     /// the window's native Edit policy.
     focus: FocusHandle,
     pub search: Search,
-    inbox: Arc<Mutex<Live>>,
+    pub inbox: Arc<Mutex<Live>>,
+    /// The search of a Herdr 2 terminal; `None` over Herdr 1, whose daemon
+    /// searches.
+    pub core: Option<CoreFind>,
+    /// The matches in every terminal, once asked for.
+    pub everywhere: Option<Everywhere>,
     _changed: Subscription,
 }
 
@@ -37,10 +44,24 @@ impl FindBar {
     }
 }
 impl FindBar {
+    pub(crate) fn set_everywhere(&mut self, list: Option<Everywhere>, cx: &mut App) {
+        let open = list.is_some();
+        self.field.update(cx, |field, _| field.list = open);
+        self.everywhere = list;
+    }
+
     /// True while the search field, not the terminal, is UIKit's editing target.
     pub(crate) fn owns_text_editing(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
+}
+/// An arrow alone is a small mark: it is pressed anywhere in a finger's room.
+fn arrow_target(arrow: Stateful<Div>) -> Stateful<Div> {
+    arrow
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(crate::shell::style::metric::TOUCH))
 }
 /// Where a refused Find request was aimed. The retry runs only while the
 /// host, its link generation and the board selection are unchanged, so a
@@ -53,11 +74,10 @@ pub(crate) struct OpenRetry {
 }
 pub(crate) fn available(terminal: &crate::terminal_view::TerminalView) -> bool {
     terminal.open
-        && !terminal.core_mode
-        && terminal.core.is_none()
+        && terminal.core_mode == terminal.core.is_some()
         && !terminal.reconnect.suspended
         && terminal.navigating.is_none()
-        && adapter::capable(&terminal.live)
+        && (terminal.core_mode || adapter::capable(&terminal.live))
         && adapter::scope(
             &terminal.live,
             &terminal.reconnect.target,
@@ -65,14 +85,14 @@ pub(crate) fn available(terminal: &crate::terminal_view::TerminalView) -> bool {
         )
         .is_some()
 }
-fn pane<'a>(live: &'a Live, id: &str) -> Option<&'a PaneSurfacePane> {
+pub(crate) fn pane<'a>(live: &'a Live, id: &str) -> Option<&'a PaneSurfacePane> {
     live.surface
         .as_ref()?
         .panes
         .iter()
         .find(|p| p.pane_id == id)
 }
-fn viewport_top(pane: &PaneSurfacePane) -> u32 {
+pub(crate) fn viewport_top(pane: &PaneSurfacePane) -> u32 {
     pane.scroll.map_or(0, |s| {
         u32::try_from(
             s.max_offset_from_bottom
@@ -108,7 +128,8 @@ impl Smoke {
             cx.notify();
             return;
         };
-        if !adapter::capable(&live) {
+        let core = self.terminal.core_mode.then(CoreFind::default);
+        if core.is_none() && !adapter::capable(&live) {
             return;
         }
         let Some(scope) = adapter::scope(
@@ -119,10 +140,12 @@ impl Smoke {
             return;
         };
         drop(live);
+        self.keep_selection();
         self.handoff.cancel();
         self.handoff.selection = None;
         self.handoff.select_mode = false;
         self.actions.palette.retire();
+        self.terminal.typing_pulse.clear();
         self.terminal.input.detach();
         let field = cx.new(Field::new);
         let changed = cx.subscribe_in(&field, window, |this, field, event, window, cx| {
@@ -151,6 +174,17 @@ impl Smoke {
                         }
                     }
                 }
+                Event::Move(down) => {
+                    if let Some(list) = this.find.as_mut().and_then(|b| b.everywhere.as_mut()) {
+                        list.step(*down);
+                    }
+                }
+                Event::Next(_) if this.find.as_ref().is_some_and(|b| b.everywhere.is_some()) => {
+                    // The press belongs to the UI through its release.
+                    this.actions.consumed.insert("enter".into());
+                    this.open_found(None, window, cx);
+                    return;
+                }
                 Event::Next(backward) => {
                     if let Some(bar) = &mut this.find {
                         bar.search.step(if *backward {
@@ -167,17 +201,25 @@ impl Smoke {
         let focus = field.read(cx).focus.clone();
         focus.focus(window, cx);
         window.request_virtual_keyboard();
+        let mut search = Search::new(scope, true);
+        if core.is_some() {
+            search.patience = core_find::PATIENCE;
+        }
         self.find = Some(FindBar {
             field,
             focus,
-            search: Search::new(scope, true),
+            search,
             inbox,
+            core,
+            everywhere: None,
             _changed: changed,
         });
         window.notify_text_input_changed(&self.terminal_focus);
         cx.notify();
     }
-    fn retire_find(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Ends Find without a word to UIKit: the terminal asks for its keyboard
+    /// when it has the keys again (`find_handoff.needs_request`).
+    pub(crate) fn retire_find(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(mut bar) = self.find.take() else {
             return false;
         };
@@ -235,6 +277,10 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn poll_find(&mut self, cx: &mut Context<Self>) {
+        self.poll_find_everywhere(cx);
+        if self.find.as_ref().is_some_and(|bar| bar.core.is_some()) {
+            return self.poll_core_find(cx);
+        }
         let Some(bar) = self.find.as_mut() else {
             return;
         };
@@ -351,8 +397,20 @@ impl Smoke {
     }
     /// The open find bar: one 44 pt row at the top of the terminal column,
     /// directly under the tab row (q8). `None` while closed.
-    pub(crate) fn render_find_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_find_bar(
+        &mut self,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // Arrows leave the field room in a narrow window.
+        let (previous, next) = if compact {
+            ("↑", "↓")
+        } else {
+            ("Previous", "Next")
+        };
+        let list = self.render_everywhere(cx);
         let bar = self.find.as_ref()?;
+        let everywhere = !bar.search.query.is_empty() && self.can_find_everywhere();
         let label = bar
             .search
             .result
@@ -375,6 +433,7 @@ impl Smoke {
             .flex()
             .items_center()
             .gap_3()
+            .when(compact, |bar| bar.px_2().gap_1())
             .child(div().flex_1().min_w_0().child(bar.field.clone()))
             .child(div().flex_none().whitespace_nowrap().child(label))
             .child(
@@ -382,10 +441,14 @@ impl Smoke {
                     .flex()
                     .flex_none()
                     .gap_3()
+                    .when(compact, |controls| controls.gap_1())
                     .child(
                         div()
                             .id("search-previous")
-                            .child("Previous")
+                            .debug_selector(|| "search-previous".into())
+                            .aria_label("Previous")
+                            .when(compact, arrow_target)
+                            .child(previous)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(bar) = &mut this.find {
                                     bar.search.step(SearchDirection::Backward);
@@ -393,21 +456,39 @@ impl Smoke {
                                 this.poll_find(cx);
                             })),
                     )
-                    .child(div().id("search-next").child("Next").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            if let Some(bar) = &mut this.find {
-                                bar.search.step(SearchDirection::Forward);
-                            }
-                            this.poll_find(cx);
-                        },
-                    )))
+                    .child(
+                        div()
+                            .id("search-next")
+                            .aria_label("Next")
+                            .when(compact, arrow_target)
+                            .child(next)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(bar) = &mut this.find {
+                                    bar.search.step(SearchDirection::Forward);
+                                }
+                                this.poll_find(cx);
+                            })),
+                    )
+                    .when(everywhere, |controls| {
+                        controls.child(
+                            div()
+                                .id("search-everywhere")
+                                .debug_selector(|| "search-everywhere".into())
+                                .aria_label("Find in every terminal")
+                                .child("All")
+                                .on_click(cx.listener(|this, _, _, cx| this.find_everywhere(cx))),
+                        )
+                    })
                     .child(
                         div()
                             .id("search-close")
+                            .debug_selector(|| "search-close".into())
                             .child("Close")
                             .on_click(cx.listener(Self::close_find_click)),
                     ),
             )
+            .relative()
+            .children(list)
             .into_any_element();
         Some(bar)
     }
@@ -461,15 +542,20 @@ impl Smoke {
         let Some(pane) = pane(&self.terminal.live, &result.pane_id) else {
             return out;
         };
-        if pane.content_revision != result.content_revision {
-            return out;
-        }
+        let (matches, current) = match (&bar.core, &self.terminal.live.surface) {
+            (Some(core), Some(surface)) => core_find::drawn(surface, pane, &bar.search, core),
+            _ if pane.content_revision != result.content_revision => return out,
+            _ => (
+                result.matches.clone(),
+                result.current.and_then(|index| usize::try_from(index).ok()),
+            ),
+        };
         if pane.inner_rect.width == 0 || pane.inner_rect.height == 0 {
             return out;
         }
         let top = viewport_top(pane);
         let bottom = top.saturating_add(u32::from(pane.inner_rect.height));
-        for (index, range) in result.matches.iter().enumerate() {
+        for (index, range) in matches.iter().enumerate() {
             for row in range.start.row.max(top)..=range.end.row.min(bottom.saturating_sub(1)) {
                 let start = if row == range.start.row {
                     range.start.col
@@ -493,7 +579,7 @@ impl Smoke {
                         row: pane.inner_rect.y.saturating_add(y),
                         columns: pane.inner_rect.x.saturating_add(start)
                             ..pane.inner_rect.x.saturating_add(end),
-                        tint: if result.current == u32::try_from(index).ok() {
+                        tint: if current == Some(index) {
                             crate::terminal_painter::Tint::CurrentMatch
                         } else {
                             crate::terminal_painter::Tint::Match

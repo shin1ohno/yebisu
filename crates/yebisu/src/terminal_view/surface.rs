@@ -143,7 +143,13 @@ impl TerminalView {
         let geometry = self.geometry;
         self.canvas_bounds
             .filter(|bounds| {
-                InputGeometry::from_canvas(*bounds, geometry.cell_width, geometry.cell_height).grid
+                InputGeometry::with_margin(
+                    *bounds,
+                    geometry.cell_width,
+                    geometry.cell_height,
+                    geometry.margin,
+                )
+                .grid
                     == geometry.grid
             })
             .unwrap_or(geometry.grid)
@@ -187,6 +193,7 @@ impl TerminalView {
         let geometry = self.geometry;
         let grid = geometry.grid;
         let assets = &self.live.surface_images;
+        let pictures = &self.live.pictures;
         let placements = &surface.graphics.placements;
         let main_highlights = if surface.popup.is_none() {
             highlights
@@ -196,7 +203,13 @@ impl TerminalView {
         let bounds = self.column_bounds();
         // Issue #137 PR 4: a pane drawn between rows after a wheel scroll.
         let slide = self.presentation.slide(std::time::Instant::now());
+        let given = self.given_names();
         let painter = &mut self.painter;
+        let names = &mut self.name_bounds;
+        names.clear();
+        let typing_pulse = &self.typing_pulse;
+        let now = std::time::Instant::now();
+        let mut pulsing = false;
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if panes.is_empty()
                 && let Some(slide) = slide.as_ref().filter(|slide| {
@@ -241,6 +254,7 @@ impl TerminalView {
                     Some(PlacedImages {
                         placements,
                         images: assets,
+                        ready: pictures,
                         target: ImageTarget::Main,
                     }),
                     window,
@@ -251,7 +265,7 @@ impl TerminalView {
                 if let Some(id) = snapshot.focused_pane_id.as_deref()
                     && chip.editing(id)
                 {
-                    let name = pane_names::name(snapshot, id, 0);
+                    let name = pane_names::given_name(&given, snapshot, id, 0);
                     let at = painter.paint_single_chip(
                         &name,
                         Bounds::new(grid.origin, grid.size),
@@ -270,8 +284,10 @@ impl TerminalView {
                     };
                     let name = match pending {
                         Some((text, _)) => std::borrow::Cow::Owned(text),
-                        None => pane_names::name(snapshot, id, index),
+                        None => pane_names::given_name(&given, snapshot, id, index),
                     };
+                    let pulse = typing_pulse.strength(id, now);
+                    pulsing |= pulse > 0.0;
                     let at = painter.paint_framed_pane(
                         surface,
                         placement,
@@ -280,14 +296,16 @@ impl TerminalView {
                         geometry.cell_width,
                         font,
                         main_highlights,
-                        assets,
+                        (assets, pictures),
                         slide.as_ref().filter(|slide| {
                             slide.pane_id == placement.pane.pane_id
                                 && slide.rect == placement.pane.inner_rect
                         }),
+                        pulse,
                         window,
                         cx,
                     );
+                    names.push((id.clone(), at));
                     if look.hidden {
                         chip.report(id, at, window.content_mask().bounds);
                     }
@@ -308,23 +326,26 @@ impl TerminalView {
                     Some(PlacedImages {
                         placements,
                         images: assets,
+                        ready: pictures,
                         target: ImageTarget::Popup(&popup.terminal_id),
                     }),
                     window,
                     cx,
                 );
             }
-            painter.paint_composition(
-                &self.input.composition.text,
-                geometry.cursor(Some(surface)).origin,
+            painter.paint_input_composition(
+                &self.input.composition,
+                surface,
+                geometry.cursor(Some(surface)),
                 area,
                 font,
                 window,
+                cx,
             );
         });
         // Hit testing follows the drawing until the slide comes to rest.
         self.geometry.slide = slide.as_ref().map(|slide| (slide.rect, slide.offset));
-        if slide.is_some() {
+        if slide.is_some() || pulsing {
             window.request_animation_frame();
         }
     }

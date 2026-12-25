@@ -152,10 +152,11 @@ fn ui_try_lock_never_waits_for_reader() {
 fn bounded_input_has_boot_and_popup_fence() {
     let pane = InputTarget::Pane("p".into());
     let mut held = HeldInput::new("boot".into(), pane.clone());
+    // Control characters: plain text typed in a row shares one slot.
     for n in 0..64 {
         assert!(
             held.push(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(
-                n.to_string()
+                format!("{n}\r")
             ))
         );
     }
@@ -165,7 +166,7 @@ fn bounded_input_has_boot_and_popup_fence() {
         ))
     );
     assert!(
-        matches!(held.pop("boot",&pane),Some(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(s)) if s=="0")
+        matches!(held.pop("boot",&pane),Some(sheprd_client::protocol::ClientPaneInputEvent::TextCommit(s)) if s=="0\r")
     );
     assert!(held.pop("boot", &InputTarget::Popup("p".into())).is_none());
     assert!(held.pop("boot", &pane).is_none());
@@ -338,4 +339,84 @@ fn rejected_paste_is_visible_without_changing_input_target() {
     });
     assert!(!live.status.is_empty());
     assert_eq!(crate::terminal_input::destination(&live, 1), target);
+}
+
+#[test]
+fn issue_1080_a_copy_too_large_for_the_clipboard_is_said() {
+    let write = |bytes: usize| {
+        let mut live = Live {
+            status: "Connected".into(),
+            ..Live::default()
+        };
+        // "YWFh" is three bytes of text.
+        let data = "YWFh".repeat(bytes.div_ceil(3));
+        live.apply(ClientEvent::Message(ServerMessage::Clipboard { data }));
+        (live.status, live.clipboard.len())
+    };
+    assert_eq!(write(3000), ("Connected".into(), 1));
+    let over = crate::osc52::MAX_TEXT_BYTES + 3;
+    assert_eq!(
+        write(over),
+        ("Not copied: the text is over 2 MiB".into(), 0)
+    );
+}
+
+/// herdr-app #263: a host that writes without a pause while the UI reads
+/// nothing. What waits for the UI is counted, not timed: one surface, the
+/// newest clipboard writes and notifications, whatever the number of events.
+#[test]
+fn issue_263_a_busy_host_leaves_a_bounded_amount_for_a_ui_that_does_not_read() {
+    use crate::notifications::{Failure, LIMIT};
+    use sheprd_client::protocol::{SemanticNotification, SemanticNotificationKind};
+    let link = Link::default();
+    let mut shown = (*snapshot(7)).clone();
+    let first = shown.panes[0].clone();
+    shown.panes.extend((0..=LIMIT).map(|n| {
+        let mut pane = first.clone();
+        pane.pane_id = format!("w1:n{n}");
+        pane
+    }));
+    let mut frames = Vec::new();
+    {
+        let mut live = link.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        live.connected = true;
+        live.apply(ClientEvent::Snapshot(Arc::new(shown)));
+        for revision in 1..=600 {
+            let mut frame = mock_peer::surface(7);
+            frame.surface_revision = revision;
+            let frame = Arc::new(frame);
+            frames.push(Arc::downgrade(&frame));
+            live.apply(ClientEvent::Surface(frame));
+            let held = frames.iter().filter(|f| f.strong_count() > 0).count();
+            assert_eq!(held, 1, "surfaces held after {revision}");
+        }
+        for n in 0..20 {
+            use base64::Engine as _;
+            let data = base64::engine::general_purpose::STANDARD.encode(format!("copy {n}"));
+            live.apply(ClientEvent::Message(ServerMessage::Clipboard { data }));
+        }
+        for n in 0..=LIMIT {
+            live.apply(ClientEvent::Message(ServerMessage::SemanticNotification(
+                SemanticNotification {
+                    kind: SemanticNotificationKind::NeedsAttention,
+                    title: "waits".into(),
+                    body: None,
+                    sound: None,
+                    agent: None,
+                    workspace_id: None,
+                    tab_id: None,
+                    pane_id: Some(format!("w1:n{n}")),
+                    position: None,
+                },
+            )));
+        }
+    }
+    let update = link.take_update().unwrap_or_else(|| panic!("no update"));
+    let revision = update.surface.as_ref().map(|s| s.surface_revision);
+    assert_eq!(revision, Some(600));
+    let copies = (12..20).map(|n| format!("copy {n}")).collect::<Vec<_>>();
+    assert_eq!(update.clipboard, copies);
+    assert_eq!(update.notifications.pending.len(), LIMIT);
+    assert_eq!(update.notifications.failure, Some(Failure::Overflow));
+    assert!(link.take_update().is_none(), "nothing waits behind it");
 }

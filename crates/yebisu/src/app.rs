@@ -1,11 +1,11 @@
 use crate::shell::text_size::TextPoints as _;
 use crate::{input::Input, observation::Observation};
+#[cfg(target_os = "ios")]
+use gpui::App;
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, RenderImage, Window, canvas, div, img, prelude::*,
     rgb,
 };
-#[cfg(target_os = "ios")]
-use gpui::{App, WindowOptions};
 use std::{sync::Arc, time::Duration};
 
 const TITLE: &str = "yebisu · GPUI 0.3.12 · P0";
@@ -18,9 +18,13 @@ pub(crate) struct Smoke {
     /// A Find request the busy reader mailbox refused, submitted again from
     /// the next draw (find_view.rs `open_find`).
     pub(crate) find_open_retry: Option<crate::find_view::OpenRetry>,
+    /// The search to repeat in the terminal chosen from the list of all matches.
+    pub(crate) find_jump: Option<crate::find::everywhere::Jump>,
     pub(crate) forwards: crate::forwards::Forwards,
     /// The iPad's Background grace (`background_grace.rs`).
     pub(crate) grace: crate::background_grace::BackgroundGrace,
+    pub(crate) copies: crate::terminal_view::copies::Copies,
+    pub(crate) clipboard_reads: crate::terminal_view::ClipboardReads,
     /// The iPad app on a Mac, where a minimised window stays connected
     /// (`reconnect.rs`).
     pub(crate) on_mac: bool,
@@ -59,11 +63,17 @@ pub(crate) struct Smoke {
     pub(crate) settings_focus: FocusHandle,
     pub(crate) settings_shortcut: Option<gpui::Subscription>,
     pub(crate) settings_page: crate::settings_pages::Page,
+    pub(crate) feedback: crate::settings_sheet::FeedbackState,
     pub(crate) settings_fonts: Vec<String>,
     pub(crate) settings_fonts_loading: bool,
+    pub(crate) settings_family: crate::settings_sheet::FamilyPicker,
     pub(crate) key_ticket: Option<crate::settings::key_ops::Ticket>,
     pub(crate) local_theme: crate::theme_picker::Palette,
+    pub(crate) host_theme: crate::theme_picker::ghostty::HostTheme,
+    pub(crate) ghostty_import: crate::theme_picker::ghostty::read::Import,
     pub(crate) text_scale: crate::text_scale::TextScaleState,
+    pub(crate) look: crate::settings::look::Look,
+    pub(crate) theme_import: crate::p15_settings_view::imported::ThemeImport,
     pub(crate) settings_error: Option<String>,
     pub(crate) focus: FocusHandle,
     pub(crate) terminal_focus: FocusHandle,
@@ -98,6 +108,9 @@ pub(crate) struct Smoke {
     pub(crate) history_qa: Option<Arc<crate::history_device::HistoryQa>>,
     /// Cold-launch restore of what was open, and its record.
     pub(crate) launch: crate::launch_restore::LaunchRestore,
+    /// Links other apps ask yebisu to open (`deep_link.rs`).
+    pub(crate) deep_links: crate::deep_link::DeepLinks,
+    pub(crate) paste_notice: Option<crate::paste_notice::PasteNotice>,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
     /// `follow_lifecycle`; ends with the view.
@@ -141,6 +154,7 @@ impl Smoke {
                 if weak
                     .update(cx, |this, cx| {
                         this.ticks += 1;
+                        crate::shell::swipe::motion::follow_reduce_motion(cx);
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         crate::animation_qa::sample(&this.observation);
                         // Simulator QA: a stalled main thread leaves a gap.
@@ -184,8 +198,13 @@ impl Smoke {
                         #[cfg(any(target_os = "ios", test))]
                         this.poll_host_entry(cx);
                         this.poll_terminal(cx);
+                        this.poll_deep_link(cx);
                         this.poll_forwards(cx);
+                        this.poll_changes(cx);
                         this.collect_notifications(cx);
+                        this.poll_inbox(cx);
+                        this.poll_compose(cx);
+                        this.poll_pane_map(cx);
                         // After the polls, so it sees each host's latest status.
                         this.sync_keep_awake(cx);
                     })
@@ -200,8 +219,11 @@ impl Smoke {
             find: None,
             find_handoff: Default::default(),
             find_open_retry: None,
+            find_jump: None,
             forwards: crate::forwards::Forwards::new(on_mac),
             grace: Default::default(),
+            copies: Default::default(),
+            clipboard_reads: Default::default(),
             on_mac,
             minimised: false,
             notifications: Default::default(),
@@ -236,12 +258,18 @@ impl Smoke {
             settings_focus: cx.focus_handle(),
             settings_shortcut: None,
             settings_page: crate::settings_pages::Page::Fonts,
+            feedback: Default::default(),
             settings_fonts: Vec::new(),
             settings_fonts_loading: false,
+            settings_family: Default::default(),
             key_ticket: None,
             settings_error: None,
             local_theme: crate::theme_picker::Palette::default(),
+            host_theme: Default::default(),
+            ghostty_import: Default::default(),
             text_scale: Default::default(),
+            look: Default::default(),
+            theme_import: Default::default(),
             focus,
             terminal_focus: cx.focus_handle(),
             input: Input::default(),
@@ -274,6 +302,8 @@ impl Smoke {
             #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
             history_qa: None,
             launch: Default::default(),
+            deep_links: Default::default(),
+            paste_notice: None,
             redial: Default::default(),
             _lifecycle_events: None,
         }
@@ -296,6 +326,11 @@ impl Smoke {
                 ) {
                     this.host_entry_suspended = true;
                     this.retire_host_entry(cx);
+                    // Not when only inactive: the question for the microphone
+                    // makes the app inactive too.
+                    if phase != gpui::AppLifecyclePhase::Inactive {
+                        this.pause_compose(cx);
+                    }
                 } else {
                     this.host_entry_suspended = false;
                 }
@@ -313,8 +348,10 @@ impl Render for Smoke {
         #[cfg(any(target_os = "ios", test))]
         self.reconcile_host_entry(cx);
         self.sync_text_scale(window);
+        self.look.apply_to_frame();
         self.install_text_scale_keys(window, cx);
         self.install_settings_shortcut(window, cx);
+        self.install_agent_keys(window, cx);
         #[cfg(target_os = "ios")]
         self.bind_text_retirement(window, cx);
         // #229: where the keyboard is, and the terminal keys on its bar.
@@ -329,8 +366,10 @@ impl Render for Smoke {
         if self.edit_menu.activation.is_none() {
             self.edit_menu.activation =
                 Some(cx.observe_window_activation(window, |this, window, _| {
+                    this.shell.inbox.note_window(window.is_window_active());
                     if !window.is_window_active() {
                         this.drop_closing_press();
+                        this.actions.host_keys.clear_press();
                         this.dismiss_edit_menu(window);
                         // Before any late callback: a link card never
                         // outlives the scene's activity (option B).
@@ -340,12 +379,17 @@ impl Render for Smoke {
         }
         self.prepare_new_space(window, cx);
         self.schedule_find_open_retry(window, cx);
+        self.schedule_page_retry(window, cx);
+        self.schedule_find_jump(window, cx);
         self.reconcile_palette(window, cx);
+        self.prepare_close_question(window, cx);
         // Check the selection against the frame this draw shows before the
         // edit bar is built for it. publish_native_edits checks it again
         // after the screen; a selection it ended there left the bar drawn
         // with nothing to act on, and nothing asked for another frame.
         self.sync_handoff();
+        self.sync_mod_panels(window);
+        self.settle_host_keys(window);
         let rendered = self.render_screen(window, cx);
         self.publish_native_edits(window);
         let screen = div()
@@ -353,11 +397,17 @@ impl Render for Smoke {
             .size_full()
             .child(rendered)
             .child(self.render_notification(window, cx))
+            .children(self.render_paste_notice(window, cx))
             .children(self.render_palette(window, cx))
             .children(self.render_hosts_sheet(window, cx))
             .children(self.render_forward_sheet(window, cx))
+            .children(self.render_changes(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
+            .children(self.render_close_picker(cx))
+            .children(self.render_close_question(cx))
+            .children(self.render_pane_map(window, cx))
+            .children(self.render_compose(window, cx))
             .into_any_element();
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let screen = div()
@@ -374,6 +424,14 @@ impl Render for Smoke {
             .size_full()
             .text_points(root_text)
             .on_action(cx.listener(Self::native_command_action))
+            // Before any handler: a close pressed now notes itself after this.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.note_person()))
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                this.note_person();
+                this.compose_key_down(event, window, cx);
+            }))
+            // Whatever has the focus: Option held numbers the agents (#890).
+            .on_modifiers_changed(cx.listener(|this, event, _, cx| this.option_changed(event, cx)))
             .child(screen)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))
@@ -591,7 +649,13 @@ pub(crate) fn run() {
             open_main_window(cx);
         }
     });
+    let links = crate::deep_link::Inbox::default();
+    let arriving = links.clone();
+    if crate::deep_link::REGISTERED {
+        application.on_open_urls(move |urls| arriving.put(urls));
+    }
     application.run(|cx: &mut App| {
+        cx.set_global(links);
         // Once per process: every call adds a global listener (not in render).
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         crate::qa_ax::input::register_global(cx);
@@ -604,7 +668,7 @@ pub(crate) fn run() {
 /// process stays in `run`.
 #[cfg(target_os = "ios")]
 fn open_main_window(cx: &mut App) {
-    match cx.open_window(WindowOptions::default(), |window, cx| {
+    match cx.open_window(crate::window_title::window_options(), |window, cx| {
         let entity = cx.new(Smoke::new);
         let notification_owner = entity.downgrade();
         cx.on_system_notification_response(move |response, cx| {
@@ -612,6 +676,8 @@ fn open_main_window(cx: &mut App) {
                 this.open_notification(&response.tag, response.action_id.is_some(), cx)
             });
         });
+        let links = cx.try_global::<crate::deep_link::Inbox>().cloned();
+        entity.update(cx, |this, _| this.deep_links.receive(links));
         entity.update(cx, Smoke::follow_lifecycle);
         entity.update(cx, |this, cx| {
             #[cfg(not(target_abi = "sim"))]
@@ -671,6 +737,8 @@ fn open_main_window(cx: &mut App) {
             }
             this.start_settings(cx);
             this.query_notification_permission();
+            this.read_first_run(cx);
+            this.read_hidden_spaces(cx);
             this.start_job(crate::setup::Job::Load, cx);
             #[cfg(target_abi = "sim")]
             this.start_launch_restore(cx);

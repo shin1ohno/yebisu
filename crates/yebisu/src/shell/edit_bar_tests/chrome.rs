@@ -41,6 +41,28 @@ fn chrome_stays_usable_while_selecting() {
     }
 }
 
+/// Quote is one more way to Compose, and only with a selection to quote.
+#[test]
+fn issue_1110_quote_is_an_entry_point_of_compose() {
+    for quotes in [false, true] {
+        let state = ChromeState {
+            selecting: true,
+            connected: true,
+            quotes,
+            ..ChromeState::default()
+        };
+        let points = edit_bar_entry_points(&state);
+        let composes = points
+            .iter()
+            .filter(|point| point.action == EntryAction::Compose);
+        assert_eq!(composes.count(), usize::from(quotes));
+        let copies = points
+            .iter()
+            .filter(|point| point.action == EntryAction::Copy);
+        assert_eq!(copies.count(), 1, "quotes {quotes}");
+    }
+}
+
 #[gpui::test]
 fn the_command_catalog_ignores_the_selection(cx: &mut gpui::TestAppContext) {
     let (view, cx) = window(cx);

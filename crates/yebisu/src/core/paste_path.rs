@@ -1,14 +1,6 @@
-//! Validate the host receipt before it can become shell input.
+//! Validate the host receipt before it can become shell input. The rule is
+//! shared with the compose sheet and the browser demo.
 pub(super) fn escape(path: &str) -> Result<String, String> {
-    if !path.starts_with('/') || path.len() > 4096 || path.chars().any(char::is_control) {
-        return Err("Paste refused: unsafe path from host".into());
-    }
-    let mut output = String::new();
-    for c in path.chars() {
-        if c.is_ascii() && !c.is_ascii_alphanumeric() && !"/._-+,:@%".contains(c) {
-            output.push('\\');
-        }
-        output.push(c);
-    }
-    Ok(output)
+    yebisu_parity::compose::escape_path(path)
+        .map_err(|_| "Paste refused: unsafe path from host".into())
 }

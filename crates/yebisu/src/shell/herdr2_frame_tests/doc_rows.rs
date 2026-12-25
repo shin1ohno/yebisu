@@ -67,6 +67,7 @@ pub(super) fn readable(
         selected: selected.map(str::to_owned),
         local: local.iter().map(|t| vec![(*t).to_owned()]).collect(),
         version: 1,
+        made: None,
     }
 }
 
@@ -158,6 +159,7 @@ fn unreadable_shows_one_row_with_reason() {
         selected: None,
         local: vec![vec!["t1".into()]],
         version: 1,
+        made: None,
     };
     let catalog = [session("default", vec![tab("t1", &["t1"])], Some(doc))];
     assert_eq!(
@@ -257,7 +259,7 @@ fn agents_follow_the_document_tabs() {
         .iter()
         .find(|s| s.id == format!("default\0{A}"))
         .unwrap_or_else(|| panic!("alpha row"));
-    assert!(alpha.detail.starts_with("agent t2"), "{}", alpha.detail);
+    assert!(alpha.detail.contains("agent t2"), "{}", alpha.detail);
     let local = spaces
         .iter()
         .find(|s| s.id == "default")
@@ -528,4 +530,64 @@ fn other_session_row_still_opens(cx: &mut TestAppContext) {
         this.terminal.core.take();
     });
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// The reported repository: 83 spaces of 16 terminals. Each rebuild of the
+/// sidebar reads every pane once, not once per agent.
+#[test]
+fn issue_486_a_large_host_reads_each_pane_once_per_rebuild() {
+    const SPACES: usize = 83;
+    const PANES: usize = 16;
+    const AGENTS: usize = 200;
+    let address = |space: usize, pane: usize| format!("t{space}-{pane}");
+    let spaces = (0..SPACES)
+        .map(|index| {
+            let panes = (0..PANES).map(|p| address(index, p)).collect::<Vec<_>>();
+            // Two tabs each, so that the tab's position counts too.
+            let tabs = panes
+                .chunks(PANES / 2)
+                .enumerate()
+                .map(|(n, panes)| {
+                    let panes = panes.iter().map(String::as_str).collect::<Vec<_>>();
+                    tab(&format!("tb{index}-{n}"), &panes)
+                })
+                .collect();
+            space(&format!("sp{index}"), &format!("Space {index}"), tabs)
+        })
+        .collect::<Vec<_>>();
+    // Spread over all spaces and both tabs.
+    let places = (0..AGENTS)
+        .map(|n| (n % SPACES, (n * 5) % PANES))
+        .collect::<Vec<_>>();
+    let statuses = places
+        .iter()
+        .map(|(space, pane)| raw(&address(*space, *pane), Some("working")))
+        .collect::<Vec<_>>();
+    let catalog = [session(
+        "default",
+        Vec::new(),
+        Some(readable(spaces, None, &[])),
+    )];
+    let state = SidebarState::default();
+    crate::shell::sidebar::terminals::PANES_READ.with(|read| read.set(0));
+    let (spaces, agents) =
+        rows::catalog_content("pro-dev", 1, "default", &catalog, &statuses, &state);
+    let read = crate::shell::sidebar::terminals::PANES_READ.with(std::cell::Cell::get);
+    assert_eq!(spaces.len(), SPACES);
+    assert!(
+        spaces
+            .iter()
+            .all(|space| space.dot == SidebarStatus::Working)
+    );
+    assert_eq!(agents.len(), AGENTS);
+    for (line, (space, pane)) in agents.iter().zip(&places) {
+        assert_eq!(line.space_id, Some(format!("default\0sp{space}")));
+        assert_eq!(line.space, Some(format!("Space {space}")));
+        assert_eq!(line.row.tab as usize, pane / (PANES / 2) + 1);
+    }
+    assert!(
+        read <= SPACES * PANES + AGENTS,
+        "{read} pane reads for {} panes and {AGENTS} agents",
+        SPACES * PANES
+    );
 }

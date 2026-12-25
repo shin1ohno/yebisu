@@ -3,6 +3,8 @@
 mod pager;
 mod panels;
 
+pub(in crate::shell) use pager::Pager;
+
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -15,12 +17,13 @@ use crate::{
         fit::{docked_keyboard_height, ime_keyboard},
         key_band::ROW_HEIGHT,
         sidebar::icons::Icon,
-        status_bar::status_line,
+        status_bar::{compact_quick_room, status_line},
         style::{color, metric, radius, text, weight},
         tab_row::icons::Icon as TabIcon,
     },
 };
 use gpui::{AnyElement, Context, MouseButton, Role, Window, div, prelude::*, px, rgb};
+use yebisu_parity::key_rows;
 
 // Compact.dc.html:23, :25 and :53. The rule is drawn separately.
 const TOP_BAR: f32 = 52.0;
@@ -37,9 +40,12 @@ enum Panel {
 
 #[derive(Debug, Default)]
 pub(super) struct CompactState {
+    waiting: Option<pager::Waiting>,
     panel: Option<Panel>,
     active: bool,
-    pager: Option<pager::Pager>,
+    pager: Option<Pager>,
+    /// The selected tab, asked for when the tab list opens.
+    reveal: crate::shell::tab_row::reveal::Reveal,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +146,13 @@ impl Smoke {
         Geometry::new(size, &self.platform_insets(window))
     }
 
+    /// Where the status bar starts in a compact window, measured from the
+    /// window's top; the key row is under it.
+    pub(in crate::shell) fn compact_status_top(&self, window: &Window) -> Option<f32> {
+        let geometry = self.compact_geometry(window)?;
+        Some(geometry.top + geometry.height - ROW_HEIGHT - STATUS_BAR_HEIGHT)
+    }
+
     /// The terminal's fit in a compact window of `size`; `None` for a wider
     /// one. Counts the pager's row whether or not it shows, so the app zoom
     /// this decides does not change with the number of panes.
@@ -180,7 +193,7 @@ impl Smoke {
         let reach = self.platform_window_controls(window);
         let controls = reach.clearance();
         self.record_window_controls(reach, controls);
-        self.set_edit_bar_width(Some(geometry.width));
+        self.set_edit_bar_width(Some(geometry.width), window);
 
         let pager = self.shell.single_pane.compact.pager.take();
         let bar = self.render_compact_header(
@@ -192,14 +205,26 @@ impl Smoke {
             controls.tab_row_trailing.max(HEADER_SPACING),
             cx,
         );
-        let status = self.render_compact_status(cx);
+        let withdrawn = self.withdrawn_mod_regions(window);
+        let status = self.render_compact_status(geometry.width, &withdrawn, window, cx);
         let panel = match self.shell.single_pane.compact.panel {
             Some(Panel::Sidebar) => Some(self.render_compact_sidebar(geometry.width, cx)),
-            Some(Panel::Tabs) => Some(self.render_compact_tabs(cx)),
+            Some(Panel::Tabs) => {
+                let menu = self.render_tab_menu(false, cx);
+                Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(self.render_compact_tabs(cx))
+                        .children(menu)
+                        .into_any_element(),
+                )
+            }
             None => None,
         };
         let overflow = self.render_overflow_menu_at(Some(TOP_BAR + RULE), cx);
         let pane_controls = self.render_pane_controls(window, cx);
+        let mod_windows = self.render_mod_windows(window, cx);
         div()
             .id("shell-compact-frame")
             .debug_selector(|| "shell-compact-frame".into())
@@ -219,7 +244,7 @@ impl Smoke {
                     .child(bar)
                     .child(rule())
                     .children(pager.map(|pager| pager.render(cx)))
-                    .children(self.render_find_bar(cx))
+                    .children(self.render_find_bar(true, cx))
                     .child(
                         div()
                             .id("shell-terminal")
@@ -231,6 +256,7 @@ impl Smoke {
                             .child(body)
                             .children(self.render_edit_bar(cx))
                             .children(pane_controls)
+                            .children(self.render_size_chip(cx))
                             .children(self.render_url_card(window, cx)),
                     )
                     .children(self.render_qa_strip(cx))
@@ -241,6 +267,7 @@ impl Smoke {
                     .children(self.render_overflow_backdrop(cx))
                     .children(overflow),
             )
+            .children(mod_windows)
             .into_any_element()
     }
 
@@ -255,6 +282,7 @@ impl Smoke {
         let name = selected.map_or_else(|| "Tabs".to_owned(), |index| tabs[index].1.clone());
         let index = selected.map_or(0, |index| index + 1);
         let count = tabs.len();
+        let map = selected.and_then(|index| self.tab_maps().into_iter().nth(index));
         let status = selected
             .and_then(|index| {
                 crate::board::snapshot(&self.terminal.live)?
@@ -270,6 +298,7 @@ impl Smoke {
         div()
             .id("shell-compact-top-bar")
             .debug_selector(|| "shell-compact-top-bar".into())
+            .relative()
             .w_full()
             .h(px(TOP_BAR))
             .flex_none()
@@ -279,6 +308,7 @@ impl Smoke {
             .pl(px(leading))
             .pr(px(trailing))
             .bg(rgb(color::SURFACE))
+            .child(self.header_swipe_layer(None, cx))
             .child(
                 Icon::Collapse
                     .button(
@@ -312,8 +342,9 @@ impl Smoke {
                     .items_center()
                     .gap(px(SWITCHER_GAP))
                     .px(px(HEADER_SPACING))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .child(dot(status))
+                    .children(map.map(|map| self.compact_map_button(&map, cx)))
                     .child(
                         div()
                             .min_w_0()
@@ -348,7 +379,7 @@ impl Smoke {
                     .items_center()
                     .justify_center()
                     .size(px(metric::TOUCH))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .child(TabIcon::More.muted())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.shell.single_pane.compact.panel = None;
@@ -359,10 +390,22 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn render_compact_status(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_compact_status(
+        &mut self,
+        width: f32,
+        withdrawn: &[layout::Region],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let state = self.chrome_state();
         self.observe_disconnect(state.connected, cx);
         let (line, accessibility_label) = self.compact_status_labels(&state);
+        // Issue 1168: Enter and the arrows beside the key row, which has the
+        // keys that a person put on it and may be scrolled away.
+        let row = &self.shell.frame.key_rows;
+        let row = row.entries(key_rows::Surface::Compact, key_rows::Zone::Keys);
+        let quick_keys =
+            self.quick_keys_now(compact_quick_room(width, state.connected), &row, window);
         div()
             .id("shell-compact-status")
             .aria_label(accessibility_label)
@@ -378,7 +421,12 @@ impl Smoke {
             } else {
                 color::RED
             }))
-            .child(div().min_w_0().truncate().child(line))
+            .child(div().min_w_0().flex_1().truncate().child(line))
+            .children(self.render_prefix_chip())
+            .children(self.render_swipe_chip(cx))
+            .children(self.render_mods_status(withdrawn, cx))
+            .children(state.connected.then(|| self.compose_button(true, cx)))
+            .children(self.render_quick_keys(&quick_keys, cx))
             .into_any_element()
     }
 
@@ -399,10 +447,53 @@ impl Smoke {
             .into_any_element()
     }
 
+    pub(crate) fn compact_active(&self) -> bool {
+        self.shell.single_pane.compact.active
+    }
+
+    /// Command-B in a compact window: the drawer, as its menu button; false
+    /// in a wider one.
+    pub(crate) fn toggle_compact_sidebar(&mut self) -> bool {
+        let compact = self.shell.single_pane.compact.active;
+        if compact {
+            self.toggle_compact_panel(Panel::Sidebar);
+        }
+        compact
+    }
+
+    /// The drawer or the tab list covers the terminal.
+    pub(crate) fn compact_panel_open(&self) -> bool {
+        self.shell.single_pane.compact.panel.is_some()
+    }
+
+    /// Closes what lies over the terminal, a drawer, the tab list and every
+    /// open menu, for a tap elsewhere that chose an agent.
+    /// A panel in which a name is being typed stays, so the name is not lost.
+    pub(crate) fn show_only_terminal(&mut self) {
+        if !self.rename_open() {
+            self.close_list_over_terminal();
+        }
+        self.shell.frame.overflow_open = false;
+        self.shell.shortcuts.space_picker_open = false;
+        self.shell.rename.tab_menu = None;
+        self.dismiss_rail_menu();
+        self.shell.sidebar.dismiss_menus();
+    }
+
     fn toggle_compact_panel(&mut self, panel: Panel) {
         self.shell.frame.overflow_open = false;
         let state = &mut self.shell.single_pane.compact;
         state.panel = (state.panel != Some(panel)).then_some(panel);
+        if state.panel == Some(Panel::Tabs)
+            && let Some(row) = self.row_tabs().iter().position(|(_, _, active)| *active)
+        {
+            self.shell.single_pane.compact.reveal.ask(row);
+        }
+    }
+
+    /// Closes the drawer or the tab list after a tap in it went elsewhere.
+    pub(crate) fn close_compact_panel(&mut self) {
+        self.shell.single_pane.compact.panel = None;
     }
 
     fn dismiss_compact_panel(

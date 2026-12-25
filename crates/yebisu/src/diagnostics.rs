@@ -51,8 +51,10 @@ const CODES: &[&str] = &[
     "herdr2_connecting",
     "herdr2_connected",
     "herdr2_dial_failed",
+    "herdr2_start_failed",
     "herdr2_ended_lost",
     "herdr2_ended_error",
+    "herdr2_core_changed",
     "herdr2_incompatible",
     "herdr2_space_removed",
     "herdr2_doc_readable",
@@ -125,6 +127,14 @@ const CODES: &[&str] = &[
     "route_options_invalid",
     "route_table_refused",
     "route_unknown",
+    // keep-sorted end
+    // Where a connection to a host without jumps stopped (`hosts/stage.rs`).
+    // Codes only: no host, address or port.
+    // keep-sorted start
+    "host_lookup_failed",
+    "host_negotiation_failed",
+    "host_port_refused",
+    "host_port_silent",
     // keep-sorted end
     // A fresh control key press that could not reach the terminal, and why
     // (`terminal_input::KeyDrop`): never which key.
@@ -210,11 +220,12 @@ const fn same_bytes(left: &[u8], right: &[u8]) -> bool {
 }
 
 /// The static code `value` names, if any list allows it.
-fn allowed(value: &str) -> Option<&'static str> {
+pub(crate) fn allowed(value: &str) -> Option<&'static str> {
     CODES
         .iter()
         .chain(UIKIT_CODES)
         .chain(crate::text_gate::CODES)
+        .chain(crate::mod_view::CODES)
         .copied()
         .find(|code| *code == value)
 }
@@ -413,7 +424,7 @@ fn process_ms() -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // mutants::with is a host-test seam (hosts/mutants.rs).
 #[cfg(all(test, not(target_os = "ios")))]

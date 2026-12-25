@@ -680,3 +680,8 @@ fn a_chord_failure_reason_ends_with_typing_actions_and_reconnects(cx: &mut TestA
         kept.join("\n")
     );
 }
+
+#[path = "input_paths/modes.rs"]
+mod modes;
+#[path = "input_paths/presses.rs"]
+mod presses;

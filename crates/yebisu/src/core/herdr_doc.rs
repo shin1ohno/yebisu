@@ -11,7 +11,7 @@
 //! official app cannot read puts its layout out of use on the Mac (R1).
 //! Everything here is pure, apart from `new_id`'s random bytes.
 pub(crate) use super::pane_tree::Axis;
-use super::{herdr_doc_tree, pane_tree::Node};
+use super::{herdr_doc_tree, herdr_doc_twins as twins, pane_tree::Node};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, io::Read};
 
@@ -403,17 +403,12 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
     };
     match intent {
         Intent::RenameSpace { id, name } => {
-            let Some(i) = view.spaces.iter().position(|space| space.id == *id) else {
-                return Ok(Applied::Unchanged);
-            };
-            Ok(rename(value, next, &["spaces".into(), i.into()], name))
+            let copies = twins::space_paths(&view, id);
+            Ok(twins::rename(value, next, &copies, name))
         }
         Intent::RenameTab { id, name } => {
-            let Some((i, j)) = tab_index(&view, |tab| tab.id == *id) else {
-                return Ok(Applied::Unchanged);
-            };
-            let at = ["spaces".into(), i.into(), "tabs".into(), j.into()];
-            Ok(rename(value, next, &at, name))
+            let copies = twins::tab_paths(&view, id);
+            Ok(twins::rename(value, next, &copies, name))
         }
         Intent::NewTab {
             space,
@@ -421,7 +416,9 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             pane_id,
             terminal,
         } => {
-            if holds(terminal) {
+            // The id can come from a label (`adopt`), so another app may have
+            // made this tab since.
+            if holds(terminal) || tab_index(&view, |tab| tab.id == *tab_id).is_some() {
                 return Ok(Applied::Unchanged);
             }
             let i = view
@@ -454,15 +451,12 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             Ok(Applied::Changed(next))
         }
         Intent::PruneSpace { id, space, ended } => {
-            let Some(i) = view.spaces.iter().position(|known| known.id == *id) else {
+            let Some(i) = twins::same(&view, value, id, space) else {
                 return Ok(Applied::Unchanged);
             };
             let Some(Value::Array(spaces)) = next.get_mut("spaces") else {
                 return Err(DocError::Missing("space"));
             };
-            if spaces.get(i) != Some(space) {
-                return Ok(Applied::Unchanged);
-            }
             let pruned = pruned(space, ended);
             if pruned.as_ref() == Some(space) {
                 return Ok(Applied::Unchanged);
@@ -476,14 +470,8 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             Ok(Applied::Changed(next))
         }
         Intent::RemoveSpace { id } => {
-            let Some(i) = view.spaces.iter().position(|known| known.id == *id) else {
-                return Ok(Applied::Unchanged);
-            };
-            let Some(Value::Array(spaces)) = next.get_mut("spaces") else {
-                return Err(DocError::Missing("space"));
-            };
-            spaces.remove(i);
-            Ok(Applied::Changed(next))
+            // Every copy: they share the terminals that end with it.
+            twins::remove(next, &twins::spaces(&view, id))
         }
         Intent::Migrate { space_id, tabs } => {
             // A terminal the document already names stays where it is, so
@@ -629,21 +617,6 @@ fn tab_index(view: &View, find: impl Fn(&TabView) -> bool) -> Option<(usize, usi
     })
 }
 
-/// Sets the `name` under `at` to `name` trimmed; `""` is the automatic name.
-fn rename(value: &Value, mut next: Value, at: &[Step], name: &str) -> Applied {
-    let name = name.trim();
-    let current = locate(value, at).and_then(|item| present(item.get("name")));
-    if current.and_then(Value::as_str).unwrap_or_default() == name
-        && (current.is_some() || name.is_empty())
-    {
-        return Applied::Unchanged;
-    }
-    if let Some(Value::Object(item)) = locate_mut(&mut next, at) {
-        item.insert("name".into(), json!(name));
-    }
-    Applied::Changed(next)
-}
-
 /// Appends `item` to the array under `key`, made when absent.
 fn push(object: &mut Value, key: &str, item: Value) -> Result<(), DocError> {
     let object = object.as_object_mut().ok_or_else(|| unreadable(key))?;
@@ -713,7 +686,7 @@ fn split(
 }
 
 #[derive(Debug, Clone)]
-enum Step {
+pub(super) enum Step {
     Key(&'static str),
     Index(usize),
 }
@@ -730,14 +703,14 @@ impl From<usize> for Step {
     }
 }
 
-fn locate<'a>(value: &'a Value, at: &[Step]) -> Option<&'a Value> {
+pub(super) fn locate<'a>(value: &'a Value, at: &[Step]) -> Option<&'a Value> {
     at.iter().try_fold(value, |value, step| match step {
         Step::Key(key) => value.get(*key),
         Step::Index(index) => value.get(*index),
     })
 }
 
-fn locate_mut<'a>(value: &'a mut Value, at: &[Step]) -> Option<&'a mut Value> {
+pub(super) fn locate_mut<'a>(value: &'a mut Value, at: &[Step]) -> Option<&'a mut Value> {
     at.iter().try_fold(value, |value, step| match step {
         Step::Key(key) => value.get_mut(*key),
         Step::Index(index) => value.get_mut(*index),
@@ -768,32 +741,22 @@ fn only_intended(original: &Value, candidate: &Value, intent: &Intent) -> bool {
     };
     let mut undone = candidate.clone();
     let restored = match intent {
-        Intent::RenameSpace { id, .. } => view
-            .spaces
-            .iter()
-            .position(|space| space.id == *id)
-            .is_some_and(|i| restore(original, &mut undone, &["spaces".into(), i.into()])),
+        Intent::RenameSpace { id, .. } => {
+            twins::unrename(original, &mut undone, &twins::space_paths(&view, id))
+        }
         Intent::RenameTab { id, .. } => {
-            tab_index(&view, |tab| tab.id == *id).is_some_and(|(i, j)| {
-                let at = ["spaces".into(), i.into(), "tabs".into(), j.into()];
-                restore(original, &mut undone, &at)
-            })
+            twins::unrename(original, &mut undone, &twins::tab_paths(&view, id))
         }
         Intent::NewTab { space, .. } => view
             .spaces
             .iter()
             .position(|known| known.id == *space)
             .is_some_and(|i| unpush(original, &mut undone, &["spaces".into(), i.into()], "tabs")),
-        Intent::PruneSpace { id, ended, .. } => view
-            .spaces
-            .iter()
-            .position(|space| space.id == *id)
+        Intent::PruneSpace { id, space, ended } => twins::same(&view, original, id, space)
             .is_some_and(|i| unprune(original, &mut undone, i, ended)),
-        Intent::RemoveSpace { id } => view
-            .spaces
-            .iter()
-            .position(|space| space.id == *id)
-            .is_some_and(|i| unremove(original, &mut undone, i)),
+        Intent::RemoveSpace { id } => {
+            twins::unremove(original, &mut undone, &twins::spaces(&view, id))
+        }
         Intent::NewSpace { .. } | Intent::Migrate { .. } => {
             let undone_top = unpush(original, &mut undone, &[], "spaces");
             if original.is_null() && undone.as_object().is_some_and(Map::is_empty) {
@@ -836,32 +799,11 @@ fn only_intended(original: &Value, candidate: &Value, intent: &Intent) -> bool {
         #[cfg(test)]
         Intent::Replace(_) => return true,
         #[cfg(test)]
-        Intent::RenameSpaceAlsoTouch { id, .. } => view
-            .spaces
-            .iter()
-            .position(|space| space.id == *id)
-            .is_some_and(|i| restore(original, &mut undone, &["spaces".into(), i.into()])),
+        Intent::RenameSpaceAlsoTouch { id, .. } => {
+            twins::unrename(original, &mut undone, &twins::space_paths(&view, id))
+        }
     };
     restored && serde_json::to_vec(&undone).ok() == serde_json::to_vec(original).ok()
-}
-
-/// Puts the original `name` back under `at` (or removes an added one).
-fn restore(original: &Value, undone: &mut Value, at: &[Step]) -> bool {
-    let old = locate(original, at)
-        .and_then(|item| item.get("name"))
-        .cloned();
-    let Some(Value::Object(item)) = locate_mut(undone, at) else {
-        return false;
-    };
-    match old {
-        Some(old) => {
-            item.insert("name".into(), old);
-        }
-        None => {
-            item.shift_remove("name");
-        }
-    }
-    true
 }
 
 /// The space without its ended panes, or `None` when no tab is left.
@@ -899,21 +841,6 @@ fn unprune(original: &Value, undone: &mut Value, i: usize, ended: &[String]) -> 
             true
         }
         None => false,
-    }
-}
-
-/// Undoes a removal of the original's space `i`: it is put back where it
-/// was, so the candidate must hold every other space as it was.
-fn unremove(original: &Value, undone: &mut Value, i: usize) -> bool {
-    let Some(space) = locate(original, &["spaces".into(), i.into()]).cloned() else {
-        return false;
-    };
-    match undone.get_mut("spaces") {
-        Some(Value::Array(spaces)) if i <= spaces.len() => {
-            spaces.insert(i, space);
-            true
-        }
-        _ => false,
     }
 }
 

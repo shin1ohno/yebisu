@@ -499,7 +499,7 @@ large-image acceptance. No physical checks above have been marked complete.
 3. In each combination of **Command: Ctrl / Local** and **Shortcuts: App / Terminal
    priority**, use native Paste and Copy. Paste must send clipboard text once;
    Copy must copy the selection. Neither may send Ctrl-V/C. Native Cut copies the
-   selection; native Select All does nothing. Physical Command-C/V still follow
+   selection; native Select All outside an edit menu does nothing. Physical Command-C/V still follow
    the precedence rules above.
 4. An explicit Paste or Select-off ends the old composition. Any commit UIKit
    delivers afterward is accepted as new input, including a late prior commit.
@@ -662,7 +662,7 @@ is part of this check.
    Open the command palette, switch target, disconnect, or background before
    choosing Paste: no old-destination input, no replay on return. Refocus the
    terminal and confirm fresh Paste works.
-4. Cut retains D3 copy-only semantics; Select All stays disabled (unimplemented).
+4. Cut retains D3 copy-only semantics; Select All is offered only while an edit menu is open.
    Setup fields retain the SDK default policy. Long-press UI itself (SH1-152)
    remains outside this task; it can reuse the standard selectors and policy.
 5. On a quiet terminal, begin a large image paste, then select cells before
@@ -824,6 +824,85 @@ trackpad, hardware keyboard, native-menu, suspension, or network behavior.
 
 The app does not chmod or delete uploads. It uses the existing core connection,
 keeps text priority, and preserves Herdr 1's 16 MiB image limit.
+
+## Compose (owner, physical iPad)
+
+The host tests send real touches and check what a private peer receives, on Herdr 1 and Herdr 2. They cannot show
+UIKit, a Japanese IME, the photo library or a microphone. Use a disposable terminal; `cat -v` shows what arrives.
+
+- [ ] **Japanese, software keyboard.** Tap Compose in the status bar. With the kana and the romaji keyboard type
+  `にほんごのながいぶん` over three rows and convert it. The candidates stay next to the underlined text on every row,
+  and nothing appears in the terminal behind the sheet.
+- [ ] **Japanese, hardware keyboard.** The same with Control-Space to switch. Return confirms the candidate and adds no
+  line; the next Return adds one line. Tap Send while text is still underlined: it arrives once.
+- [ ] **Spelling.** Type `teh cat`: iPadOS corrects it and starts sentences with a capital. In the terminal it does
+  neither.
+- [ ] **One paste.** In `cat -v` send two lines with Return on: one paste, then one new line. In Claude Code and in
+  Codex the message is submitted, not left in the input. Also send `2` while Claude Code asks for a permission.
+- [ ] **Keyboard.** Command-E opens and closes the sheet. Command-Return sends. Shift-Return and Return make one line.
+  Option with the arrows moves by word.
+- [ ] **Held keys and quick taps.** While an agent works, close the sheet with Escape and keep the key down for two
+  seconds: the agent goes on. Send with Command-Return and hold Return: one message, one Return. Tap Send twice,
+  fast: one message, and no key of the status line is pressed. Tap Discard twice, fast: the text is still there.
+- [ ] **On its way.** Send two camera photos, then tap the terminal, type a word and open Settings before they are up:
+  the message still arrives, and the word after it. Send one more and turn on flight mode at once: the text is a draft.
+- [ ] **Little room.** iPad on its side, software keyboard up, half of Split View, a long text and a photo: Close,
+  Discard, Send and the other buttons are all on the screen, and the caret too.
+- [ ] **Photo.** Tap Photo, type in the picker's own search field, choose a portrait photo from the camera and a HEIC
+  photo, and send. On the host both files are upright, and the agent reads both paths. Repeat on Herdr 1 and Herdr 2.
+  Swipe the picker down: nothing is added and the keyboard comes back.
+- [ ] **Screenshot.** Tap Screenshot: only screenshots show, and one tap chooses. Then copy a screenshot and tap Paste.
+- [ ] **Dictation.** Tap Dictate and allow both questions. Speak Japanese, wait two seconds, speak again: the first
+  words stay. Edit a word by keyboard: the microphone stops (the orange dot goes). A notification sound still plays
+  after dictation. Repeat after refusing in Settings: the sheet says what to allow.
+- [ ] **Keyboard dictation.** The microphone key of the software keyboard writes into the sheet, too.
+- [ ] **Quote (#1110, #691).** Copy a word in Notes. Drag over two lines of an agent's answer with a finger, then with
+  the trackpad, and tap Quote: the sheet opens with the keyboard up and the caret below the quote, and Japanese typed
+  there goes on under it. Close it, quote another line: it follows. Paste in Notes still gives the word. In the
+  narrowest window Quote is in the … menu and Cancel is on the bar. Tap Quote twice fast: the sheet stays open with one
+  quote. With the largest interface text, in a window half as wide as the iPad, Cancel is still on the bar.
+- [ ] **Undo.** With a hardware keyboard write `fix it`, compose and confirm `漢字`, and press Command-Z three times:
+  the converted word goes in one step, then `it`, then the rest; Shift-Command-Z brings them back. Press Command-Z while
+  a word is still underlined: what iPadOS does then must not touch the text before it. Send, open the sheet again and
+  press Command-Z: the sent message does not come back.
+- [ ] **Away.** With text and a photo in the sheet, switch to another app for a minute and come back: both are there,
+  and the message goes to the same pane.
+
+## Pane map and watched tabs (owner, physical iPad; pending)
+
+A Herdr 2 host with the herdr-app document open on the computer, a tab with three panes, one of them a working agent.
+Watch the computer's window during every step: nothing there may change its size unless the row says so.
+
+| # | Do | Expect |
+|---|---|---|
+| PM1 | Tap the current tab's small map; then close it and press Shift-Command-M | The map opens with every pane at its place and live text; Escape, Done and a tap beside it close it, and typing goes to the same terminal as before |
+| PM2 | In the map tap another tab, then a pane of it | Its panes are live too; the tap goes to that tab and that pane |
+| PM3 | Double-tap the tab's map | The tab's name can be edited; no map stays open |
+| PM4 | Open the map, go to the Home Screen for a minute, come back; then open Settings over it | The text is live again within a second; Settings closes the map |
+| PM5 | The map in portrait, in a third of Split View and in the narrowest Stage Manager window | Every pane can be tapped, names are cut and never overlap |
+| PM6 | Tap a helper that is in no tab | A peek with Open as tab; nothing opens on the computer before that button |
+| PM7 | On a Herdr 1 host open the map of a tab that was never on the iPad | It says how many panes the tab has; after the tab was open once, its layout |
+| WT1 | Open a tab that the computer shows, and only look, scroll and tap in a program that reads the mouse | It is drawn whole at the computer's size, with `Computer's size, … × …` and Fit to iPad at the bottom right; the program gets the tap |
+| WT2 | Tap Fit to iPad; open another such tab and type one letter, once with the software and once with a hardware keyboard | The tab takes the iPad's size, the letter arrives once and the button goes |
+| WT3 | Then resize the official app's window on the computer | The tab has the computer's size again on both screens, and the button is back |
+| WT4 | … menu, Always fit to iPad; open a third tab, then lock the iPad for a minute | It has the iPad's size at once, and again after the return; without the setting it keeps the computer's |
+
+## Latches and the key editor (owner, physical iPad; pending)
+
+`cat -v` in the terminal shows what arrives. Latches are ctrl, alt, shift and ⌘ of the key bar.
+
+| # | Do | Expect |
+|---|---|---|
+| KE1 | Tap ctrl, then a on the software keyboard; tap ctrl twice, then a | `^A` once and the key is no longer lit; then a plain `a` |
+| KE2 | Settings › Key bar, add shift; tap shift and Tab, then alt and Delete; in Claude Code on Herdr 2 tap shift and Return, then Return | `^[[Z` and `^[^?`, once each; in Claude Code a new line, then the message is sent |
+| KE3 | Tap ctrl, compose `かな` with the Japanese keyboard and confirm it | The word arrives as it is; no letter of it becomes a control key |
+| KE4 | Tap ctrl, go to another pane or another tab, and type a | A plain `a`; the key is not lit |
+| KE5 | Move ctrl into ⋯, tap it there, look at ⋯, type a | ⋯ is lit while the latch waits; `^A` arrives |
+| KE6 | Narrowest window, no keyboard, a tap in the sidebar first: tap `prefix` on the compact row, then `tab` (Shortcut style: Herdr prefix) | The status bar shows the prefix with `…` until the second key; the software keyboard stays down |
+| KE7 | Key editor: type a label, then in turn Escape on a hardware keyboard, Cancel, a tap beside the sheet, another page | `This key is not saved.` under the title each time, above the keyboard; the same again or Discard goes on, Keep editing keeps the text |
+| KE8 | The same with nothing typed | It closes at once |
+| SW1 | … menu, Swipe for arrow keys, at a question of Claude Code: swipe up, down, and hold a swipe for two seconds; then tap, and touch and hold a word | One arrow for each swipe and a repeat while held, nothing scrolls or coasts; the tap raises the keyboard and the held finger selects, as before |
+| SW2 | Tap `Swipe: arrows ✕` in the status bar and swipe | It scrolls again; the mode is also off after a restart of the app |
 
 ## SH1-152
 
@@ -1109,6 +1188,12 @@ device, macOS or iPadOS version, the SHA and each result.
    some text and press Control+Return at once: the text arrives complete and
    in order, then the Control+Return key. Repeat with Shift+Return.
 
+6. On the iPad with a hardware keyboard and no on-screen one, on a Herdr 2 host
+   (herdr-app#1454): in Claude Code and in Codex type `a`, Shift+Return, `b`:
+   two lines, nothing is sent; Command+V adds the copied text; Return sends.
+   At a bash and a zsh prompt Shift+Return runs the line, and no `;2;13~`
+   appears.
+
 Known limits (herdr-uikit pull request 49):
 
 - Keypad Enter with Shift or Option stays plain Enter. Keypad Enter with
@@ -1119,6 +1204,24 @@ Known limits (herdr-uikit pull request 49):
   commands share this. The order of queued keys is a separate task.
 - Holding Shift+Return past a composition it confirmed makes the repeat arrive
   as a new press, so Shift+Return is sent where plain Return was sent before.
+
+## Reported keyboard failures (owner, physical iPad with a hardware keyboard)
+
+The Linux tests send the events UIKit is expected to send. Only a device shows
+what UIKit really sends. The numbers are the records in `docs/parity`; record
+the device, iPadOS version, SHA and each result.
+
+| Step | Do | Expected |
+|---|---|---|
+| RK1 (review 14771703970) | Run `cat` on Herdr 1 and on Herdr 2. Type 한글 with the Korean software keyboard, then with the hardware keyboard, and press Return | `한글` once in the echo and in cat's line; no loose jamo, nothing doubled |
+| RK2 (#1403) | In a shell type `abcdefgh`, then hold Backspace on the hardware keyboard for two seconds, then lift | The characters go one after another until the lift; nothing is deleted after it |
+| RK3 (#1356) | Press Control-Command-Space on the iPad and on the Mac Designed for iPad, with Command key on Local, then on Ctrl; pick an emoji | The system's emoji picker opens each time; the emoji is typed once and the program gets no Control-Space |
+| RK4 (#4, #69) | Option: Native, German hardware layout: type `@`, `\`, `{`, `}` with Option, then the dead key ´ and e | `@\{}é`, each once, no Escape byte (`cat -v`) |
+| RK5 (#76) | Rest the pointer on a sidebar row and press Back, then Forward, on a five-button mouse | Nothing under the pointer is clicked. Expected to fail until herdr-uikit maps the two buttons |
+| RK6 (#2099, #1758) | In a pane that runs Claude Code, on Herdr 1 and on Herdr 2, copy text on the iPad and press Control-V; do the same with a screenshot copied; then press Control-V in Vim | The text, then the image's path, once each; Vim starts block selection |
+| RK7 (#104) | Copy one image in Files, one in Safari and one on a Mac through Universal Clipboard, and press Command-V after each | The image is uploaded and its path on the host is typed, not the name or address it was copied with. Note any copy that still types text |
+| RK8 (review 10018315133) | Hide the software keyboard with the row's Hide key, then tap the terminal, with Start: Drag and with Start: Select | The keyboard comes back at the first tap |
+| RK9 (review 14725627305) | Tap the terminal so that the software keyboard comes up, and paste at once from the edit menu | The text arrives; "Paste refused" does not show |
 
 ## SSH options: jumps and HostKeyAlias (U1; owner, iPad Pro 13-inch M5 first, then the Mac Designed for iPad)
 
@@ -1175,6 +1278,120 @@ probe L6.
     Fails if the routed host exceeds the baseline + 1.5 s, or if any of 10
     discovery polls (~50 s) loses "connected" with the 3 s + 2 s budget.
 
+## Typing from the issue list (owner, physical iPad)
+
+Host tests cover what yebisu does with each callback. Only an iPad shows which
+callbacks iPadOS sends. For each row run `cat` in a terminal and compare what it
+shows. Use a hardware keyboard unless the row says otherwise.
+
+- [ ] #1940: with a Chinese or Japanese IME type `1. 測試`, press Shift+Return,
+      type `2`. No space may stand before the `2`. Repeat with Return and Tab.
+- [ ] #93, #231: with Vietnamese Telex type `tieengs Vieetj`, on the hardware and
+      on the software keyboard. Expect `tiếng Việt`.
+- [ ] #392: with the Korean keyboard type `한글`, on the hardware and on the
+      software keyboard, and switch languages with the keyboard's own key.
+      Expect each syllable once and no lone jamo.
+- [ ] #1461: convert `いま` to `今` and type `どういう` without confirming first.
+      Expect `今どういう`. In Korean type `안녕`.
+- [ ] #766: with a Japanese hardware keyboard press Control-J with and without
+      marked text. With marked text no line break may reach `cat`.
+- [ ] #562: type Japanese or Korean for 30 minutes over busy output, switching
+      with Control-Space now and then. Composition must never stop working.
+- [ ] #556: switch to Japanese, then open and close Settings, switch to another
+      pane and back, and press Home and return. Type `ka` after each step without
+      touching the input source. Expect a marked `か` every time.
+- [ ] #555: compose text, discard it by switching the pane, then type on the
+      software keyboard without a tap. At most the first characters may be lost.
+- [ ] #1692: dictate several lines, with "new line" between them. The preview
+      stays on one row and the app does not quit.
+- [ ] #2078: in a compact window with the software keyboard up, open the menu and
+      tap another agent. The menu closes, the keyboard stays, and typing reaches
+      the new agent.
+
+- [ ] #1795: with Command key set to Ctrl, press Globe-F on the iPad and
+      Control-Command-F on the Mac in a windowed yebisu. The window fills the
+      screen and `cat -v` shows nothing.
+- [ ] #269: note the public key in Settings > Hosts and keys, tap Erase keys and
+      hosts and confirm, delete and reinstall yebisu. The key shown is a new one.
+      Do this on an iPad whose hosts you can add again.
+- [ ] #1140, #275, #700: type `おはよう` in the middle of a shell line. The
+      marked text stands on the cells it keeps after Return, the caret moves in
+      it with the arrow keys, the text after it moves aside, and the candidate
+      window stays under the clause.
+- [ ] Composition at an edge: with the cursor two columns before the right edge
+      type `にほんご` and press Space. The text moves left by whole cells and
+      covers no scrollbar, the caret stands after its last character, and Return
+      brings back what it covered. Repeat in the left pane of a split: nothing
+      shows in the right pane.
+- [ ] Long conversion: in a compact window type
+      `きょうはいいてんきなのでさんぽにいきます` and press Space. The first
+      clause, underlined, is in view with the candidate window under it; the
+      right arrow key brings each next clause into view.
+- [ ] Composition and the keyboard: with the cursor in the last row and text
+      marked, dock and undock the software keyboard, then rotate. The marked
+      text stays above the keyboard and nothing is sent.
+- [ ] #239: with the 2-Set Korean keyboard, on the hardware and on the software
+      keyboard, type `F12` in ABC, switch to Korean and type `가`. Expect
+      `F12가`, not `F12ㄱㅏ` or `F12ㄱ가`; note the callbacks if it fails.
+- [ ] #1252: with Zhuyin type Control-comma, and again with Pinyin and
+      Japanese. Note whether iPadOS types `，` in a text field of another app,
+      and what `cat -v` shows in yebisu.
+- [ ] #1217: press Globe-F and Globe-Control-Left with the terminal focused and
+      `cat -v` running. The window goes full screen and tiles; `cat -v` shows
+      nothing.
+- [ ] #1128: set Settings > Shortcuts > Control-J to Input method and press
+      Control-J with a Japanese input method on. The input method gets it and
+      `cat -v` shows nothing. The same on the Mac with an SKK input method.
+      Then hold Control-J for two seconds with an English keyboard: no Return
+      arrives. After letting go, Return on the software keyboard arrives.
+- [ ] #890, #891: hold Option by itself: the agents get numbers, and they go on
+      release. Press Option-Command-2: the second agent opens. Type `é` with
+      Option-E, E: no number appears.
+- [ ] #196: in the palette and in Add host type two words, then Control-W and
+      Control-U. Each deletes once, on the iPad and on the Mac.
+- [ ] #196: in Compose type two lines, then Control-A, Control-K, Control-B
+      and Control-H, on the iPad and on the Mac. Each acts once, on the line
+      with the caret. With a Japanese composition open, Control-H and
+      Control-K do what they do in Notes. Close the sheet: the terminal got
+      none of them.
+
+## Pointer selection from the issue list (owner, physical iPad)
+
+The host tests send GPUI's own mouse events; only an iPad shows what UIKit
+reports for a trackpad with a hardware keyboard.
+
+- [ ] #1407: drag over some words with the trackpad, then hold Shift and click a
+      few lines below. The selection grows to the click, its start stays, and
+      Command-C copies all of it.
+- [ ] #1732, #1552, #1221: double-click `localhost:3000`, drag on with the button
+      held, and triple-click a wrapped line. Repeat the double and triple press
+      with a finger. Words and whole lines are selected.
+- [ ] #1343: hold Option and drag over one column of `ls -l`. Command-C copies
+      that column only.
+- [ ] #2100: touch and hold the terminal, choose Select All, then Copy in the
+      edit bar. Command-A without a menu still goes to the program.
+- [ ] #2064: with Herdr 1's setting for right clicks to the pane, right-click a
+      selection with a trackpad. It is copied and no menu opens.
+- [ ] #373: on Herdr 2 allow Settings > Input > Programs read the clipboard, copy
+      a word in Safari and run Neovim's `"+p` with its osc52 provider. Note
+      whether iPadOS asks each time. With Never, nothing is pasted.
+- [ ] #465: in a shell type a line with Japanese in it, then hold Option and
+      click a character with the trackpad. The caret goes there.
+
+## Connection failures (owner, physical iPad)
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| CF1 | In iPadOS Settings turn Local Network off for yebisu; connect to a host saved as a `.local` name or a private address, then add one as a new host | The sidebar says "No answer", not "Host key mismatch"; the status and the Add host notice say the host is unreachable and name Local Network in iPadOS Settings | Pending |
+| CF2 | Allow Local Network again and connect | The host connects without a new trust question | Pending |
+| CF3 | With a host whose login shell is fish or nushell: open its Herdr 2 space, open New space, and start a link over EternalTerminal | Herdr 2 is offered, its spaces are listed, and the link starts | Pending |
+| CF4 | In a pane run `while :; do date; sleep 1; done`; lock the iPad for 60 s and unlock | The clock moves within 1 s and a typed key echoes, without a relaunch | Pending |
+| CF5 | The same pane on an external monitor under Stage Manager: turn the monitor off and on | As CF4 | Pending |
+| CF6 | Add a host three times: with a name that does not exist, with a port nothing listens on, and with an address that is off | The notice names the name lookup, the port that accepts nothing, and the port that did not answer | Pending |
+| CF7 | On a Linux host with no Herdr 2 server running and `PATH="$HOME/.local/bin:$PATH"` in `~/.profile` only: open a new Herdr 2 space, then run `env` in a new tab | `~/.local/bin` is in `PATH`; no `SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY` or `CLAUDE_CODE_*` is there; the other variables are those of a space opened with the earlier build | Pending |
+| CF8 | Keep two Herdr 2 spaces of one host open for 5 minutes; on the host count the sign-ins in the sshd log and create a space from another client | One sign-in per link and one for discovery, not one every 5 s; the new space comes to the sidebar within 6 s | Pending |
+| CF9 | Connect to a host whose herdr-core is older than 0.1.13 and was installed with Nix or Homebrew | The status names the version and the package manager, not `hc update`; the sidebar says "Version mismatch" | Pending |
+
 ## Known limit: stretched window on the iPad mini (A20 Pro) with a beta iPadOS
 
 A TestFlight build looks stretched on this iPad when its window has another
@@ -1202,3 +1419,211 @@ Settings > About in yebisu tells this fault from another one:
 | Scene and Screen both 744 x 1133 or 1133 x 744 on the iPad mini (A20 Pro) | This limit, if iPadOS is a beta; on a release, redo the diagnosis |
 | Scene at the new size, Window at the old size or scaling not 1 x 1 | The window was put back behind the scene: a fault of the app |
 | All sizes new and the picture stretched | A fault of the drawing |
+
+## Inbox, unread dots and row swipes (owner, physical iPad; pending)
+
+Host tests send raw touches through GPUI's recognizer; they do not prove how a
+swipe feels, nor a real daemon's answer to Esc.
+
+| ID | Do | Pass |
+|---|---|---|
+| IN1 | Swipe an AGENTS row and an Inbox row to the right, slowly and as a flick; then pan the list up from a row | The row follows the finger; past the middle it opens or runs; the pan only scrolls |
+| IN2 | Swipe a working agent of another space to the left (Herdr 1) | That agent stops; the open terminal, the keyboard and a half-written Japanese composition stay |
+| IN3 | The same for a Herdr 2 agent in another tab, and in another space of the host | The agent stops; the row says Esc sent; the terminal on the computer keeps its size |
+| IN4 | Let an agent finish while another one is open, then open it | A blue dot, also on the rail's Inbox button; it goes when the agent is on screen |
+| IN5 | At Slide Over and at a Split View third, open the Inbox | The drawer, or the list beside the rail, opens and closes |
+
+## Terminal font (owner, physical iPad; pending)
+
+Settings › Display, with a connected terminal that shows
+`printf 'il1 0O ag \033[1mBOLD ag\033[0m 日本語 ┌──┐\n'`.
+
+1. Text weight Bold, then Regular; Bold weight Regular, then Bold. Check that each changes
+   only its own text and stays after the app is closed and opened.
+2. Character shapes: turn on `0`, `g` and `1`. Check the terminal draws them in regular and
+   bold text.
+3. Letter spacing 80%, 100% and 130%. Check that the column count changes, box lines join,
+   Japanese text does not overlap, a tap selects the character under it, and the Japanese
+   candidate window opens at the caret.
+4. Family (a build with `SHOWN = true` in `settings_sheet/view/family.rs`): open the list.
+   Check that it opens without a visible pause and lists only fixed-pitch fonts, then choose
+   Menlo and Courier New and repeat the check of step 3 at 100%. If both hold, the switch
+   can stay on.
+
+## Hosts and New space (owner, physical iPad)
+
+| # | Action | Expected | Observed |
+|---|---|---|---|
+| HN1 | On a host whose only Herdr 2 is a mise install (`mise which hc` answers, `~/.local/bin/hc` does not exist), add it and sign in | It opens Herdr 2; New space offers Herdr 2 for it | Pending |
+| HN2 | Turn Wi-Fi off, open New space and pick a host that is not connected | "Unable to check Herdr versions" with the reason; with Wi-Fi on, a tap on the host checks again | Pending |
+| HN3 | Remove this iPad's line from `~/.ssh/authorized_keys` of a saved host and open it | The notice says the host refused this iPad's key and names `~/.ssh/authorized_keys` | Pending |
+
+## A network outage longer than the redials (herdr-app#1349, physical iPad)
+
+`crates/yebisu/src/network_path.rs` looks up the route the iPad would use every
+3 seconds, without sending anything. Host tests report the paths themselves, so
+the lookup on iPadOS needs a real device.
+
+| # | Do | Expect |
+|---|---|---|
+| N1 | Return: Automatic. Connect a Herdr 2 host, keep yebisu in front, and turn Airplane Mode on (Wi-Fi off) for 4 minutes | The host turns Disconnected; its redials end after about 2 minutes |
+| N2 | Turn Airplane Mode off and touch nothing | It connects again within about 10 seconds, without Reconnect |
+| N3 | On an iPad with cellular: repeat N1 on Wi-Fi, then return with cellular only | As N2 |
+| N4 | Return: Tap reconnect. Repeat N1 and N2 | It stays Disconnected until Reconnect |
+
+## The empty terminal area (App Store review 6708509296, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| E1 | Turn the host off, force quit yebisu and open it | The terminal area shows the host, `Not connected`, the reason and Reconnect, not a black area |
+| E2 | Turn the host on and tap that Reconnect | One connection; the card leaves with the first frame and the keyboard types into the terminal |
+| E3 | Repeat E1 in the narrowest Stage Manager window and with the app zoom at its largest | The card stays inside the terminal area |
+
+## Add host on the first run (herdr-app#796, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| F1 | Install yebisu afresh, open it, and press Escape on a hardware keyboard with the Name field in use | The sheet closes; the empty frame has its Add host button |
+| F2 | Force quit and open it again | No sheet opens by itself; Add host opens it |
+| F3 | Compose Japanese text in the Name field and press Escape | Only the composition is cancelled |
+
+## Hosts, suggestions and other connections (parity, physical iPad)
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| PC1 | Forward port 3389 of a Windows host with Windows App installed and tap the forward's row | Windows App opens a connection to `127.0.0.1`; the status line names an RDP app. Without Windows App nothing opens and the line still says so | Pending |
+| PC2 | Restore the iPad's backup onto another iPad and open Hosts | "This iPad's key is new" names the saved hosts beside the key line; a host leaves the text once it accepts the key | Pending |
+| PC3 | Edit a host, turn on "Connect only to a running Herdr 2", stop herdr-core there and tap Reconnect | The status says the space is not running; no `herdr-core` process appears on the host. Started by hand, Reconnect connects; the status also names the switch in Edit host | Pending |
+| PC4 | Add a Linux or Mac host without any Herdr | The notice is followed by text that names the host, `~/.local/bin` and the installer command to run there yourself; no button installs anything | Pending |
+| PC5 | On a host whose core has a `--via` machine with a plain shell, connect | `machine/t…` has a row under the host and in Search; a tap opens it in that host's session | Pending |
+| PC6 | Connected to a host with Tailscale and added machines, open Add host, tap Look on a saved host… and the host | Nothing is asked before the second tap. Its SSH config's, Tailscale's and Herdr's machines are one list, each once, with who named it and whether it is online; a `--via` machine is below it and opens a shell through the host. While it looks, the button is Cancel and ends it at once; then the host has a line with its result | Pending |
+| PC7 | On a Herdr 2 host with telnet, type `telnet <address> <port>` in the palette and press Return | A tab runs telnet on the host. Without telnet on the host the status says it was not found | Pending |
+| PC8 | Turn Remote Login off on a Mac in the tailnet and add it by its MagicDNS name | The notice names System Settings > General > Sharing | Pending |
+
+## A launch after a crash (herdr-app#1683, #2123, physical iPad)
+
+A mark in the state directory stays from launch until the app has run 30 s
+with the same connections or was left. Return: Automatic, a terminal open.
+iPadOS tells the app that it is inactive, in the background or that its window
+closed, and gives it time to take the mark away; it says nothing when it ends
+the app later. Host tests send those phases; only an iPad shows that they come
+in time and what a real swipe, update or memory kill does.
+
+| # | Do | Expect |
+|---|---|---|
+| G1 | Open yebisu and, within 30 s and with yebisu in front, end the process from Xcode or Instruments; open it again | Nothing is dialed. The terminal area shows the host and `The last launch did not finish · tap Reconnect`; Hosts and Settings open |
+| G2 | Tap Reconnect, wait 40 s, end the process the same way, open yebisu again | It connects by itself |
+| G3 | Open yebisu and force quit it from the app switcher within 10 s; open it again. On a Mac, quit with Command-Q instead | It connects by itself |
+| G4 | After G1, with nothing tapped, force quit yebisu from the app switcher and open it again | It connects by itself |
+| G5 | Open yebisu, go to the Home Screen at once (within 1 s), force quit; also: install an update while it is in the background; also: open yebisu, then heavy apps until iPadOS ends it. Open it again each time | It connects by itself each time |
+
+## Which hosts answer (App Store review 12581314086, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Save one host that is on and one that is off; tap Hosts | `Checking…`, then `Reachable` with a green dot and, after the connect timeout, `No answer`; no terminal opens and the hosts' logs show no sign-in |
+| R2 | Return: Tap reconnect, force quit, open yebisu with no terminal | The list that opens by itself asks nobody; close it and tap Hosts, and it asks |
+| R3 | Save a host behind a jump; tap Hosts with no connection, then again with the jump connected | First its row says nothing and the jump's log shows no sign-in; then it says `Reachable` or `No answer` |
+
+## Hide a space of an unreachable host (herdr-app#497, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| H1 | Turn a Herdr 2 host off, long-press one of its space rows and tap Hide on this iPad | Only that row leaves the sidebar and the rail |
+| H2 | Turn the host on, reconnect, force quit and open yebisu again | The row stays away; the space still runs on the computer and in the official app |
+| H3 | Long-press the host row and tap Show hidden spaces | The row is back |
+
+## The host list on a second iPad (App Store review 10988304163, two iPads)
+
+| # | Do | Expect |
+|---|---|---|
+| L1 | iPad A: Hosts, Copy list. iPad B with the same Apple Account, Handoff on: Hosts, Paste list | iPadOS may ask to allow the paste; the hosts appear with their names and SSH options, and the status says how many |
+| L2 | iPad B: Open on one of them | It is refused with `Check the host key`; that opens Edit host, and Scan shows the fingerprint to compare |
+| L3 | Copy any other text and tap Paste list | `The clipboard has no yebisu host list.` or `No host was added: …`; the list is unchanged |
+| L4 | iPad A has one computer under two addresses, both with `-o HostKeyAlias=studio`; move the list to an iPad without hosts and Scan one | Both came. Above Trust key: `This key will also be trusted for` the other. After Trust key both open |
+
+## Paste files copied in Files (App Store review 9918424168, herdr-app#810, #629, physical iPad)
+
+What Files puts on the clipboard cannot be tested on a host: check the name
+and every type below. Use a Herdr 2 terminal at a shell prompt.
+
+| # | Do | Expect |
+|---|---|---|
+| P1 | In Files, touch and hold a small PDF, Copy; in yebisu, Paste | `Sending files`, then the path of the file on the host at the prompt, spaces escaped, no Return. The host file is identical and has the PDF's name (`pasted-file.pdf` when iPadOS does not give the name) |
+| P2 | The same with a `.txt`, a `.zip`, a file with a Japanese name and one that is only in iCloud | As P1; the app stays responsive while iCloud fetches the file |
+| P3 | The same with a 100 MB video | A notice over the terminal says `Paste refused: … is too large; 2 MiB at most` for 8 seconds, also in a narrow window; nothing is typed |
+| P4 | Copy text, a picture and a link in Safari, and paste each | As before: the text, the picture's path; a link that has no text is refused, with the notice |
+| P5 | Select three files in Files, Copy, and paste | Three paths in the order of Files, one space between them |
+| P6 | Copy a file that is only in iCloud, turn Airplane Mode on, connect the host over a USB or LAN link that stays up, and paste | `… is not downloaded, or is no file`; nothing is sent |
+| P7 | Copy a PDF and a file with an extension no app knows (`a.xyzzy`) together, and paste | `Paste refused: iPadOS does not offer the contents of …`; nothing is sent. If iPadOS gives such a file no `public.file-url`, the name is `pasted-file` |
+| P8 | Paste three files over a slow link and go to another terminal at once | `Paste cancelled: the terminal changed`; at most the file being sent arrives on the host, and no path is typed anywhere |
+
+## One machine under two addresses (herdr-app#1987, physical iPad)
+
+Two saved hosts are drawn as one when both were trusted, both have exactly the
+same pinned host keys and the same user, and both report the same Herdr 2 core
+id or Herdr 1 boot ID. An id alone is only the host's claim.
+A machine copied with its disk has the same keys and the same core id: it stays
+a host of its own once both list a terminal of one address with other processes.
+
+| # | Do | Expect |
+|---|---|---|
+| W1 | Save one Mac as `me@<LAN address>` and `me@<tailnet name>`, trust both and connect both | One host row; every space and agent stands once in the sidebar, the rail and Search. The Hosts sheet still lists both |
+| W2 | With the LAN address on screen, turn Wi-Fi off and leave cellular on | When that link ends, the rows go to the tailnet address; a tap on a space opens it there |
+| W3 | Turn Wi-Fi on and open the LAN address from Hosts | Its rows lead again; opening another space of it does not move them to the other address |
+| W4 | Let an agent finish in the background, both connected, notifications on | One notification |
+| W5 | Save the same Mac with another user | Two host rows |
+| W6 | Read one finished agent in the Inbox, leave another unread, then turn Wi-Fi off and on | Each agent stands once; the read one stays read and the unread one unread over either address; a banner's tap opens the agent over the address that is connected |
+| W7 | With both connected, read one finished agent and delete the address on screen | The agent stays, read, under the other address; no banner comes again |
+
+## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| C1 | On a connected host write `Include config.d/*` first in `~/.ssh/config`, a `Host` there and one in the main file; in Add host tap Look on a saved host… and the host | Both are listed with `SSH config` and the address; `Host *` is not |
+| C2 | Tap a machine whose config has `ProxyJump` to a saved host | Host and SSH options are filled and the host key is read to compare; nothing is trusted |
+
+## Resume at a shared prompt (herdr-app#288, physical iPad)
+
+Run claude in a Herdr 2 terminal, restart the host, open the terminal on the
+iPad and, for the second typist, in the official app on the computer.
+
+| # | Do | Expect |
+|---|---|---|
+| S1 | With bash, zsh and fish, each with its default prompt and with the theme in daily use: … > Resume claude at the empty prompt | `claude --continue` runs. A prompt that yebisu does not know is refused with `Not resumed: clear the terminal's line first` |
+| S2 | At a refused prompt press Ctrl-C and tap Resume again; in fish type a letter first, as its Ctrl-C does nothing on an empty line | It runs |
+| S3 | On the computer type `echo half` without Return; also move the cursor to its start. Tap Resume on the iPad each time | Refused; nothing is added to the line, and the row is still in the menu |
+| S4 | Scroll the terminal back and tap Resume | `Not resumed: scroll down to the prompt first` |
+
+## Pictures on Herdr 2 (F39; owner, physical iPad and a real host; pending)
+
+Host tests print pictures from a private peer and from a real herdr-core
+0.1.13 on Linux, which passes the Kitty graphics commands of a program on and
+takes the size of a cell. They do not show the pictures on an iPad.
+
+| ID | Do | Pass |
+|---|---|---|
+| PI1 | On a Herdr 2 host: `printf 'a\n\033_Ga=T,f=24,s=1,v=1,c=8,r=4,i=1;/wAA\033\\\nb\n'` | A red block of 8 x 4 cells between `a` and `b` |
+| PI2 | Scroll it away with output and back by touch; split the pane, turn the iPad, change the text size | It stays with its line and inside its pane |
+| PI3 | `kitten icat photo.png`, then a file manager with image previews; go through large photos quickly | The picture has its proportions; no empty flash between two; typing stays quick |
+| PI4 | Leave the tab and return; then press a key | The text is back, the picture is not; the status says so until the key |
+| PI5 | Leave a program that prints pictures running for ten minutes, app in front | Memory stays bounded; the app is not ended |
+| PI6 | Settings › Display, Pictures in Herdr 2 terminals: Off; open the tab again and repeat PI1; then On and again | Off: no block, `b` right below `a`; On: as PI1 |
+
+## An agent that a host restart ended (herdr-app#99, physical iPad)
+
+| # | Do | Expect |
+|---|---|---|
+| R1 | Herdr 2: run `claude` in a project's folder in a tab, wait 5 s, restart the host's computer, connect again | The tab is a shell. AGENTS has `claude ended, open to resume` under Unknown, and nothing was typed |
+| R2 | Tap that row, then … › Resume claude | `claude --continue` runs once and the conversation goes on; the row is the agent's own again |
+| R3 | As R1, but `cd /` in the shell before Resume | Nothing is typed; the status line names the project's folder. After `cd` to it Resume works |
+
+## What judging the handled reports left to a device (physical iPad)
+
+Host tests hold what yebisu reports to iPadOS, not what iPadOS makes of it.
+
+| # | Do | Expect |
+|---|---|---|
+| JD1 | With a hardware keyboard, switch between English and Japanese input at a prompt, then move the cursor with the arrow keys and type a line (herdr-app#1752) | The mark of the input language shows at the cursor and goes with it |
+| JD2 | With a hardware keyboard, Option set to Alt, press Option-P in Claude Code (herdr-app#1321) | Its model picker opens; no `π` is typed |
+| JD3 | Dictate a sentence into a prompt with a dictation keyboard of another maker (herdr-app#203, review 13769222693) | The sentence arrives once and whole |

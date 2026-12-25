@@ -12,7 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn png() -> Vec<u8> {
+#[path = "file_put_tests.rs"]
+mod file_put;
+#[path = "file_put_partial_tests.rs"]
+mod file_put_partial;
+
+pub(super) fn png() -> Vec<u8> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(24, 32)
         .write_to(&mut bytes, image::ImageFormat::Png)
@@ -362,6 +367,8 @@ fn returned_paths_reject_controls_and_escape_shell_ascii() {
 
 #[path = "image_cancel_tests.rs"]
 mod cancellations;
+#[path = "paste_choice_tests.rs"]
+mod choice;
 #[path = "image_failure_tests.rs"]
 mod failures;
 

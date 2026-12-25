@@ -6,6 +6,7 @@
 //! only on that row's host and space, and a row other than the selected
 //! host or the focused space lists its items disabled, with the reason.
 use super::agent_menu::AgentMenu;
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -51,11 +52,12 @@ pub(crate) struct LongPressMenu {
 impl Smoke {
     /// Opens the long-press menu of `row`.
     pub(crate) fn sidebar_long_press(&mut self, row: PressedRow, at: Point<Pixels>) {
+        self.press_space_row(&row);
         self.shell.sidebar.agent_menu = None;
         self.shell.sidebar.close_confirm = None;
         let state = self.menu_chrome_state();
         let current = self.current_menu_scope();
-        let (shown, entries) = match &row {
+        let (shown, mut entries) = match &row {
             PressedRow::Host(host) => (
                 MenuScope {
                     host: host.clone(),
@@ -79,6 +81,9 @@ impl Smoke {
                     let close = self.named_close_unavailable(&shown);
                     host_menus::refuse_document_items(&mut entries, &state, close);
                 }
+                if self.changes_target(&shown).is_none() {
+                    host_menus::refuse_changes(&mut entries);
+                }
                 (shown, entries)
             }
             PressedRow::Forward { host, .. } => (
@@ -89,6 +94,7 @@ impl Smoke {
                 Vec::new(),
             ),
         };
+        entries.extend(self.hidden_space_entries(&row));
         self.shell.sidebar.long_press = Some(LongPressMenu {
             row,
             shown,
@@ -113,6 +119,9 @@ impl Smoke {
             .ok_or(crate::Error::NativeMenu("no long-press menu"))?;
         if !menu.entries.iter().any(|e| e.item == item && e.enabled) {
             return Err(crate::Error::NativeMenu("menu item unavailable"));
+        }
+        if let Some(done) = self.pick_hidden_space(item, &menu.row, cx) {
+            return done;
         }
         if item == MenuItemId::Space(SpaceMenuItem::Close) {
             // Close Space (#231) closes the pressed row's space, which may
@@ -147,7 +156,7 @@ impl Smoke {
             .id("sidebar-long-press")
             .w(px(MENU_WIDTH))
             .py_1()
-            .rounded(px(radius::EDIT_BAR))
+            .rounded(radius::of(radius::EDIT_BAR))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .occlude()
@@ -155,13 +164,15 @@ impl Smoke {
                 this.shell.sidebar.long_press = None;
                 cx.notify();
             }));
-        for entry in menu.entries {
+        for entry in &menu.entries {
             let item = entry.item;
             list = list.child(
                 div()
                     .id(gpui::ElementId::Name(
                         format!("sidebar-long-press-{}", item.name()).into(),
                     ))
+                    .debug_selector(move || format!("sidebar-long-press-{}", item.name()))
+                    .menu_hover(entry.enabled)
                     .min_h(px(ITEM_HEIGHT))
                     .px(px(metric::INSET))
                     .flex()
@@ -170,6 +181,9 @@ impl Smoke {
                     .text_color(rgb(if entry.enabled { color::TEXT } else { 0x6b7080 }))
                     .child(host_menus::long_press_label(item, &target))
                     .children(match item {
+                        MenuItemId::Space(SpaceMenuItem::Changes) => {
+                            crate::qa_ax::mark(crate::qa_ax::ids::SIDEBAR_SPACE_CHANGES, "Changes")
+                        }
                         MenuItemId::Space(SpaceMenuItem::Rename) => crate::qa_ax::mark(
                             crate::qa_ax::ids::SIDEBAR_SPACE_RENAME,
                             "Rename space",
@@ -206,6 +220,8 @@ impl Smoke {
         if let PressedRow::Host(host) = &menu.row {
             list = list.children(self.host_menu_forwards(host, cx));
         }
+        list = list.children(self.space_terminals_item(&menu, cx));
+        list = list.children(self.space_group_item(menu.at, cx));
         Some(
             deferred(anchored().position(menu.at).snap_to_window().child(list))
                 .with_priority(1)
@@ -237,6 +253,16 @@ impl Smoke {
 /// SH1-347), through the same opener as a secondary click.
 pub(super) fn agent_press_layer(menu: AgentMenu, cx: &mut Context<Smoke>) -> impl IntoElement {
     row_press_layer(cx, move |app, at| app.open_agent_menu(menu.clone(), at))
+}
+
+/// Where a Control-click was pressed: iPadOS treats it as a secondary click,
+/// so it opens the menu of what it is on.
+pub(crate) fn control_click(event: &gpui::ClickEvent) -> Option<Point<Pixels>> {
+    let gpui::ClickEvent::Mouse(click) = event else {
+        return None;
+    };
+    crate::edit_menu_gestures::secondary_press(click.down.button, &click.down.modifiers)
+        .then_some(click.down.position)
 }
 
 /// Handles a native long press without forwarding it to the terminal.

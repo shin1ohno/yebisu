@@ -7,6 +7,9 @@ use gpui::{AnyWindowHandle, Context, Pixels, Point, Window};
 use sheprd_client::protocol::FrameData;
 use std::sync::Arc;
 
+#[path = "edit_menu_target.rs"]
+mod target;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuToken {
     #[cfg(target_os = "ios")]
@@ -121,14 +124,29 @@ impl MenuPresenter for NativePresenter {
 pub(crate) struct EditMenu {
     pub ticket: Option<EditMenuTicket>,
     pub gesture: Option<MenuToken>,
+    /// A menu is open or about to be: Select All is the menu's, never
+    /// Command-A, which is the program's.
+    pub(crate) offers_all: bool,
+    /// The pane the menu was opened on, when it is not the focused one.
+    pressed: Option<String>,
+    paste: Option<target::PendingPaste>,
     pub presenter: Box<dyn MenuPresenter>,
     pub activation: Option<gpui::Subscription>,
+}
+impl EditMenu {
+    /// The unfocused pane an open menu belongs to.
+    pub(crate) fn pressed_pane(&self) -> Option<&str> {
+        self.pressed.as_deref().filter(|_| self.offers_all)
+    }
 }
 impl Default for EditMenu {
     fn default() -> Self {
         Self {
             ticket: None,
             gesture: None,
+            offers_all: false,
+            pressed: None,
+            paste: None,
             presenter: Box::new(NativePresenter),
             activation: None,
         }
@@ -148,13 +166,14 @@ pub(crate) fn menu_action_allowed(
         && ticket.is_some_and(|ticket| {
             ticket.token == token
                 && ticket.stamp.as_ref() == stamp
-                && (action == EditAction::Paste
+                && (matches!(action, EditAction::Paste | EditAction::SelectAll)
                     || (action == EditAction::Copy && ticket.selection.as_ref() == selection))
         })
 }
 
 impl Smoke {
     pub(crate) fn dismiss_edit_menu(&mut self, window: &Window) {
+        self.edit_menu.offers_all = false;
         if let Some(ticket) = self.edit_menu.ticket.take() {
             self.edit_menu
                 .presenter
@@ -192,12 +211,14 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<MenuToken> {
         self.terminal_focus.focus(window, cx);
-        self.publish_native_edits(window);
         self.dismiss_edit_menu(window);
-        let token = self
-            .edit_menu
-            .presenter
-            .present(window.window_handle(), at)?;
+        self.edit_menu.offers_all = true;
+        // First: Select All is offered for the pressed pane's text.
+        self.edit_menu.pressed = self.unfocused_pane_at(at);
+        self.publish_native_edits(window);
+        let presented = self.edit_menu.presenter.present(window.window_handle(), at);
+        self.edit_menu.offers_all = presented.is_some();
+        let token = presented?;
         self.edit_menu.ticket = Some(EditMenuTicket {
             token,
             stamp: self.handoff.stamp.clone(),
@@ -248,12 +269,16 @@ impl Smoke {
         crate::qa_ax::count("native_actions");
         if allowed {
             match action {
+                EditAction::Paste if token.is_some() => self.paste_from_menu(cx),
                 EditAction::Paste => self.start_paste(false, cx),
                 EditAction::Copy | EditAction::Cut => self.copy_selection(cx),
-                EditAction::SelectAll => {}
+                EditAction::SelectAll => self.select_shown(cx),
             }
         } else if token.is_some() {
             self.dismiss_edit_menu(window);
+            if action == EditAction::Paste {
+                self.refuse_paste(target::STALE, cx);
+            }
         }
         cx.stop_propagation();
         window.prevent_default();

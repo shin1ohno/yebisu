@@ -1,4 +1,4 @@
-use super::{super::style::text, TextPoints as _, set_factor, shrunk};
+use super::{super::style::text, TextPoints as _, scaled, set_factor};
 use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, prelude::*};
 
 #[test]
@@ -14,7 +14,7 @@ fn interface_text_shrinks_to_11_points_and_no_further() {
         (10.0, 10.0, 10.0),
     ] {
         for (factor, expected) in [(1.0, points), (0.9, at_90), (0.8, at_80)] {
-            let size = shrunk(points, factor);
+            let size = scaled(points, factor);
             assert!(
                 (size - expected).abs() < 0.001,
                 "{points} at {factor}: {size}"

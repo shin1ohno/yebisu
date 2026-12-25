@@ -1,7 +1,7 @@
 //! Drawing for Delete Host (#250): a Hosts row that swipes left to show its
 //! Delete, the Edit sheet's Delete Host, and the confirmation. The rules are
 //! in `delete.rs`.
-use super::{delete::settle, view::button};
+use super::view::button;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
@@ -14,6 +14,7 @@ use gpui::{
     AnyElement, Context, Rgba, Role, ScrollEvent, SharedString, TouchPhase, div, point, prelude::*,
     px, rgb,
 };
+use yebisu_parity::gesture::settle;
 
 /// Width of a row's Delete button, which is also how far the row scrolls.
 pub(crate) const SWIPE_DELETE_WIDTH: f32 = 96.;
@@ -63,15 +64,20 @@ impl Smoke {
             .restrict_scroll_to_axis()
             .track_scroll(&swipe)
             .on_scroll(move |event: &ScrollEvent, window, cx| {
-                if event.touch_phase != TouchPhase::Ended {
-                    return;
-                }
+                // iPadOS cancels a pan when it takes the touch for itself (a
+                // Slide Over edge, an alert): nobody chose Delete, so the row
+                // closes instead of staying where it was let go.
+                let target: fn(f32) -> f32 = match event.touch_phase {
+                    TouchPhase::Ended => |offset| settle(offset, SWIPE_DELETE_WIDTH),
+                    TouchPhase::Cancelled => |_| 0.,
+                    TouchPhase::Started | TouchPhase::Moved => return,
+                };
                 // After the whole event, so this row's own scroll step for
                 // it cannot undo the settle.
                 let handle = settled.clone();
                 window.defer(cx, move |window, _| {
                     let offset = handle.offset();
-                    let target = settle(f32::from(offset.x), SWIPE_DELETE_WIDTH);
+                    let target = target(f32::from(offset.x));
                     if f32::from(offset.x) != target {
                         handle.set_offset(point(px(target), offset.y));
                         window.refresh();
@@ -86,7 +92,14 @@ impl Smoke {
                     .flex()
                     .items_center()
                     .gap(px(metric::INLINE_GAP))
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(label)
+                            .children(self.host_state_line(index, host)),
+                    )
                     .child(open)
                     .child(edit)
                     .children(
@@ -152,7 +165,7 @@ impl Smoke {
             .flex()
             .flex_col()
             .gap(px(metric::INLINE_GAP))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])

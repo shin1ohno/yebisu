@@ -32,7 +32,9 @@ fn build_row() -> RenameObject {
 }
 
 /// A `default` core on `pro-dev` reading the two-space fixture (#144 D2).
-fn documented(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, &mut VisualTestContext, PathBuf) {
+pub(crate) fn documented(
+    cx: &mut TestAppContext,
+) -> (Entity<Smoke>, Host, &mut VisualTestContext, PathBuf) {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("yebisu-rename-doc-{}-{n}", std::process::id()));
@@ -44,9 +46,20 @@ fn documented(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, &mut VisualTestC
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
             .unwrap_or_else(|e| panic!("fixture: {e}")),
     );
-    let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    let dir = root.clone();
+    dial(&view, cx, &host, &root);
+    (view, host, cx, root)
+}
+
+/// Connects `view` to the `default` core of `host`, again when it was before.
+pub(crate) fn dial(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    host: &Host,
+    root: &std::path::Path,
+) {
+    let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
+    let dir = root.to_path_buf();
     view.update(cx, |this, _| {
         this.select_host("pro-dev");
         let generation = this.terminal.link.reset_for_core();
@@ -68,13 +81,12 @@ fn documented(cx: &mut TestAppContext) -> (Entity<Smoke>, Host, &mut VisualTestC
             .unwrap_or_else(|e| panic!("start: {e}")),
         );
     });
-    wait_until(&view, cx, "the document is drawn", |this| {
+    wait_until(view, cx, "the document is drawn", |this| {
         this.terminal.live.connected && this.doc_names().is_some_and(|d| d.selected.is_some())
     });
-    (view, host, cx, root)
 }
 
-fn wait_until(
+pub(crate) fn wait_until(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     description: &str,
@@ -90,7 +102,7 @@ fn wait_until(
     }
 }
 
-fn finish(view: &Entity<Smoke>, cx: &mut VisualTestContext, root: PathBuf) {
+pub(crate) fn finish(view: &Entity<Smoke>, cx: &mut VisualTestContext, root: PathBuf) {
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });
@@ -156,6 +168,46 @@ fn space_tab_rename_enabled_when_readable(cx: &mut TestAppContext) {
             .command_rename_target(Command::RenameTab)
             .unwrap_or_else(|| panic!("palette tab"));
         assert!(matches!(tab_target.object, RenameObject::Tab(ref id) if id.starts_with("tb")));
+    });
+    finish(&view, cx, root);
+}
+
+/// Issue 1600: Changes reads the folder the document gives a space, from its
+/// row and from the menu bar's drawn space alike; a row the document does not
+/// hold has none, and says so.
+#[gpui::test]
+fn issue_1600_changes_reads_the_document_folder(cx: &mut TestAppContext) {
+    let (view, _host, cx, root) = documented(cx);
+    view.update(cx, |this, _| {
+        let scope = |space: &str| host_menus::MenuScope {
+            host: "pro-dev".into(),
+            space: Some(space.into()),
+        };
+        let folder = |space: &str| {
+            this.changes_target(&scope(space))
+                .map(|target| target.key.folder)
+        };
+        let build = Some("/Users/owner/src/alpha".to_owned());
+        assert_eq!(folder(&format!("default\0{BUILD}")), build);
+        let drawn = this.current_menu_scope();
+        assert_eq!(folder(&drawn.space.unwrap_or_default()), build);
+        assert_eq!(folder("default\0spgone"), None);
+        assert_eq!(folder("space-1"), None);
+        this.sidebar_long_press(
+            crate::shell::sidebar::long_press::PressedRow::Space {
+                host: "pro-dev".into(),
+                id: "space-1".into(),
+                name: "old".into(),
+            },
+            gpui::Point::default(),
+        );
+        let menu = this.shell.sidebar.long_press.take();
+        let row = menu.and_then(|menu| {
+            let changes = host_menus::MenuItemId::Space(host_menus::SpaceMenuItem::Changes);
+            menu.entries.into_iter().find(|entry| entry.item == changes)
+        });
+        let known = crate::shell::changes::NO_SPACE_FOLDER;
+        assert!(row.is_some_and(|row| !row.enabled && row.reason == Some(known)));
     });
     finish(&view, cx, root);
 }

@@ -4,8 +4,10 @@ use super::{ConfigPath, command};
 fn fixed_literal_and_hex_are_the_entire_command() {
     let path = ConfigPath::new("/fixture/a b.toml").unwrap_or_else(|e| panic!("{e:?}"));
     let result = command::command(&path).unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(result.starts_with("exec /usr/bin/python3 -I -S -B -c '"));
-    assert!(result.ends_with(" '2f666978747572652f6120622e746f6d6c'"));
+    // /bin/sh runs isolated Python, whatever the login shell (remote_sh.rs).
+    assert!(result.starts_with("/bin/sh -c '"));
+    assert!(result.contains(r" 'exec /usr/bin/python3 -I -S -B -c \0047"));
+    assert!(result.ends_with(r" \00472f666978747572652f6120622e746f6d6c\0047'"));
     assert!(result.len() <= command::MAX_COMMAND_BYTES);
     assert!(!result.contains(path.as_str()));
 }

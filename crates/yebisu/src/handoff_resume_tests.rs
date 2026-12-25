@@ -140,8 +140,10 @@ fn selection_exit_resumes_soft_text_and_ime_after_paste(cx: &mut TestAppContext)
             ClientPaneInputEvent::TextCommit("soft-text".into()),
             ClientPaneInputEvent::TextCommit("仮名".into()),
         ]);
+        // Neighbouring commits may leave as one while the connection is busy.
         assert_eq!(
-            events, expected,
+            joined(events),
+            joined(expected),
             "selection exit paste={paste}: FIFO, no late selected commit"
         );
         view.update(cx, |this, _| this.terminal.link.pause());
@@ -149,6 +151,21 @@ fn selection_exit_resumes_soft_text_and_ime_after_paste(cx: &mut TestAppContext)
             "D4 PASS paste={paste} select={select}: soft text / IME / FIFO / selected late commit rejected"
         );
     }
+}
+
+/// `events` with neighbouring text commits as one.
+fn joined(events: Vec<ClientPaneInputEvent>) -> Vec<ClientPaneInputEvent> {
+    let mut out: Vec<ClientPaneInputEvent> = Vec::new();
+    for event in events {
+        match (out.last_mut(), event) {
+            (
+                Some(ClientPaneInputEvent::TextCommit(text)),
+                ClientPaneInputEvent::TextCommit(more),
+            ) => text.push_str(&more),
+            (_, event) => out.push(event),
+        }
+    }
+    out
 }
 
 // SH1-156: use the same adapter methods registered by terminal_view.

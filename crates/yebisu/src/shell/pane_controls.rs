@@ -23,8 +23,8 @@ use crate::{
 };
 use gpui::{
     AnyElement, Context, DispatchPhase, HitboxBehavior, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, TouchDragEvent, TouchPhase, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px, rgb,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, TouchDragEvent, TouchPhase, WeakEntity,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px, rgb,
 };
 
 const CONFIRM_WIDTH: f32 = 300.;
@@ -117,10 +117,16 @@ impl Smoke {
         }
         self.shell.panes.close = None;
         self.shell.panes.resize = self.pane_owner().map(|(owner, _)| owner);
+        // The lines are moved where this iPad draws them.
+        if self.terminal.live.watching
+            && let Err(error) = self.try_core_command(CoreCommand::TakeSize)
+        {
+            self.terminal.live.status = error.to_string();
+        }
     }
 
     /// Ends a question or Resize mode whose host, connection or tab is gone.
-    fn settle_pane_controls(&mut self) -> Option<TabInfo> {
+    pub(crate) fn settle_pane_controls(&mut self) -> Option<TabInfo> {
         let current = self.pane_owner();
         let owner = current.as_ref().map(|(owner, _)| owner);
         if self
@@ -269,22 +275,21 @@ impl Smoke {
         }
     }
 
-    /// The question, or Resize mode's bar and handles; `None` without either.
+    /// Resize mode's bar and handles. The question is drawn over the whole
+    /// window (`render_close_question`), also when no terminal fits in it.
     pub(crate) fn render_pane_controls(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tab = self.settle_pane_controls();
-        if let Some(ask) = self.shell.panes.close.clone() {
-            return Some(self.render_close_ask(&ask, cx));
-        }
         self.shell.panes.resize.as_ref()?;
         let tab = tab?;
         Some(self.render_resize_mode(&tab, window, cx))
     }
 
-    fn render_close_ask(&self, ask: &CloseAsk, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_pane_close_ask(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ask = self.shell.panes.close.as_ref()?;
         let grid = self.terminal.geometry.grid;
         let at = point(
             grid.center().x - px(CONFIRM_WIDTH / 2.),
@@ -293,9 +298,11 @@ impl Smoke {
         let card = div()
             .id("pane-close")
             .debug_selector(|| "pane-close".into())
+            .role(Role::Dialog)
+            .aria_label(format!("Close pane {}?", ask.number))
             .w(px(CONFIRM_WIDTH))
             .py(px(metric::MENU_PADDING))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])
@@ -342,9 +349,11 @@ impl Smoke {
             );
         let layer =
             crate::front_layer::front_layer(card.into_any_element(), self.front_layers.clone());
-        deferred(anchored().position(at).snap_to_window().child(layer))
-            .with_priority(1)
-            .into_any_element()
+        Some(
+            deferred(anchored().position(at).snap_to_window().child(layer))
+                .with_priority(2)
+                .into_any_element(),
+        )
     }
 
     fn render_resize_mode(
@@ -369,23 +378,6 @@ impl Smoke {
                     cx.stop_propagation();
                     cx.notify();
                 }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left)
-                    && this.shell.panes.drag.is_some()
-                {
-                    this.resize_move(event.position);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                    if let Err(error) = this.resize_release(event.position) {
-                        this.terminal.live.status = error.to_string();
-                    }
-                    cx.notify();
-                }),
             );
         // A finger's drag: claimed here, never the terminal's scroll.
         let front_layers = self.front_layers.clone();
@@ -398,6 +390,7 @@ impl Smoke {
                     hitbox
                 },
                 move |_, hitbox, window, _| {
+                    follow_pointer(&owner, window);
                     window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
                         if phase != DispatchPhase::Bubble
                             || !hitbox.is_hovered_at(event.start_position, window)
@@ -497,7 +490,7 @@ impl Smoke {
             .items_center()
             .gap(px(metric::INLINE_GAP))
             .px(px(metric::SIDE))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])
@@ -527,6 +520,51 @@ impl Smoke {
         );
         layer.child(bar).into_any_element()
     }
+}
+
+/// A held line follows the pointer anywhere in the window and is let go
+/// wherever the button is (#1820): the bar over the layer, the sidebar and
+/// other blocking elements are not the layer's to hover.
+fn follow_pointer(owner: &WeakEntity<Smoke>, window: &mut Window) {
+    // A line still held at a new press lost its release (the pointer left
+    // the window): that press grabs its own line, or none.
+    let presser = owner.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+            return;
+        }
+        let _ = presser.update(cx, |this, cx| {
+            if this.shell.panes.drag.take().is_some() {
+                cx.notify();
+            }
+        });
+    });
+    let mover = owner.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase != DispatchPhase::Capture || event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let _ = mover.update(cx, |this, cx| {
+            if this.shell.panes.drag.is_some() {
+                this.resize_move(event.position);
+                cx.notify();
+            }
+        });
+    });
+    let owner = owner.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+            return;
+        }
+        let _ = owner.update(cx, |this, cx| {
+            if this.shell.panes.drag.is_some() {
+                if let Err(error) = this.resize_release(event.position) {
+                    this.terminal.live.status = error.to_string();
+                }
+                cx.notify();
+            }
+        });
+    });
 }
 
 /// A line's two ends in window points.

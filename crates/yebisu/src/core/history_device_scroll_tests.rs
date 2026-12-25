@@ -406,8 +406,8 @@ fn worker_reattaches_retained_fixture_and_closes_after_reconnect_census() -> cra
             target,
             8,
             (&live, &sessions, &removal),
-            (&stopped, &epoch, &column, &ready),
-            (receive, None),
+            (&stopped, &epoch, &column, &ready, &AtomicBool::new(true)),
+            (receive, None, None),
             None,
         );
         crate::history_device::set_test_active(None);

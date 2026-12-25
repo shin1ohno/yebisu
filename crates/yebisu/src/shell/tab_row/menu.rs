@@ -2,13 +2,15 @@
 //! "Close Tab". The field covers the tab's name after its number ("2 · "),
 //! and while it is up the tab is as wide as a tab may get. On Herdr 2 the
 //! menu lists Rename disabled, with the reason under it.
+use crate::shell::menu_hover::MenuHover as _;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     shell::{
+        close_ask::Shown,
         rename::{RenameAnchor, RenameObject, RenameTarget},
         sidebar::long_press::row_press_layer,
-        style::{color, metric, radius, shadow, text},
+        style::{color, metric, radius, shadow, text, weight},
     },
 };
 use gpui::{
@@ -65,7 +67,22 @@ impl Smoke {
                 ))
             });
         if plain {
-            return body.truncate().child(label.to_owned()).into_any_element();
+            // The room is the semibold name's, drawn or not: selecting a tab
+            // changes its weight and moves nothing.
+            let shown = div().truncate().child(label.to_owned());
+            if font_weight == weight::SEMIBOLD {
+                return body.child(shown).into_any_element();
+            }
+            return body
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(weight::SEMIBOLD)
+                        .invisible()
+                        .child(label.to_owned()),
+                )
+                .child(shown.absolute().inset_0())
+                .into_any_element();
         }
         let (number, name) = split_label(label);
         let number = if name.is_empty() {
@@ -86,7 +103,7 @@ impl Smoke {
             .into_any_element()
     }
 
-    /// Whether the tab `id` is being renamed (it widens to `MAX_TAB_WIDTH`).
+    /// Whether the tab `id` is being renamed (it widens to at least `MAX_TAB_WIDTH`).
     pub(super) fn tab_editing(&self, id: &str) -> bool {
         self.shell
             .rename
@@ -95,7 +112,13 @@ impl Smoke {
 
     /// A second tap on a tab's label renames it (the first moved there);
     /// on Herdr 2 only a document tab (#144 D3), `begin_rename` says why.
-    pub(super) fn tab_double_tap(&mut self, host: &str, id: &str, boot: &str, generation: u64) {
+    pub(in crate::shell) fn tab_double_tap(
+        &mut self,
+        host: &str,
+        id: &str,
+        boot: &str,
+        generation: u64,
+    ) {
         let target = RenameTarget {
             host: host.to_owned(),
             kind: self.terminal.herdr_kind(),
@@ -107,14 +130,19 @@ impl Smoke {
     }
 
     /// The layer that opens the tab's menu on a long press.
-    pub(super) fn tab_press_layer(
+    pub(in crate::shell) fn tab_press_layer(
         &self,
         menu: TabMenu,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         row_press_layer(cx, move |app, at| {
-            app.shell.rename.tab_menu = Some(TabMenu { at, ..menu.clone() });
+            app.open_tab_menu(&menu, at);
         })
+    }
+
+    /// Opens the menu of the tab `menu` names, at the press.
+    pub(super) fn open_tab_menu(&mut self, menu: &TabMenu, at: Point<Pixels>) {
+        self.shell.rename.tab_menu = Some(TabMenu { at, ..menu.clone() });
     }
 
     /// The tab menu's rename target and why Rename… is disabled, if it is
@@ -131,8 +159,13 @@ impl Smoke {
         (target, reason)
     }
 
-    /// The open tab menu, drawn over everything at the press.
-    pub(super) fn render_tab_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The open tab menu, drawn over everything at the press. `rename`: the
+    /// row can show the rename field (the compact tab list cannot).
+    pub(in crate::shell) fn render_tab_menu(
+        &mut self,
+        rename: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let menu = self.shell.rename.tab_menu.clone()?;
         if self.input_modal() || menu.core != self.terminal.core_mode {
             self.shell.rename.tab_menu = None;
@@ -142,6 +175,7 @@ impl Smoke {
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_owned())
                 .role(Role::MenuItem)
                 .aria_label(label)
                 .flex()
@@ -158,7 +192,7 @@ impl Smoke {
             .role(Role::Menu)
             .w(px(MENU_WIDTH))
             .py(px(metric::MENU_PADDING))
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .shadow(vec![shadow::POPOVER.box_shadow()])
@@ -167,51 +201,52 @@ impl Smoke {
                 this.shell.rename.tab_menu = None;
                 cx.notify();
             }))
-            .child(
-                item("shell-tab-menu-rename", "Rename…")
-                    .text_color(rgb(if reason.is_some() {
-                        color::DISABLED
-                    } else {
-                        color::TEXT
-                    }))
-                    .children(crate::qa_ax::mark(
-                        crate::qa_ax::ids::TAB_MENU_RENAME,
-                        "Rename tab",
-                    ))
-                    .children(reason.map(|why| {
-                        div()
-                            .text_points(text::SMALL)
-                            .text_color(rgb(color::DISABLED))
-                            .child(why)
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.shell.rename.tab_menu = None;
-                        match reason {
-                            Some(why) => this.terminal.live.status = why.into(),
-                            None => this.begin_rename(target.clone(), RenameAnchor::TabLabel),
-                        }
-                        cx.notify();
-                    })),
-            )
+            .when(rename, |menu| {
+                menu.child(
+                    item("shell-tab-menu-rename", "Rename…")
+                        .menu_hover(reason.is_none())
+                        .text_color(rgb(if reason.is_some() {
+                            color::DISABLED
+                        } else {
+                            color::TEXT
+                        }))
+                        .children(crate::qa_ax::mark(
+                            crate::qa_ax::ids::TAB_MENU_RENAME,
+                            "Rename tab",
+                        ))
+                        .children(reason.map(|why| {
+                            div()
+                                .text_points(text::SMALL)
+                                .text_color(rgb(color::DISABLED))
+                                .child(why)
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.shell.rename.tab_menu = None;
+                            match reason {
+                                Some(why) => this.terminal.live.status = why.into(),
+                                None => this.begin_rename(target.clone(), RenameAnchor::TabLabel),
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 item("shell-tab-menu-close", "Close Tab")
+                    .debug_selector(|| "shell-tab-menu-close".into())
+                    .menu_hover(true)
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::TAB_MENU_CLOSE,
                         "Close tab",
                     ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.shell.rename.tab_menu = None;
-                        let result = if close.core {
-                            this.core_tab_action(&close.host, close.generation, &close.id, true)
-                        } else {
-                            this.close_tab_by_id(
-                                &close.host,
-                                &close.id,
-                                &close.boot,
-                                close.generation,
-                            )
+                        let shown = Shown {
+                            host: close.host.clone(),
+                            kind: this.terminal.herdr_kind(),
+                            boot: close.boot.clone(),
+                            generation: close.generation,
                         };
-                        if let Err(error) = result {
+                        if let Err(error) = this.ask_close_tab(shown, &close.id, Some(close.at)) {
                             this.terminal.live.status = error.to_string();
                         }
                         window.dismiss_virtual_keyboard();

@@ -1,8 +1,8 @@
 //! A local, single-line path input with retired callbacks fenced at the field.
 use crate::{
     app::Smoke,
-    input::Input,
-    shell::style::{color, metric, radius, text},
+    input::{Input, LineEdit},
+    shell::style::{color, metric, radius, text, tint},
 };
 use gpui::{prelude::*, *};
 use std::ops::Range;
@@ -168,6 +168,18 @@ impl PathField {
             }
             return;
         }
+        if let Some(edit) = self.input.line_edit(&event.keystroke) {
+            match edit {
+                LineEdit::Caret(at) => self.input.selected = at..at,
+                LineEdit::Delete(range) if range.is_empty() => {}
+                LineEdit::Delete(range) => self.edit(Some(range), "", false, None, window, cx),
+            }
+            window.notify_text_input_changed(&self.focus);
+            cx.notify();
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         let mut range = self.input.selected.clone();
         match (event.keystroke.modifiers.platform, key) {
             (true, "a") => self.input.selected = 0..self.input.text.encode_utf16().count(),
@@ -253,7 +265,7 @@ impl PathField {
                         bounds.size.height - px(18.),
                     ),
                 ),
-                rgb(color::ACCENT),
+                tint::field_mark(!self.input.selected.is_empty()),
             ));
         }
         let _ = line.paint(
@@ -283,7 +295,7 @@ impl Render for PathField {
             .track_focus(&self.focus)
             .h(px(44.))
             .px(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(color::RAISED))
             .bg(rgb(color::BACKGROUND))

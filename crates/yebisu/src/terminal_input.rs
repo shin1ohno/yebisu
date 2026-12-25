@@ -116,6 +116,17 @@ fn ends_composition(keystroke: &Keystroke) -> bool {
         && matches!(keystroke.key.as_str(), "c" | "d")
 }
 
+/// Control-Command-Space (the emoji picker) and Control-Command-F (full
+/// screen on a Mac) are the system's: Command as Ctrl must not turn them
+/// into the program's Control-Space and Control-F.
+fn is_system_chord(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    modifiers.control
+        && modifiers.platform
+        && modifiers.number_of_modifiers() == 2
+        && matches!(keystroke.key.as_str(), "space" | "f")
+}
+
 /// A semantic event keeps the identity observed when it was generated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GeneratedInput {
@@ -128,6 +139,8 @@ pub(crate) struct InputOptions {
     pub option_alt: bool,
     pub command_control: bool,
     pub caret_anchor: bool,
+    /// Control-J is the input method's, never the program's (#1128).
+    pub control_j_ime: bool,
 }
 
 #[derive(Default)]
@@ -142,7 +155,13 @@ pub(crate) struct TerminalInput {
     /// fresh key press may release it; a discard fence never sets this.
     key_resumes: bool,
     retirement_revision: u64,
+    /// Input leaves at once: there is a destination, its surface has the
+    /// requested size and nothing waits behind a full queue (`stalled`).
     pub ready: bool,
+    /// The connection's command queue was full, so the oldest event waits in
+    /// `pending` and later input stays behind it until `flush_terminal` gets
+    /// through again.
+    stalled: bool,
     pub report_all: bool,
     gap: Option<&'static str>,
     reported: std::cell::Cell<Option<&'static str>>,
@@ -154,6 +173,9 @@ pub(crate) struct TerminalInput {
     /// gesture (`fresh_gesture`). Unlike a discard fence, native retirement
     /// never ends it, and a detach, a sync or a reconnect keeps it.
     tap_hold: Option<&'static str>,
+    /// The key of a press left to the input method (`leaves_to_ime`) is
+    /// down: a Return UIKit types for it is not the user's.
+    ime_press: bool,
 }
 
 impl TerminalInput {
@@ -168,15 +190,21 @@ impl TerminalInput {
             self.discard();
             self.held = HeldKeys::default();
             self.pending = None;
+            self.stalled = false;
             self.destination = next;
         }
-        self.ready = self.destination.is_some()
-            && size.is_none_or(|size| {
-                live.surface.as_ref().is_some_and(|s| {
-                    s.frame.width == size.surface_size.cols
-                        && s.frame.height == size.surface_size.rows
-                })
-            });
+        // A tab at the computer's size takes keys at that size: the first one
+        // gives it this iPad's (`core/keep.rs`).
+        let sized = self.destination.is_some()
+            && (live.watching
+                || size.is_none_or(|size| {
+                    live.surface.as_ref().is_some_and(|s| {
+                        s.frame.width == size.surface_size.cols
+                            && s.frame.height == size.surface_size.rows
+                    })
+                }));
+        self.stalled &= sized && self.pending.is_some();
+        self.ready = sized && !self.stalled;
     }
     pub fn accepts(&self, focused: bool, setup: bool) -> bool {
         focused && !setup && self.destination.is_some()
@@ -356,6 +384,14 @@ impl TerminalInput {
         self.key_resumes = false;
         self.tap_hold = None;
     }
+    /// A key was pressed, on a keyboard or on the key bar: a person types
+    /// here again, so a fence without a composition (`fence`) ends.
+    pub fn fresh_press(&mut self) {
+        if self.key_resumes {
+            self.cancelled = false;
+            self.key_resumes = false;
+        }
+    }
     pub fn mark(&mut self, text: &str, selected: Option<std::ops::Range<usize>>) {
         if self.destination.is_none() || self.cancelled || self.tap_hold.is_some() {
             self.reject_mark(text);
@@ -384,6 +420,27 @@ impl TerminalInput {
         }
         self.commit(text)
     }
+    /// Whether the press is the input method's by the user's choice, with or
+    /// without a composition: it must go on to UIKit untouched.
+    pub fn leaves_to_ime(&mut self, event: &KeyDownEvent) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        let left = self.options.control_j_ime
+            && event.keystroke.key == "j"
+            && modifiers.control
+            && modifiers.number_of_modifiers() == 1;
+        self.ime_press = left;
+        left
+    }
+    /// Whether the press is only the line break UIKit types, once or again
+    /// and again, while such a key is down and no input method takes it.
+    /// herdr-uikit makes a Return key of it (its editing.rs `insert_text`).
+    pub fn is_ime_newline(&self, event: &KeyDownEvent) -> bool {
+        self.ime_press && event.keystroke.key == "enter" && !event.keystroke.modifiers.modified()
+    }
+    /// `key` went up: the next Return is the user's.
+    pub fn ime_press_ended(&mut self, key: &str) {
+        self.ime_press &= key != "j";
+    }
     pub fn commit(&mut self, text: &str) -> Option<GeneratedInput> {
         self.composition = Input::default();
         if self.cancelled
@@ -396,15 +453,28 @@ impl TerminalInput {
         self.generated(ClientPaneInputEvent::TextCommit(text.into()))
     }
     pub fn key_down(&mut self, event: &KeyDownEvent, report_all: bool) -> Option<GeneratedInput> {
+        self.key_down_as(event, report_all, false)
+    }
+    /// `key_down` for a key that names Alt itself, as a key of the key bar
+    /// does: Alt is Alt then, whatever the hardware Option key types, and
+    /// Control-J is Control-J, as no input method would get it.
+    pub fn chord_down(&mut self, event: &KeyDownEvent, report_all: bool) -> Option<GeneratedInput> {
+        self.key_down_as(event, report_all, true)
+    }
+    fn key_down_as(
+        &mut self,
+        event: &KeyDownEvent,
+        report_all: bool,
+        named: bool,
+    ) -> Option<GeneratedInput> {
         self.held.forget(&event.keystroke.key);
         // A key press cannot acknowledge native composition cancellation; it
         // only ends a fence that holds none (`fence`).
-        if self.key_resumes && !event.is_held {
-            self.cancelled = false;
-            self.key_resumes = false;
+        if !event.is_held {
+            self.fresh_press();
         }
         self.destination.as_ref()?;
-        if self.tap_hold.is_some() {
+        if self.tap_hold.is_some() || (!named && self.leaves_to_ime(event)) {
             return None;
         }
         if !self.composition.text.is_empty() {
@@ -416,11 +486,15 @@ impl TerminalInput {
             self.discard();
         }
         let mut mapped = event.clone();
-        if self.options.command_control && mapped.keystroke.modifiers.platform {
+        if self.options.command_control
+            && mapped.keystroke.modifiers.platform
+            && !is_system_chord(&mapped.keystroke)
+        {
             mapped.keystroke.modifiers.platform = false;
             mapped.keystroke.modifiers.control = true;
         }
-        let event = crate::terminal::key_input(&mapped, self.options.option_alt)?;
+        let alt_keys = named || self.options.option_alt;
+        let event = crate::terminal::key_input(&mapped, alt_keys)?;
         let event = self.held.press(&mapped.keystroke.key, event, report_all);
         self.generated(event)
     }
@@ -451,12 +525,48 @@ impl TerminalInput {
             .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))
             .push(input.event)
     }
+    /// Queues a run of keys that only mean something together: all, or none
+    /// when other input still waits.
+    pub fn queue_run(&mut self, run: Vec<GeneratedInput>) -> bool {
+        let Some(target) = self.destination.as_ref().filter(|_| !self.size_hold) else {
+            return false;
+        };
+        run.iter().all(|input| &input.destination == target)
+            && self
+                .pending
+                .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))
+                .push_run(run.into_iter().map(|input| input.event))
+    }
     pub fn next(&mut self) -> Option<ClientPaneInputEvent> {
-        if !self.ready || self.size_hold {
+        if !(self.ready || self.stalled) || self.size_hold {
             return None;
         }
         let target = self.destination.as_ref()?;
-        self.pending.as_mut()?.pop(&target.boot, &target.target)
+        let next = self.pending.as_mut()?.pop(&target.boot, &target.target);
+        if next.is_none() && self.stalled {
+            self.stalled = false;
+            self.ready = true;
+        }
+        next
+    }
+    /// The queue had no room for `event`, which `next` just gave: it stays
+    /// the oldest, and nothing overtakes it.
+    pub fn stall(&mut self, event: ClientPaneInputEvent) {
+        if let Some(pending) = &mut self.pending {
+            pending.put_back(event);
+            self.stalled = true;
+            self.ready = false;
+        }
+    }
+    /// Whether input waits for room in the connection's queue.
+    pub fn stalled(&self) -> bool {
+        self.stalled
+    }
+    /// Whether typed input still waits for a frame of the requested size, or
+    /// nothing may be sent at all (L9): a paste sent past the queue now would
+    /// overtake it.
+    pub fn holds_back(&self) -> bool {
+        self.size_hold || !self.ready && self.pending.as_ref().is_some_and(|held| !held.is_empty())
     }
     /// Read-only gate for the P13 probe's after-close barriers: nothing is
     /// held and the last sync found the surface at the requested size, so

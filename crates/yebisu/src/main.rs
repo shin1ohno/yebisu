@@ -2,6 +2,8 @@
 mod diagnostics;
 mod error;
 #[cfg(any(target_os = "ios", test))]
+mod host_text;
+#[cfg(any(target_os = "ios", test))]
 mod hosts;
 #[cfg(any(target_os = "ios", test))]
 mod keys;
@@ -11,6 +13,9 @@ mod layout;
 #[cfg(any(target_os = "ios", test))]
 #[allow(dead_code)]
 mod mod_view;
+#[cfg(any(target_os = "ios", test))]
+mod persist;
+mod remote_sh;
 #[cfg(any(target_os = "ios", test))]
 mod setup;
 pub use error::{Error, Result};
@@ -37,6 +42,8 @@ mod link;
 #[cfg(any(target_os = "ios", test))]
 mod live;
 #[cfg(any(target_os = "ios", test))]
+mod network_path;
+#[cfg(any(target_os = "ios", test))]
 mod notification_settings;
 #[cfg(any(target_os = "ios", test))]
 mod notification_view;
@@ -57,6 +64,8 @@ mod mock_peer;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 mod split_keyboard_qa;
 #[cfg(any(target_os = "ios", test))]
+mod terminal_contrast;
+#[cfg(any(target_os = "ios", test))]
 mod terminal_links;
 #[cfg(any(target_os = "ios", test))]
 mod terminal_view;
@@ -64,6 +73,8 @@ mod terminal_view;
 mod text_gate;
 #[cfg(any(target_os = "ios", test))]
 mod text_scale;
+#[cfg(any(target_os = "ios", test))]
+mod window_title;
 
 #[cfg(any(target_os = "ios", test))]
 mod input_geometry;
@@ -112,6 +123,10 @@ mod mock_commands;
 mod review_r5_tests;
 
 #[cfg(any(target_os = "ios", test))]
+mod clipboard_file;
+#[cfg(any(target_os = "ios", test))]
+mod core_file_paste;
+#[cfg(any(target_os = "ios", test))]
 mod core_paste_view;
 #[cfg(any(target_os = "ios", test))]
 mod handoff;
@@ -121,6 +136,8 @@ mod handoff_clipboard;
 mod handoff_ticket;
 #[cfg(any(target_os = "ios", test))]
 mod handoff_view;
+#[cfg(any(target_os = "ios", test))]
+mod paste_notice;
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod handoff_qa;
@@ -149,6 +166,8 @@ mod core;
 mod core_redial;
 #[cfg(any(target_os = "ios", test))]
 mod core_view;
+#[cfg(any(target_os = "ios", test))]
+mod deep_link;
 #[cfg(any(target_os = "ios", test))]
 mod et;
 

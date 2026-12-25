@@ -1,11 +1,18 @@
 //! Herdr [keys] bindings resolved to the existing iPad action catalog.
 mod host;
+#[cfg(test)]
+pub(crate) use host::READ_CONFIG;
 mod ime;
+mod mods;
+mod waiting;
 use gpui::{Keystroke, Modifiers};
 use sheprd_commands::Command;
-use std::sync::LazyLock;
+use std::{
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
-pub(crate) use host::HostKeys;
+pub(crate) use host::{HostKeys, Style};
 pub(crate) use ime::TerminalInputHandler;
 
 const DEFAULT_PREFIX: &str = "ctrl+b";
@@ -35,7 +42,29 @@ const BINDINGS: &[(&str, Command, &str)] = &[
     ("close_pane", Command::ClosePane, "prefix+x"),
     ("zoom", Command::Zoom, "prefix+z"),
     ("toggle_sidebar", Command::ToggleSidebar, "prefix+b"),
+    ("resize_mode", Command::ResizeMode, "prefix+r"),
+    // Herdr binds none of these until the user does.
+    ("resize_pane_left", Command::ResizeLeft, ""),
+    ("resize_pane_right", Command::ResizeRight, ""),
+    ("resize_pane_up", Command::ResizeUp, ""),
+    ("resize_pane_down", Command::ResizeDown, ""),
+    ("next_workspace", Command::NextWorkspace, ""),
+    ("previous_workspace", Command::PreviousWorkspace, ""),
+    ("next_agent", Command::NextAgent, ""),
+    ("previous_agent", Command::PreviousAgent, ""),
 ];
+
+/// Herdr's bindings that hold a number: `prefix+1..9`, or one digit.
+type Numbered = (&'static str, fn(u8) -> Command, &'static [&'static str]);
+const NUMBERED: &[Numbered] = &[
+    ("switch_tab", Command::TabNumber, &["prefix+1..9"]),
+    ("switch_workspace", Command::WorkspaceNumber, &[]),
+    ("focus_agent", Command::AgentNumber, &[]),
+];
+
+/// How long a move or a resize keeps the prefix for its next key, as tmux's
+/// `repeat-time`.
+const REPEAT: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fallback {
@@ -89,6 +118,7 @@ struct Profile {
     prefixes: Vec<(Keystroke, String)>,
     bindings: Vec<Binding>,
     fallback: Option<Fallback>,
+    mods: mods::Overrides,
 }
 
 static DEFAULTS: LazyLock<Profile> = LazyLock::new(|| Profile::from_keys(None));
@@ -145,22 +175,24 @@ impl Profile {
                 defaults.extend(binding(command, default));
             }
         }
-        let tabs = keys.and_then(|table| table.get("switch_tab"));
-        let (tab_chords, bindings) = match entries(tabs) {
-            Some(chords) => (chords, &mut configured),
-            None => (vec!["prefix+1..9"], &mut defaults),
-        };
-        for chord in tab_chords.into_iter().take(MAX_BINDINGS_PER_ACTION) {
-            if chord.split('+').any(|part| part.trim() == "1..9") {
-                for digit in 1..=9 {
-                    let expanded = chord.replace("1..9", &digit.to_string());
-                    bindings.extend(binding(Command::TabNumber(digit), &expanded));
+        for &(name, command, default) in NUMBERED {
+            let value = keys.and_then(|table| table.get(name));
+            let (chords, bindings) = match entries(value) {
+                Some(chords) => (chords, &mut configured),
+                None => (default.to_vec(), &mut defaults),
+            };
+            for chord in chords.into_iter().take(MAX_BINDINGS_PER_ACTION) {
+                if chord.split('+').any(|part| part.trim() == "1..9") {
+                    for digit in 1..=9 {
+                        let expanded = chord.replace("1..9", &digit.to_string());
+                        bindings.extend(binding(command(digit), &expanded));
+                    }
+                } else if let Some(mut binding) = binding(command(1), chord)
+                    && let Ok(digit @ 1..=9) = binding.key.key.parse::<u8>()
+                {
+                    binding.command = command(digit);
+                    bindings.push(binding);
                 }
-            } else if let Some(mut binding) = binding(Command::TabNumber(1), chord)
-                && let Ok(digit @ 1..=9) = binding.key.key.parse::<u8>()
-            {
-                binding.command = Command::TabNumber(digit);
-                bindings.push(binding);
             }
         }
         configured.extend(defaults);
@@ -168,6 +200,7 @@ impl Profile {
             prefixes,
             bindings: configured,
             fallback,
+            mods: mods::Overrides::read(keys),
         }
     }
 
@@ -330,22 +363,124 @@ pub(crate) enum Route {
     Consume(Option<Command>),
 }
 
+/// Whether `command` moves or resizes: what one does several times in a row.
+fn repeats(command: Command) -> bool {
+    use Command::*;
+    moves_pane(command)
+        || matches!(
+            command,
+            NextPane
+                | PreviousPane
+                | ResizeLeft
+                | ResizeRight
+                | ResizeUp
+                | ResizeDown
+                | NextTab
+                | PreviousTab
+                | NextWorkspace
+                | PreviousWorkspace
+                | NextAgent
+                | PreviousAgent
+        )
+}
+
+/// The pane moves an editor with splits has keys of its own for.
+fn moves_pane(command: Command) -> bool {
+    use Command::*;
+    matches!(command, FocusLeft | FocusRight | FocusUp | FocusDown)
+}
+
+/// What a bare key does in resize mode, as in Herdr.
+fn resizes(key: &Keystroke) -> Option<Command> {
+    if key.modifiers != Modifiers::default() {
+        return None;
+    }
+    Some(match key.key.as_str() {
+        "h" | "left" => Command::ResizeLeft,
+        "j" | "down" => Command::ResizeDown,
+        "k" | "up" => Command::ResizeUp,
+        "l" | "right" => Command::ResizeRight,
+        _ => return None,
+    })
+}
+
+/// Keys that act without the prefix after it was used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// The bindings that repeat, until then.
+    Repeat(Instant),
+    /// h, j, k, l and the arrows, until another key.
+    Resize,
+}
+
+/// What besides the bindings decides where a key goes.
+struct Rules<'a> {
+    now: Instant,
+    /// Settings › Shortcuts › After the prefix: moves repeat.
+    repeat: bool,
+    /// Whether the focused program gets the pane moves bound without the
+    /// prefix. Asked only for such a key.
+    program_moves: &'a dyn Fn() -> bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Prefix {
     armed: Option<Keystroke>,
+    mode: Option<Mode>,
 }
 
 impl Prefix {
     pub(crate) fn clear(&mut self) {
         self.armed = None;
+        self.mode = None;
     }
 
+    /// What `key` does in the mode the last prefix left, if it stays in it.
+    fn stays(&self, profile: &Profile, key: &Keystroke, now: Instant) -> Option<Command> {
+        match self.mode? {
+            Mode::Resize => resizes(key),
+            Mode::Repeat(until) if now < until => {
+                profile.command(key, true).filter(|c| repeats(*c))
+            }
+            Mode::Repeat(_) => None,
+        }
+    }
+
+    /// A key was used: the mode it leaves for the next one.
+    fn ran(&mut self, command: Command, rules: &Rules<'_>) -> Route {
+        if command == Command::ResizeMode {
+            self.mode = Some(Mode::Resize);
+            return Route::Consume(None);
+        }
+        if rules.repeat && repeats(command) {
+            self.mode = Some(Mode::Repeat(rules.now + REPEAT));
+        }
+        Route::Consume(Some(command))
+    }
+
+    #[cfg(test)]
     fn route(
         &mut self,
         profile: &Profile,
         prefixes: &Profile,
         key: &Keystroke,
         held: bool,
+    ) -> Route {
+        let rules = Rules {
+            now: Instant::now(),
+            repeat: false,
+            program_moves: &|| false,
+        };
+        self.route_by(profile, prefixes, key, held, &rules)
+    }
+
+    fn route_by(
+        &mut self,
+        profile: &Profile,
+        prefixes: &Profile,
+        key: &Keystroke,
+        held: bool,
+        rules: &Rules<'_>,
     ) -> Route {
         if key.modifiers.platform {
             self.clear();
@@ -354,11 +489,28 @@ impl Prefix {
         if held {
             return Route::Terminal; // Earlier app-owned presses are fenced by the key handler.
         }
+        if let Some(command) = self.stays(profile, key, rules.now) {
+            if let Some(Mode::Repeat(until)) = &mut self.mode {
+                *until = rules.now + REPEAT;
+            }
+            return Route::Consume(Some(command));
+        }
+        // Any other key ends the mode. The keys that end Herdr's resize mode
+        // do only that; the rest go on as if there had been none.
+        if self.mode.take() == Some(Mode::Resize)
+            && (matches!(key.key.as_str(), "escape" | "enter")
+                || profile.command(key, true) == Some(Command::ResizeMode))
+        {
+            return Route::Consume(None);
+        }
         if let Some(armed) = self.armed.take() {
             return if matches(&armed, key) {
                 Route::Replay
             } else {
-                Route::Consume(profile.command(key, true))
+                match profile.command(key, true) {
+                    Some(command) => self.ran(command, rules),
+                    None => Route::Consume(None),
+                }
             };
         }
         if prefixes.prefix(key) {
@@ -366,6 +518,8 @@ impl Prefix {
             return Route::Consume(None);
         }
         match profile.command(key, false) {
+            Some(command) if moves_pane(command) && (rules.program_moves)() => Route::Terminal,
+            Some(Command::ResizeMode) => self.ran(Command::ResizeMode, rules),
             Some(command) => Route::Consume(Some(command)),
             None => Route::Terminal,
         }
@@ -374,5 +528,7 @@ impl Prefix {
 
 #[cfg(test)]
 mod input_paths;
+#[cfg(test)]
+mod modes_tests;
 #[cfg(test)]
 mod tests;

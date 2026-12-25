@@ -392,3 +392,206 @@ fn a_finger_drag_selects_on_herdr2(cx: &mut TestAppContext) {
         view.update(cx, |this, _| this.end_selection());
     }
 }
+
+/// #943: with After copying: Clear, a lift copies once and the selection
+/// goes, so the next key types; with Keep, the default, it stays. The mouse
+/// and the finger end a selection the same way.
+#[gpui::test]
+fn issue_943_a_copied_selection_goes_and_typing_works_at_once(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "touch-943");
+    let start = cell(&view, cx, 1, 7);
+    let lift = cell(&view, cx, 6, 7);
+    for (clear, pointer) in [(false, false), (true, false), (true, true)] {
+        view.update(cx, |this, _| {
+            this.end_selection();
+            this.handoff.copy_on_select = true;
+            this.handoff.clear_after_copy = clear;
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+        ready(&view, cx);
+        let before = writes(&view, cx);
+        if pointer {
+            cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+            cx.simulate_mouse_move(lift, gpui::MouseButton::Left, Default::default());
+            cx.simulate_mouse_up(lift, gpui::MouseButton::Left, Default::default());
+        } else {
+            select_on(&view, cx);
+            drag(&view, cx, 6, start, &[lift]);
+        }
+        let case = format!("clear {clear}, pointer {pointer}");
+        assert_eq!(clipboard(cx).as_deref(), Some("ANSI p"), "{case}");
+        assert_eq!(writes(&view, cx), before + 1, "{case}: one copy");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.handoff.selection.is_none(), clear, "{case}");
+            assert_eq!(this.handoff.blocks_input(), !clear, "{case}");
+        });
+    }
+}
+
+/// #943 with an Option + drag: a block is copied and goes, whatever stands
+/// beside it in the rows it crosses.
+#[gpui::test]
+fn issue_943_a_copied_block_goes_too(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "touch-943-block");
+    let (start, end) = (cell(&view, cx, 1, 7), cell(&view, cx, 4, 8));
+    view.update(cx, |this, _| {
+        this.handoff.copy_on_select = true;
+        this.handoff.clear_after_copy = true;
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("no surface");
+        };
+        // More than the 2 MiB a copy takes, to the right of the block.
+        let mut surface = (**shown).clone();
+        let at = usize::from(surface.frame.width) * 7 + 20;
+        surface.frame.cells[at].symbol = "x".repeat(crate::handoff::TEXT_LIMIT + 1);
+        let surface = Some(std::sync::Arc::new(surface));
+        this.terminal.live.surface = surface.clone();
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => live.surface = surface,
+            Err(_) => panic!("inbox"),
+        }
+    });
+    ready(&view, cx);
+    let before = writes(&view, cx);
+    let option = gpui::Modifiers::alt();
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, option);
+    cx.simulate_mouse_move(end, gpui::MouseButton::Left, option);
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, option);
+    assert_eq!(writes(&view, cx), before + 1, "one copy");
+    let text = clipboard(cx).unwrap_or_default();
+    assert!(text.starts_with("ANSI\n") && text.len() < 12, "{text:?}");
+    assert_eq!(range(&view, cx), None, "the block stayed");
+}
+
+/// #943: a selection too long to copy is not thrown away as if it had been.
+#[gpui::test]
+fn issue_943_a_selection_that_was_not_copied_stays(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "touch-943-long");
+    let start = cell(&view, cx, 1, 7);
+    let lift = cell(&view, cx, 6, 7);
+    view.update(cx, |this, _| {
+        this.handoff.copy_on_select = true;
+        this.handoff.clear_after_copy = true;
+    });
+    select_on(&view, cx);
+    let before = writes(&view, cx);
+    touch(cx, 7, TouchPhase::Started, start);
+    touch(cx, 7, TouchPhase::Moved, lift);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            // More than the 2 MiB a copy takes, on the selected row.
+            let Some(shown) = this.terminal.live.surface.as_ref() else {
+                panic!("no surface");
+            };
+            let mut surface = (**shown).clone();
+            let at = usize::from(surface.frame.width) * 7 + 2;
+            surface.frame.cells[at].symbol = "x".repeat(crate::handoff::TEXT_LIMIT + 1);
+            let Some(selection) = this.handoff.selection.as_mut() else {
+                panic!("no selection");
+            };
+            selection.frame = std::sync::Arc::new(surface.frame.clone());
+            this.terminal.live.surface = Some(std::sync::Arc::new(surface));
+            this.handoff.touch_owner = None;
+            this.copy_on_lift(window, cx);
+            assert!(this.handoff.selection.is_some(), "the selection went");
+        });
+    });
+    assert_eq!(writes(&view, cx), before, "nothing was copied");
+}
+
+/// #1274: Command-C copies and leaves the highlight; the next key ends it.
+#[gpui::test]
+fn issue_1274_command_c_keeps_the_selection(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "touch-1274");
+    let start = cell(&view, cx, 1, 2);
+    let end = cell(&view, cx, 6, 2);
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(end, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+    let made = Some(((1, 2), (6, 2), false));
+    assert_eq!(range(&view, cx), made);
+    let before = writes(&view, cx);
+    cx.simulate_keystrokes("cmd-c");
+    assert_eq!(writes(&view, cx), before + 1, "one copy");
+    assert_eq!(clipboard(cx).as_deref(), Some("日本語"));
+    assert_eq!(range(&view, cx), made, "the copy took the highlight away");
+    cx.simulate_keystrokes("ctrl-a");
+    assert_eq!(range(&view, cx), None, "a new key ends it");
+}
+
+/// #903 with a mouse, across a horizontal divider: the drag goes on below its
+/// pane, and the range ends on the pane's last row.
+#[gpui::test]
+fn issue_903_a_mouse_drag_stays_above_a_horizontal_divider(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "mouse-903-split");
+    view.update(cx, |this, cx| {
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("surface");
+        };
+        let mut surface = (**shown).clone();
+        let mut below = surface.panes[0].clone();
+        surface.panes[0].rect.height = 9;
+        surface.panes[0].inner_rect.height = 9;
+        below.pane_id = "w1:p9".into();
+        below.focused = false;
+        below.rect.y = 10;
+        below.rect.height -= 10;
+        below.inner_rect = below.rect;
+        surface.panes.push(below);
+        let surface = std::sync::Arc::new(surface);
+        this.terminal.live.surface = Some(surface.clone());
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => live.surface = Some(surface),
+            Err(_) => panic!("inbox"),
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    ready(&view, cx);
+    let start = split_cell(&view, cx, 5, 7);
+    let beyond = split_cell(&view, cx, 12, 14);
+    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(beyond, gpui::MouseButton::Left, Default::default());
+    assert_eq!(range(&view, cx), Some(((5, 7), (12, 8), true)));
+    cx.simulate_mouse_up(beyond, gpui::MouseButton::Left, Default::default());
+    assert_eq!(range(&view, cx), Some(((5, 7), (12, 8), false)));
+    let text = selected(&view, cx).unwrap_or_default();
+    assert_eq!(text.lines().count(), 2, "{text:?}");
+}
+
+/// #454: Copy: On selection also copies in a pane whose program takes the
+/// mouse, once, when the finger lifts.
+#[gpui::test]
+fn issue_454_a_selection_is_copied_in_a_pane_that_takes_the_mouse(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "touch-454");
+    view.update(cx, |this, _| {
+        this.handoff.copy_on_select = true;
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("surface");
+        };
+        let mut surface = (**shown).clone();
+        surface.panes[0].mouse_reporting = true;
+        let surface = Some(std::sync::Arc::new(surface));
+        this.terminal.live.surface = surface.clone();
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => live.surface = surface,
+            Err(_) => panic!("inbox"),
+        }
+    });
+    select_on(&view, cx);
+    let start = cell(&view, cx, 1, 7);
+    let lift = cell(&view, cx, 6, 7);
+    cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+    let before = writes(&view, cx);
+    ready(&view, cx);
+    touch(cx, 9, TouchPhase::Started, start);
+    touch(cx, 9, TouchPhase::Moved, lift);
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("sentinel"),
+        "before the lift"
+    );
+    touch(cx, 9, TouchPhase::Ended, lift);
+    assert_eq!(clipboard(cx).as_deref(), Some("ANSI p"));
+    assert_eq!(writes(&view, cx), before + 1, "one copy");
+}

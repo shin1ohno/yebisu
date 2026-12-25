@@ -66,17 +66,21 @@ pub(crate) struct Listing {
     gone: HashSet<String>,
 }
 
+/// Whether the list says that `terminal` ended for good.
+pub(crate) fn closed(terminal: &Terminal) -> bool {
+    terminal.state == TerminalState::Finished
+        && match terminal.reason.as_deref() {
+            Some(STOPPED) => !terminal.keep,
+            Some(reason) => CLOSED.contains(&reason),
+            None => false,
+        }
+}
+
 impl Listing {
     pub(crate) fn new(terminals: &[Terminal]) -> Self {
         let mut listing = Self::default();
         for terminal in terminals {
-            let closed = terminal.state == TerminalState::Finished
-                && match terminal.reason.as_deref() {
-                    Some(STOPPED) => !terminal.keep,
-                    Some(reason) => CLOSED.contains(&reason),
-                    None => false,
-                };
-            if closed {
+            if closed(terminal) {
                 listing.closed.insert(terminal.address.clone());
             }
             listing.known.insert(terminal.address.clone());
@@ -190,6 +194,11 @@ impl Tracker {
     /// A failed or partial read: nothing it did not see may be removed.
     pub(crate) fn forget(&mut self) {
         self.seen.clear();
+    }
+
+    /// Whether a candidate waits for its second read.
+    pub(crate) fn waiting(&self) -> bool {
+        !self.seen.is_empty()
     }
 
     /// Takes one complete read of `boot` at `now` and returns the prunes

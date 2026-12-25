@@ -28,6 +28,7 @@ impl Smoke {
         self.shell.hosts_sheet.open_add(mode, host);
         self.hosts_open_options(mode, host);
         self.et_open(mode, host, cx);
+        self.running_only_open(mode, host, cx);
         self.shell.hosts_sheet.over_terminal = over_terminal;
         self.hosts_sheet_takes_input();
         cx.notify();
@@ -53,6 +54,7 @@ impl Smoke {
         if !self.setup.busy && self.shell.hosts_sheet.add.is_some() {
             self.setup.epoch = self.setup.epoch.wrapping_add(1);
         }
+        self.note_first_run_closed(cx);
         self.shell.hosts_sheet.close();
         // Keys went to the sheet while it was open (shell/footer/keys.rs).
         if self.terminal.open {
@@ -68,6 +70,9 @@ impl Smoke {
             return;
         };
         let text = self.setup_input.text.clone();
+        // Once edited, the field is the person's, also if it reads the same.
+        let nearby = &mut self.shell.hosts_sheet.nearby;
+        nearby.filled = nearby.filled.take().filter(|(wrote, _)| *wrote == text);
         if !session.flow.edit_host(&text) && session.flow.typed_host != text {
             self.setup_input.set_text(session.flow.typed_host.clone());
         }

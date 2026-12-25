@@ -5,24 +5,32 @@
 //! from the tab body (S-9).
 pub(super) mod icons;
 pub(crate) mod menu;
+pub(crate) mod reveal;
+mod titles;
+mod widths;
 
 use super::{
+    close_ask::Shown,
     rename::RenameObject,
+    sidebar::long_press::control_click,
     sidebar_status::from_agent_status,
     style::{color, metric, radius, shadow, tint, weight},
 };
+use crate::shell::menu_hover::MenuHover as _;
 use crate::{
     app::Smoke,
     board::{Target, snapshot},
     layout::TAB_ROW_HEIGHT,
 };
-use gpui::{AnyElement, Context, MouseButton, Role, deferred, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, MouseButton, Role, Window, deferred, div, prelude::*, px, rgb};
 use icons::Icon;
 use sheprd_client::{
     Method,
     protocol::{ClientShellSnapshot, ClientShellTab},
 };
 use sheprd_commands::Command;
+use widths::{tab_cap, tab_natural_width};
+use yebisu_parity::map::TabMap;
 
 /// Width of a tab's × button.
 pub(crate) const CLOSE_WIDTH: f32 = 32.0;
@@ -32,13 +40,17 @@ pub(crate) const PINNED_ACTION_WIDTH: f32 = 44.0;
 pub(crate) const MORE_GLYPH: &str = "…";
 /// The pinned actions, left to right.
 pub(crate) const PINNED_ACTIONS: [TabHit; 3] = [TabHit::NewTab, TabHit::Split, TabHit::Overflow];
-/// A tab never grows past this; a longer name is cut with an ellipsis so it
-/// cannot push its own × out.
+/// Tabs are cut to no less than this, and only when they do not all fit
+/// (`widths::tab_cap`); a longer name then ends in an ellipsis, so it cannot
+/// push its own × out.
 pub(crate) const MAX_TAB_WIDTH: f32 = 240.0;
+/// A tab never gets narrower than this: a finger's width for its name and
+/// the × beside it (#377).
+pub(crate) const MIN_TAB_WIDTH: f32 = metric::TOUCH + CLOSE_WIDTH;
 /// The refusal while the host is suspended or speaks another version.
 pub(crate) const HOST_UNAVAILABLE: &str = "Host unavailable or command pending";
 /// Left padding before a tab's label.
-const TAB_PADDING: f32 = metric::INSET;
+pub(super) const TAB_PADDING: f32 = metric::INSET;
 // Rail.dc.html:64 and :66.
 const SPACE_SWITCHER_WIDTH: f32 = 180.0;
 const SPACE_PICKER_MAX_HEIGHT: f32 = 288.0;
@@ -134,11 +146,13 @@ pub(crate) fn tab_hit(
         let slot = ((x - split_left) / PINNED_ACTION_WIDTH).floor() as usize;
         return PINNED_ACTIONS.get(slot + 1).copied();
     }
+    let strip = (content_right - pinned_width()).max(0.);
+    let cap = tab_cap(tab_widths, strip);
     let tabs_width = tab_widths
         .iter()
-        .map(|w| w.clamp(0., MAX_TAB_WIDTH))
+        .map(|w| w.clamp(MIN_TAB_WIDTH, cap))
         .sum::<f32>();
-    let new_left = tabs_width.min((content_right - pinned_width()).max(0.));
+    let new_left = tabs_width.min(strip);
     if (new_left..new_left + PINNED_ACTION_WIDTH).contains(&x) {
         return Some(TabHit::NewTab);
     }
@@ -147,7 +161,7 @@ pub(crate) fn tab_hit(
     }
     let mut left = 0.0;
     for (index, width) in tab_widths.iter().enumerate() {
-        let width = width.clamp(0.0, MAX_TAB_WIDTH);
+        let width = width.clamp(MIN_TAB_WIDTH, cap);
         let right = left + width;
         if x < right {
             let close_left = right - CLOSE_WIDTH.min(width);
@@ -242,13 +256,15 @@ fn printable_name(name: &str) -> String {
 impl Smoke {
     pub(super) fn row_tabs(&self) -> Vec<TabEntry> {
         if self.terminal.core_mode {
-            return self
-                .core_tabs()
+            let tabs = self.core_tabs();
+            let titles = self.followed_titles(&tabs);
+            return tabs
                 .into_iter()
+                .zip(titles)
                 .enumerate()
-                .map(|(index, tab)| {
+                .map(|(index, (tab, title))| {
                     let number = index + 1;
-                    let label = printable_name(&tab.label);
+                    let label = printable_name(title.as_deref().unwrap_or(&tab.label));
                     let label = if label.trim().is_empty() || label == number.to_string() {
                         number.to_string()
                     } else {
@@ -283,18 +299,42 @@ impl Smoke {
         controls_leading: f32,
         controls_trailing: f32,
         row_width: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tabs = self.row_tabs();
         let herdr1 = !self.terminal.core_mode;
+        let content = row_width - controls_leading.max(0.0) - controls_trailing.max(0.0);
+        let mut strip_width = content - pinned_width();
         let switcher = if herdr1 && self.chrome_state().sidebar_hidden {
-            let content = row_width - controls_leading.max(0.0) - controls_trailing.max(0.0);
-            self.space_switcher(space_switcher_max_width(content), cx)
+            let width = space_switcher_max_width(content);
+            strip_width -= width;
+            self.space_switcher(width, cx)
         } else {
             self.shell.shortcuts.space_picker_open = false;
             None
         };
+        // The mods' buttons take only what a whole tab and the switcher leave.
+        let mods = self.render_mod_buttons(
+            row_width
+                - controls_leading.max(0.0)
+                - controls_trailing.max(0.0)
+                - tab_row_min_content(switcher.is_some())
+                - MAX_TAB_WIDTH,
+            cx,
+        );
         let show_status_dot = herdr1 && switcher.is_none();
+        let mut maps = self.tab_maps();
+        maps.truncate(tabs.len());
+        let natural = tabs
+            .iter()
+            .enumerate()
+            .map(|(index, (_, label, _))| {
+                tab_natural_width(label, show_status_dot, index < maps.len(), window)
+            })
+            .collect::<Vec<_>>();
+        let cap = tab_cap(&natural, strip_width);
+        let mut maps = maps.into_iter();
         let catalog = (!herdr1).then(|| crate::actions::catalog(&self.terminal));
         let enabled = |command| {
             catalog.as_ref().is_none_or(|rows| {
@@ -302,24 +342,30 @@ impl Smoke {
                     .any(|row| row.info.command == command && row.available)
             })
         };
-        let strip = div()
-            .id("shell-tab-strip")
-            .debug_selector(|| "shell-tab-strip".into())
-            .flex()
-            .flex_shrink(1.)
-            .min_w_0()
-            .h_full()
-            .overflow_x_scroll()
-            // A vertical swipe stays vertical: it reaches an outer list, not
-            // this strip as sideways motion.
-            .restrict_scroll_to_axis()
-            .children(
-                tabs.into_iter()
-                    .enumerate()
-                    .map(|(index, (id, label, focused))| {
-                        self.tab_element(index, (id, label, focused), show_status_dot, cx)
-                    }),
-            );
+        self.shell
+            .tab_strip
+            .follow(&self.terminal.reconnect.target, &tabs, row_width, cx);
+        let strip =
+            div()
+                .id("shell-tab-strip")
+                .debug_selector(|| "shell-tab-strip".into())
+                .flex()
+                .flex_shrink(1.)
+                .min_w_0()
+                .h_full()
+                .overflow_x_scroll()
+                .track_scroll(self.shell.tab_strip.handle())
+                // A vertical swipe stays vertical: it reaches an outer list, not
+                // this strip as sideways motion.
+                .restrict_scroll_to_axis()
+                .children(tabs.into_iter().zip(natural).enumerate().map(
+                    |(index, (tab, natural))| {
+                        // The rename field gets at least a whole tab's room.
+                        let editing = natural.max(MAX_TAB_WIDTH).min(cap);
+                        let widths = (cap, editing);
+                        self.tab_element(index, tab, maps.next(), widths, show_status_dot, cx)
+                    },
+                ));
         let new_tab = self.pinned_button(
             "shell-new-tab",
             "New tab",
@@ -366,11 +412,13 @@ impl Smoke {
                 .pr(px(controls_trailing))
                 .bg(rgb(color::SURFACE))
                 .text_color(rgb(color::TEXT))
+                .child(self.header_swipe_layer(Some(self.shell.tab_strip.handle().clone()), cx))
                 .children(switcher)
                 .child(strip)
-                .children(self.render_tab_menu(cx))
+                .children(self.render_tab_menu(true, cx))
                 .child(new_tab)
                 .child(div().flex_1())
+                .children(mods)
                 .child(pinned)
                 .into_any_element(),
         )
@@ -380,6 +428,8 @@ impl Smoke {
         &self,
         index: usize,
         (id, label, focused): TabEntry,
+        map: Option<TabMap>,
+        (cap, editing_width): (f32, f32),
         show_status_dot: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -404,6 +454,19 @@ impl Smoke {
             core: core_mode,
             at: Default::default(),
         };
+        let (body_menu, close_menu) = (press.clone(), press.clone());
+        // A secondary click on any part of the tab opens its menu (#1059).
+        let secondary = {
+            let press = press.clone();
+            move |this: &mut Self,
+                  event: &gpui::MouseDownEvent,
+                  _: &mut Window,
+                  cx: &mut Context<Self>| {
+                this.open_tab_menu(&press, event.position);
+                cx.stop_propagation();
+                cx.notify();
+            }
+        };
         let (rename_host, rename_id, rename_boot) = (host.clone(), id.clone(), boot.clone());
         let name = self.tab_label(index, &label, &boot, &id, appearance.weight, focused);
         div()
@@ -413,14 +476,16 @@ impl Smoke {
             .flex()
             .flex_none()
             .items_center()
-            .max_w(px(MAX_TAB_WIDTH))
-            // The field covers the name: the tab is as wide as it may get.
-            .when(editing, |tab| tab.w(px(MAX_TAB_WIDTH)))
+            .min_w(px(MIN_TAB_WIDTH))
+            .max_w(px(cap))
+            // The field covers the name.
+            .when(editing, |tab| tab.w(px(editing_width)))
             .h_full()
             .border_r_1()
             .border_color(rgb(color::RAISED))
             .text_color(rgb(appearance.text))
             .when_some(appearance.fill, |tab, fill| tab.bg(gpui::Rgba::from(fill)))
+            .on_mouse_down(MouseButton::Right, cx.listener(secondary))
             .when(focused, |tab| {
                 tab.child(
                     div()
@@ -445,17 +510,28 @@ impl Smoke {
                     .gap(px(metric::INLINE_GAP))
                     .min_w_0()
                     .pl(px(TAB_PADDING))
-                    .when(focused && show_status_dot, |body| {
-                        body.child(
+                    .children(
+                        map.map(|map| self.tab_map_button(index, map, press.clone(), focused, cx)),
+                    )
+                    // Every tab keeps the dot's room: selecting one moves none.
+                    .when(show_status_dot, |body| {
+                        body.child(if focused {
                             status_dot(dot)
-                                .debug_selector(|| "shell-selected-tab-status-dot".into()),
-                        )
+                                .debug_selector(|| "shell-selected-tab-status-dot".into())
+                        } else {
+                            div().flex_none().size(px(metric::SMALL_DOT))
+                        })
                     })
                     .child(name)
                     .child(self.tab_press_layer(press, cx))
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                             if this.terminal.core_mode != core_mode {
+                                return;
+                            }
+                            if let Some(at) = control_click(event) {
+                                this.open_tab_menu(&body_menu, at);
+                                cx.notify();
                                 return;
                             }
                             // The first tap moved to the tab; the second renames it.
@@ -474,8 +550,14 @@ impl Smoke {
                             } else {
                                 this.focus_tab(&select_host, &select_id, &select_boot, generation)
                             };
-                            if let Err(error) = result {
-                                this.terminal.live.status = error.to_string();
+                            match (result, u8::try_from(index + 1)) {
+                                (Err(error), _) => {
+                                    this.terminal.live.status = error.to_string();
+                                }
+                                (Ok(()), Ok(number)) => {
+                                    this.hint_key(Command::TabNumber(number), cx);
+                                }
+                                (Ok(()), Err(_)) => {}
                             }
                             window.dismiss_virtual_keyboard();
                             cx.notify();
@@ -496,22 +578,32 @@ impl Smoke {
                     .justify_center()
                     .text_color(rgb(color::MUTED))
                     .child("×")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.terminal.core_mode != core_mode {
-                            return;
-                        }
-                        let result = if core_mode {
-                            this.core_tab_action(&host, generation, &id, true)
-                        } else {
-                            this.close_tab_by_id(&host, &id, &boot, generation)
-                        };
-                        if let Err(error) = result {
-                            this.terminal.live.status = error.to_string();
-                        }
-                        window.dismiss_virtual_keyboard();
-                        cx.stop_propagation();
-                        cx.notify();
-                    })),
+                    .on_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            if this.terminal.core_mode != core_mode {
+                                return;
+                            }
+                            if let Some(at) = control_click(event) {
+                                this.open_tab_menu(&close_menu, at);
+                                cx.stop_propagation();
+                                cx.notify();
+                                return;
+                            }
+                            let shown = Shown {
+                                host: host.clone(),
+                                kind: this.terminal.herdr_kind(),
+                                boot: boot.clone(),
+                                generation,
+                            };
+                            let result = this.ask_close_tab(shown, &id, Some(event.position()));
+                            if let Err(error) = result {
+                                this.terminal.live.status = error.to_string();
+                            }
+                            window.dismiss_virtual_keyboard();
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
             )
             .into_any_element()
     }
@@ -627,7 +719,7 @@ impl Smoke {
             .max_h(px(SPACE_PICKER_MAX_HEIGHT))
             .overflow_y_scroll()
             .occlude()
-            .rounded(px(radius::POPOVER))
+            .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -658,6 +750,7 @@ impl Smoke {
                             .items_center()
                             .gap(px(metric::INLINE_GAP))
                             .px(px(metric::SIDE))
+                            .menu_hover(true)
                             .child(status_dot(
                                 from_agent_status(workspace.agent_status).dot_color(),
                             ))
@@ -684,8 +777,9 @@ impl Smoke {
     }
 
     fn tab_row_command(&mut self, command: Command, cx: &mut Context<Self>) {
-        if let Err(e) = self.run_action(command) {
-            self.terminal.live.status = e.to_string();
+        match self.run_action(command) {
+            Ok(()) => self.hint_key(command, cx),
+            Err(e) => self.terminal.live.status = e.to_string(),
         }
         cx.notify();
     }
@@ -721,6 +815,7 @@ impl Smoke {
         if self.terminal.reconnect.target != host || self.terminal.link.generation != generation {
             return Err(crate::Error::Ssh("Stale tab; tap again".into()));
         }
+        self.note_close();
         if self.terminal.reconnect.suspended || self.terminal.live.version_mismatch.get().is_some()
         {
             return Err(crate::Error::Ssh(HOST_UNAVAILABLE.into()));
@@ -766,6 +861,9 @@ impl Smoke {
     }
 }
 
+#[cfg(test)]
+#[path = "tab_row_strip_tests.rs"]
+mod strip_tests;
 #[cfg(test)]
 #[path = "tab_row_tests.rs"]
 mod tests;

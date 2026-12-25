@@ -59,6 +59,70 @@ impl Input {
     }
 }
 
+/// What a Control chord does to the line a field's caret is in.
+#[cfg(any(target_os = "ios", test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LineEdit {
+    /// The caret goes here.
+    Caret(usize),
+    /// This range goes; empty at the end of the text the chord points to.
+    Delete(Range<usize>),
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl Input {
+    /// The line editing chords of shells and Apple's text views, for every
+    /// field yebisu draws: Control-A E B F move, Control-H D W U K delete.
+    /// `None` for any other key and while the input method composes. UTF-16.
+    pub(crate) fn line_edit(&self, key: &gpui::Keystroke) -> Option<LineEdit> {
+        let modifiers = key.modifiers;
+        if !modifiers.control || modifiers.number_of_modifiers() != 1 || self.marked.is_some() {
+            return None;
+        }
+        let selected = &self.selected;
+        let before = &self.text[..self.byte(selected.start)];
+        let after = &self.text[self.byte(selected.end.max(selected.start))..];
+        let units = |text: &str| text.encode_utf16().count();
+        let line_start = units(&before[..before.rfind('\n').map_or(0, |at| at + 1)]);
+        let previous = before.chars().next_back().map_or(0, char::len_utf16);
+        let next = after.chars().next().map_or(0, char::len_utf16);
+        let line_end = selected.end + units(after.split('\n').next().unwrap_or_default());
+        let delete = |range: Range<usize>| {
+            Some(LineEdit::Delete(if selected.is_empty() {
+                range
+            } else {
+                selected.clone()
+            }))
+        };
+        match key.key.as_str() {
+            "a" => Some(LineEdit::Caret(line_start)),
+            "e" => Some(LineEdit::Caret(line_end)),
+            "b" if selected.is_empty() => {
+                Some(LineEdit::Caret(selected.start.saturating_sub(previous)))
+            }
+            "f" if selected.is_empty() => Some(LineEdit::Caret(selected.end + next)),
+            "b" => Some(LineEdit::Caret(selected.start)),
+            "f" => Some(LineEdit::Caret(selected.end)),
+            "h" => delete(selected.start.saturating_sub(previous)..selected.start),
+            "d" => delete(selected.end..selected.end + next),
+            "w" => {
+                let word = before.trim_end();
+                let start = word
+                    .char_indices()
+                    .rev()
+                    .find(|(_, c)| c.is_whitespace())
+                    .map_or(0, |(at, c)| at + c.len_utf8());
+                delete(units(&before[..start])..selected.start)
+            }
+            "u" => delete(line_start..selected.start),
+            // At a line's end, the break after it, as in a shell's editor.
+            "k" if line_end == selected.end => delete(selected.end..selected.end + next),
+            "k" => delete(selected.end..line_end),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(any(target_os = "ios", test))]
 impl Smoke {
     pub(crate) fn active_focus(&self) -> &gpui::FocusHandle {
@@ -223,6 +287,7 @@ impl EntityInputHandler for Smoke {
                 }
             } else if !text.is_empty() {
                 self.terminal.input.report_drop(&self.observation);
+                self.retire_after_dropped_text();
             }
             window.notify_text_input_changed(self.active_focus());
             cx.notify();
@@ -272,6 +337,11 @@ impl EntityInputHandler for Smoke {
             self.refresh_terminal_input();
             let starting = self.terminal.input.composition.marked.is_none();
             self.terminal.input.mark(text, selected);
+            // An empty mark (UIKit clearing one, also as a client retires)
+            // drops nothing, so it asks for nothing.
+            if !text.is_empty() {
+                self.retire_after_dropped_text();
+            }
             if starting && self.terminal.input.composition.marked.is_some() {
                 self.compose_started_at_bottom(window);
             }
@@ -315,12 +385,12 @@ impl EntityInputHandler for Smoke {
         } else {
             range
         };
-        Some(t.painter.composition_bounds(
-            &t.input.composition.text,
+        Some(t.painter.input_bounds(
+            &t.input.composition,
             range,
             t.geometry.cursor(t.live.surface.as_deref()),
             t.geometry.area(t.live.surface.as_deref()),
-            &gpui::font(t.font.family.clone()),
+            &t.font.face(),
             window,
         ))
     }
@@ -340,12 +410,12 @@ impl EntityInputHandler for Smoke {
             return None;
         }
         let t = &self.terminal;
-        t.painter.composition_index(
-            &t.input.composition.text,
+        t.painter.input_index(
+            &t.input.composition,
             point,
             t.geometry.cursor(t.live.surface.as_deref()),
             t.geometry.area(t.live.surface.as_deref()),
-            &gpui::font(t.font.family.clone()),
+            &t.font.face(),
             window,
         )
     }
@@ -378,7 +448,7 @@ impl EntityInputHandler for Smoke {
 
 #[cfg(test)]
 #[path = "input_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "input_hold_tests.rs"]

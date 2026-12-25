@@ -8,28 +8,49 @@
 
 // keep-sorted start
 pub(crate) mod add_host;
+pub(crate) mod agent_keys;
+pub(crate) mod changes;
+pub(crate) mod close_ask;
+pub(crate) mod close_items;
+pub(crate) mod compose_sheet;
+pub(crate) mod demo;
 pub(crate) mod disconnect;
 pub(crate) mod edit_bar;
 pub(crate) mod entry_move;
 pub(crate) mod entry_points;
+#[cfg(test)]
+pub(crate) mod field_mark_tests;
 pub(crate) mod filter;
 pub(crate) mod fit;
 pub(crate) mod footer;
 pub(crate) mod forward_sheet;
 pub(crate) mod frame;
+pub(crate) mod header_swipe;
 pub(crate) mod herdr2_frame;
+pub(crate) mod host_add;
 pub(crate) mod host_menus;
 pub(crate) mod hosts_sheet;
+pub(crate) mod inbox;
+pub(crate) mod jump;
 pub(crate) mod key_band;
+pub(crate) mod key_hint;
+pub(crate) mod menu_hover;
 pub(crate) mod mod_dock;
+pub(crate) mod mod_links;
+pub(crate) mod mod_panels;
+pub(crate) mod mod_windows;
 pub(crate) mod mods;
+pub(crate) mod mods_list;
 pub(crate) mod overflow_menu;
 pub(crate) mod overlay;
 pub(crate) mod pane_controls;
+pub(crate) mod pane_map;
 pub(crate) mod qa_strip;
 pub(crate) mod rail;
 pub(crate) mod rail_badges;
 pub(crate) mod rename;
+pub(crate) mod resume_offer;
+pub(crate) mod same_host;
 pub(crate) mod scroll_indicator;
 pub(crate) mod search;
 #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
@@ -40,8 +61,10 @@ pub(crate) mod sidebar_list;
 pub(crate) mod sidebar_status;
 pub(crate) mod single_pane;
 pub(crate) mod space_close;
+pub(crate) mod space_groups;
 pub(crate) mod status_bar;
 pub(crate) mod style;
+pub(crate) mod swipe;
 pub(crate) mod tab_row;
 pub(crate) mod text_size;
 pub(crate) mod toast;
@@ -73,6 +96,8 @@ pub(crate) struct ChromeState {
     /// readable, so its spaces can be renamed (#144 D3).
     pub(crate) herdr2_document: bool,
     pub(crate) selecting: bool,
+    /// The selection can go into the compose draft (`edit_bar_quote.rs`).
+    pub(crate) quotes: bool,
     pub(crate) sheet_open: bool,
     pub(crate) find_available: bool,
     pub(crate) sidebar_hidden: bool,
@@ -108,6 +133,7 @@ pub(crate) enum EntryAction {
     Shortcuts,
     ToggleSidebar,
     ForwardPort,
+    Compose,
 }
 
 /// Where an entry point lives (plan v2 5.2 legend).
@@ -149,20 +175,44 @@ pub(crate) struct EntryPoint {
 pub(crate) struct ShellState {
     pub(crate) frame: frame::FrameState,
     pub(crate) sidebar: sidebar::SidebarState,
+    /// Settings › Sidebar, Buttons (#1179).
+    pub(crate) nav_order: crate::settings::nav_order::NavOrder,
     pub(crate) rail: rail::RailState,
     pub(crate) edit_bar: edit_bar::EditBarState,
     pub(crate) shortcuts: shortcuts::ShortcutsState,
     pub(crate) hosts_sheet: hosts_sheet::HostsSheetState,
     pub(crate) single_pane: single_pane::SinglePaneState,
     pub(crate) herdr2: herdr2_frame::Herdr2State,
+    pub(crate) hidden_spaces: herdr2_frame::hidden::HiddenSpaces,
     pub(crate) fit: fit::FitState,
     pub(crate) search: search::SearchState,
     pub(crate) rename: rename::RenameState,
     pub(crate) forward_sheet: forward_sheet::ForwardSheetState,
+    pub(crate) changes: changes::ChangesState,
+    pub(crate) resume_offer: resume_offer::ResumeOfferState,
     /// Herdr 2's Close Pane question and Resize mode (N panes).
     pub(crate) panes: pane_controls::PaneControlsState,
+    /// The question before a tab or a terminal closes (F25, F26).
+    pub(crate) close: close_ask::CloseState,
+    /// The key for what a tap just did.
+    pub(crate) key_hint: key_hint::KeyHintState,
+    /// Option held to see the agents' numbers.
+    pub(crate) agent_keys: agent_keys::AgentKeysState,
     /// Issue #137 PR 5: the scroll thumb of each list.
     pub(crate) indicators: scroll_indicator::Indicators,
+    /// The tab strip's place, and the tab it last brought into view.
+    pub(crate) tab_strip: tab_row::reveal::TabStrip,
     /// #238 E-1 spike: the mod scene drawn in M2.
     pub(crate) mod_view: crate::mod_view::ModViewState,
+    pub(crate) mod_windows: mod_windows::ModWindows,
+    /// Which mod the dock shows, for each space.
+    pub(crate) mod_panels: mod_panels::Panels,
+    // The official app's features (docs/parity.md), one field per stream.
+    /// Settings › Key bar while it is open.
+    pub(crate) key_rows: crate::settings_sheet::KeyRowsView,
+    pub(crate) inbox: inbox::InboxState,
+    pub(crate) swipe: swipe::SwipeState,
+    pub(crate) compose: compose_sheet::ComposeState,
+    pub(crate) pane_map: pane_map::PaneMapState,
+    pub(crate) demo: demo::DemoState,
 }

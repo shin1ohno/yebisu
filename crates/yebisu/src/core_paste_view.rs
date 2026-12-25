@@ -1,7 +1,8 @@
-//! UI reservation and completion for Herdr 2 image pastes.
+//! UI reservation and completion for Herdr 2 pastes of an image or a file.
 use crate::{
     app::Smoke,
-    core::{Command, PasteOutcome},
+    clipboard_file::CANCELLED,
+    core::{Command, PasteOutcome, Upload},
     handoff::{CORE_IMAGE_LIMIT, Payload, Prepared},
     handoff_ticket::{Cancellation, PasteTicket, Queued},
 };
@@ -20,7 +21,9 @@ pub(crate) fn await_outcome(
     timeout: Duration,
 ) -> Result<Queued, String> {
     match receive.recv_timeout(timeout) {
-        Ok(outcome) if outcome.serial == ticket.serial => outcome.result,
+        Ok(outcome) if outcome.serial == ticket.serial => {
+            outcome.result.map_err(|error| error.text)
+        }
         Ok(_) => {
             ticket.cancel();
             Err("Paste failed: unexpected host answer".into())
@@ -60,6 +63,23 @@ pub(crate) fn await_outcome(
 
 impl Smoke {
     pub(crate) fn start_core_image(&mut self, payload: Payload, cx: &mut Context<Self>) {
+        let upload = move |_: &PasteTicket| {
+            let prepared = crate::handoff::prepare(payload, CORE_IMAGE_LIMIT);
+            match prepared.map_err(paste_error)? {
+                Prepared::Image(bytes) => Ok(Upload::image(bytes)),
+                _ => Err("Paste failed: unexpected preparation".into()),
+            }
+        };
+        self.start_core_upload("Preparing image", upload, cx);
+    }
+
+    /// Sends what `prepare` gives, on a worker, and pastes its paths.
+    pub(crate) fn start_core_upload(
+        &mut self,
+        status: &str,
+        prepare: impl FnOnce(&PasteTicket) -> Result<Upload, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(stamp) = self.handoff.stamp.clone() else {
             return;
         };
@@ -73,11 +93,12 @@ impl Smoke {
         };
         self.handoff.core_ticket = Some(ticket.clone());
         self.handoff.preparing = true;
-        self.terminal.live.status = "Preparing image".into();
+        self.terminal.live.status = status.into();
         self.handoff.workers += 1;
+        let wanted = ticket.clone();
         let work = cx
             .background_executor()
-            .spawn(async move { crate::handoff::prepare(payload, CORE_IMAGE_LIMIT) });
+            .spawn(async move { prepare(&wanted) });
         #[cfg(test)]
         let completion_gate = self.handoff.completion_gate.take();
         #[cfg(test)]
@@ -92,7 +113,7 @@ impl Smoke {
             }
             let (reply, receive) = mpsc::sync_channel(1);
             let sent = weak
-                .update(cx, |this, _| -> Result<(), String> {
+                .update(cx, |this, _| -> Result<u32, String> {
                     this.sync_handoff();
                     if this.handoff.serial != serial
                         || this.handoff.stamp.as_ref() != Some(&stamp)
@@ -100,9 +121,9 @@ impl Smoke {
                     {
                         return Err("Paste cancelled: target changed".into());
                     }
-                    let Prepared::Image(bytes) = prepared.map_err(paste_error)? else {
-                        return Err("Paste failed: unexpected preparation".into());
-                    };
+                    let upload = prepared?;
+                    // Each file has its own time to arrive.
+                    let files = u32::try_from(upload.files.len()).unwrap_or(1).max(1);
                     this.terminal
                         .core
                         .as_ref()
@@ -110,14 +131,16 @@ impl Smoke {
                         .send(Command::PutImage {
                             destination: stamp.destination,
                             ticket: ticket.clone(),
-                            bytes,
+                            upload,
                             reply,
                         })
-                        .map_err(|_| "Paste failed: connection busy".to_owned())
+                        .map_err(|_| "Paste failed: connection busy".to_owned())?;
+                    Ok(files)
                 })
                 .unwrap_or_else(|_| Err("Paste failed: connection lost".into()));
             let result = match sent {
-                Ok(()) => {
+                Ok(files) => {
+                    let timeout = timeout * files;
                     #[cfg(test)]
                     let task = crate::core::paste_test_support::outcome(
                         cx.background_executor(),
@@ -141,6 +164,10 @@ impl Smoke {
                 cx.notify();
                 this.sync_handoff();
                 if this.handoff.serial != serial {
+                    // One that had gone out before is no news.
+                    if result.is_err() {
+                        this.refuse_paste(CANCELLED, cx);
+                    }
                     return;
                 }
                 this.handoff.preparing = false;
@@ -154,6 +181,7 @@ impl Smoke {
                         crate::qa_ax::core::count("pasted_images");
                     }
                     Err(error) => {
+                        this.refuse_paste(&error, cx);
                         this.handoff.cancel();
                         this.terminal.live.status = error;
                         crate::qa_ax::core::count("paste_failures");

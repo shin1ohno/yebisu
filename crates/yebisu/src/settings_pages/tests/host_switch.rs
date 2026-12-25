@@ -283,3 +283,25 @@ fn hidden_default_view_follows_stored_values_on_poll(cx: &mut TestAppContext) {
         assert!(!delta.reconnect.automatic && delta.input.options.option_alt);
     });
 }
+
+/// The Input page's row is what decides, on this host and the next, and
+/// Never takes the permission back at once.
+#[gpui::test]
+fn issue_373_the_settings_row_allows_and_forbids_clipboard_reads(cx: &mut TestAppContext) {
+    let store = open(&directory("clipboard-reads"));
+    let view = cx.new(Smoke::new);
+    view.update(cx, |this, cx| {
+        this.settings = Some(store);
+        this.select_host("alpha");
+        assert!(
+            !this.clipboard_reads.allowed,
+            "off until the user allows it"
+        );
+        this.select_settings_choice(Choice::ClipboardReads, true, cx);
+        assert!(this.clipboard_reads.allowed);
+        this.select_host("beta");
+        assert!(this.clipboard_reads.allowed);
+        this.select_settings_choice(Choice::ClipboardReads, false, cx);
+        assert!(!this.clipboard_reads.allowed, "Never came too late");
+    });
+}

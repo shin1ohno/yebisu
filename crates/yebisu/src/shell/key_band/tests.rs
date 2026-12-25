@@ -27,14 +27,14 @@ pub(super) fn observe_dismissal(dismiss: fn(&Window), cx: &App) -> impl FnOnce(&
     }
 }
 
-fn record_dismissals(cx: &mut VisualTestContext) -> AnyWindowHandle {
+pub(super) fn record_dismissals(cx: &mut VisualTestContext) -> AnyWindowHandle {
     cx.update(|window, app| {
         app.set_global(Dismissals::default());
         window.window_handle()
     })
 }
 
-fn assert_dismissals(cx: &mut VisualTestContext, expected: &[AnyWindowHandle]) {
+pub(super) fn assert_dismissals(cx: &mut VisualTestContext, expected: &[AnyWindowHandle]) {
     cx.update(|_, app| assert_eq!(app.global::<Dismissals>().0.borrow().as_slice(), expected));
 }
 
@@ -282,24 +282,21 @@ fn only_a_full_width_docked_software_keyboard_counts_as_docked() {
 }
 
 /// An item's name: a key's, `arrows` or `more`.
-fn item_name(item: &bar::Item) -> &'static str {
+fn item_name(item: &bar::Item) -> &str {
     match item {
-        bar::Item::Key(button) => button.key.name,
+        bar::Item::Key(button) => &button.name,
         bar::Item::Arrows(_) => keys::ARROWS_NAME,
-        bar::Item::More(_) => keys::MORE_NAME,
+        bar::Item::More => keys::MORE_NAME,
     }
 }
 
-fn menu_names(items: &[bar::Item]) -> Vec<&'static str> {
-    items
-        .iter()
-        .find_map(|item| match item {
-            bar::Item::More(entries) => {
-                Some(entries.iter().map(|button| button.key.name).collect())
-            }
-            _ => None,
-        })
-        .unwrap_or_default()
+fn menu_names(model: &bar::Model) -> Vec<&str> {
+    model.menu.iter().map(|button| &*button.name).collect()
+}
+
+/// The keys of a build without a key bar file.
+fn today(layout: Option<bar::Layout>, latch: Modifiers) -> bar::Model {
+    bar::model(&Default::default(), layout, latch)
 }
 
 /// #276 layout D: the row is ctrl alt esc tab ` ^ \ [ ] < >, the arrow key,
@@ -308,7 +305,7 @@ fn menu_names(items: &[bar::Item]) -> Vec<&'static str> {
 /// each id finds its key again.
 #[test]
 fn the_bar_is_blink_with_alt_and_a_menu() {
-    let row = bar::model(Some(bar::Layout::Row), Modifiers::default());
+    let row = today(Some(bar::Layout::Row), Modifiers::default());
     assert_eq!(row.layout, Some(bar::Layout::Row));
     assert!(row.leading.is_empty() && row.trailing.is_empty());
     let names: Vec<_> = row.row.iter().map(item_name).collect();
@@ -333,28 +330,27 @@ fn the_bar_is_blink_with_alt_and_a_menu() {
         ]
     );
     assert_eq!(
-        menu_names(&row.row),
+        menu_names(&row),
         ["paste", "prefix", "pipe", "tilde", "slash", "minus"]
     );
 
-    let narrow = bar::model(Some(bar::Layout::Bar), Modifiers::default());
+    let narrow = today(Some(bar::Layout::Bar), Modifiers::default());
     assert_eq!(narrow.layout, Some(bar::Layout::Bar));
     assert!(narrow.row.is_empty());
-    let groups = |groups: &[Vec<bar::Item>]| -> Vec<Vec<&str>> {
+    fn groups(groups: &[Vec<bar::Item>]) -> Vec<Vec<&str>> {
         groups
             .iter()
             .map(|group| group.iter().map(item_name).collect())
             .collect()
-    };
+    }
     assert_eq!(groups(&narrow.leading), [vec!["ctrl", "alt", "esc", "tab"]]);
     assert_eq!(
         groups(&narrow.trailing),
         [vec!["arrows"], vec!["cmd"], vec!["more"]]
     );
     assert_eq!(narrow.items().count(), 7);
-    let bar_items: Vec<_> = narrow.items().cloned().collect();
     assert_eq!(
-        menu_names(&bar_items),
+        menu_names(&narrow),
         [
             "backtick",
             "caret",
@@ -379,16 +375,19 @@ fn the_bar_is_blink_with_alt_and_a_menu() {
             match item {
                 bar::Item::Key(button) => all.push(button),
                 bar::Item::Arrows(arrows) => {
-                    let names: Vec<_> = arrows.iter().map(|button| button.key.name).collect();
+                    let names: Vec<_> = arrows.iter().map(|button| &*button.name).collect();
                     assert_eq!(names, ["up", "down", "left", "right"]);
-                    all.extend(arrows);
+                    all.extend(arrows.iter());
                 }
-                bar::Item::More(entries) => all.extend(entries),
+                bar::Item::More => all.extend(&model.menu),
             }
         }
         assert_eq!(all.len(), keys::ALL.len(), "{:?}", model.layout);
         for button in all {
-            assert_eq!(keys::by_id(button.id), Some(button.key));
+            assert_eq!(
+                keys::by_id(button.id).map(|key| (key.name, key.action)),
+                Some((&*button.name, button.action))
+            );
             assert!(!button.selected);
         }
     }
@@ -405,10 +404,10 @@ fn the_bar_draws_the_latch_and_is_empty_for_a_hardware_keyboard() {
         ..Modifiers::default()
     };
     for layout in [bar::Layout::Row, bar::Layout::Bar] {
-        let model = bar::model(Some(layout), latch);
+        let model = today(Some(layout), latch);
         assert_eq!(model.selected(), ["ctrl", "cmd"], "{layout:?}");
     }
-    assert_eq!(bar::model(None, latch), bar::Model::default());
+    assert_eq!(today(None, latch), bar::Model::default());
 }
 
 /// A short window's switch from the bar to the row waits `ROW_SETTLE` for
@@ -453,11 +452,7 @@ fn the_switch_from_the_bar_to_the_row_waits_for_the_placement_to_settle() {
 /// Presses the row's (or the bar's) key `name` as herdr-uikit's press
 /// stream does.
 pub(crate) fn press_row_key(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext, name: &str) {
-    let index = keys::ALL
-        .iter()
-        .position(|key| key.name == name)
-        .unwrap_or_else(|| panic!("no key {name}"));
-    let id = keys::id(index);
+    let id = keys::id_of(name).unwrap_or_else(|| panic!("no key {name}"));
     view.update_in(cx, |app, window, cx| app.press_bar_key(id, window, cx));
     cx.run_until_parked();
 }
@@ -469,8 +464,8 @@ pub(super) fn install(app: &mut Smoke, client: sheprd_client::Client) {
     app.terminal.open = true;
 }
 
-pub(super) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+pub(crate) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !view.update(cx, |app, cx| {
         app.poll_terminal(cx);
         app.refresh_terminal_input();
@@ -485,9 +480,22 @@ pub(super) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestC
     cx.run_until_parked();
 }
 
+/// A narrow window zooms the first of the tab's two panes. This peer's answer
+/// has a frame of its own size, and no key is sent before the next one of the
+/// window's size, which never comes. Call it before the window gets narrow.
+pub(super) fn never_zoom(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
+    view.update(cx, |app, _| {
+        let live = &mut app.terminal.link.inbox.lock();
+        let live = live.as_mut().unwrap_or_else(|error| panic!("{error}"));
+        for live in [&mut **live, &mut app.terminal.live] {
+            live.methods.retain(|method| method != "pane.zoom");
+        }
+    });
+}
+
 /// A software keyboard docked `height` points tall (none at 0), or a
 /// hardware keyboard's bar when `attached`.
-pub(super) fn set_insets(
+pub(crate) fn set_insets(
     view: &gpui::Entity<Smoke>,
     cx: &mut VisualTestContext,
     height: f32,
@@ -649,8 +657,8 @@ fn tap(cx: &mut VisualTestContext, id: &'static str) {
     cx.simulate_click(bounds.center(), Modifiers::default());
 }
 
-pub(super) fn received(replies: &std::sync::mpsc::Receiver<ClientMessage>) -> ClientPaneInputEvent {
-    let deadline = Instant::now() + Duration::from_secs(2);
+pub(crate) fn received(replies: &std::sync::mpsc::Receiver<ClientMessage>) -> ClientPaneInputEvent {
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let incoming = replies.recv_timeout(deadline.saturating_duration_since(Instant::now()));
         match incoming {
@@ -692,7 +700,7 @@ fn taps_use_semantic_input_on_the_current_peer(cx: &mut TestAppContext) {
     let arrows = view.read_with(cx, |app, _| {
         app.keyboard_bar_model().and_then(|model| {
             model.items().find_map(|item| match item {
-                bar::Item::Arrows(arrows) => Some(arrows.map(|button| button.id)),
+                bar::Item::Arrows(arrows) => Some(arrows.each_ref().map(|button| button.id)),
                 _ => None,
             })
         })

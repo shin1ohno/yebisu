@@ -2,11 +2,14 @@ use crate::{
     app::Smoke,
     edit_menu::MenuToken,
     hosts::mutants::{Mutant, mutated},
+    terminal::InputTarget,
+    terminal_wheel::pointed_target,
 };
 use gpui::{
     Context, DispatchPhase, HitboxBehavior, LongPressEvent, Modifiers, MouseButton, MouseDownEvent,
     Pixels, Point, TouchDragEvent, TouchPhase, Window, canvas, prelude::*,
 };
+use sheprd_client::protocol::{ClientMouseButton, ClientMouseKind};
 
 /// A pointer press that asks for the edit menu: the secondary button, or the
 /// primary button with Control alone (iPadOS's Control-click).
@@ -63,12 +66,72 @@ impl Smoke {
             && self.terminal.geometry.contains(event.position)
             && !self.front_layers.covers(event.position, window)
         {
-            if self.edit_menu_at(event.position, window, cx).is_some() {
+            if self.right_click_to_pane(event, cx) {
+                self.dismiss_edit_menu(window);
+            // On a link: its card, which has Copy/Paste… for this menu (#1751).
+            } else if !self.url_card_show(event.position, false, window, cx)
+                && self.edit_menu_at(event.position, window, cx).is_some()
+            {
                 crate::qa_ax::count("menu_presented");
             }
             window.prevent_default();
             cx.stop_propagation();
         }
+    }
+
+    /// Takes a right click on a pane whose Herdr setting sends right clicks to
+    /// the pane: it copies a selection in that pane, else it goes to a program
+    /// that reads the mouse. Shift keeps the menu within reach.
+    fn right_click_to_pane(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+        if event.button != MouseButton::Right || event.modifiers.shift {
+            return false;
+        }
+        self.refresh_terminal_input();
+        self.sync_handoff();
+        let Some((snapshot, surface)) = self.terminal.coherent_frame() else {
+            return false;
+        };
+        let Some(target) = pointed_target(&self.terminal.geometry, &surface, event.position) else {
+            return false;
+        };
+        let InputTarget::Pane(id) = &target.target else {
+            return false;
+        };
+        if !snapshot
+            .panes
+            .iter()
+            .any(|pane| pane.pane_id == *id && pane.right_click_passthrough)
+        {
+            return false;
+        }
+        let area = surface.panes.iter().find(|pane| pane.pane_id == *id);
+        let in_pane = |(x, y)| area.is_some_and(|p| crate::terminal::in_rect(p.inner_rect, x, y));
+        if self
+            .copyable_selection()
+            .is_some_and(|selection| in_pane(selection.anchor))
+        {
+            self.copy_selection(cx);
+            // As a key does: the selection served its purpose.
+            self.handoff.selection = None;
+            self.handoff.select_mode = false;
+            self.terminal.input.fresh_gesture();
+            cx.notify();
+            return true;
+        }
+        let reads_mouse = area.is_some_and(|pane| pane.mouse_reporting);
+        let Some(destination) = self.terminal.input.destination.clone() else {
+            return false;
+        };
+        if !reads_mouse || !self.terminal.input.ready || self.handoff.blocks_input() {
+            return false;
+        }
+        let events = [ClientMouseKind::Down, ClientMouseKind::Up]
+            .map(|kind| target.mouse_event(kind(ClientMouseButton::Right), event.modifiers));
+        if let Err(error) = self.send_wheel(&destination, &target.target, events.to_vec()) {
+            self.terminal.live.status = error.to_string();
+        }
+        cx.notify();
+        true
     }
 
     pub(crate) fn edit_menu_canvas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -153,3 +216,7 @@ impl Smoke {
         .size_full()
     }
 }
+
+#[cfg(test)]
+#[path = "edit_menu_right_click_tests.rs"]
+mod right_click_tests;

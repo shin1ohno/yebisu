@@ -1,10 +1,21 @@
 // Modified from shin1ohno/herdr-gpui crates/sheprd-gpui/src/terminal_painter.rs at 398c132a06723a0cc1494842a34666d173ec0200
 mod area;
+#[path = "../terminal_view/composition_text.rs"]
+mod composition;
+#[path = "../terminal_view/composition_cells.rs"]
+mod composition_cells;
+#[path = "../terminal_view/cursor.rs"]
+mod cursor;
 mod decorations;
+mod face;
+#[path = "../terminal_view/glyph_fit.rs"]
+mod fit;
 mod glyphs;
 mod graphics;
 mod grid;
 mod images;
+#[path = "../terminal_view/selection_ink.rs"]
+mod ink;
 #[path = "../terminal_view/pane_chrome.rs"]
 mod pane_chrome;
 mod slide;
@@ -15,14 +26,16 @@ pub(crate) use self::area::{Layer, Part, Span, cell_ranges, clip, covers};
 use self::decorations::decoration_offsets;
 pub(crate) use self::decorations::decoration_spans;
 use self::decorations::underline_offset;
+pub(crate) use self::face::FaceOptions;
 use self::glyphs::GlyphCache;
 pub(crate) use self::graphics::CellSeparator;
 use self::graphics::Graphic;
 pub(crate) use self::grid::Ground;
 use self::grid::{background_extent, grid_corners, grid_rect, last_row_has_separator};
 use self::images::{ImageCache, ImageGeometry, below_text};
-pub(crate) use self::images::{ImageTarget, PlacedImages};
+pub(crate) use self::images::{ImageTarget, PlacedImages, PlacedReady, ReadyImage};
 pub(crate) use self::images::{fit_bgra, texture};
+use self::ink::Inks;
 pub(crate) use self::slide::{Sliding, SlidingFrame};
 use crate::terminal::*;
 use crate::theme::Theme;
@@ -56,8 +69,9 @@ pub(crate) enum Tint {
 impl Tint {
     fn color(self, theme: &Theme) -> Rgba {
         match self {
+            Self::Selection if let Some(ground) = theme.selected.background => rgb(ground),
             Self::Selection => crate::shell::style::Tint {
-                rgb: theme.primary(),
+                rgb: theme.terminal_selection(),
                 ..crate::shell::style::tint::SELECTION
             }
             .into(),
@@ -135,14 +149,31 @@ pub(crate) struct TerminalPainter {
     // Resolved foreground includes reverse, dim and hidden; only bold/italic
     // affect shaping. Decorations remain at exact cell-grid coordinates.
     glyphs: GlyphCache,
+    /// The font's own cell width; `cell_width()` is the one to draw with.
     cell_width: Option<f32>,
+    options: FaceOptions,
+    cursor_active: bool,
+    /// Ascent and descent of the terminal face, for every cell's baseline.
+    line_metrics: Option<(Pixels, Pixels)>,
     diagnostics: PaintDiagnostics,
     images: ImageCache,
+    /// Typing goes to something other than the terminal: no pane is drawn
+    /// as focused (`Smoke::keys_elsewhere`).
+    pub(crate) keys_elsewhere: bool,
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
+    /// Backgrounds, images and glyphs together, in paint order.
+    #[cfg(test)]
+    painted_steps: Vec<tests::Step>,
     #[cfg(test)]
     painted_separators: Vec<(Bounds<Pixels>, Rgba)>,
+    /// The cell index and color of each glyph painted.
+    #[cfg(test)]
+    painted_text: Vec<(usize, Rgba)>,
+    /// Each cell's shaped symbol as painted, in paint order.
+    #[cfg(test)]
+    painted_glyphs: Vec<fit::Fitted>,
 }
 
 impl Default for TerminalPainter {
@@ -153,13 +184,23 @@ impl Default for TerminalPainter {
             theme: Theme::default(),
             config: None,
             glyphs: GlyphCache::default(),
+            keys_elsewhere: false,
             cell_width: None,
+            options: FaceOptions::default(),
+            cursor_active: true,
+            line_metrics: None,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
             #[cfg(test)]
             painted_images: Vec::new(),
             #[cfg(test)]
+            painted_steps: Vec::new(),
+            #[cfg(test)]
             painted_separators: Vec::new(),
+            #[cfg(test)]
+            painted_text: Vec::new(),
+            #[cfg(test)]
+            painted_glyphs: Vec::new(),
         }
     }
 }
@@ -188,39 +229,6 @@ fn link_bounds(frame: &FrameData, rows: &[(u16, std::ops::Range<u16>)]) -> Optio
         width: right - left,
         height: bottom - top + 1,
     })
-}
-
-/// `ShapedLine::paint` without its per-call layer, whose BoundsTree insert
-/// would otherwise run once per cell. Glyph placement matches GPUI's.
-fn paint_glyphs(
-    line: &ShapedLine,
-    origin: Point<Pixels>,
-    line_height: Pixels,
-    color: Rgba,
-    window: &mut Window,
-) -> Result<()> {
-    let baseline = origin
-        + point(
-            px(0.),
-            (line_height - line.ascent - line.descent) / 2. + line.ascent,
-        );
-    for run in &line.runs {
-        for glyph in &run.glyphs {
-            let position = baseline + point(glyph.position.x, px(0.));
-            if glyph.is_emoji {
-                window.paint_emoji(position, run.font_id, glyph.id, line.font_size)?;
-            } else {
-                window.paint_glyph(
-                    position,
-                    run.font_id,
-                    glyph.id,
-                    line.font_size,
-                    color.into(),
-                )?;
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Runs of one background in `columns`: start, end, color, and whether it is
@@ -253,7 +261,7 @@ fn background_spans<'a>(
             x
         };
         (
-            cell_colors(&row[x], theme).1,
+            cell_background(&row[x], theme),
             on_default_background(&row[x]),
         )
     };
@@ -292,69 +300,6 @@ fn byte_index(text: &str, utf16: usize) -> usize {
 }
 
 impl TerminalPainter {
-    pub fn set_appearance(&mut self, font_size: f32, cell_height: f32, theme: Theme) {
-        if self.font_size != font_size || self.cell_height != cell_height || self.theme != theme {
-            self.font_size = font_size;
-            self.cell_height = cell_height;
-            self.theme = theme;
-            self.glyphs.clear();
-            self.cell_width = None;
-        }
-    }
-
-    /// Glyphs for one cell symbol. Color is left to `paint_glyphs`, so one
-    /// shape serves every color the symbol is drawn in.
-    fn shape(&self, font: &Font, style: usize, symbol: &str, window: &Window) -> ShapedLine {
-        window.text_system().shape_line(
-            SharedString::from(symbol.to_owned()),
-            px(self.font_size),
-            &[TextRun {
-                len: symbol.len(),
-                font: glyphs::styled_font(font, style),
-                color: Hsla::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }],
-            None,
-        )
-    }
-
-    fn configure(&mut self, font: &Font) {
-        if self.config.as_ref() != Some(font) {
-            self.glyphs.clear();
-            self.cell_width = None;
-            self.config = Some(font.clone());
-        }
-    }
-
-    pub fn cell_width(&mut self, font: &Font, window: &Window, cx: &mut App) -> f32 {
-        self.configure(font);
-        if let Some(width) = self.cell_width {
-            return width;
-        }
-        let width = window
-            .text_system()
-            .shape_line(
-                "M".into(),
-                px(self.font_size),
-                &[TextRun {
-                    len: 1,
-                    font: font.clone(),
-                    color: rgb(self.theme.foreground).into(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }],
-                None,
-            )
-            .width
-            .to_f64() as f32;
-        let _ = cx;
-        self.cell_width = Some(width);
-        width
-    }
-
     /// Underlines the cells of a hovered link, painted after `paint_frame`
     /// for the same frame and origin. Each cell takes its own text color, as
     /// an SGR underline would, and spaces along the link are underlined too.
@@ -502,6 +447,7 @@ impl TerminalPainter {
                 &whole_area
             }
         };
+        let inks = Inks::new(frame, highlights, area, &self.theme);
         let draws = |target| layer.is_none_or(|layer| layer == target);
         // Over a backdrop a hidden cell's background is not painted, so its
         // glyphs, graphics, and decorations, drawn in that color, would show.
@@ -562,6 +508,8 @@ impl TerminalPainter {
                             point(right, bottom),
                         );
                         window.paint_quad(fill(bounds, rgb(color)));
+                        #[cfg(test)]
+                        self.painted_steps.push(tests::Step::Background(color));
                     };
                     // Over a backdrop the ground is the theme's default; a
                     // color the program chose stays solid, even that one.
@@ -577,7 +525,7 @@ impl TerminalPainter {
                     } else {
                         for x in columns {
                             if shown(on_default_background(&row[x])) {
-                                paint(x, x + 1, cell_colors(&row[x], &self.theme).1);
+                                paint(x, x + 1, cell_background(&row[x], &self.theme));
                             }
                         }
                     }
@@ -611,6 +559,7 @@ impl TerminalPainter {
                     paint_errors += self.paint_text(
                         frame,
                         area,
+                        &inks,
                         origin,
                         cell_width,
                         font,
@@ -628,6 +577,7 @@ impl TerminalPainter {
                 paint_errors += self.paint_text(
                     frame,
                     area,
+                    &inks,
                     origin,
                     cell_width,
                     font,
@@ -659,7 +609,7 @@ impl TerminalPainter {
                         .then(|| Graphic::from_symbol(&cell.symbol))
                         .flatten()
                     {
-                        let color = rgb(cell_colors(cell, &self.theme).0);
+                        let color = rgb(inks.of(index, cell, &self.theme));
                         graphic.rectangles(
                             Bounds::new(position, size(px(cell_width), px(self.cell_height))),
                             window.scale_factor(),
@@ -681,29 +631,14 @@ impl TerminalPainter {
                                 point(px(left), px(top)),
                                 point(px(right), px(top + 1.)),
                             ),
-                            rgb(cell_colors(cell, &self.theme).0),
+                            rgb(inks.of(index, cell, &self.theme)),
                         ));
                     }
                 }
                 if let Some(cursor) = frame.cursor.as_ref().filter(|c| {
                     c.visible && c.x < frame.width && c.y < frame.height && covers(area, c.x, c.y)
                 }) {
-                    let position = origin + cursor_offset(cursor, cell_width, self.cell_height);
-                    let (offset, dimensions) = match cursor.shape {
-                        3 | 4 => (
-                            point(px(0.), px(self.cell_height - 2.)),
-                            size(px(cell_width), px(2.)),
-                        ),
-                        5 | 6 => (point(px(0.), px(0.)), size(px(2.), px(self.cell_height))),
-                        _ => (
-                            point(px(0.), px(0.)),
-                            size(px(cell_width), px(self.cell_height)),
-                        ),
-                    };
-                    window.paint_quad(fill(
-                        Bounds::new(position + offset, dimensions),
-                        rgba((self.theme.cursor << 8) | 0x80),
-                    ));
+                    self.paint_cursor(cursor, origin, cell_width, window);
                 }
                 // A scrollbar paints with the cells at its top, so one paint owns it.
                 for bar in panes
@@ -780,7 +715,10 @@ impl TerminalPainter {
             );
             failed += u64::from(painted.is_err());
             #[cfg(test)]
-            self.painted_images.push((*_z, geometry.visible));
+            {
+                self.painted_images.push((*_z, geometry.visible));
+                self.painted_steps.push(tests::Step::Image(*_z));
+            }
         }
         failed
     }
@@ -791,6 +729,7 @@ impl TerminalPainter {
         &mut self,
         frame: &FrameData,
         area: &[Span],
+        inks: &Inks,
         origin: Point<Pixels>,
         cell_width: f32,
         font: &Font,
@@ -800,6 +739,7 @@ impl TerminalPainter {
         window: &mut Window,
     ) -> u64 {
         let mut paint_errors = 0;
+        let metrics = self.line_metrics(font, window);
         for index in cell_ranges(frame, area).flatten() {
             let cell = &frame.cells[index];
             if !glyphs::valid_symbol(&cell.symbol) {
@@ -839,14 +779,14 @@ impl TerminalPainter {
                 );
                 // A degenerate cell whose path cannot tessellate keeps the font glyph.
                 if let Ok(path) = separator.path(near, far) {
-                    let color = rgb(cell_colors(cell, &self.theme).0);
+                    let color = rgb(inks.of(index, cell, &self.theme));
                     #[cfg(test)]
                     self.painted_separators.push((path.bounds, color));
                     window.paint_path(path, color);
                     continue;
                 }
             }
-            let style = glyphs::style(cell.modifier);
+            let style = glyphs::cell_style(cell);
             let newly_shaped;
             let shaped = match cached
                 .then(|| self.glyphs.get(style, &cell.symbol))
@@ -869,17 +809,26 @@ impl TerminalPainter {
                     px((index % usize::from(frame.width)) as f32 * cell_width),
                     px((index / usize::from(frame.width)) as f32 * self.cell_height),
                 );
-            let color = rgb(cell_colors(cell, &self.theme).0);
-            let result = paint_glyphs(shaped, position, px(self.cell_height), color, window);
+            let color = rgb(inks.of(index, cell, &self.theme));
+            #[cfg(test)]
+            self.painted_text.push((index, color));
+            let room = fit::room(frame, area, index, in_bar) * cell_width;
+            let fitted =
+                fit::Fitted::new(shaped, position, px(room), px(self.cell_height), metrics);
+            let result = fitted.paint(shaped, color, window);
+            #[cfg(test)]
+            self.painted_glyphs.push(fitted);
             paint_errors += u64::from(result.is_err());
+            #[cfg(test)]
+            self.painted_steps.push(tests::Step::Text(index));
         }
         paint_errors
     }
 
     /// Paints an uncommitted IME composition over the cells at the input
-    /// cursor. It is shaped as one line rather than per cell, so it can span
-    /// wide glyphs, and it bypasses the glyph cache since it changes with
-    /// every keystroke. Nothing reaches the pane until the IME commits.
+    /// cursor, on the cells it will have (`compose`). It bypasses the glyph
+    /// cache since it changes with every keystroke. Nothing reaches the pane
+    /// until the IME commits.
     pub fn paint_composition(
         &self,
         text: &str,
@@ -891,31 +840,11 @@ impl TerminalPainter {
         if text.is_empty() {
             return;
         }
-        let line = self.shape(font, 0, text, window);
-        let origin = composition_origin(cursor, line.width, grid);
-        let bounds = Bounds::new(origin, size(line.width, px(self.cell_height)));
-        let color = rgb(self.theme.foreground);
-        // A layer of its own, painted after the frame, keeps it above the
-        // cells and the cursor it covers. It clips to the input area, so text
-        // wider than a popup never paints over the pane beneath it.
-        window.with_content_mask(Some(ContentMask { bounds: grid }), |window| {
-            window.paint_layer(bounds, |window| {
-                window.paint_quad(fill(bounds, rgb(self.theme.background)));
-                window.paint_quad(fill(
-                    Bounds::new(
-                        origin + point(px(0.), px(self.cell_height - 2.)),
-                        size(line.width, px(1.)),
-                    ),
-                    color,
-                ));
-                if paint_glyphs(&line, origin, px(self.cell_height), color, window).is_err() {
-                    tracing::warn!(category = "glyph_paint", "IME composition paint failed");
-                }
-            });
-        });
+        self.compose(text, font, window)
+            .paint(self, cursor, grid, window);
     }
 
-    /// Hit testing uses the same shaped line and clamped origin as painting.
+    /// Hit testing uses the same layout and clamped origin as painting.
     pub fn composition_index(
         &self,
         text: &str,
@@ -928,13 +857,8 @@ impl TerminalPainter {
         if text.is_empty() || !grid.contains(&point) {
             return None;
         }
-        let line = self.shape(font, 0, text, window);
-        let origin = composition_origin(cursor.origin, line.width, grid);
-        if point.y < origin.y || point.y >= origin.y + cursor.size.height {
-            return None;
-        }
-        let index = line.closest_index_for_x(point.x - origin.x);
-        Some(text[..index].encode_utf16().count())
+        self.compose(text, font, window)
+            .index(text, point, cursor, grid)
     }
 
     /// The bounds of `range` (UTF-16) within a composition painted by
@@ -952,17 +876,8 @@ impl TerminalPainter {
         if text.is_empty() {
             return cursor;
         }
-        let line = self.shape(font, 0, text, window);
-        let origin = composition_origin(cursor.origin, line.width, grid);
-        let start = line.x_for_index(byte_index(text, range.start));
-        let end = line.x_for_index(byte_index(text, range.end));
-        let width = (end - start).max(cursor.size.width);
-        // A caret after the text, or a clause scrolled off the left, still
-        // anchors the candidate window inside the grid.
-        let x = (origin.x + start)
-            .min(grid.right() - width)
-            .max(grid.left());
-        Bounds::new(point(x, origin.y), size(width, cursor.size.height))
+        self.compose(text, font, window)
+            .bounds(text, range, cursor, grid)
     }
 }
 

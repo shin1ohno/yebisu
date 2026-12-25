@@ -86,21 +86,17 @@ fn pinned_actions_not_pushed_out_by_long_tab_names() {
     // A tab whose name would measure 2,000 pt is capped, keeps its × inside
     // the cap, and never covers the pinned actions.
     let tabs = [2_000.0, 90.0];
+    // The room left beside the short tab, all of it (issue #493).
+    let cap = pinned_left() - 90.0;
+    assert_eq!(tab_hit(cap - 1.0, &tabs, ROW, 0.0), Some(TabHit::Close(0)));
     assert_eq!(
-        tab_hit(MAX_TAB_WIDTH - 1.0, &tabs, ROW, 0.0),
-        Some(TabHit::Close(0))
-    );
-    assert_eq!(
-        tab_hit(MAX_TAB_WIDTH - CLOSE_WIDTH - 1.0, &tabs, ROW, 0.0),
+        tab_hit(cap - CLOSE_WIDTH - 1.0, &tabs, ROW, 0.0),
         Some(TabHit::Select(0))
     );
-    assert_eq!(
-        tab_hit(MAX_TAB_WIDTH + 1.0, &tabs, ROW, 0.0),
-        Some(TabHit::Select(1))
-    );
+    assert_eq!(tab_hit(cap + 1.0, &tabs, ROW, 0.0), Some(TabHit::Select(1)));
     let right_actions_left = ROW - 2. * PINNED_ACTION_WIDTH;
     for (x, hit) in [
-        (MAX_TAB_WIDTH + 90., TabHit::NewTab),
+        (cap + 90., TabHit::NewTab),
         (right_actions_left, TabHit::Split),
         (right_actions_left + PINNED_ACTION_WIDTH, TabHit::Overflow),
     ] {
@@ -316,3 +312,92 @@ fn the_tab_row_minimum_holds_a_whole_switcher_and_a_tab() {
     assert_eq!(tab_row_min_content(false), 44.0 + 3.0 * 44.0);
     assert_eq!(tab_row_min_content(true), 180.0 + 44.0 + 3.0 * 44.0);
 }
+
+/// Issue #678: a finger's tap does what a pointer's click does on the
+/// terminal, a tab and a button. Raw touches go through GPUI's recognizer.
+#[gpui::test]
+fn issue_678_a_finger_tap_works_like_a_click(cx: &mut gpui::TestAppContext) {
+    use crate::shell::search::tests::{requests, terminal};
+    let (view, receipts, cx) = terminal(cx);
+    let (records, recorded) = std::sync::mpsc::sync_channel(256);
+    view.update(cx, |this, cx| {
+        this.observation = crate::observation::Observation::injected(records);
+        // A second tab, in the drawn copy and the reader's mailbox.
+        let Some(shown) = this.terminal.live.snapshot.as_mut() else {
+            panic!("snapshot");
+        };
+        let snapshot = std::sync::Arc::make_mut(shown);
+        let Some(mut tab) = snapshot
+            .tabs
+            .iter()
+            .find(|tab| tab.tab_id == "w1:t1")
+            .cloned()
+        else {
+            panic!("the fixture's tab");
+        };
+        tab.tab_id = "w1:t9".into();
+        tab.focused = false;
+        snapshot.tabs.push(tab);
+        let shown = shown.clone();
+        match this.terminal.link.inbox.lock() {
+            Ok(mut live) => live.snapshot = Some(shown),
+            Err(_) => panic!("inbox"),
+        }
+        cx.notify();
+    });
+    cx.run_until_parked();
+    requests(&receipts);
+    let tap = |cx: &mut gpui::VisualTestContext, at| {
+        for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(678),
+                phase,
+                position: at,
+                predicted_position: None,
+                force: None,
+            });
+        }
+        cx.run_until_parked();
+    };
+    let center = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        cx.debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is not drawn"))
+            .center()
+    };
+
+    cx.update(|window, cx| view.update(cx, |this, cx| this.focus.focus(window, cx)));
+    let at = center(cx, "terminal-input");
+    crate::terminal_controls::keyboard_requests::take();
+    tap(cx, at);
+    let made = crate::terminal_controls::keyboard_requests::take();
+    assert_eq!(made, 1, "the keyboard was not asked for");
+    let focused = cx.update(|window, cx| view.read(cx).terminal_focus.is_focused(window));
+    assert!(focused, "the tap did not reach the terminal");
+    let asked = recorded
+        .try_iter()
+        .filter(|record| record["kind"] == "keyboard-request")
+        .count();
+    assert_eq!(asked, 1, "the tap did not ask for the keyboard once");
+
+    let at = center(cx, "shell-tab-body-1");
+    tap(cx, at);
+    let sent = requests(&receipts);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(
+        sent[0].contains("tab.focus") && sent[0].contains("w1:t9"),
+        "{sent:?}"
+    );
+
+    let at = center(cx, "shell-more");
+    tap(cx, at);
+    assert!(
+        view.read_with(cx, |this, _| this.shell.frame.overflow_open),
+        "the tap did not open the ... menu"
+    );
+}
+
+#[path = "tab_row_tests/strip.rs"]
+mod strip;
+
+#[path = "tab_row_tests/momentum.rs"]
+mod momentum;

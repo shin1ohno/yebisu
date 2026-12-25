@@ -2,6 +2,7 @@ use crate::{
     app::Smoke,
     core::{Command, SessionTarget},
     shell::HerdrKind,
+    shell::footer::keys::KeyOwner,
     terminal_view::TerminalView,
 };
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
@@ -115,7 +116,8 @@ impl Smoke {
                 this.connect_core_using_inner(target, cx, move |_, _| Ok(backend))
             });
         }
-        self.input_transition(|this| this.connect_core_using_inner(target, cx, dial_core))
+        let dial = self.shell.demo.dial(dial_core);
+        self.input_transition(|this| this.connect_core_using_inner(target, cx, dial))
     }
 
     pub(crate) fn resume_hidden_core(
@@ -135,6 +137,7 @@ impl Smoke {
             initial_doc_selection: None,
         };
         let column = self.shell.single_pane.mailbox();
+        let dial = self.shell.demo.dial(dial_core);
         #[cfg(test)]
         let backend = terminal.core_test_backend.take();
         let result = terminal.start_core(target, column, move |host, name| {
@@ -142,7 +145,7 @@ impl Smoke {
             if let Some(backend) = backend {
                 return Ok(backend);
             }
-            dial_core(host, name)
+            dial(host, name)
         });
         if let Err(error) = result {
             terminal.live.status = error.to_string();
@@ -280,22 +283,30 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        match crate::handoff_clipboard::read(image_only, cx) {
+        if let Some(read) = crate::clipboard_file::copied(cx).filter(|_| !image_only) {
+            return self.start_core_files(read, cx);
+        }
+        match crate::terminal_controls::clipboard::read(image_only, cx) {
             Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {
                 // Acquisition is bounded on the UI thread; mode-aware encoding
                 // and wire publication run in the same FIFO worker as keys.
-                self.send_terminal(crate::terminal_input::GeneratedInput {
+                let sent = self.send_terminal(crate::terminal_input::GeneratedInput {
                     destination,
                     event: sheprd_backend::ClientPaneInputEvent::Paste(text),
                 });
-                crate::qa_ax::core::count("pasted_texts");
+                if sent {
+                    crate::qa_ax::core::count("pasted_texts");
+                } else {
+                    self.refuse_paste(crate::paste_notice::NO_INPUT, cx);
+                }
             }
             Ok(payload @ crate::handoff::Payload::Image(_)) => self.start_core_image(payload, cx),
-            Ok(_) => {
-                self.terminal.live.status =
-                    "Herdr 2 paste needs text within the clipboard limit".into()
+            Ok(_) => self.refuse_paste("Paste refused: text exceeds 2 MiB", cx),
+            Err(error) => {
+                let error = crate::core_paste_view::paste_error(error);
+                self.refuse_paste(&error, cx);
+                self.terminal.live.status = error;
             }
-            Err(error) => self.terminal.live.status = crate::core_paste_view::paste_error(error),
         }
         cx.notify();
     }
@@ -306,8 +317,11 @@ impl Smoke {
     }
 
     pub(crate) fn try_core_command(&mut self, command: Command) -> crate::Result<()> {
+        self.find_jump = None;
         self.input_transition(|this| {
-            if this.input_modal() || this.new_space_open() || this.terminal.reconnect.suspended {
+            // A question about a close holds the keys, not the app's commands.
+            let blocked = this.input_modal() && this.key_owner() != KeyOwner::CloseQuestion;
+            if blocked || this.terminal.reconnect.suspended {
                 return Err(crate::Error::Ssh("Herdr 2 command unavailable".into()));
             }
             let core = this
@@ -319,7 +333,18 @@ impl Smoke {
             this.terminal.input.detach();
             this.handoff.cancel();
             this.handoff.selection = None;
+            let closes = matches!(
+                command,
+                Command::CloseTab(_)
+                    | Command::ClosePane(_)
+                    | Command::CloseTerminal(_)
+                    | Command::CloseDocSpace(_)
+                    | Command::CloseNamedSpace { .. }
+            );
             let sent = core.send(command);
+            if closes && sent.is_ok() {
+                this.shell.inbox.unasked_after_close();
+            }
             // A Herdr 2 switch has no navigation to finish; restore now.
             if sent.is_ok() {
                 this.terminal.restore_keys = true;
@@ -402,6 +427,7 @@ impl TerminalView {
         self.core_mode = true;
         self.reconnect.begin(target.host.clone());
         self.reconnect.core_session_on_return = None;
+        self.kept_row_dial = false;
         self.input.detach();
         self.live = crate::live::Live::default();
         self.size = None;
@@ -423,18 +449,25 @@ impl TerminalView {
         };
         #[cfg(not(target_os = "ios"))]
         let root = None;
+        // The demo is never saved, its layout included.
+        let root = root.filter(|_: &std::path::PathBuf| !crate::shell::demo::is(&target.host));
         let host = target.host.clone();
         let name = target.name.clone();
+        let column = column.for_connection(self.last_core_size(&host, &name));
         self.core = Some(crate::core::Session::start_named(
             target,
             generation,
             self.link.inbox.clone(),
             move || {
                 // An ET session the dial starts is this link's (E3).
-                let backend = crate::et::registry::dialing(generation, || connect(&host, &name))?;
+                let backend = crate::et::registry::dialing(generation, || {
+                    crate::core::running_only::admit(&host, &name)?;
+                    connect(&host, &name)
+                })?;
                 // The dial left a copy of its key and pins; this connection's
                 // generation is the only one it may be read under.
                 crate::host_settings::authority::owner().bind(&host, generation);
+                crate::settings::key_memory::accepted(&host);
                 Ok(backend)
             },
             root,

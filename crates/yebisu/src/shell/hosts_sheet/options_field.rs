@@ -5,11 +5,13 @@
 //! puts the flow's text back.
 //!
 //! E2b: the Edit host sheet's ET destination is the same field with its
-//! own identifiers, placeholder and length (`options_et.rs`).
+//! own identifiers, placeholder and length (`options_et.rs`). So are the
+//! three fields of the key editor (Settings › Key bar), which reads them when
+//! a key is saved.
 use super::field_paint::{FieldPaint, border};
 use crate::{
     hosts::ssh_options::MAX_OPTIONS_BYTES,
-    input::Input,
+    input::{Input, LineEdit},
     shell::style::{color, metric, radius},
 };
 use gpui::{prelude::*, *};
@@ -20,16 +22,27 @@ pub(super) const ET_PLACEHOLDER: &str = "host.tailnet-name.ts.net";
 
 /// Which of the sheet's one-line fields this is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FieldKind {
+pub(crate) enum FieldKind {
     SshOptions,
     EtDestination,
+    /// The key editor's label, name and text.
+    KeyLabel,
+    KeyName,
+    KeyText,
 }
 
 impl FieldKind {
+    const fn is_key_editors(self) -> bool {
+        matches!(self, Self::KeyLabel | Self::KeyName | Self::KeyText)
+    }
+
     const fn id(self) -> &'static str {
         match self {
             Self::SshOptions => "host-options-field",
             Self::EtDestination => "host-et-destination",
+            Self::KeyLabel => "key-editor-label",
+            Self::KeyName => "key-editor-name",
+            Self::KeyText => "key-editor-text-field",
         }
     }
 
@@ -37,6 +50,9 @@ impl FieldKind {
         match self {
             Self::SshOptions => PLACEHOLDER,
             Self::EtDestination => ET_PLACEHOLDER,
+            Self::KeyLabel => "At most 8 characters",
+            Self::KeyName => "",
+            Self::KeyText => "git status",
         }
     }
 
@@ -48,6 +64,13 @@ impl FieldKind {
             Self::EtDestination => {
                 crate::qa_ax::mark(crate::qa_ax::ids::HOSTS_ET_DESTINATION, "ET destination")
             }
+            Self::KeyLabel => {
+                crate::qa_ax::mark(crate::qa_ax::ids::SETTINGS_KEY_BAR_LABEL, "Key label")
+            }
+            Self::KeyText => {
+                crate::qa_ax::mark(crate::qa_ax::ids::SETTINGS_KEY_BAR_TEXT, "Key text")
+            }
+            Self::KeyName => None,
         }
     }
 
@@ -57,15 +80,19 @@ impl FieldKind {
         match self {
             Self::SshOptions => 2 * MAX_OPTIONS_BYTES,
             Self::EtDestination => 2 * crate::et::destination::MAX_DESTINATION_BYTES,
+            Self::KeyLabel | Self::KeyName => 512,
+            Self::KeyText => 8192,
         }
     }
 }
 
-pub(super) struct OptionsField {
+pub(crate) struct OptionsField {
     input: Input,
     focus: FocusHandle,
     enabled: bool,
     kind: FieldKind,
+    /// A pasted text with line breaks, for an owner that takes one.
+    lines: Option<String>,
     pub(super) painted: FieldPaint,
 }
 
@@ -74,7 +101,7 @@ impl OptionsField {
         Self::of(FieldKind::SshOptions, text, cx)
     }
 
-    pub(super) fn of(kind: FieldKind, text: String, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn of(kind: FieldKind, text: String, cx: &mut Context<Self>) -> Self {
         let mut input = Input::default();
         input.set_text(text);
         Self {
@@ -82,23 +109,29 @@ impl OptionsField {
             focus: cx.focus_handle(),
             enabled: true,
             kind,
+            lines: None,
             painted: FieldPaint::default(),
         }
     }
 
-    pub(super) fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
         &self.input.text
+    }
+
+    /// The text with line breaks that was pasted, once.
+    pub(crate) fn take_lines(&mut self) -> Option<String> {
+        self.lines.take()
     }
 
     /// Puts `text` back (an edit the flow refused); no notify, the sheet
     /// draws this frame anyway.
-    pub(super) fn set_text(&mut self, text: String) {
+    pub(crate) fn set_text(&mut self, text: String) {
         if self.input.text != text {
             self.input.set_text(text);
         }
     }
 
-    pub(super) fn set_enabled(&mut self, enabled: bool) {
+    pub(crate) fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
 
@@ -111,7 +144,15 @@ impl OptionsField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.accepts_text_input(window, cx) || text.chars().any(char::is_control) {
+        if !self.accepts_text_input(window, cx) {
+            return;
+        }
+        if text.chars().any(char::is_control) {
+            let lines = text.contains(['\n', '\r']) && !text.trim().is_empty();
+            if self.kind == FieldKind::KeyText && lines && text.len() <= self.kind.max_bytes() {
+                self.lines = Some(text.to_owned());
+                cx.notify();
+            }
             return;
         }
         let chosen = range
@@ -130,6 +171,18 @@ impl OptionsField {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.accepts_text_input(window, cx) || self.input.marked.is_some() {
+            return;
+        }
+        if let Some(edit) = self.input.line_edit(&event.keystroke) {
+            match edit {
+                LineEdit::Caret(at) => self.input.selected = at..at,
+                LineEdit::Delete(range) if range.is_empty() => {}
+                LineEdit::Delete(range) => self.edit(Some(range), "", false, None, window, cx),
+            }
+            window.notify_text_input_changed(&self.focus);
+            cx.notify();
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         let key = event.keystroke.key.as_str();
@@ -175,6 +228,8 @@ impl OptionsField {
                     _ => {}
                 }
             }
+            // The key editor's: it closes, also for a hardware keyboard.
+            (false, "escape") if self.kind.is_key_editors() => return,
             (false, "enter" | "escape") => window.dismiss_virtual_keyboard(),
             _ => return,
         }
@@ -184,8 +239,18 @@ impl OptionsField {
         window.prevent_default();
     }
 
+    /// An IME composition is open: Escape cancels it first.
+    pub(super) fn composing(&self) -> bool {
+        self.input.marked.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     /// The field takes typed text: it has the focus and no job runs.
-    pub(super) fn active(&self, window: &Window) -> bool {
+    pub(crate) fn active(&self, window: &Window) -> bool {
         self.enabled && self.focused(window)
     }
 
@@ -205,7 +270,7 @@ impl Render for OptionsField {
             .track_focus(&self.focus)
             .h(px(super::view::HOST_CONTROL_HEIGHT))
             .px(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(border(self.active(window))))
             .bg(rgb(color::BACKGROUND))

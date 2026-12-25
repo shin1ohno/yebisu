@@ -237,6 +237,7 @@ fn offline_doc_projection_preserves_document_rows() {
         selected: Some("two".into()),
         local: Vec::new(),
         version: 1,
+        made: None,
     };
     let listed = [SessionInfo {
         name: "default".into(),
@@ -488,6 +489,7 @@ fn offline_doc_cached(
             selected: None,
             local: (0..local_tabs).map(|n| vec![format!("t9{n}")]).collect(),
             version: 1,
+            made: None,
         }),
     }
 }

@@ -25,6 +25,17 @@ impl Drop for Temporary {
     }
 }
 
+/// The codes `run` leaves in the log, in order, past the allowlist.
+pub(crate) fn recorded(run: impl FnOnce()) -> Vec<&'static str> {
+    let (sender, receiver) = sync_channel(QUEUE);
+    let capture = Capture {
+        codes: sender,
+        receipts: false,
+    };
+    tracing::subscriber::with_default(capture, run);
+    receiver.try_iter().collect()
+}
+
 fn privacy(secret: &'static str) -> TestResult {
     let temporary = Temporary::new()?;
     let path = temporary.0.join(LOG_LOCATION.trim());
@@ -269,8 +280,10 @@ fn herdr2_link_codes_reach_the_log() {
         "herdr2_connecting",
         "herdr2_connected",
         "herdr2_dial_failed",
+        "herdr2_start_failed",
         "herdr2_ended_lost",
         "herdr2_ended_error",
+        "herdr2_core_changed",
         "herdr2_incompatible",
         "herdr2_space_removed",
         "herdr2_doc_readable",

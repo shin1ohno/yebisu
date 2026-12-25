@@ -1,9 +1,13 @@
 mod entry_points;
 mod field;
+mod field_paint;
 mod input;
 mod keyboard_requests;
+mod legibility;
 mod lifecycle;
+mod line_edit;
 mod model;
 mod retirement;
 pub(crate) mod support;
+mod tabs;
 mod view;

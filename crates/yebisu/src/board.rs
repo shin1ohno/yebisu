@@ -2,7 +2,7 @@
 use crate::{app::Smoke, live::Live, shell::HerdrKind, terminal_view::TerminalView};
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
 use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// The board keeps one height; the Dense / Roomy toggle is gone (q7).
 pub(crate) const BOARD_HEIGHT: f32 = 180.;
@@ -34,7 +34,76 @@ impl Board {
     }
 }
 
+/// What the lists draw of a host whose terminal is not on screen. Its
+/// terminal output is not part of it, so a busy program there costs no frame
+/// (issue 1064).
+#[derive(PartialEq)]
+pub(crate) struct Drawn {
+    generation: u64,
+    connected: bool,
+    status: String,
+    boot: Option<String>,
+    /// Herdr 1's rows. Herdr 2 makes a new snapshot for each output, and its
+    /// rows come from `core`.
+    snapshot: Option<Arc<ClientShellSnapshot>>,
+    navigating: Option<String>,
+    rename: Option<crate::shell::rename::RenameTicket>,
+    core: Option<DrawnCore>,
+}
+
+/// Herdr 2's part of `Drawn`, from the mailboxes beside its snapshot.
+#[derive(PartialEq)]
+struct DrawnCore {
+    sessions: Vec<crate::core::SessionInfo>,
+    statuses: Option<Vec<crate::shell::herdr2_frame::CoreStatus>>,
+    /// Which agents have a row also depends on these two.
+    pids: BTreeMap<String, i32>,
+    views: BTreeMap<String, String>,
+    /// The names of terminals, and which helper is under which agent.
+    facts: crate::core::kin::SessionFacts,
+}
+
+impl Drawn {
+    fn of(terminal: &TerminalView) -> Self {
+        let live = &terminal.live;
+        let latest = live.pending_snapshot.as_ref().or(live.snapshot.as_ref());
+        Self {
+            generation: terminal.link.generation,
+            connected: live.connected,
+            status: live.status.clone(),
+            boot: latest.map(|snapshot| snapshot.boot_id.clone()),
+            snapshot: latest.filter(|_| !terminal.core_mode).cloned(),
+            navigating: terminal.navigating.as_ref().map(|n| n.request.clone()),
+            rename: live.rename.clone(),
+            core: terminal.core.as_ref().map(|core| DrawnCore {
+                sessions: core.sessions(live.input_epoch),
+                statuses: core.statuses(),
+                pids: core.pids(),
+                views: core.views(),
+                facts: core.facts(),
+            }),
+        }
+    }
+}
+
 impl TerminalView {
+    /// Takes the latest state of a host whose terminal is not drawn.
+    /// `Some(true)` when the lists must draw it again.
+    pub(crate) fn take_undrawn_update(&mut self) -> Option<bool> {
+        let mut live = self.link.take_update()?;
+        // Clipboard effects are consumed, never replayed on selection.
+        live.drop_clipboard();
+        let notified =
+            !live.notifications.pending.is_empty() || live.notifications.failure.is_some();
+        self.live = live;
+        self.note_listed();
+        finish_navigation(self);
+        let now = Drawn::of(self);
+        let changed = notified || self.drawn.as_ref() != Some(&now);
+        self.drawn = Some(now);
+        Some(changed)
+    }
+
     pub(crate) fn herdr_kind(&self) -> HerdrKind {
         if self.core_mode {
             HerdrKind::Herdr2
@@ -194,6 +263,18 @@ impl Smoke {
         self.input_transition(|this| this.select_host_kind_inner(host, kind))
     }
 
+    /// Tells every Herdr 2 worker whether its terminal is the open one.
+    pub(crate) fn tell_shown_core(&self) {
+        for hidden in self.board.hidden_core.values() {
+            if let Some(core) = &hidden.core {
+                core.show(false);
+            }
+        }
+        if let Some(core) = &self.terminal.core {
+            core.show(self.terminal.open);
+        }
+    }
+
     pub(crate) fn terminal_for(&self, host: &str, kind: HerdrKind) -> Option<&TerminalView> {
         if self.terminal.reconnect.target == host && self.terminal.herdr_kind() == kind {
             Some(&self.terminal)
@@ -281,22 +362,26 @@ impl Smoke {
             hidden.insert(previous.reconnect.target.clone(), previous);
         }
         self.terminal.reconnect.target = host.to_owned();
+        self.terminal.session_returned();
         self.terminal.input.detach();
         self.terminal.size = None;
         self.terminal.open = true;
         self.terminal.needs_focus = true;
         self.terminal.restore_keys = true;
         self.board.selection = self.board.selection.wrapping_add(1);
+        self.tell_shown_core();
     }
     /// The app-wide settings a terminal view takes from the one it replaces.
     pub(crate) fn carry_terminal_settings(&self, next: &mut TerminalView) {
         if self.settings.is_some() {
             next.compact = self.terminal.compact;
+            next.margin = self.terminal.margin;
             next.font = self.terminal.font.clone();
             // SH1-157 L1: app-wide Input options and Return (settings_view.rs).
             next.input.options.option_alt = self.terminal.input.options.option_alt;
             next.input.options.command_control = self.terminal.input.options.command_control;
             next.input.options.caret_anchor = self.terminal.input.options.caret_anchor;
+            next.input.options.control_j_ime = self.terminal.input.options.control_j_ime;
             next.reconnect.automatic = self.terminal.reconnect.automatic;
         }
     }
@@ -309,10 +394,12 @@ impl Smoke {
 
     fn record_board_connection(&self, host: &str, kind: HerdrKind, live: &Live) {
         crate::shell::sidebar::model::record_live(&self.shell.sidebar, host, kind, live);
+        self.note_inbox_update();
         self.observation.record(serde_json::json!({"kind":"board", "host":host, "selected":host == self.terminal.reconnect.target && kind == self.terminal.herdr_kind(), "revision":snapshot(live).map(|s|s.revision), "rows":rows(live).iter().map(|r|r.label.clone()).collect::<Vec<_>>(), "states":rows(live).iter().map(|r|status(r.status).0).collect::<Vec<_>>() }));
     }
     pub(crate) fn poll_hidden(&mut self, cx: &mut Context<Self>) {
         let mut updates = Vec::new();
+        let mut changed = false;
         for (host, terminal) in self
             .board
             .hidden
@@ -322,12 +409,8 @@ impl Smoke {
             if terminal.core_mode && terminal.core.is_none() {
                 continue;
             }
-            if let Some(mut live) = terminal.link.take_update() {
-                // Hidden host clipboard effects are consumed, never replayed on selection.
-                live.clipboard.clear();
-                terminal.live = live;
-                terminal.note_listed();
-                finish_navigation(terminal);
+            if let Some(drawn) = terminal.take_undrawn_update() {
+                changed |= drawn;
                 updates.push((host.clone(), terminal.herdr_kind()));
             }
         }
@@ -336,7 +419,7 @@ impl Smoke {
                 self.record_board_connection(host, *kind, &terminal.live);
             }
         }
-        if !updates.is_empty() {
+        if changed {
             cx.notify();
         }
     }
@@ -376,7 +459,13 @@ impl Smoke {
         if s.boot_id != boot || terminal.link.generation != generation {
             return Err(crate::Error::Ssh("Stale board row; tap again".into()));
         }
-        if !rows(&live).iter().any(|row| row.target == target) {
+        // Any pane can be opened, not only one that runs an agent.
+        let known = match &target {
+            Target::Space(id) => s.workspaces.iter().any(|space| &space.workspace_id == id),
+            Target::Agent(id) => s.panes.iter().any(|pane| &pane.pane_id == id),
+            Target::Command => false,
+        };
+        if !known && !rows(&live).iter().any(|row| row.target == target) {
             return Err(crate::Error::Ssh("Target no longer exists".into()));
         }
         let handle = terminal

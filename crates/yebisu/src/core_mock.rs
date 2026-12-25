@@ -1,16 +1,22 @@
 //! Private socketpair peer speaking the pinned core framing and hello protocol.
 pub(crate) mod agent_menu;
 pub(crate) mod doc;
+#[cfg(test)]
+pub(crate) mod faults;
 pub(crate) mod history;
 pub(crate) mod paste;
 #[cfg(test)]
 mod qa_tick_tests;
 #[cfg(test)]
+mod records;
+pub(crate) mod sizes;
+#[cfg(test)]
 pub(crate) mod transport;
+pub(crate) mod viewers;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sheprd_core_client::{
-    Core, CoreBackend, Method,
+    CoreBackend, Method,
     frame::{Decoder, Frame, Kind, encode},
 };
 use std::{
@@ -26,7 +32,14 @@ pub(crate) struct Host {
     terminals: Arc<Mutex<Vec<String>>>,
     doc: doc::Store,
     history: history::Store,
+    viewers: viewers::Viewers,
+    sizes: sizes::Store,
+    /// The id its hello gives.
+    core_id: String,
+    #[cfg(test)]
+    faults: faults::Faults,
 }
+const CORE_ID: &str = "c0ffee";
 impl Default for Host {
     fn default() -> Self {
         let doc = doc::Store::qa();
@@ -43,6 +56,11 @@ impl Default for Host {
             terminals: Arc::new(Mutex::new(terminals)),
             doc,
             history: history::Store::default(),
+            viewers: viewers::Viewers::default(),
+            sizes: sizes::Store::default(),
+            core_id: CORE_ID.into(),
+            #[cfg(test)]
+            faults: faults::Faults::default(),
         }
     }
 }
@@ -114,6 +132,17 @@ pub(crate) fn recorded(report_all: bool) -> crate::Result<(CoreBackend, Receipts
     Host::default().recorded(report_all)
 }
 impl Host {
+    /// The parameters of each `method` request any connection sent.
+    #[cfg(test)]
+    pub(crate) fn asked(&self, method: &str) -> Vec<Value> {
+        self.doc
+            .requests()
+            .iter()
+            .filter_map(|body| serde_json::from_str::<Value>(body).ok())
+            .filter(|request| request["method"] == method)
+            .map(|request| request["params"].clone())
+            .collect()
+    }
     pub(crate) fn recorded(&self, report_all: bool) -> crate::Result<(CoreBackend, Receipts)> {
         self.with_paste(report_all, paste::Probe::default())
     }
@@ -138,6 +167,12 @@ impl Host {
         let namespace = self.terminals.clone();
         let doc = self.doc.clone();
         let history = self.history.connect();
+        let viewers = self.viewers.clone();
+        let connection = viewers.connect();
+        let sizes = self.sizes.clone();
+        let core_id = self.core_id.clone();
+        #[cfg(test)]
+        let faults = self.faults.clone();
         let (client, mut server) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_millis(10)))?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -168,12 +203,12 @@ impl Host {
                     line.push(byte[0]);
                 }
                 let hello: Value = serde_json::from_slice(&line)?;
-                let reply = json!({"jsonrpc":"2.0","id":hello["id"],"result":{"generation":1,"version":"0.1.13","framed":true,"features":[],"core":{"id":"c0ffee","name":"private-peer"},"methods":Method::ALL.iter().filter(|m| probe.advertise || **m != Method::TerminalPut).map(|m|m.as_str()).collect::<Vec<_>>()}});
+                let reply = json!({"jsonrpc":"2.0","id":hello["id"],"result":{"generation":1,"version":"0.1.13","framed":true,"features":[],"core":{"id":viewers.core(&core_id),"name":"private-peer"},"methods":Method::ALL.iter().filter(|m| probe.advertise || **m != Method::TerminalPut).map(|m|m.as_str()).collect::<Vec<_>>()}});
                 server.write_all(format!("{reply}\n").as_bytes())?;
                 let mut decoder = Decoder::default();
                 let mut buffer = [0; 8192];
                 let mut next_channel = 1;
-                let mut channels = std::collections::BTreeMap::new();
+                let mut channels = std::collections::BTreeMap::<u32, String>::new();
                 let mut pending = std::collections::BTreeMap::<usize, Value>::new();
                 #[cfg(test)]
                 let mut pending_doc: Option<Value> = None;
@@ -211,6 +246,17 @@ impl Host {
                                 }
                             }
                         }
+                        #[cfg(test)]
+                        for (terminal, reason) in faults.take_closing() {
+                            let close = json!({"reason": reason}).to_string();
+                            for (channel, attached) in &channels {
+                                if *attached == terminal {
+                                    let end = encode(*channel, Kind::Close, close.as_bytes())?;
+                                    server.write_all(&end)?;
+                                }
+                            }
+                            channels.retain(|_, attached| *attached != terminal);
+                        }
                         if probe.end.swap(false, std::sync::atomic::Ordering::AcqRel) {
                             for channel in channels.keys() {
                                 server.write_all(&encode(
@@ -228,6 +274,12 @@ impl Host {
                                 probe
                                     .replies_written
                                     .fetch_add(1, std::sync::atomic::Ordering::Release);
+                            }
+                        }
+                        #[cfg(test)]
+                        if !subscriptions.is_empty() && doc.take_end_streams() {
+                            for channel in std::mem::take(&mut subscriptions) {
+                                server.write_all(&encode(channel, Kind::Close, b"")?)?;
                             }
                         }
                         for line in doc.events_after(&mut seen) {
@@ -262,7 +314,44 @@ impl Host {
                         if frame.kind == Kind::Close {
                             subscriptions.remove(&frame.channel);
                             // A detached channel gets no more live output.
-                            channels.remove(&frame.channel);
+                            let _detached = channels.remove(&frame.channel);
+                            viewers.detach(frame.channel);
+                            #[cfg(test)]
+                            if _detached.is_some() {
+                                probe
+                                    .detached
+                                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+                            }
+                        }
+                        if frame.kind == Kind::Facts
+                            && let Some(terminal) = channels.get(&frame.channel)
+                        {
+                            viewers.facts(terminal, &frame.payload);
+                        }
+                        if frame.kind == Kind::Resize {
+                            viewers.resize(connection, frame.channel, &frame.payload);
+                        }
+                        #[cfg(test)]
+                        if frame.kind == Kind::Resize
+                            && let Some(terminal) = channels.get(&frame.channel)
+                        {
+                            doc.record_resize(terminal, &frame.payload);
+                        }
+                        if frame.kind == Kind::Resize
+                            && !viewers.observes(connection, frame.channel)
+                            && let [a, b, c, d] = frame.payload[..]
+                            && let Some(terminal) = channels.get(&frame.channel)
+                        {
+                            let size = (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
+                            sizes.ask(terminal, size, false);
+                        }
+                        #[cfg(test)]
+                        if let (Kind::Resize, Some(terminal), &[a, b, ..]) = (
+                            frame.kind,
+                            channels.get(&frame.channel),
+                            frame.payload.as_slice(),
+                        ) {
+                            doc.record_columns(terminal, u16::from_le_bytes([a, b]));
                         }
                         if frame.kind == Kind::Data {
                             probe.lock().inputs.push((
@@ -317,6 +406,8 @@ impl Host {
                         continue;
                     }
                     let request: Value = serde_json::from_slice(&frame.payload)?;
+                    #[cfg(test)]
+                    doc.record_request(&frame.payload);
                     agent_menu::record(
                         request["method"].as_str().unwrap_or_default(),
                         &request["params"],
@@ -331,12 +422,19 @@ impl Host {
                     );
                     let mut channel = None;
                     let terminal = |id: &str| {
-                        let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":80,"rows":24});
+                        let mut t = json!({"address":id,"labels":doc.labels(id),"argv":["sh"],"cwd":"/tmp","state":"live","created_ms":1,"pid":100,"screen":"","cols":sizes.of(id).0,"rows":sizes.of(id).1});
+                        #[cfg(test)]
+                        {
+                            t["pid"] = json!(faults.pid(id));
+                        }
                         if qa_statuses()
                             && let Some(status) = qa_status(id)
                         {
                             t["status"] = status;
                         }
+                        viewers.describe_into(id, &mut t);
+                        #[cfg(test)]
+                        doc.dress(id, &mut t);
                         t
                     };
                     if request["method"] == "terminal.put" {
@@ -361,6 +459,12 @@ impl Host {
                     }
                     let method = request["method"].as_str().unwrap_or_default();
                     #[cfg(test)]
+                    if let Some(error) = faults.refusal(method, &request["params"]) {
+                        let reply = json!({"jsonrpc":"2.0","id":request["id"],"error":error});
+                        server.write_all(&encode(0, Kind::Data, reply.to_string().as_bytes())?)?;
+                        continue;
+                    }
+                    #[cfg(test)]
                     if method == "doc.get" && doc.defer_doc_get() {
                         pending_doc = Some(request.clone());
                         continue;
@@ -377,6 +481,10 @@ impl Host {
                             // A get the test leaves unanswered (`Get::Silent`).
                             None => continue,
                         }
+                    } else if method == "terminal.attach"
+                        && let Some(refusal) = viewers.refusal(&request["params"])
+                    {
+                        Some(Err(refusal))
                     } else {
                         doc.call(method, &request["params"])
                     };
@@ -415,6 +523,8 @@ impl Host {
                                 .unwrap_or_else(|| format!("t{next}"));
                             ids.push(id.clone());
                             doc.record_labels(&id, &request["params"]["labels"]);
+                            #[cfg(test)]
+                            doc.record_run(&id, &request["params"]);
                             terminal(&id)
                         }
                         Some("terminal.kill") => {
@@ -444,10 +554,24 @@ impl Host {
                             let number = next_channel;
                             next_channel += 1;
                             channels.insert(number, id.to_owned());
+                            let side = |name: &str| {
+                                let cells = request["params"][name].as_u64().unwrap_or(0);
+                                u16::try_from(cells).unwrap_or(u16::MAX)
+                            };
+                            if request["params"]["observe"] != json!(true) {
+                                sizes.ask(id, (side("cols"), side("rows")), true);
+                            }
+                            #[cfg(test)]
+                            probe
+                                .attached
+                                .fetch_add(1, std::sync::atomic::Ordering::Release);
                             channel = Some(number);
+                            viewers.attach(connection, number, &request["params"]);
                             let mut t = terminal(id);
-                            t["cols"] = request["params"]["cols"].clone();
-                            t["rows"] = request["params"]["rows"].clone();
+                            if !viewers.tracks_sizes() {
+                                t["cols"] = request["params"]["cols"].clone();
+                                t["rows"] = request["params"]["rows"].clone();
+                            }
                             json!({"channel":number,"terminal":t})
                         }
                         Some("events.subscribe") => {
@@ -470,8 +594,12 @@ impl Host {
                     });
                     let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
                     server.write_all(&encode(0, Kind::Data, reply.to_string().as_bytes())?)?;
+                    if channel.is_some() {
+                        viewers.wait_to_paint();
+                    }
                     if let Some((channel, pieces)) = paint {
                         for piece in pieces {
+                            std::thread::sleep(history.pause());
                             server.write_all(&encode(channel, Kind::Data, &piece)?)?;
                         }
                     } else if let Some(channel) = channel {
@@ -495,13 +623,20 @@ impl Host {
                         } else {
                             String::new()
                         };
+                        let asked =
+                            viewers.modes(channels.get(&channel).map_or("", String::as_str));
                         let output = format!(
-                            "{modes}\x1b[2J\x1b[H\x1b[38;2;136;192;208myebisu P9 Herdr 2\r\nprivate core wire peer · {} · pane {channel}\r\n日本語 IME · Split · Detach / Reattach\x1b[0m{links}\r\n$ ",
+                            "{modes}{asked}\x1b[2J\x1b[H\x1b[38;2;136;192;208myebisu P9 Herdr 2\r\nprivate core wire peer · {} · pane {channel}\r\n日本語 IME · Split · Detach / Reattach\x1b[0m{links}\r\n$ ",
                             channels
                                 .get(&channel)
                                 .map(String::as_str)
                                 .unwrap_or("unknown")
                         );
+                        #[cfg(test)]
+                        let output = channels
+                            .get(&channel)
+                            .and_then(|terminal| faults.paint(terminal))
+                            .unwrap_or(output);
                         server.write_all(&encode(channel, Kind::Data, output.as_bytes())?)?;
                     }
                 }
@@ -512,7 +647,7 @@ impl Host {
         });
         #[cfg(test)]
         let client = transport::Guarded::new(client, gate.unwrap_or_default());
-        Ok((crate::core::history::backend(Core::over(client)?), receive))
+        Ok((crate::core::clipboard::over(client)?, receive))
     }
 }
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -616,14 +751,41 @@ pub(crate) fn named(
         terminals: Arc::new(Mutex::new(Vec::new())),
         doc: doc::Store::default(),
         history: history::Store::default(),
+        viewers: viewers::Viewers::default(),
+        sizes: sizes::Store::default(),
+        core_id: CORE_ID.into(),
+        faults: faults::Faults::default(),
     };
     host.with_paste(false, probe)
 }
 #[cfg(test)]
 impl Host {
+    /// A core that calls itself `id`.
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn with_core_id(id: &str) -> Self {
+        Self {
+            core_id: id.to_owned(),
+            ..Self::default()
+        }
+    }
+
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history
+    }
+
+    /// Who attached, resized and detached, and what each terminal is.
+    pub(crate) fn viewers(&self) -> &viewers::Viewers {
+        &self.viewers
+    }
+
+    /// The terminals' sizes and who asked for them (`core_mock/sizes.rs`).
+    pub(crate) fn sizes(&self) -> &sizes::Store {
+        &self.sizes
+    }
+
+    pub(crate) fn faults(&self) -> &faults::Faults {
+        &self.faults
     }
 
     /// The host's documents, for tests to change and read.

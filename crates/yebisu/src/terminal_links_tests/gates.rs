@@ -4,7 +4,7 @@
 //! case beside its negative one, so removing the gate fails a named case.
 use super::{
     tap::{finger, received, target},
-    touch::{card, centre, connected, hold, lift, opened, show, tap_button},
+    touch::{card, centre, connected, hold, lift, opened, pane_context, show, tap_button},
 };
 use crate::{
     app::Smoke,
@@ -465,7 +465,7 @@ fn revoked_in_pane(cx: &mut TestAppContext, name: &str, change: fn(&mut PaneSurf
         }];
     });
     let shown = show(&view, cx, "plain");
-    assert!(shown.context.pane.is_some(), "{name}: no pane read");
+    assert!(pane_context(&shown).pane.is_some(), "{name}: no pane read");
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             bump_surface(this, |s| {

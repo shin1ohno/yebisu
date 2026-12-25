@@ -35,7 +35,7 @@ new entries.
   only after both ended: a gate with a time limit also names the two when the
   diff selects them. A pull request does not run the other unit tests on macOS
   (owner decision 2026-12-24): a failure that only macOS shows appears in main's
-  `check-mac-tests`. The two source mutation jobs select
+  `check-mac-tests` (see **When the Mac's unit tests fail**). The two source mutation jobs select
   their cases as described under **Source mutations** below. The
   `smoke` and `menu` patterns still name the files each Simulator job drives:
   when the diff touches one, the `changes` log says
@@ -148,6 +148,38 @@ merge, then decide on pruning stale build outputs. Close this follow-up once
 main's entries remain available across Cargo.lock changes and a new PR
 demonstrates a warm restore.
 
+## When the Mac's unit tests fail
+
+libtest prints why a test failed only when its whole process ends. On
+2026-12-25 (95d6c329) the `yebisu` binary ended with SIGSEGV after nine failed
+tests: the log named them without a reason, and some 2,500 tests have no result. So
+`check-mac-tests` has two steps that run only after a failure
+(`if: failure()`); the job stays failed.
+
+- **Explain the failure** (`scripts/explain-mac-tests.py`, 17 minutes at most)
+  reads the guard's log, `target/disk.log`, and prints
+  1. the crashed thread of each new report of a test binary in
+     `~/Library/Logs/DiagnosticReports` (`scripts/ios/crash_reports.py`);
+     libtest names a thread after its test;
+  2. each failed test again, alone with `RUST_BACKTRACE=1`; one that passes
+     alone runs in eight processes at once, which shows a test that needs a fast
+     computer (5 minutes for all of them);
+  3. after a crash the tests that never ran, one process for each top module,
+     and the test binaries that cargo did not reach. After a crash in such a
+     process its other tests run one by one, which names the test that crashes
+     (9 minutes for all of them).
+
+  The last lines list every test that failed and how it ended when it ran
+  again, and the modules that did not fit in the time.
+- **Upload the failure** keeps the whole outputs, the crash reports and the
+  guard's log as `check-mac-tests-failure`.
+
+What a Mac shows and Linux hides, from that run: `/bin/sh` is bash, which fills
+an unset `SHELL` with the account's login shell; `/etc/profile` evaluates `PATH`
+(`path_helper`); the first `python3` can take 5 s; and freed memory is
+overwritten at once. `MALLOC_PERTURB_=85` makes glibc do the last too, so a use
+after free crashes on Linux as well.
+
 ## Simulator smoke harness
 
 `scripts/ios/ci-smoke.py` selects the newest installed iOS runtime that already
@@ -159,6 +191,15 @@ actions, screenshots and receiving-side paint/input/counter validation all
 must succeed. It attempts shutdown and deletes its own Simulator on success or
 failure. A cleanup line records the shutdown exit code and successful deletion;
 a failed shutdown does not prevent deletion.
+
+The nightly run and a manual dispatch also run `ci-smoke.py --oldest`: the same
+smoke check on the oldest installed runtime at or above `MinimumOSVersion` of
+`scripts/ios/Info.plist`. It installs no runtime. When the image has no runtime of
+exactly that version, the step says so in a warning and uses the next one; when
+the image has only one supported runtime, it stops there, because the run on the
+newest runtime covers it. The step has a limit of 20 minutes: its first run on
+the hosted image (2026-12-25) did not end in 36, the job's own limit cancelled it,
+and a cancelled job kept no log.
 
 One exception keeps the job inside its 50 minutes (issue #235). On the
 `xcode-27` image a freshly booted Simulator blocks its first install for
@@ -707,13 +748,13 @@ reads `qa.state.rename`, which only that build publishes, `shell/rename/qa.rs`),
 
 - S1 (Herdr 1 wire peer, the rename suite's launch): the focused pane's agent row
   (`qa.sidebar.current-agent`) opens its menu by a long press and by `rightClick()`, listing
-  `open`, `pin`, `rename` (`qa.state.agent_menu.items`); Pin Agent and Unpin Agent
+  `open`, `pin`, `rename`, `send-esc` (`qa.state.agent_menu.items`); Pin Agent and Unpin Agent
   (`qa.sidebar.agent-pin`) switch the item, Rename… (`qa.sidebar.agent-rename`) opens the field over
   the agent row (`qa.state.rename.anchor == "AgentRow"`), and Open (`qa.sidebar.agent-open`) closes
   the menu with `agent_menu_open == 1`.
 - S2 (`YEBISU_CORE_QA=1`, `YEBISU_CORE_DOC_QA=two-spaces`, `YEBISU_AGENT_MENU_QA=1`): t2's agent row
   (`qa.sidebar.core-agent`; only t2 reports a status, `core_mock.rs` `qa_status`) opens a menu with
-  `open` only by both inputs; Open moves `qa.state.pane` from t1 to t2. A press on
+  `open`, `pin` and `send-esc` by both inputs; Open moves `qa.state.pane` from t1 to t2. A press on
   `qa.sidebar.agents-heading` dismisses a menu.
 - Receiving side: the wire peer's `Documents/p4-peer.jsonl` must hold exactly one `pane.focus`, for
   S1's pane; the core's `Documents/agent-menu-core.jsonl` (written only by a Simulator build with

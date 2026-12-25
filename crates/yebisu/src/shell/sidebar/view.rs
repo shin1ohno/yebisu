@@ -1,26 +1,32 @@
 //! L3: draws the sidebar list and routes its taps. Owner: L3.
 use super::{
-    AGENT_ROW_HEIGHT, HOST_ROW_HEIGHT, SPACE_ROW_HEIGHT, SidebarState, accessibility_name,
-    agent_icon,
-    agent_menu::AgentMenu,
-    icons::{self, Icon},
-    long_press::{PressedRow, agent_press_layer, long_press_layer},
+    HOST_ROW_HEIGHT, SPACE_ROW_HEIGHT, SidebarState,
+    family_rows::{self, FamilyRow},
+    icons::Icon,
+    long_press::{PressedRow, long_press_layer},
+    marks::{host_mark, second_line},
     model::{
-        AgentLine, HostEntry, HostLink, OfflineReason, agents_list_with_pins, host_link,
-        order_hosts, record_live, snapshot_content,
+        AgentLine, HostEntry, HostLink, agents_list_with_pins, host_link, order_hosts, record_live,
+        snapshot_content,
     },
+    terminals,
 };
-use crate::shell::text_size::{TextPoints as _, drawn};
+use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     board::{Target, snapshot},
     layout::{SIDEBAR_HEADER_HEIGHT, SIDEBAR_HEADER_PADDING},
+    settings::sidebar_view::SidebarView,
     shell::{
         HerdrKind, filter,
-        herdr2_frame::sidebar::{CoreRow, herdr2_hosts},
-        rename::{RenameAnchor, RenameObject},
+        herdr2_frame::{
+            machine_rows::{bounded, with_machines},
+            sidebar::{CoreRow, herdr2_hosts},
+        },
+        pane_map::{mini::space_maps, model::SpaceMaps},
         sidebar_list::{ListHost, ListRow, ListSpace, merge, sources, with_forwards},
-        style::{color, metric, radius, text, tint, weight},
+        space_groups::indented,
+        style::{color, metric, text, tint, weight},
     },
     terminal_view::TerminalView,
 };
@@ -28,6 +34,9 @@ use gpui::{
     AnyElement, ClickEvent, Context, Hsla, MouseButton, MouseDownEvent, Role, div, prelude::*, px,
     rgb,
 };
+
+pub(super) use super::marks::host_dot;
+pub(in crate::shell) use super::marks::{Badge, Dot};
 
 /// The list's heading and Simulator scroll anchor.
 pub(crate) const HOSTS_HEADING: &str = "HOSTS";
@@ -37,9 +46,6 @@ pub(crate) const AGENTS_HEADING: &str = "AGENTS";
 const HEADER_GAP: f32 = 4.;
 const SPACE_TRAILING: f32 = metric::INSET;
 const SPACE_LINE_GAP: f32 = metric::SEGMENT_INSET;
-const NEEDS_BADGE_PADDING: f32 = metric::TIGHT_GAP;
-const ERROR_BADGE_PADDING: f32 = 5.;
-const PINNED_TRAILING: f32 = 36.;
 
 /// What a sidebar row does when tapped.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,7 +69,10 @@ pub(crate) enum SidebarTap {
 pub(in crate::shell) struct SidebarRows {
     pub(in crate::shell) hosts: Vec<HostEntry>,
     pub(in crate::shell) rows: Vec<ListRow>,
+    /// The agents the query names, in AGENTS order.
     pub(in crate::shell) agents: Vec<AgentLine>,
+    /// AGENTS as drawn: helpers under the agent that started them.
+    pub(in crate::shell) families: Vec<FamilyRow>,
 }
 
 /// Host rows for every reader this app holds, in the saved Hosts order.
@@ -100,6 +109,7 @@ pub(crate) fn host_entries<'a>(
                 space.current &= entry.selected;
             }
             entry = entry.with_content(spaces, agents);
+            entry.terminals = terminals::herdr1(snap);
         }
         hosts.push(entry);
     }
@@ -144,126 +154,18 @@ fn heading(text: &'static str) -> gpui::Div {
         })
 }
 
-/// The QA accessibility mark of a host row (UI test redesign S6): only P15's
-/// fixture hosts have one, labelled with the host name.
-fn host_mark(host: &str, name: &str) -> Option<AnyElement> {
-    use crate::qa_ax::ids;
-    match (host, name) {
-        #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
-        (crate::p15_settings_view::ENTRY_ALPHA, _)
-            if crate::p15_settings_view::entry_fixture_enabled() =>
-        {
-            crate::qa_ax::mark(ids::SIDEBAR_HOST_ENTRY_ALPHA, "alpha")
-        }
-        #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
-        (crate::p15_settings_view::ENTRY_BETA, _)
-            if crate::p15_settings_view::entry_fixture_enabled() =>
-        {
-            crate::qa_ax::mark(ids::SIDEBAR_HOST_ENTRY_BETA, "beta")
-        }
-        ("qa-alpha", _) => crate::qa_ax::mark(ids::SIDEBAR_HOST_QA_ALPHA, "qa-alpha"),
-        ("qa-beta", _) => crate::qa_ax::mark(ids::SIDEBAR_HOST_QA_BETA, "qa-beta"),
-        // scripts/ios/forward-check.py saves its private sshd under this name.
-        (_, "forward-qa") => crate::qa_ax::mark(ids::SIDEBAR_HOST_FORWARD_QA, "forward-qa"),
-        _ => None,
-    }
-}
-
-fn second_line(text: String) -> gpui::Div {
+/// A heading inside AGENTS.
+fn group_name(index: usize, name: String) -> gpui::Div {
     div()
-        .text_points(text::SECONDARY)
+        .debug_selector(move || format!("sidebar-agent-group-{index}"))
+        .flex_none()
+        .px(px(metric::SIDE))
+        .pt(px(metric::TIGHT_GAP))
+        .text_points(text::SMALL)
+        .font_weight(weight::MEDIUM)
         .text_color(rgb(color::MUTED))
-        .min_w_0()
         .truncate()
-        .child(text)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Dot {
-    pub(super) color: u32,
-    pub(super) stroke: f32,
-}
-
-impl Dot {
-    fn filled(color: u32) -> Self {
-        Self { color, stroke: 0. }
-    }
-
-    fn draw(self) -> gpui::Div {
-        div()
-            .size(px(metric::DOT))
-            .flex_none()
-            .rounded_full()
-            .when(self.stroke == 0., |dot| dot.bg(rgb(self.color)))
-            .when(self.stroke > 0., |mut dot| {
-                let stroke = Some(px(self.stroke).into());
-                let widths = &mut dot.style().border_widths;
-                widths.top = stroke;
-                widths.right = stroke;
-                widths.bottom = stroke;
-                widths.left = stroke;
-                dot.border_color(rgb(self.color))
-            })
-    }
-}
-
-pub(super) fn host_dot(link: HostLink) -> Dot {
-    match link {
-        HostLink::Connected => Dot::filled(color::GREEN),
-        HostLink::Connecting => Dot {
-            color: color::YELLOW,
-            stroke: metric::RING,
-        },
-        HostLink::Offline(OfflineReason::NotConnected) => Dot {
-            color: color::MUTED,
-            stroke: metric::RING,
-        },
-        HostLink::Offline(_) => Dot::filled(color::RED),
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Badge {
-    pub(super) ink: u32,
-    pub(super) fill: Option<u32>,
-    pub(super) outline: bool,
-}
-
-impl Badge {
-    pub(super) fn for_tag(tag: &str) -> Self {
-        if tag == "Error" {
-            Self {
-                ink: color::RED,
-                fill: None,
-                outline: true,
-            }
-        } else {
-            Self {
-                ink: color::BACKGROUND,
-                fill: Some(color::YELLOW),
-                outline: false,
-            }
-        }
-    }
-
-    fn draw(self, name: &'static str) -> gpui::Div {
-        div()
-            .flex_none()
-            .rounded(px(radius::BADGE))
-            .text_points(text::SMALL)
-            .font_weight(weight::BOLD)
-            .text_color(rgb(self.ink))
-            .when_some(self.fill, |tag, color| tag.bg(rgb(color)))
-            .when(self.outline, |tag| {
-                tag.px(px(ERROR_BADGE_PADDING))
-                    .border_1()
-                    .border_color(rgb(self.ink))
-            })
-            .when(!self.outline, |tag| {
-                tag.px(px(NEEDS_BADGE_PADDING)).py(px(metric::LINE))
-            })
-            .child(name)
-    }
+        .child(name)
 }
 
 impl Smoke {
@@ -356,6 +258,7 @@ impl Smoke {
     /// and the AGENTS lines. The search panel builds its results from the
     /// same rows (`search::results::build`).
     pub(in crate::shell) fn sidebar_rows(&mut self, query: &str) -> SidebarRows {
+        let folds = self.same_host_folds();
         let state = &mut self.shell.sidebar;
         state.notice_selected_host(&self.terminal.reconnect.target);
         let mut hosts = sources(
@@ -366,36 +269,34 @@ impl Smoke {
             ),
             herdr2_hosts(state, &self.terminal, &self.board.hidden_core),
         );
+        folds.apply(&mut hosts);
         let saved = &self.setup.hosts;
-        for host in saved {
-            if !hosts.iter().any(|entry| entry.host == *host) {
-                hosts.push(HostEntry::new(
-                    host,
-                    HerdrKind::Herdr1,
-                    HostLink::Offline(OfflineReason::NotConnected),
-                ));
-            }
-        }
+        folds.add_saved(&mut hosts, saved);
         if state.host_order.is_empty() {
             order_hosts(&mut hosts, saved);
         } else {
             order_hosts(&mut hosts, &state.host_order);
         }
-        let agents = agents_list_with_pins(&hosts, &|id, boot| {
-            self.shell.sidebar.pins.borrow().index(id, boot)
-        });
-        let agents = filter::filter_lines(agents, query);
-        let rows: Vec<ListRow> = with_forwards(merge(&hosts, &self.setup), &self.forwards)
+        let all = agents_list_with_pins(&hosts, &|id, boot| self.shell.sidebar.pin_index(id, boot));
+        let agents = filter::filter_lines(all.clone(), &hosts, query);
+        let families = family_rows::families(&hosts, all, query, &self.shell.sidebar);
+        let merged = with_machines(merge(&hosts, &self.setup), &hosts);
+        let rows: Vec<ListRow> = with_forwards(merged, &self.forwards, &folds)
             .into_iter()
             .filter(|row| match row {
-                ListRow::Host(_) => true,
+                ListRow::Host(_) | ListRow::Group(_) => true,
                 // Not hidden by a collapsed host: a running forward stays in view.
                 ListRow::Forward(forward) => {
                     filter::matches(query, &format!("{} {}", forward.remote, forward.host))
                 }
                 ListRow::Space(space) => {
                     !self.shell.sidebar.host_collapsed(&space.host)
+                        && !(space.kind == HerdrKind::Herdr2
+                            && self.shell.hidden_spaces.hides(&space.host, &space.entry.id))
                         && filter::matches(query, &format!("{} {}", space.entry.name, space.host))
+                }
+                ListRow::Machine(terminal) => {
+                    !self.shell.sidebar.host_collapsed(&terminal.host) && terminal.matches(query)
                 }
             })
             .collect();
@@ -407,6 +308,7 @@ impl Smoke {
             hosts,
             rows,
             agents,
+            families,
         }
     }
 
@@ -418,50 +320,106 @@ impl Smoke {
             hosts,
             rows,
             agents,
-        } = self.sidebar_rows(&query);
+            families,
+        } = self.numbered_rows(&query);
         let mut list = div()
             .id("sidebar-list")
             .debug_selector(|| "sidebar-list".into())
             .flex()
             .flex_col()
             .w_full()
-            .child(heading(HOSTS_HEADING))
-            .children(crate::qa_ax::mark(
-                crate::qa_ax::ids::SIDEBAR_LIST,
-                HOSTS_HEADING,
-            ));
+            .min_h_full()
+            .on_scroll(cx.listener(|this, event, _, cx| this.swipe_goes_on(event, cx)));
+        let inbox = self.shell.sidebar.view == SidebarView::Inbox;
+        // A filter looks through the folded rows too.
+        let folded = self.shell.sidebar.hosts_folded && query.trim().is_empty();
+        if !inbox {
+            list = list
+                .child(self.hosts_heading(folded, cx))
+                .children(crate::qa_ax::mark(
+                    crate::qa_ax::ids::SIDEBAR_LIST,
+                    HOSTS_HEADING,
+                ));
+        }
         // While a filter is set (also with results), the list says so and
         // offers to clear it, in the normal and the compact layout.
         list = list.children(self.render_filter_banner(cx));
+        let rows = self.group_sidebar_rows(rows, &query, cx);
+        list = if inbox {
+            list.children(self.inbox_groups(&hosts, &agents, cx))
+        } else {
+            let mut rows = rows;
+            // A running forward stays in view.
+            rows.retain(|row| !folded || matches!(row, ListRow::Forward(_)));
+            self.hosts_and_agents(list, rows, &hosts, families, cx)
+        };
+        let menu = self.render_long_press_menu(cx);
+        let agent_menu = self.render_agent_menu(cx);
+        list.children(menu)
+            .children(agent_menu)
+            .children(self.render_group_menu(cx))
+            .into_any_element()
+    }
+
+    /// The Hosts view: hosts, spaces and forwards, then AGENTS.
+    fn hosts_and_agents(
+        &self,
+        mut list: gpui::Stateful<gpui::Div>,
+        rows: Vec<ListRow>,
+        hosts: &[HostEntry],
+        families: Vec<FamilyRow>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let mut inside = 0;
         let mut first_forward = true;
-        for row in rows {
+        let maps = self.space_maps();
+        for (row, more) in bounded(rows) {
             match row {
                 ListRow::Host(host) => list = list.child(self.host_row(&host, cx)),
                 ListRow::Forward(forward) => {
                     list = list.child(self.forward_row(&forward, first_forward, cx));
                     first_forward = false;
                 }
-                ListRow::Space(space) => list = list.child(self.space_row(&space, cx)),
-            }
-        }
-        if !agents.is_empty() {
-            list = list.child(heading(AGENTS_HEADING));
-            for line in &agents {
-                if let Some(host) = hosts
-                    .iter()
-                    .find(|h| h.host == line.row.identity.host && h.kind == line.row.identity.kind)
-                {
-                    list = list.child(self.agent_row(line, host, cx));
+                ListRow::Space(space) => {
+                    let key = (space.host.clone(), space.kind, space.entry.id.clone());
+                    let row = self.space_row(&space, maps.get(&key), cx);
+                    list = list.child(indented(&mut inside, row));
+                }
+                ListRow::Group(group) => {
+                    inside = group.shown;
+                    list = list.child(self.group_row(&group, cx));
+                }
+                ListRow::Machine(row) => {
+                    list = list.child(self.machine_row(&row, more, cx));
                 }
             }
         }
-        let menu = self.render_long_press_menu(cx);
-        let agent_menu = self.render_agent_menu(cx);
-        let close = self.render_space_close_confirm(cx);
-        list.children(menu)
-            .children(agent_menu)
-            .children(close)
-            .into_any_element()
+        if !families.is_empty() {
+            list = list.child(heading(AGENTS_HEADING));
+            let by = self.shell.sidebar.agent_groups;
+            let name = |host: &str| self.setup.host_name(host);
+            for (index, (name, rows)) in family_rows::grouped(families, by, hosts, name)
+                .into_iter()
+                .enumerate()
+            {
+                // One agent under its own name needs no heading.
+                let alone =
+                    rows.len() == 1 && rows.first().map(|row| &row.line.shown) == name.as_ref();
+                if let Some(name) = name.filter(|_| !alone) {
+                    list = list.child(group_name(index, name));
+                }
+                for family in &rows {
+                    let id = &family.line.row.identity;
+                    if let Some(host) = hosts
+                        .iter()
+                        .find(|h| h.host == id.host && h.kind == id.kind)
+                    {
+                        list = list.child(self.family_row(family, host, cx));
+                    }
+                }
+            }
+        }
+        list
     }
 
     fn host_row(&self, host: &ListHost, cx: &mut Context<Self>) -> AnyElement {
@@ -517,6 +475,7 @@ impl Smoke {
                         }
                     })),
             )
+            .child(self.host_add_button(host, cx))
             .child(
                 div()
                     .id(gpui::ElementId::Name(chevron_id.clone().into()))
@@ -547,7 +506,12 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn space_row(&self, row: &ListSpace, cx: &mut Context<Self>) -> AnyElement {
+    fn space_row(
+        &self,
+        row: &ListSpace,
+        maps: Option<&SpaceMaps>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tap = row.tap();
         let (host, kind, boot, generation) =
             (row.host.clone(), row.kind, row.boot.clone(), row.generation);
@@ -584,6 +548,9 @@ impl Smoke {
         } else {
             None
         };
+        let probe = space
+            .current
+            .then(|| Self::current_space_probe(id.clone(), cx));
         let dot_id = format!("{id}-dot");
         let tabs_id = format!("{id}-tabs");
         div()
@@ -640,7 +607,9 @@ impl Smoke {
                     .items_center()
                     .min_w_0()
                     .pl(px(metric::DETAIL_INDENT))
-                    .child(second_line(space.detail.clone()).debug_selector(move || detail_id)),
+                    .child(second_line(space.detail.clone()).debug_selector(move || detail_id))
+                    .child(div().flex_1().min_w(px(metric::TIGHT_GAP)))
+                    .children(maps.map(space_maps)),
             )
             .when(
                 cfg!(all(
@@ -663,6 +632,7 @@ impl Smoke {
                     }
                 },
             )
+            .children(probe)
             // Herdr 1 and Herdr 2 rows open the same menu (#231): a long
             // press, a secondary click or a Control-click.
             .child(long_press_layer(press.clone(), cx))
@@ -698,183 +668,5 @@ impl Smoke {
                 }
             }))
             .into_any_element()
-    }
-
-    fn agent_row(&self, line: &AgentLine, host: &HostEntry, cx: &mut Context<Self>) -> AnyElement {
-        let id = line.row.identity.clone();
-        let tap = SidebarTap::Agent {
-            host: id.host.clone(),
-            pane: id.pane.clone(),
-            boot: host.boot.clone(),
-            generation: host.generation,
-        };
-        let pinned = self.shell.sidebar.is_agent_pinned(&id, &host.boot);
-        let status = line.row.status;
-        let host_name = self.setup.host_name(&id.host);
-        let spoken = accessibility_name(&line.row, &host_name);
-        let press = AgentMenu {
-            id: id.clone(),
-            tap: tap.clone(),
-            at: Default::default(),
-        };
-        let prefix = match id.kind {
-            HerdrKind::Herdr1 => "sidebar-agent",
-            HerdrKind::Herdr2 => "sidebar-core-agent",
-        };
-        let row_id = format!("{prefix}-{}-{}", id.host, id.pane.escape_default());
-        let icon_row = row_id.clone();
-        let name_id = format!("{row_id}-name");
-        let boot = host.boot.clone();
-        let generation = host.generation;
-        // The rename QA's agent row (S7): the focused pane's, on Herdr 1.
-        let current_agent = id.kind == HerdrKind::Herdr1
-            && id.host == self.terminal.reconnect.target
-            && snapshot(&self.terminal.live)
-                .is_some_and(|s| s.focused_pane_id.as_deref() == Some(id.pane.as_str()));
-        div()
-            .id(gpui::ElementId::Name(row_id.clone().into()))
-            .debug_selector(move || row_id.clone())
-            .role(Role::Button)
-            .aria_label(if pinned {
-                format!("Pinned: {spoken}")
-            } else {
-                spoken
-            })
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(metric::ROW_GAP))
-            .px(px(metric::SIDE))
-            .when(pinned, |row| {
-                row.pr(px(PINNED_TRAILING)).child(
-                    div()
-                        .absolute()
-                        .right(px(metric::SIDE))
-                        .top(px((self
-                            .shell
-                            .sidebar
-                            .sidebar_row_height(AGENT_ROW_HEIGHT)
-                            - icons::PIN)
-                            / 2.))
-                        .child(Icon::Pin.draw(color::TEXT)),
-                )
-            })
-            .h(px(self.shell.sidebar.sidebar_row_height(AGENT_ROW_HEIGHT)))
-            .child(Dot::filled(status.dot_color()).draw())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .line_height(px(text::AGENT_LINE))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(metric::INLINE_GAP))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(agent_icon::AGENTS.gap))
-                                    .child(line.row.icon.draw(&icon_row, agent_icon::AGENTS))
-                                    .child(
-                                        self.renamable(
-                                            div()
-                                                .debug_selector(move || name_id)
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate(),
-                                            &host.boot,
-                                            RenameAnchor::AgentRow,
-                                            RenameObject::Pane(id.pane.clone()),
-                                            line.shown.clone(),
-                                        ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(drawn(text::SECONDARY))
-                                    .font_weight(status.label_weight())
-                                    .text_color(rgb(status.label_color()))
-                                    .child(status.label()),
-                            ),
-                    )
-                    .child(second_line(line.place(&host_name)).line_height(px(text::AGENT_LINE))),
-            )
-            // Herdr 1 and Herdr 2 rows open the same menu (SH1-347): a long
-            // press, a secondary click or a Control-click.
-            .child(agent_press_layer(press.clone(), cx))
-            .when(current_agent, |row| {
-                row.children(crate::qa_ax::mark(
-                    crate::qa_ax::ids::SIDEBAR_CURRENT_AGENT,
-                    "Current agent",
-                ))
-            })
-            // The agent-menu QA's Herdr 2 row (YEBISU_CORE_QA: only t2 is an agent).
-            .when(id.kind == HerdrKind::Herdr2, |row| {
-                row.children(crate::qa_ax::mark(
-                    crate::qa_ax::ids::SIDEBAR_CORE_AGENT,
-                    "Herdr 2 agent",
-                ))
-            })
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener({
-                    let press = press.clone();
-                    move |this, event: &MouseDownEvent, _, cx| {
-                        this.secondary_agent_press(press.clone(), event.position);
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                // iPadOS treats a Control-click as a secondary click.
-                if let ClickEvent::Mouse(click) = event
-                    && crate::edit_menu_gestures::secondary_press(
-                        click.down.button,
-                        &click.down.modifiers,
-                    )
-                {
-                    this.secondary_agent_press(press.clone(), click.down.position);
-                    cx.notify();
-                    return;
-                }
-                match id.kind {
-                    HerdrKind::Herdr1 => this.tap_row(tap.clone(), window, cx),
-                    HerdrKind::Herdr2 => {
-                        window.dismiss_virtual_keyboard();
-                        this.tap_core_row(
-                            &id.host,
-                            &boot,
-                            generation,
-                            CoreRow::Agent(id.pane.clone()),
-                            cx,
-                        );
-                    }
-                }
-            }))
-            .into_any_element()
-    }
-
-    fn tap_core_row(
-        &mut self,
-        host: &str,
-        boot: &str,
-        generation: u64,
-        target: CoreRow,
-        cx: &mut Context<Self>,
-    ) {
-        if let Err(error) = self.open_herdr2_row(host, boot, generation, target, cx) {
-            self.terminal.live.status = error.to_string();
-        }
-        cx.notify();
     }
 }

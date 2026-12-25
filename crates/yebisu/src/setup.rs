@@ -1,15 +1,21 @@
 //! All Keychain, network and filesystem work lives in background jobs.
+#[cfg(target_os = "ios")]
+use crate::hosts::commit::Baseline;
 use crate::hosts::{
     HostName, Store,
+    accounts::Accounts,
     mutants::{Mutant, mutated},
-    route_messages,
+    reach, route_messages,
     routes::{self, RouteError},
     settings_file_guard,
     ssh_options::SshOptions,
+    stage,
 };
-#[cfg(target_os = "ios")]
-use crate::hosts::{authentication_gate, commit::Baseline};
-use crate::{Error, Result, hosts::SavedHosts, shell::add_host::Probe};
+use crate::{
+    Error, Result,
+    hosts::SavedHosts,
+    shell::{add_host::Probe, hosts_sheet::connect_scan},
+};
 use herdr_ssh::JumpFailure;
 #[cfg(target_os = "ios")]
 use sheprd_client::ssh;
@@ -42,6 +48,10 @@ impl Pending {
 pub(crate) struct Setup {
     pub(crate) busy: bool,
     pub(crate) hosts: Vec<String>,
+    /// Which saved hosts are one account, from their pins.
+    pub(crate) accounts: Accounts,
+    /// The last read of `accounts` that was started.
+    pub(crate) accounts_read: u64,
     host_names: BTreeMap<String, String>,
     /// The saved hosts' SSH options, for the Hosts sheet (U1).
     #[cfg_attr(not(test), allow(dead_code, reason = "the U1 Hosts sheet reads them"))]
@@ -56,6 +66,12 @@ pub(crate) struct Setup {
     pub(crate) loading: bool,
     /// The startup Load answered (with hosts or with an error).
     pub(crate) loaded: bool,
+    /// The saved hosts could not be read: `hosts` is empty because they are
+    /// unknown, not because there are none. Until any later read succeeds.
+    pub(crate) load_failed: bool,
+    /// Every job started, in order: its kind and host.
+    #[cfg(test)]
+    pub(crate) started: Vec<String>,
 }
 
 #[cfg(any(target_os = "ios", test))]
@@ -68,6 +84,24 @@ pub(crate) enum Job {
     Authenticate(String, Option<String>, Pending),
     /// Forget a saved host and every record of it (#250).
     Delete(String),
+    /// Add the hosts of a pasted host list (`hosts/transfer.rs`).
+    Import(String),
+}
+
+#[cfg(test)]
+impl Job {
+    /// The job's kind and host, for a test's record of what was started.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Load => "load".into(),
+            Self::SaveFailure => "save failure".into(),
+            Self::Scan(target, _) => format!("scan {target}"),
+            Self::Trust(target, ..) => format!("trust {target}"),
+            Self::Authenticate(target, ..) => format!("authenticate {target}"),
+            Self::Delete(target) => format!("delete {target}"),
+            Self::Import(text) => format!("import {text}"),
+        }
+    }
 }
 
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -107,6 +141,8 @@ pub(crate) enum Reply {
     SignedIn(SavedHosts, String, Probe),
     /// The saved host (the `String`) is forgotten; what is saved now.
     Deleted(SavedHosts, String),
+    /// A pasted host list was read: what is saved now, and what it added.
+    Imported(SavedHosts, String),
 }
 
 #[cfg(target_os = "ios")]
@@ -123,6 +159,7 @@ fn probe_facts(probe: &ssh::HostProbe) -> Probe {
         herdr1,
         herdr2,
         outdated,
+        silent: false,
     }
 }
 
@@ -138,6 +175,20 @@ pub(crate) fn store() -> Result<Store> {
     let root = sheprd_client::local_path::state_dir()
         .ok_or_else(|| Error::Ssh("missing application container".into()))?;
     Ok(Store { root })
+}
+
+/// The accounts of the hosts saved now. Reads files: a worker thread only.
+/// `None` keeps what is known; a list that cannot be read makes no two hosts
+/// one.
+pub(crate) fn read_accounts() -> Option<Accounts> {
+    #[cfg(target_os = "ios")]
+    return Some(
+        store()
+            .and_then(|store| Accounts::read(&store))
+            .unwrap_or_default(),
+    );
+    #[cfg(not(target_os = "ios"))]
+    None
 }
 
 /// The Load (C1.7, F-7): reads the hosts and publishes their routes while
@@ -257,7 +308,14 @@ impl ScanStop {
     /// diagnostic code recorded.
     pub(crate) fn into_error(self, hops: &[String], target: &str) -> Error {
         let message = match self {
-            Self::Jump { leg, failure } => route_messages::jump(hops, target, leg, failure),
+            Self::Jump { leg, failure } => {
+                let mut message = route_messages::jump(hops, target, leg, failure);
+                // This iPad dials the first jump itself: say what to check.
+                if let (0, JumpFailure::Session(_), Some(jump)) = (leg, failure, hops.first()) {
+                    message.text = reach::explain(&message.text, jump);
+                }
+                message
+            }
             Self::RouteKeyShared { leg } => route_messages::route_key_shared(hops, target, leg),
             Self::RouteUnknown => route_messages::route_unknown(),
             Self::Other(error) => return error,
@@ -276,6 +334,10 @@ pub(crate) fn scan(
     pending: &Pending,
     scanner: impl FnOnce(&RouteSpec) -> std::result::Result<RoutedFound, ScanStop>,
 ) -> Result<Reply> {
+    // Before any look-up of its name, also for a jump on the way to it.
+    if crate::shell::demo::is(&target) {
+        return Err(Error::Ssh(crate::shell::demo::NO_NETWORK.into()));
+    }
     let options = if mutated(Mutant::ScanSavedOptions) {
         saved.options_of(&target)
     } else {
@@ -336,6 +398,58 @@ pub(crate) fn scan_reply(
     }
 }
 
+/// `reply`, or for a host without jumps that was not reached the error that
+/// says where the connection stopped.
+#[cfg_attr(
+    not(any(target_os = "ios", test)),
+    allow(dead_code, reason = "the iOS Scan arm asks")
+)]
+pub(crate) fn staged(reply: Reply, network: &impl stage::Network) -> Result<Reply> {
+    match &reply {
+        Reply::Scanned(target, options, HostKeyScan::Refused(SshFailure::Unreachable), _)
+            if options.jumps.is_empty() =>
+        {
+            Err(probe_refusal(SshFailure::Unreachable, &[], target, network))
+        }
+        _ => Ok(reply),
+    }
+}
+
+/// The error of a Herdr check whose shell command the host refused: its exit
+/// says that the command did not run, not what is installed.
+#[cfg_attr(
+    not(any(target_os = "ios", test)),
+    allow(dead_code, reason = "the iOS Authenticate arm asks")
+)]
+pub(crate) fn check_refused(error: &sheprd_client::Error) -> Option<Error> {
+    match error {
+        sheprd_client::Error::RemoteCommand(status) => {
+            Some(crate::core::host_check::refused(status.code(), b""))
+        }
+        _ => None,
+    }
+}
+
+/// Why the sign-in's own connection failed after its scan passed: only a
+/// refused key is a refusal of this iPad.
+#[cfg_attr(
+    not(any(target_os = "ios", test)),
+    allow(dead_code, reason = "the iOS Authenticate arm reports it")
+)]
+pub(crate) fn probe_refusal(
+    failure: SshFailure,
+    hops: &[String],
+    target: &str,
+    network: &impl stage::Network,
+) -> Error {
+    let stage = || stage::find(target, network);
+    match connect_scan::refusal(HostKeyScan::Refused(failure), hops, target, stage) {
+        Err(error) => error,
+        // A refusal never passes the gate.
+        Ok(()) => Error::UntrustedHost,
+    }
+}
+
 /// A refused route, with its diagnostic code.
 fn refused(error: RouteError) -> Error {
     crate::diagnostics::record("route_options_invalid");
@@ -352,11 +466,12 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
         Job::Scan(target, pending) => {
             // Saved hosts give the jumps, their pin names and chains only.
             let saved = store()?.load_hosts()?;
-            scan(&saved, target, &pending, |spec| {
+            let reply = scan(&saved, target, &pending, |spec| {
                 ssh::scan_host_key_routed(spec)
                     .map(RoutedFound::from)
                     .map_err(ScanStop::from)
-            })
+            })?;
+            staged(reply, &stage::System)
         }
         Job::Trust(target, key, name, pending) => {
             let store = store()?;
@@ -387,13 +502,17 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
             let found = ssh::scan_host_key_routed(&spec)
                 .map(RoutedFound::from)
                 .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
-            authentication_gate(&found.into_scan())?;
-            let probe = ssh::probe_host_routed("default", &spec)
-                .map_err(|error| ScanStop::from(error).into_error(&hops, &target))?;
+            connect_scan::refusal(found.into_scan(), &hops, &target, || {
+                stage::find(&target, &stage::System)
+            })?;
+            let probe = ssh::probe_host_routed("default", &spec).map_err(|error| {
+                check_refused(&error)
+                    .unwrap_or_else(|| ScanStop::from(error).into_error(&hops, &target))
+            })?;
             if let ssh::HostProbe::SshFailed(failure) = probe {
-                return Err(Error::Ssh(format!("authentication refused: {failure:?}")));
+                return Err(probe_refusal(failure, &hops, &target, &stage::System));
             }
-            let facts = probe_facts(&probe);
+            let mut facts = probe_facts(&probe);
             // Typed options are saved only after the sign-in; `Saved` keeps
             // what is stored (F-4 option B).
             let options = match &pending {
@@ -401,6 +520,16 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
                 Pending::Saved => None,
             };
             let hosts = store.save_host(&target, name.as_deref(), options, Some(&baseline))?;
+            crate::settings::key_memory::signed_in(&store.root, &target);
+            // The SDK's probe has one answer for no Herdr, a Herdr 1 that did
+            // not answer and a check for Herdr 2 that failed, and it does not know
+            // every place Herdr 2 can be (`core/remote_core.rs`). Saved by now, the
+            // host can be asked which it is; a failure leaves that answer.
+            if !facts.herdr1 && !facts.herdr2 {
+                let there = crate::core::host_check::found(&target).unwrap_or_default();
+                facts.herdr2 = there.herdr2;
+                facts.silent = there.herdr1;
+            }
             Ok(Reply::SignedIn(
                 hosts,
                 format!("SSH authenticated: {probe:?}"),
@@ -409,10 +538,14 @@ pub(crate) fn execute(job: Job) -> Result<Reply> {
         }
         Job::Delete(target) => {
             let store = store()?;
-            let hosts = store.delete(&target, crate::core::workspace_root().as_deref())?;
             // Its ET setting goes too, and its ET sessions end (E2a).
-            crate::et::settings::forget(&store.root, &target);
+            let hosts =
+                store.delete_everywhere(&target, crate::core::workspace_root().as_deref())?;
             Ok(Reply::Deleted(hosts, target))
+        }
+        Job::Import(text) => {
+            let (hosts, added) = store()?.import(&text)?;
+            Ok(Reply::Imported(hosts, added.text()))
         }
     }
 }
@@ -425,7 +558,8 @@ impl Setup {
 
     #[cfg(any(target_os = "ios", test))]
     pub(crate) fn host_name(&self, target: &str) -> HostName {
-        HostName::with_saved(target, self.saved_name(target))
+        let demo = crate::shell::demo::name(target);
+        HostName::with_saved(target, self.saved_name(target).or(demo))
     }
 
     /// The saved options of `target`, if it has any.
@@ -434,7 +568,18 @@ impl Setup {
         self.host_options.get(target)
     }
 
+    /// The saved hosts as last loaded or changed.
+    pub(crate) fn saved(&self) -> SavedHosts {
+        SavedHosts {
+            targets: self.hosts.clone(),
+            selected: self.target.clone(),
+            names: self.host_names.clone(),
+            ssh_options: self.host_options.clone(),
+        }
+    }
+
     fn set_hosts(&mut self, hosts: SavedHosts) {
+        self.load_failed = false;
         self.target = hosts.selected;
         self.hosts = hosts.targets;
         self.host_names = hosts.names;
@@ -445,6 +590,7 @@ impl Setup {
         self.busy = false;
         if std::mem::take(&mut self.loading) {
             self.loaded = true;
+            self.load_failed = reply.is_err();
         }
         match reply {
             Err(e) => {
@@ -504,6 +650,10 @@ impl Setup {
                 self.pending = None;
                 self.fingerprints.clear();
                 self.status = format!("Deleted {name}.");
+            }
+            Ok(Reply::Imported(hosts, message)) => {
+                self.set_hosts(hosts);
+                self.status = message;
             }
         }
     }

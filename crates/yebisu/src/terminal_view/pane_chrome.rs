@@ -21,18 +21,22 @@ impl TerminalPainter {
         cell_width: f32,
         font: &Font,
         highlights: &[Highlight],
-        assets: &sheprd_client::SurfaceImages,
+        assets: (&sheprd_client::SurfaceImages, &[PlacedReady]),
         slide: Option<&crate::upstream::smooth_scroll::Slide>,
+        pulse: f32,
         window: &mut Window,
         cx: &mut App,
     ) -> Bounds<Pixels> {
         let pane = placement.pane;
         let outline = placement.outline;
-        let edge = if pane.focused {
+        // The accent says where typing goes.
+        let focused = pane.focused && !self.keys_elsewhere;
+        let edge = if focused {
             style::color::ACCENT
         } else {
             style::color::SLATE
         };
+        let edge = crate::terminal_view::typing_pulse::blend(edge, style::color::TEXT, pulse);
         window.paint_quad(quad(
             outline,
             px(0.),
@@ -94,7 +98,8 @@ impl TerminalPainter {
                     None,
                     Some(PlacedImages {
                         placements: &surface.graphics.placements,
-                        images: assets,
+                        images: assets.0,
+                        ready: assets.1,
                         target: ImageTarget::Pane(&pane.pane_id),
                     }),
                     window,
@@ -103,7 +108,7 @@ impl TerminalPainter {
             },
         );
 
-        paint_name(label, outline, pane.focused, chip, window, cx)
+        paint_name(label, outline, focused, chip, window, cx)
     }
 
     /// A chip for the single pane while its rename is open (issue #143):

@@ -1,10 +1,20 @@
 //! Container-local draft ownership. Disk work is serialized off the UI thread.
+pub(crate) mod after_copy;
+pub(crate) mod agent_groups;
+pub(crate) mod erase;
 pub(crate) mod font;
 pub(crate) mod input_options;
+pub(crate) mod key_memory;
 pub(crate) mod key_ops;
+pub(crate) mod key_rows;
+pub(crate) mod look;
+pub(crate) mod nav_order;
+pub(crate) mod pictures;
 pub(crate) mod sidebar_density;
+pub(crate) mod sidebar_view;
 mod store;
 mod text_scale;
+mod theme_file;
 mod worker;
 
 use crate::Result;
@@ -19,12 +29,15 @@ use worker::{Completion, Request};
 pub(crate) struct Values {
     pub notifications: crate::notifications::Policy,
     pub theme: crate::theme_picker::Palette,
+    pub host_theme: crate::theme_picker::ghostty::HostTheme,
     pub font: font::TerminalFont,
     pub compact: bool,
+    pub margin: crate::input_geometry::TerminalMargin,
     pub terminal_priority: bool,
     pub board_hidden: bool,
     pub drag_select: bool,
     pub copy_on_select: bool,
+    pub clear_after_copy: bool,
     // SH1-157 L1 (Q7, q7): Input options and Return, see input_options.rs.
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
@@ -34,7 +47,28 @@ pub(crate) struct Values {
     pub reconnect_automatic: bool,
     // Design fidelity plan Wave 0a: Settings › Sidebar, see sidebar_density.rs.
     pub sidebar_density: sidebar_density::SidebarDensity,
+    // The Hosts / Inbox switch, see sidebar_view.rs.
+    pub sidebar_view: sidebar_view::SidebarView,
+    pub agent_groups: agent_groups::AgentGroups,
+    pub hosts_folded: bool,
+    /// Settings › Sidebar: closing a plain idle shell asks first (F25).
+    pub ask_idle_shell: bool,
+    pub nav_order: nav_order::NavOrder,
+    /// Settings › Shortcuts: a tap shows the key that does the same.
+    pub key_hints: bool,
+    /// Settings › Shortcuts: moves repeat for a moment after the prefix.
+    pub prefix_repeat: bool,
+    /// Settings › Shortcuts: Vim gets the host's pane keys without a prefix.
+    pub vim_moves: bool,
+    /// Settings › Shortcuts: Control-J is the input method's.
+    pub control_j_ime: bool,
+    /// Settings › Input: programs may read the clipboard (OSC 52 `?`).
+    pub clipboard_reads: bool,
     pub text_scale: crate::text_scale::TextScale,
+    pub look: look::Look,
+    pub typing_pulse: bool,
+    /// Whether terminals of Herdr 2 attach with pictures (pictures.rs).
+    pub pictures: bool,
 }
 
 impl Default for Values {
@@ -43,11 +77,14 @@ impl Default for Values {
             notifications: Default::default(),
             font: font::TerminalFont::default(),
             theme: crate::theme_picker::Palette::default(),
+            host_theme: Default::default(),
             compact: false,
+            margin: Default::default(),
             terminal_priority: false,
             board_hidden: false,
             drag_select: true,
             copy_on_select: false,
+            clear_after_copy: false,
             herdr_prefix: false,
             use_server_keybindings: true,
             option_alt: false,
@@ -55,7 +92,20 @@ impl Default for Values {
             caret_anchor: false,
             reconnect_automatic: true,
             sidebar_density: sidebar_density::SidebarDensity::default(),
+            sidebar_view: sidebar_view::SidebarView::default(),
+            agent_groups: Default::default(),
+            hosts_folded: false,
+            ask_idle_shell: true,
+            nav_order: Default::default(),
+            key_hints: true,
+            prefix_repeat: false,
+            vim_moves: false,
+            control_j_ime: false,
+            clipboard_reads: false,
             text_scale: Default::default(),
+            look: Default::default(),
+            typing_pulse: false,
+            pictures: true,
         }
     }
 }
@@ -65,14 +115,16 @@ impl Default for Values {
 struct Edited {
     notifications: crate::notifications::Edits,
     theme: bool,
-    font_size: bool,
-    font_family: bool,
+    host_theme: bool,
+    font: font::Edits,
     compact: bool,
     terminal_priority: bool,
     board_hidden: bool,
     drag_select: bool,
     copy_on_select: bool,
+    agent_groups: bool,
     text_scale: bool,
+    look: look::Edits,
     // One flag per input_options::FIELDS entry, in that order.
     choices: [bool; input_options::FIELDS.len()],
 }
@@ -80,9 +132,11 @@ struct Edited {
 enum EditIntent {
     Snapshot,
     Density,
-    FontFamily,
-    SidebarDensity,
+    Font(font::Key),
+    /// A two-way choice (`input_options::FIELDS`) by its key.
+    Choice(&'static str),
     TextScale,
+    Look(look::Key),
 }
 
 /// What the settings sheet shows next to its title.
@@ -95,6 +149,9 @@ pub(crate) enum SaveStatus {
 
 pub(crate) struct SettingsHost {
     pub keys: key_ops::Owner,
+    /// The key bar, in a file of its own.
+    pub(crate) key_rows: key_rows::Owner,
+    pub(crate) erase: erase::EraseState,
     pub draft: Values,
     pub error: Option<String>,
     revision: u64,
@@ -121,6 +178,8 @@ impl SettingsHost {
         let (sender, receiver) = worker::start(root)?;
         Ok(Self {
             keys: key_ops::Owner::default(),
+            key_rows: key_rows::Owner::default(),
+            erase: erase::EraseState::default(),
             draft: Values::default(),
             error: None,
             revision: 0,
@@ -150,6 +209,7 @@ impl SettingsHost {
         }
         let mut values = self.draft.clone();
         values.theme = palette;
+        values.host_theme.selected = false;
         self.edit(values);
     }
 
@@ -163,19 +223,29 @@ impl SettingsHost {
         self.edit_values(values, EditIntent::Density);
     }
 
-    // Selecting the displayed default before Loaded still overrides the disk family.
-    pub(crate) fn edit_font_family(&mut self, values: Values) {
-        self.edit_values(values, EditIntent::FontFamily);
+    // Selecting the displayed default before Loaded still overrides the disk value.
+    pub(crate) fn edit_font(&mut self, values: Values, key: font::Key) {
+        self.edit_values(values, EditIntent::Font(key));
     }
 
     // Even the displayed Dense default is explicit when picked before loading.
     pub(crate) fn edit_sidebar_density(&mut self, values: Values) {
-        self.edit_values(values, EditIntent::SidebarDensity);
+        self.edit_choice(values, &sidebar_density::SIDEBAR_DENSITY);
+    }
+
+    /// As `edit_sidebar_density`, for the two-way choice `field`.
+    pub(crate) fn edit_choice(&mut self, values: Values, field: &input_options::Field) {
+        self.edit_values(values, EditIntent::Choice(field.key));
     }
 
     // Choosing 100%, the value shown before Loaded, still overrides the file.
     pub(crate) fn edit_text_scale(&mut self, values: Values) {
         self.edit_values(values, EditIntent::TextScale);
+    }
+
+    // The same for how the app looks: the value shown can be the choice.
+    pub(crate) fn edit_look(&mut self, values: Values, key: look::Key) {
+        self.edit_values(values, EditIntent::Look(key));
     }
 
     fn edit_values(&mut self, values: Values, intent: EditIntent) {
@@ -188,11 +258,12 @@ impl SettingsHost {
             match intent {
                 EditIntent::Density => {
                     self.edited_before_load.compact = true;
-                    self.edited_before_load.font_size = true;
+                    self.edited_before_load.font.mark(font::Key::Size);
                 }
-                EditIntent::FontFamily => self.edited_before_load.font_family = true,
+                EditIntent::Font(key) => self.edited_before_load.font.mark(key),
                 EditIntent::TextScale => self.edited_before_load.text_scale = true,
-                EditIntent::Snapshot | EditIntent::SidebarDensity => {}
+                EditIntent::Look(key) => self.edited_before_load.look.choose(key),
+                EditIntent::Snapshot | EditIntent::Choice(_) => {}
             }
         }
         if self.draft != values || pending_intent {
@@ -201,8 +272,10 @@ impl SettingsHost {
                     .notifications
                     .track(&self.draft.notifications, &values.notifications);
                 self.edited_before_load.theme |= self.draft.theme != values.theme;
-                self.edited_before_load.font_size |= self.draft.font.size != values.font.size;
-                self.edited_before_load.font_family |= self.draft.font.family != values.font.family;
+                self.edited_before_load.host_theme |= self.draft.host_theme != values.host_theme;
+                self.edited_before_load
+                    .font
+                    .track(&self.draft.font, &values.font);
                 self.edited_before_load.compact |= self.draft.compact != values.compact;
                 self.edited_before_load.terminal_priority |=
                     self.draft.terminal_priority != values.terminal_priority;
@@ -210,7 +283,11 @@ impl SettingsHost {
                     self.draft.board_hidden != values.board_hidden;
             }
             if !self.loaded {
+                let look = &mut self.edited_before_load.look;
+                look.track(&self.draft.look, &values.look);
                 self.edited_before_load.drag_select |= self.draft.drag_select != values.drag_select;
+                self.edited_before_load.agent_groups |=
+                    self.draft.agent_groups != values.agent_groups;
                 self.edited_before_load.copy_on_select |=
                     self.draft.copy_on_select != values.copy_on_select;
                 for (edited, field) in self
@@ -219,8 +296,7 @@ impl SettingsHost {
                     .iter_mut()
                     .zip(input_options::FIELDS)
                 {
-                    *edited |= (matches!(intent, EditIntent::SidebarDensity)
-                        && field.key == sidebar_density::SIDEBAR_DENSITY.key)
+                    *edited |= matches!(intent, EditIntent::Choice(key) if key == field.key)
                         || (field.get)(&self.draft) != (field.get)(&values);
                 }
             }
@@ -253,15 +329,18 @@ impl SettingsHost {
                             self.edited_before_load
                                 .notifications
                                 .merge(&mut self.draft.notifications, values.notifications);
+                            if !self.edited_before_load.host_theme {
+                                self.draft.host_theme = values.host_theme;
+                                // A built-in choice made meanwhile wins, and
+                                // the stored palette stays one tap away.
+                                self.draft.host_theme.selected &= !self.edited_before_load.theme;
+                            }
                             if !self.edited_before_load.theme {
                                 self.draft.theme = values.theme;
                             }
-                            if !self.edited_before_load.font_size {
-                                self.draft.font.size = values.font.size;
-                            }
-                            if !self.edited_before_load.font_family {
-                                self.draft.font.family = values.font.family;
-                            }
+                            self.edited_before_load
+                                .font
+                                .merge(&mut self.draft.font, &values.font);
                             if !self.edited_before_load.compact {
                                 self.draft.compact = values.compact;
                             }
@@ -277,9 +356,14 @@ impl SettingsHost {
                             if !self.edited_before_load.copy_on_select {
                                 self.draft.copy_on_select = values.copy_on_select;
                             }
+                            if !self.edited_before_load.agent_groups {
+                                self.draft.agent_groups = values.agent_groups;
+                            }
                             if !self.edited_before_load.text_scale {
                                 self.draft.text_scale = values.text_scale;
                             }
+                            let look = &self.edited_before_load.look;
+                            look.merge(&mut self.draft.look, &values.look);
                             applied = true;
                         }
                         Err(error) => {
@@ -289,11 +373,18 @@ impl SettingsHost {
                     }
                 }
                 Completion::Saved(revision, result) => self.complete(revision, result),
+                Completion::KeyRowsLoaded(result) => self.key_rows.loaded(result),
+                Completion::KeyRowsSaved(revision, result) => {
+                    self.key_rows.completed(revision, result)
+                }
             }
         }
         self.flush();
         #[cfg(any(target_os = "ios", test))]
-        if self.in_flight.is_none() && (self.ready() || self.blocked || self.write_failed) {
+        if self.in_flight.is_none()
+            && (self.ready() || self.blocked || self.write_failed)
+            && self.key_rows.idle()
+        {
             self.background.take();
         }
         applied
@@ -317,6 +408,7 @@ impl SettingsHost {
     }
 
     pub fn flush(&mut self) {
+        self.key_rows.flush(&self.sender);
         if !self.loaded
             || self.blocked
             || self.write_failed
@@ -349,19 +441,20 @@ impl SettingsHost {
                 | gpui::AppLifecyclePhase::Disconnected
         ) {
             #[cfg(any(target_os = "ios", test))]
-            if !self.ready() && !self.blocked && self.background.is_none() {
+            if (!self.ready() && !self.blocked || !self.key_rows.idle())
+                && self.background.is_none()
+            {
                 self.background = BackgroundTask::begin("Saving yebisu settings");
             }
             self.flush();
         }
         if phase == gpui::AppLifecyclePhase::Active {
-            self.write_failed = false;
-            self.retry_requested = true;
-            self.flush();
+            self.retry();
         }
     }
 
     pub fn retry(&mut self) {
+        self.key_rows.retry();
         self.write_failed = false;
         self.retry_requested = true;
         self.flush();
@@ -385,8 +478,11 @@ impl SettingsHost {
                 reason: reason.clone(),
                 retry: !self.blocked,
             },
-            None if self.ready() => SaveStatus::Saved,
-            None => SaveStatus::Saving,
+            None => match self.key_rows.save_status() {
+                Some(status) => status,
+                None if self.ready() => SaveStatus::Saved,
+                None => SaveStatus::Saving,
+            },
         }
     }
 
@@ -416,10 +512,22 @@ mod selection_tests;
 mod font_tests;
 
 #[cfg(test)]
+mod font_faces_tests;
+
+#[cfg(test)]
 mod family_tests;
+
+#[cfg(test)]
+mod face_tests;
+
+#[cfg(test)]
+mod together_tests;
 
 #[cfg(test)]
 mod notification_tests;
 
 #[cfg(test)]
 mod theme_tests;
+
+#[cfg(test)]
+mod size_tests;

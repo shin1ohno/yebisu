@@ -338,6 +338,13 @@ pub(super) fn verify_fixture_list(
 /// census that stops advancing still fails this long after its last page.
 const CENSUS_STALL: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// The worker's terminal, or the pinned one in tests.
+pub(super) trait CensusTerminal:
+    sheprd_backend::Terminal<Error = sheprd_core_client::Error>
+{
+}
+impl<T: sheprd_backend::Terminal<Error = sheprd_core_client::Error>> CensusTerminal for T {}
+
 /// A single-pane scan driven by the worker's normal drain loop. The published
 /// screen remains untouched while this private view follows local scrolls.
 pub(super) struct PagedCensus {
@@ -358,7 +365,7 @@ enum ScanPhase {
 
 impl PagedCensus {
     pub(super) fn start(
-        terminal: &mut sheprd_core_client::CoreTerminal,
+        terminal: &mut impl CensusTerminal,
         visible: &super::screen::Screen,
         id: &str,
         emitted: usize,
@@ -376,7 +383,7 @@ impl PagedCensus {
 
     /// Starts a census that fails when no page is accepted within `stall`.
     fn start_within(
-        terminal: &mut sheprd_core_client::CoreTerminal,
+        terminal: &mut impl CensusTerminal,
         visible: &super::screen::Screen,
         id: &str,
         emitted: usize,
@@ -398,9 +405,12 @@ impl PagedCensus {
             frame: visible.frame.clone(),
             keys: visible.keys,
             ended: visible.ended,
+            exit_code: None,
+            absent: false,
             title: visible.title.clone(),
             scroll: visible.scroll,
             mouse_reporting: visible.mouse_reporting,
+            pictures: visible.pictures.clone(),
         };
         scroll_terminal(terminal, true, u16::MAX)?;
         Ok(Self {
@@ -417,7 +427,7 @@ impl PagedCensus {
 
     pub(super) fn advance(
         &mut self,
-        terminal: &mut sheprd_core_client::CoreTerminal,
+        terminal: &mut impl CensusTerminal,
         updates: Vec<sheprd_backend::SurfaceUpdate>,
     ) -> Result<Option<(super::screen::Screen, CensusResult)>> {
         use sheprd_backend::SurfaceUpdate;
@@ -484,7 +494,7 @@ impl PagedCensus {
         self.expected_offset
     }
 
-    pub(super) fn cancel(&mut self, terminal: &mut sheprd_core_client::CoreTerminal) -> Result<()> {
+    pub(super) fn cancel(&mut self, terminal: &mut impl CensusTerminal) -> Result<()> {
         self.restore(terminal, Err("census cancelled"))?;
         self.deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         Ok(())
@@ -492,7 +502,7 @@ impl PagedCensus {
 
     fn restore(
         &mut self,
-        terminal: &mut sheprd_core_client::CoreTerminal,
+        terminal: &mut impl CensusTerminal,
         result: std::result::Result<CensusResult, &'static str>,
     ) -> Result<()> {
         // Input changes the emulator synchronously; its next damage update can
@@ -514,14 +524,8 @@ impl PagedCensus {
     }
 }
 
-fn scroll_terminal(
-    terminal: &mut sheprd_core_client::CoreTerminal,
-    up: bool,
-    lines: u16,
-) -> Result<()> {
-    use sheprd_backend::{
-        ClientMouseKind, ClientMousePosition, ClientPaneInputEvent, Terminal as _,
-    };
+fn scroll_terminal(terminal: &mut impl CensusTerminal, up: bool, lines: u16) -> Result<()> {
+    use sheprd_backend::{ClientMouseKind, ClientMousePosition, ClientPaneInputEvent};
     terminal.input(&ClientPaneInputEvent::Mouse {
         kind: if up {
             ClientMouseKind::ScrollUp

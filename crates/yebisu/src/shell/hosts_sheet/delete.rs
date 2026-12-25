@@ -131,16 +131,6 @@ impl Swipes {
     }
 }
 
-/// After a sideways pan ends, a row more than half open opens fully and
-/// any other closes. `offset` is the row's scroll (0 closed, `-width` open).
-pub(crate) fn settle(offset: f32, width: f32) -> f32 {
-    if width > 0. && offset < -width / 2. {
-        -width
-    } else {
-        0.
-    }
-}
-
 fn disconnect(view: &mut TerminalView) {
     view.core.take();
     view.link.pause();
@@ -220,6 +210,8 @@ impl Smoke {
     /// it. A shown terminal of it gives way to the next saved host, or, with
     /// none left (or when it was not on screen), to no terminal at all.
     pub(crate) fn forget_host_connections(&mut self, host: &str, cx: &mut Context<Self>) {
+        // While its connections still say which machine it is.
+        self.hand_inbox_on(host, cx);
         if self.terminal.reconnect.target == host {
             let index = self.setup.hosts.iter().position(|saved| saved == host);
             let remaining: Vec<String> = self
@@ -248,7 +240,9 @@ impl Smoke {
             disconnect(&mut view);
         }
         self.shell.herdr2.forget_host(host);
+        self.shell.hosts_sheet.states.forget(host);
         self.forget_sidebar_host(host, cx);
+        self.forget_hidden_spaces(host, cx);
         cx.notify();
     }
 

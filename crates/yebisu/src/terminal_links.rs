@@ -13,21 +13,62 @@
 //! and the panes run elsewhere, so those are refused here.
 use crate::terminal::{HIDDEN, in_rect};
 use sheprd_client::protocol::{CellData, FrameData, PaneSurfaceFrame};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
+mod copy;
 mod hover;
-mod menu;
+mod list;
+pub(crate) mod localhost;
+pub(crate) mod menu;
 mod open;
 mod plain;
+mod preview;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod qa;
 pub(crate) mod resolve;
+mod terminal;
 pub(crate) mod touch;
 mod wrap;
 
+use wrap::Joins;
+
 use crate::handoff::cells::continuations;
+pub(crate) use copy::{all_shown, percent_decoded};
 pub(crate) use hover::Hover;
+pub(crate) use list::ScreenLink;
 pub(crate) use touch::UrlActions;
+
+/// `value` when it is a web address a tap may open: the check every link of
+/// a pane passes, for text that names its addresses in another way.
+pub(crate) fn web_address(value: &str) -> Option<String> {
+    plain::web(value)
+}
+
+/// What the link `url` in a mod's text opens, with the refusals of a link in
+/// a pane.
+fn named_target(url: &str) -> Target {
+    plain::web(url).map_or(Target::Refused(Refusal::Malformed), plain::target)
+}
+
+/// The web address `text` starts with, read as in a pane, but ended by the
+/// signs of formatted text too.
+pub(crate) fn web_token(text: &str) -> Option<&str> {
+    let after = text
+        .strip_prefix("http://")
+        .or_else(|| text.strip_prefix("https://"))?;
+    let head = text.get(..text.floor_char_boundary(plain::MAX_URL_BYTES))?;
+    // Its host first: a text of many addresses without one is not read to
+    // the end again for each of them.
+    let start = text.len() - after.len();
+    let host = head.get(start..)?.find(['/', '?', '#']);
+    plain::host(host.map_or(head, |at| head.get(..start + at).unwrap_or(head)))?;
+    let ends = |c: char| plain::separates(c) || matches!(c, '*' | ']' | '|');
+    let head = head.split(ends).next()?;
+    let (range, _) = plain::plain_url(head, 0)?;
+    let address = head.get(range)?;
+    plain::web(address)?;
+    text.starts_with(address).then_some(address)
+}
 
 /// The most bytes of text read around a press, as in the fork.
 const MAX_ROW_BYTES: usize = 32768;
@@ -48,6 +89,9 @@ pub(crate) const UNMARKED: u16 = 1 << 15;
 pub(crate) enum Target {
     /// An `http` or `https` address with a host, exactly as shown or named.
     Web(String),
+    /// The address of another live Herdr 2 terminal of this host
+    /// (`terminal.rs`); reading a frame alone never gives it.
+    Terminal(String),
     /// A link that opens nothing here, and why.
     Refused(Refusal),
 }
@@ -59,6 +103,8 @@ pub(crate) enum Refusal {
     Scheme(String),
     /// A file path, or a `file:` address: the file is on the pane's host.
     Path,
+    /// A web address with a user name or password before its host.
+    Credentials,
     /// An explicit hyperlink whose target is no address this client reads.
     Malformed,
     /// A web address at a row edge whose end nothing proves: a Herdr 1
@@ -82,6 +128,9 @@ impl Refusal {
                 format!("Not opened: {scheme}: link · only http and https addresses open")
             }
             Self::Path => "Not opened: a file path is on the host · only web addresses open".into(),
+            Self::Credentials => {
+                "Not opened: the address has a user name or password in it".into()
+            }
             Self::Malformed => "Not opened: the link names no web address".into(),
             Self::Unproven => {
                 "Not opened: the address meets the line edge and may go on · Herdr cannot say where it ends".into()
@@ -103,7 +152,7 @@ pub(crate) struct Link {
     /// The rows below `row` that a wrapped link goes on to, with the columns
     /// it covers on each; empty for a link on one row.
     pub(crate) continued: Vec<(u16, Range<u16>)>,
-    /// Whether this web address meets a row edge where the terminal may have
+    /// Whether this address or path meets a row edge where the terminal may have
     /// wrapped it: read across rows, or running into the right edge of a row
     /// whose next row could go on with it. A Herdr 1 surface carries no
     /// soft-wrap flag, so there such an address is only a candidate and opens
@@ -112,6 +161,11 @@ pub(crate) struct Link {
     /// wrap or a line end; only what the mark cannot settle stays a
     /// candidate there (`wrap`).
     pub(crate) unproven: bool,
+    /// Whether the rows of this path were joined although the emulator marks
+    /// no wrap (`broken_path`): good enough to name it, not to copy it. Where
+    /// the frame shows that its program did not break the line, the path ends
+    /// at the edge and is no guess.
+    pub(crate) guessed: bool,
 }
 
 impl Link {
@@ -145,6 +199,20 @@ fn pane_area(
         rect.x..rect.x.saturating_add(rect.width),
         rect.y..rect.y.saturating_add(rect.height),
     ))
+}
+
+/// The columns of the pane at frame cell (`column`, `row`) and the rows of the
+/// line there, joined where the terminal wrapped it; `marked` as for
+/// `pane_link_at`.
+pub(crate) fn pane_line_at(
+    surface: &PaneSurfaceFrame,
+    column: u16,
+    row: u16,
+    marked: bool,
+) -> Option<(Range<u16>, RangeInclusive<u16>)> {
+    let (columns, rows) = pane_area(surface, column, row)?;
+    let area = wrap::Area::new(&surface.frame, columns.clone(), rows, Joins::of(marked));
+    Some((columns, area.line(row)))
 }
 
 /// The link of either kind, explicit or read from the text, at frame cell
@@ -212,7 +280,13 @@ fn link_cell(
 /// What an explicit hyperlink's target points at.
 fn explicit_target(destination: &str) -> Target {
     if let Some(url) = plain::web(destination) {
-        return Target::Web(url);
+        return plain::target(url);
+    }
+    // Neither a drive letter nor the name in `main.rs:12:5` is a scheme.
+    if (plain::windows_path(destination) && !destination.chars().any(char::is_control))
+        || plain::file_position(destination)
+    {
+        return Target::Refused(Refusal::Path);
     }
     match plain::scheme(destination) {
         Some(scheme) if scheme.eq_ignore_ascii_case("file") => Target::Refused(Refusal::Path),
@@ -268,9 +342,37 @@ fn frame_link(
             columns: span(first..last + 1),
             continued: Vec::new(),
             unproven: false,
+            guessed: false,
         });
     }
-    text_link(frame, (row, source), columns, rows, marked)
+    text_link(frame, (row, source), columns, rows, Joins::of(marked))
+}
+
+/// The path around cell `source` of `row` when it fills its row and may go on
+/// at the start of the next one, where only its program can have broken it
+/// (`Joins::Program`). Its first row must already look like part of a path.
+fn broken_path(
+    frame: &FrameData,
+    at: (u16, usize),
+    columns: &Range<u16>,
+    rows: &Range<u16>,
+) -> Option<Link> {
+    let link = text_link(frame, at, columns.clone(), rows.clone(), Joins::Program)?;
+    let first = usize::from(link.row) * usize::from(frame.width);
+    let begun = frame
+        .cells
+        .get(first + usize::from(link.columns.start)..first + usize::from(link.columns.end))?
+        .iter()
+        .any(|cell| matches!(shown(cell), "/" | "\\"));
+    // Rows that the emulator wrapped are no guess.
+    let area = wrap::Area::new(frame, columns.clone(), rows.clone(), Joins::Marks);
+    let broken = !link.continued.is_empty() && !area.wraps(link.row);
+    (link.target == Target::Refused(Refusal::Path) && broken && begun).then_some(Link {
+        // The emulator did say that it wrapped none of these rows.
+        unproven: false,
+        guessed: true,
+        ..link
+    })
 }
 
 /// The address or word read from the text around cell `source` of `row`.
@@ -279,21 +381,34 @@ fn text_link(
     (row, source): (u16, usize),
     columns: Range<u16>,
     rows: Range<u16>,
-    marked: bool,
+    joins: Joins,
 ) -> Option<Link> {
     // Most rows end their line before the right edge and are read alone;
     // an address that runs into the edge, or starts a row under one that
     // does, is read with the rows it may span, as one line.
-    let area = wrap::Area::new(frame, columns.clone(), rows.clone(), marked);
+    let area = wrap::Area::new(frame, columns.clone(), rows.clone(), joins);
     let lines = area.around(row, source);
     let run = area.read(lines.rows.clone())?;
-    let found = plain::read(&run.text, run.start_of(row, source)?)?;
+    let found = plain::read(&run.text, run.start_of(row, source)?);
     let proven = area.marks(&lines.rows);
+    // A program that breaks its own lines cuts a path without a mark. A path
+    // opens nothing, so the guess only decides what is named; an address
+    // never goes on without a mark.
+    if proven
+        && joins == Joins::Marks
+        && found
+            .as_ref()
+            .is_none_or(|found| found.target == Target::Refused(Refusal::Path))
+        && let Some(path) = broken_path(frame, (row, source), &columns, &rows)
+    {
+        return Some(path);
+    }
+    let found = found?;
     // An address that starts the pane's first row may go on from the row
     // above, which the frame does not show: marks or not, it is read as a
     // frame without them reads it (owner decision Q1-B on #141).
     if proven && *lines.rows.start() == rows.start && found.range.start == 0 {
-        return text_link(frame, (row, source), columns, rows, false);
+        return text_link(frame, (row, source), columns, rows, Joins::Look);
     }
     let segments = run.segments(&found.range);
     // The address may go on past what was read: to the right edge of a row
@@ -302,8 +417,7 @@ fn text_link(
     // may not have wrapped; with them, every edge read was a proven wrap.
     let edge = found.open && !area.ends_line(*lines.rows.end());
     let cut = found.range.start == 0 && lines.cut_above;
-    let unproven =
-        matches!(found.target, Target::Web(_)) && (edge || cut || (!proven && segments.len() > 1));
+    let unproven = edge || cut || (!proven && segments.len() > 1);
     let mut segments = segments.into_iter();
     let (row, columns) = segments.next()?;
     Some(Link {
@@ -312,6 +426,7 @@ fn text_link(
         columns,
         continued: segments.collect(),
         unproven,
+        guessed: false,
     })
 }
 

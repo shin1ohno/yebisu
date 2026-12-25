@@ -5,8 +5,12 @@ use crate::{
 };
 use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*, rgb};
 
+#[path = "handoff_view/copy_on_lift.rs"]
+mod copy_on_lift;
 #[path = "handoff_view/hold_selection.rs"]
 mod hold_selection;
+#[path = "handoff_view/pane_tap.rs"]
+mod pane_tap;
 #[path = "handoff_view/touch_selection.rs"]
 pub(crate) mod touch_selection;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
@@ -35,24 +39,22 @@ impl Smoke {
         } else {
             None
         };
-        self.handoff.sync(stamp);
+        self.sync_stamp(stamp);
         let touch_dragging = self.handoff.touch_owner.is_some();
         let Some(selection) = self.handoff.selection.as_mut() else {
             return;
         };
-        let frame = self.terminal.live.surface.as_ref().map(|surface| {
-            surface
-                .popup
-                .as_ref()
-                .map(|p| &p.frame)
-                .unwrap_or(&surface.frame)
+        let shape = self.terminal.shape;
+        let shown = self.terminal.live.surface.as_ref().map(|surface| {
+            let popup = surface.popup.as_ref();
+            (popup.map_or(&surface.frame, |p| &p.frame), surface)
         });
-        match frame {
-            Some(frame) if frame == selection.frame.as_ref() => {}
+        match shown {
+            Some((frame, _)) if frame == selection.frame.as_ref() => {}
             // Keep an established (or pointer) selection when output elsewhere
             // leaves its cells unchanged, while dropping an active touch-drag
             // stream on any frame change.
-            Some(frame) if !touch_dragging && selection.shown_in(frame) => {
+            Some((frame, surface)) if !touch_dragging && shape.shown_in(selection, surface) => {
                 selection.frame = std::sync::Arc::new(frame.clone());
             }
             _ => {
@@ -69,9 +71,8 @@ impl Smoke {
     }
     fn copy_selection_with(&mut self, join_wrapped: bool, cx: &mut Context<Self>) {
         self.sync_handoff();
-        if let Some(text) = self.handoff.selection.as_ref().and_then(|selection| {
-            selection.surface_text(self.terminal.live.surface.as_ref()?, join_wrapped)
-        }) {
+        let selection = self.copyable_selection();
+        if let Some(text) = selection.and_then(|s| self.selection_text(s, join_wrapped)) {
             #[cfg(test)]
             {
                 self.handoff.clipboard_writes += 1;
@@ -84,29 +85,34 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn start_paste(&mut self, image_only: bool, cx: &mut Context<Self>) {
-        self.input_transition(|this| this.start_paste_inner(image_only, cx))
+        // What was said about the paste before is not about this one.
+        self.paste_notice = None;
+        self.input_transition(|this| {
+            if !this.paste_behind_resize(image_only, cx) {
+                this.start_paste_inner(image_only, cx);
+            }
+        })
     }
     fn start_paste_inner(&mut self, image_only: bool, cx: &mut Context<Self>) {
         self.refresh_terminal_input();
         self.sync_handoff();
         let Some(stamp) = self.handoff.stamp.clone() else {
-            return;
+            return self.refuse_paste(crate::paste_notice::NO_INPUT, cx);
         };
         // One preparation at a time: cancelled workers keep their slot until exit.
-        if self
-            .handoff
-            .core_ticket
-            .as_ref()
-            .is_some_and(|ticket| !ticket.is_finished())
-            || self.handoff.workers != 0
-            || self
-                .handoff
-                .cancellation
-                .as_ref()
-                .is_some_and(|c| !c.is_finished())
-            || !self.terminal.input.ready
-        {
+        let ticket = self.handoff.core_ticket.as_ref();
+        let upload = self.handoff.cancellation.as_ref();
+        let unfinished = self.handoff.workers != 0
+            || ticket.is_some_and(|ticket| !ticket.is_finished())
+            || upload.is_some_and(|upload| !upload.is_finished());
+        if unfinished || self.terminal.input.holds_back() {
             self.terminal.live.status = "Paste refused: preparation busy or frame pending".into();
+            let reason = if unfinished {
+                "Paste refused: the one before is not finished"
+            } else {
+                "Paste refused: the terminal is not ready"
+            };
+            self.refuse_paste(reason, cx);
             self.handoff.refused_tail = self.handoff.preparing;
             cx.notify();
             return;
@@ -117,6 +123,7 @@ impl Smoke {
         // Explicit Paste resumes input (docs/p8-contract.md, settled P8).
         self.terminal.input.fresh_gesture();
         self.flush_terminal();
+        self.shell.resume_offer.begun(&stamp.destination);
         if self.terminal.core_mode {
             self.paste_core(stamp.destination, image_only, cx);
             return;
@@ -130,11 +137,12 @@ impl Smoke {
             }
         };
         let Some(handle) = self.terminal.link.handle.as_ref() else {
-            return;
+            return self.refuse_paste("Paste failed: connection lost", cx);
         };
         let upload = match handle.reserve_clipboard_input(&stamp.destination.boot, target) {
             Ok(upload) => upload,
             Err(e) => {
+                self.refuse_paste(&e.to_string(), cx);
                 self.terminal.live.status = e.to_string();
                 cx.notify();
                 return;
@@ -150,7 +158,7 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        let payload = crate::handoff_clipboard::read(image_only, cx);
+        let payload = crate::terminal_controls::clipboard::read(image_only, cx);
         #[cfg(test)]
         let publication_gate = self.handoff.publication_gate.take();
         let work = cx.background_executor().spawn(async move {
@@ -209,6 +217,10 @@ impl Smoke {
                 cx.notify();
                 this.sync_handoff();
                 if this.handoff.serial != serial {
+                    // One that had gone out before is no news.
+                    if result.is_err() {
+                        this.refuse_paste(crate::clipboard_file::CANCELLED, cx);
+                    }
                     return;
                 }
                 this.handoff.preparing = false;
@@ -222,8 +234,10 @@ impl Smoke {
                         }
                     }
                     Err(e) => {
+                        let error = crate::core_paste_view::paste_error(e);
+                        this.refuse_paste(&error, cx);
                         this.handoff.cancel();
-                        this.terminal.live.status = e.to_string();
+                        this.terminal.live.status = error;
                     }
                 }
             });
@@ -237,7 +251,7 @@ impl Smoke {
     fn toggle_selection_inner(&mut self) {
         self.handoff.passive_highlight = false;
         self.handoff.select_mode ^= true;
-        self.handoff.cancel();
+        self.handoff.yield_to_touch();
         self.terminal.input.detach();
         if !self.handoff.select_mode {
             self.handoff.selection = None;
@@ -264,7 +278,11 @@ impl Smoke {
             self.handoff.selection = None;
         }
         self.sync_handoff();
+        let tap = !self.handoff.select_mode && event.click_count < 2;
         if !self.terminal.geometry.contains(event.position) {
+            if tap {
+                self.focus_pane_at(event.position, window, cx);
+            }
             return;
         }
         self.terminal_focus.focus(window, cx);
@@ -273,13 +291,18 @@ impl Smoke {
             && (self.handoff.select_mode || self.handoff.drag_select || event.click_count >= 2)
         {
             let Some(cell) = self.selection_cell(event.position, None) else {
+                // A pane's name or padding holds no cell, so no selection
+                // starts there and the press is a tap already.
+                if tap {
+                    self.focus_pane_at(event.position, window, cx);
+                }
                 return;
             };
             // With Start: Drag (the default) every press starts a selection.
             // A press released on its own cell without Select is a tap, which
             // the status line asks for: selection_up turns it into typing.
-            self.handoff.tap_to_type = !self.handoff.select_mode && event.click_count < 2;
-            self.handoff.cancel();
+            self.handoff.tap_to_type = tap;
+            self.handoff.yield_to_touch();
             self.terminal.input.detach();
             let Some(surface) = &self.terminal.live.surface else {
                 return;
@@ -300,7 +323,10 @@ impl Smoke {
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            window.request_virtual_keyboard();
+            self.request_terminal_keyboard(window, "terminal-tap");
+            if tap {
+                self.focus_pane_at(event.position, window, cx);
+            }
         }
         cx.notify();
     }
@@ -352,19 +378,23 @@ impl Smoke {
         }
         selection.dragging = false;
         let single = selection.anchor == selection.end;
+        let cell = selection.anchor;
         if tap && single && !self.handoff.select_mode {
             // SH1-156: a tap must not leave a selection that blocks typing.
-            // Its one cell stays as a passive, copyable highlight (the "Keep
-            // highlight" state); input resumes as after a tap with Start:
+            // Its one cell stays as a passive highlight that Copy leaves alone
+            // (terminal_view/pointer_selection.rs); input resumes as after a tap with Start:
             // Select, and UIKit is asked for the text responder again.
             self.handoff.passive_highlight = true;
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
             }
-            window.request_virtual_keyboard();
+            self.request_terminal_keyboard(window, "terminal-tap");
+            if self.focus_pane_of(cell, cx) {
+                return;
+            }
         }
         if self.handoff.copy_on_select {
-            self.copy_selection(cx);
+            self.copy_on_lift(window, cx);
         }
         cx.notify();
     }
@@ -510,6 +540,18 @@ mod touch_selection_matrix_tests;
 #[path = "handoff_view/touch_selection_scroll_tests.rs"]
 mod touch_selection_scroll_tests;
 
+#[cfg(test)]
+#[path = "handoff_view/multi_tap_tests.rs"]
+mod multi_tap_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/popup_selection_tests.rs"]
+mod popup_selection_tests;
+
+#[cfg(test)]
+#[path = "handoff_view/keyboard_return_tests.rs"]
+mod keyboard_return_tests;
+
 // mutants::with is a host-test seam (hosts/mutants.rs).
 #[cfg(all(test, not(target_os = "ios")))]
 #[path = "handoff_view/hold_selection_tests.rs"]
@@ -522,3 +564,8 @@ mod hold_menu_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 #[path = "handoff_view/selection_menu_tests.rs"]
 mod selection_menu_tests;
+
+// The grace seams are for host tests (grace_seams.rs).
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "handoff_view/away_selection_tests.rs"]
+mod away_selection_tests;

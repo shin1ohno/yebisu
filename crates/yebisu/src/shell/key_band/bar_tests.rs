@@ -7,7 +7,7 @@ use crate::mock_peer;
 use gpui::{ClipboardItem, TestAppContext, VisualTestContext, size};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 
-fn down(code: ClientKeyCode, modifiers: u8) -> ClientPaneInputEvent {
+pub(crate) fn down(code: ClientKeyCode, modifiers: u8) -> ClientPaneInputEvent {
     ClientPaneInputEvent::Key {
         code,
         modifiers,
@@ -35,7 +35,10 @@ fn press(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext, name: &str) {
     cx.run_until_parked();
 }
 
-fn selected(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+pub(super) fn selected(
+    view: &gpui::Entity<Smoke>,
+    cx: &mut VisualTestContext,
+) -> Vec<&'static str> {
     view.read_with(cx, |app, _| {
         app.keyboard_bar_model()
             .map(bar::Model::selected)
@@ -43,7 +46,7 @@ fn selected(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<&'sta
     })
 }
 
-fn docked_terminal(
+pub(crate) fn docked_terminal(
     cx: &mut TestAppContext,
 ) -> (
     gpui::Entity<Smoke>,
@@ -174,6 +177,8 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
         }
     });
     cx.run_until_parked();
+    // The window can ask for a frame of another size meanwhile.
+    wait_for_terminal(&view, cx);
     cx.update(|window, cx| {
         view.read_with(cx, |app, _| {
             assert!(
@@ -214,4 +219,22 @@ fn the_latch_survives_on_the_bar_and_ends_with_the_keyboard(cx: &mut TestAppCont
     // A hardware keyboard alone shows no keys: the latch is spent.
     set_insets(&view, cx, 498., true);
     assert!(!view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
+}
+
+/// App Store review 8465547869: nano's Save (Control-O) and Exit (Control-X)
+/// from the software keyboard, with the bar's ctrl before each letter.
+#[gpui::test]
+fn review_8465547869_nano_saves_and_exits_from_the_software_keyboard(cx: &mut TestAppContext) {
+    let (view, cx, replies) = docked_terminal(cx);
+    for letter in ['o', 'x'] {
+        press(&view, cx, "ctrl");
+        cx.simulate_input(&letter.to_string());
+        assert_eq!(received(&replies), down(ClientKeyCode::Char(letter), 2));
+        // One letter spends ctrl: the next is text for the editor.
+        cx.simulate_input(&letter.to_string());
+        assert_eq!(
+            received(&replies),
+            ClientPaneInputEvent::TextCommit(letter.to_string())
+        );
+    }
 }

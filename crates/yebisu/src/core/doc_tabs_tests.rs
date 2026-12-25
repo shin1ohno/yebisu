@@ -5,7 +5,7 @@
 use super::{
     DocRows,
     doc_tabs::DocTabs,
-    herdr_doc::parse_view,
+    herdr_doc::{Applied, Intent, apply, check_write, parse_view},
     herdr_doc_sync::{DocSnapshot, Read},
     pane_tree::Axis,
     store::{self, DocView, Saved, Tab, Workspace},
@@ -378,7 +378,7 @@ fn doc_view_round_trips_through_the_file() {
             space: Some(B1.into()),
             tabs: BTreeMap::from([(B1.to_owned(), "tbx".to_owned())]),
         },
-        migrated: None,
+        ..Workspace::default()
     };
     store::save_workspace(Some(&root), "pro-dev", "default", &workspace)
         .unwrap_or_else(|e| panic!("save: {e}"));
@@ -453,4 +453,359 @@ fn a_document_tab_of_any_terminal_tree_splits_and_a_protected_one_does_not() {
         doc.take(snapshot(&value, &["t1", "t2"]), &mut workspace);
         assert!(doc.split_spawn(&workspace).is_err(), "{value}");
     }
+}
+
+/// A new tab the document does not have yet: reads until then keep drawing
+/// the tab it was opened from, and the new tab once it is there.
+#[test]
+fn issue_1536_a_new_tab_on_its_way_leaves_its_opener_drawn() {
+    let live = ["t1", "t2"];
+    let value = fixture!("two-spaces");
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&value, &live), &mut workspace);
+    workspace.active = 1;
+    doc.opened("tbnew", &workspace);
+    workspace.doc_view.tabs.insert(B1.into(), "tbnew".into());
+    doc.take(snapshot(&value, &live), &mut workspace);
+    assert_eq!(workspace.active, 1, "the opener stays");
+    let mut added = value;
+    let mut tab = added["spaces"][0]["tabs"][1].clone();
+    tab["id"] = "tbnew".into();
+    tab["root"]["id"] = "tbnew".into();
+    tab["root"]["children"][0]["id"] = "pnew".into();
+    tab["root"]["children"][0]["content"]["terminal"] = "t3".into();
+    if let Some(tabs) = added["spaces"][0]["tabs"].as_array_mut() {
+        tabs.push(tab);
+    }
+    doc.take(snapshot(&added, &["t1", "t2", "t3"]), &mut workspace);
+    assert_eq!(workspace.active, 2, "the new tab once it is there");
+}
+
+/// herdr-app #1392: an agent adds a worker pane to the tab on screen. The
+/// focus stays on the terminal the user types to, wherever it now is.
+#[test]
+fn issue_1392_a_pane_added_elsewhere_keeps_the_focused_terminal() {
+    let value = fixture!("tree-three-panes");
+    let focused = |workspace: &Workspace| {
+        let layout = &workspace.tabs[0].layout;
+        (layout.ids[layout.active].as_str().to_owned(), layout.zoomed)
+    };
+    // Live before, focused; live after, focused then, still zoomed.
+    type Case = (&'static [&'static str], usize, &'static [&'static str]);
+    let cases: [(Case, &str, bool); 5] = [
+        ((&["t1", "t2"], 1, &["t1", "t2", "t3"]), "t2", true),
+        ((&["t2", "t3"], 1, &["t1", "t2", "t3"]), "t3", true),
+        ((&["t1", "t2", "t3"], 1, &["t2", "t3"]), "t2", true),
+        // The focused pane itself went: the pane in its place, and the
+        // panes it hid are drawn again.
+        ((&["t1", "t2", "t3"], 1, &["t1", "t3"]), "t3", false),
+        ((&["t1", "t2", "t3"], 2, &["t1", "t2"]), "t2", false),
+    ];
+    for ((before, active, after), want, zoomed) in cases {
+        let mut workspace = Workspace::default();
+        let mut doc = DocTabs::default();
+        doc.take(snapshot(&value, before), &mut workspace);
+        workspace.tabs[0].layout.active = active;
+        workspace.tabs[0].layout.zoomed = true;
+        doc.take(snapshot(&value, after), &mut workspace);
+        assert_eq!(drawn(&workspace), [pair("1", after)]);
+        assert_eq!(
+            focused(&workspace),
+            (want.to_owned(), zoomed),
+            "{before:?} at {active}, then {after:?}"
+        );
+    }
+}
+
+/// Space `A` twice, first without a name, as in herdr-app #1560.
+fn twins() -> Value {
+    let block = |tab: &str, t: &str| {
+        serde_json::json!({"id": tab, "name": "", "root": {"id": tab, "type": "row",
+            "children": [{"id": format!("p{tab}"), "type": "block",
+                "content": {"terminal": t}}]}})
+    };
+    serde_json::json!({"spaces": [
+        {"id": "A", "name": "", "folder": "/w/alpha", "tabs": [block("tba", "t1")]},
+        {"id": "B", "name": "beta", "folder": "/w/beta", "tabs": [block("tbb", "t2")]},
+        {"id": "A", "name": "api", "folder": "/w/alpha",
+            "tabs": [block("tba", "t1"), block("tbc", "t3")]}
+    ]})
+}
+
+fn changed(value: &Value, intent: &Intent) -> Value {
+    match apply(value, intent) {
+        Ok(Applied::Changed(next)) => {
+            check_write(value, &next, intent).unwrap_or_else(|e| panic!("{intent:?}: {e}"));
+            next
+        }
+        other => panic!("{intent:?}: {other:?}"),
+    }
+}
+
+/// herdr-app #1560: a document that holds a space twice shows it once, with
+/// its name and every tab either copy has.
+#[test]
+fn issue_1560_a_space_the_document_holds_twice_shows_once() {
+    let mut workspace = Workspace::default();
+    workspace.doc_view.space = Some("A".into());
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&twins(), &["t1", "t2", "t3"]), &mut workspace);
+    let catalog = doc.catalog(&workspace).unwrap_or_else(|| panic!("catalog"));
+    let selected = catalog.selected.clone();
+    assert_eq!(selected.as_deref(), Some("A"));
+    let DocRows::Readable(spaces) = catalog.state else {
+        panic!("readable");
+    };
+    let rows = spaces
+        .iter()
+        .map(|s| (s.id.as_str(), s.name.as_str(), s.tabs.len()))
+        .collect::<Vec<_>>();
+    assert_eq!(rows, [("A", "api", 2), ("B", "beta", 1)]);
+    let current = spaces.iter().filter(|s| Some(&s.id) == selected.as_ref());
+    assert_eq!(current.count(), 1);
+    assert_eq!(drawn(&workspace), [pair("1", &["t1"]), pair("2", &["t3"])]);
+}
+
+/// herdr-app #1560: what the user does to that one row happens to every
+/// copy, and to nothing else in the document.
+#[test]
+fn issue_1560_rename_and_close_reach_every_copy_of_a_space() {
+    let before = twins();
+    let ids = |value: &Value| {
+        let spaces = value["spaces"].as_array().cloned().unwrap_or_default();
+        spaces.iter().map(|s| s["id"].clone()).collect::<Vec<_>>()
+    };
+    let closed = changed(&before, &Intent::RemoveSpace { id: "A".into() });
+    assert_eq!(ids(&closed), ["B"], "a copy outlived Close Space");
+    assert_eq!(closed["spaces"][0], before["spaces"][1]);
+    // One copy more or less gone than the intent's is refused.
+    let mut one = before.clone();
+    if let Some(spaces) = one["spaces"].as_array_mut() {
+        spaces.remove(0);
+    }
+    assert!(check_write(&before, &one, &Intent::RemoveSpace { id: "A".into() }).is_err());
+    let rename = Intent::RenameSpace {
+        id: "A".into(),
+        name: "ship".into(),
+    };
+    let renamed = changed(&before, &rename);
+    assert_eq!(renamed["spaces"][0]["name"], "ship");
+    assert_eq!(renamed["spaces"][2]["name"], "ship");
+    assert_eq!(renamed["spaces"][1], before["spaces"][1]);
+    assert!(matches!(apply(&renamed, &rename), Ok(Applied::Unchanged)));
+    let tab = Intent::RenameTab {
+        id: "tba".into(),
+        name: "logs".into(),
+    };
+    let renamed = changed(&before, &tab);
+    assert_eq!(renamed["spaces"][0]["tabs"][0]["name"], "logs");
+    assert_eq!(renamed["spaces"][2]["tabs"][0]["name"], "logs");
+    // Ended panes leave the copy they were read in.
+    let prune = Intent::PruneSpace {
+        id: "A".into(),
+        space: before["spaces"][2].clone(),
+        ended: vec!["t1".into()],
+    };
+    let pruned = changed(&before, &prune);
+    assert_eq!(pruned["spaces"][0], before["spaces"][0]);
+    assert_eq!(pruned["spaces"][2]["tabs"][0]["id"], "tbc");
+}
+
+/// A document of live spaces, each one tab with one terminal.
+fn spaces(list: &[(&str, &str)]) -> DocSnapshot {
+    let spaces = list
+        .iter()
+        .map(|(space, terminal)| {
+            let tab = format!("tb-{space}");
+            serde_json::json!({"id": space, "name": space, "tabs": [{"id": tab, "root":
+                {"id": tab, "type": "row", "children": [{"id": format!("p-{space}"),
+                "type": "block", "content": {"terminal": terminal}}]}}]})
+        })
+        .collect::<Vec<_>>();
+    let live = list
+        .iter()
+        .map(|(_, terminal)| *terminal)
+        .collect::<Vec<_>>();
+    snapshot(&serde_json::json!({ "spaces": spaces }), &live)
+}
+
+fn shown(workspace: &Workspace) -> Option<&str> {
+    workspace.doc_view.space.as_deref()
+}
+
+const LOCAL: (&str, &str) = ("A", "t1");
+const BOX_1: (&str, &str) = ("B1", "box/t1");
+const BOX_2: (&str, &str) = ("B2", "box/t2");
+const BOX_3: (&str, &str) = ("B3", "box/t3");
+
+#[test]
+fn issue_467_closing_a_space_stays_on_its_machine() {
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(spaces(&[LOCAL, BOX_1, BOX_2]), &mut workspace);
+    doc.select(Some("B1".into()), &mut workspace);
+    doc.take(spaces(&[LOCAL, BOX_2]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("B2"));
+    assert_eq!(drawn(&workspace), [pair("1", &["box/t2"])]);
+    // The machine has no other space: back to this core's.
+    doc.take(spaces(&[LOCAL]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("A"));
+}
+
+#[test]
+fn issue_467_closing_a_space_goes_back_to_the_one_used_before() {
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    let all = [LOCAL, ("C", "t9"), BOX_1, BOX_2, BOX_3];
+    doc.take(spaces(&all), &mut workspace);
+    for space in ["C", "B3", "B1"] {
+        doc.select(Some(space.into()), &mut workspace);
+    }
+    // B2 is the neighbour, B3 was in use before.
+    doc.take(spaces(&[LOCAL, ("C", "t9"), BOX_2, BOX_3]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("B3"));
+    // The last one of a row takes the one before it.
+    doc.take(spaces(&[LOCAL, ("C", "t9"), BOX_2]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("B2"));
+    // Off the machine, the space used last there, not the first one.
+    doc.take(spaces(&[LOCAL, ("C", "t9")]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("C"));
+}
+
+#[test]
+fn issue_467_the_ipad_only_tabs_are_on_this_core() {
+    let mut workspace = Workspace {
+        tabs: vec![local("mine", &["t8"])],
+        ..Workspace::default()
+    };
+    let read = |list: &[(&str, &str)]| {
+        let mut read = spaces(list);
+        read.live.push("t8".into());
+        read
+    };
+    let mut doc = DocTabs::default();
+    doc.take(read(&[LOCAL, BOX_1, BOX_2]), &mut workspace);
+    doc.select(Some("B1".into()), &mut workspace);
+    // Another machine's space does not fall back to them while it has one...
+    doc.take(read(&[LOCAL, BOX_2]), &mut workspace);
+    assert_eq!(shown(&workspace), Some("B2"));
+    // ... and this core's space goes back to them, though B2 was used later.
+    doc.select(None, &mut workspace);
+    doc.select(Some("B2".into()), &mut workspace);
+    doc.select(Some("A".into()), &mut workspace);
+    doc.take(read(&[BOX_2]), &mut workspace);
+    assert_eq!(shown(&workspace), None);
+    assert_eq!(drawn(&workspace), [pair("mine", &["t8"])]);
+}
+
+#[test]
+fn issue_467_the_last_ipad_only_tab_closes_to_the_same_machine() {
+    let mut workspace = Workspace {
+        tabs: vec![local("mine", &["t8"])],
+        ..Workspace::default()
+    };
+    let read = |list: &[(&str, &str)], mine: bool| {
+        let mut read = spaces(list);
+        read.live.extend(mine.then(|| "t8".into()));
+        read
+    };
+    let all = [BOX_1, LOCAL, ("C", "t9"), BOX_2];
+    let mut doc = DocTabs::default();
+    doc.take(read(&all, true), &mut workspace);
+    for space in [Some("C"), Some("A"), Some("B2"), None] {
+        doc.select(space.map(str::to_owned), &mut workspace);
+    }
+    assert_eq!(drawn(&workspace), [pair("mine", &["t8"])]);
+    workspace.tabs.clear();
+    doc.take(read(&all, false), &mut workspace);
+    // Not B1, the document's first, nor B2, which was used later.
+    assert_eq!(shown(&workspace), Some("A"));
+}
+
+/// herdr-app #1423 in a shared document: the other pane of a zoomed tab ends.
+#[test]
+fn issue_1423_a_document_tab_with_one_pane_left_is_not_zoomed() {
+    let value = fixture!("tree-three-panes");
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(snapshot(&value, &["t1", "t2"]), &mut workspace);
+    workspace.tabs[0].layout.active = 0;
+    workspace.tabs[0].layout.zoomed = true;
+    doc.take(snapshot(&value, &["t1"]), &mut workspace);
+    assert!(!workspace.tabs[0].layout.zoomed);
+    // A pane that joins later is drawn beside it.
+    doc.take(snapshot(&value, &["t1", "t3"]), &mut workspace);
+    assert_eq!(drawn(&workspace), [pair("1", &["t1", "t3"])]);
+    assert!(!workspace.tabs[0].layout.zoomed);
+}
+
+#[test]
+fn issue_1883_a_document_tab_closed_here_stays_closed_until_it_is_opened() {
+    let mut value = fixture!("two-spaces");
+    let text = value.to_string().replace("\"t2\"", "\"box/t7\"");
+    value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let read = || snapshot(&value, &["t1", "box/t7"]);
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    doc.take(read(), &mut workspace);
+    assert_eq!(drawn(&workspace).len(), 2);
+    // Its machine did not confirm the close, so the document keeps the tab.
+    doc.closed_here("box/t7");
+    doc.take(read(), &mut workspace);
+    assert_eq!(drawn(&workspace), [pair("1", &["t1"])]);
+    assert!(doc.focus("box/t7", &mut workspace));
+    assert_eq!(
+        drawn(&workspace),
+        [pair("1", &["t1"]), pair("logs", &["box/t7"])]
+    );
+}
+
+/// herdr-app#447: spaces and tabs that another app makes, before or after the
+/// drawn ones, never move this iPad's choice.
+#[test]
+fn issue_447_what_another_app_adds_leaves_the_chosen_space_and_tab() {
+    let tab = |id: &str, terminal: &str| {
+        serde_json::json!({"id": id, "name": "", "root": {"id": id, "type": "row", "children": [
+            {"id": format!("p-{terminal}"), "type": "block", "content": {"terminal": terminal}}
+        ]}})
+    };
+    let mut workspace = Workspace::default();
+    let mut doc = DocTabs::default();
+    let mut value = fixture!("two-spaces");
+    let live = ["t1", "t2", "t30", "t40", "t41", "t42"];
+    doc.take(snapshot(&value, &live), &mut workspace);
+    // The second tab: a move to the first one is seen too.
+    workspace.active = 1;
+    doc.note_tab(&mut workspace);
+    let chosen = |workspace: &Workspace| {
+        let tab = workspace.tabs.get(workspace.active);
+        (
+            workspace.doc_view.space.clone(),
+            tab.map(|tab| tab.id.clone()),
+        )
+    };
+    let before = chosen(&workspace);
+    assert_eq!(before.0.as_deref(), Some(B1));
+
+    let add = |value: &mut Value, path: &str, at: usize, item: Value| {
+        let list = value.pointer_mut(path).and_then(Value::as_array_mut);
+        list.unwrap_or_else(|| panic!("{path}")).insert(at, item);
+    };
+    let third = serde_json::json!({"id": "spcc", "name": "Third", "tabs": [tab("tbcc", "t40")]});
+    // At the front, where a choice kept by its place would now point.
+    add(&mut value, "/spaces", 0, third);
+    add(&mut value, "/spaces/2/tabs", 1, tab("tbdd", "t41"));
+    doc.take(snapshot(&value, &live), &mut workspace);
+    assert_eq!(chosen(&workspace), before, "a new space took the screen");
+    assert_eq!(
+        drawn(&workspace),
+        [pair("1", &["t1"]), pair("logs", &["t2"])]
+    );
+
+    add(&mut value, "/spaces/1/tabs", 0, tab("tbee", "t42"));
+    doc.take(snapshot(&value, &live), &mut workspace);
+    assert_eq!(chosen(&workspace), before, "a new tab took the screen");
+    assert_eq!(workspace.tabs.len(), 3);
+    assert_eq!(workspace.active, 2);
 }

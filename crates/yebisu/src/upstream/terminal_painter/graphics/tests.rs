@@ -189,3 +189,110 @@ fn ordinary_text_and_unsupported_graphics_keep_font_shaping() {
         }
     }
 }
+
+/// Expo prints its QR code in sextants, which the bundled font lacks.
+#[test]
+fn issue_352_a_qr_code_of_sextants_is_drawn_whole() {
+    let cell = Bounds::new(point(px(0.), px(0.)), size(px(12.), px(30.)));
+    let centres = [
+        (3., 5.),
+        (9., 5.),
+        (3., 15.),
+        (9., 15.),
+        (3., 25.),
+        (9., 25.),
+    ];
+    let pattern = |code: u32| {
+        let ch = char::from_u32(code).unwrap_or_else(|| panic!("{code:x}"));
+        let drawn = rectangles(&ch.to_string(), cell, 2.);
+        centres.map(|(x, y)| covered(&drawn, x, y))
+    };
+    // U+1FB15 is BLOCK SEXTANT-1235, U+1FB00 -1 and U+1FB3B -23456.
+    assert_eq!(pattern(0x1fb15), [true, true, true, false, true, false]);
+    assert_eq!(pattern(0x1fb00), [true, false, false, false, false, false]);
+    assert_eq!(pattern(0x1fb3b), [false, true, true, true, true, true]);
+    // The block holds every other pattern once, in binary order; the half
+    // blocks, the full block and a space are the four it leaves out.
+    let bits =
+        |pattern: [bool; 6]| (0..6).fold(0_u8, |bits, at| bits | (u8::from(pattern[at]) << at));
+    let drawn = (0x1fb00..=0x1fb3b).map(|code| bits(pattern(code)));
+    let expected = (1..63).filter(|bits| ![0b01_0101, 0b10_1010].contains(bits));
+    assert!(drawn.eq(expected));
+}
+
+/// A QR code's dark modules have no light seams between cells or thirds.
+#[test]
+fn issue_352_sextants_meet_without_seams_at_fractional_sizes() {
+    for scale in [1., 1.5, 2., 3.] {
+        for (width, height) in [(8.4, 20.), (8.53, 20.7), (7.2, 17.)] {
+            let mut all = Vec::new();
+            for index in 0..4 {
+                let (column, row) = ((index % 2) as f32, (index / 2) as f32);
+                let cell = Bounds::new(
+                    point(px(3.27 + column * width), px(7.13 + row * height)),
+                    size(px(width), px(height)),
+                );
+                // 1234 over 56 fill the cell between them.
+                all.extend(rectangles("\u{1fb0e}", cell, scale));
+                all.extend(rectangles("\u{1fb2d}", cell, scale));
+            }
+            let device = |value: f32| (value * scale).round() as i32;
+            for y in device(7.13)..device(7.13 + 2. * height) {
+                for x in device(3.27)..device(3.27 + 2. * width) {
+                    let at = |value: i32| (value as f32 + 0.5) / scale;
+                    assert!(
+                        covered(&all, at(x), at(y)),
+                        "seam at {x}, {y}, scale {scale}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_eighth_blocks_fill_their_part_of_the_cell() {
+    let cell = Bounds::new(point(px(0.), px(0.)), size(px(16.), px(32.)));
+    for (symbol, [left, top, right, bottom]) in [
+        ("\u{1fb70}", [2., 0., 4., 32.]),
+        ("\u{1fb75}", [12., 0., 14., 32.]),
+        ("\u{1fb76}", [0., 4., 16., 8.]),
+        ("\u{1fb7b}", [0., 24., 16., 28.]),
+        ("\u{1fb82}", [0., 0., 16., 8.]),
+        ("\u{1fb86}", [0., 0., 16., 28.]),
+        ("\u{1fb87}", [12., 0., 16., 32.]),
+        ("\u{1fb8b}", [2., 0., 16., 32.]),
+    ] {
+        let expected = Bounds::from_corners(point(px(left), px(top)), point(px(right), px(bottom)));
+        assert_eq!(rectangles(symbol, cell, 2.), [expected], "{symbol}");
+    }
+    for font_drawn in ["\u{1fb3c}", "\u{1fb7c}", "\u{1fb8c}", "🚀"] {
+        assert!(Graphic::from_symbol(font_drawn).is_none(), "{font_drawn}");
+    }
+}
+
+/// herdr-app #241: rounded corners and dashed lines never take the square or
+/// solid quads of the character they resemble.
+#[test]
+fn issue_241_rounded_corners_and_dashed_lines_are_not_drawn_square_or_solid() {
+    for (symbols, twin) in [
+        ("╭", "┌"),
+        ("╮", "┐"),
+        ("╯", "┘"),
+        ("╰", "└"),
+        ("┄┈╌", "─"),
+        ("┅┉╍", "━"),
+        ("┆┊╎", "│"),
+        ("┇┋╏", "┃"),
+    ] {
+        assert!(matches!(
+            Graphic::from_symbol(twin),
+            Some(Graphic::Lines(_))
+        ));
+        for symbol in symbols.chars() {
+            // No quads stand in for it: the font draws its curve or its gaps.
+            let drawn = Graphic::from_symbol(&symbol.to_string());
+            assert!(drawn.is_none(), "{symbol} is drawn as {twin}");
+        }
+    }
+}

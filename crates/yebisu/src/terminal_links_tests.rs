@@ -7,20 +7,44 @@ use sheprd_client::protocol::{
 };
 use unicode_width::UnicodeWidthChar;
 
+#[path = "terminal_links_tests/copy.rs"]
+mod copy;
 #[path = "terminal_links_tests/core_open.rs"]
 mod core_open;
+#[path = "terminal_links_tests/file_position.rs"]
+mod file_position;
 #[path = "terminal_links_tests/gates.rs"]
 mod gates;
 #[path = "terminal_links_tests/hover.rs"]
 mod hover;
+#[path = "terminal_links_tests/list.rs"]
+mod list;
+#[path = "terminal_links_tests/localhost.rs"]
+mod localhost;
+#[path = "terminal_links_tests/long.rs"]
+mod long;
 #[path = "terminal_links_tests/marked.rs"]
 mod marked;
 #[path = "terminal_links_tests/menu.rs"]
 mod menu;
+#[path = "terminal_links_tests/mod_links.rs"]
+mod mod_links;
+#[path = "terminal_links_tests/paths.rs"]
+mod paths;
+#[path = "terminal_links_tests/picker.rs"]
+mod picker;
 #[path = "terminal_links_tests/resolve.rs"]
 mod resolve;
+#[path = "terminal_links_tests/resolve_busy.rs"]
+mod resolve_busy;
+#[path = "terminal_links_tests/resolve_end.rs"]
+mod resolve_end;
+#[path = "terminal_links_tests/shapes.rs"]
+mod shapes;
 #[path = "terminal_links_tests/tap.rs"]
 mod tap;
+#[path = "terminal_links_tests/terminal.rs"]
+mod terminal;
 #[path = "terminal_links_tests/touch.rs"]
 mod touch;
 #[path = "terminal_links_tests/touch_select.rs"]

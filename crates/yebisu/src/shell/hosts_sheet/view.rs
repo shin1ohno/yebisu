@@ -7,10 +7,11 @@ use super::{
     options_summary,
     options_view::fingerprint_intro,
 };
+use crate::input::LineEdit;
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
-    layout::SIDEBAR_WIDTH,
+    layout::{SIDEBAR_WIDTH, SidebarSide},
     settings::key_ops::State,
     setup::Job,
     shell::{
@@ -50,7 +51,7 @@ pub(super) const HOST_PLACEHOLDER: &str = "user@host[:port]";
 const ADD_HOST_LABEL: &str = "Add host";
 const HOST_OPEN_LABEL: &str = "Open";
 
-pub(super) fn button(
+pub(crate) fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     enabled: bool,
@@ -69,7 +70,7 @@ pub(super) fn button(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .rounded(px(radius::CONTROL))
+        .rounded(radius::of(radius::CONTROL))
         .bg(rgb(if primary && enabled {
             color::ACCENT
         } else {
@@ -162,6 +163,9 @@ impl Smoke {
         if self.terminal.open {
             return None;
         }
+        if self.setup.load_failed {
+            self.shell.hosts_sheet.auto_open_failed();
+        }
         let opened = self
             .shell
             .hosts_sheet
@@ -178,7 +182,8 @@ impl Smoke {
             .flex()
             .flex_col()
             .gap_1()
-            .p(px(metric::SMALL_INSET));
+            .p(px(metric::SMALL_INSET))
+            .children(self.hosts_load_failed("first-run-load-failed", "first-run-retry", cx));
         for (index, host) in hosts.into_iter().enumerate() {
             let target = host.clone();
             let label = self
@@ -198,14 +203,19 @@ impl Smoke {
                 })),
             );
         }
+        let side = self.look.sidebar_side;
         let sidebar = div()
+            .debug_selector(|| "first-run-sidebar".into())
             .w(px(sidebar_width))
             .h_full()
             .flex_shrink_0()
             .flex()
             .flex_col()
             .bg(rgb(color::SURFACE))
-            .border_r_1()
+            .map(|sidebar| match side {
+                SidebarSide::Left => sidebar.border_r_1(),
+                SidebarSide::Right => sidebar.border_l_1(),
+            })
             .border_color(rgb(color::RAISED))
             .child(
                 div()
@@ -245,6 +255,7 @@ impl Smoke {
                             }),
                         ),
                     )
+                    .child(self.first_run_demo(cx))
                     .child(self.settings_button(cx)),
             );
         Some(
@@ -252,6 +263,7 @@ impl Smoke {
                 .id("first-run")
                 .size_full()
                 .flex()
+                .when(side == SidebarSide::Right, |row| row.flex_row_reverse())
                 .bg(rgb(color::BACKGROUND))
                 .text_color(rgb(color::TEXT))
                 .track_focus(&self.focus)
@@ -327,7 +339,7 @@ impl Smoke {
                     .text_color(rgb(color::TEXT))
                     .border_1()
                     .border_color(rgb(color::RAISED))
-                    .rounded(px(radius::SHEET))
+                    .rounded(radius::of(radius::SHEET))
                     .shadow(vec![shadow::SHEET.box_shadow()])
                     .overflow_hidden()
                     .child(body),
@@ -358,7 +370,7 @@ impl Smoke {
             .into_any_element()
     }
 
-    fn hosts_key_line(&self) -> Option<&str> {
+    pub(super) fn hosts_key_line(&self) -> Option<&str> {
         if self.hosts_open_signing_in() {
             return None;
         }
@@ -399,7 +411,7 @@ impl Smoke {
                     .truncate()
                     .px(px(KEY_PADDING_X))
                     .py(px(KEY_PADDING_Y))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .border_1()
                     .border_color(rgb(color::RAISED))
                     .bg(rgb(color::BACKGROUND))
@@ -409,6 +421,12 @@ impl Smoke {
                     .child(key_text.to_owned())
                     .children(provider_mark),
             )
+            .children(self.new_key_notice().map(|notice| {
+                div()
+                    .id("device-key-new")
+                    .debug_selector(|| "device-key-new".into())
+                    .child(notice)
+            }))
             .child(
                 div()
                     .flex()
@@ -437,11 +455,7 @@ impl Smoke {
                                 KEY_COPY_LABEL,
                             )),
                     )
-                    .child(
-                        div()
-                            .text_color(rgb(color::MUTED))
-                            .child("Add it to ~/.ssh/authorized_keys on the host."),
-                    ),
+                    .children(self.setup_command(copy_enabled, cx)),
             )
             .when(key_needs_attention, |block| {
                 block.child(
@@ -456,6 +470,7 @@ impl Smoke {
     }
 
     fn hosts_list_sheet(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.ask_host_states(cx);
         let busy = self.setup.busy;
         let mut rows = div()
             .id("hosts-rows")
@@ -463,8 +478,14 @@ impl Smoke {
             .flex_col()
             .gap(px(metric::INLINE_GAP));
         let hosts = self.setup.hosts.clone();
-        if hosts.is_empty() {
-            rows = rows.child(div().text_color(rgb(color::MUTED)).child("No hosts yet."));
+        rows = rows.children(self.hosts_load_failed("hosts-load-failed", "hosts-retry", cx));
+        if hosts.is_empty() && !self.setup.load_failed {
+            rows = rows.child(
+                div()
+                    .debug_selector(|| "hosts-none".into())
+                    .text_color(rgb(color::MUTED))
+                    .child("No hosts yet."),
+            );
         }
         let saved = options_summary::saved_hosts(&self.setup);
         for (index, host) in hosts.into_iter().enumerate() {
@@ -503,6 +524,7 @@ impl Smoke {
                 .into_any_element();
             rows = rows.child(self.hosts_list_row(index, &host, label, [open, edit], cx));
         }
+        rows = rows.children(self.demo_row(cx));
         let mut developer = div().flex().flex_col().gap(px(metric::INLINE_GAP));
         for label in developer_items(DEVELOPER_BUTTONS) {
             developer = developer.child(button(label, label, !busy, false).on_click(cx.listener(
@@ -562,6 +584,7 @@ impl Smoke {
                             .text_color(rgb(color::MUTED))
                             .child(self.setup.status.clone()),
                     )
+                    .child(self.host_transfer_buttons(cx))
                     .child(developer)
                     .child(self.shell.indicators.hosts_list.thumb()),
             )
@@ -578,6 +601,32 @@ impl Smoke {
             .as_ref()
             .is_some_and(|session| session.flow.can_edit_host());
         editable && !self.setup.busy && self.focus.is_focused(window)
+    }
+
+    /// A line editing chord (`Input::line_edit`) in the Host field. Returns
+    /// whether the field took it.
+    pub(crate) fn host_field_line_edit(
+        &mut self,
+        key: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.host_field_active(window) || self.terminal_owns_text_input() {
+            return false;
+        }
+        match self.setup_input.line_edit(key) {
+            None => return false,
+            Some(LineEdit::Caret(at)) => {
+                self.setup_input.selected = at..at;
+                window.notify_text_input_changed(&self.focus);
+                cx.notify();
+            }
+            Some(LineEdit::Delete(range)) if range.is_empty() => {}
+            Some(LineEdit::Delete(range)) => {
+                gpui::EntityInputHandler::replace_text_in_range(self, Some(range), "", window, cx);
+            }
+        }
+        true
     }
 
     fn add_host_sheet(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -609,7 +658,7 @@ impl Smoke {
             .h(px(HOST_CONTROL_HEIGHT))
             .px(px(metric::INSET))
             .overflow_hidden()
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(border(self.host_field_active(window))))
             .bg(rgb(color::BACKGROUND))
@@ -688,6 +737,7 @@ impl Smoke {
             check = check.child(self.options_block(flow, summary, cx));
         }
         check = check.children(self.et_block(cx));
+        check = check.children(self.running_only_block(cx));
         if session.mode != SheetMode::Open {
             let name = self
                 .shell
@@ -700,7 +750,8 @@ impl Smoke {
                 .clone();
             name.update(cx, |field, _| field.set_enabled(!self.setup.busy));
             check = check
-                .children(self.nearby_list(cx))
+                .children(self.nearby_list(window, cx))
+                .children(self.source_controls(cx))
                 .child(div().text_color(rgb(color::MUTED)).child("Name"))
                 .child(name);
         }
@@ -708,6 +759,11 @@ impl Smoke {
             check = check.child(div().id("scan-progress").child("Scanning…"));
         }
         if let (AddHostStep::Trust, Some(fingerprint)) = (flow.step, &flow.scanned_fingerprint) {
+            let also = self.trust_note();
+            let trust_label = match &also {
+                Some(also) => format!("Trust the compared fingerprint and save. {also}"),
+                None => "Trust the compared fingerprint and save".to_owned(),
+            };
             check = check.child(
                 div()
                     .id("fingerprint-box")
@@ -717,7 +773,7 @@ impl Smoke {
                     .flex()
                     .flex_col()
                     .gap(px(metric::INLINE_GAP))
-                    .rounded(px(radius::CARD))
+                    .rounded(radius::of(radius::CARD))
                     .border_1()
                     .border_color(rgb(color::RAISED))
                     .child(
@@ -731,6 +787,10 @@ impl Smoke {
                             .font_family("SauceCodePro Nerd Font Mono")
                             .child(fingerprint.clone()),
                     )
+                    .children(also.map(|also| {
+                        let id = also.clone();
+                        div().debug_selector(move || id).child(also)
+                    }))
                     .children(self.compared_toggle(flow, cx))
                     .child(
                         div()
@@ -747,7 +807,7 @@ impl Smoke {
                             )
                             .child(
                                 button("host-trust", "Trust key", flow.can_trust(), true)
-                                    .aria_label("Trust the compared fingerprint and save")
+                                    .aria_label(trust_label)
                                     .font_weight(weight::SEMIBOLD)
                                     .relative()
                                     .on_click(cx.listener(|this, _, _, cx| this.hosts_trust(cx)))
@@ -761,6 +821,7 @@ impl Smoke {
         }
         if let Some(notice) = session.notice.as_ref().filter(|_| !host_done) {
             check = check.child(self.notice_block(notice.lines(), "notice-host-key"));
+            check = check.children(self.reach_through(cx));
         }
         let mut sign_in = div()
             .ml(px(STEP_INDENT))
@@ -774,13 +835,16 @@ impl Smoke {
             sign_in = sign_in.child(div().id("sign-in-progress").child("Signing in…"));
         }
         if let Some(notice) = session.notice.as_ref().filter(|_| host_done) {
-            if notice.offers_retry() {
+            if let Some(check) = self.check_key_button(&session, cx) {
+                sign_in = sign_in.child(check);
+            } else if notice.offers_retry() {
                 sign_in = sign_in.child(
                     button("host-auth", "Retry", session.can_sign_in(), true)
                         .on_click(cx.listener(|this, _, _, cx| this.hosts_sign_in(cx))),
                 );
             }
             sign_in = sign_in.child(self.notice_block(notice.lines(), "notice-sign-in"));
+            sign_in = sign_in.children(self.install_guide());
         }
         let cancel = header_text_button("hosts-add-cancel", "Cancel", true).on_click(cx.listener(
             |this, _, window, cx| {
@@ -834,6 +898,7 @@ impl Smoke {
                             "Connect to a computer that runs Herdr over SSH. This iPad checks the host key before it signs in.",
                         ),
                     )
+                    .children((session.mode == SheetMode::Add).then(|| self.demo_offer(cx)).flatten())
                     .child(
                         step()
                             .child(step_title(1, key_ready, !key_ready, "Allow this iPad on the host"))
@@ -867,11 +932,12 @@ impl Smoke {
     fn notice_block(&self, lines: Vec<String>, id: &'static str) -> AnyElement {
         div()
             .id(id)
+            .debug_selector(|| id.into())
             .flex()
             .flex_col()
             .gap_1()
             .p(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(color::RED))
             .children(lines.into_iter().map(|line| div().child(line)))

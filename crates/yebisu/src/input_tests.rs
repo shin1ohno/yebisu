@@ -1,7 +1,11 @@
 use super::Input;
 
+#[path = "input_tests/clipboard.rs"]
+mod clipboard;
 #[path = "input_tests/hosts_sheet.rs"]
 mod hosts_sheet;
+#[path = "input_tests/line_edit.rs"]
+pub(crate) mod line_edit;
 
 #[test]
 fn composition_replaces_utf16_surrogate_pairs_and_clears_marked_text() {

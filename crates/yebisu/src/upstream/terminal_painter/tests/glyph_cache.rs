@@ -214,6 +214,7 @@ fn invalid_and_oversize_cells_are_refused_by_real_painter(cx: &mut TestAppContex
                         painter.paint_text(
                             &frame,
                             &whole(&frame),
+                            &Inks::new(&frame, &[], &[], &Theme::default()),
                             bounds.origin,
                             8.,
                             &font("Menlo"),
@@ -297,4 +298,128 @@ fn real_painter_caps_retained_bytes_before_entry_limit(cx: &mut TestAppContext) 
         )
         .size_full()
     });
+}
+
+/// Issue 48: an icon that no bundled font has, next to an empty cell, once
+/// kept another client in an endless loop. Each cell is drawn once.
+#[gpui::test]
+fn issue_48_an_icon_no_font_has_is_drawn_once_and_the_painter_returns(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Empty);
+    let marked = CellData {
+        modifier: UNDERLINE | STRIKETHROUGH,
+        ..cell("\u{f85a}")
+    };
+    let frame = FrameData {
+        width: 4,
+        height: 1,
+        cells: vec![cell("\u{f557}"), marked, cell(""), cell("x")],
+        cursor: None,
+        hyperlinks: vec![],
+        graphics: vec![],
+    };
+    let spans: Vec<Vec<_>> = (0..4)
+        .map(|index| decoration_spans(&frame, index, 8., 20.).collect())
+        .collect();
+    assert_eq!(
+        spans,
+        [vec![], vec![(18., 8., 16.), (10., 8., 16.)], vec![], vec![]],
+        "only the second cell has lines"
+    );
+    cx.draw(Point::default(), size(px(800.), px(600.)), |_, _| {
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                // The family and the icon fallback the terminal draws with.
+                let font = Font {
+                    fallbacks: Some(FontFallbacks::from_fonts(vec![
+                        "Symbols Nerd Font Mono".into(),
+                    ])),
+                    ..font("Menlo")
+                };
+                let mut painter = TerminalPainter::default();
+                for pass in 0..2 {
+                    painter.paint_frame(
+                        &frame,
+                        bounds.origin,
+                        None,
+                        Ground::Opaque,
+                        8.,
+                        &font,
+                        &[],
+                        &[],
+                        None,
+                        None,
+                        window,
+                        cx,
+                    );
+                    assert_eq!(painter.glyphs.len(), 3, "pass {pass}");
+                    let errors = painter.paint_text(
+                        &frame,
+                        &whole(&frame),
+                        &Inks::new(&frame, &[], &[], &Theme::default()),
+                        bounds.origin,
+                        8.,
+                        &font,
+                        true,
+                        &|_| false,
+                        &|_| false,
+                        window,
+                    );
+                    assert_eq!(errors, 0, "pass {pass}");
+                }
+            },
+        )
+        .size_full()
+    });
+}
+
+/// App Store review 2525446159: a joined emoji, one with a variation selector
+/// and a letter with a combining mark are shaped whole, not refused or cut.
+#[gpui::test]
+fn review_2525446159_emoji_and_combined_letters_are_drawn_whole(cx: &mut TestAppContext) {
+    const SYMBOLS: [&str; 4] = ["👩🏽\u{200d}💻", "✈\u{fe0f}", "e\u{301}", "界"];
+    let (_, cx) = cx.add_window_view(|_, _| Empty);
+    let painter = std::rc::Rc::new(std::cell::RefCell::new(TerminalPainter::default()));
+    let drawn = painter.clone();
+    cx.draw(Point::default(), size(px(800.), px(600.)), |_, _| {
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let skip = CellData {
+                    skip: true,
+                    ..cell("")
+                };
+                let cells = SYMBOLS.map(|symbol| [cell(symbol), skip.clone()]).concat();
+                let frame = FrameData {
+                    width: 8,
+                    height: 1,
+                    cells,
+                    cursor: None,
+                    hyperlinks: vec![],
+                    graphics: vec![],
+                };
+                drawn.borrow_mut().paint_frame(
+                    &frame,
+                    bounds.origin,
+                    None,
+                    Ground::Opaque,
+                    10.,
+                    &font("Courier"),
+                    &[],
+                    &[],
+                    None,
+                    None,
+                    window,
+                    cx,
+                );
+            },
+        )
+        .size_full()
+    });
+    let painter = painter.borrow();
+    let mut shaped: Vec<_> = painter.glyphs.iter().map(|(_, symbol, _)| symbol).collect();
+    shaped.sort_unstable();
+    let mut expected = SYMBOLS.map(String::from);
+    expected.sort_unstable();
+    assert_eq!(shaped, expected);
 }

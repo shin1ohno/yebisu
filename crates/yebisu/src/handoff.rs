@@ -11,6 +11,8 @@ use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 #[path = "handoff_cells.rs"]
 pub(crate) mod cells;
+#[path = "handoff_image.rs"]
+pub(crate) mod pictures;
 
 pub(crate) const CORE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const TEXT_LIMIT: usize = 2 * 1024 * 1024;
@@ -44,10 +46,12 @@ pub(crate) struct Handoff {
     pub select_mode: bool,
     pub passive_highlight: bool,
     pub keep_highlight_on_key: bool,
+    pub second_press: crate::terminal_view::second_press::SecondPress,
     /// The last terminal press may be a plain tap (no Select, one click).
     pub tap_to_type: bool,
     pub drag_select: bool,
     pub copy_on_select: bool,
+    pub clear_after_copy: bool,
     pub serial: u64,
     pub preparing: bool,
     // Count workers even after cancellation, so repeated switching stays bounded.
@@ -60,6 +64,9 @@ pub(crate) struct Handoff {
     pub cancellation: Option<ClipboardImageCancellation>,
     pub held: VecDeque<GeneratedInput>,
     pub refused_tail: bool,
+    /// `preparing` is for a message of the compose sheet, which ends by its
+    /// own rules (shell/compose_sheet/send.rs).
+    pub message: bool,
 }
 impl Handoff {
     pub fn sync(&mut self, stamp: Option<Stamp>) {
@@ -76,6 +83,7 @@ impl Handoff {
     }
     /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.
     pub fn resume_typing(&mut self) {
+        self.second_press.forget();
         self.touch_owner = None;
         self.hold = None;
         self.select_mode = false;
@@ -99,19 +107,64 @@ impl Handoff {
         }
         self.serial = self.serial.wrapping_add(1);
         self.preparing = false;
+        self.message = false;
         self.refused_tail = false;
         self.held.clear();
+    }
+    /// A tap or a selection takes the terminal: it ends a paste, but not a
+    /// message of the compose sheet and the keys typed behind it.
+    pub fn yield_to_touch(&mut self) {
+        if self.message {
+            self.touch_owner = None;
+            self.hold = None;
+        } else {
+            self.cancel();
+        }
     }
     pub fn hold(&mut self, event: GeneratedInput) -> bool {
         if self.refused_tail {
             return false;
         }
-        if self.held.len() >= EVENT_LIMIT {
+        let bytes = |input: &GeneratedInput| match &input.event {
+            ClientPaneInputEvent::TextCommit(text) => text.len(),
+            _ => 0,
+        };
+        let held: usize = self.held.iter().map(bytes).sum();
+        if held > 0 && held + bytes(&event) > TEXT_LIMIT {
             self.cancel();
+            return false;
+        }
+        if self.held.len() >= EVENT_LIMIT {
+            self.join_held();
+        }
+        if self.held.len() >= EVENT_LIMIT {
+            if self.message {
+                // The message and what was typed first still go. Nothing after
+                // a refused key does.
+                self.refused_tail = true;
+            } else {
+                self.cancel();
+            }
             return false;
         }
         self.held.push_back(event);
         true
+    }
+
+    /// Makes one event of each run of typed letters for one place. A full
+    /// queue behind a slow paste is nearly always such a run.
+    fn join_held(&mut self) {
+        let mut joined: VecDeque<GeneratedInput> = VecDeque::new();
+        for next in self.held.drain(..) {
+            let taken = joined.back_mut().is_some_and(|last| {
+                last.destination == next.destination
+                    && crate::link::join_typed(&mut last.event, &next.event)
+            });
+            if !taken {
+                joined.push_back(next);
+            }
+        }
+        self.held = joined;
     }
 }
 
@@ -133,6 +186,7 @@ pub(crate) enum Hold {
     Selecting,
 }
 
+#[derive(Clone)]
 pub(crate) struct Selection {
     pub frame: Arc<FrameData>,
     pub anchor: (u16, u16),
@@ -152,15 +206,20 @@ impl Selection {
         self.spans_in(0..self.frame.width)
     }
 
-    /// Whether `frame` still shows this selection: the same size, and the
-    /// same cells in every selected span. Output elsewhere (a status line, a
-    /// spinner, the cursor) does not move the text the selection covers.
-    pub fn shown_in(&self, frame: &FrameData) -> bool {
+    /// The spans inside the pane or popup of `surface` the selection is in.
+    pub fn surface_spans(&self, surface: &PaneSurfaceFrame) -> Vec<(u16, Range<u16>)> {
+        self.spans_in(self.surface_columns(surface))
+    }
+
+    /// Whether `frame` still shows this selection, whose cells are `spans`:
+    /// the same size, and the same cells in every span. Output elsewhere (a
+    /// status line, a spinner, the cursor) does not move the text covered.
+    pub fn shown_at(&self, frame: &FrameData, spans: Vec<(u16, Range<u16>)>) -> bool {
         if frame.width != self.frame.width || frame.height != self.frame.height {
             return false;
         }
         let width = usize::from(frame.width);
-        self.spans().into_iter().all(|(row, columns)| {
+        spans.into_iter().all(|(row, columns)| {
             let start = usize::from(row) * width;
             let cells = start + usize::from(columns.start)..start + usize::from(columns.end);
             match (frame.cells.get(cells.clone()), self.frame.cells.get(cells)) {
@@ -168,6 +227,11 @@ impl Selection {
                 _ => false,
             }
         })
+    }
+
+    #[cfg(test)]
+    pub fn shown_in(&self, frame: &FrameData) -> bool {
+        self.shown_at(frame, self.spans())
     }
 
     fn spans_in(&self, columns: Range<u16>) -> Vec<(u16, Range<u16>)> {
@@ -317,23 +381,7 @@ pub(crate) fn prepare(payload: Payload, limit: usize) -> crate::Result<Prepared>
         Payload::Text(text) if text.len() <= TEXT_LIMIT => Ok(Prepared::Text(text)),
         Payload::Text(_) => Err(fail("text exceeds 2 MiB")),
         Payload::Image(bytes) => {
-            if bytes.len() > IMAGE_LIMIT {
-                return Err(fail("image exceeds 128 MiB"));
-            }
-            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-                .with_guessed_format()
-                .map_err(|_| fail("image format"))?;
-            let mut limits = image::Limits::default();
-            limits.max_alloc = Some(256 * 1024 * 1024);
-            reader.limits(limits);
-            let decoder = reader.into_decoder().map_err(|_| fail("invalid image"))?;
-            use image::ImageDecoder;
-            let (w, h) = decoder.dimensions();
-            if u64::from(w) * u64::from(h) > PIXEL_LIMIT {
-                return Err(fail("image exceeds 64 Mi pixels"));
-            }
-            let mut image =
-                image::DynamicImage::from_decoder(decoder).map_err(|_| fail("image decode"))?;
+            let (mut image, _) = pictures::decode(bytes).map_err(|refused| fail(refused.text()))?;
             loop {
                 let mut out = std::io::Cursor::new(Vec::new());
                 image
@@ -364,6 +412,9 @@ impl Prepared {
         }
     }
 }
+#[cfg(test)]
+#[path = "handoff_orientation_tests.rs"]
+mod orientation_tests;
 #[cfg(test)]
 #[path = "handoff_tests.rs"]
 mod tests;

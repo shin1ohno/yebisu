@@ -69,7 +69,7 @@ fn one_accepted_read_runs_one_fixed_command_and_publishes_the_parsed_file() {
         .map(|commands| commands.clone())
         .unwrap_or_default();
     assert_eq!(commands.len(), 1);
-    assert!(commands[0].starts_with("exec /usr/bin/python3 -I -S -B -c '"));
+    assert!(commands[0].contains(r" 'exec /usr/bin/python3 -I -S -B -c \0047"));
     assert!(commands[0].ends_with('\''));
     assert!(!service.quarantined());
 }

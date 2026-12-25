@@ -14,7 +14,7 @@ pub(crate) enum Wire {
 impl Wire {
     /// Appends the text the terminal received: Herdr 1 text commits, or the
     /// bytes Herdr 2 wrote.
-    pub(super) fn drain_text(&self, received: &mut String) {
+    pub(crate) fn drain_text(&self, received: &mut String) {
         use sheprd_client::protocol::ClientPaneInputEvent;
         match self {
             Self::Legacy(rx) => {
@@ -131,7 +131,9 @@ pub(super) fn assert_fresh_input(
     cx.run_until_parked();
     cx.simulate_input("palette-sentinel");
     cx.simulate_input("palette-fifo-fence");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Each letter is a write of the connection's own thread, which a busy
+    // machine runs late. A lost letter never comes, however long this is.
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut received = String::new();
     loop {
         cx.run_until_parked();

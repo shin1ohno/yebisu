@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn open_sheet(
+pub(super) fn open_sheet(
     cx: &mut TestAppContext,
     settings: Option<SettingsHost>,
 ) -> (Entity<Smoke>, &mut VisualTestContext) {
@@ -30,19 +30,19 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> 
         .unwrap_or_else(|| panic!("missing {selector}"))
 }
 
-fn press(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn press(cx: &mut VisualTestContext, selector: &'static str) {
     let center = bounds(cx, selector).center();
     cx.simulate_click(center, Default::default());
     cx.run_until_parked();
 }
 
-fn store(name: &str) -> PathBuf {
+pub(super) fn store(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target")
         .join(format!("wave-one-{name}-{}", std::process::id()))
 }
 
-fn wait_for_save(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn wait_for_save(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let until = Instant::now() + Duration::from_secs(5);
     while !view.update(cx, |this, cx| {
         this.poll_settings(cx);
@@ -56,7 +56,7 @@ fn wait_for_save(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn document(root: &Path) -> serde_json::Value {
+pub(super) fn document(root: &Path) -> serde_json::Value {
     serde_json::from_slice(
         &std::fs::read(root.join("yebisu-settings.json")).unwrap_or_else(|error| panic!("{error}")),
     )
@@ -211,6 +211,103 @@ fn input_shortcut_style_writes_both_controls_to_the_settings_store(cx: &mut Test
     assert_eq!(stored["server_keybindings"], "off");
     assert!(view.read_with(cx, |this, _| this.actions.herdr_prefix));
     assert!(!view.read_with(cx, |this, _| this.actions.use_server_keybindings));
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// herdr-app 964: the choice is saved and split AGENTS uses it.
+#[gpui::test]
+fn issue_964_group_agents_is_a_saved_choice(cx: &mut TestAppContext) {
+    use crate::settings::agent_groups::AgentGroups;
+    let root = store("agent-groups");
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    wait_for_save(&view, cx);
+    press(cx, "settings-page-sidebar");
+    press(cx, "settings-agent-groups-Host");
+    wait_for_save(&view, cx);
+    assert_eq!(document(&root)["agent_groups"], "machine");
+    let again = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    view.update(cx, |this, _| {
+        this.settings = Some(again);
+        this.shell.sidebar.agent_groups = AgentGroups::None;
+    });
+    wait_for_save(&view, cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.shell.sidebar.agent_groups, AgentGroups::Machine);
+    });
+    press(cx, "settings-agent-groups-None");
+    wait_for_save(&view, cx);
+    assert_eq!(document(&root).get("agent_groups"), None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[gpui::test]
+fn issue_1018_the_terminal_margin_is_chosen_and_kept(cx: &mut TestAppContext) {
+    use crate::input_geometry::TerminalMargin;
+    let root = store("margin");
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    wait_for_save(&view, cx);
+    press(cx, "settings-page-fonts");
+    press(cx, "settings-margin-Narrow");
+    let margin = view.read_with(cx, |this, _| this.terminal.margin);
+    assert_eq!(margin, TerminalMargin::Narrow);
+    wait_for_save(&view, cx);
+    assert_eq!(document(&root)["terminal_margin"], "narrow");
+    // Another host's view opens with the same margin.
+    view.update(cx, |this, _| this.select_host("other"));
+    let margin = view.read_with(cx, |this, _| this.terminal.margin);
+    assert_eq!(margin, TerminalMargin::Narrow);
+    press(cx, "settings-margin-Standard");
+    let margin = view.read_with(cx, |this, _| this.terminal.margin);
+    assert_eq!(margin, TerminalMargin::Standard);
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[gpui::test]
+fn issue_1018_a_saved_margin_is_there_after_a_restart(cx: &mut TestAppContext) {
+    use crate::input_geometry::TerminalMargin;
+    let root = store("saved-margin");
+    std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("{error}"));
+    let saved = serde_json::json!({
+        "version": 1,
+        "language": "en-US",
+        "compact": false,
+        "terminal_priority": false,
+        "board_hidden": false,
+        "terminal_margin": "narrow",
+    });
+    std::fs::write(root.join("yebisu-settings.json"), saved.to_string())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    wait_for_save(&view, cx);
+    let margin = view.read_with(cx, |this, _| this.terminal.margin);
+    assert_eq!(margin, TerminalMargin::Narrow);
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[gpui::test]
+fn issue_943_clear_after_copy_is_there_after_a_restart(cx: &mut TestAppContext) {
+    let root = store("saved-clear");
+    std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("{error}"));
+    let saved = serde_json::json!({
+        "version": 1,
+        "language": "en-US",
+        "compact": false,
+        "terminal_priority": false,
+        "board_hidden": false,
+        "after_copy": "clear",
+    });
+    std::fs::write(root.join("yebisu-settings.json"), saved.to_string())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    wait_for_save(&view, cx);
+    assert!(view.read_with(cx, |this, _| this.handoff.clear_after_copy));
     drop(view);
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }

@@ -5,8 +5,8 @@
 //! forward and Escape to close.
 use crate::shell::text_size::TextPoints as _;
 use crate::{
-    input::Input,
-    shell::style::{color, metric, radius, text},
+    input::{Input, LineEdit},
+    shell::style::{color, metric, radius, text, tint},
 };
 use gpui::{prelude::*, *};
 use std::ops::Range;
@@ -101,6 +101,18 @@ impl PortField {
         if !self.accepts_text_input(window, cx) {
             return;
         }
+        if let Some(edit) = self.input.line_edit(&event.keystroke) {
+            match edit {
+                LineEdit::Caret(at) => self.input.selected = at..at,
+                LineEdit::Delete(range) if range.is_empty() => {}
+                LineEdit::Delete(range) => self.edit(Some(range), "", window, cx),
+            }
+            window.notify_text_input_changed(&self.focus);
+            cx.notify();
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         let key = event.keystroke.key.as_str();
         let platform = event.keystroke.modifiers.platform;
         let mut range = self.input.selected.clone();
@@ -108,6 +120,15 @@ impl PortField {
             (false, "enter") => cx.emit(PortEvent::Submit),
             (false, "escape") => cx.emit(PortEvent::Close),
             (true, "a") => self.input.selected = 0..self.input.text.len(),
+            (true, "c" | "x") if !range.is_empty() => {
+                // Digits are one byte and one UTF-16 unit each.
+                let digits = self.input.text[range.clone()].to_owned();
+                cx.write_to_clipboard(ClipboardItem::new_string(digits));
+                if key == "x" {
+                    self.edit(Some(range), "", window, cx);
+                }
+            }
+            (true, "c" | "x") => {}
             (true, "v") => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     self.edit(None, text.trim(), window, cx);
@@ -181,7 +202,7 @@ impl PortField {
                         bounds.size.height - px(24.),
                     ),
                 ),
-                rgb(color::ACCENT),
+                tint::field_mark(!placeholder && !self.input.selected.is_empty()),
             ));
         }
         let _ = line.paint(
@@ -216,7 +237,7 @@ impl Render for PortField {
             .w(px(WIDTH))
             .h(px(HEIGHT))
             .px(px(metric::INSET))
-            .rounded(px(radius::CONTROL))
+            .rounded(radius::of(radius::CONTROL))
             .border_1()
             .border_color(rgb(border))
             .bg(rgb(color::BACKGROUND))

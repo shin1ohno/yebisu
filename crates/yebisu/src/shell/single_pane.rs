@@ -5,13 +5,15 @@
 //! and releases only the zoom it set itself once the column is wide again.
 //! Herdr 2: yebisu composes the panes (`core/screen.rs`); this module hands
 //! it the column's measurements through a latest-value mailbox.
+use crate::settings::pictures::Switch;
 use crate::{
     app::Smoke,
-    input_geometry::InputGeometry,
+    input_geometry::{InputGeometry, TerminalMargin},
     layout::{PaneMode, TERMINAL_MIN_HEIGHT, TERMINAL_MIN_WIDTH, pane_mode},
     shell::herdr2_frame::panes::pane_rects,
 };
 use gpui::{Bounds, Context, Point, Window, px, size};
+use sheprd_backend::Size as TerminalSize;
 use sheprd_client::protocol::ClientShellSnapshot;
 use sheprd_commands::Command;
 use std::{
@@ -21,7 +23,7 @@ use std::{
 };
 
 #[path = "compact/mod.rs"]
-mod compact;
+pub(in crate::shell) mod compact;
 
 /// How long a sent Zoom or Release may stay unconfirmed before it is sent
 /// again (a request the daemon dropped must not leave two panes in a narrow
@@ -51,6 +53,8 @@ struct SplitLayout {
     /// Number of panes in a measured row or column.
     equal_panes: Option<usize>,
     minimum_width: f32,
+    /// The column height at which the lowest stacked pane holds text (#1962).
+    minimum_height: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,6 +105,10 @@ impl SinglePaneState {
     /// it starts reads the same one.
     pub(crate) fn mailbox(&self) -> Mailbox {
         self.mailbox.clone()
+    }
+
+    pub(crate) fn pictures(&self) -> &Switch {
+        &self.mailbox.pictures
     }
 
     fn entry(&self, host: &str, tab: u64) -> Option<&Forced> {
@@ -249,16 +257,31 @@ pub(crate) struct ColumnMetrics {
     pub(crate) height: f32,
     pub(crate) cell_width: f32,
     pub(crate) cell_height: f32,
+    /// Device pixels in a point.
+    pub(crate) scale: f32,
     pub(crate) focus_only: bool,
+    /// Settings › Fonts: the gap around the cells of a lone terminal.
+    pub(crate) margin: TerminalMargin,
 }
 
 impl ColumnMetrics {
-    pub(crate) fn equal_panes_fit(&self, count: usize, vertical: bool) -> bool {
-        let geometry = InputGeometry::from_canvas(
+    /// The size of a cell in device pixels, as Herdr 1 is told it.
+    pub(crate) fn cell_pixels(&self) -> (u32, u32) {
+        let pixels = |side: f32| (side * self.scale).round().clamp(1., 1000.) as u32;
+        (pixels(self.cell_width), pixels(self.cell_height))
+    }
+
+    fn geometry(&self) -> InputGeometry {
+        InputGeometry::with_margin(
             Bounds::new(Point::default(), size(px(self.width), px(self.height))),
             self.cell_width,
             self.cell_height,
-        );
+            self.margin,
+        )
+    }
+
+    pub(crate) fn equal_panes_fit(&self, count: usize, vertical: bool) -> bool {
+        let geometry = self.geometry();
         let budget = geometry.equal_pane_viewport(count, vertical);
         let budget = crate::terminal::viewport(
             budget.width.into(),
@@ -283,20 +306,7 @@ impl ColumnMetrics {
     /// panes side by side and stacked (`equal_pane_viewport`). A flat row
     /// of N is exactly `equal_panes_fit(N, false)`.
     pub(crate) fn tree_fits(&self, tree: &crate::core::pane_tree::Node) -> bool {
-        let (across_x, across_y) = crate::core::pane_tree::across(tree);
-        let geometry = InputGeometry::from_canvas(
-            Bounds::new(Point::default(), size(px(self.width), px(self.height))),
-            self.cell_width,
-            self.cell_height,
-        );
-        let width = geometry.equal_pane_viewport(across_x, false).width;
-        let height = geometry.equal_pane_viewport(across_y, true).height;
-        let budget = crate::terminal::viewport(
-            width.into(),
-            height.into(),
-            self.cell_width,
-            self.cell_height,
-        );
+        let budget = self.room(tree);
         let laid = crate::core::pane_tree::layout(
             tree,
             budget.cols,
@@ -309,6 +319,51 @@ impl ColumnMetrics {
                 (rect.cols >= budget.cols.max(1) || rect.cols >= least_cols)
                     && (rect.rows >= budget.rows.max(1) || rect.rows >= least_rows)
             })
+    }
+
+    /// The cells the panes of `tree` and their lines share, less the room
+    /// for every pane's chrome, as paint asks for once a frame shows them.
+    fn room(
+        &self,
+        tree: &crate::core::pane_tree::Node,
+    ) -> sheprd_client::protocol::ClientSurfaceSize {
+        let (across_x, across_y) = crate::core::pane_tree::across(tree);
+        let geometry = self.geometry();
+        crate::terminal::viewport(
+            geometry.equal_pane_viewport(across_x, false).width.into(),
+            geometry.equal_pane_viewport(across_y, true).height.into(),
+            self.cell_width,
+            self.cell_height,
+        )
+    }
+
+    /// `room` as the size to attach a split with; `None` until the font was
+    /// measured.
+    pub(crate) fn split_size(&self, tree: &crate::core::pane_tree::Node) -> Option<TerminalSize> {
+        if self.cell_width <= 0. || self.cell_height <= 0. {
+            return None;
+        }
+        let cells = self.room(tree);
+        TerminalSize::new(cells.cols, cells.rows).ok()
+    }
+
+    /// The cells of one terminal over the whole column, as paint asks for;
+    /// `None` until the column and the font were measured.
+    fn whole(&self) -> Option<TerminalSize> {
+        if self.cell_width <= 0. || self.cell_height <= 0. {
+            return None;
+        }
+        let grid = self.geometry().grid.size;
+        if grid.width < px(self.cell_width) || grid.height < px(self.cell_height) {
+            return None;
+        }
+        let cells = crate::terminal::viewport(
+            grid.width.into(),
+            grid.height.into(),
+            self.cell_width,
+            self.cell_height,
+        );
+        TerminalSize::new(cells.cols, cells.rows).ok()
     }
 
     /// The least columns and rows one pane may be given.
@@ -332,8 +387,16 @@ impl ColumnMetrics {
 /// (`Session::start`), and the worker reads only that one. Production code
 /// uses the one process-wide mailbox. In tests each view has its own: tests
 /// run side by side, and another one's column would rearrange the panes.
+///
+/// Each connection has its own `viewport` beside the shared column: the size
+/// its worker attaches with, known before the first frame (`first_size`).
 #[derive(Clone, Debug)]
-pub(crate) struct Mailbox(Arc<Mutex<Option<ColumnMetrics>>>);
+pub(crate) struct Mailbox {
+    column: Arc<Mutex<Option<ColumnMetrics>>>,
+    viewport: Arc<Mutex<Option<TerminalSize>>>,
+    /// Settings › Display, Pictures in Herdr 2 terminals; shared as well.
+    pub(crate) pictures: Switch,
+}
 
 impl Mailbox {
     #[cfg(not(test))]
@@ -343,15 +406,42 @@ impl Mailbox {
     }
 
     pub(crate) fn detached() -> Self {
-        Self(Arc::new(Mutex::new(None)))
+        Self {
+            column: Arc::new(Mutex::new(None)),
+            viewport: Arc::new(Mutex::new(None)),
+            pictures: Switch::default(),
+        }
+    }
+
+    /// The mailbox of a new connection: the same column, and a viewport of
+    /// its own that starts at the size its view sent last, if any.
+    pub(crate) fn for_connection(&self, last: Option<TerminalSize>) -> Self {
+        Self {
+            column: self.column.clone(),
+            viewport: Arc::new(Mutex::new(last)),
+            pictures: self.pictures.clone(),
+        }
+    }
+
+    /// The view asked for `size`.
+    pub(crate) fn note_size(&self, size: TerminalSize) {
+        *self.viewport.lock().unwrap_or_else(PoisonError::into_inner) = Some(size);
+    }
+
+    /// The size to attach with: the one the view asked for, or the whole
+    /// column's for a view that has not been drawn. A terminal attached at
+    /// any other size reflows twice, on the computer too.
+    pub(crate) fn first_size(&self) -> Option<TerminalSize> {
+        let asked = *self.viewport.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.or_else(|| self.latest()?.whole())
     }
 
     pub(crate) fn publish(&self, metrics: Option<ColumnMetrics>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = metrics;
+        *self.column.lock().unwrap_or_else(PoisonError::into_inner) = metrics;
     }
 
     pub(crate) fn latest(&self) -> Option<ColumnMetrics> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.column.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -384,12 +474,15 @@ impl Smoke {
         }
         self.shell.single_pane.waiting_for_width = false;
         if self.terminal.core_mode {
+            let (cell_width, cell_height) = self.terminal.own_cell();
             self.publish_core_column(ColumnMetrics {
                 width,
                 height,
-                cell_width: self.terminal.geometry.cell_width,
-                cell_height: self.terminal.geometry.cell_height,
+                cell_width,
+                cell_height,
+                scale: window.scale_factor(),
                 focus_only: self.pager_available_at(window),
+                margin: self.terminal.margin,
             });
             return;
         }
@@ -437,13 +530,16 @@ impl Smoke {
             height: self.terminal.column_bounds().size.height.into(),
             cell_width: geometry.cell_width,
             cell_height: geometry.cell_height,
+            scale: 1.,
             focus_only: false,
+            margin: geometry.margin,
         };
         // A tab can list panes before the surface provides their rectangles.
         // Start with the two-pane budget and use actual widths for mixed splits.
         let equal_panes = split.equal_panes.unwrap_or(2);
         let mode = if pane_mode(column_width, view.panes) == PaneMode::Split
             && column_width >= split.minimum_width
+            && metrics.height >= split.minimum_height
             && metrics.equal_panes_fit(equal_panes, split.vertical)
         {
             PaneMode::Split
@@ -508,6 +604,10 @@ impl Smoke {
                 .terminal
                 .geometry
                 .minimum_split_width(&surface, TERMINAL_MIN_WIDTH),
+            minimum_height: self
+                .terminal
+                .geometry
+                .minimum_split_height(&surface, TERMINAL_MIN_HEIGHT),
         }
     }
 

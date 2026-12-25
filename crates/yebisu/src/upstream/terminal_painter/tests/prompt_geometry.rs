@@ -207,6 +207,7 @@ fn separator_caps_use_cell_geometry_without_shaping(cx: &mut TestAppContext) {
                             with_image.then_some(PlacedImages {
                                 placements: &placements,
                                 images: &images,
+                                ready: &[],
                                 target: ImageTarget::Main,
                             }),
                             window,

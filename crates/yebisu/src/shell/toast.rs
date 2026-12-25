@@ -40,10 +40,11 @@ pub(crate) fn toast_lift_points(
 impl Smoke {
     /// Extra distance above `notification_view::overlay_bottom`.
     pub(crate) fn toast_lift(&self, window: &Window) -> Pixels {
-        let layout = self.frame_layout(window);
+        let compact = self.compact_status_top(window);
+        let top = compact.unwrap_or_else(|| self.frame_layout(window).status_bar.y);
         px(toast_lift_points(
             f32::from(window.viewport_size().height),
-            layout.status_bar.y,
+            top,
             f32::from(overlay_bottom(&window.insets())),
             overlay::toast_slot(),
         ))

@@ -17,6 +17,10 @@ mod connection;
 mod doc_rows;
 #[path = "herdr2_frame_tests/entry.rs"]
 mod entry;
+#[path = "herdr2_frame_tests/hidden_rows.rs"]
+mod hidden_rows;
+#[path = "herdr2_frame_tests/kin_rows.rs"]
+mod kin_rows;
 #[path = "herdr2_frame_tests/names.rs"]
 mod names;
 #[path = "herdr2_frame_tests/offline_doc_rows.rs"]
@@ -33,6 +37,8 @@ mod session;
 mod sidebar;
 #[path = "herdr2_frame_tests/status.rs"]
 mod status;
+#[path = "herdr2_frame_tests/tab_titles.rs"]
+mod tab_titles;
 #[path = "herdr2_frame_tests/wave1.rs"]
 mod wave1;
 

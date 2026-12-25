@@ -2,11 +2,15 @@ mod controller;
 mod field;
 mod field_input;
 mod field_view;
+mod links;
 mod model;
 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
 pub(crate) mod qa;
 mod retirement;
+mod telnet;
 mod view;
+
+pub(crate) use model::Selection;
 
 use gpui::{Entity, FocusHandle, ScrollHandle, Subscription};
 use std::sync::{
@@ -49,7 +53,9 @@ pub(crate) struct PaletteSession {
     pub native_ready: Arc<AtomicBool>,
     #[cfg(target_os = "ios")]
     pub retired_origin: Option<herdr_uikit::NativeInputOrigin>,
-    pub selected: Option<model::Selection>,
+    pub selected: Option<Selection>,
+    /// The links the screen had when the palette opened (`links.rs`).
+    pub links: Vec<crate::terminal_links::ScreenLink>,
     pub scroll: ScrollHandle,
     pub notice: Option<String>,
     pub retirement_prepared: bool,
