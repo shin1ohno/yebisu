@@ -46,6 +46,7 @@ fn lifecycle_isolates_old_inbox_and_does_not_redial_in_manual_mode(cx: &mut Test
         this.poll_terminal(cx);
         assert_eq!(this.terminal.link.generation, generation);
         assert!(this.terminal.live.surface.is_none());
+        this.sync_input(None, cx);
         assert!(this.composed().is_empty());
         this.type_text("late", cx);
         assert!(!this.typing_waits());

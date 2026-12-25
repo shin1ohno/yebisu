@@ -54,7 +54,7 @@ fn open_connected(cx: &mut TestAppContext, host: &Host, probe: &Probe) -> Window
 
 #[track_caller]
 fn assert_focus_and_menus(cx: &mut TestAppContext, window: WindowHandle<Smoke>) {
-    let focused = window.update(cx, |this, window, _| this.terminal_has_keys());
+    let focused = window.update(cx, |this, _, _| this.terminal_has_keys());
     assert!(matches!(focused, Ok(true)), "its terminal has the focus");
     let menus = cx.update(|cx| cx.get_menus()).unwrap_or_default();
     let names = menus.iter().map(|menu| &*menu.name).collect::<Vec<_>>();

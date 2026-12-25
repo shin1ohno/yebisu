@@ -14,7 +14,8 @@ impl Smoke {
     /// source composes (herdr-uikit `key_routing.rs`). Asked once per press.
     pub(crate) fn input_ime_press(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.before_input(window, cx);
-        let (first, effects) = self.with_core(|core, keys| core.ime_press(keys));
+        let option = window.modifiers().alt;
+        let (first, effects) = self.with_core(|core, keys| core.ime_press(option, keys));
         self.carry_out(effects, Some(window), cx);
         first
     }
@@ -22,6 +23,13 @@ impl Smoke {
     /// Text came: a failure told before it is over.
     fn text_came(&mut self) {
         self.actions.key_status = None;
+    }
+
+    /// `before`: whether something was composed at the terminal already.
+    fn composition_began(&mut self, before: bool, window: &mut Window) {
+        if !before && self.composing_at_terminal() {
+            self.compose_started_at_bottom(window);
+        }
     }
 
     /// The marked text of a field changed, which the core has no event for.
@@ -143,12 +151,14 @@ impl EntityInputHandler for Smoke {
         if self.herdr_prefix_context() {
             self.poll_host_keys(cx);
         }
+        let composing = self.composing_at_terminal();
         let effects = self.with_core(|core, keys| core.insert(range, text, keys));
         self.carry_out(effects, Some(window), cx);
         if self.input_port.core.composing() {
             // An edit inside the marked text.
             self.marked_in_field(window, cx);
         }
+        self.composition_began(composing, window);
         cx.notify();
     }
 
@@ -165,9 +175,7 @@ impl EntityInputHandler for Smoke {
         let composing = self.composing_at_terminal();
         let effects = self.with_core(|core, keys| core.mark(range, text, selected, keys));
         self.carry_out(effects, Some(window), cx);
-        if !composing && self.composing_at_terminal() {
-            self.compose_started_at_bottom(window);
-        }
+        self.composition_began(composing, window);
         self.marked_in_field(window, cx);
         cx.notify();
     }
@@ -197,14 +205,18 @@ impl EntityInputHandler for Smoke {
             return painted.bounds_for_range(document, range);
         }
         let view = &self.terminal;
-        let range = if view.input.options.caret_anchor {
-            range.start..range.start
+        // UIKit counts from the start of its document; what the program has
+        // of it is not drawn here.
+        let (text, offset) = self.input_port.core.waiting();
+        let start = range.start.saturating_sub(offset);
+        let end = if view.input.options.caret_anchor {
+            start
         } else {
-            range
+            range.end.saturating_sub(offset)
         };
         Some(view.painter.composition_bounds(
-            document.text(),
-            range,
+            text,
+            start..end,
             view.geometry.cursor(view.live.surface.as_deref()),
             view.geometry.area(view.live.surface.as_deref()),
             &gpui::font(view.font.family.clone()),
@@ -227,14 +239,16 @@ impl EntityInputHandler for Smoke {
         if !view.geometry.contains(point) {
             return None;
         }
-        view.painter.composition_index(
-            document.text(),
+        let (text, offset) = self.input_port.core.waiting();
+        let index = view.painter.composition_index(
+            text,
             point,
             view.geometry.cursor(view.live.surface.as_deref()),
             view.geometry.area(view.live.surface.as_deref()),
             &gpui::font(view.font.family.clone()),
             window,
-        )
+        );
+        index.map(|index| index + offset)
     }
 }
 

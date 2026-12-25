@@ -348,6 +348,7 @@ impl Smoke {
         let look = Look {
             placeholder: PLACEHOLDER,
             size: text::NAME,
+            caret_inset: 12.,
         };
         let field = InputField::new(field::PALETTE, "palette-field", look)
             .render(cx)

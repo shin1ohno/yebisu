@@ -18,9 +18,9 @@ impl Smoke {
         self.carry_out(effects, None, cx);
     }
 
-    /// The marked text drawn at the terminal's cursor.
+    /// The text drawn at the terminal's cursor that its program does not have.
     pub(crate) fn composed(&self) -> &str {
-        self.input_port.core.composition().text()
+        self.input_port.core.waiting().0
     }
 
     /// Whether what is typed now goes out at once.

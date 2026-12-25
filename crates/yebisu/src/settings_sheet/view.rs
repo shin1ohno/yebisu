@@ -520,7 +520,7 @@ impl Smoke {
             if page == Page::Appearance {
                 this.open_host_entry(cx);
             } else {
-                this.retire_host_entry(cx);
+                this.retire_host_entry();
             }
             cx.notify();
         }))

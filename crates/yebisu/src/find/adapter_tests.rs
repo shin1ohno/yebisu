@@ -1,6 +1,6 @@
 //! Production field + reader + Link + controlled receiving socket, not a model.
 #![allow(clippy::unwrap_used)]
-use super::regression_tests::{edit, install, key, on, open, typed};
+use super::regression_tests::{edit, install, key, on, open, settle, typed};
 use crate::{app::Smoke, find::State, input_port::world::field, live::Live};
 use gpui::{EntityInputHandler, TestAppContext};
 use sheprd_client::{
@@ -93,9 +93,12 @@ fn production_field_searches_utf8_paints_and_restores_one_fresh_terminal_commit(
         assert!(typed(this).text().ends_with("must-not-send"));
         this.close_find(window, cx);
         assert!(this.terminal_has_keys());
-        this.terminal.size = None;
+    });
+    settle(&view, cx);
+    on(&view, cx, |this, window, cx| {
         this.replace_text_in_range(None, "fresh-only", window, cx);
     });
+    settle(&view, cx);
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut queries = Vec::new();
     let mut terminal = Vec::new();

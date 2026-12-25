@@ -25,7 +25,6 @@ pub(crate) enum AppCommand {
     Copy {
         one_line: bool,
     },
-    DismissRename,
     OpenSettings,
     Palette,
     Paste {
@@ -165,12 +164,6 @@ impl Keymap for Keys<'_> {
             (_, Some(Surface::Palette)) if is_palette_chord(&key) => {
                 Route::Run(AppCommand::ClosePalette)
             }
-            // The field closed under the person (#270).
-            (Where::Nowhere, Some(Surface::Rename))
-                if matches!(key.key.as_str(), "enter" | "escape") =>
-            {
-                Route::Run(AppCommand::DismissRename)
-            }
             (Where::Field(_) | Where::Nowhere, _) => Route::Type,
         }
     }
@@ -209,14 +202,5 @@ impl Smoke {
             && !self.actions.palette.is_open()
             && self.terminal.navigating.is_none()
             && crate::actions::catalog_context_available(&self.terminal)
-    }
-
-    /// TEMPORARY, with `foreign`: a shortcut of every surface, pressed in a
-    /// field that is not the core's yet.
-    pub(super) fn shortcut_everywhere(&mut self, key: &Keystroke) -> Option<AppCommand> {
-        self.with_core(|_, keys| match keys.everywhere(key) {
-            Some(Route::Run(command)) => Some(command),
-            _ => None,
-        })
     }
 }

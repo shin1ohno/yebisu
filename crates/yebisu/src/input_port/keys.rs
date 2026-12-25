@@ -20,16 +20,6 @@ impl Smoke {
         #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
         self.observe_key("down");
         self.before_input(window, cx);
-        if self.input_port.foreign {
-            // TEMPORARY (`foreign`): only the shortcuts of every surface.
-            if let Some(command) = self.shortcut_everywhere(&event.keystroke) {
-                if !event.is_held {
-                    self.run_shortcut_everywhere(command, window, cx);
-                }
-                take(window, cx);
-            }
-            return;
-        }
         if self.native_edit(event, window, cx) {
             return;
         }
@@ -79,6 +69,12 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         self.before_input(window, cx);
+        // On a Mac a Control chord comes behind the text typed before it.
+        let control = event.modifiers.control;
+        if control && !std::mem::replace(&mut self.input_port.control, control) {
+            self.input_port.core.control_down();
+        }
+        self.input_port.control = control;
         if self.terminal_has_keys() {
             self.link_hover_modifiers(event, cx);
         }
@@ -88,9 +84,6 @@ impl Smoke {
     /// at once, where the cursor is.
     pub(crate) fn tap_key(&mut self, stroke: &Stroke, window: &mut Window, cx: &mut Context<Self>) {
         self.before_input(window, cx);
-        if self.input_port.foreign {
-            return;
-        }
         let effects = self.with_core(|core, keys| core.tap(stroke, keys));
         self.carry_out(effects, Some(window), cx);
         cx.notify();
@@ -112,20 +105,6 @@ impl Smoke {
     pub(crate) fn release_held_keys(&mut self, cx: &mut Context<Self>) {
         let effects = self.input_port.core.inactive();
         self.carry_out(effects, None, cx);
-    }
-
-    fn run_shortcut_everywhere(
-        &mut self,
-        command: super::keymap::AppCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let at = self.input_port.core.place().kind();
-        self.carry_out(
-            vec![yebisu_input::Effect::Run(command, at)],
-            Some(window),
-            cx,
-        );
     }
 
     /// Copy, Cut, Paste or Select All from UIKit's own menu or menu bar: the

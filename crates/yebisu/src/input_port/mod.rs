@@ -6,17 +6,18 @@
 //! - `root`: one focus handle, one set of key listeners and one text input
 //!   handler, at the root of the window; `keys` and `handler` behind them;
 //! - `keymap`: the app's shortcuts; `effects`: what the core asks for;
-//! - `paste`: the terminal's clipboard; `field`: every text field, drawn.
+//! - `paste`: the terminal's clipboard; `field`: every text field, drawn;
+//!   `field_menu`: UIKit's edit menu over one.
 mod drain;
 mod effects;
 pub(crate) mod field;
+mod field_menu;
 mod field_paint;
-mod foreign;
 mod handler;
 mod keyboard;
 pub(crate) mod keymap;
 mod keys;
-mod native;
+pub(crate) mod native;
 pub(crate) mod paste;
 pub(crate) mod root;
 pub(crate) mod wire;
@@ -26,8 +27,8 @@ pub(crate) use field::InputField;
 pub(crate) use world::Surface;
 
 use crate::{app::Smoke, input_target::Target};
-use gpui::{Context, FocusHandle, Window};
-use std::collections::BTreeMap;
+use gpui::{AnyWindowHandle, Context, FocusHandle, Window};
+use std::{collections::BTreeMap, ops::Range};
 use yebisu_input::{Core, FieldId, Place};
 
 pub(crate) struct InputPort {
@@ -39,23 +40,26 @@ pub(crate) struct InputPort {
     painted: BTreeMap<FieldId, field_paint::FieldPaint>,
     /// Where the press in a field began, for a drag that selects.
     drag_from: usize,
-    /// What the core asked for while no window was at hand.
+    /// The Control key is down.
+    control: bool,
+    /// What the core asked for while no window was at hand, and the window.
     later: effects::Effects,
+    window: Option<AnyWindowHandle>,
     keyboard: keyboard::Keyboard,
-    /// TEMPORARY: a field that is not the core's yet has the focus.
-    foreign: bool,
+    #[cfg(any(target_os = "ios", test))]
+    keys_down: native::KeysDown,
     /// Draws begun; Simulator QA tells a painted frame by it.
     pub(crate) frames: u64,
+    /// A host test that answers `Effect::AskQuiet` itself, and wants to see
+    /// every effect.
+    #[cfg(test)]
+    pub(crate) log: Option<effects::Effects>,
     /// Host tests stand in for UIKit's text view.
     #[cfg(test)]
-    pub(crate) native: Option<yebisu_input::Native>,
+    pub(crate) view: Option<native::View>,
 }
 
 impl InputPort {
-    /// TEMPORARY (`foreign`).
-    pub(crate) const fn is_foreign(&self) -> bool {
-        self.foreign
-    }
     pub(crate) fn new(cx: &mut Context<Smoke>) -> Self {
         Self {
             core: Core::default(),
@@ -63,24 +67,28 @@ impl InputPort {
             pastes: paste::Pastes::default(),
             painted: BTreeMap::new(),
             drag_from: 0,
+            control: false,
             later: effects::Effects::new(),
+            window: None,
             keyboard: keyboard::Keyboard::default(),
-            foreign: false,
+            #[cfg(any(target_os = "ios", test))]
+            keys_down: native::KeysDown::default(),
             frames: 0,
             #[cfg(test)]
-            native: None,
+            log: None,
+            #[cfg(test)]
+            view: None,
         }
     }
 }
 
 impl Smoke {
-    /// Tells the core what is open now. Without a window what the core asks
-    /// for waits for the next event or frame.
+    /// Tells the core what is open now.
     pub(crate) fn sync_input(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         if let Some(window) = window.as_deref_mut() {
+            self.input_port.window = Some(window.window_handle());
             // In order: what waited comes before what is new.
             self.carry_out(effects::Effects::new(), Some(window), cx);
-            self.input_port.foreign = self.foreign_field(window, cx).is_some();
         }
         // A host switch must not encode keys with the new view's defaults.
         self.sync_input_settings();
@@ -94,10 +102,16 @@ impl Smoke {
             .filter(|id| core.field(*id).is_none())
             .collect();
         let effects = self.with_core(|core, keys| core.sync(world, keys));
+        for view in self.board.terminals_mut(&mut self.terminal) {
+            view.switch.forget_answers();
+        }
         for id in opened {
             let text = self.field_opens_with(id).to_owned();
             if !text.is_empty() {
                 self.input_port.core.set_text(id, &text);
+                if Self::field_opens_selected(id) && self.field_has_cursor(id) {
+                    self.input_port.core.select(0..usize::MAX);
+                }
             }
         }
         self.carry_out(effects, window, cx);
@@ -117,9 +131,7 @@ impl Smoke {
     /// window's focus is where typing goes, and the keyboard is there.
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.before_input(window, cx);
-        let focus = self
-            .foreign_field(window, cx)
-            .unwrap_or_else(|| self.input_port.focus.clone());
+        let focus = self.input_port.focus.clone();
         if !focus.is_focused(window) {
             focus.focus(window, cx);
         }
@@ -133,14 +145,52 @@ impl Smoke {
         window.request_virtual_keyboard();
     }
 
-    /// The marked text at the terminal, for drawing and for its commands.
+    /// Whether the terminal's cursor shows text its program does not have: a
+    /// composition, or a Korean syllable, which UIKit does not mark.
     pub(crate) fn composing_at_terminal(&self) -> bool {
-        self.input_port.core.composition().marked().is_some()
+        !self.input_port.core.waiting().0.is_empty()
+    }
+
+    /// The text to draw at the terminal's cursor, and what is selected of it.
+    pub(crate) fn composition_shown(&self) -> (String, Range<usize>) {
+        let core = &self.input_port.core;
+        let (text, offset) = core.waiting();
+        let selected = core.composition().selected();
+        let shown = |at: usize| at.saturating_sub(offset);
+        (text.to_owned(), shown(selected.start)..shown(selected.end))
     }
 
     /// Whether `id` shows the cursor.
     pub(crate) fn field_has_cursor(&self, id: FieldId) -> bool {
-        !self.input_port.foreign && *self.input_port.core.place() == Place::Field(id)
+        *self.input_port.core.place() == Place::Field(id)
+    }
+
+    /// Whether `id` shows the cursor and takes what is typed: no job reads
+    /// it now.
+    pub(crate) fn field_takes_text(&self, id: FieldId) -> bool {
+        self.field_has_cursor(id)
+            && self
+                .input_port
+                .core
+                .world()
+                .field(id)
+                .is_some_and(|field| field.enabled)
+    }
+
+    /// Whether a composition is open in `id`.
+    pub(crate) fn field_is_composing(&self, id: FieldId) -> bool {
+        self.input_port
+            .core
+            .field(id)
+            .is_some_and(|field| field.marked().is_some())
+    }
+
+    /// Puts `text` in an open field for the person, as a picked chip or a
+    /// job's reply does. It is no edit, so no `Changed` follows.
+    pub(crate) fn set_field_text(&mut self, id: FieldId, text: &str) {
+        if self.field_text(id).is_some_and(|shown| shown != text) {
+            self.input_port.core.set_text(id, text);
+        }
     }
 
     /// The text of a field of an open surface, marked text included.

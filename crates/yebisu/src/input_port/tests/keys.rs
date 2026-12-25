@@ -104,7 +104,6 @@ fn a_composition_takes_return_and_escape_but_not_control_c(cx: &mut TestAppConte
         desk.mark("けす");
         desk.press(chord);
         assert_eq!(desk.update(|this, _, _| this.composed().to_owned()), "");
-        desk.insert("けす"); // UIKit ends what it still has
         desk.press("z");
     }
     assert_eq!(desk.received(), w1(&["ctrl-c", "z", "ctrl-d", "z"]));
@@ -166,4 +165,66 @@ fn uikit_edits_and_cancels_the_marked_text(cx: &mut TestAppContext) {
     });
     desk.unmark();
     assert_eq!(desk.received(), w1(&["a😀b"]));
+}
+
+/// The key band's Control and Alt are for the next character, whoever types
+/// it, and for that one only.
+#[gpui::test]
+fn a_latch_is_for_one_character_at_this_terminal(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    reports(&mut desk, true);
+    let latch = |desk: &mut Desk<'_>, mods: Mods| {
+        desk.update(|this, window, cx| this.latch_modifier(mods, window, cx));
+    };
+    latch(&mut desk, Mods::CONTROL);
+    latch(&mut desk, Mods::ALT);
+    desk.insert("a");
+    desk.insert("b");
+    latch(&mut desk, Mods::ALT);
+    latch(&mut desk, Mods::ALT); // twice: off
+    desk.insert("c");
+    latch(&mut desk, Mods::CONTROL);
+    desk.press("d");
+    desk.press("e");
+    assert_eq!(
+        desk.received(),
+        w1(&[
+            "ctrl-alt-a",
+            "ctrl-alt-a^",
+            "b",
+            "c",
+            "ctrl-d",
+            "ctrl-d^",
+            "e"
+        ])
+    );
+    // Another terminal, another key band.
+    latch(&mut desk, Mods::CONTROL);
+    desk.both(|live| {
+        if let Some(snapshot) = live.snapshot.as_mut() {
+            std::sync::Arc::make_mut(snapshot).focused_pane_id = Some("w1:p3".into());
+        }
+    });
+    desk.insert("f");
+    assert_eq!(desk.received(), ["w1:p3:f"]);
+}
+
+/// A held prefix arms once, and its repeat does not end the chord.
+#[gpui::test]
+fn a_held_prefix_waits_for_one_chord(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.update(|this, _, _| {
+        this.actions.herdr_prefix = true;
+        let terminal = &this.terminal;
+        let config = "[keys]\nprefix = 'ctrl+a'";
+        this.actions.host_keys.set_test_config(terminal, config);
+    });
+    desk.held("ctrl-a"); // of an earlier press
+    desk.press("x");
+    desk.down("ctrl-a");
+    desk.held("ctrl-a");
+    assert!(desk.update(|this, _, _| this.actions.host_keys.armed()));
+    desk.up("ctrl-a");
+    desk.press("ctrl-a"); // the pair is one Control-A
+    assert_eq!(desk.received(), w1(&["x", "ctrl-a"]));
 }

@@ -135,7 +135,9 @@ fn a_switch_answered_under_the_palette_shares_the_request_of_the_close(cx: &mut 
     open(&view, cx, false);
     let recorded = record(&view, cx);
     view.update(cx, |this, cx| {
-        this.terminal.switch.answer();
+        let shown = crate::input_target::place(&this.terminal.live, this.terminal.link.generation)
+            .map(|(target, _)| target);
+        this.terminal.switch.end_projection(shown);
         cx.notify();
     });
     cx.run_until_parked();

@@ -3,9 +3,9 @@ use sheprd_commands::Command;
 
 /// Review ab783fbc2a944abc B1: L2b retired the actions band, which drew the
 /// command palette list. The ... menu's "Command palette" still sets
-/// `actions.palette`, and the palette's field has the keys while it is set,
-/// so the list must be on screen whenever it is set, with the touch-only
-/// commands (Split Down, Zoom, Close pane, Focus, Next /
+/// `actions.palette`, and keys are the palette's while it is set, so the list
+/// must be on screen whenever it is set,
+/// with the touch-only commands (Split Down, Zoom, Close pane, Focus, Next /
 /// Previous Pane and Tab, Tab 1-9) in it.
 #[gpui::test]
 fn palette_open_always_draws_its_list(cx: &mut TestAppContext) {

@@ -59,6 +59,8 @@ pub(super) fn open(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
         assert!(this.find.is_some(), "search did not open");
         assert!(this.field_has_cursor(field::FIND));
     });
+    // Text that UIKit sends in the turn of a change is for the place before.
+    cx.run_until_parked();
 }
 /// The field as the input core has it.
 pub(super) fn typed(this: &Smoke) -> yebisu_input::Document {
@@ -74,6 +76,7 @@ pub(super) fn edit(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str)
         select_all(this);
         this.replace_text_in_range(None, text, window, cx);
     });
+    cx.run_until_parked();
 }
 /// "pre:変😀中:post", the middle marked and the emoji selected.
 pub(super) fn compose_in_the_middle(
@@ -112,6 +115,17 @@ fn terminal(receipts: &Receiver<ClientMessage>) -> Vec<ClientPaneInputEvent> {
         })
         .collect()
 }
+/// The main queue runs, so the core hands on what it kept behind UIKit's
+/// late text. This peer keeps its size: the one asked for is forgotten.
+pub(super) fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.sync_input(None, cx);
+        });
+        cx.run_until_parked();
+    }
+}
 pub(super) fn barrier(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
@@ -123,6 +137,7 @@ pub(super) fn barrier(
     let marker = [ClientPaneInputEvent::Paste(format!(
         "p13-test-barrier:{label}"
     ))];
+    settle(view, cx);
     view.update(cx, |this, _| {
         this.terminal
             .link
@@ -168,10 +183,13 @@ fn d5_text_after_the_close_needs_no_key_and_no_tap(cx: &mut TestAppContext) {
         barrier(&view, cx, &receipts, "open").is_empty(),
         "D5 the query reached the terminal"
     );
+    on(&view, cx, |this, window, cx| this.close_find(window, cx));
+    settle(&view, cx);
     on(&view, cx, |this, window, cx| {
-        this.close_find(window, cx);
-        this.terminal.size = None;
         this.replace_text_in_range(None, "same😀", window, cx);
+    });
+    settle(&view, cx);
+    on(&view, cx, |this, window, cx| {
         this.replace_and_mark_text_in_range(None, "same😀", Some(1..3), window, cx);
         assert!(this.composing_at_terminal(), "D5 fresh mark rejected");
         this.replace_text_in_range(None, "same😀", window, cx);

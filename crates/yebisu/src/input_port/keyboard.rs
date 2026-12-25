@@ -3,7 +3,7 @@
 use super::Surface;
 use crate::app::Smoke;
 use gpui::Window;
-use yebisu_input::{Dest, Place};
+use yebisu_input::Place;
 
 /// What the last frame showed, to see what changed since.
 #[derive(Default)]
@@ -30,15 +30,10 @@ impl Smoke {
     /// from a surface or after a switch the person asked for: the tap that
     /// did it may have put the keyboard away.
     pub(super) fn settle_keyboard(&mut self, window: &Window) {
-        // UIKit gives the view back itself after a field of its own.
-        if !window.is_window_active() || self.rename_open() {
+        if !window.is_window_active() {
             return;
         }
-        let world = self.input_port.core.world();
-        let switch = match world.dest {
-            Dest::Expected(asked) => Some(asked),
-            _ => world.answers,
-        };
+        let switch = self.terminal.switch.newest();
         let at_terminal = matches!(self.input_port.core.place(), Place::Terminal(_));
         let covered = self.top_surface();
         let last = &mut self.input_port.keyboard;
@@ -70,6 +65,15 @@ impl Smoke {
         }
     }
 
+    /// Return or Escape in a field that keeps its cursor: the software
+    /// keyboard goes down, until a tap or a key. A hardware keyboard keeps
+    /// the text view, as there is nothing to lower.
+    pub(crate) fn lower_keyboard(&self, window: &Window) {
+        if !self.hardware_keyboard_attached() {
+            window.dismiss_virtual_keyboard();
+        }
+    }
+
     /// Asks UIKit for its text view, as a tap on the terminal does; with a
     /// hardware keyboard no software keyboard appears. Recorded so host
     /// tests and the Simulator checks see the request.
@@ -93,6 +97,6 @@ const fn closed(surface: Surface) -> Option<&'static str> {
         Surface::Palette => Some("palette-close"),
         Surface::Find => Some("find-close"),
         Surface::Search => Some("search-close"),
-        Surface::Smoke | Surface::Rename | Surface::Foreign => None,
+        Surface::Smoke | Surface::Rename => None,
     }
 }

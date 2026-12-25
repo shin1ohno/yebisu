@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 use super::*;
 
 pub(super) fn parse(text: &str) -> Profile {
@@ -80,7 +79,7 @@ help = "prefix+f1"
 "#,
     );
     let mut state = Prefix::default();
-    let mut route = |spec| state.route(&profile, &profile, &key(spec), false);
+    let mut route = |spec| state.route(&profile, &profile, &key(spec));
     for (chord, command) in [
         ("c", Command::Tab),
         ("g", Command::SplitRight),
@@ -101,7 +100,7 @@ help = "prefix+f1"
 fn herdr_prefix_replays_a_double_press_and_disarms_unknown_chords() {
     let profile = parse("[keys]\nprefix = ['ctrl+a', 'ctrl+b']\nclose_pane = []");
     let mut state = Prefix::default();
-    let mut route = |spec| state.route(&profile, &profile, &key(spec), false);
+    let mut route = |spec| state.route(&profile, &profile, &key(spec));
     assert_eq!(route("ctrl+a"), Route::Consume(None));
     assert_eq!(route("ctrl+a"), Route::Replay);
     assert_eq!(route("c"), Route::Terminal);
@@ -121,38 +120,12 @@ fn herdr_prefix_replays_a_double_press_and_disarms_unknown_chords() {
 fn herdr_prefix_switch_off_keeps_the_servers_prefix_and_uses_default_chords() {
     let profile = parse("[keys]\nprefix = 'ctrl+a'\nnew_tab = 'prefix+t'");
     let mut state = Prefix::default();
-    let mut route = |spec| state.route(&DEFAULTS, &profile, &key(spec), false);
+    let mut route = |spec| state.route(&DEFAULTS, &profile, &key(spec));
     assert_eq!(route("ctrl+b"), Route::Terminal);
     assert_eq!(route("ctrl+a"), Route::Consume(None));
     assert_eq!(route("t"), Route::Consume(None));
     assert_eq!(route("ctrl+a"), Route::Consume(None));
     assert_eq!(route("c"), Route::Consume(Some(Command::Tab)));
-}
-
-#[test]
-fn herdr_prefix_held_key_does_not_arm_or_retrigger() {
-    let profile = parse("[keys]\nprefix = 'ctrl+a'");
-    let mut state = Prefix::default();
-    assert_eq!(
-        state.route(&profile, &profile, &key("ctrl+a"), true),
-        Route::Terminal
-    );
-    assert_eq!(
-        state.route(&profile, &profile, &key("c"), false),
-        Route::Terminal
-    );
-    assert_eq!(
-        state.route(&profile, &profile, &key("ctrl+a"), false),
-        Route::Consume(None)
-    );
-    assert_eq!(
-        state.route(&profile, &profile, &key("ctrl+a"), true),
-        Route::Terminal
-    );
-    assert_eq!(
-        state.route(&profile, &profile, &key("c"), false),
-        Route::Consume(Some(Command::Tab))
-    );
 }
 
 #[test]
@@ -163,17 +136,17 @@ fn hint_command_aliases_do_not_become_host_actions() {
     let mut prefix = Prefix::default();
     for chord in ["cmd+t", "command+y", "super+u"] {
         assert_eq!(
-            prefix.route(&profile, &profile, &key(chord), false),
+            prefix.route(&profile, &profile, &key(chord)),
             Route::Terminal
         );
     }
     for chord in ["cmd+c", "command+v", "super+x"] {
         assert_eq!(
-            prefix.route(&profile, &profile, &key("ctrl+a"), false),
+            prefix.route(&profile, &profile, &key("ctrl+a")),
             Route::Consume(None)
         );
         assert_eq!(
-            prefix.route(&profile, &profile, &key(chord), false),
+            prefix.route(&profile, &profile, &key(chord)),
             Route::Terminal
         );
     }

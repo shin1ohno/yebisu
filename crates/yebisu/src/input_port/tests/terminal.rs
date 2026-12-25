@@ -41,11 +41,10 @@ fn a_held_key_repeats_and_only_its_own_release_ends_it(cx: &mut TestAppContext) 
 fn typing_needs_no_tap_after_settings(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
     desk.mark("にほ");
+    desk.uikit_holds("にほ"); // it says the end once more
     desk.press("cmd-,");
     desk.press("q"); // for no place
     desk.press("escape");
-    // UIKit says the end of the composition once more, late.
-    desk.insert("にほ");
     desk.press("a");
     desk.mark("ん");
     desk.insert("ん");
@@ -91,16 +90,60 @@ fn a_window_too_small_keeps_the_keyboard_and_refuses_aloud(cx: &mut TestAppConte
 fn text_uikit_still_holds_is_delivered_before_the_wait_ends(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
     // UIKit holds the text of the press back; the next key overtakes it.
-    desk.down_without_text("'");
-    let view = desk.view.clone();
-    super::super::drain::test::hold(move |window, cx| {
-        view.update(cx, |this, cx| {
-            this.replace_text_in_range(None, "'", window, cx);
-        });
-    });
+    desk.uikit_holds("´");
+    desk.dead_key("'");
     desk.press("cmd-,");
     desk.press("escape");
     desk.press("a");
-    assert_eq!(desk.received(), ["'", "a"].map(|e| format!("w1:p1:{e}")));
+    assert_eq!(desk.received(), ["´", "a"].map(|e| format!("w1:p1:{e}")));
     assert!(desk.update(|this, _, _| this.input_port.core.is_idle()));
+}
+
+/// UIKit marks no Korean. It inserts a syllable and rewrites it: a selection
+/// over it, `deleteBackward`, `insertText` (F23). The program gets each
+/// syllable once, and the open one is drawn at the cursor meanwhile, where
+/// UIKit is told that it is.
+#[gpui::test]
+fn a_korean_word_arrives_whole_and_its_open_syllable_is_drawn(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.press("$");
+    for syllables in [&["ㅎ", "하", "한"][..], &["ㄱ", "그", "글"]] {
+        for (at, syllable) in syllables.iter().enumerate() {
+            desk.korean(at > 0, syllable);
+            let (drawn, marked) = desk.update(|this, window, cx| {
+                (
+                    this.composed().to_owned(),
+                    this.marked_text_range(window, cx),
+                )
+            });
+            assert!(drawn.ends_with(syllable), "{drawn} for {syllable}");
+            assert_eq!(marked, None, "UIKit marked nothing");
+        }
+    }
+    let caret = desk.update(|this, window, cx| {
+        let end = this.selected_text_range(false, window, cx)?.range.end;
+        let cursor = this
+            .terminal
+            .geometry
+            .cursor(this.terminal.live.surface.as_deref());
+        let drawn = this.bounds_for_range(end..end, cursor, window, cx)?;
+        Some((drawn.left() - cursor.left(), cursor.size.width))
+    });
+    let (from_cursor, cell) = caret.unwrap_or_else(|| panic!("no caret"));
+    assert!(
+        from_cursor > px(0.) && from_cursor <= cell * 4.,
+        "the caret stands after the text drawn at the cursor: {from_cursor:?}"
+    );
+    desk.press("enter");
+    assert_eq!(desk.update(|this, _, _| this.composed().to_owned()), "");
+    let sent = desk.received();
+    let mut line = String::new();
+    for event in &sent {
+        match event.strip_prefix("w1:p1:").unwrap_or(event) {
+            "Backspace" => drop(line.pop()),
+            "Enter" => line.push('\n'),
+            text => line.push_str(text),
+        }
+    }
+    assert_eq!(line, "$한글\n", "{sent:?}");
 }

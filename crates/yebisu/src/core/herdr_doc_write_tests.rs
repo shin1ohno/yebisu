@@ -411,8 +411,9 @@ fn a_document_command_is_answered_once_it_is_drawn() {
         worker.host.doc().release_sets();
         wait_until("the answer", || worker.live().core.answered >= serial);
         let after = worker.live();
-        assert_ne!(after.core.refused, serial);
         assert_ne!(focused(&after), focused(&before));
+        let led = after.core.led.iter().find(|(of, _)| *of == serial);
+        assert_eq!(led.map(|(_, pane)| pane), focused(&after).as_ref());
     }
 }
 
@@ -487,8 +488,9 @@ fn new_space_and_split_are_refused_where_nothing_can_be_written() {
         .request(Command::NewDocSpace)
         .unwrap_or_else(|e| panic!("request: {e}"));
     wait_until("the refused switch", || {
-        worker.live().core.refused == refused
+        worker.live().core.answered >= refused
     });
+    assert!(worker.live().core.led.iter().all(|(of, _)| *of != refused));
     assert!(worker.host.doc().sets().is_empty());
     // A tab whose tree yebisu cannot draw is not split (Design F).
     let worker = self::worker(seeded("tree-mod"));

@@ -102,8 +102,8 @@ fn a_herdr_1_command_is_answered_by_its_projection(cx: &mut TestAppContext) {
     });
     until(&view, cx, "the split's frame", |this| live(this).is_some());
     let new = view.update(cx, |this, _| {
-        assert_eq!(this.shown_terminal().answers, Some(asked));
         let new = live(this).unwrap_or_else(|| panic!("live"));
+        assert_eq!(this.terminal.switch.led_to(asked), Some(&new));
         assert_ne!(new, old, "answered by the old pane");
         this.send_input(&new, text("typed after"))
             .unwrap_or_else(|why| panic!("{why:?}"));
@@ -153,13 +153,15 @@ fn an_unanswered_command_ends(cx: &mut TestAppContext) {
         )
         .unwrap_or_else(|e| panic!("navigate: {e}"));
         let before = this.shown_terminal();
-        assert!(matches!(before.dest, Dest::Expected(_)));
+        let Dest::Expected(asked) = before.dest else {
+            panic!("{before:?}");
+        };
         this.poll_input_transport(Instant::now() + Duration::from_secs(4));
         assert_eq!(this.shown_terminal().dest, before.dest);
         this.poll_input_transport(Instant::now() + Duration::from_secs(6));
         let after = this.shown_terminal();
         assert_eq!(after.dest, Dest::Live(pane(generation, "w1:p1")));
-        assert_eq!(after.answers, before.answers, "it was not answered");
+        assert_eq!(this.terminal.switch.led_to(asked), None);
         assert!(this.terminal.navigating.is_none());
     });
 }
@@ -199,7 +201,7 @@ fn an_acknowledged_command_without_a_projection_is_no_answer(cx: &mut TestAppCon
             this.poll_input_transport(Instant::now() + Duration::from_secs(6));
             let after = this.shown_terminal();
             assert_eq!(after.dest, Dest::Live(pane(generation, "w1:p1")));
-            assert_eq!(after.answers == Some(asked), !named);
+            assert_eq!(this.terminal.switch.led_to(asked).is_some(), !named);
         });
     }
 }
@@ -228,8 +230,9 @@ fn the_host_left_still_takes_its_input(cx: &mut TestAppContext) {
     until(&view, cx, "the second host", |this| live(this).is_some());
     view.update(cx, |this, _| {
         let shown = this.shown_terminal();
-        assert_eq!(shown.answers, Some(asked));
-        assert_eq!(shown.dest, Dest::Live(pane(generation, "w1:p1")));
+        let there = pane(generation, "w1:p1");
+        assert_eq!(this.terminal.switch.led_to(asked), Some(&there));
+        assert_eq!(shown.dest, Dest::Live(there));
         assert!(shown.reach.contains(&left));
         this.send_input(&pane(generation, "w1:p1"), text("for the second"))
             .unwrap_or_else(|why| panic!("{why:?}"));
@@ -251,7 +254,8 @@ fn the_host_left_still_takes_its_input(cx: &mut TestAppContext) {
         this.poll_terminal(cx);
         let shown = this.shown_terminal();
         assert_eq!(shown.dest, Dest::Live(left.clone()));
-        assert_ne!(shown.answers, Some(asked));
+        let asked = this.terminal.switch.newest().unwrap_or_default();
+        assert_eq!(this.terminal.switch.led_to(asked), Some(&left));
     });
 }
 
@@ -302,7 +306,8 @@ fn a_herdr_2_switch_is_answered_with_its_terminal(cx: &mut TestAppContext) {
             let now = live(this).unwrap_or_else(|| panic!("live"));
             assert_eq!(now != before, moves);
             if moves {
-                assert_eq!(this.shown_terminal().answers, asked);
+                let led = this.terminal.switch.led_to(asked.unwrap_or_default());
+                assert_eq!(led, Some(&now));
             }
         });
         let crate::terminal::InputTarget::Pane(id) = before.target else {
@@ -317,17 +322,14 @@ fn a_herdr_2_switch_is_answered_with_its_terminal(cx: &mut TestAppContext) {
     }
     // A tab that is not there: the wait ends, and nothing answered it.
     view.update(cx, |this, _| {
-        let answers = this.shown_terminal().answers;
         this.try_core_command(Command::SelectTab("no such tab".into()))
             .unwrap_or_else(|e| panic!("command: {e}"));
-        assert!(
-            matches!(this.shown_terminal().dest, Dest::Expected(asked) if Some(asked) != answers)
-        );
+        assert!(matches!(this.shown_terminal().dest, Dest::Expected(_)));
     });
-    let answers = view.read_with(cx, |this, _| this.shown_terminal().answers);
     until(&view, cx, "the refusal", |this| live(this).is_some());
     view.read_with(cx, |this, _| {
-        assert_eq!(this.shown_terminal().answers, answers);
+        let asked = this.terminal.switch.newest().unwrap_or_default();
+        assert_eq!(this.terminal.switch.led_to(asked), None);
         assert_ne!(live(this), Some(first.clone()));
     });
 }

@@ -61,6 +61,9 @@ dispatch2 = { version = "0.3.1", default-features = false, features = ["objc2", 
 libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
+# Its rules judge what the app does with random orders of events
+# (input_port/tests/lab.rs).
+yebisu-input-lab = { path = "../yebisu-input-lab" }
 sheprd-client = { workspace = true, features = ["test-support"] }
 sheprd-commands = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }

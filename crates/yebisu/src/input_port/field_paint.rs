@@ -8,8 +8,6 @@ use gpui::{
 use std::ops::Range;
 use yebisu_input::Document;
 
-/// The caret's distance from the field's top and bottom edges.
-const CARET_INSET: f32 = 9.;
 /// The accent, thin enough to read the selected text over it.
 const SELECTION: u32 = (color::ACCENT << 8) | 0x55;
 
@@ -26,6 +24,8 @@ pub(super) struct FieldPaint {
 pub(crate) struct Look {
     pub(crate) placeholder: &'static str,
     pub(crate) size: f32,
+    /// The caret's distance from the field's top and bottom edges.
+    pub(crate) caret_inset: f32,
 }
 
 impl Default for Look {
@@ -33,6 +33,7 @@ impl Default for Look {
         Self {
             placeholder: "",
             size: text::BASE,
+            caret_inset: 9.,
         }
     }
 }
@@ -44,6 +45,7 @@ impl FieldPaint {
     pub(super) fn paint(
         document: &Document,
         look: Look,
+        placeholder: &str,
         cursor: bool,
         bounds: Bounds<Pixels>,
         window: &mut Window,
@@ -51,7 +53,7 @@ impl FieldPaint {
     ) -> Self {
         let empty = document.is_empty();
         let (label, ink) = if empty {
-            (look.placeholder.to_owned(), color::MUTED)
+            (placeholder.to_owned(), color::MUTED)
         } else {
             (document.text().to_owned(), color::TEXT)
         };
@@ -106,8 +108,11 @@ impl FieldPaint {
                 ((to - from).abs(), rgba(SELECTION))
             };
             let caret = Bounds::new(
-                point(drawn.left() + from.min(to), bounds.top() + px(CARET_INSET)),
-                size(width, bounds.size.height - px(2. * CARET_INSET)),
+                point(
+                    drawn.left() + from.min(to),
+                    bounds.top() + px(look.caret_inset),
+                ),
+                size(width, bounds.size.height - px(2. * look.caret_inset)),
             );
             window.paint_quad(fill(caret, ink));
         }
@@ -167,7 +172,6 @@ impl FieldPaint {
         let index = self.line.closest_index_for_x(at.x - self.bounds.left());
         Some(self.text.get(..index)?.encode_utf16().count())
     }
-
     /// The text the last frame drew, placeholder included.
     #[cfg(test)]
     pub(super) fn drawn(&self) -> &str {

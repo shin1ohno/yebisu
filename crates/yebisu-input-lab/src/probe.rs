@@ -2,7 +2,7 @@
 //! arrives.
 use crate::{
     app::Link,
-    ghost::{Fault, State, What},
+    ghost::{Fault, State, Token, What},
     machine::Machine,
     sim::{Event, Sim},
     step::{Key, Reset, Source, Step},
@@ -51,6 +51,20 @@ impl<M: Machine> Sim<M> {
                 faults.push(Fault::Dead);
                 break;
             }
+            if sim.app.small {
+                // Typing is refused here, and the keyboard is still up.
+                break;
+            }
+            if sim.app.hardware && !sim.uikit.responder {
+                // The first press takes the text view back.
+                run(&mut sim, typed, &mut faults);
+                sim.settle(&mut faults, &run);
+                sim.ghost.tokens.clear();
+                if !sim.uikit.responder && sim.app.cursor().is_some() {
+                    faults.push(Fault::Dead);
+                    break;
+                }
+            }
             let before = sim.letter();
             // A letter that is dropped at once is as dead as one that waits
             // for ever.
@@ -78,21 +92,21 @@ impl<M: Machine> Sim<M> {
 
     /// Something typed has not arrived.
     fn pending(&self) -> bool {
-        self.ghost
-            .tokens
-            .iter()
-            .any(|token| token.state == State::Open)
+        let on_its_way = |token: &Token| token.state == State::Open;
+        self.ghost.tokens.iter().any(on_its_way) || !self.ghost.due.is_empty()
     }
 
     /// Lets time pass until nothing is on its way.
     fn settle(&mut self, faults: &mut Vec<Fault>, run: &impl Fn(&mut Self, Step, &mut Vec<Fault>)) {
         for _ in 0..40 {
             let step = if !self.uikit.queue.is_empty() {
-                Step::Turn
+                self.uikit.next_turn()
             } else if let Some(down) = self.uikit.down.last() {
                 Step::Lift(down.key)
             } else if !self.uikit.marked.is_empty() && !self.input.marked(&self.app).is_empty() {
                 Step::Accept
+            } else if self.waits_for_a_key() {
+                Step::Press(Key::Return)
             } else if self.uikit.tell || !self.uikit.marked.is_empty() {
                 Step::Told(Reset::Forgets)
             } else if self.app.link == Link::Down {

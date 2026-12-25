@@ -41,7 +41,29 @@ pub(crate) fn terminal_on(
     });
     desk.install(client);
     desk.fit();
+    desk.until("the terminal at its size", Smoke::typing_is_live);
     desk
+}
+
+/// Gives the window the size in which the terminal has the peer's 80 by 24
+/// cells: the peer keeps its size whatever it is asked for.
+pub(crate) fn fit(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    let mut window = cx.update(|window, _| window.viewport_size());
+    for _ in 0..6 {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let (asked, g) = view.update(cx, |this, _| (this.terminal.size, this.terminal.geometry));
+        let Some(asked) = asked.map(|options| options.surface_size) else {
+            panic!("the window asked for no size");
+        };
+        if (asked.cols, asked.rows) == (80, 24) {
+            return;
+        }
+        window.width += px((80. - f32::from(asked.cols)) * g.cell_width);
+        window.height += px((24. - f32::from(asked.rows)) * g.cell_height);
+        cx.simulate_resize(window);
+    }
+    panic!("no window of {window:?} fits the peer's terminal");
 }
 
 impl Desk<'_> {
@@ -55,27 +77,8 @@ impl Desk<'_> {
             this.terminal.destination().is_some()
         });
     }
-    /// Gives the window the size in which the terminal has the peer's 80 by 24
-    /// cells: the peer keeps its size whatever it is asked for.
     pub(crate) fn fit(&mut self) {
-        let mut window = size(px(1200.), px(1000.));
-        for _ in 0..4 {
-            self.frames();
-            let (asked, g) = self.view.update(self.cx, |this, _| {
-                (this.terminal.size, this.terminal.geometry)
-            });
-            let Some(asked) = asked.map(|options| options.surface_size) else {
-                panic!("the window asked for no size");
-            };
-            if (asked.cols, asked.rows) == (80, 24) {
-                self.until("the terminal at its size", |this| this.typing_is_live());
-                return;
-            }
-            window.width += px((80. - f32::from(asked.cols)) * g.cell_width);
-            window.height += px((24. - f32::from(asked.rows)) * g.cell_height);
-            self.cx.simulate_resize(window);
-        }
-        panic!("no window of {window:?} fits the peer's terminal");
+        fit(&self.view, self.cx);
     }
     /// The peer the shown view dials next; its wire is read from then on.
     pub(crate) fn next_peer(&mut self) -> Client {
@@ -188,17 +191,30 @@ impl Desk<'_> {
         });
         self.cx.run_until_parked();
     }
-    /// A key the app leaves to UIKit, which does not type it yet. Nothing
-    /// else runs before the next call.
-    pub(crate) fn down_without_text(&mut self, key: &'static str) {
+    /// A dead key of the layout: it has no text, and UIKit gets it.
+    pub(crate) fn dead_key(&mut self, key: &str) {
         let event = KeyDownEvent {
-            keystroke: keystroke(key),
+            keystroke: Keystroke {
+                key: key.into(),
+                key_char: None,
+                modifiers: Modifiers::default(),
+            },
             is_held: false,
             prefer_character_input: false,
         };
         self.cx.update(|window, cx| {
             let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
             assert!(result.propagate, "the app typed {key} itself");
+        });
+    }
+    /// Text UIKit has and does not say before the app makes it: the end of a
+    /// composition whose place is about to go, or a key it was given.
+    pub(crate) fn uikit_holds(&mut self, text: &'static str) {
+        let view = self.view.clone();
+        super::super::drain::test::hold(move |window, cx| {
+            view.update(cx, |this, cx| {
+                this.replace_text_in_range(None, text, window, cx);
+            });
         });
     }
     pub(crate) fn up(&mut self, key: &'static str) {
@@ -220,6 +236,22 @@ impl Desk<'_> {
         let end = text.encode_utf16().count();
         self.update(|this, window, cx| {
             this.replace_and_mark_text_in_range(None, text, Some(end..end), window, cx);
+        });
+    }
+    /// A key of a Korean source: `syllable` is new, or `again` takes the place
+    /// of the one before the cursor.
+    pub(crate) fn korean(&mut self, again: bool, syllable: &str) {
+        self.update(|this, window, cx| {
+            let over = again.then(|| {
+                let selection = this.selected_text_range(false, window, cx);
+                let end = selection.map_or(0, |selection| selection.range.end);
+                end.saturating_sub(1)..end
+            });
+            if let Some(over) = over {
+                this.set_selected_text_range(over.clone(), window, cx);
+                this.replace_text_in_range(Some(over), "", window, cx);
+            }
+            this.replace_text_in_range(None, syllable, window, cx);
         });
     }
     /// `unmarkText`, as herdr-uikit hands it on.
@@ -308,6 +340,52 @@ impl Desk<'_> {
                 Err(error) => panic!("the peer stopped at {all:?}: {error}"),
             }
         }
+    }
+}
+
+/// Taps `element`, as a finger does.
+#[track_caller]
+pub(crate) fn tap(cx: &mut VisualTestContext, element: &'static str) {
+    let bounds = cx
+        .debug_bounds(element)
+        .unwrap_or_else(|| panic!("{element} is not drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The software keyboard types `text` where the cursor is.
+pub(crate) fn insert(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.replace_text_in_range(None, text, window, cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Marked text: a step of a composition.
+pub(crate) fn mark(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    let end = text.encode_utf16().count();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.replace_and_mark_text_in_range(None, text, Some(end..end), window, cx)
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Taps the field drawn as `element` and types `text` over what it holds.
+#[track_caller]
+pub(crate) fn retype(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    element: &'static str,
+    text: &str,
+) {
+    tap(cx, element);
+    cx.simulate_keystrokes("cmd-a backspace");
+    if !text.is_empty() {
+        insert(view, cx, text);
     }
 }
 

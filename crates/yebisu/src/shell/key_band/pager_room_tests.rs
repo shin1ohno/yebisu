@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! #265: the pager band above a docked software keyboard gives way when it
 //! is what leaves the terminal below its minimum (owner decision
 //! 2026-11-27), and every other layout keeps the band and the terminal it had.

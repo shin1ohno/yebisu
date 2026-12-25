@@ -1,12 +1,11 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! Herdr prefix style on each way a key reaches the terminal (L57): a
 //! hardware press (KeyDown), text UIKit types without a KeyDown (the
 //! software keyboard, or an IME that took a hardware key first), and the
 //! key band's Control latch.
 use crate::{app::Smoke, core::Session, mock_peer, shell::HerdrKind};
 use gpui::{
-    Bounds, Entity, EntityInputHandler, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke,
-    TestAppContext, VisualTestContext, WindowInsets, point, px, size,
+    Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
+    VisualTestContext, WindowInsets, px, size,
 };
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 use std::sync::mpsc::Receiver;
@@ -122,8 +121,9 @@ fn software_keyboard(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
         cx.notify();
     });
     cx.run_until_parked();
-    wait_until(view, cx, "the terminal input is not ready", |this| {
-        this.terminal.at_size()
+    crate::input_port::tests::support::fit(view, cx);
+    wait_until(view, cx, "the terminal takes no input", |this| {
+        this.typing_is_live()
     });
 }
 
@@ -247,7 +247,7 @@ fn typed_prefix_twice_sends_one_control_a(cx: &mut TestAppContext) {
     assert_eq!(
         receive(&receipts, QUIET),
         Received {
-            text: vec!["\u{1}".into()],
+            keys: vec![(ClientKeyCode::Char('a'), 2)],
             ..Received::default()
         }
     );
@@ -307,19 +307,11 @@ fn the_default_prefix_applies_while_the_host_keys_load(cx: &mut TestAppContext) 
     );
 }
 
-/// The handler the terminal registers with the platform (terminal_view.rs).
-fn terminal_handler(view: &Entity<Smoke>) -> impl InputHandler {
-    super::TerminalInputHandler::new(
-        Bounds::new(point(px(0.), px(0.)), size(px(100.), px(100.))),
-        view.clone(),
-    )
-}
-
 #[gpui::test]
 fn an_armed_prefix_keeps_printable_keys_out_of_the_ime(cx: &mut TestAppContext) {
     let (view, cx, _receipts) = herdr1(cx, true);
     let prefers = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| terminal_handler(&view).prefers_ime_for_printable_keys(window, cx))
+        view.update_in(cx, |this, window, cx| this.input_ime_press(window, cx))
     };
     assert!(prefers(cx), "typing composes as before");
     press(&view, cx, "ctrl-a");
@@ -401,7 +393,7 @@ fn terminal_priority_with_command_as_control_keeps_herdr_chords(cx: &mut TestApp
     // What Shortcut priority = Terminal is for: a ⌘ chord still reaches
     // the terminal, as Control with Command key = Ctrl.
     wait_until(&view, cx, "the second tab.create did not finish", |this| {
-        this.terminal.navigating.is_none() && this.terminal.at_size()
+        this.typing_is_live()
     });
     press(&view, cx, "cmd-t");
     assert_eq!(

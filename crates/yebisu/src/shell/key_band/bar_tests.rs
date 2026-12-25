@@ -1,4 +1,3 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
 //! The keys on the keyboard (#229, #276 layout D): with a software keyboard
 //! there is no in-app key band, and the accessory row's and the bar's
 //! presses (herdr-uikit's stream, here called directly) latch and type.
@@ -169,7 +168,6 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     wait_for_terminal(&view, cx);
-    view.update(cx, |app, _| if app.terminal.input.requires_gesture() {});
     cx.run_until_parked();
     cx.update(|window, cx| {
         view.read_with(cx, |app, _| {
@@ -204,11 +202,11 @@ fn the_bars_command_latch_runs_the_shortcut_a_hardware_chord_runs(cx: &mut TestA
 fn the_latch_survives_on_the_bar_and_ends_with_the_keyboard(cx: &mut TestAppContext) {
     let (view, cx, _replies) = docked_terminal(cx);
     press(&view, cx, "alt");
-    assert!(view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
+    assert!(view.read_with(cx, |app, _| !app.input_port.core.latch().is_empty()));
     // Floating keeps it (the row shows the same keys).
     float_keyboard(&view, cx);
-    assert!(view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
+    assert!(view.read_with(cx, |app, _| !app.input_port.core.latch().is_empty()));
     // A hardware keyboard alone shows no keys: the latch is spent.
     set_insets(&view, cx, 498., true);
-    assert!(!view.read_with(cx, |app, _| app.shell.frame.key_band.is_armed()));
+    assert!(view.read_with(cx, |app, _| app.input_port.core.latch().is_empty()));
 }

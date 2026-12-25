@@ -276,7 +276,7 @@ fn host(name: Name) -> usize {
 }
 
 impl Machine for Legacy {
-    fn new(app: &App, _: bool) -> Self {
+    fn new(app: &App, _: crate::uikit::Timing) -> Self {
         let mut legacy = Self {
             views: [View::new(), View::new()],
             at: host(app.shown),
@@ -361,7 +361,7 @@ impl Machine for Legacy {
         world.out
     }
 
-    fn quiet(&mut self, app: &App) -> Vec<Out> {
+    fn quiet(&mut self, app: &App, _: yebisu_input::Quiet) -> Vec<Out> {
         let mut world = Self::world(app);
         if let Some(task) = self.tasks.pop_front() {
             self.run_task(task, &mut world);

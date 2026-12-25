@@ -19,8 +19,6 @@ mod app;
 #[cfg(any(target_os = "ios", test))]
 mod app_setup;
 #[cfg(any(target_os = "ios", test))]
-mod input;
-#[cfg(any(target_os = "ios", test))]
 mod input_port;
 #[cfg(any(target_os = "ios", test))]
 mod input_target;

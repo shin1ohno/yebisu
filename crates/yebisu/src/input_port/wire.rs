@@ -49,7 +49,12 @@ pub(crate) fn key(stroke: &Stroke, phase: Phase, tracked: bool) -> Option<Client
     };
     // The core sends a character with Option as a key only where Option
     // means Alt; elsewhere its text was sent.
-    let mut event = crate::terminal::key_input(&event, true)?;
+    let Some(mut event) = crate::terminal::key_input(&event, true) else {
+        // A dead key that UIKit did not get has no text but its own name.
+        let accent = stroke.text.is_none() && stroke.key.chars().count() == 1;
+        let typed = accent && phase != Phase::Release && stroke.mods.is_empty();
+        return typed.then(|| ClientPaneInputEvent::TextCommit(stroke.key.clone()));
+    };
     if let ClientPaneInputEvent::Key {
         kind,
         tracks_release,

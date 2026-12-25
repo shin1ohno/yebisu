@@ -5,7 +5,11 @@ use yebisu_input::{Dest, Place};
 
 impl Smoke {
     pub(crate) fn publish_native_edits(&mut self, window: &Window) {
-        let availability = self.native_edit_availability();
+        self.check_field_menu(window);
+        let availability = match self.edit_menu.field {
+            Some(_) => self.field_edits(),
+            None => self.native_edit_availability(),
+        };
         self.edit_menu_check(window);
         self.edit_menu
             .presenter
@@ -46,7 +50,7 @@ impl Smoke {
 
     /// Whether a text field has the cursor.
     fn place_is_field(&self) -> bool {
-        self.input_port.is_foreign() || matches!(self.input_port.core.place(), Place::Field(_))
+        matches!(self.input_port.core.place(), Place::Field(_))
     }
 
     /// The status sits in the toolbar's wrapping row (terminal_view.rs): a

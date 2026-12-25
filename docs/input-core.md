@@ -77,6 +77,8 @@ of key listeners, all at the root of the window.
   responder and does not, the app asks for it with the next frame.
 - A field is drawn by one element, `InputField`, from `Core::field(id)`. It
   records its geometry so that candidate bounds and drawing share coordinates.
+- A long press or a secondary click in a field shows UIKit's edit menu. What
+  is chosen comes back as the key it stands for, and the core handles it.
 - An open surface with a text cursor is closed by the person only. If its
   object goes away, or the connection does, it stays open, says so, and closes
   with the next Return, Escape or tap. So typing meant for a field never

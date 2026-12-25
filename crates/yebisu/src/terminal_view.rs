@@ -228,6 +228,15 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn poll_terminal(&mut self, cx: &mut Context<Self>) {
+        self.poll_connections(cx);
+        self.poll_input_transport(std::time::Instant::now());
+        // What waited for this state goes out before it is drawn.
+        if !self.input_port.core.is_idle() {
+            self.sync_input(None, cx);
+        }
+    }
+
+    fn poll_connections(&mut self, cx: &mut Context<Self>) {
         // #139: UIKit showed or hid the input mode indicator, which draws
         // no GPUI frame; ask for one so qa.state carries it (QA only).
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -258,14 +267,6 @@ impl Smoke {
             self.start_herdr1_connection(host, cx);
         }
         self.poll_hidden(cx);
-        let asked = self.terminal.switch.asked();
-        self.poll_input_transport(std::time::Instant::now());
-        if self.terminal.switch.asked() != asked {
-            // Answered or given up without a new frame: what was typed for
-            // it does not wait for the next key.
-            self.sync_input(None, cx);
-            cx.notify();
-        }
         self.poll_removed_space(cx);
         self.poll_core_redial(cx);
         self.poll_launch_restore(cx);
@@ -299,8 +300,6 @@ impl Smoke {
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
-            // What waited for this frame goes out before it is drawn.
-            self.sync_input(None, cx);
             cx.notify();
         }
     }
@@ -326,7 +325,7 @@ impl Smoke {
                     let search_receipt = this.find.as_ref().map(|bar|serde_json::json!({"query":bar.search.query,"state":format!("{:?}",bar.search.state),"result_revision":bar.search.result.as_ref().map(|r|r.content_revision),"current":bar.search.result.as_ref().and_then(|r|r.current),"pane":bar.search.scope.pane}));
                     // #139: GPUI can report the caret only when bounds_for_range answers.
                     let owns_text = this.terminal_has_keys();
-                    let composition = this.input_port.core.composition().clone();
+                    let (composition, selected) = this.composition_shown();
                     let terminal = &mut this.terminal;
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
@@ -364,16 +363,16 @@ impl Smoke {
                         && terminal.destination().is_some()
                         && terminal.input_indicator.moved(terminal.geometry.cursor(terminal.live.surface.as_deref()));
                     #[cfg(all(target_os = "ios", target_abi = "sim"))]
-                    input_mode_qa::report(terminal, &composition, &face, window);
+                    input_mode_qa::report(terminal, (&composition, selected.clone()), &face, window);
                     if let Some((snapshot, surface)) = shown.as_ref() {
                         let mut highlights = this.handoff.selection.as_ref()
                             .map(|selection| selection.surface_highlights(surface))
                             .unwrap_or_default();
                         highlights.extend(search_highlights);
                         let chip = this.shell.rename.chip(&snapshot.boot_id);
-                        terminal.paint_surface((snapshot, surface), &panes, &highlights, composition.text(), &face, &chip, window, cx);
+                        terminal.paint_surface((snapshot, surface), &panes, &highlights, &composition, &face, &chip, window, cx);
                         terminal.paint_link_hover(surface, &panes, window);
-                        this.observation.record(serde_json::json!({"kind":"terminal","p13_search":search_receipt,"p13_highlights":search_highlight_count,"settings_modal":this.settings_modal,"theme":this.local_theme.key(),"image_assets":terminal.live.surface_images.len(),"image_placements":surface.graphics.placements.len(),"host":terminal.reconnect.target,"pane":snapshot.focused_pane_id,"tab":snapshot.focused_tab_id,"tab_count":snapshot.tabs.iter().filter(|t|Some(&t.workspace_id)==snapshot.focused_workspace_id.as_ref()).count(),"pane_count":snapshot.panes.iter().filter(|p|Some(&p.tab_id)==snapshot.focused_tab_id.as_ref()).count(),"surface_marker":surface.frame.cells.first().map(|c|c.symbol.as_str()),"input_pane":terminal.destination().and_then(|d|match d.target { crate::terminal::InputTarget::Pane(id)=>Some(id), crate::terminal::InputTarget::Popup(_)=>None }),"generation":generation,"select_mode":this.handoff.select_mode,"selection_blocks_input":this.handoff.is_selecting(),"input_ready":terminal.at_size(),"boot":snapshot.boot_id,"projection":snapshot.revision,"surface":surface.surface_revision,"cols":surface.frame.width,"rows":surface.frame.height,"compact":compact,"cell_size":[options.cell_width_px,options.cell_height_px],"font_size":font_size,"line_height":line_height,"font_family":terminal.font.family,"marked":composition.text(),"selected":[composition.selected().start,composition.selected().end],"viewport":[f32::from(bounds.size.width),f32::from(bounds.size.height)]}));
+                        this.observation.record(serde_json::json!({"kind":"terminal","p13_search":search_receipt,"p13_highlights":search_highlight_count,"settings_modal":this.settings_modal,"theme":this.local_theme.key(),"image_assets":terminal.live.surface_images.len(),"image_placements":surface.graphics.placements.len(),"host":terminal.reconnect.target,"pane":snapshot.focused_pane_id,"tab":snapshot.focused_tab_id,"tab_count":snapshot.tabs.iter().filter(|t|Some(&t.workspace_id)==snapshot.focused_workspace_id.as_ref()).count(),"pane_count":snapshot.panes.iter().filter(|p|Some(&p.tab_id)==snapshot.focused_tab_id.as_ref()).count(),"surface_marker":surface.frame.cells.first().map(|c|c.symbol.as_str()),"input_pane":terminal.destination().and_then(|d|match d.target { crate::terminal::InputTarget::Pane(id)=>Some(id), crate::terminal::InputTarget::Popup(_)=>None }),"generation":generation,"select_mode":this.handoff.select_mode,"selection_blocks_input":this.handoff.is_selecting(),"input_ready":terminal.at_size(),"boot":snapshot.boot_id,"projection":snapshot.revision,"surface":surface.surface_revision,"cols":surface.frame.width,"rows":surface.frame.height,"compact":compact,"cell_size":[options.cell_width_px,options.cell_height_px],"font_size":font_size,"line_height":line_height,"font_family":terminal.font.family,"marked":composition,"selected":[selected.start,selected.end],"viewport":[f32::from(bounds.size.width),f32::from(bounds.size.height)]}));
                         #[cfg(all(target_os = "ios", target_abi = "sim"))]
                         this.sh1_152_advance_e1_text(window, cx);
                     } else if let Some(frame) = retained.as_ref() {

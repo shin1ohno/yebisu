@@ -130,7 +130,7 @@ impl Smoke {
         self.find = Some(FindBar {
             search: Search::new(scope, true),
             inbox,
-            switch: self.terminal.switch.latest(),
+            switch: self.terminal.switch.newest(),
         });
         self.focus_field(field::FIND, window, cx);
         // Typed while the request waited for the mailbox.
@@ -251,7 +251,7 @@ impl Smoke {
         if !view.open
             || view.navigating.is_some()
             || view.reconnect.target != bar.search.scope.host
-            || view.switch.latest() != bar.switch
+            || view.switch.newest() != bar.switch
         {
             // The person went to another terminal and left the search there.
             self.retire_find();
@@ -375,6 +375,7 @@ impl Smoke {
         let look = Look {
             placeholder: State::Empty.label(),
             size: text::NAME,
+            caret_inset: 12.,
         };
         let field = div()
             .relative()

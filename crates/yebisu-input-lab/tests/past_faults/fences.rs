@@ -1,17 +1,50 @@
 //! Text of a composition that is over is recognised, and nothing else is
 //! taken for it.
-use yebisu_input::{Core, Dest, Effect, Mods, NoKeys, Stroke, World};
+//!
+//! On an iPad UIKit says old text again when a key was on its way as the
+//! composition ended here: it lives on, and 0.4 s later UIKit marks it once
+//! more in the new place (docs/uikit-facts.md F9). The app then asks again
+//! before it takes the next key. On a Mac UIKit hears of the change with the
+//! next frame, and a key can come before that.
+use yebisu_input::{Core, Dest, Effect, Item, Mods, NoKeys, Stroke, World};
+
+use yebisu_input_lab::app::Surface;
 
 use super::replay::arrives;
+
+fn at_terminal() -> Core<i32> {
+    let mut core = Core::default();
+    core.sync(
+        World {
+            dest: Dest::Live(1),
+            ..World::default()
+        },
+        &mut NoKeys,
+    );
+    core
+}
 
 #[test]
 fn f06_text_typed_after_a_paste_arrives() {
     arrives("F06", 0, &["A:k", "A:<paste>", "A:k"]);
 }
 
+/// The lab pastes with Command-V, which ends the composition by itself. The
+/// Edit menu's Paste comes while it is open.
 #[test]
 fn f07_a_paste_ends_the_composition_and_keeps_its_text() {
     arrives("F07", 1, &["A:k", "A:<paste>", "A:a"]);
+    let mut core = at_terminal();
+    core.mark(None, "か", None, &mut NoKeys);
+    let (_, out) = core.paste::<()>(1, true);
+    let sent: Vec<_> = out
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Send(_, item) => Some(item),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [Item::Text("か".into()), Item::Paste(1)]);
 }
 
 #[test]
@@ -31,7 +64,8 @@ fn f15_old_text_stays_out_of_a_new_connection() {
 
 #[test]
 fn f26_a_composition_ended_under_a_held_key_is_told() {
-    arrives("F26", 0, &["A:k"]);
+    let run = arrives("F26", 0, &["A:k"]);
+    assert_eq!(run.field(Surface::Find, 0), "a");
 }
 
 /// The lab has no selection. Whatever is typed asks the app to end it, or a
@@ -39,33 +73,25 @@ fn f26_a_composition_ended_under_a_held_key_is_told() {
 #[test]
 fn f27_every_way_of_typing_ends_a_selection() {
     arrives("F27", 0, &["A:k", "B:a"]);
-    let start = || {
-        let mut core = Core::default();
-        core.sync(
-            World {
-                dest: Dest::Live(1),
-                ..World::default()
-            },
-            &mut NoKeys,
-        );
-        core
-    };
     let ways: [(&str, Vec<Effect<i32, ()>>); 5] = [
         (
             "letter",
-            start()
+            at_terminal()
                 .key_down(&Stroke::typing("a", "a"), false, &mut NoKeys)
                 .1,
         ),
         (
             "key",
-            start()
+            at_terminal()
                 .key_down(&Stroke::new("a", Mods::CONTROL), false, &mut NoKeys)
                 .1,
         ),
-        ("text", start().insert(None, "a", &mut NoKeys)),
-        ("composition", start().mark(None, "a", None, &mut NoKeys)),
-        ("paste", start().paste(1, true).1),
+        ("text", at_terminal().insert(None, "a", &mut NoKeys)),
+        (
+            "composition",
+            at_terminal().mark(None, "a", None, &mut NoKeys),
+        ),
+        ("paste", at_terminal().paste(1, true).1),
     ];
     for (way, out) in ways {
         assert_eq!(out.first(), Some(&Effect::EndSelection), "{way}: {out:?}");

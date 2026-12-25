@@ -1,16 +1,14 @@
-#![cfg(any())] // PORTING: not adapted to the input port yet
-//! Owner report 2026-12-07: the Add host sheet's fields must look like text
-//! fields. Borders and carets are read from the painted scene.
+//! The Add host sheet's fields must look like text fields (owner report
+//! 2026-12-07) and take UIKit's selection (HS-4). Borders and carets are
+//! read from the painted scene.
 use super::*;
 use crate::{
-    app::Smoke,
-    shell::{
-        add_host::{AddHostStep, SheetMode},
-        hosts_sheet::{name_field, view},
-    },
+    input_port::tests::support::{insert, tap},
+    shell::{add_host::AddHostStep, hosts_sheet::view},
 };
 use gpui::{
-    Entity, EntityInputHandler, Modifiers, ScaledPixels, TestAppContext, VisualTestContext,
+    Bounds, Entity, EntityInputHandler, Pixels, Point, ScaledPixels, TestAppContext,
+    VisualTestContext, size,
 };
 
 const HOST: &str = "target-field";
@@ -24,26 +22,15 @@ fn open(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
     (view, cx)
 }
 
-#[track_caller]
-fn field(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is missing"))
-}
-
-#[track_caller]
-fn tap(cx: &mut VisualTestContext, selector: &'static str) {
-    let center = field(cx, selector).center();
-    cx.simulate_click(center, Modifiers::default());
-    cx.run_until_parked();
-}
-
 /// The field's painted border colour, and its caret when it has one.
 #[track_caller]
 fn painted(
     cx: &mut VisualTestContext,
     selector: &'static str,
 ) -> (gpui::Hsla, Option<Bounds<ScaledPixels>>) {
-    let field = field(cx, selector);
+    let field = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is missing"));
     cx.update(|window, _| {
         let scale = window.scale_factor();
         let snap = |at: Point<Pixels>| at.map(|value| window.pixel_snap(value).scale(scale));
@@ -67,14 +54,9 @@ fn painted(
 }
 
 fn drawn(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (String, String) {
-    view.update(cx, |this, cx| {
-        let sheet = &this.shell.hosts_sheet;
-        let name = sheet
-            .name
-            .as_ref()
-            .unwrap_or_else(|| panic!("the Name field is missing"));
-        let text = |paint: &FieldPaint| paint.drawn().unwrap_or_default().to_owned();
-        (text(&sheet.host_field), text(&name.read(cx).painted))
+    view.read_with(cx, |this, _| {
+        let text = |id| this.drawn_in_field(id).unwrap_or_default().to_owned();
+        (text(field::HOST), text(field::HOST_NAME))
     })
 }
 
@@ -94,15 +76,13 @@ fn the_tapped_field_has_the_accent_border_and_the_caret(cx: &mut TestAppContext)
             drawn(&view, cx),
             (
                 view::HOST_PLACEHOLDER.to_owned(),
-                name_field::PLACEHOLDER.to_owned()
+                NAME_PLACEHOLDER.to_owned()
             )
         );
     }
-    cx.simulate_input("me@mini");
-    cx.run_until_parked();
+    insert(&view, cx, "me@mini");
     tap(cx, NAME);
-    cx.simulate_input("Mini");
-    cx.run_until_parked();
+    insert(&view, cx, "Mini");
     assert_eq!(drawn(&view, cx), ("me@mini".to_owned(), "Mini".to_owned()));
 }
 
@@ -148,13 +128,13 @@ fn a_trusted_host_is_not_an_active_field(cx: &mut TestAppContext) {
 
 /// AGENTS.md: IME candidate bounds and rendering use the same coordinates.
 #[gpui::test]
-fn the_host_fields_ime_bounds_are_the_painted_carets(cx: &mut TestAppContext) {
+fn a_fields_ime_bounds_are_the_painted_carets(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
     tap(cx, HOST);
     let long = "長い".repeat(120);
     for text in ["", "日本😀a", long.as_str()] {
         view.update(cx, |this, cx| {
-            this.setup_input.set_text(text.to_owned());
+            this.set_host_text(text);
             cx.notify();
         });
         cx.run_until_parked();
@@ -165,9 +145,10 @@ fn the_host_fields_ime_bounds_are_the_painted_carets(cx: &mut TestAppContext) {
             at
         }));
         for index in stops.collect::<Vec<_>>() {
-            view.update(cx, |this, cx| {
-                this.setup_input.selected = index..index;
-                cx.notify();
+            cx.update(|window, cx| {
+                view.update(cx, |this, cx| {
+                    this.set_selected_text_range(index..index, window, cx);
+                })
             });
             cx.run_until_parked();
             let (_, caret) = painted(cx, HOST);
@@ -179,7 +160,7 @@ fn the_host_fields_ime_bounds_are_the_painted_carets(cx: &mut TestAppContext) {
                         .unwrap_or_else(|| panic!("no IME bounds at {index}"));
                     // GPUI answers the end of the line for any x past the
                     // last glyph's start, so ask just before the caret.
-                    let before = bounds.origin - point(px(0.01), px(0.));
+                    let before = bounds.origin - gpui::point(px(0.01), px(0.));
                     assert_eq!(
                         this.character_index_for_point(before, window, cx),
                         Some(index)
@@ -203,14 +184,81 @@ fn the_host_fields_ime_bounds_are_the_painted_carets(cx: &mut TestAppContext) {
 fn changed_text_has_no_ime_bounds_until_it_is_drawn(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
     tap(cx, HOST);
-    view.update(cx, |this, _| {
-        let host = this.shell.hosts_sheet.host_field.clone();
-        assert!(host.bounds_for_range(&this.setup_input, 0..0).is_some());
-        this.set_host_text("me@mini");
-        assert!(host.bounds_for_range(&this.setup_input, 0..0).is_none());
-        assert!(
-            host.index_for_point(&this.setup_input, Point::default())
-                .is_none()
-        );
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let mut at = |this: &mut Smoke| {
+                (
+                    this.bounds_for_range(0..0, Bounds::default(), window, cx),
+                    this.character_index_for_point(Point::default(), window, cx),
+                )
+            };
+            assert!(at(this).0.is_some());
+            this.set_host_text("me@mini");
+            assert_eq!(at(this), (None, None));
+        })
     });
+}
+
+/// HS-4: the Name and SSH options fields take UIKit's selection
+/// (`setSelectedTextRange:`), the call the software keyboard's trackpad
+/// makes with no hardware keyboard, and the next typed text replaces the
+/// selected range.
+#[gpui::test]
+fn hs_4_the_fields_take_the_uikit_selection(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    for (element, id, typed, expected) in [
+        (NAME, field::HOST_NAME, "pro-dev", "proX"),
+        ("host-options-field", field::HOST_OPTIONS, "-J jump", "-J X"),
+    ] {
+        tap(cx, element);
+        insert(&view, cx, typed);
+        let picked = cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.set_selected_text_range(3..7, window, cx);
+                this.selected_text_range(false, window, cx)
+                    .map(|selection| selection.range)
+            })
+        });
+        assert_eq!(picked, Some(3..7), "{element}");
+        insert(&view, cx, "X");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.field_text(id), Some(expected), "{element}");
+        });
+    }
+}
+
+/// Return and Escape in a field below Host keep the sheet, the text and the
+/// cursor (they lower the software keyboard), and Tab goes round the fields.
+#[gpui::test]
+fn return_and_escape_keep_the_field_and_tab_goes_on(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    tap(cx, NAME);
+    insert(&view, cx, "Mini");
+    cx.simulate_keystrokes("enter escape");
+    insert(&view, cx, "2");
+    view.read_with(cx, |this, _| {
+        assert!(this.shell.hosts_sheet.visible(), "the sheet closed");
+        assert_eq!(this.field_text(field::HOST_NAME), Some("Mini2"));
+    });
+    cx.simulate_keystrokes("tab");
+    view.read_with(cx, |this, _| assert!(this.field_has_cursor(field::HOST)));
+    cx.simulate_keystrokes("tab");
+    view.read_with(cx, |this, _| {
+        assert!(this.field_has_cursor(field::HOST_OPTIONS));
+    });
+}
+
+/// A name typed by the person is saved, a suggested one only for the device
+/// it came with, and one the person did not touch not at all.
+#[test]
+fn a_suggested_name_is_saved_for_its_device_only() {
+    let mut name = NameEdit::new(None);
+    assert_eq!(name.name_to_save("me@mini.local"), None);
+    assert!(name.suggest("mini.local", "Mini".into()));
+    assert_eq!(name.name_to_save("me@mini.local"), Some("Mini".into()));
+    assert_eq!(name.name_to_save("me@other.local"), None);
+    name.typed(" Desk ");
+    assert_eq!(name.name_to_save("me@other.local"), Some("Desk".into()));
+    assert!(!name.suggest("mini.local", "Mini".into()), "typed over");
+    assert!(!NameEdit::new(Some("Old".into())).suggest("mini.local", "Mini".into()));
 }

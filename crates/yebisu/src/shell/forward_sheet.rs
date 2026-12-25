@@ -3,24 +3,31 @@
 //! host's forwards. Forward port… opens it from the Host menu, a host row's
 //! long press, the Shortcuts list, or a forward row that is not listening.
 //!
-//! While it is open the keys are the sheet's (`input_port::Surface`).
-mod field;
+//! While it is open the keys are the sheet's (`input_port::Surface`): its
+//! one field takes a port's digits, Return forwards and Escape closes.
 mod view;
 
-pub(crate) use field::{PortEvent, PortField};
 pub(crate) use view::state_color;
 
 use crate::{
     app::Smoke,
     forwards::{self, InputError, scan},
+    input_port::world::field,
 };
-use gpui::{AppContext as _, Context, Entity, Subscription, Window};
+use gpui::{Context, Window};
+use yebisu_input::{Accept, Field, FieldEvent};
 
 // keep-sorted start
 pub(crate) const CHIP_HEIGHT: f32 = 32.;
 pub(crate) const CHIP_HIT_HEIGHT: f32 = 44.;
 pub(crate) const CLOSE: &str = "Close";
 pub(crate) const CLOSE_WIDTH: f32 = 88.;
+/// The field's digits (board 42: 15 pt).
+pub(crate) const FIELD_FONT_SIZE: f32 = 15.;
+pub(crate) const FIELD_HEIGHT: f32 = 48.;
+/// What the empty field shows.
+pub(crate) const FIELD_PLACEHOLDER: &str = "3000";
+pub(crate) const FIELD_WIDTH: f32 = 200.;
 pub(crate) const FOOTER_HEIGHT: f32 = 68.;
 pub(crate) const HEADER_HEIGHT: f32 = 60.;
 pub(crate) const LIST_HEADING: &str = "Forwarded ports";
@@ -35,6 +42,12 @@ pub(crate) const TITLE: &str = "Forward port";
 pub(crate) const TOP: f32 = 96.;
 pub(crate) const WIDTH: f32 = 620.;
 // keep-sorted end
+
+/// The Remote port field for the input core: digits, as many as 65535 has.
+pub(crate) const PORT_FIELD: Field = Field {
+    accept: Accept::Digits,
+    ..Field::line(field::PORT, 5)
+};
 
 /// The sheet's explanation for `host` (its display name).
 pub(crate) fn intro(host: &str) -> String {
@@ -72,14 +85,13 @@ pub(crate) fn sheet_top(compact: bool, keyboard_up: bool) -> f32 {
 pub(crate) struct ForwardSheetState {
     /// The saved host's SSH destination.
     pub(crate) host: Option<String>,
-    pub(crate) field: Option<Entity<PortField>>,
+    /// Why the last Forward started nothing; the field's border shows it.
     pub(crate) error: Option<InputError>,
     pub(crate) selected_chip: Option<u16>,
     /// The host's listening ports; `None` hides the chip row (no answer
     /// yet, or the host has neither `ss` nor `lsof`).
     pub(crate) chips: Option<Vec<u16>>,
     scanner: Option<scan::Scanner>,
-    events: Option<Subscription>,
     /// What scans the host instead of SSH; tests set their own.
     pub(crate) scan: Option<scan::Run>,
 }
@@ -132,25 +144,33 @@ impl Smoke {
         }
         self.actions.palette.retire();
         self.shell.sidebar.long_press = None;
-        let field = cx.new(PortField::new);
-        let events = cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
-            PortEvent::Submit => {
-                let _ = this.submit_forward(window, cx);
-            }
-            PortEvent::Close => this.close_forward_sheet(window, cx),
-        });
         let run = self.shell.forward_sheet.scan.clone().or_else(ssh_scan);
         let sheet = &mut self.shell.forward_sheet;
         sheet.scanner = run.and_then(|run| scan::Scanner::start(host.clone(), run));
         sheet.host = Some(host);
-        sheet.field = Some(field);
-        sheet.events = Some(events);
         sheet.error = None;
         sheet.selected_chip = None;
         sheet.chips = None;
         self.sync_input(Some(window), cx);
         window.request_virtual_keyboard();
         cx.notify();
+    }
+
+    /// What a key did in the Remote port field.
+    pub(crate) fn port_field_event(
+        &mut self,
+        event: FieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FieldEvent::Submit(_) => {
+                // The sheet shows why nothing started.
+                let _ = self.submit_forward(window, cx);
+            }
+            FieldEvent::Cancel => self.close_forward_sheet(window, cx),
+            FieldEvent::Changed | FieldEvent::Up | FieldEvent::Down | FieldEvent::Paste => {}
+        }
     }
 
     /// Closes the sheet; the scan stops and the terminal gets its keys back.
@@ -174,24 +194,12 @@ impl Smoke {
         let Some(host) = self.shell.forward_sheet.host.clone() else {
             return Ok(());
         };
-        let text = self
-            .shell
-            .forward_sheet
-            .field
-            .as_ref()
-            .map(|field| field.read(cx).text().to_owned())
-            .unwrap_or_default();
-        let result = forwards::parse_port(&text).and_then(|port| self.forwards.start(&host, port));
+        let text = self.field_text(field::PORT).unwrap_or_default();
+        let result = forwards::parse_port(text).and_then(|port| self.forwards.start(&host, port));
         match result {
             Ok(()) => self.close_forward_sheet(window, cx),
             Err(error) => {
                 self.shell.forward_sheet.error = Some(error);
-                if let Some(field) = &self.shell.forward_sheet.field {
-                    field.update(cx, |field, cx| {
-                        field.invalid = true;
-                        cx.notify();
-                    });
-                }
                 cx.notify();
             }
         }
@@ -200,13 +208,10 @@ impl Smoke {
 
     /// A chip puts its number in the field; Forward then starts it.
     pub(crate) fn pick_forward_chip(&mut self, port: u16, cx: &mut Context<Self>) {
-        let Some(field) = self.shell.forward_sheet.field.clone() else {
+        if !self.forward_sheet_open() {
             return;
-        };
-        field.update(cx, |field, cx| {
-            field.invalid = false;
-            field.set_text(port.to_string(), cx);
-        });
+        }
+        self.set_field_text(field::PORT, &port.to_string());
         self.shell.forward_sheet.selected_chip = Some(port);
         self.shell.forward_sheet.error = None;
         cx.notify();
@@ -214,7 +219,7 @@ impl Smoke {
 
     /// `qa.state`'s `forward_sheet`: null while closed, else the host, the
     /// chips, the field's digits and the input error.
-    pub(crate) fn forward_sheet_qa(&self, cx: &gpui::App) -> serde_json::Value {
+    pub(crate) fn forward_sheet_qa(&self) -> serde_json::Value {
         let sheet = &self.shell.forward_sheet;
         let Some(host) = &sheet.host else {
             return serde_json::Value::Null;
@@ -222,7 +227,7 @@ impl Smoke {
         serde_json::json!({
             "host": host,
             "chips": sheet.chips,
-            "field": sheet.field.as_ref().map(|field| field.read(cx).text().to_owned()),
+            "field": self.field_text(field::PORT),
             "error": sheet.error.map(|error| error.to_string()),
         })
     }

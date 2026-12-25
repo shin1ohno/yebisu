@@ -254,10 +254,6 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // UIKit's own field has the keyboard; its bar is not this one.
-        if self.rename_open() {
-            return;
-        }
         // Any band key ends an earlier key binding's failure reason (L57).
         self.actions.key_status = None;
         match action {

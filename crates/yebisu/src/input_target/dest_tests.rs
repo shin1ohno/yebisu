@@ -167,10 +167,11 @@ fn the_place_follows_from_what_is_drawn() {
 
 #[test]
 fn an_answered_switch_is_named_and_a_failed_one_is_not() {
-    let live = live();
-    let mut case = Case::of(live);
-    let answers = |case: &Case| {
-        dest(
+    let mut case = Case::of(live());
+    let hidden = live();
+    let mut elsewhere = Switch::default();
+    let shown = |case: &Case, elsewhere: &Switch| {
+        let all = dest(
             &Drawn {
                 live: &case.live,
                 generation: G,
@@ -178,18 +179,27 @@ fn an_answered_switch_is_named_and_a_failed_one_is_not() {
                 size: None,
                 switch: &case.switch,
             },
-            [],
-        )
-        .answers
+            [(&hidden, 9, elsewhere)],
+        );
+        (all.dest, all.answers, all.waits)
     };
-    let first = case.switch.ask(Until::Projection, Instant::now());
-    assert_eq!(answers(&case), None);
-    case.switch.answer();
-    assert_eq!(answers(&case), Some(first));
-    let second = case.switch.ask(Until::Projection, Instant::now());
-    case.switch.fail();
-    assert_eq!(case.dest(), Dest::Live(pane(G, "w1:p1")));
-    assert_ne!(answers(&case), Some(second));
+    let here = Dest::Live(pane(G, "w1:p1"));
+    let now = Instant::now();
+    // The host left owes an answer too.
+    let left = elsewhere.ask(Until::Projection, now);
+    let first = case.switch.ask(Until::Projection, now);
+    assert_eq!(
+        shown(&case, &elsewhere),
+        (Dest::Expected(first), vec![], vec![left])
+    );
+    case.switch.end_projection(Some(pane(G, "w1:p1")));
+    assert_eq!(
+        shown(&case, &elsewhere),
+        (here.clone(), vec![(first, pane(G, "w1:p1"))], vec![left])
+    );
+    case.switch.forget_answers();
+    elsewhere.end_projection(None);
+    assert_eq!(shown(&case, &elsewhere), (here, vec![], vec![]));
 }
 
 #[test]
@@ -206,7 +216,10 @@ fn every_terminal_of_every_connected_view_is_in_reach() {
             size: None,
             switch: &Switch::default(),
         },
-        [(&hidden, 9), (&ended, 10)],
+        [
+            (&hidden, 9, &Switch::default()),
+            (&ended, 10, &Switch::default()),
+        ],
     )
     .reach;
     assert_eq!(

@@ -6,15 +6,22 @@ use std::collections::VecDeque;
 
 use crate::{
     app::Spot,
-    step::{Key, Source},
+    step::{Key, Source, Step},
 };
 
 /// How far a press is from its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Timing {
-    /// The text comes inside the press: assumed of an iPad, not recorded.
-    #[default]
+    /// The text comes inside the press. No system does this; it is kept to
+    /// tell faults of timing from others.
     AtOnce,
+    /// As recorded on an iPad (docs/uikit-facts.md): text of a key comes
+    /// from a queue of UIKit's own, some time after the press and after
+    /// blocks queued in it. Return and Escape end a composition at once, a
+    /// dead key marks its accent at once. Telling UIKit of a change, or
+    /// resigning, makes it deliver what it holds.
+    #[default]
+    Pad,
     /// The text comes from a block on the main queue, as in an iPad app on
     /// a Mac. Each key event finds the main queue empty.
     Queued,
@@ -25,8 +32,10 @@ pub enum Timing {
 }
 
 impl Timing {
-    pub fn is_late(self) -> bool {
-        self != Self::AtOnce
+    /// herdr-uikit holds Control chords back itself, as in an iPad app on a
+    /// Mac.
+    pub fn is_mac(self) -> bool {
+        matches!(self, Self::Queued | Self::Announced)
     }
 }
 
@@ -39,6 +48,10 @@ pub enum Job {
     Return,
     Escape,
     Delete,
+    /// A Delete that was offered to the app and that the app left to UIKit.
+    Declined,
+    /// A Delete whose place was left since.
+    OldDelete,
     /// A Control chord, which herdr-uikit holds back behind typed text.
     Chord(Key),
     ChordUp(Key),
@@ -70,10 +83,19 @@ pub struct UiKit {
     pub source: Source,
     /// The composition as the input source has it.
     pub marked: String,
+    /// The Korean syllable it inserted last and still works on.
+    pub open: String,
     pub accent: Option<char>,
     /// An accent key went down and the main queue has not run since. A person
     /// does not press two in that time.
     pub accented: bool,
+    /// UIKit heard of a change from a frame, with the app's block still on
+    /// the main queue.
+    pub told_early: bool,
+    /// Several keys are down, or were since one was.
+    pub mixed: bool,
+    /// A repeat of a held key is on its way.
+    pub again: bool,
     pub queue: VecDeque<Job>,
     /// The text view is first responder.
     pub responder: bool,
@@ -99,8 +121,12 @@ impl UiKit {
             timing,
             source: Source::Plain,
             marked: String::new(),
+            open: String::new(),
             accent: None,
             accented: false,
+            told_early: false,
+            mixed: false,
+            again: false,
             queue: VecDeque::new(),
             responder: true,
             wanted: false,
@@ -117,14 +143,22 @@ impl UiKit {
     pub fn accepts_control(&self) -> bool {
         !self.marked.is_empty() || (self.source == Source::Composing && self.types())
     }
+    /// What the main queue does next when nothing else happens.
+    pub fn next_turn(&self) -> Step {
+        if self.timing == Timing::Pad && !self.types() {
+            Step::Quiet
+        } else {
+            Step::Turn
+        }
+    }
     /// Whether a key waits on the main queue.
     pub fn types(&self) -> bool {
         self.queue.iter().any(|job| *job != Job::Marker)
     }
-    /// Text still on its way out of UIKit.
+    /// Text still on its way out of UIKit. What it has marked is not: the
+    /// app was told of it.
     pub fn holds(&self) -> String {
-        let mut text = self.marked.clone();
-        text.extend(self.accent);
+        let mut text: String = self.accent.into_iter().collect();
         for job in &self.queue {
             if let Job::Letter(char) | Job::Accent(char) = job {
                 text.push(*char);

@@ -86,19 +86,23 @@ pub enum Effect<T, C> {
     /// Typing in the terminal ends a selection there.
     EndSelection,
     Refused(Why),
-    /// Call `Core::quiet` once the main queue has run what is on it now.
+    /// Put a block on the main queue. In it, outside any borrow: ask
+    /// `Core::drains`; if it says so, tell UIKit that the text changed
+    /// (`textWillChange:` and `textDidChange:`); then call `Core::quiet`.
     AskQuiet,
-    /// Call `Core::told` after the next frame, once UIKit has heard that the
-    /// text changed and the main queue ran what came of it.
-    AskTold,
 }
 
 impl<T, C> Effect<T, C> {
-    /// Whether the app may show the cursor somewhere else after it.
+    /// Whether the app may show the cursor somewhere else after it, or
+    /// change the text at it.
     pub(crate) fn may_move(&self) -> bool {
         matches!(
             self,
-            Self::Run(..) | Self::Field(_, FieldEvent::Submit(_) | FieldEvent::Cancel)
+            Self::Run(..)
+                | Self::Field(
+                    _,
+                    FieldEvent::Submit(_) | FieldEvent::Cancel | FieldEvent::Paste
+                )
         )
     }
 }

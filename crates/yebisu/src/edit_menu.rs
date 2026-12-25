@@ -121,6 +121,8 @@ impl MenuPresenter for NativePresenter {
 pub(crate) struct EditMenu {
     pub ticket: Option<EditMenuTicket>,
     pub gesture: Option<MenuToken>,
+    /// The menu over a text field (`input_port/field_menu.rs`).
+    pub field: Option<MenuToken>,
     pub presenter: Box<dyn MenuPresenter>,
     pub activation: Option<gpui::Subscription>,
 }
@@ -129,6 +131,7 @@ impl Default for EditMenu {
         Self {
             ticket: None,
             gesture: None,
+            field: None,
             presenter: Box::new(NativePresenter),
             activation: None,
         }

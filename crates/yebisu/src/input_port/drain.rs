@@ -1,9 +1,7 @@
-//! Text UIKit still holds back. On an iPad the text of a press comes from
-//! UIKit's own keyboard task queue, 13 ms after the press at best and 440 ms
-//! at worst, so no number of turns of the main queue is a wait for it. Telling
-//! the input delegate that the text will change delivers all of it at once,
-//! through the ordinary callbacks, before the call returns (recordings F1 to
-//! F6 of scripts/ios/uikit-probe).
+//! Telling UIKit that the text changed. On an iPad that also delivers the text
+//! UIKit still has: it comes from UIKit's own keyboard task queue, 13 ms after
+//! a press as a rule and up to 440 ms, so no number of turns of the main queue
+//! is a wait for it (F1 to F3 and F7 of docs/uikit-facts.md).
 //!
 //! herdr-uikit tells the delegate only of a change it sees in a frame
 //! (`window/frame.rs`, `text_state::changed`), and ignores
@@ -17,14 +15,17 @@
 )]
 use gpui::AsyncWindowContext;
 
-/// Has UIKit deliver the text it holds back for the window's text view. The
-/// callbacks enter the app, so nothing of it may be borrowed: call this from a
+/// Tells the input delegate of the window's text view that the text will change
+/// and did. UIKit then forgets a composition it has, without a word (F9), so
+/// this is for `Core::drains` alone. The two messages go together: half a pair
+/// leaves UIKit's composition alive for good (F46). UIKit's callbacks enter the
+/// app before this returns, so nothing of it may be borrowed: call this from a
 /// task of the main thread, outside every `update`. Does nothing without a
 /// text view that is first responder or without a delegate.
-pub(super) fn pending_text(cx: &mut AsyncWindowContext) {
+pub(super) fn tell_changed(cx: &mut AsyncWindowContext) {
     #[cfg(all(target_os = "ios", not(test)))]
     if let Ok(Some(view)) = cx.update(|window, _| uikit::text_view(window)) {
-        uikit::drain(&view);
+        uikit::tell(&view);
     }
     #[cfg(test)]
     test::deliver(cx);
@@ -68,7 +69,7 @@ mod uikit {
             .find_map(|index| first_responder(&subviews.objectAtIndex(index), depth))
     }
 
-    pub(super) fn drain(view: &AnyObject) {
+    pub(super) fn tell(view: &AnyObject) {
         // SAFETY: `respondsToSelector:` is NSObject's. The getter is sent only
         // to an object that has it, and `UITextInput` declares it nullable.
         let delegate: Option<Retained<AnyObject>> = unsafe {

@@ -103,6 +103,8 @@ fn admit(view: &Entity<Smoke>, cx: &mut TestAppContext, image_only: bool) {
 }
 
 fn key(view: &Entity<Smoke>, cx: &mut TestAppContext, text: &str) {
+    // UIKit has said by now what it had for the place shown before.
+    cx.run_until_parked();
     view.update(cx, |this, cx| this.type_text(text, cx));
 }
 fn inputs(probe: &Probe) -> Vec<Vec<u8>> {

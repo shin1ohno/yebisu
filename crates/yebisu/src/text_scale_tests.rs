@@ -105,6 +105,11 @@ fn received(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire) -> St
     let mut all = String::new();
     loop {
         cx.run_until_parked();
+        // The peer never has the size a draw asked for.
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.sync_input(None, cx);
+        });
         match wire {
             Wire::Legacy(messages) => {
                 for message in messages.try_iter() {
@@ -277,6 +282,8 @@ fn a_zoom_key_cancels_a_waiting_prefix(cx: &mut TestAppContext) {
     assert_eq!(received(&view, cx, &wire), "");
 }
 
+/// The key does not zoom: a resize would move the text being composed. It
+/// ends the composition, as every Command key does, and the text arrives.
 #[gpui::test]
 fn a_composition_takes_the_key_but_keeps_the_size(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx, false);
@@ -284,11 +291,7 @@ fn a_composition_takes_the_key_but_keeps_the_size(cx: &mut TestAppContext) {
     view.update(cx, |this, cx| this.compose("か", cx));
     press(cx, "cmd-=");
     assert_eq!(shown(&view, cx), 100);
-    view.update(cx, |this, cx| {
-        assert_eq!(this.composed(), "か");
-        this.compose("", cx);
-    });
-    assert_eq!(received(&view, cx, &wire), "");
+    assert_eq!(received(&view, cx, &wire), "か");
     press(cx, "cmd-=");
     assert_eq!(shown(&view, cx), 110);
 }

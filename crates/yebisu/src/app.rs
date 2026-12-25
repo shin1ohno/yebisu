@@ -3,10 +3,7 @@ use crate::{
     input_port::{InputField, InputPort, field::Look, root::InputRoot, world::field},
     observation::Observation,
 };
-use gpui::{
-    AnyElement, Context, Entity, FocusHandle, RenderImage, Window, canvas, div, img, prelude::*,
-    rgb,
-};
+use gpui::{AnyElement, Context, Entity, RenderImage, Window, canvas, div, img, prelude::*, rgb};
 #[cfg(target_os = "ios")]
 use gpui::{App, WindowOptions};
 use std::{sync::Arc, time::Duration};
@@ -37,19 +34,11 @@ pub(crate) struct Smoke {
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry: crate::p15_settings_view::editor::Coordinator,
     #[cfg(any(target_os = "ios", test))]
-    pub(crate) host_entry_field: Option<Entity<crate::p15_settings_view::field::PathField>>,
-    #[cfg(any(target_os = "ios", test))]
-    pub(crate) host_entry_subscription: Option<gpui::Subscription>,
-    #[cfg(any(target_os = "ios", test))]
-    pub(crate) host_entry_focus: Option<FocusHandle>,
-    #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_fence: Option<crate::p15_settings_view::publication::Fence>,
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_generation: u64,
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_invalid: bool,
-    #[cfg(any(target_os = "ios", test))]
-    pub(crate) host_entry_marked: bool,
     #[cfg(any(target_os = "ios", test))]
     pub(crate) host_entry_connected: bool,
     #[cfg(any(target_os = "ios", test))]
@@ -206,19 +195,11 @@ impl Smoke {
             #[cfg(any(target_os = "ios", test))]
             host_entry: Default::default(),
             #[cfg(any(target_os = "ios", test))]
-            host_entry_field: None,
-            #[cfg(any(target_os = "ios", test))]
-            host_entry_subscription: None,
-            #[cfg(any(target_os = "ios", test))]
-            host_entry_focus: None,
-            #[cfg(any(target_os = "ios", test))]
             host_entry_fence: None,
             #[cfg(any(target_os = "ios", test))]
             host_entry_generation: 0,
             #[cfg(any(target_os = "ios", test))]
             host_entry_invalid: false,
-            #[cfg(any(target_os = "ios", test))]
-            host_entry_marked: false,
             #[cfg(any(target_os = "ios", test))]
             host_entry_connected: false,
             #[cfg(any(target_os = "ios", test))]
@@ -282,7 +263,7 @@ impl Smoke {
                         | gpui::AppLifecyclePhase::Disconnected
                 ) {
                     this.host_entry_suspended = true;
-                    this.retire_host_entry(cx);
+                    this.retire_host_entry();
                 } else {
                     this.host_entry_suspended = false;
                 }
@@ -320,7 +301,9 @@ impl Render for Smoke {
                     }
                 }));
         }
-        self.prepare_new_space(window, cx);
+        #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
+        self.advance_wave1_fixture(window, cx);
+        self.remember_connected_core();
         self.schedule_find_open_retry(window, cx);
         self.reconcile_palette(window, cx);
         // Check the selection against the frame this draw shows before the
@@ -341,6 +324,7 @@ impl Render for Smoke {
             .children(self.render_forward_sheet(window, cx))
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
+            .children(self.render_rename(window, cx))
             .into_any_element();
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let screen = div()

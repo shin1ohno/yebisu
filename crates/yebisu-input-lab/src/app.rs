@@ -123,6 +123,8 @@ pub struct App {
     pub popup: bool,
     /// A switch the person asked for: where to.
     pub asked: Option<Name>,
+    /// The switch asked for before that one, not answered yet either.
+    pub older: Option<Name>,
     /// The host said the focus moved but its frame has not come, or the size
     /// it was drawn for is not the window's yet.
     pub waiting: bool,
@@ -133,6 +135,10 @@ pub struct App {
     /// An in-app menu, which takes no keys.
     pub menu: bool,
     pub background: bool,
+    /// The window has no room for the terminal beside a software keyboard.
+    pub tight: bool,
+    /// It has none now: the terminal is there and not drawn.
+    pub small: bool,
 }
 
 impl Default for App {
@@ -144,11 +150,14 @@ impl Default for App {
             shown: Name::A,
             popup: false,
             asked: None,
+            older: None,
             waiting: false,
             report_all: false,
             hardware: true,
             menu: false,
             background: false,
+            tight: false,
+            small: false,
         }
     }
 }
@@ -187,6 +196,9 @@ impl App {
         if let Some(top) = self.top() {
             return top.cursor.map(|field| Spot::Field(top.surface, field));
         }
+        if self.small {
+            return None;
+        }
         if let (Link::Up, Some(to)) = (self.link, self.asked) {
             return Some(Spot::Switch(self.term(to)));
         }
@@ -200,7 +212,7 @@ impl App {
             Spot::Switch(term) => {
                 self.link == Link::Up
                     && term.link == self.generation
-                    && self.asked == Some(term.name)
+                    && [self.asked, self.older].contains(&Some(term.name))
             }
             Spot::Field(surface, _) => self.is_open(surface),
         }

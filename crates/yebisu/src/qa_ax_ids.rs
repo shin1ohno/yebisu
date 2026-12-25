@@ -561,24 +561,10 @@ pub(crate) const SEARCH_CLEAR: &str = "qa.search.clear";
 /// The "Clear filter" button of the sidebar's "Filtered by" row
 /// (shell/filter.rs, `filter-clear`).
 pub(crate) const SIDEBAR_FILTER_CLEAR: &str = "qa.sidebar.filter-clear";
-/// Rename in place (issue #143). The field, its clear overlay and its hint
-/// are herdr-uikit's UIKit views: yebisu passes these identifiers in
-/// `NativeInlineFieldIdentifiers` (shell/rename/native.rs) instead of
-/// `qa_ax::mark` (scripts/ios/qa-ax-ids-check.py, NATIVE).
-#[cfg_attr(
-    not(target_os = "ios"),
-    allow(dead_code, reason = "only the iOS SDK adapter names them")
-)]
+/// Rename in place (issue #143, shell/rename/field.rs): the field over the
+/// name, what lies around it and closes it, and the line under it.
 pub(crate) const RENAME_FIELD: &str = "qa.rename.field";
-#[cfg_attr(
-    not(target_os = "ios"),
-    allow(dead_code, reason = "only the iOS SDK adapter names them")
-)]
 pub(crate) const RENAME_OVERLAY: &str = "qa.rename.overlay";
-#[cfg_attr(
-    not(target_os = "ios"),
-    allow(dead_code, reason = "only the iOS SDK adapter names them")
-)]
 pub(crate) const RENAME_HINT: &str = "qa.rename.hint";
 /// The Rename items of the long-press menus: a space row's
 /// (shell/sidebar/long_press.rs), an agent row's, the rail's

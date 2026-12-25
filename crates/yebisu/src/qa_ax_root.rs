@@ -213,13 +213,9 @@ impl Smoke {
                         })
                     }),
             ),
-            ("host_settings_entry", self.host_entry_qa(window)),
+            ("host_settings_entry", self.host_entry_qa()),
             ("settings_host_line", settings_host_line),
             ("settings_host_texts", settings_host_texts),
-            (
-                "host_entry_late_callback",
-                crate::p15_settings_view::qa::late_callback_state(),
-            ),
         ]
     }
 

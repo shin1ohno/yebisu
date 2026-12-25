@@ -167,6 +167,10 @@ pub(super) fn assert_fresh_input(
             this.poll_terminal(cx);
         });
         cx.run_until_parked();
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.sync_input(None, cx);
+        });
         wire.drain_text(&mut received);
         if received.contains("palette-fifo-fence") {
             break;

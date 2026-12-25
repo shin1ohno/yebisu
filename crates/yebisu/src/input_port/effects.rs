@@ -3,12 +3,13 @@ use super::{keymap::AppCommand, wire, world::field};
 use crate::{app::Smoke, input_target::Target};
 use gpui::{ClipboardItem, Context, Window};
 use sheprd_client::protocol::ClientPaneInputEvent;
-use yebisu_input::{Effect, FieldEvent, FieldId, Item, Phase, Why};
+use yebisu_input::{Effect, FieldEvent, FieldId, Item, Phase, Quiet, Why};
 
 pub(super) type Effects = Vec<Effect<Target, AppCommand>>;
 
 impl Smoke {
-    /// Carries `effects` out in order. What needs a window waits without one.
+    /// Carries `effects` out in order. Without a window what needs one waits
+    /// for the next event or frame, or for the end of this turn.
     pub(super) fn carry_out(
         &mut self,
         effects: Effects,
@@ -24,6 +25,13 @@ impl Smoke {
         }
         cx.notify();
         for effect in waited.into_iter().chain(effects) {
+            #[cfg(test)]
+            if let Some(log) = &mut self.input_port.log {
+                log.push(effect.clone());
+                if effect == Effect::AskQuiet {
+                    continue;
+                }
+            }
             match (effect, window.as_deref_mut()) {
                 (Effect::Send(target, item), _) => self.deliver(&target, item, cx),
                 (Effect::Copy(text), _) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -36,17 +44,31 @@ impl Smoke {
                 (Effect::Field(id, event), Some(window)) => {
                     self.field_event(id, event, window, cx);
                 }
-                (Effect::AskQuiet, Some(window)) => self.ask_quiet(window, cx),
-                (Effect::AskTold, Some(window)) => Self::ask_told(window, cx),
-                (
-                    effect @ (Effect::Run(..)
-                    | Effect::Field(..)
-                    | Effect::AskQuiet
-                    | Effect::AskTold),
-                    None,
-                ) => self.input_port.later.push(effect),
+                (Effect::AskQuiet, Some(window)) => Self::ask_quiet(window, cx),
+                (effect @ (Effect::Run(..) | Effect::Field(..) | Effect::AskQuiet), None) => {
+                    self.input_port.later.push(effect)
+                }
             }
         }
+        if window.is_none() && !self.input_port.later.is_empty() {
+            self.carry_out_later(cx);
+        }
+    }
+
+    fn carry_out_later(&self, cx: &mut Context<Self>) {
+        let Some(window) = self.input_port.window else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.carry_out(Effects::new(), Some(window), cx);
+                    })
+                })
+                .ok();
+        })
+        .detach();
     }
 
     /// Hands one item to its terminal, shown or not.
@@ -92,6 +114,9 @@ impl Smoke {
     pub(super) fn refuse_input(&mut self, why: Why) {
         self.show_refused(why);
         self.note_refusal_in_palette();
+        if why == Why::FieldRefused && self.field_takes_text(field::SETTINGS_PATH) {
+            self.refuse_host_entry_input();
+        }
         self.observation
             .record(serde_json::json!({"kind": "input-dropped", "reason": why.code()}));
         self.forget_refused_pastes();
@@ -113,7 +138,6 @@ impl Smoke {
             AppCommand::CloseSettings => self.settings_escape(window, cx),
             AppCommand::Copy { one_line: true } => self.copy_selection_as_one_line(cx),
             AppCommand::Copy { one_line: false } => self.copy_selection(cx),
-            AppCommand::DismissRename => self.dismiss_ended_rename(),
             AppCommand::OpenSettings => self.begin_settings_modal(window, cx),
             AppCommand::Palette => {
                 if let Err(error) =
@@ -143,6 +167,12 @@ impl Smoke {
             (field::PALETTE, _) => self.palette_field_event(event, window, cx),
             (field::SEARCH, _) => self.search_field_event(event, window, cx),
             (field::HOST, FieldEvent::Changed) => self.host_field_changed(),
+            (field::HOST_OPTIONS | field::HOST_ET | field::HOST_NAME, event) => {
+                self.host_field_event(id, event, window);
+            }
+            (field::PORT, event) => self.port_field_event(event, window, cx),
+            (field::RENAME, event) => self.rename_field_event(event, window, cx),
+            (field::SETTINGS_PATH, event) => self.host_entry_event(event, window),
             (field::SMOKE, FieldEvent::Changed) => self.record_field(id),
             _ => {}
         }
@@ -167,39 +197,36 @@ impl Smoke {
         self.carry_out(effects, Some(window), cx);
     }
 
-    /// `Core::quiet` once UIKit delivered the text of every press so far. A
-    /// foreground task is a block of its own on the main queue; between two
-    /// `update`s it holds nothing of the app, so the callbacks can enter it.
-    /// On a Mac the text comes from blocks on that queue, in order.
-    fn ask_quiet(&self, window: &Window, cx: &mut Context<Self>) {
-        let on_mac = self.on_mac;
-        cx.spawn_in(window, async move |this, cx| {
-            if !on_mac {
-                super::drain::pending_text(cx);
-            }
-            this.update_in(cx, |this, window, cx| {
-                let effects = this.with_core(|core, keys| core.quiet(keys));
-                this.carry_out(effects, Some(window), cx);
-            })
-            .ok();
-        })
-        .detach();
+    pub(super) fn input_quiet(&mut self, done: Quiet, window: &mut Window, cx: &mut Context<Self>) {
+        let effects = self.with_core(|core, keys| core.quiet(done, keys));
+        self.carry_out(effects, Some(window), cx);
     }
 
-    /// `Core::told` once UIKit heard that the text changed. herdr-uikit
-    /// compares the text after the next frame and tells UIKit from the run
-    /// loop, so the frame after that one is the first that is surely later.
-    fn ask_told(window: &Window, cx: &mut Context<Self>) {
-        let weak = cx.weak_entity();
-        window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |window, cx| {
-                window
-                    .spawn(cx, async move |cx| {
-                        weak.update(cx, |this, _| this.input_port.core.told()).ok();
-                    })
-                    .detach();
-            });
-        });
+    /// `Core::quiet` from a block of its own on the main queue. Where the core
+    /// says so, UIKit is told that the text changed first. An iPad's UIKit
+    /// then delivers the text of every press it still has (F7 of
+    /// docs/uikit-facts.md); a Mac's had delivered it by itself. Between two
+    /// `update`s a foreground task holds nothing of the app, so the callbacks
+    /// can enter it. The core may ask again at once; that ends.
+    fn ask_quiet(window: &Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = this.update(cx, |this, _| (this.input_port.core.drains(), this.on_mac));
+            let done = match asked {
+                Ok((false, _)) => Quiet::Ran,
+                Ok((true, on_mac)) => {
+                    super::drain::tell_changed(cx);
+                    if on_mac {
+                        Quiet::Told
+                    } else {
+                        Quiet::Delivered
+                    }
+                }
+                Err(_) => return,
+            };
+            cx.update(|window, cx| this.update(cx, |this, cx| this.input_quiet(done, window, cx)))
+                .ok();
+        })
+        .detach();
     }
 }
 

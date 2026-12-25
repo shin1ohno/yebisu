@@ -9,11 +9,14 @@ mod choices;
 pub mod explore;
 pub mod fresh;
 pub mod ghost;
+mod korean;
 pub mod legacy;
+pub mod letters;
 pub mod machine;
 mod probe;
 pub mod sim;
 pub mod step;
+mod typing;
 pub mod uikit;
 #[cfg(target_arch = "wasm32")]
 mod wasm;

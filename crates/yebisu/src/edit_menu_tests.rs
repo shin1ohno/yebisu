@@ -79,12 +79,8 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, R
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    cx.update(|window, cx| {
-        window.activate_window();
-        view.update(cx, |this, cx| {
-            cx.notify();
-        });
-    });
+    cx.update(|window, _| window.activate_window());
+    view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     // Initial paint requests a real resize. Wait for its matching frame rather
     // than treating the earlier handshake surface as input-ready.
@@ -138,13 +134,11 @@ fn h1_long_press_focuses_publishes_and_never_selects(cx: &mut TestAppContext) {
         calls.borrow().presented,
         vec![(MenuToken::Recorded(1), true)]
     );
-    cx.update(|window, cx| {
-        view.update(cx, |this, _| {
-            assert!(this.terminal_has_keys());
-            assert!(this.handoff.selection.is_none());
-            assert!(!this.handoff.select_mode);
-            assert!(!this.typing_waits());
-        })
+    view.update(cx, |this, _| {
+        assert!(this.terminal_has_keys());
+        assert!(this.handoff.selection.is_none());
+        assert!(!this.handoff.select_mode);
+        assert!(!this.typing_waits());
     });
 }
 

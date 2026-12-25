@@ -1,5 +1,6 @@
 //! What each tap in the Hosts and Add host sheets starts. The rules are in
 //! `AddHostFlow`; these functions only check them and start the jobs.
+use super::fields::NameEdit;
 use crate::{app::Smoke, input_port::world::field, setup::Job, shell::add_host::SheetMode};
 use gpui::Context;
 use std::{cell::Cell, rc::Rc};
@@ -15,8 +16,10 @@ impl Smoke {
         self.set_host_text(host);
         let over_terminal = self.shell.hosts_sheet.over_terminal || self.terminal.open;
         self.shell.hosts_sheet.open_add(mode, host);
+        self.shell.hosts_sheet.name = NameEdit::new(self.setup.saved_name(host).map(str::to_owned));
         self.hosts_open_options(mode, host);
         self.et_open(mode, host, cx);
+        self.refill_host_fields();
         self.shell.hosts_sheet.over_terminal = over_terminal;
         self.actions.palette.retire();
         cx.notify();
@@ -82,7 +85,7 @@ impl Smoke {
 
     pub(crate) fn hosts_scan(&mut self, cx: &mut Context<Self>) {
         self.hosts_sync_field();
-        self.hosts_sync_options(cx);
+        self.hosts_sync_options();
         if self.setup.busy || self.nearby_needs_username() {
             return;
         }
@@ -139,7 +142,7 @@ impl Smoke {
             .as_mut()
             .is_some_and(|session| session.flow.begin_trust());
         if started {
-            let name = self.host_name_to_save(&target, cx);
+            let name = self.shell.hosts_sheet.name.name_to_save(&target);
             self.start_job(Job::Trust(target, key, name, pending), cx);
         }
     }
@@ -172,17 +175,8 @@ impl Smoke {
             self.hosts_read_key_after_sign_in(cx);
         }
         self.set_host_text(&target);
-        let name = self.host_name_to_save(&target, cx);
+        let name = self.shell.hosts_sheet.name.name_to_save(&target);
         self.start_job(Job::Authenticate(target, name, pending), cx);
-    }
-
-    fn host_name_to_save(&self, target: &str, cx: &Context<Self>) -> Option<String> {
-        self.shell
-            .hosts_sheet
-            .name
-            .as_ref()?
-            .read(cx)
-            .name_to_save(target)
     }
 
     pub(super) fn hosts_open_signing_in(&self) -> bool {

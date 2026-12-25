@@ -2,7 +2,7 @@
 //! Each names its terminal and goes to that one while it is attached,
 //! focused or not; the order of the queue alone decides what came before a
 //! switch. What cannot be delivered is counted, never dropped in silence.
-use super::Active;
+use super::{Active, answers::Answered};
 use crate::{
     core::{Command, Queued, screen, store::Saved},
     input_target::{Refusals, Target, typed},
@@ -234,7 +234,7 @@ impl Typed {
         &self,
         active: &Active,
         saved: Option<&Saved>,
-        (answered, refused): (u64, u64),
+        answers: Answered,
     ) -> CoreLive {
         let ids = saved.map_or(&[][..], |saved| &saved.ids);
         let shown = ids
@@ -245,8 +245,8 @@ impl Typed {
         let focused = saved.and_then(|saved| active.screens.get(saved.active));
         CoreLive {
             published: true,
-            answered,
-            refused,
+            answered: answers.answered,
+            led: answers.led,
             attached: Some(Arc::new(
                 shown
                     .chain(self.left.iter().map(|left| left.id.clone()))

@@ -51,8 +51,18 @@ fn a_queued_core_paste_arrives_once_though_a_modal_opened(cx: &mut TestAppContex
             this.replace_and_mark_text_in_range(None, "composed, ", Some(0..1), window, cx);
             this.begin_settings_modal(window, cx);
             this.replace_text_in_range(None, "composed, ", window, cx); // UIKit ends it
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
             this.replace_text_in_range(None, "modal leak", window, cx);
             this.end_settings_modal(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
             this.terminal.size = None;
             this.sync_input(None, cx);
             this.input_port.focus.focus(window, cx);
@@ -62,6 +72,7 @@ fn a_queued_core_paste_arrives_once_though_a_modal_opened(cx: &mut TestAppContex
     release.send(()).unwrap_or_else(|e| panic!("{e}"));
     let mut bytes = Vec::new();
     while !bytes.ends_with(b"after-barrier") {
+        cx.run_until_parked();
         let (_, payload) = wire
             .recv_timeout(Duration::from_secs(3))
             .unwrap_or_else(|e| panic!("{e}"));

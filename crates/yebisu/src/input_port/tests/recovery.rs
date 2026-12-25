@@ -24,8 +24,8 @@ fn select(desk: &mut Desk<'_>, range: bool) {
 fn a_new_composition_after_a_lost_one_needs_no_tap(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
     desk.mark("discard-me");
+    desk.uikit_holds("discard-me"); // it ends the composition too
     desk.settings_and_back();
-    desk.insert("discard-me"); // UIKit ends the composition it still has
     desk.mark("new-composition");
     assert_eq!(
         desk.update(|this, _, _| this.composed().to_owned()),
@@ -40,9 +40,9 @@ fn a_new_composition_after_a_lost_one_needs_no_tap(cx: &mut TestAppContext) {
 fn a_key_does_not_let_a_late_commit_through_again(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
     desk.mark("discard-me");
+    desk.uikit_holds("discard-me");
     desk.settings_and_back();
     desk.press("ctrl-a");
-    desk.insert("discard-me");
     assert_eq!(desk.received(), w1(&["discard-me", "ctrl-a"]));
 }
 
@@ -239,6 +239,7 @@ fn a_reconnect_ends_a_selection_and_types_without_a_tap(cx: &mut TestAppContext)
         .view
         .update(desk.cx, |this, _| this.shown_terminal().dest);
     let client = desk.next_peer();
+    desk.uikit_holds("discarded");
     desk.view.update(desk.cx, |this, cx| {
         this.terminal.test_client = Some(client);
         this.connect_terminal(cx);
@@ -257,7 +258,6 @@ fn a_reconnect_ends_a_selection_and_types_without_a_tap(cx: &mut TestAppContext)
         assert!(this.send_input(&old, stale).is_err());
     });
     desk.press("ctrl-a");
-    desk.insert("discarded");
     assert_eq!(desk.received(), w1(&["ctrl-a"]));
 }
 

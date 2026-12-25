@@ -179,16 +179,20 @@ fn a_composition_stays_with_the_terminal(cx: &mut TestAppContext) {
         view.read_with(cx, |this, _| this.composing_at_terminal()),
         "fixture: the terminal holds a composition"
     );
-    opened(&view, cx);
-    assert_eq!(filter(&view, cx), "");
+    view.update_in(cx, |this, window, cx| {
+        let anchor = this.search_anchor(point(px(1.), px(1.)));
+        this.open_sidebar_search(anchor, window, cx);
+        // UIKit still says the end of it, before it hears of the change.
+        this.replace_text_in_range(None, "にほ", window, cx);
+    });
+    cx.run_until_parked();
+    assert!(is_open(&view, cx), "fixture: the panel is open");
+    assert_eq!(filter(&view, cx), "", "it reached the panel's field");
     assert_eq!(
         sent(&view, &receipts, cx),
         ["w1:p1: TextCommit(\"にほ\")"],
         "the composition was lost, or came twice"
     );
-    // UIKit says the end of it once more, late.
-    type_text(&view, cx, "にほ");
-    assert_eq!(filter(&view, cx), "", "it reached the panel's field");
     tap(cx, "search-cancel");
     typed_once(&view, &receipts, cx, "w1:p1", "z");
 }

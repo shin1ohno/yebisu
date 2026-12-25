@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 
 use crate::{
-    effect::{Effect, Item, Why},
+    effect::{Effect, Item, Phase, Why},
     world::{Dest, Slot, World},
 };
 
@@ -80,13 +80,16 @@ impl<T: Clone + PartialEq> Outbox<T> {
         let mut kept = VecDeque::new();
         for entry in std::mem::take(&mut self.0) {
             let refused = match &entry.to {
-                Slot::Expected(asked) if world.dest == Dest::Expected(*asked) => None,
+                Slot::Expected(asked) if world.expects(*asked) => None,
                 Slot::Expected(_) => Some(Why::SwitchFailed),
                 Slot::Known(target) if world.reaches(target) => None,
                 Slot::Known(_) => Some(Why::TerminalGone),
             };
             if let Some(why) = refused {
-                refuse(why, out);
+                // Nobody misses a release.
+                if !matches!(entry.item, Item::Key(_, Phase::Release)) {
+                    refuse(why, out);
+                }
                 continue;
             }
             let pending = matches!((&entry.to, &world.dest),

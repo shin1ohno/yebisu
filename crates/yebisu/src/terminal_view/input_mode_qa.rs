@@ -66,7 +66,7 @@ fn rect(bounds: gpui::Bounds<gpui::Pixels>) -> [f32; 4] {
 
 pub(super) fn report(
     terminal: &TerminalView,
-    composition: &yebisu_input::Document,
+    (composition, selected): (&str, std::ops::Range<usize>),
     face: &gpui::Font,
     window: &gpui::Window,
 ) {
@@ -75,12 +75,12 @@ pub(super) fn report(
         let cursor = terminal.geometry.cursor(surface);
         // The range `bounds_for_range` places for the IME (`input.rs`).
         let range = if terminal.input.options.caret_anchor {
-            composition.selected().start..composition.selected().start
+            selected.start..selected.start
         } else {
-            composition.selected()
+            selected
         };
         let composition_bounds = terminal.painter.composition_bounds(
-            composition.text(),
+            composition,
             range,
             cursor,
             terminal.geometry.area(surface),
@@ -107,7 +107,7 @@ pub(super) fn report(
             "needs_update_calls": sdk.as_ref().map(|s| s.needs_update_calls),
             "cursor": rect(cursor),
             "composition_bounds": rect(composition_bounds),
-            "marked": composition.text(),
+            "marked": composition,
             "invalidations": terminal.input_indicator.invalidations(),
             "shown": shown,
         })

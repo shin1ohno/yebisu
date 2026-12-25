@@ -50,16 +50,19 @@ fn a_sheet_over_the_search_hands_it_back(cx: &mut TestAppContext) {
 fn going_to_another_terminal_closes_the_search(cx: &mut TestAppContext) {
     let (view, receipts, cx) = searching(cx);
     edit(&view, cx, "needle");
-    on(&view, cx, |this, window, cx| {
+    on(&view, cx, |this, _, cx| {
         this.terminal
             .switch
             .ask(Until::Projection, std::time::Instant::now());
         this.poll_find(cx);
         assert!(this.find.is_none(), "the search stayed");
+    });
+    cx.run_until_parked();
+    on(&view, cx, |this, window, cx| {
         this.replace_text_in_range(None, "x", window, cx);
-        this.terminal.switch.answer();
-        this.terminal.size = None;
-        this.sync_input(None, cx);
+        let shown = crate::input_target::place(&this.terminal.live, this.terminal.link.generation)
+            .map(|(target, _)| target);
+        this.terminal.switch.end_projection(shown);
     });
     assert_eq!(
         barrier(&view, cx, &receipts, "switch"),

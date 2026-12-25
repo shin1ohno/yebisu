@@ -234,7 +234,7 @@ impl Smoke {
             "inset": f32::from(self.platform_insets(window).ime.bottom),
             "terminal": frame.terminal.rect().map(rect),
             "status_bar": rect(frame.status_bar),
-            "composition": composition.text(),
+            "composition": self.composition_shown().0,
             "marked": composition.marked().is_some(),
             "language": language,
             "presses": self.shell.frame.key_bar.presses,

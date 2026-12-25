@@ -1,7 +1,7 @@
-//! The switch of terminal the person asked for: what is typed meanwhile is
+//! The switches of terminal the person asked for: what is typed after one is
 //! for the terminal that answers it.
-use super::dest::place;
-use crate::live::Live;
+use super::{Target, dest::place};
+use crate::{live::Live, terminal::InputTarget};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
@@ -34,15 +34,20 @@ struct Asked {
     deadline: Option<Instant>,
 }
 
-/// The last switch asked for in a view, and the last one answered.
-#[derive(Clone, Copy, Debug, Default)]
+/// What a view was asked for and has not shown, oldest first, and what was
+/// answered since the input core last heard of it.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Switch {
-    asked: Option<Asked>,
-    answered: Option<u64>,
+    asked: Vec<Asked>,
+    answered: Vec<(u64, Target)>,
+    newest: Option<u64>,
+    #[cfg(test)]
+    told: Vec<(u64, Target)>,
 }
 
 impl Switch {
-    /// A newer switch takes the place of one still waiting.
+    /// An older switch keeps its own answer: what was typed for it does not
+    /// wait for the newer one.
     pub(crate) fn ask(&mut self, until: Until, now: Instant) -> u64 {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let limit = match until {
@@ -51,82 +56,114 @@ impl Switch {
             // Bounded by the dial.
             Until::Frame => None,
         };
-        self.asked = Some(Asked {
+        self.newest = Some(id);
+        self.asked.push(Asked {
             id,
             until,
             deadline: limit.and_then(|limit| now.checked_add(limit)),
         });
         id
     }
+    /// The newest switch not answered yet: the view shows its result next.
     pub(crate) fn asked(&self) -> Option<u64> {
-        self.asked.map(|asked| asked.id)
+        self.asked.last().map(|asked| asked.id)
     }
-    pub(crate) fn answered(&self) -> Option<u64> {
-        self.answered
+    /// The last switch asked for here, over or not.
+    pub(crate) fn newest(&self) -> Option<u64> {
+        self.newest
     }
-    /// The last one asked for, answered or not: another number means that
-    /// the person went to another terminal since.
-    pub(crate) fn latest(&self) -> Option<u64> {
-        self.asked().or(self.answered)
+    /// Every switch not answered yet.
+    pub(crate) fn waits(&self) -> impl Iterator<Item = u64> + '_ {
+        self.asked.iter().map(|asked| asked.id)
     }
-    /// Whether a Herdr 1 request waits for its projection.
+    pub(crate) fn answers(&self) -> &[(u64, Target)] {
+        &self.answered
+    }
+    /// The input core has taken the answers.
+    pub(crate) fn forget_answers(&mut self) {
+        #[cfg(test)]
+        self.told.extend_from_slice(&self.answered);
+        self.answered.clear();
+    }
+    /// Where request `id` led, however long ago.
+    #[cfg(test)]
+    pub(crate) fn led_to(&self, id: u64) -> Option<&Target> {
+        let all = self.told.iter().chain(&self.answered);
+        all.rev().find(|(of, _)| *of == id).map(|(_, to)| to)
+    }
+
+    fn projection(&self) -> Option<&Asked> {
+        self.asked
+            .iter()
+            .find(|asked| asked.until == Until::Projection)
+    }
+    /// Whether a Herdr 1 request waits for its projection. A view has one at
+    /// a time.
     pub(crate) fn awaits_projection(&self) -> bool {
-        self.asked
-            .is_some_and(|asked| asked.until == Until::Projection)
+        self.projection().is_some()
     }
-    pub(crate) fn expired(&self, now: Instant) -> bool {
-        self.asked
-            .and_then(|asked| asked.deadline)
-            .is_some_and(|deadline| now >= deadline)
+    /// Whether that request had its time.
+    pub(crate) fn projection_expired(&self, now: Instant) -> bool {
+        self.projection().is_some_and(|asked| asked.expired(now))
     }
-    /// What is drawn from now on is the answer.
-    pub(crate) fn answer(&mut self) {
-        if let Some(asked) = self.asked.take() {
-            self.answered = Some(asked.id);
+    /// `shown` is what the request led to; `None`: it did not happen, and
+    /// what was typed for it has no terminal.
+    pub(crate) fn end_projection(&mut self, shown: Option<Target>) {
+        if let Some(id) = self.projection().map(|asked| asked.id) {
+            self.asked.retain(|asked| asked.id != id);
+            self.answered.extend(shown.map(|target| (id, target)));
         }
     }
-    /// It did not happen: what was typed for it has no terminal.
-    pub(crate) fn fail(&mut self) {
-        self.asked = None;
-    }
+
     /// The connection a request was made on is gone. A switch to another
     /// host waits for whatever connection the view gets.
     pub(crate) fn disconnected(&mut self) {
-        if self.asked.is_some_and(|asked| asked.until != Until::Frame) {
-            self.fail();
-        }
+        self.asked.retain(|asked| asked.until == Until::Frame);
     }
-    /// Ends the wait once `live`, the state drawn from now on, answers it or
-    /// nothing can. `coming`: the view has a connection or is dialing one.
-    /// A projection is judged by `board::finish_navigation`.
-    pub(crate) fn settle(&mut self, live: &Live, coming: bool, now: Instant) {
-        let Some(asked) = self.asked else {
-            return;
-        };
-        match asked.until {
-            Until::Projection => {}
-            Until::Command(serial) => {
-                if live.core.answered >= serial {
-                    if live.core.refused == serial {
-                        self.fail();
-                    } else {
-                        self.answer();
+    /// Ends the wait of each switch that `live`, the state drawn from now on,
+    /// answers or that nothing can answer any more. `coming`: the view has a
+    /// connection or is dialing one. A projection is judged by
+    /// `board::finish_navigation`.
+    pub(crate) fn settle(&mut self, live: &Live, generation: u64, coming: bool, now: Instant) {
+        let answered = &mut self.answered;
+        self.asked.retain(|asked| {
+            let shown = match asked.until {
+                Until::Projection => return true,
+                Until::Command(serial) if live.core.answered >= serial => {
+                    let led = live.core.led.iter().find(|(of, _)| *of == serial);
+                    live.snapshot
+                        .as_ref()
+                        .zip(led)
+                        .map(|(s, (_, pane))| Target {
+                            generation,
+                            boot: s.boot_id.clone(),
+                            target: InputTarget::Pane(pane.clone()),
+                        })
+                }
+                // Before its first state the worker still dials.
+                Until::Command(_) if coming && !(live.core.published && asked.expired(now)) => {
+                    return true;
+                }
+                Until::Command(_) => None,
+                Until::Frame => {
+                    let shown = place(live, generation).map(|(target, _)| target);
+                    // Herdr 1 connects first and names its terminals after.
+                    let empty = live.connected && (live.snapshot.is_some() || live.core.published);
+                    if shown.is_none() && coming && !empty {
+                        return true;
                     }
-                } else if !coming || (live.core.published && self.expired(now)) {
-                    // Before its first state the worker still dials.
-                    self.fail();
+                    shown
                 }
-            }
-            Until::Frame => {
-                // Herdr 1 connects first and names its terminals after.
-                let empty = live.connected && (live.snapshot.is_some() || live.core.published);
-                if place(live, 0).is_some() {
-                    self.answer();
-                } else if !coming || empty {
-                    self.fail();
-                }
-            }
-        }
+            };
+            answered.extend(shown.map(|target| (asked.id, target)));
+            false
+        });
+    }
+}
+
+impl Asked {
+    fn expired(&self, now: Instant) -> bool {
+        self.deadline.is_some_and(|deadline| now >= deadline)
     }
 }
 
