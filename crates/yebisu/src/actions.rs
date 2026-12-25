@@ -190,10 +190,7 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
             Action {
                 info,
                 label,
-                shortcuts: match agents::shortcuts(info.command) {
-                    [] => info.default_shortcuts(),
-                    own => own,
-                },
+                shortcuts: info.default_shortcuts(),
                 available,
                 reason,
                 unavailable_reason,

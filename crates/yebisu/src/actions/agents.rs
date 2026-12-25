@@ -1,5 +1,6 @@
-//! The keys of Next Agent and Previous Agent
-//! (`shell/sidebar/steps.rs` runs them).
+//! Next Agent and Previous Agent (`shell/sidebar/steps.rs` runs them), and
+//! the key of the sidebar's keyboard mode. The two steps have no key of
+//! yebisu's own: Cmd-[ and Cmd-] are Back and Forward in the shared catalog.
 use gpui::Keystroke;
 use sheprd_commands::Command;
 
@@ -11,16 +12,6 @@ pub(crate) fn is_agent_command(command: Command) -> bool {
             // The keyboard goes through the sidebar (`sidebar/cursor.rs`).
             | Command::WorkspacePicker
     )
-}
-
-/// yebisu's own keys: the shared catalog has none for these. The brackets
-/// are the official app's.
-pub(crate) fn shortcuts(command: Command) -> &'static [&'static str] {
-    match command {
-        Command::NextAgent => &["cmd-]"],
-        Command::PreviousAgent => &["cmd-["],
-        _ => &[],
-    }
 }
 
 /// The key that starts and ends going through the sidebar. ⌘P is search's

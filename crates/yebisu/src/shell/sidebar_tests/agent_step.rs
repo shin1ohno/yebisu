@@ -112,7 +112,17 @@ fn went(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (String, Option<Str
     })
 }
 
-/// From the agent in front of either host the brackets go to the rows below
+/// Runs the command of a palette row or of the host's own key.
+fn run(view: &Entity<Smoke>, cx: &mut VisualTestContext, command: Command) {
+    view.update(cx, |this, cx| {
+        this.terminal.navigating = None;
+        this.run_agent_command(command, cx)
+            .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+    });
+    cx.run_until_parked();
+}
+
+/// From the agent in front of either host the two commands go to the rows below
 /// and above it, as painted; the rows.
 fn stepped(
     view: &Entity<Smoke>,
@@ -144,7 +154,12 @@ fn stepped(
                 (None, false) => 0,
                 (None, true) => count - 1,
             };
-            press(view, cx, if back { "cmd-[" } else { "cmd-]" });
+            let command = if back {
+                Command::PreviousAgent
+            } else {
+                Command::NextAgent
+            };
+            run(view, cx, command);
             let (to, pane) = order[next];
             let expected = (to.to_owned(), Some(pane.to_owned()));
             assert_eq!(went(view, cx), expected, "{order:?} from {host} {front:?}");
@@ -156,9 +171,10 @@ fn stepped(
     painted(cx)
 }
 
-/// The official app's brackets step through the same rows.
+/// The commands step through the painted rows. They have no key of their own:
+/// the official app's Cmd-[ and Cmd-] are Back and Forward.
 #[gpui::test]
-fn issue_167_the_brackets_step_to_the_next_agent(cx: &mut TestAppContext) {
+fn issue_167_the_commands_step_to_the_next_agent(cx: &mut TestAppContext) {
     let (view, _receipts, cx) = two_hosts(cx);
     let order = painted(cx);
     let front = view.update(cx, |this, _| {
@@ -167,16 +183,30 @@ fn issue_167_the_brackets_step_to_the_next_agent(cx: &mut TestAppContext) {
             .position(|line| this.agent_in_front(&line.row.identity))
     });
     let front = front.unwrap_or_else(|| panic!("an agent in front"));
-    for (keys, at) in [("cmd-]", (front + 1) % 4), ("cmd-[", (front + 3) % 4)] {
+    for (command, at) in [
+        (Command::NextAgent, (front + 1) % 4),
+        (Command::PreviousAgent, (front + 3) % 4),
+    ] {
+        view.update(cx, |this, _| this.select_host(order[front].0));
+        run(&view, cx, command);
+        let (host, pane) = order[at];
+        let expected = (host.into(), Some(pane.into()));
+        assert_eq!(went(&view, cx), expected, "{command:?}");
+        let listed = crate::actions::catalog(&Default::default());
+        let row = listed.iter().find(|row| row.info.command == command);
+        let row = row.unwrap_or_else(|| panic!("{command:?} is in the palette"));
+        assert!(row.shortcuts.is_empty(), "{:?}", row.shortcuts);
+    }
+    for keys in ["cmd-[", "cmd-]"] {
         view.update(cx, |this, _| this.select_host(order[front].0));
         press(&view, cx, keys);
-        let (host, pane) = order[at];
-        assert_eq!(went(&view, cx), (host.into(), Some(pane.into())), "{keys}");
+        let stayed = (order[front].0.to_owned(), None);
+        assert_eq!(went(&view, cx), stayed, "{keys} moves to no agent");
     }
 }
 
 /// Grouped, in the Inbox and under a filter the rows are drawn in other
-/// orders: the brackets follow what is drawn.
+/// orders: the steps follow what is drawn.
 #[gpui::test]
 fn the_steps_follow_groups_the_inbox_and_a_filter(cx: &mut TestAppContext) {
     use crate::settings::{agent_groups::AgentGroups, sidebar_view::SidebarView};
