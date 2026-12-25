@@ -1,6 +1,7 @@
 //! The Markdown and HTML a mod sends, as blocks and parts; and that no
 //! source, however odd, breaks what drawing relies on.
 use super::*;
+use std::ops::Add as _;
 
 fn read(source: &str) -> Document {
     let options = Options::default();
@@ -307,4 +308,75 @@ fn text_over_the_budget_is_kept_as_typed() {
                 .is_some_and(|p| p.text.ends_with("the **end**"))
         );
     }
+}
+
+#[test]
+fn a_source_at_the_wires_limit_is_read_in_time() {
+    let ticks: String = (1..700).map(|run| "`".repeat(run) + "a").collect();
+    let repeated = [
+        "http.",
+        "http:///",
+        "http://a'",
+        "https://a.b)",
+        "[](((",
+        "[a](<b",
+        "<a \"b",
+        "<!-- ",
+        "<b x='",
+        "- - a ",
+        "- ",
+        "> > ",
+        "* _",
+        "a\n-\n",
+        "|a",
+        "&#x4",
+        "\\\n",
+        "<li>",
+        "</b><b>",
+        "<script></script>",
+        "`${/* \"",
+    ];
+    let wide = format!("{}\n{}\n", "|a".repeat(32), "|-".repeat(32));
+    let limit = yebisu_mod_wire::limits::STRING_BYTES;
+    let sources = repeated.iter().flat_map(|sign| {
+        let source = sign.repeat(limit / sign.len());
+        [format!("```ts\n{source}"), source]
+    });
+    let table = wide + &"|**b**".repeat(32).add("\n").repeat(1_200);
+    for source in sources.chain([ticks, table]) {
+        let name: String = source.chars().take(20).collect();
+        for read in [read, html] {
+            let start = std::time::Instant::now();
+            let document = read(&source);
+            let took = start.elapsed();
+            holds(&document, &source);
+            assert!(document.pieces.len() <= UNITS, "{name:?}");
+            // Unoptimised, on a shared machine.
+            assert!(took.as_secs() < 20, "{name:?}: {took:?}");
+        }
+    }
+}
+
+#[test]
+fn nothing_in_the_text_hides_or_turns_what_is_read() {
+    let source = "a\u{202e}b [x\u{2066}y](https://e.com) &#x202e; \u{1b}[31m\0\rnext\r\n```\nif\u{202d}\u{7f}\n```";
+    let expected = [
+        "a\u{fffd}b x\u{fffd}y &#x202e; \u{fffd}[31m\u{fffd} next",
+        "if\u{fffd}\u{fffd}",
+    ];
+    assert_eq!(texts(&read(source)), expected);
+    assert_eq!(texts(&Document::plain("a\u{202e}b")), ["a\u{fffd}b"]);
+    // Joined emoji and right-to-left words stay as they are.
+    assert_eq!(
+        texts(&read("👩\u{200d}💻 שלום\u{200f}")),
+        ["👩\u{200d}💻 שלום\u{200f}"]
+    );
+}
+
+#[test]
+fn a_frame_counts_the_cells_of_a_table() {
+    let table = read("a\n\n|a|b|\n|-|-|\n|c|d|\n\nb");
+    assert_eq!(table.drawn_within(100), (100 - 2 - 5 - 2, 3));
+    assert_eq!(table.drawn_within(6), (0, 1));
+    assert_eq!(table.drawn_within(0), (0, 0));
 }

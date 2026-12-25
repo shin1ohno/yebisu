@@ -38,11 +38,16 @@ pub(crate) fn web_address(value: &str) -> Option<String> {
 /// The web address `text` starts with, read as in a pane, but ended by the
 /// signs of formatted text too.
 pub(crate) fn web_token(text: &str) -> Option<&str> {
-    if !text.starts_with("http") {
-        return None;
-    }
+    let after = text
+        .strip_prefix("http://")
+        .or_else(|| text.strip_prefix("https://"))?;
     let head = text.get(..text.floor_char_boundary(plain::MAX_URL_BYTES))?;
-    let ends = |c: char| c.is_whitespace() || matches!(c, '*' | ']' | '|');
+    // Its host first: a text of many addresses without one is not read to
+    // the end again for each of them.
+    let start = text.len() - after.len();
+    let host = head.get(start..)?.find(['/', '?', '#']);
+    plain::host(host.map_or(head, |at| head.get(..start + at).unwrap_or(head)))?;
+    let ends = |c: char| plain::separates(c) || matches!(c, '*' | ']' | '|');
     let head = head.split(ends).next()?;
     let (range, _) = plain::plain_url(head, 0)?;
     let address = head.get(range)?;

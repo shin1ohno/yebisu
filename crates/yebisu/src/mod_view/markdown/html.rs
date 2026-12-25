@@ -193,7 +193,7 @@ pub(super) fn entity(text: &str) -> Option<(char, usize)> {
                 Some(hex) => u32::from_str_radix(hex, 16).ok()?,
                 None => number.parse().ok()?,
             };
-            char::from_u32(code).filter(|c| !c.is_control())?
+            char::from_u32(code).filter(|c| !super::hidden::hides(*c))?
         }
     };
     Some((c, name.len() + 2))

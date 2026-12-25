@@ -40,9 +40,10 @@ pub(crate) enum Hit {
 /// The owner's handler; it decides whether a hit becomes an event.
 pub(crate) type Route = Rc<dyn Fn(Hit, &mut Window, &mut App)>;
 
-/// The blocks of all text views drawn in one frame. A view the scene draws in
-/// many places counts each time.
-const BLOCKS: usize = 6_000;
+/// The blocks and pieces of all text views drawn in one frame, twice what one
+/// scene may hold. A view the scene draws in many places counts each time, and
+/// a table counts its cells.
+const UNITS: usize = 12_000;
 
 /// Hands `hit` to the region's state, and what it copies to the clipboard.
 /// Whether the region has to be drawn again.
@@ -77,7 +78,7 @@ pub(crate) fn slot(state: &ModViewState, focus: &FocusHandle, route: Route) -> A
             focused: state.focused,
             selection: state.selection,
             copy_on_select: state.copy_on_select,
-            blocks: Cell::new(BLOCKS),
+            units: Cell::new(UNITS),
         };
         painter.node(scene.root, Room::REGION)
     });
@@ -187,8 +188,8 @@ struct Painter<'a> {
     focused: Option<usize>,
     selection: Option<Selection>,
     copy_on_select: bool,
-    /// The blocks of text views this frame may still draw.
-    blocks: Cell<usize>,
+    /// What this frame may still draw of its text views.
+    units: Cell<usize>,
 }
 
 impl Painter<'_> {
@@ -272,9 +273,8 @@ impl Painter<'_> {
             focus: self.focus.clone(),
             copies: view.copy_on_select && self.copy_on_select,
         });
-        let blocks = self.blocks.get();
-        let left = blocks.saturating_sub(view.document.blocks.len());
-        self.blocks.set(left);
+        let (left, blocks) = view.document.drawn_within(self.units.get());
+        self.units.set(left);
         drawing.draw(element, blocks, pointer)
     }
 }

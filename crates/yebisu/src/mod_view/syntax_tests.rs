@@ -107,3 +107,46 @@ fn the_parts_cover_any_source() {
         assert!(parts("ts", &source).is_some());
     }
 }
+
+#[test]
+fn a_code_block_at_the_wires_limit_is_coloured_in_time() {
+    // Each sign opens something that never closes, or closes too late.
+    let hostile = [
+        ("ts", "a", "/* ", ""),
+        ("ts", "a", "/* ", "\n*/"),
+        ("ts", "", "`${", ""),
+        ("ts", "", "`${`a", ""),
+        ("ts", "\"", "\\\"", ""),
+        ("sh", "'", "\\' ", ""),
+        ("rust", "'", "xy\\'z", "'"),
+        ("rust", "", "'a ", ""),
+        ("python", "", "\"\"\" ", ""),
+        ("json", "", "\" \n", ""),
+    ];
+    for (language, before, sign, after) in hostile {
+        let count = yebisu_mod_wire::limits::STRING_BYTES / sign.len();
+        let source = format!("{before}{}{after}", sign.repeat(count));
+        let start = std::time::Instant::now();
+        let parts = parts(language, &source).unwrap_or_default();
+        let took = start.elapsed();
+        assert_eq!(
+            parts.iter().map(|part| part.len).sum::<usize>(),
+            source.len()
+        );
+        // Unoptimised; one look per sign would take minutes.
+        assert!(took.as_secs() < 10, "{language} {sign:?}: {took:?}");
+    }
+}
+
+#[test]
+fn a_sign_that_does_not_close_leaves_the_next_line_alone() {
+    let source = "a \"\\\" /* `${ `b\nlet c = \"d\"; /* e */ `f`";
+    let expected = [
+        ("`${ `", Word::Text),
+        ("let", Word::Keyword),
+        ("\"d\"", Word::Text),
+        ("/* e */", Word::Comment),
+        ("`f`", Word::Text),
+    ];
+    assert_eq!(coloured("ts", source), expected);
+}

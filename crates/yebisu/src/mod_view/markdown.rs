@@ -4,6 +4,7 @@
 //! them. Nothing is loaded: an image is its words, a web address a link that
 //! opens only when it is tapped.
 mod blocks;
+mod hidden;
 mod html;
 mod inline;
 mod marks;
@@ -195,6 +196,7 @@ impl Document {
         options: Options,
         budget: &mut Budget,
     ) -> Self {
+        let source = &*hidden::shown(source);
         let mut writer = Writer {
             document: Self::default(),
             options,
@@ -214,7 +216,7 @@ impl Document {
                 place: Place::default(),
                 body: Body::Text(0),
             }],
-            pieces: vec![Piece::plain(text)],
+            pieces: vec![Piece::plain(&hidden::shown(text))],
         }
     }
 
@@ -241,6 +243,24 @@ impl Document {
             words.push_str(piece.text.get(..end).unwrap_or_default());
         }
         words
+    }
+
+    /// How many of the first blocks `units` have room for, and the units left
+    /// after them. A block costs one, and one more for each of its pieces.
+    pub(crate) fn drawn_within(&self, units: usize) -> (usize, usize) {
+        let mut left = units;
+        for (at, block) in self.blocks.iter().enumerate() {
+            let pieces = match &block.body {
+                Body::Table { columns, rows, .. } => columns * rows,
+                Body::Rule => 0,
+                Body::Text(_) | Body::Heading { .. } | Body::Code { .. } => 1,
+            };
+            let Some(next) = left.checked_sub(1 + pieces) else {
+                return (0, at);
+            };
+            left = next;
+        }
+        (left, self.blocks.len())
     }
 
     pub(crate) fn has_links(&self) -> bool {

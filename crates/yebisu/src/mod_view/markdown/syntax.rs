@@ -229,6 +229,8 @@ fn words(language: &str, text: &str) -> Option<Vec<(Range<usize>, Word)>> {
         text,
         at: 0,
         words: Vec::new(),
+        comment_end: None,
+        unclosed: Vec::new(),
     };
     while lexer.at < text.len() {
         lexer.line();
@@ -241,6 +243,11 @@ struct Lexer<'a> {
     text: &'a str,
     at: usize,
     words: Vec<(Range<usize>, Word)>,
+    /// The next `*/`, once it was looked for; `None` inside when there is none.
+    comment_end: Option<Option<usize>>,
+    /// Up to here nothing closes a quote of this sign, nor a template: a sign
+    /// is not looked for again from each place on the line.
+    unclosed: Vec<(char, usize)>,
 }
 
 fn in_name(c: char) -> bool {
@@ -251,6 +258,31 @@ impl Lexer<'_> {
     fn push(&mut self, len: usize, word: Word) {
         self.words.push((self.at..self.at + len, word));
         self.at += len;
+    }
+
+    /// Whether an earlier look found that nothing closes `sign` here.
+    fn is_unclosed(&self, sign: char) -> bool {
+        let here = |(known, end): &(char, usize)| *known == sign && self.at < *end;
+        self.unclosed.iter().any(here)
+    }
+
+    fn set_unclosed(&mut self, sign: char, end: usize) {
+        self.unclosed.retain(|(known, _)| *known != sign);
+        self.unclosed.push((sign, end));
+    }
+
+    /// Where the comment that starts here ends, after its `*/`.
+    fn after_comment(&mut self) -> Option<usize> {
+        let from = self.at + 2;
+        let known = self
+            .comment_end
+            .filter(|end| end.is_none_or(|end| end >= from));
+        let end = known.unwrap_or_else(|| {
+            let inside = self.text.get(from..).unwrap_or_default();
+            inside.find("*/").map(|at| from + at)
+        });
+        self.comment_end = Some(end);
+        end.map(|end| end + 2)
     }
 
     fn line(&mut self) {
@@ -281,8 +313,7 @@ impl Lexer<'_> {
         let rest = self.text.get(self.at..).unwrap_or_default();
         let line = rest.get(..end - self.at).unwrap_or_default();
         if self.rules.blocks && line.starts_with("/*") {
-            let inside = rest.get(2..).unwrap_or_default();
-            let len = inside.find("*/").map(|at| at + 4);
+            let len = self.after_comment().map(|after| after - self.at);
             match len {
                 Some(len) if len <= line.len() => self.push(len, Word::Comment),
                 // Only a comment that starts its line: a glob in a text, as
@@ -298,8 +329,11 @@ impl Lexer<'_> {
         let Some(quote) = self.rules.long_quote.filter(|q| line.starts_with(q)) else {
             return false;
         };
-        if quote == "`" && self.template(line) {
-            return false;
+        if quote == "`" && !self.is_unclosed('`') {
+            if self.template(line) {
+                return false;
+            }
+            self.set_unclosed('`', end);
         }
         let inside = rest.get(quote.len()..).unwrap_or_default();
         match inside.find(quote) {
@@ -374,7 +408,14 @@ impl Lexer<'_> {
         }
         // The one in `don't` begins nothing.
         if self.rules.quotes.contains(c) && !(c == '\'' && named) {
-            let Some(len) = quoted(line, c, self.rules.lifetimes) else {
+            if self.is_unclosed(c) {
+                return false;
+            }
+            let short = c == '\'' && self.rules.lifetimes;
+            let Some(len) = quoted(line, c, short) else {
+                if !short {
+                    self.set_unclosed(c, end);
+                }
                 return false;
             };
             self.push(len, Word::Text);
@@ -403,10 +444,15 @@ impl Lexer<'_> {
     }
 }
 
+/// The longest character in quotes: `'\u{10ffff}'` and a little more.
+const CHARACTER: usize = 16;
+
 /// The length of the text in quotes at the start of `line`, if it ends there.
-fn quoted(line: &str, quote: char, lifetimes: bool) -> Option<usize> {
+/// `short`: it holds one character, or else the sign began a lifetime.
+fn quoted(line: &str, quote: char, short: bool) -> Option<usize> {
     let mut skip = false;
-    let end = line.char_indices().skip(1).find(|(_, c)| {
+    let longest = if short { CHARACTER } else { usize::MAX };
+    let end = line.char_indices().skip(1).take(longest).find(|(_, c)| {
         if skip {
             skip = false;
             return false;
@@ -417,7 +463,7 @@ fn quoted(line: &str, quote: char, lifetimes: bool) -> Option<usize> {
     let inside = line.get(1..end.0)?;
     // `&'a str, b: &'a` holds no character.
     let one = inside.starts_with('\\') || inside.chars().count() == 1;
-    (quote != '\'' || !lifetimes || one).then_some(end.0 + 1)
+    (!short || one).then_some(end.0 + 1)
 }
 
 #[cfg(test)]

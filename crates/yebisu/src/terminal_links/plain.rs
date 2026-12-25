@@ -81,7 +81,7 @@ fn address_starts(text: &str) -> Vec<(usize, &'static str)> {
 }
 
 /// Whether `c` ends a word of printed text.
-fn separates(c: char) -> bool {
+pub(super) fn separates(c: char) -> bool {
     c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\'' | '`')
 }
 

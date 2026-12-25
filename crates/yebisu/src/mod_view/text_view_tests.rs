@@ -328,9 +328,9 @@ fn issue_607_only_the_long_column_of_a_table_wraps(cx: &mut TestAppContext) {
     // The long column takes all the rest, and the table no more than that.
     let end = f32::from(opis.right()) - SLOT_X;
     assert!((990. ..=1_000.).contains(&end), "{end}");
-    // In a narrow region a word is still never broken.
+    // In a region too narrow for the longest words none of them is broken.
     view.update(cx, |host, cx| {
-        host.size = (SLOT_W, 600.);
+        host.size = (150., 600.);
         cx.notify();
     });
     cx.run_until_parked();
