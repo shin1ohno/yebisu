@@ -217,8 +217,10 @@ public struct Card: Hashable, Sendable, Identifiable {
         guard named, !choice.label.isEmpty, seen.insert(choice.id).inserted else {
             throw BellError.shape("choice")
         }
-        // A lasting permission, or one whose text nobody saw in full.
-        let grave = choice.effect == .allowMore || (bodyCut && choice.effect == .allow)
+        // A lasting permission, or a call whose text nobody saw in full. A cut
+        // plan needs only what its card says: approving one runs nothing, because
+        // every later call still asks.
+        let grave = choice.effect == .allowMore || (bodyCut && kind != .plan && choice.effect == .allow)
         if grave, choice.need != .presence { throw BellError.shape("need") }
     }
 

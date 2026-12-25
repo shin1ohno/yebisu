@@ -101,7 +101,7 @@ jobs:
       - name: Lint
         run: cargo clippy --locked -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial --all-targets -- -D warnings
       - name: Test
-        run: cargo test --locked -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial
+        run: cargo test --locked --no-fail-fast -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial
       # An independent reading of the contract plays the phone, Apple, the agent and
       # an attacker against the real program (crates/yebisu-bell-trial/README.md).
       - name: Run the independent trial
@@ -131,7 +131,7 @@ jobs:
       - name: Lint
         run: cargo clippy --locked -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial --all-targets -- -D warnings
       - name: Test
-        run: cargo test --locked -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial
+        run: cargo test --locked --no-fail-fast -p yebisu-bell -p yebisu-bell-core -p yebisu-bell-trial
       # An independent reading of the contract plays the phone, Apple, the agent and
       # an attacker against the real program (crates/yebisu-bell-trial/README.md).
       - name: Run the independent trial
