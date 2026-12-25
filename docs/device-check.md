@@ -1257,6 +1257,13 @@ shows. Use a hardware keyboard unless the row says otherwise.
       tap another agent. The menu closes, the keyboard stays, and typing reaches
       the new agent.
 
+- [ ] #1795: with Command key set to Ctrl, press Globe-F on the iPad and
+      Control-Command-F on the Mac in a windowed yebisu. The window fills the
+      screen and `cat -v` shows nothing.
+- [ ] #269: note the public key in Settings > Hosts and keys, tap Erase keys and
+      hosts and confirm, delete and reinstall yebisu. The key shown is a new one.
+      Do this on an iPad whose hosts you can add again.
+
 ## Pointer selection from the issue list (owner, physical iPad)
 
 The host tests send GPUI's own mouse events; only an iPad shows what UIKit
