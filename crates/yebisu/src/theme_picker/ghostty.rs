@@ -28,6 +28,9 @@ pub(crate) enum Error {
     TooLarge,
     #[error("The Ghostty colours of {{host}} could not be understood.")]
     Malformed,
+    /// The demo herd is no machine, so there is no config to ask it for.
+    #[error("{{host}} runs inside this app and has no Ghostty colours to read.")]
+    Demo,
     #[error("{{host}} did not answer in time.")]
     Timeout,
     #[error("The Ghostty colours of {{host}} could not be read.")]
