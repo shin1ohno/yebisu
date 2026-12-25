@@ -275,3 +275,28 @@ fn issue_1000_split_right_and_split_down_are_told_apart() {
     let [(x0, y0), (x1, y1)] = SPLIT_RIGHT_LINE;
     assert!(x0 == x1 && y0 != y1);
 }
+
+/// With Command key: Ctrl the program gets ⌘E and ⇧⌘M, so the rows name no
+/// key that does something else.
+#[gpui::test]
+fn rows_name_no_key_that_the_program_gets(cx: &mut gpui::TestAppContext) {
+    let (view, _receipts, cx) = crate::shell::search::tests::terminal(cx);
+    for (as_control, named) in [(false, true), (true, false)] {
+        view.update(cx, |this, cx| {
+            this.terminal.input.options.command_control = as_control;
+            this.shell.frame.overflow_open = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        for (row, keys) in [
+            ("shell-overflow-item-Compose", "shell-overflow-keys-Compose"),
+            (
+                "shell-overflow-item-Show all panes",
+                "shell-overflow-keys-Show all panes",
+            ),
+        ] {
+            assert!(cx.debug_bounds(row).is_some(), "{row}");
+            assert_eq!(cx.debug_bounds(keys).is_some(), named, "{keys}");
+        }
+    }
+}

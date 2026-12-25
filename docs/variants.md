@@ -90,6 +90,8 @@ Open **Input options** in the terminal toolbar. **Shortcuts: App priority** is t
 
 Tap that control to select **Shortcuts: Terminal priority**. With **Command: Ctrl** enabled beside it, all Command keys bypass app shortcuts and use the existing terminal Control mapping (e.g. Command-B becomes Control-B for a prefix, Command-D becomes Control-D). The tab strip, action buttons and palette button remain usable by touch. With **Command: Local**, both precedence modes keep the catalog bindings. Switch at runtime without rebuilding; this experimental preference is session-local. Compare both with your shell/editor and prefix configuration before choosing a default.
 
+With **Command: Ctrl** the Command keys that came after 2c5fd08 never belong to the app, whatever the priority: Command-E (message), Command-P (search), Shift-Command-M (pane map), Option-Command-1 to 9 (agents) Command-N (new worktree), Command-[ and Command-] (tabs shown before), Shift-Command-C (copy mode), Shift-Command-T (reopen a tab) and, on Herdr 2, Command-F (Find) reach the program as Control chords, as they did there. Their functions are in the menus, the palette and the sidebar, which then name no key. `actions::later_keys_to_program` is the one check, and `command_table.rs` compares every chord with 2c5fd08.
+
 ## R5 review repairs
 
 No new design fork affecting device feel was found. Waiting for a coherent

@@ -5,6 +5,8 @@ use super::*;
 
 #[path = "hardware/command_chords.rs"]
 mod command_chords;
+#[path = "hardware/command_table.rs"]
+mod command_table;
 #[path = "hardware/composed_text.rs"]
 mod composed_text;
 #[path = "hardware/control_v.rs"]

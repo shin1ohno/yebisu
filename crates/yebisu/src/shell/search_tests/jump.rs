@@ -7,6 +7,7 @@ use crate::{
         status::{PollPlan, StatusSource},
     },
     core_mock::Host,
+    settings::SettingsHost,
     shell::{
         search::{DismissReason, Restored, SearchItem, UNAVAILABLE, terminals::TERMINALS},
         single_pane::Mailbox,
@@ -362,4 +363,27 @@ fn command_p_opens_search(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(fake.presents(), 1);
     assert!(sent(&view, &receipts, cx).is_empty());
+}
+
+/// The view of a host that was just selected can have the defaults still. ⌘P
+/// is the program's there too, when the settings say so.
+#[gpui::test]
+fn command_p_reads_the_settings_of_a_host_just_selected(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = terminal(cx);
+    let fake = install_fake(&view, cx);
+    let root = std::env::temp_dir().join(format!("yebisu-command-p-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut settings = SettingsHost::open(root).unwrap_or_else(|error| panic!("{error}"));
+    settings.draft.command_control = true;
+    cx.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |this, cx| {
+            this.terminal_focus.focus(window, cx);
+            this.settings = Some(settings);
+            assert!(!this.terminal.input.options.command_control, "synced");
+        });
+    });
+    cx.simulate_keystrokes("cmd-p");
+    cx.run_until_parked();
+    assert_eq!(fake.presents(), 0);
 }

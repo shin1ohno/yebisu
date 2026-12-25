@@ -418,6 +418,7 @@ impl Smoke {
                 item.label()
             };
             let keys = match item {
+                _ if actions::later_keys_to_program(&self.terminal) => None,
                 OverflowItem::Compose => Some(super::compose_sheet::SHORTCUT.to_owned()),
                 OverflowItem::PaneMap => Some("⇧⌘M".to_owned()),
                 _ => None,
@@ -777,6 +778,7 @@ fn overflow_row(
                 .when_some(keys, |line, keys| {
                     line.child(
                         div()
+                            .debug_selector(move || format!("shell-overflow-keys-{label}"))
                             .min_w_0()
                             .truncate()
                             .text_color(rgb(if entry.enabled {

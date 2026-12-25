@@ -190,8 +190,13 @@ impl AgentPin {
     }
 }
 
-fn compose_row(enabled: bool) -> MenuRow {
-    let label = with_shortcut(compose_sheet::LABEL, compose_sheet::SHORTCUT);
+fn compose_row(enabled: bool, key_to_program: bool) -> MenuRow {
+    let key = if key_to_program {
+        ""
+    } else {
+        compose_sheet::SHORTCUT
+    };
+    let label = with_shortcut(compose_sheet::LABEL, key);
     (COMPOSE.into(), label, enabled)
 }
 
@@ -217,6 +222,8 @@ pub(crate) struct NativeMenus {
     rows: Vec<MenuRow>,
     copy_as_one_line: bool,
     compose: bool,
+    /// ⌘E is the program's (Command key: Ctrl).
+    key_to_program: bool,
     herdr_prefix: bool,
     agent_pin: Option<AgentPin>,
     /// The Host and Space menus (L6, Q8): title and (name, label, enabled).
@@ -405,12 +412,15 @@ impl Smoke {
         let compose = self.native_compose_available(focused);
         let agent_pin = self.native_agent_pin(focused);
         let herdr_prefix = self.actions.herdr_prefix;
+        let key_to_program = actions::later_keys_to_program(&self.terminal);
         let extras_changed = self.native_menus.copy_as_one_line != copy_as_one_line
             || self.native_menus.compose != compose
+            || self.native_menus.key_to_program != key_to_program
             || self.native_menus.herdr_prefix != herdr_prefix
             || self.native_menus.agent_pin != agent_pin;
         self.native_menus.copy_as_one_line = copy_as_one_line;
         self.native_menus.compose = compose;
+        self.native_menus.key_to_program = key_to_program;
         self.native_menus.herdr_prefix = herdr_prefix;
         self.native_menus.agent_pin = agent_pin;
         if !terminal_menu && !host_menus && !extras_changed {
@@ -429,7 +439,7 @@ impl Smoke {
             .rows
             .iter()
             .map(menu_item)
-            .chain([menu_item(&compose_row(compose))])
+            .chain([menu_item(&compose_row(compose, key_to_program))])
             .chain(pin);
         // The first GPUI menu joins the application menu. UIKit matches
         // the following "Edit" title to UIMenuEdit in the pinned SDK.

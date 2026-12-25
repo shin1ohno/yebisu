@@ -316,7 +316,17 @@ impl Smoke {
         // A host just selected may still hold a new view's defaults.
         self.sync_input_settings();
         crate::actions::command_priority_masked(&self.terminal, &self.actions)
-            && self.terminal.open
+            && self.terminal_has_keys(window)
+    }
+
+    /// Whether a ⌘ key of `later_keys_to_program` is the program's now.
+    pub(crate) fn program_gets_later_keys(&mut self, window: &Window) -> bool {
+        self.sync_input_settings();
+        crate::actions::later_keys_to_program(&self.terminal) && self.terminal_has_keys(window)
+    }
+
+    fn terminal_has_keys(&self, window: &Window) -> bool {
+        self.terminal.open
             && self.terminal_send_allowed()
             && self.terminal_focus.is_focused(window)
             && !self.input_modal()

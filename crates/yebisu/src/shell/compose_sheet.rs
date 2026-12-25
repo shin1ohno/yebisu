@@ -531,9 +531,7 @@ impl Smoke {
     ) -> bool {
         let open = self.compose_open();
         if !open
-            && (self.input_modal()
-                || !self.terminal.open
-                || self.terminal_claims_command_keys(window))
+            && (self.input_modal() || !self.terminal.open || self.program_gets_later_keys(window))
         {
             return false;
         }
