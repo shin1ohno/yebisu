@@ -39,8 +39,8 @@ SPECS = (
     Spec("field-letter-does-not-repeat", "find held 20000 ipad", ("lost",),
          ((PRESS, "                    Place::Field(id) => self.insert_in_field(id, None, &text, out),\n", "                    Place::Field(_) => {}\n"),)),
     Spec("shortcut-does-nothing", "find none 20000 ipad", ("lost",),
-         ((PRESS, "                self.hold(&stroke.key, Claim::Spent);\n                out.push(Effect::Run(command, self.place.kind()));\n",
-           "                self.hold(&stroke.key, Claim::Spent);\n                let _ = command;\n"),)),
+         ((PRESS, "                self.hold(&stroke.key, claim);\n                out.push(Effect::Run(command, self.place.kind()));\n",
+           "                self.hold(&stroke.key, claim);\n                let _ = command;\n"),)),
     # Letters for an input source: it gets them, with a hardware keyboard too.
     Spec("no-letter-is-ever-composed", "find compose 20000 ipad", ("raw",),
          ((PRESS, "        self.await_text(None, false);\n        self.ask(&mut out);\n        (true, out)\n", "        (false, out)\n"),)),
