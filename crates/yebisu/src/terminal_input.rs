@@ -520,6 +520,18 @@ impl TerminalInput {
             .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))
             .push(input.event)
     }
+    /// Queues a run of keys that only mean something together: all, or none
+    /// when other input still waits.
+    pub fn queue_run(&mut self, run: Vec<GeneratedInput>) -> bool {
+        let Some(target) = self.destination.as_ref().filter(|_| !self.size_hold) else {
+            return false;
+        };
+        run.iter().all(|input| &input.destination == target)
+            && self
+                .pending
+                .get_or_insert_with(|| HeldInput::new(target.boot.clone(), target.target.clone()))
+                .push_run(run.into_iter().map(|input| input.event))
+    }
     pub fn next(&mut self) -> Option<ClientPaneInputEvent> {
         if !(self.ready || self.stalled) || self.size_hold {
             return None;

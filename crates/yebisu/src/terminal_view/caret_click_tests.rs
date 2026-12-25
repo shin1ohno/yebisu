@@ -9,7 +9,10 @@ use gpui::{Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, Visual
 use sheprd_client::protocol::{
     ClientKeyCode, ClientKeyKind, ClientPaneInputEvent, CursorState, PaneSurfaceFrame,
 };
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// Writes `text` on `row`, a wide character with an empty second cell.
 fn write(surface: &mut PaneSurfaceFrame, row: u16, text: &str) {
@@ -55,7 +58,8 @@ fn issue_465_a_wide_character_is_one_press_and_the_end_is_the_texts() {
         ((2, 0), [("down", 0), ("right", 0)]),
         ((7, 1), [("down", 1), ("right", 5)]),
         ((70, 1), [("down", 1), ("right", 9)]),
-        ((30, 2), [("down", 2), ("left", 2)]),
+        // The program's own caret stops at the end of a shorter row.
+        ((30, 2), [("down", 2), ("right", 0)]),
     ] {
         assert_eq!(arrows(&surface, to), Some(expected), "{to:?}");
     }
@@ -63,6 +67,11 @@ fn issue_465_a_wide_character_is_one_press_and_the_end_is_the_texts() {
         (cursor.x, cursor.y) = (8, 1);
     }
     assert_eq!(arrows(&surface, (6, 0)), Some([("up", 1), ("left", 2)]));
+    if let Some(cursor) = &mut surface.frame.cursor {
+        (cursor.x, cursor.y) = (11, 1);
+    }
+    // Up leaves it behind d, column 8: five characters to b, not eight.
+    assert_eq!(arrows(&surface, (1, 0)), Some([("up", 1), ("left", 5)]));
     // A program that hides the cursor draws its own somewhere else.
     if let Some(cursor) = &mut surface.frame.cursor {
         cursor.visible = false;
@@ -206,7 +215,112 @@ fn issue_465_option_click_sends_the_arrows_on_herdr2(cx: &mut TestAppContext) {
                 .filter(|(channel, _)| *channel != 0)
                 .flat_map(|(_, bytes)| bytes),
         );
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(String::from_utf8_lossy(&typed), "\x1b[C".repeat(4));
+}
+
+/// Eighty columns of text, more presses than the line of typed keys holds.
+fn long_line(surface: &mut PaneSurfaceFrame) {
+    write(
+        surface,
+        0,
+        &"x".repeat(usize::from(surface.frame.width) - 1),
+    );
+}
+
+fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, edit: fn(&mut PaneSurfaceFrame)) {
+    view.update(cx, |this, _| {
+        let shown = this.terminal.live.surface.as_ref();
+        let mut surface = shown.map_or_else(|| panic!("surface"), |shown| (**shown).clone());
+        edit(&mut surface);
+        let surface = Arc::new(surface);
+        this.terminal.live.surface = Some(surface.clone());
+        let live = this.terminal.link.inbox.lock();
+        live.unwrap_or_else(|e| e.into_inner()).surface = Some(surface);
+    });
+}
+
+/// While the terminal waits for a frame of its new size the keys wait in
+/// line: all of a move, never its first part.
+#[gpui::test]
+fn issue_465_a_long_move_during_a_resize_is_sent_whole(cx: &mut TestAppContext) {
+    for report_all in [false, true] {
+        let (view, cx, wire) = editing(cx, "caret-resize");
+        show(&view, cx, long_line);
+        ready(&view, cx);
+        view.update(cx, |this, _| {
+            let live = this.terminal.link.inbox.lock();
+            live.unwrap_or_else(|e| e.into_inner()).keyboard_report_all = report_all;
+        });
+        ready(&view, cx);
+        let at = cell(&view, cx, 78, 0);
+        received(&view, cx, &wire);
+        cx.simulate_mouse_move(at, None, Modifiers::alt());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::alt());
+        view.update(cx, |this, _| {
+            let mut size = sheprd_client::ConnectOptions::default();
+            size.surface_size.cols = 81;
+            size.surface_size.rows = 24;
+            this.terminal.size = Some(size);
+            this.refresh_terminal_input();
+            assert!(!this.terminal.input.ready, "nothing is pending");
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::alt());
+        ready(&view, cx);
+        // The connection's own queue is shorter than the move: polls go on.
+        let until = Instant::now() + Duration::from_secs(10);
+        while !view.update(cx, |this, _| {
+            this.terminal.size = None;
+            this.refresh_terminal_input();
+            this.flush_terminal();
+            let status = &this.terminal.live.status;
+            assert!(!status.contains("refused"), "{status}");
+            this.terminal.input.flushed()
+        }) {
+            assert!(Instant::now() < until, "the move never left");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            keys(received(&view, cx, &wire)).len(),
+            76,
+            "report all {report_all}"
+        );
+    }
+}
+
+/// Another pane took the keys between the press and the release: the click
+/// was not meant for it.
+#[gpui::test]
+fn issue_465_a_click_stays_with_the_place_it_was_pressed_in(cx: &mut TestAppContext) {
+    let (view, cx, wire) = editing(cx, "caret-place");
+    let at = cell(&view, cx, 8, 0);
+    received(&view, cx, &wire);
+    cx.simulate_mouse_move(at, None, Modifiers::alt());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::alt());
+    view.update(cx, |this, _| {
+        // As `Live::apply` counts a change of destination, and a poll sees it.
+        this.terminal.live.input_epoch += 1;
+        let live = this.terminal.link.inbox.lock();
+        live.unwrap_or_else(|e| e.into_inner()).input_epoch += 1;
+    });
+    view.read_with(cx, |t, _| {
+        eprintln!(
+            "DBG A {:?} {:?} {:?}",
+            t.terminal.caret_press.0, t.handoff.stamp, t.terminal.input.ready
+        )
+    });
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::alt());
+    view.read_with(cx, |t, _| {
+        eprintln!(
+            "DBG B {:?} {:?} {:?} {}",
+            t.terminal.input.destination,
+            t.handoff.stamp,
+            t.terminal.input.ready,
+            t.terminal.live.status
+        )
+    });
+    ready(&view, cx);
+    view.update(cx, |this, _| this.flush_terminal());
+    assert_eq!(keys(received(&view, cx, &wire)), []);
 }

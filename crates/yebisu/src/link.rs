@@ -272,6 +272,19 @@ impl HeldInput {
         self.refused = (self.refused && !self.fifo.is_empty()) || !self.hold(event);
         !self.refused
     }
+    /// Holds every event of `run`, which its maker bounds, or none when
+    /// something waits already.
+    pub fn push_run(
+        &mut self,
+        run: impl IntoIterator<Item = sheprd_client::protocol::ClientPaneInputEvent>,
+    ) -> bool {
+        if !self.fifo.is_empty() {
+            return false;
+        }
+        self.refused = false;
+        self.fifo.extend(run);
+        true
+    }
     fn hold(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
         use sheprd_client::protocol::ClientPaneInputEvent::TextCommit;
         if let TextCommit(text) = &event {

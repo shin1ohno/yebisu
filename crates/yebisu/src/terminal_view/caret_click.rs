@@ -2,14 +2,18 @@
 //! and Ghostty do (#465): the arrow keys a person would press, Up or Down to
 //! the row, then Left or Right past each character. An Option + drag still
 //! selects.
-use crate::{app::Smoke, handoff::cells::continuations};
+use crate::{
+    app::Smoke,
+    handoff::{Stamp, cells::continuations},
+    terminal_input::GeneratedInput,
+};
 use gpui::{
     Context, KeyDownEvent, Keystroke, Modifiers, MouseDownEvent, MouseUpEvent, Pixels, Point,
 };
 use sheprd_client::protocol::{FrameData, PaneSurfaceFrame, SurfaceRect};
 
-/// More presses than this is no caret move in a line being edited, and must
-/// not fill the input queue.
+/// More presses than this is no caret move in a line being edited. They wait
+/// together (`TerminalInput::queue_run`), so this bounds that queue too.
 const MAX_PRESSES: usize = 200;
 
 /// The frame the program with the keys draws, and its cells there.
@@ -52,7 +56,6 @@ fn arrows(surface: &PaneSurfaceFrame, to: (u16, u16)) -> Option<[(&'static str, 
         .cells
         .get(row + usize::from(rect.x)..row + usize::from(rect.x) + usize::from(rect.width))?;
     let tail = continuations(cells);
-    let from = usize::from(cursor.x - rect.x);
     // Past a line's text there is nothing to stand on but its end.
     let text_end = (0..cells.len())
         .rev()
@@ -62,10 +65,13 @@ fn arrows(surface: &PaneSurfaceFrame, to: (u16, u16)) -> Option<[(&'static str, 
                 .find(|next| !tail[*next])
                 .unwrap_or(cells.len())
         });
-    let end = if cursor.y == to.1 {
-        text_end.max(from)
+    let column = usize::from(cursor.x - rect.x);
+    // Up and Down leave the caret no further than the end of a shorter row;
+    // one Left too many there goes on to the row before.
+    let (from, end) = if cursor.y == to.1 {
+        (column, text_end.max(column))
     } else {
-        text_end
+        (column.min(text_end), text_end)
     };
     let mut target = usize::from(to.0 - rect.x).min(end);
     // The second cell of a wide character is the character.
@@ -87,9 +93,10 @@ fn arrows(surface: &PaneSurfaceFrame, to: (u16, u16)) -> Option<[(&'static str, 
     (vertical.1 + horizontal.1 <= MAX_PRESSES).then_some([vertical, horizontal])
 }
 
-/// The cell the last press landed on, if only Option was held for it.
+/// The cell the last press landed on and the place it is in, if only Option
+/// was held for it.
 #[derive(Default)]
-pub(crate) struct CaretPress(Option<(u16, u16)>);
+pub(crate) struct CaretPress(Option<((u16, u16), Stamp)>);
 
 impl Smoke {
     fn caret_cell(&self, position: Point<Pixels>) -> Option<(u16, u16)> {
@@ -97,20 +104,25 @@ impl Smoke {
         self.terminal.geometry.cell_at(surface, position, None)
     }
 
-    /// A left press on the terminal, before it means anything else.
+    /// A left press on the terminal, after `selection_down`.
     pub(super) fn caret_press(&mut self, event: &MouseDownEvent) {
         let alone = event.modifiers == Modifiers::alt()
             && event.click_count == 1
             && !self.handoff.select_mode;
-        self.terminal.caret_press =
-            CaretPress(alone.then(|| self.caret_cell(event.position)).flatten());
+        let cell = alone.then(|| self.caret_cell(event.position)).flatten();
+        self.terminal.caret_press = CaretPress(cell.zip(self.handoff.stamp.clone()));
     }
 
     /// The left button went up on the terminal, after `selection_up`.
     pub(super) fn caret_click(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        let Some(cell) = self.terminal.caret_press.0.take() else {
+        let Some((cell, stamp)) = self.terminal.caret_press.0.take() else {
             return;
         };
+        // Another pane, host or start of Herdr since the press.
+        self.sync_handoff();
+        if self.handoff.stamp.as_ref() != Some(&stamp) {
+            return;
+        }
         // A press that moved to another cell selected something.
         let moved = |selection: &crate::handoff::Selection| selection.anchor != selection.end;
         if self.caret_cell(event.position) != Some(cell)
@@ -130,6 +142,7 @@ impl Smoke {
         self.handoff.selection = None;
         self.handoff.passive_highlight = false;
         self.refresh_terminal_input();
+        let mut run = Vec::new();
         for (key, times) in arrows {
             let press = KeyDownEvent {
                 keystroke: Keystroke {
@@ -141,15 +154,27 @@ impl Smoke {
             };
             for _ in 0..times {
                 let report_all = self.terminal.input.report_all;
-                if let Some(input) = self.terminal.input.key_down(&press, report_all) {
-                    self.send_terminal(input);
-                }
-                if let Some(release) = self.terminal.input.key_up(key) {
-                    self.send_terminal(release);
-                }
+                run.extend(self.terminal.input.key_down(&press, report_all));
+                run.extend(self.terminal.input.key_up(key));
             }
         }
+        self.send_run(run);
         cx.notify();
+    }
+
+    /// All of `run` or none of it: a part of a move leaves the caret where
+    /// nobody pointed.
+    fn send_run(&mut self, run: Vec<GeneratedInput>) {
+        if self.find.is_some()
+            || self.find_handoff.paused
+            || self.handoff.blocks_input()
+            || self.handoff.preparing
+        {
+            return;
+        }
+        if self.terminal.input.queue_run(run) {
+            self.flush_terminal();
+        }
     }
 }
 
