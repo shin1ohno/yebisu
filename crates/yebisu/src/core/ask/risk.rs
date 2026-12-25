@@ -271,7 +271,7 @@ fn pushes(words: &[&str]) -> Option<Risk> {
         Some((_, "main" | "master" | "production" | "release")) => Some(Publishes),
         _ => None,
     };
-    names.filter_map(|name| of(&name)).max()
+    names.filter_map(of).max()
 }
 
 /// The worst that the command of these rows may do. A row ends where the

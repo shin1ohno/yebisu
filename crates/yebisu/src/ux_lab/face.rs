@@ -131,23 +131,17 @@ fn cut(text: &str, width: usize) -> String {
     format!("{}{OFF}…", row.swap_remove(0).trim_end())
 }
 
-/// A question of Claude Code in a terminal of `height` rows. It first closes
-/// its empty rows; what is still too much goes at the top, and a line above
-/// the keys says how much. (The program itself also leaves "Runs in" out, and
-/// options one by one. Then only a higher terminal helps, which no person of
-/// the lab knows, so here both stay.)
+/// A question in a terminal of `height` rows closes its empty rows. What is
+/// still too much stands above the edge, where a finger can move the page to.
+/// (Claude Code itself then leaves lines out, "Runs in" and the title first,
+/// and says `↑ 3 more lines`; to read them the keyboard has to go. That takes
+/// a person about as long as moving the page, and the lab's person knows the
+/// one and not the other. `core/ask/prompts/claude-low.txt` is such a screen.)
 fn fit(mut rows: Vec<String>, height: usize) -> Vec<String> {
     while rows.len() > height
         && let Some(empty) = rows.iter().rposition(String::is_empty)
     {
         rows.remove(empty);
-    }
-    if rows.len() > height && height > 2 {
-        let over = rows.len() + 1 - height;
-        rows.drain(..over);
-        let lines = if over == 1 { "line" } else { "lines" };
-        let keys = rows.len() - 1;
-        rows.insert(keys, format!("{DIM} ↑ {over} more {lines}{OFF}"));
     }
     rows
 }
@@ -320,7 +314,6 @@ impl Face<'_> {
             rows.push(format!(
                 "{DIM}  Press enter to confirm or esc to cancel{OFF}"
             ));
-            // What it does in a low terminal is not known.
             if rows.len() > self.rows {
                 rows.retain(|row| !row.trim().is_empty());
             }
@@ -393,18 +386,8 @@ impl Face<'_> {
                 }
             }
             self.options(&mut rows, "●", 0, inner);
-            // In a low terminal the start of the box goes, never its head.
-            let height = self.rows.saturating_sub(2);
-            if rows.len() > height {
+            if rows.len() + 2 > self.rows {
                 rows.retain(|row| !row.trim().is_empty());
-            }
-            let over = rows.len().saturating_sub(height);
-            let end = rows.iter().position(|row| plain(row).starts_with('╰'));
-            if over > 0 && end.is_some_and(|end| end > over + 2) {
-                rows.drain(2..3 + over);
-                let hidden = format!("... {} hidden (Ctrl+O) ...", over + 1);
-                let room = " ".repeat(inner.saturating_sub(4 + hidden.len()));
-                rows.insert(2, format!("{DIM}│ {hidden}{room} │{OFF}"));
             }
             return Block {
                 rows: boxed(rows),
