@@ -114,6 +114,13 @@ impl<M: Machine> Sim<M> {
                     self.armed = !self.armed;
                 }
             }
+            // The accent is used up with the key, and the key translation puts
+            // it on the next letter all the same (F67, F70).
+            Key::AltDead => {
+                self.uikit.dead = self.uikit.timing == Timing::Pad;
+                self.expect_key("alt-u", cursor, control);
+            }
+            Key::Command => self.expect_key("e", cursor, true),
             Key::Option if at_terminal && self.app.option_is_alt => {
                 self.expect_key("alt-b", cursor, control);
             }
@@ -236,8 +243,13 @@ impl<M: Machine> Sim<M> {
             }
             Key::Paste => self.ghost.paste_key(cursor),
             Key::Open(surface) => {
-                // With Control latched it is another key.
+                // With Control latched it is another key. Where Command is
+                // Control, that is one for the program.
                 let latched = self.latched && at_terminal;
+                if latched && self.app.command_is_control {
+                    let name = crate::ghost::name(&stroke.key);
+                    self.expect_key(name, cursor, true);
+                }
                 if let Some(did) = self.shortcut(surface).filter(|_| !latched) {
                     self.expect(did, cursor);
                 }
@@ -258,12 +270,18 @@ impl<M: Machine> Sim<M> {
         // herdr-uikit's routing (key_routing.rs).
         let mut route = Route::UiKit;
         let mut out = Vec::new();
-        let printable =
-            key.is_letter() || matches!(key, Key::Accent | Key::Option | Key::Space | Key::Comma);
+        let printable = key.is_letter()
+            || matches!(
+                key,
+                Key::Accent | Key::Option | Key::AltDead | Key::Space | Key::Comma
+            );
         let uikit_first = !chord
             && (app_marked
                 || (printable && self.uikit.source != Source::Plain && {
-                    let (first, asks) = self.input.ime_press(&self.app, key == Key::Option);
+                    let (first, asks) = {
+                        let alt = matches!(key, Key::Option | Key::AltDead);
+                        self.input.ime_press(&self.app, alt)
+                    };
                     out = asks;
                     first
                 }));

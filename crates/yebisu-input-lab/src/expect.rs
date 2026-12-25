@@ -248,6 +248,11 @@ impl<M: Machine> Sim<M> {
             self.ghost.void(ACCENT);
             return;
         }
+        if control {
+            // With Control it is a key like any other.
+            self.expect_key("backspace", cursor, control);
+            return;
+        }
         let last = self.ghost.last_typed(cursor);
         if matches!(cursor, Some(Spot::Field(..))) {
             match last {

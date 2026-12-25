@@ -146,6 +146,8 @@ pub struct App {
     pub reported: bool,
     /// The person's setting: Option is Alt for a program.
     pub option_is_alt: bool,
+    /// The person's setting: Command is Control for a program.
+    pub command_is_control: bool,
     /// The language of the input source that composes.
     pub tongue: Tongue,
     /// Some fields hold text when they open.
@@ -175,6 +177,7 @@ impl Default for App {
             report_all: false,
             reported: false,
             option_is_alt: false,
+            command_is_control: false,
             tongue: Tongue::Japanese,
             filled: false,
             hardware: true,

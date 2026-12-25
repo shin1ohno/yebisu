@@ -63,6 +63,8 @@ pub fn stroke(key: Key, char: char) -> Stroke {
             text: Some(SYMBOL.into()),
             ..Stroke::new("b", Mods::ALT)
         },
+        Key::AltDead => Stroke::new("u", Mods::ALT),
+        Key::Command => Stroke::new("e", Mods::COMMAND),
         Key::Prefix => Stroke::new("a", Mods::CONTROL),
         // herdr-uikit names it, also behind a dead key.
         Key::Space => Stroke::typing("space", " "),

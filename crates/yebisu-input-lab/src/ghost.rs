@@ -185,6 +185,7 @@ pub fn name(key: &str) -> &'static str {
         "backspace" => "backspace",
         "left" => "left",
         "b" => "alt-b",
+        "u" => "alt-u",
         "tab" => "tab",
         "f1" => "f1",
         "e" => "e",

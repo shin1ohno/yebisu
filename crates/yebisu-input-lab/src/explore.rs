@@ -29,6 +29,8 @@ pub enum Group {
     Accent,
     /// Option is Alt, and Option-b.
     Option,
+    /// Command is Control, and Command-e.
+    Command,
     /// Fields that hold text when they open.
     Filled,
     /// The app's prefix key.
@@ -61,13 +63,14 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Held,
         Self::Keys,
         Self::Others,
         Self::Releases,
         Self::Accent,
         Self::Option,
+        Self::Command,
         Self::Filled,
         Self::Prefix,
         Self::Words,
@@ -101,7 +104,8 @@ impl Group {
             Step::ReportAll => Self::Releases,
             Step::Detach | Step::Attach => Self::Keyboard,
             Step::Press(Key::Accent | Key::Quote) => Self::Accent,
-            Step::Press(Key::Option) => Self::Option,
+            Step::Press(Key::Option | Key::AltDead) => Self::Option,
+            Step::Press(Key::Command) => Self::Command,
             Step::Press(Key::Prefix) => Self::Prefix,
             Step::Press(Key::Space | Key::Comma) => Self::Words,
             Step::SwitchSource | Step::Accept | Step::AcceptPart | Step::Remark | Step::Abandon => {
@@ -149,6 +153,7 @@ impl Scope {
         app.reported |= app.report_all;
         app.option_is_alt |= self.groups.contains(&Group::Option);
         app.filled |= self.groups.contains(&Group::Filled);
+        app.command_is_control |= self.groups.contains(&Group::Command);
         if self.groups.contains(&Group::Pinyin) {
             app.tongue = Tongue::Pinyin;
         } else if self.groups.contains(&Group::Zhuyin) {

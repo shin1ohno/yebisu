@@ -15,6 +15,11 @@ pub enum Key {
     Quote,
     /// Option-b: Alt-b for a program, or the symbol it types.
     Option,
+    /// Option-u, a dead key, where Option is Alt: Alt-u for the program, and
+    /// the accent is on the next letter all the same.
+    AltDead,
+    /// Command-e where Command is Control: Control-e for the program.
+    Command,
     /// Control-A as the app's prefix: the next letter is a command.
     Prefix,
     /// Types a space, converts or accepts a composition, ends a syllable.
@@ -165,6 +170,8 @@ impl Step {
             Self::Press(Key::Arrow) => "key-arrow",
             Self::Press(Key::Quote) => "key-quote",
             Self::Press(Key::Option) => "key-option",
+            Self::Press(Key::AltDead) => "key-alt-dead",
+            Self::Press(Key::Command) => "key-command",
             Self::Press(Key::Prefix) => "key-prefix",
             Self::Press(Key::Space) => "key-space",
             Self::Press(Key::Comma) => "key-comma",

@@ -35,8 +35,24 @@ fn combinations(size: usize) -> Vec<Vec<Group>> {
         all.extend(more);
     }
     all.retain(|picked| picked.len() == size);
+    if size == 2 {
+        all.extend(TRIPLES.iter().map(|triple| triple.to_vec()));
+    }
     all
 }
+
+/// Three groups in which a fault was found that no two of them show.
+const TRIPLES: &[[Group; 3]] = &[
+    [Group::Prefix, Group::Compose, Group::Host],
+    [Group::Keys, Group::Compose, Group::Host],
+    [Group::Keys, Group::Compose, Group::Responder],
+    [Group::Held, Group::Keys, Group::Compose],
+    [Group::Held, Group::Compose, Group::Connection],
+    [Group::Compose, Group::Soft, Group::Connection],
+    [Group::Keys, Group::Korean, Group::Host],
+    [Group::Soft, Group::Band, Group::Host],
+    [Group::Option, Group::Soft, Group::Host],
+];
 
 fn main() {
     if std::env::args().nth(7).is_some_and(|word| word == "old") {
