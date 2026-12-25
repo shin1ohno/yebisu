@@ -10,6 +10,10 @@ on:
       - 'crates/yebisu-bell/**'
       - 'crates/yebisu-bell-core/**'
       - 'crates/yebisu-bell-trial/**'
+      - 'scripts/bell/e2e_lab/**'
+      - 'scripts/bell/phone_e2e.py'
+      - 'scripts/bell/phone_lab/**'
+      - 'scripts/bell/phone_lab_check.py'
       - '.github/workflows/phone.yml'
       - 'Cargo.lock'
       - 'Cargo.toml'
@@ -20,6 +24,10 @@ on:
       - 'crates/yebisu-bell/**'
       - 'crates/yebisu-bell-core/**'
       - 'crates/yebisu-bell-trial/**'
+      - 'scripts/bell/e2e_lab/**'
+      - 'scripts/bell/phone_e2e.py'
+      - 'scripts/bell/phone_lab/**'
+      - 'scripts/bell/phone_lab_check.py'
       - '.github/workflows/phone.yml'
       - 'Cargo.lock'
       - 'Cargo.toml'
@@ -118,6 +126,10 @@ jobs:
         run: |
           cargo build --locked -p yebisu-bell -p yebisu-bell-trial
           target/debug/yebisu-bell-trial run --bell target/debug/yebisu-bell
+      # What phone-simulator.yml asks of the real app, here with a pretended one.
+      - name: Rehearse the phone's end-to-end test
+        if: ${{ !cancelled() }}
+        run: python3 -I -B scripts/bell/phone_lab_check.py target/debug/yebisu-bell
   bell-mac:
     runs-on: xcode-27
     timeout-minutes: 45

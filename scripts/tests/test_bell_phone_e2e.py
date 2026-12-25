@@ -1,15 +1,12 @@
-"""The parts of scripts/bell/phone_e2e.py that need no Mac.
+"""The parts of scripts/bell/phone_e2e.py that need neither a Mac nor the program.
 
-With YEBISU_E2E_BELL=/path/to/yebisu-bell also the whole host half against the
-real program: once with a pretended app that behaves, and with some that do not,
-which the oracle has to notice.
+scripts/bell/phone_lab_check.py runs its whole host half against the program.
 """
 import base64
 import contextlib
 import copy
 import io
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -23,7 +20,6 @@ sys.path.insert(0, str(ROOT / "scripts" / "bell"))
 import phone_e2e  # noqa: E402
 from phone_lab import agent, cases, desk, host, oracle, pretend  # noqa: E402
 
-PROGRAM = os.environ.get("YEBISU_E2E_BELL")
 DEVICE, QUESTION = "d" * 32, "a" * 32
 ALLOWED = {"behavior": "allow"}
 APPLIED = {"result": "applied"}
@@ -259,60 +255,6 @@ class BothSidesTests(unittest.TestCase):
         self.assertIn("送っています", re.search(r'sending = "(.*)"', texts).group(1))
         self.assertIn("本人確認", re.search(r'presenceNext = "(.*)"', texts).group(1))
         self.assertIn('"待っているエージェントはありません。"', texts)
-
-
-class Swapped(pretend.PretendedApp):
-    """Allows when the owner refuses."""
-
-    def _send(self, tap, words):
-        super()._send({"許可": "拒否", "拒否": "許可"}.get(tap, tap), words)
-
-
-class Eager(pretend.PretendedApp):
-    """Its button belongs to whatever question is the current one."""
-
-    def do_strike(self, tap):
-        self.card = self._cards()[-1]
-        return super().do_strike(tap)
-
-
-class Boastful(pretend.PretendedApp):
-    """Always says that the answer was taken."""
-
-    def do_status(self):
-        return {**super().do_status(), "status": cases.TAKEN}
-
-
-class Twice(pretend.PretendedApp):
-    """Presses once more, with a new number, because no reply came at once."""
-
-    def _send(self, tap, words):
-        super()._send(tap, words)
-        super()._send(tap, words)
-
-
-@unittest.skipUnless(PROGRAM, "YEBISU_E2E_BELL names no yebisu-bell")
-class RealProgramTests(unittest.TestCase):
-    def conduct(self, kind, names):
-        app = phone_e2e.Pretended()
-        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stdout(io.StringIO()):
-            original, phone_e2e.PretendedApp = phone_e2e.PretendedApp, kind
-            try:
-                results = phone_e2e.conduct(Path(PROGRAM).resolve(), Path(work), app, names, 60)
-            finally:
-                phone_e2e.PretendedApp = original
-            self.assertTrue(list(Path(work).glob("record/*.jsonl")))
-        return {result["case"]: result["problems"] for result in results}
-
-    def test_an_app_that_behaves(self):
-        found = self.conduct(pretend.PretendedApp, [*cases.CASES, "notices"])
-        self.assertEqual(found, {name: [] for name in ["pairing", *cases.CASES, "notices", "record", "app"]})
-
-    def test_apps_that_do_not(self):
-        self.assertIn("WRONG", self.conduct(Swapped, ["deny"])["deny"][0])
-        self.assertTrue(any("WRONG" in text for text in self.conduct(Eager, ["replaced"])["replaced"]))
-        self.assertTrue(self.conduct(Boastful, ["terminal-first"])["terminal-first"])
-        self.assertTrue(self.conduct(Twice, ["allow"])["allow"])
 
 
 if __name__ == "__main__":
