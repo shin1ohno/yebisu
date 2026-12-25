@@ -12,7 +12,7 @@ mod pane_names;
 mod pointer_selection;
 pub(crate) mod retained;
 pub(crate) mod second_press;
-mod selection_shape;
+pub(crate) mod selection_shape;
 mod surface;
 pub(crate) mod typing_pulse;
 

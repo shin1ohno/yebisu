@@ -181,14 +181,19 @@ impl Shape {
     }
 
     /// The cells drawn as selected.
-    pub(super) fn highlights(
+    pub(crate) fn highlights(
         self,
         selection: &Selection,
         surface: &PaneSurfaceFrame,
     ) -> Vec<Highlight> {
-        if !self.is_block(selection) {
-            return selection.surface_highlights(surface);
+        if self.is_block(selection) {
+            Self::block_highlights(selection)
+        } else {
+            selection.surface_highlights(surface)
         }
+    }
+
+    pub(crate) fn block_highlights(selection: &Selection) -> Vec<Highlight> {
         block(selection)
             .into_iter()
             .map(|(row, columns)| Highlight {
