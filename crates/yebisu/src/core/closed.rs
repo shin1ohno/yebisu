@@ -14,6 +14,9 @@ use std::{
 const MOST: usize = 20;
 
 pub(super) struct Closed {
+    /// The herdr-core it ran on. The id is new once that core's state is
+    /// wiped, and the terminals' addresses then name others.
+    pub(super) core: String,
     /// The document space the tab was in, as id, name and folder; `None`
     /// for a tab only the iPad has.
     pub(super) space: Option<(String, String, String)>,
@@ -52,9 +55,21 @@ pub(super) fn take(place: (&str, &str)) -> Option<Closed> {
     kept().get_mut(&key(place))?.pop_back()
 }
 
+/// `core` serves this session now: what closed on another one, whose
+/// addresses mean nothing here, cannot come back.
+pub(super) fn serve(place: (&str, &str), core: &str) {
+    if let Some(list) = kept().get_mut(&key(place)) {
+        list.retain(|closed| closed.core == core);
+    }
+}
+
 /// Whether anything closed on `session` of `host` can come back.
 pub(crate) fn any(host: &str, session: &str) -> bool {
     let kept = kept();
     let list = kept.get(&key((host, session)));
     list.is_some_and(|list| !list.is_empty())
 }
+
+#[cfg(test)]
+#[path = "closed_tests.rs"]
+mod tests;

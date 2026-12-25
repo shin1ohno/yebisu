@@ -134,6 +134,7 @@ pub(super) fn run(
     // #144 D2: the document decides what is drawn before anything attaches.
     let mut doc = DocTabs::default();
     (doc.host, doc.session) = (host.clone(), name.clone());
+    super::closed::serve((&host, &name), &backend.core().hello().core.id);
     let mut doc_seen = 0;
     let first = doc_mailbox
         .as_ref()

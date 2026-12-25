@@ -26,6 +26,10 @@ fn split_tab() -> Host {
     host
 }
 
+fn terminal_id(address: &str) -> sheprd_backend::TerminalId {
+    sheprd_backend::TerminalId::new(address).unwrap_or_else(|e| panic!("{address}: {e}"))
+}
+
 /// The session's own row once it is published for the live state.
 fn tabs(worker: &Worker) -> Vec<crate::core::TabInfo> {
     let epoch = worker.live().input_epoch;
@@ -131,6 +135,31 @@ fn issue_1243_a_closed_pane_comes_back_to_its_place() {
             .is_some_and(|(tab, panes)| tab == TB15 && panes.len() == 2 && panes[1] == "t3")
     });
     assert_eq!(folders(&worker, 0), [json!(API)]);
+}
+
+/// The core was set up anew since: its terminals have the old addresses.
+#[test]
+fn issue_1243_a_tab_closed_on_another_core_stays_closed() {
+    let name = "reopen-core";
+    let closed = crate::core::closed::Closed {
+        core: "wiped".into(),
+        space: None,
+        tab: TB15.into(),
+        name: String::new(),
+        index: 0,
+        layout: crate::core::store::Saved::default(),
+        panes: vec![(terminal_id("t1"), None)],
+    };
+    crate::core::closed::keep((name, "default"), closed);
+    let worker = worker_on(name, split_tab());
+    wait_until("two tabs", || ids(&worker) == [TB15, TB16]);
+    let before = worker.host.doc().doc();
+    worker.send(Command::Reopen);
+    wait_until("the reason", || {
+        worker.live().status.contains("Nothing closed here")
+    });
+    assert!(worker.host.doc().runs().is_empty());
+    assert_eq!(worker.host.doc().doc(), before);
 }
 
 /// Tabs in no document: the same, in the iPad's own list.

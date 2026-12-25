@@ -48,6 +48,7 @@ impl DocTabs {
         let ending = tab.layout.ids.iter();
         let ending = ending.filter(|id| pane.is_none_or(|pane| pane == *id));
         Some(Closed {
+            core: backend.core().hello().core.id.clone(),
             space: space.map(|s| (s.id.clone(), s.name.clone(), s.folder.clone())),
             tab: tab.id.clone(),
             name,
