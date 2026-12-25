@@ -54,9 +54,13 @@ impl Pointer {
         let holds = selection.is_some_and(|selection| !selection.is_empty());
         let shown = target.layouts.clone();
         let layer = canvas(
-            move |_, window, _| {
-                // Only what the scrolled view shows takes a press.
-                let text = visible(&shown, window);
+            move |view, window, _| {
+                // Only what the scrolled view shows takes a press. A wide
+                // table goes on unseen beside the view, over other nodes.
+                let mut text = visible(&shown, window);
+                let right = text.right().min(view.right());
+                text.origin.x = text.left().max(view.left());
+                text.size.width = (right - text.left()).max(px(0.));
                 window.insert_hitbox(text, HitboxBehavior::Normal)
             },
             move |_, hitbox, window, _| {
@@ -73,7 +77,7 @@ impl Pointer {
                 }
             },
         );
-        element.child(layer.absolute().size_0())
+        element.child(layer.absolute().inset_0())
     }
 
     /// The drag under way goes on wherever the pointer is.
