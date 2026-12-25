@@ -187,6 +187,7 @@ impl Smoke {
         if self.terminal.input.queue_run(run) {
             // As `send_terminal`: Up may have put an old command on the line.
             self.find_jump = None;
+            self.deep_links.forget_waiting();
             for input in &sent {
                 self.shell.resume_offer.sent(input);
             }

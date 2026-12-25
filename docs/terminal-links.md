@@ -130,7 +130,9 @@ name.
 
 After a cold launch or a return to the app its hosts connect on their own. A
 link then waits up to 20 s for its host, but only while the shown terminal is
-itself not connected, so a view someone can type in is never taken away late.
+itself not connected, or for the list of terminals of a connected host. Typing
+or going to another host ends the wait, so a view someone uses is never taken
+away late.
 
 The scheme is yebisu's own; the official app's `herdr://` is not claimed. A
 `yebisu://` link printed in a terminal is refused like any other scheme.
