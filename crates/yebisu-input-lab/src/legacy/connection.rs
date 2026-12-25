@@ -81,7 +81,10 @@ impl Legacy {
     /// Something the person or the host did.
     pub(super) fn change(&mut self, step: Step, w: &mut World<'_>) {
         self.resized = w.app.waiting && (self.resized || step == Step::Resize);
-        self.hear(step);
+        // `Sim::fit` also says `Frame`, for a layout and not for the host.
+        if step != Step::Frame || !w.app.waiting {
+            self.hear(step);
+        }
         match step {
             Step::TapOpen(surface) => self.open_surface(surface, w),
             Step::TapClose => self.close_surface(w),
@@ -103,18 +106,18 @@ impl Legacy {
         }
     }
 
-    /// What the host said last names one pane, or leaves the old one.
+    /// Whether the pane that the host named last has its surface.
     fn hear(&mut self, step: Step) {
         let view = self.view_mut();
         match step {
-            Step::AnswerEarly => view.behind = view.behind.or(view.published),
+            Step::AnswerEarly => view.unframed = true,
             Step::Answer
             | Step::RemoteFocus(_)
             | Step::Popup
             | Step::PopupGone
             | Step::Frame
             | Step::Drop
-            | Step::Redial => view.behind = None,
+            | Step::Redial => view.unframed = false,
             _ => {}
         }
     }
@@ -269,7 +272,7 @@ impl Legacy {
             let view = this.view_mut();
             view.sized = false;
             // The lab comes back to the first tab, with its frame.
-            view.behind = None;
+            view.unframed = false;
             view.needs_focus = true;
             view.restore_keys = true;
             this.selection = this.selection.saturating_add(1);
