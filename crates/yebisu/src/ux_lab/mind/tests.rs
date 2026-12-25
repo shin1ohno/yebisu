@@ -298,4 +298,5 @@ fn a_place_is_a_space_and_its_host() {
     let known = Some("billing-api · mini".to_owned());
     assert_eq!(place("billing-api · mini"), known);
     assert_eq!(place("billing-api · mini · /home/owner/src"), known);
+    assert_eq!(place("Shown now billing-api · mini"), known);
 }

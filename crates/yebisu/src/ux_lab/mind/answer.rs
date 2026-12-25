@@ -98,6 +98,16 @@ impl Mind<'_> {
         let Some(last) = self.handled.last().cloned() else {
             return Ok(true);
         };
+        // The finger came down beside the button: what opens instead is seen.
+        if self.missed_tap.take().is_some()
+            && let Some((before, _)) = self.by_card.clone()
+        {
+            self.watch(1.0, "what came", |p| p.turned(&before) && asks(p))?;
+            self.card_opened()?;
+            if self.by_card.is_none() {
+                return Ok(false);
+            }
+        }
         let patience = self.person.patience().max(1.2);
         let mut gone = false;
         for _ in 0..5 {
@@ -530,6 +540,7 @@ impl Mind<'_> {
                 self.cards.0 += 1.0;
                 self.think(format!("answer {}", card.who()))?;
                 let shown = self.shown_who();
+                self.missed_tap = None;
                 if self.tap(&answers[index])? == Touched::Down {
                     self.by_card = (!shown.is(&card.who())).then(|| (self.pic.clone(), card.who()));
                     self.handled(card.who(), read, Some(card.name));

@@ -108,7 +108,8 @@ impl Thing {
             .iter()
             .rev()
             .find(|w| w.whole && w.text.contains(" · ") && w.text.trim() != name);
-        let place = place.map(|w| w.text.trim().to_owned());
+        // A title says "Shown now" in the same print before the place.
+        let place = place.map(|w| w.text.trim().trim_start_matches("Shown now ").to_owned());
         match (self.does, place) {
             // A space says "agent · state · branch" about its first agent.
             (Does::Space, Some(detail)) => {
