@@ -50,9 +50,12 @@ exec head -c $((n)) < "$p"
 const GIT: &str = r#"unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat LC_ALL=C
 g() {
-    git --no-pager -c core.fsmonitor= -c core.hooksPath=/dev/null "$@"
+    exec git --no-pager -c core.fsmonitor= -c core.hooksPath=/dev/null "$@"
 }
 "#;
+
+/// Seconds git gets to say what it ignores.
+const GIT_TIME: u32 = 5;
 
 /// Ends an answer that was not cut short.
 pub(super) const END: &[u8] = b"\0yebisu-end";
@@ -62,7 +65,8 @@ pub(crate) const MAX_NAMES: usize = 2000;
 
 /// Prints a folder's names, each after its kind (`d`, `f` or `o`) and before
 /// a NUL; an empty one; the names git ignores there, each after `./`; and
-/// `1` or `0`, whether there are more names.
+/// `1` or `0`, whether there are more names. A repository can make git wait for
+/// ever, with a FIFO for `.gitignore`: it is ended then and nothing is ignored.
 pub(crate) fn list(path: &HostPath) -> String {
     format!(
         r#"{}[ -d "$p" ] || exit {SPECIAL}
@@ -89,7 +93,11 @@ names() {{
 }}
 names ''
 printf '\0'
-names ./ | g check-ignore -z --stdin 2>/dev/null
+names ./ | g check-ignore -z --stdin 2>/dev/null &
+git=$!
+(sleep {GIT_TIME}; kill $git) </dev/null >/dev/null 2>&1 &
+wait $git 2>/dev/null
+kill $! 2>/dev/null
 printf '\0%s\0yebisu-end' "$more"
 "#,
         head(path)

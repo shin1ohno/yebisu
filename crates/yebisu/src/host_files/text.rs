@@ -15,6 +15,15 @@ fn hidden(ch: char) -> bool {
         | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
+/// Letters that draw a blank. In a file they are text (U+2800 is a braille
+/// dot pattern without dots); in a name they hide a difference.
+fn blank(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
+    )
+}
+
 /// Whether `ch` may not be drawn as it is.
 pub(crate) fn unsafe_to_draw(ch: char) -> bool {
     ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') || hidden(ch)
@@ -74,7 +83,7 @@ pub(crate) fn name(text: &str) -> String {
     let marked: String = text
         .chars()
         .map(|ch| {
-            if unsafe_to_draw(ch) {
+            if unsafe_to_draw(ch) || blank(ch) {
                 char::REPLACEMENT_CHARACTER
             } else {
                 ch

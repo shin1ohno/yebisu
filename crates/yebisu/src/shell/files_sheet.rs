@@ -252,7 +252,7 @@ impl Smoke {
         let mut page = Page::new(ask.clone());
         page.line = line.and_then(|line| line.checked_sub(1));
         page.source = page.line.is_some();
-        page.error = reader.ask(ask).err();
+        reader.ask(ask);
         self.retire_palette_in_window(cx);
         self.shell.sidebar.long_press = None;
         let focus = cx.focus_handle();
@@ -378,9 +378,8 @@ impl Smoke {
             sheet.reader = reader;
         }
         if let Some(page) = sheet.pages.last_mut() {
-            let error = sheet.reader.ask(page.ask.clone()).err();
-            if page.error != error {
-                page.error = error;
+            sheet.reader.ask(page.ask.clone());
+            if page.error.take().is_some() {
                 cx.notify();
             }
         }
@@ -430,6 +429,9 @@ impl Smoke {
         }
         if crate::shell::demo::is(&self.terminal.reconnect.target) {
             return Err("The demo has no files".into());
+        }
+        if !self.setup.hosts.contains(&self.terminal.reconnect.target) {
+            return Err("This host is not saved".into());
         }
         let folder = self.pane_files(None)?;
         let folder = folder.unwrap_or_else(|| "~".into());

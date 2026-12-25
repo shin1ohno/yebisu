@@ -21,6 +21,10 @@ const MAX_CODE_LINE: usize = 2000;
 const MAX_COLUMNS: usize = 24;
 /// Rows of one table and lines of one code block; the rest is in Source.
 const MAX_ROWS: usize = 300;
+/// Letters and cells of one table or code block: it is laid out whole on the
+/// UI thread whenever a part of it shows.
+const MAX_LETTERS: usize = 30_000;
+const MAX_CELLS: usize = 600;
 /// Deepest list or quote drawn; deeper ones are drawn at this depth.
 const MAX_DEPTH: usize = 8;
 
@@ -64,6 +68,46 @@ pub(crate) enum Kind {
     Rule,
 }
 
+/// The first rows or lines of a block, as many as one may draw.
+struct Kept<T> {
+    items: Vec<T>,
+    letters: usize,
+    /// How many came after those.
+    left: usize,
+}
+
+impl<T> Kept<T> {
+    const fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            letters: 0,
+            left: 0,
+        }
+    }
+
+    /// Whether another one of `letters` fits; it is counted either way.
+    fn fits(&mut self, letters: usize, most: usize) -> bool {
+        let fits = self.left == 0
+            && self.items.len() < most.min(MAX_ROWS)
+            && self.letters + letters <= MAX_LETTERS;
+        if fits {
+            self.letters += letters;
+        } else {
+            self.left += 1;
+        }
+        fits
+    }
+}
+
+impl Kept<String> {
+    fn line(&mut self, line: &str) {
+        // `text::line` makes no line longer than this.
+        if self.fits(line.len().min(MAX_CODE_LINE * 4), MAX_ROWS) {
+            self.items.push(text::line(line, MAX_CODE_LINE));
+        }
+    }
+}
+
 /// The text being collected until a blank line or another block ends it.
 enum Open {
     None,
@@ -78,12 +122,12 @@ enum Open {
         length: usize,
         indent: usize,
         language: String,
-        lines: Vec<String>,
+        lines: Kept<String>,
     },
-    Indented(Vec<String>),
+    Indented(Kept<String>),
     Table {
         head: Vec<Inline>,
-        rows: Vec<Vec<Inline>>,
+        rows: Kept<Vec<Inline>>,
         /// The row of dashes was read.
         ruled: bool,
     },
@@ -106,13 +150,6 @@ fn code(language: String, lines: Vec<String>) -> Kind {
     }
 }
 
-/// Keeps `MAX_ROWS` of `rows` and says how many were dropped.
-fn shorten<T>(rows: &mut Vec<T>) -> usize {
-    let left = rows.len().saturating_sub(MAX_ROWS);
-    rows.truncate(MAX_ROWS);
-    left
-}
-
 pub(crate) fn parse(source: &str) -> Document {
     let mut reader = Reader {
         document: Document::default(),
@@ -124,9 +161,11 @@ pub(crate) fn parse(source: &str) -> Document {
     // Front matter: `---`, fields, `---`, only at the very top.
     if source.starts_with("---\n") && source[4..].lines().take(200).any(|line| line == "---") {
         lines.next();
-        let fields = lines.by_ref().take_while(|line| *line != "---");
-        let lines = fields.map(|line| text::line(line, MAX_CODE_LINE)).collect();
-        reader.push(code("yaml".into(), lines));
+        let mut fields = Kept::new();
+        for line in lines.by_ref().take_while(|line| *line != "---") {
+            fields.line(line);
+        }
+        reader.push_cut(code("yaml".into(), fields.items), fields.left);
     }
     while let Some(raw) = lines.next() {
         if reader.document.cut {
@@ -140,21 +179,18 @@ pub(crate) fn parse(source: &str) -> Document {
 }
 
 impl Reader {
-    fn push(&mut self, mut kind: Kind) {
+    fn push(&mut self, kind: Kind) {
+        self.push_cut(kind, 0);
+    }
+
+    /// Adds `kind`, which `left` more lines were left out of.
+    fn push_cut(&mut self, kind: Kind, left: usize) {
         if self.document.blocks.len() >= MAX_BLOCKS {
             self.document.cut = true;
             return;
         }
         self.in_list = matches!(kind, Kind::Item { .. });
         let quote = self.quote;
-        let left = match &mut kind {
-            Kind::Code { lines, colours, .. } => {
-                shorten(colours);
-                shorten(lines)
-            }
-            Kind::Table { rows, .. } => shorten(rows),
-            _ => 0,
-        };
         self.document.blocks.push(Block { quote, kind });
         if left > 0 {
             let text = format!("… {left} more lines in Source");
@@ -179,14 +215,18 @@ impl Reader {
             }),
             Open::Fence {
                 language, lines, ..
-            } => self.push(code(language, lines)),
+            } => self.push_cut(code(language, lines.items), lines.left),
             Open::Indented(mut lines) => {
-                while lines.last().is_some_and(|line| line.trim().is_empty()) {
-                    lines.pop();
+                let end = |line: &String| line.trim().is_empty();
+                while lines.left == 0 && lines.items.last().is_some_and(end) {
+                    lines.items.pop();
                 }
-                self.push(code(String::new(), lines));
+                self.push_cut(code(String::new(), lines.items), lines.left);
             }
-            Open::Table { head, rows, .. } => self.push(Kind::Table { head, rows }),
+            Open::Table { head, rows, .. } => {
+                let (rows, left) = (rows.items, rows.left);
+                self.push_cut(Kind::Table { head, rows }, left);
+            }
         }
     }
 
@@ -213,7 +253,7 @@ impl Reader {
                 return;
             }
             let start = line.len() - line.trim_start_matches(' ').len();
-            lines.push(text::line(&line[start.min(*indent)..], MAX_CODE_LINE));
+            lines.line(&line[start.min(*indent)..]);
             return;
         }
         if quote != self.quote && !(quote < self.quote && self.collecting() && !line.is_empty()) {
@@ -224,14 +264,14 @@ impl Reader {
         let content = line.trim();
         if content.is_empty() {
             match &mut self.open {
-                Open::Indented(lines) => lines.push(String::new()),
+                Open::Indented(lines) => lines.line(""),
                 _ => self.close(),
             }
             return;
         }
         if let Open::Indented(lines) = &mut self.open {
             if indent >= 4 {
-                lines.push(text::line(&line[4..], MAX_CODE_LINE));
+                lines.line(&line[4..]);
                 return;
             }
             self.close();
@@ -242,16 +282,20 @@ impl Reader {
                 return;
             }
             if content.contains('|') {
-                let columns = head.len();
-                let mut row = cells(content);
-                row.resize(columns, Inline::default());
-                rows.push(row);
+                let columns = head.len().max(1);
+                if rows.fits(content.len(), MAX_CELLS / columns) {
+                    let mut row = cells(content);
+                    row.resize(columns, Inline::default());
+                    rows.items.push(row);
+                }
                 return;
             }
             self.close();
         }
         if indent >= 4 && !self.in_list && matches!(self.open, Open::None) {
-            self.open = Open::Indented(vec![text::line(&line[4..], MAX_CODE_LINE)]);
+            let mut lines = Kept::new();
+            lines.line(&line[4..]);
+            self.open = Open::Indented(lines);
             return;
         }
         if let Some((mark, length, info)) = fence(content) {
@@ -262,7 +306,7 @@ impl Reader {
                 length,
                 indent,
                 language: text::line(language, 40),
-                lines: Vec::new(),
+                lines: Kept::new(),
             };
             return;
         }
@@ -301,7 +345,7 @@ impl Reader {
             if head.len() == columns(unquoted(next).1.trim()) {
                 self.open = Open::Table {
                     head,
-                    rows: Vec::new(),
+                    rows: Kept::new(),
                     ruled: false,
                 };
                 return;

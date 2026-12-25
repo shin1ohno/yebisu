@@ -2,7 +2,7 @@
 //! tables made in one pass and a bounded stack, so hostile text of any shape
 //! takes linear time and no recursion.
 use crate::{host_files::text, terminal_links};
-use std::{collections::HashMap, ops::Range};
+use std::{cell::Cell, collections::HashMap, ops::Range};
 
 /// Open emphasis marks remembered; older ones stay as text.
 const MAX_OPEN: usize = 32;
@@ -10,6 +10,9 @@ const MAX_OPEN: usize = 32;
 const MAX_LINK: usize = 1024;
 /// The most of a destination that is no web address drawn after its text.
 const MAX_SHOWN: usize = 120;
+/// Openings of a link without an end after which none is looked for: each
+/// costs up to `MAX_LINK`.
+const MAX_LOST: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Style {
@@ -73,14 +76,19 @@ fn code_ends(source: &str) -> HashMap<usize, usize> {
     ends
 }
 
-/// The `]` of each `[` that is followed by `(`.
-fn brackets(source: &str) -> HashMap<usize, usize> {
+/// The `]` of each `[` that is followed by `(`, outside the spans of `code`.
+fn brackets(source: &str, code: &HashMap<usize, usize>) -> HashMap<usize, usize> {
     let bytes = source.as_bytes();
     let (mut open, mut pairs) = (Vec::new(), HashMap::new());
     let mut at = 0;
     while at < bytes.len() {
         match bytes[at] {
             b'\\' => at += 1,
+            b'`' => {
+                let run = bytes[at..].iter().take_while(|byte| **byte == b'`').count();
+                at = code.get(&at).unwrap_or(&at) + run;
+                continue;
+            }
             b'[' => open.push(at),
             b']' => {
                 if let Some(start) = open.pop()
@@ -164,7 +172,7 @@ fn mark<'a>(
         // A picture is never fetched: its text stands for it.
         '!' => {
             let end = found.brackets.get(&(at + 1));
-            match end.and_then(|end| Some((*end, destination(&source[end + 2..])?.1))) {
+            match end.and_then(|end| Some((*end, found.destination(source, *end)?.1))) {
                 Some((end, skip)) => (
                     vec![
                         Token::Text("[image: "),
@@ -203,13 +211,30 @@ struct Found<'a> {
     /// The link being read: where its `]` is, its destination, and the bytes
     /// from there to its `)`.
     link: Option<(usize, &'a str, usize)>,
+    /// Openings of a link that had no end.
+    lost: Cell<usize>,
+}
+
+impl<'a> Found<'a> {
+    /// The destination after the `]` at `end`.
+    fn destination(&self, source: &'a str, end: usize) -> Option<(&'a str, usize)> {
+        if self.lost.get() >= MAX_LOST {
+            return None;
+        }
+        let found = destination(&source[end + 2..]);
+        self.lost
+            .set(self.lost.get() + usize::from(found.is_none()));
+        found
+    }
 }
 
 fn tokens(source: &str) -> Vec<Token<'_>> {
+    let code = code_ends(source);
     let mut found = Found {
-        code: code_ends(source),
-        brackets: brackets(source),
+        brackets: brackets(source, &code),
+        code,
         link: None,
+        lost: Cell::new(0),
     };
     let mut tokens = Vec::new();
     let (mut at, mut plain) = (0, 0);
@@ -217,13 +242,15 @@ fn tokens(source: &str) -> Vec<Token<'_>> {
     while at < source.len() {
         let rest = &source[at..];
         let (new, taken) = if let Some((end, target, taken)) = found.link
-            && end == at
+            && end <= at
         {
             found.link = None;
+            // Something in the link may have taken its end: it ends here.
+            let taken = if end == at { taken } else { 0 };
             (vec![Token::LinkEnd(target)], taken)
         } else if rest.starts_with('[') && found.link.is_none() {
             let end = found.brackets.get(&at);
-            match end.and_then(|end| Some((*end, destination(&source[end + 2..])?))) {
+            match end.and_then(|end| Some((*end, found.destination(source, *end)?))) {
                 Some((end, (target, skip))) => {
                     found.link = Some((end, target, skip + 2));
                     (vec![Token::Link(target)], 1)

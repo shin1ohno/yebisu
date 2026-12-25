@@ -96,3 +96,23 @@ fn a_full_folder_is_cut_and_an_answer_cut_short_is_refused() {
     let none = host.sh(&script::list(&host.path("f1")));
     assert_eq!(script::answer(none.code, none.bytes), Err(Error::Special));
 }
+
+/// git waits for ever at a FIFO that a repository has for a list of ignored
+/// names. The names are there all the same.
+#[test]
+fn a_fifo_for_the_ignored_names_does_not_hold_the_list() {
+    let host = Host::new("fifo-ignore");
+    host.git("", &["init", "-q"]);
+    host.write("a.md", "a");
+    host.write("in/b.md", "b");
+    let fifo = std::process::Command::new("mkfifo")
+        .arg(host.0.join(".gitignore"))
+        .status();
+    assert!(fifo.is_ok_and(|status| status.success()));
+    for (folder, expected) in [("", &["in", ".gitignore", "a.md"][..]), ("in", &["b.md"])] {
+        let started = std::time::Instant::now();
+        let listing = list(&host, &host.path(folder));
+        assert_eq!(names(&listing), expected);
+        assert!(started.elapsed() < std::time::Duration::from_secs(8));
+    }
+}
