@@ -201,7 +201,7 @@ fn issue_1003_a_tab_moves_in_the_shared_layout_and_in_the_ipads_own() {
     wait_until("two tabs", || ids(&worker) == [TB15, TB16]);
     let step = |id: &str, forward: bool| {
         let id = id.to_owned();
-        worker.send(Command::MoveTab { id, forward });
+        worker.send(Command::MoveTab(id, forward));
     };
     step(TB15, true);
     wait_until("the first tab last", || ids(&worker) == [TB16, TB15]);
@@ -227,10 +227,7 @@ fn issue_1003_a_tab_moves_in_the_shared_layout_and_in_the_ipads_own() {
     let mut expected = order.clone();
     expected.remove(from);
     expected.insert((from + order.len() - 1) % order.len(), tab.clone());
-    worker.send(Command::MoveTab {
-        id: tab.clone(),
-        forward: false,
-    });
+    worker.send(Command::MoveTab(tab.clone(), false));
     wait_until("one place to the left", || ids(&worker) == expected);
     assert_eq!(in_use(&worker).map(|(id, _)| id), Some(tab));
 }

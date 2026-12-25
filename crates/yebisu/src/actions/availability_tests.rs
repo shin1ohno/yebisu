@@ -347,7 +347,7 @@ fn issue_1003_the_tab_in_use_moves_one_place() {
         .into();
     for (command, expected) in [(left, false), (right, true)] {
         match core_action(command, &current) {
-            Ok(CoreCommand::MoveTab { id, forward }) => {
+            Ok(CoreCommand::MoveTab(id, forward)) => {
                 assert_eq!((id.as_str(), forward), ("b", expected));
             }
             _ => panic!("{command:?}"),
@@ -375,4 +375,36 @@ fn issue_1003_the_tab_in_use_moves_one_place() {
     );
     terminal.live.snapshot = Some(std::sync::Arc::new(fixture));
     assert_eq!(evaluate(&terminal, left, None), Ok(()));
+}
+
+/// New Worktree is offered where one can be made, and says where it goes.
+#[test]
+fn issue_855_a_new_worktree_uses_the_hosts_directory() {
+    use super::availability::evaluate;
+    use sheprd_client::protocol::ClientShellSnapshot;
+    let mut fixture = serde_json::from_str::<ClientShellSnapshot>(crate::mock_peer::SNAPSHOT)
+        .unwrap_or_else(|error| panic!("snapshot: {error}"));
+    fixture.worktree_directory = "/srv/trees".into();
+    if let Some(tree) = &mut fixture.workspaces[0].worktree {
+        tree.label = "yebisu".into();
+    }
+    let mut terminal = without_spaces();
+    let worktree = Command::NewWorktree;
+    assert!(super::supported(worktree));
+    assert_eq!(
+        evaluate(&terminal, worktree, None),
+        Err(UnavailableReason::MissingTarget)
+    );
+    terminal.live.snapshot = Some(std::sync::Arc::new(fixture));
+    assert_eq!(
+        evaluate(&terminal, worktree, None),
+        Err(UnavailableReason::MissingMethod)
+    );
+    terminal.live.methods = vec!["worktree.create".into()];
+    assert_eq!(evaluate(&terminal, worktree, None), Ok(()));
+    let origin = crate::shell::worktree::origin(&terminal, None);
+    let origin = origin.unwrap_or_else(|why| panic!("{why}"));
+    let place = origin.place("fix/ime");
+    assert_eq!(place.as_deref(), Some("/srv/trees/yebisu/fix-ime"));
+    assert_eq!(origin.place(""), None);
 }

@@ -3,11 +3,12 @@
 //! (herdr-app #1596), a tab whose terminal has a name (#1942), and New tab
 //! in a space that is not the open one (#1513).
 //!
-//! `rows` is the menu as data: what comes first, then the person's own.
-//! Later rows, such as the agents a host has, belong in `SHIPPED`'s place.
+//! `rows` is the menu as data: the shell, the agents and the other shells
+//! the host has (`host_programs.rs`), then the person's own.
 use super::{
     herdr2_frame::session::split_space_identity,
     host_menus::MenuScope,
+    host_programs::{Programs, shell_name},
     own_commands::{Menu, OwnCommand, Store},
     prompt_sheet::{Ask, Prompt},
     sidebar::long_press::row_press_layer,
@@ -29,8 +30,10 @@ use sheprd_commands::Command;
 pub(crate) const NAMED: &str = "New tab…";
 pub(crate) const ADD: &str = "Add a command…";
 const NO_SPACE: &str = "This space is not in the herdr-app layout";
-/// The programs yebisu offers itself: a label and the command.
-const SHIPPED: [(&str, &[&str]); 2] = [("Terminal", &[]), ("Claude Code", &["claude"])];
+/// Offered on a host that has not said what it has.
+const CLAUDE: (&str, &str) = ("Claude Code", "claude");
+/// The menu scrolls past this.
+const MENU_HEIGHT: f32 = 480.;
 
 /// The open menu: where it was pressed.
 #[derive(Debug, Default)]
@@ -42,19 +45,34 @@ pub(crate) struct NewTabMenuState {
 pub(crate) enum Row {
     /// Starts a program (the shell without one) in a new tab.
     Start(String, Vec<String>),
+    /// Starts this shell in a new tab; whether it is the one every new
+    /// terminal of the host starts.
+    Shell(String, bool),
     /// The line between the shipped rows and the person's own.
     Separator,
     /// A row of the person's own, at this place among all of them.
     Own(usize, OwnCommand),
 }
 
-/// The + menu: the shipped rows, then the person's own under a line.
-pub(crate) fn rows(own: &Store) -> Vec<Row> {
-    let shipped = SHIPPED.iter().map(|(label, argv)| {
-        let argv = argv.iter().map(|word| (*word).to_owned());
-        Row::Start((*label).to_owned(), argv.collect())
-    });
-    shipped.chain(own_rows(own, Menu::New)).collect()
+/// The + menu: a terminal, the agents, the shells when there is a choice,
+/// then the person's own under a line.
+pub(crate) fn rows(own: &Store, host: Option<&Programs>) -> Vec<Row> {
+    let mut rows = vec![Row::Start("Terminal".to_owned(), Vec::new())];
+    let agents = host.map_or(&[][..], |host| &host.agents);
+    if !agents.iter().any(|agent| agent.key == CLAUDE.1) {
+        rows.push(Row::Start(CLAUDE.0.to_owned(), vec![CLAUDE.1.to_owned()]));
+    }
+    let agents = agents.iter();
+    rows.extend(agents.map(|agent| Row::Start(agent.name.clone(), agent.argv.clone())));
+    if let Some(host) = host.filter(|host| host.shells.len() > 1) {
+        rows.push(Row::Separator);
+        let default = Some(&host.default).filter(|path| !path.is_empty());
+        let default = default.unwrap_or(&host.login);
+        let shells = host.shells.iter();
+        rows.extend(shells.map(|path| Row::Shell(path.clone(), path == default)));
+    }
+    rows.extend(own_rows(own, Menu::New));
+    rows
 }
 
 /// The person's own rows of `menu`, under a line when there are any. A
@@ -165,18 +183,18 @@ impl Smoke {
         shown: &MenuScope,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if self.shared_space(shown).is_none() {
-            return Vec::new();
-        }
         // After the shipped items: a worktree of the space, then the own rows.
         let worktree = self.worktree_origin(shown).map(|origin| {
             item("space-new-worktree".into(), super::worktree::NEW.into())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.ask_worktree(origin.clone(), window, cx);
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.ask_worktree(origin.clone(), cx);
                 }))
                 .into_any_element()
         });
-        let rows = own_rows(&self.shell.own_commands, Menu::Space).into_iter();
+        // Only Herdr 2 starts a program with a tab.
+        let shared = self.shared_space(shown).is_some();
+        let rows = shared.then(|| own_rows(&self.shell.own_commands, Menu::Space));
+        let rows = rows.unwrap_or_default().into_iter();
         let rows = rows.map(|row| match row {
             Row::Own(place, command) => {
                 let shown = shown.clone();
@@ -231,12 +249,15 @@ impl Smoke {
         }
         // A long press opens the menu before the file is read.
         self.open_own_commands(cx);
+        self.list_host_programs(cx);
         let mut list = div()
             .id("shell-new-tab-menu")
             .debug_selector(|| "shell-new-tab-menu".into())
             .role(Role::Menu)
             .w(px(metric::MENU_WIDTH))
             .py(px(metric::MENU_PADDING))
+            .max_h(px(MENU_HEIGHT))
+            .overflow_y_scroll()
             .rounded(radius::of(radius::POPOVER))
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
@@ -246,7 +267,8 @@ impl Smoke {
                 this.shell.new_tab.at = None;
                 cx.notify();
             }));
-        for (index, row) in rows(&self.shell.own_commands).into_iter().enumerate() {
+        let host = self.shell.host_programs.of(&self.terminal.reconnect.target);
+        for (index, row) in rows(&self.shell.own_commands, host).into_iter().enumerate() {
             list = list.child(match row {
                 Row::Separator => separator(),
                 Row::Start(label, argv) => item(format!("new-tab-{index}"), label)
@@ -255,6 +277,16 @@ impl Smoke {
                         this.told(result, cx);
                     }))
                     .into_any_element(),
+                Row::Shell(path, default) => {
+                    let argv = vec![path.clone()];
+                    item(format!("new-tab-{index}"), shell_name(&path))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let result = this.start_tab("", argv.clone());
+                            this.told(result, cx);
+                        }))
+                        .child(default_shell(index, path, default, cx))
+                        .into_any_element()
+                }
                 Row::Own(place, command) => {
                     let edited = command.clone();
                     item(format!("new-tab-own-{place}"), command.name)
@@ -310,19 +342,43 @@ impl Smoke {
     }
 }
 
-/// The part of an own row that edits it instead of running it.
-fn edit(place: usize, command: OwnCommand, cx: &mut Context<Smoke>) -> AnyElement {
+/// The part of a shell's row that makes it the host's default.
+fn default_shell(index: usize, path: String, default: bool, cx: &mut Context<Smoke>) -> AnyElement {
+    let (label, ink) = if default {
+        ("✓ Default", color::MUTED)
+    } else {
+        ("Make default", color::ACCENT)
+    };
+    row_end(format!("new-tab-default-{index}"))
+        .aria_label(format!("{label}: {}", shell_name(&path)))
+        .text_color(rgb(ink))
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.set_default_shell(&path, cx);
+            cx.stop_propagation();
+        }))
+        .into_any_element()
+}
+
+/// A second thing to press at the end of a row.
+fn row_end(id: String) -> gpui::Stateful<gpui::Div> {
+    let selector = id.clone();
     div()
-        .id(("new-tab-edit", place))
-        .debug_selector(move || format!("new-tab-edit-{place}"))
+        .id(gpui::ElementId::Name(id.into()))
+        .debug_selector(move || selector)
         .role(Role::Button)
-        .aria_label(format!("Edit {}", command.name))
         .flex_none()
         .h(px(metric::TOUCH))
         .px(px(metric::INLINE_GAP))
         .flex()
         .items_center()
         .text_points(text::SECONDARY)
+}
+
+/// The part of an own row that edits it instead of running it.
+fn edit(place: usize, command: OwnCommand, cx: &mut Context<Smoke>) -> AnyElement {
+    row_end(format!("new-tab-edit-{place}"))
+        .aria_label(format!("Edit {}", command.name))
         .text_color(rgb(color::ACCENT))
         .child("Edit")
         .on_click(cx.listener(move |this, _, window: &mut Window, cx| {

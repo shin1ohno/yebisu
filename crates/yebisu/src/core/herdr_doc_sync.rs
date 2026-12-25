@@ -652,7 +652,7 @@ impl Reader {
         // An unknown one is sent again: its terminal waits for that.
         let started = match outcome {
             Outcome::Lost | Outcome::Refused(_) | Outcome::NotReadable => started(&intent),
-            _ => None,
+            _ => Vec::new(),
         };
         if let Outcome::Unknown = outcome {
             unsent().insert(self.host.clone(), intent);
@@ -662,7 +662,7 @@ impl Reader {
         self.stats.notice = notice.map(str::to_owned);
         self.stats.finished += 1;
         self.read(stopped);
-        if let Some((terminal, tab)) = started {
+        for (terminal, tab) in started {
             self.end_unplaced(&terminal, &tab);
         }
     }
@@ -738,17 +738,21 @@ impl Reader {
     }
 }
 
-/// The terminal and tab of an intent that places a new terminal. A split's
-/// is on screen already: it comes back as a tab (`stranded`).
-fn started(intent: &Intent) -> Option<(String, String)> {
+/// The terminals an intent places, each with its tab. A split's is on screen
+/// already: it comes back as a tab (`stranded`).
+fn started(intent: &Intent) -> Vec<(String, String)> {
     match intent {
         Intent::NewTab {
             terminal, tab_id, ..
         }
         | Intent::NewSpace {
             terminal, tab_id, ..
-        } => Some((terminal.clone(), tab_id.clone())),
-        _ => None,
+        } => vec![(terminal.clone(), tab_id.clone())],
+        Intent::PutBack(closed) => {
+            let new = closed.panes.iter().map(|(_, new)| new.clone());
+            new.map(|new| (new, closed.tab_id.clone())).collect()
+        }
+        _ => Vec::new(),
     }
 }
 

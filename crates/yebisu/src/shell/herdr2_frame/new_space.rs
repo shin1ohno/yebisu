@@ -21,6 +21,10 @@ use crate::{
 use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
 use std::collections::BTreeMap;
 
+mod folders;
+#[cfg(test)]
+pub(crate) use folders::script as folder_script;
+
 #[derive(Debug, Eq, PartialEq)]
 struct HostChoice {
     name: HostName,
@@ -34,6 +38,8 @@ pub(super) struct Chooser {
     selected_host: Option<usize>,
     checking: bool,
     error: Option<String>,
+    /// The folder a Herdr 2 space starts in.
+    folders: folders::Folders,
     focus: Option<gpui::FocusHandle>,
 }
 
@@ -47,6 +53,9 @@ impl Chooser {
 
     fn select_host(&mut self, index: usize) {
         self.error = None;
+        if self.selected_host != Some(index) {
+            self.folders.reset();
+        }
         self.selected_host = Some(index);
         self.choice = self
             .hosts
@@ -131,9 +140,27 @@ impl Chooser {
             && self.error.is_none()
     }
 
+    /// What Create makes; not before the folder shown is known.
     fn selection(&self) -> Option<(&str, HerdrKind)> {
+        self.choice_now().filter(|_| !self.folders.waiting())
+    }
+
+    /// The host and Herdr chosen, whether or not they are ready to use.
+    fn choice_now(&self) -> Option<(&str, HerdrKind)> {
         let (index, kind) = self.choice?;
         Some((self.hosts.get(index)?.name.destination(), kind))
+    }
+
+    fn host(&self) -> Option<&str> {
+        self.choice_now().map(|(host, _)| host)
+    }
+
+    /// Herdr 2's command for the chosen folder.
+    fn command(&self) -> crate::core::Command {
+        match self.folders.chosen() {
+            Some(folder) => crate::core::Command::NewDocSpaceIn(folder.to_owned()),
+            None => crate::core::Command::NewDocSpace,
+        }
     }
 }
 
@@ -364,6 +391,7 @@ impl Smoke {
         kind: HerdrKind,
         cx: &mut Context<Self>,
     ) {
+        let command = asked.as_ref().map(Chooser::command);
         match kind {
             HerdrKind::Herdr1 => self.new_herdr1_space(&host, cx),
             HerdrKind::Herdr2 => {
@@ -386,7 +414,8 @@ impl Smoke {
                         // A refusal nobody took is not about this space.
                         core.statuses_mailbox().take_space_refusal();
                     }
-                    let sent = self.try_core_command(crate::core::Command::NewDocSpace);
+                    let command = command.unwrap_or(crate::core::Command::NewDocSpace);
+                    let sent = self.try_core_command(command);
                     let generation = self.terminal.link.generation;
                     self.shell.herdr2.asked_space = asked
                         .filter(|_| sent.is_ok())
@@ -533,7 +562,8 @@ impl Smoke {
             return;
         };
         self.terminal.needs_focus = false;
-        if !focus.is_focused(window) {
+        // The folder step's path field is in the sheet too.
+        if !focus.contains_focused(window, cx) {
             focus.focus(window, cx);
             window.dismiss_virtual_keyboard();
             window.notify_text_input_changed(&self.terminal_focus);
@@ -689,6 +719,7 @@ impl Smoke {
                         .child(status),
                 )
             })
+            .children(self.render_folders(cx))
             .children(chooser.error.as_ref().map(|reason| {
                 div()
                     .debug_selector(|| "new-space-error".into())
@@ -719,6 +750,15 @@ impl Smoke {
                     ),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let mut chooser = this.shell.herdr2.new_space.iter();
+                let own = chooser.any(|chooser| {
+                    let focus = chooser.focus.as_ref();
+                    focus.is_some_and(|focus| focus.is_focused(window))
+                });
+                // Keys typed into the folder's path are the field's.
+                if !own {
+                    return;
+                }
                 this.new_space_key(event, window, cx);
                 cx.stop_propagation();
                 window.prevent_default();

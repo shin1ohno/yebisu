@@ -7370,6 +7370,8 @@ dependencies = [
  "gpui-pre",
  "herdr-ssh",
  "herdr-uikit",
+ "icu_normalizer",
+ "icu_properties",
  "image",
  "libc",
  "memchr",

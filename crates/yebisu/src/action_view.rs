@@ -38,6 +38,50 @@ impl Smoke {
             .collect()
     }
 
+    /// Asks the connected Herdr 1 host for `method`. Its answer, or why it
+    /// refused, ends the navigation as every other command's does.
+    pub(crate) fn herdr1_request(
+        &mut self,
+        boot: &str,
+        method: sheprd_client::Method,
+        params: serde_json::Value,
+    ) -> crate::Result<()> {
+        self.input_transition(|this| {
+            let terminal = &mut this.terminal;
+            let mut live = terminal
+                .link
+                .inbox
+                .try_lock()
+                .map_err(|_| crate::Error::Ssh("Host busy".into()))?;
+            let shown = snapshot(&live).filter(|shown| shown.boot_id == boot);
+            let revision = shown
+                .map(|shown| shown.revision)
+                .filter(|_| {
+                    live.connected
+                        && live.version_mismatch.get().is_none()
+                        && terminal.navigating.is_none()
+                        && method.advertised_in(&live.methods)
+                })
+                .ok_or_else(|| crate::Error::Ssh(crate::shell::tab_row::HOST_UNAVAILABLE.into()))?;
+            let handle = terminal.link.handle.as_ref();
+            let handle = handle.ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
+            let request = handle
+                .request(boot, method, params)
+                .map_err(|error| crate::Error::Ssh(error.to_string()))?;
+            terminal.navigating = Some(crate::board::Navigation {
+                boot: boot.to_owned(),
+                revision,
+                target: crate::board::Target::Command,
+                request: request.clone(),
+            });
+            terminal.input.detach();
+            live.pending_request = Some(request);
+            live.completed_request = None;
+            live.failed_request = None;
+            Ok(())
+        })
+    }
+
     pub(crate) fn focus_tab(
         &mut self,
         host: &str,

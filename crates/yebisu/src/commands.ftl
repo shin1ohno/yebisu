@@ -15,6 +15,7 @@ commands-move-tab-next = Move Tab Right
 commands-move-tab-previous = Move Tab Left
 commands-new-tab = New Tab
 commands-new-workspace = New Space
+commands-new-worktree = New Worktree…
 commands-next-pane = Next Pane
 commands-next-tab = Next Tab
 commands-previous-pane = Previous Pane

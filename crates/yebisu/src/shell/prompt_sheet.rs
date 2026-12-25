@@ -44,6 +44,8 @@ pub(crate) struct Prompt {
     fields: Vec<(&'static str, Entity<OptionsField>)>,
     /// The menu an own command goes into.
     menu: Menu,
+    /// Opened without a window at hand: the next frame gives it the keys.
+    wants_keys: bool,
     pub(crate) plan: Plan,
     pub(crate) error: Option<String>,
 }
@@ -84,6 +86,7 @@ impl Prompt {
             ask,
             fields,
             menu,
+            wants_keys: false,
             plan: Plan::None,
             error: None,
         }
@@ -124,6 +127,7 @@ impl Prompt {
         match self.ask {
             Ask::NamedTab => "Open",
             Ask::Command(..) => "Save",
+            Ask::Worktree(ref origin) if !origin.asks_first() => "Make",
             Ask::Worktree(_) if self.planned(cx).is_some() => "Make",
             Ask::Worktree(_) if matches!(self.plan, Plan::Asked(_)) => "Checking…",
             Ask::Worktree(_) => "Check",
@@ -134,6 +138,9 @@ impl Prompt {
         match self.ask {
             Ask::NamedTab => "Other agents on this host can call the terminal by its name.",
             Ask::Command(..) => "It runs in a new tab, without a shell around it.",
+            Ask::Worktree(ref origin) if !origin.asks_first() => {
+                "The branch gets a checkout and a space of its own."
+            }
             Ask::Worktree(_) => {
                 "The branch gets a checkout and a space of its own, with the ignored files .worktreeinclude names."
             }
@@ -163,6 +170,40 @@ impl Smoke {
             window.request_virtual_keyboard();
         }
         cx.notify();
+    }
+
+    /// `open_prompt` for a command, which has no window.
+    pub(crate) fn open_prompt_soon(&mut self, prompt: Prompt, cx: &mut Context<Self>) {
+        if self.input_modal() || self.new_space_open() {
+            return;
+        }
+        self.shell.prompt = Some(Prompt {
+            wants_keys: true,
+            ..prompt
+        });
+        cx.notify();
+    }
+
+    fn give_prompt_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.shell.prompt.as_mut().and_then(|prompt| {
+            let wanted = std::mem::take(&mut prompt.wants_keys);
+            prompt.fields.first().filter(|_| wanted)
+        });
+        if let Some(field) = first.map(|(_, field)| field.clone()) {
+            let focus = field.read(cx).focus_handle();
+            self.hand_keys_to_prompt(&focus, window, cx);
+            window.request_virtual_keyboard();
+        }
+    }
+
+    /// Where the worktree of the typed branch goes, when that is known.
+    pub(crate) fn prompt_place(&self, cx: &gpui::App) -> Option<String> {
+        let prompt = self.shell.prompt.as_ref()?;
+        let Ask::Worktree(origin) = &prompt.ask else {
+            return None;
+        };
+        let (_, field) = prompt.fields.first()?;
+        origin.place(field.read(cx).text().trim())
     }
 
     pub(crate) fn close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -233,6 +274,8 @@ impl Smoke {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.give_prompt_keys(window, cx);
+        let place = self.prompt_place(cx);
         let prompt = self.shell.prompt.as_ref()?;
         let muted = |text: &'static str| div().text_color(rgb(color::MUTED)).child(text);
         let mut body = div()
@@ -282,6 +325,15 @@ impl Smoke {
                         .child(text),
                 );
             }
+        }
+        if let Some(place) = place {
+            body = body.child(muted("Makes this folder")).child(
+                div()
+                    .debug_selector(|| "prompt-place".into())
+                    .w_full()
+                    .min_w_0()
+                    .child(place),
+            );
         }
         body = body
             .child(muted(prompt.note()).text_points(text::SECONDARY))

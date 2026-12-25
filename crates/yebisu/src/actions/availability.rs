@@ -152,6 +152,9 @@ pub(super) fn evaluate(
             Err(R::MissingMethod)
         };
     }
+    if command == Command::NewWorktree {
+        return crate::shell::worktree::origin(terminal, None).map(|_| ());
+    }
     if command == Command::Find {
         return if crate::find_view::available(terminal) {
             Ok(())

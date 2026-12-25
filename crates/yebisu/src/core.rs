@@ -204,13 +204,9 @@ pub(crate) enum Command {
     Open(Start),
     SelectTab(String),
     CloseTab(String),
-    /// Tab `id` moves one place to the right (`forward`) or left, round the
-    /// end (herdr-app #1003).
-    MoveTab {
-        id: String,
-        forward: bool,
-    },
-    /// The tab or pane closed last comes back (`closed.rs`, herdr-app #1243).
+    /// The tab of this id moves one place, to the right for `true` (#1003).
+    MoveTab(String, bool),
+    /// The tab or pane closed last comes back (`closed.rs`).
     Reopen,
     FocusAddress(String),
     /// Draws a document space of the `default` session, or the iPad-only

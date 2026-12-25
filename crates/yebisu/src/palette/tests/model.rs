@@ -156,6 +156,7 @@ fn browse_groups_and_missing_tabs() {
             (1, Command::ResizeUp),
             (1, Command::ResizeDown),
             (2, Command::Workspace),
+            (2, Command::NewWorktree),
             (2, Command::RenameWorkspace),
             (2, Command::Find),
             (2, Command::ToggleSidebar),

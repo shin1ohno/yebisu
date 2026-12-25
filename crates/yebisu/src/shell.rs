@@ -27,6 +27,8 @@ pub(crate) mod header_swipe;
 pub(crate) mod herdr2_frame;
 pub(crate) mod host_add;
 pub(crate) mod host_menus;
+pub(crate) mod host_programs;
+pub(crate) mod host_script;
 pub(crate) mod hosts_sheet;
 pub(crate) mod inbox;
 pub(crate) mod key_band;
@@ -207,6 +209,7 @@ pub(crate) struct ShellState {
     /// asks for a line or two of text.
     pub(crate) new_tab: new_tab_menu::NewTabMenuState,
     pub(crate) own_commands: own_commands::Store,
+    pub(crate) host_programs: host_programs::HostPrograms,
     pub(crate) prompt: Option<prompt_sheet::Prompt>,
     pub(crate) worktree: worktree::WorktreeState,
 }

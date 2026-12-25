@@ -8,6 +8,7 @@ use serde_json::json;
 use std::{
     path::{Path, PathBuf},
     process::Command as Process,
+    sync::Arc,
 };
 
 /// A home folder with the repository `src/app`: it ignores `.env`,
@@ -218,7 +219,6 @@ fn an_answer_that_is_no_answer_is_a_refusal() {
     }
     assert_eq!(folder_name("feat/a b"), "feat-a-b");
     assert_eq!(folder_name("機能/日本語入力"), "機能-日本語入力");
-    assert_eq!(folder_name("../.."), "branch");
     let hostile = command("/it's $(x)", "`y`", None);
     assert!(!hostile.contains("$(x)") && !hostile.contains("`y`"));
 }
@@ -401,7 +401,7 @@ fn issue_1107_a_worktree_is_never_made_again_on_its_own(cx: &mut TestAppContext)
     };
     assert!(said(cx).contains("The connection ended"));
     let after = |cx: &mut gpui::VisualTestContext, count_before: usize| {
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(300));
         shared.until(cx, "a read", |_| true);
         cx.run_until_parked();
         assert_eq!(count(&asked), count_before);
@@ -413,7 +413,7 @@ fn issue_1107_a_worktree_is_never_made_again_on_its_own(cx: &mut TestAppContext)
         let origin = Origin {
             host: "worktree-once".into(),
             generation: this.terminal.link.generation.wrapping_sub(1),
-            folder: "/src/app".into(),
+            source: Source::Folder("/src/app".into()),
         };
         let made = Made::Worktree {
             folder: MADE.into(),
@@ -428,9 +428,9 @@ fn issue_1107_a_worktree_is_never_made_again_on_its_own(cx: &mut TestAppContext)
         let origin = Origin {
             host: "worktree-once".into(),
             generation: this.terminal.link.generation.wrapping_sub(1),
-            folder: "/src/app".into(),
+            source: Source::Folder("/src/app".into()),
         };
-        this.ask_worktree(origin, window, cx);
+        this.ask_worktree(origin, cx);
         this.type_in_prompt(0, "fix", cx);
         if let Some(prompt) = &mut this.shell.prompt {
             prompt.plan = Plan::Shown(planned());
@@ -440,4 +440,154 @@ fn issue_1107_a_worktree_is_never_made_again_on_its_own(cx: &mut TestAppContext)
         assert_eq!(error.as_deref(), Some(LOST));
     });
     after(cx, 2);
+}
+
+/// A branch in any script gets a folder that says what it is.
+#[test]
+fn issue_1044_a_branch_in_any_script_has_a_folder_of_its_own() {
+    // The same Hangul composed and, as macOS returns it, in parts.
+    let parts =
+        "\u{110b}\u{1173}\u{11b7}\u{110b}\u{1161}\u{11a8}\u{1109}\u{116e}\u{1112}\u{1162}\u{11bc}";
+    for (branch, folder) in [
+        ("음악수행", "음악수행"),
+        (parts, "음악수행"),
+        ("쪼지학", "쪼지학"),
+        ("機能/日本語入力", "機能-日本語入力"),
+        ("か\u{3099}/ひらがな", "が-ひらがな"),
+        // Vowel signs are marks, not letters.
+        ("हिन्दी", "हिन्दी"),
+        ("feat/..x", "feat-x"),
+    ] {
+        assert_eq!(folder_name(branch), folder, "{branch}");
+    }
+    let names = ["///", "***", "../..", "🦀"].map(folder_name);
+    for (index, name) in names.iter().enumerate() {
+        let hex = name.strip_prefix("branch-").unwrap_or_default();
+        let digits = hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+        assert!(digits, "{name}");
+        assert!(!names[..index].contains(name), "{names:?}");
+    }
+}
+
+/// On the host: each such branch has its checkout, under the repository's
+/// folder and never on it.
+#[test]
+fn issue_1044_two_branches_without_ascii_letters_both_get_a_checkout() {
+    let host = Host::new("scripts");
+    let folders = ["쪼지학", "음악수행"].map(|branch| {
+        let made = host.make(branch);
+        let Made::Worktree { folder, .. } = made else {
+            panic!("{branch}: {made:?}");
+        };
+        folder
+    });
+    let root = host.home.join(".herdr/worktrees/app");
+    for (folder, name) in folders.iter().zip(["쪼지학", "음악수행"]) {
+        assert_eq!(Path::new(folder), root.join(name));
+        assert!(read(folder, ".gitignore").is_some());
+    }
+}
+
+/// herdr-app's setting for worktrees, read on the host.
+#[test]
+fn issue_855_a_worktree_goes_where_the_hosts_settings_say() {
+    let host = Host::new("directory");
+    let config = host.home.join(".config/herdr-app");
+    std::fs::create_dir_all(&config).unwrap_or_else(|e| panic!("{e}"));
+    let trees = host.home.join("trees");
+    for (index, (settings, root)) in [
+        (
+            json!({"worktrees": {"directory": trees}}).to_string(),
+            "trees",
+        ),
+        (
+            json!({"worktrees": {"directory": "~/mine"}}).to_string(),
+            "mine",
+        ),
+        (
+            json!({"worktrees": {"directory": "relative"}}).to_string(),
+            ".herdr/worktrees",
+        ),
+        (json!({"worktrees": 7}).to_string(), ".herdr/worktrees"),
+        ("not json".to_owned(), ".herdr/worktrees"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        std::fs::write(config.join("settings.json"), &settings).unwrap_or_else(|e| panic!("{e}"));
+        let branch = format!("b{index}");
+        let made = host.make(&branch);
+        let Made::Worktree { folder, .. } = made else {
+            panic!("{settings}: {made:?}");
+        };
+        let expected = host.home.join(root).join("app").join(&branch);
+        assert_eq!(Path::new(&folder), expected, "{settings}");
+    }
+}
+
+/// On Herdr 1 the sheet says where the checkout goes, and the host makes it.
+#[gpui::test]
+fn issue_855_herdr1_makes_the_worktree_in_its_own_directory(cx: &mut TestAppContext) {
+    use sheprd_client::protocol::ClientMessage;
+    let (client, receipts) =
+        crate::mock_peer::connect_quiet_scroll().unwrap_or_else(|e| panic!("peer: {e}"));
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    view.update(cx, |this, _| {
+        this.select_host("worktree-herdr1");
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+        this.terminal.open = true;
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !view.update(cx, |this, cx| {
+        this.poll_terminal(cx);
+        this.terminal.live.surface.is_some()
+    }) {
+        assert!(std::time::Instant::now() < deadline, "the peer");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.update(cx, |this, cx| {
+        let mut shown = this.terminal.live.snapshot.clone();
+        let shown = shown.as_mut().unwrap_or_else(|| panic!("snapshot"));
+        let next = Arc::make_mut(shown);
+        next.worktree_directory = "/srv/trees".into();
+        if let Some(tree) = &mut next.workspaces[0].worktree {
+            tree.label = "yebisu".into();
+        }
+        let mut inbox = this
+            .terminal
+            .link
+            .inbox
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"));
+        for live in [&mut this.terminal.live, &mut *inbox] {
+            live.snapshot = Some(shown.clone());
+        }
+        drop(inbox);
+        this.run_command(sheprd_commands::Command::NewWorktree, cx)
+            .unwrap_or_else(|e| panic!("New Worktree: {e}"));
+        this.type_in_prompt(0, "fix/ime", cx);
+    });
+    redraw(cx);
+    assert!(cx.debug_bounds("prompt-place").is_some());
+    view.update_in(cx, |this, window, cx| {
+        let place = this.prompt_place(cx);
+        assert_eq!(place.as_deref(), Some("/srv/trees/yebisu/fix-ime"));
+        this.submit_prompt(false, window, cx);
+        assert!(this.prompt_open(), "Return makes nothing");
+        this.submit_prompt(true, window, cx);
+        assert!(!this.prompt_open(), "{:?}", this.shell.prompt);
+    });
+    loop {
+        let message = receipts.recv_timeout(Duration::from_secs(20));
+        let message = message.unwrap_or_else(|e| panic!("no request: {e}"));
+        if let ClientMessage::ClientShellEndpointRequest { request, .. } = message {
+            let request: serde_json::Value =
+                serde_json::from_str(&request).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(request["method"], json!("worktree.create"));
+            assert_eq!(request["params"]["workspace_id"], json!("w1"));
+            assert_eq!(request["params"]["branch"], json!("fix/ime"));
+            break;
+        }
+    }
 }

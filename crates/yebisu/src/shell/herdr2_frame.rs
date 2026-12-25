@@ -13,6 +13,8 @@ mod changed_core;
 pub(crate) mod machine_rows;
 pub(crate) mod names;
 mod new_space;
+#[cfg(test)]
+pub(crate) use new_space::folder_script;
 pub(crate) mod panes;
 mod removed;
 pub(crate) mod session;

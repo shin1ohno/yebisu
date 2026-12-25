@@ -3,10 +3,7 @@
 //! was opened on.
 use super::menu::TabMenu;
 use crate::{
-    actions::current_core_session,
-    app::Smoke,
-    board::{Navigation, Target, snapshot},
-    core::Command as CoreCommand,
+    actions::current_core_session, app::Smoke, board::snapshot, core::Command as CoreCommand,
 };
 use gpui::{AnyElement, Context, Div, Stateful, prelude::*};
 use sheprd_client::Method;
@@ -70,22 +67,13 @@ impl Smoke {
             return Err(crate::Error::Ssh("Stale tab; tap again".into()));
         }
         if menu.core {
-            return self.try_core_command(CoreCommand::MoveTab {
-                id: menu.id.clone(),
-                forward,
-            });
+            return self.try_core_command(CoreCommand::MoveTab(menu.id.clone(), forward));
         }
-        self.input_transition(|this| this.move_herdr1_tab(menu, forward))
+        self.move_herdr1_tab(menu, forward)
     }
 
     fn move_herdr1_tab(&mut self, menu: &TabMenu, forward: bool) -> crate::Result<()> {
-        let terminal = &mut self.terminal;
-        let mut live = terminal
-            .link
-            .inbox
-            .try_lock()
-            .map_err(|_| crate::Error::Ssh("Host busy".into()))?;
-        let shown = snapshot(&live).filter(|shown| shown.boot_id == menu.boot);
+        let shown = snapshot(&self.terminal.live).filter(|shown| shown.boot_id == menu.boot);
         // The shared request moves the tab in use: ask it for this one.
         let request = shown.and_then(|shown| {
             let mut tabs = shown.tabs.iter();
@@ -98,31 +86,10 @@ impl Smoke {
             } else {
                 Command::MoveTabPrevious
             };
-            Some((sheprd_commands::request(command, &aimed)?, shown.revision))
+            sheprd_commands::request(command, &aimed)
         });
-        let ((method, params), revision) = request
-            .filter(|((method, _), _)| {
-                live.connected
-                    && live.version_mismatch.get().is_none()
-                    && terminal.navigating.is_none()
-                    && method.advertised_in(&live.methods)
-            })
-            .ok_or_else(|| crate::Error::Ssh("Tab unavailable".into()))?;
-        let handle = terminal.link.handle.as_ref();
-        let handle = handle.ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
-        let request = handle
-            .request(&menu.boot, method, params)
-            .map_err(|error| crate::Error::Ssh(error.to_string()))?;
-        terminal.navigating = Some(Navigation {
-            boot: menu.boot.clone(),
-            revision,
-            target: Target::Command,
-            request: request.clone(),
-        });
-        terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
-        Ok(())
+        let unavailable = || crate::Error::Ssh("Tab unavailable".into());
+        let (method, params) = request.ok_or_else(unavailable)?;
+        self.herdr1_request(&menu.boot, method, params)
     }
 }

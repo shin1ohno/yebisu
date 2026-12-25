@@ -233,14 +233,19 @@ impl DocTabs {
         }
     }
 
-    /// The host's variables for a new terminal. Unread ones stop nothing:
+    /// The host's variables and its shell for a new terminal. Unread ones stop nothing:
     /// the terminal starts without them, and `unread_variables` says so.
     pub(super) fn variables(&mut self) -> Variables {
-        crate::host_env::load(&self.host).unwrap_or_else(|error| {
+        let variables = crate::host_env::load(&self.host).unwrap_or_else(|error| {
             tracing::warn!(%error, "Herdr 2 host variables");
             self.unread = true;
             Variables::default()
-        })
+        });
+        let shell = crate::host_shell::of(&self.host).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Herdr 2 host shell");
+            String::new()
+        });
+        variables.with_shell(shell)
     }
 
     pub(super) fn unread_variables(&mut self) -> Option<String> {
@@ -349,6 +354,9 @@ impl DocTabs {
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
         let (space, tab, pane) = (id("sp")?, id("tb")?, id("p")?);
         let (start, env) = (Start::default(), self.variables());
+        // Without a choice it starts where the user is (herdr-app #1604).
+        let here = folder.is_none().then(|| self.folder(backend, workspace));
+        let folder = folder.or(here.as_ref().and_then(|here| here.as_deref()));
         let terminal = run(backend, (&space, &tab), start.run(&env, folder))?;
         workspace.keep.started(&terminal.address);
         let intent = Intent::NewSpace {

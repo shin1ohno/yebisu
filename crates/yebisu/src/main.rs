@@ -221,6 +221,8 @@ mod edit_menu_qa_sh1_152;
 mod host_env;
 #[cfg(any(target_os = "ios", test))]
 mod host_settings;
+#[cfg(any(target_os = "ios", test))]
+mod host_shell;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod native_menus_qa;
 #[cfg(any(target_os = "ios", test))]

@@ -81,16 +81,17 @@ fn issue_1596_own_rows_follow_the_shipped_ones() {
     let labels = |rows: Vec<Row>| {
         let labels = rows.into_iter().map(|row| match row {
             Row::Start(label, _) => label,
+            Row::Shell(path, _) => path,
             Row::Separator => "-".into(),
             Row::Own(_, command) => command.name,
         });
         labels.collect::<Vec<_>>()
     };
-    assert_eq!(labels(rows(&store)), ["Terminal", "Claude Code"]);
+    assert_eq!(labels(rows(&store, None)), ["Terminal", "Claude Code"]);
     assert!(own_rows(&store, Menu::Space).is_empty());
     store.fill(own_commands::read(&entries()));
     assert_eq!(
-        labels(rows(&store)),
+        labels(rows(&store, None)),
         ["Terminal", "Claude Code", "-", "New pi chat"]
     );
     assert_eq!(labels(own_rows(&store, Menu::Space)), ["-", "Open notes"]);

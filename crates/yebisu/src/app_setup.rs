@@ -21,6 +21,7 @@ impl Smoke {
             let result = crate::setup::execute(job);
             // Here, not with the reply: a cancelled job's is dropped.
             crate::host_env::forget_deleted(&result);
+            crate::host_shell::forget_deleted(&result);
             result
         });
         cx.spawn(async move |weak, cx| {

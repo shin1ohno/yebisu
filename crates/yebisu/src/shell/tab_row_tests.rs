@@ -404,3 +404,6 @@ mod momentum;
 
 #[path = "tab_row_tests/pointer.rs"]
 mod pointer;
+
+#[path = "tab_row_tests/names.rs"]
+mod names;

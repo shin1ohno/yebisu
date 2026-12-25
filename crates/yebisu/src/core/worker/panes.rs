@@ -93,6 +93,7 @@ impl Panes<'_> {
             return Ok(Done::Refused(FULL.into()));
         }
         let env = self.doc.variables();
+        spawn.argv = env.shell().to_vec();
         let env = env.pairs().into_iter();
         spawn.env = env.map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         spawn.cwd = self.doc.folder(self.backend, workspace).map(Into::into);

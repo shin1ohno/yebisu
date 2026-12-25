@@ -39,6 +39,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The QA layer's pasteboard read-back digest (qa_ax_keys.rs); herdr-ssh already
 # builds this version for every target, so no new crate is compiled.
 sha2 = "0.11"
+# The folder of a worktree for a branch in any script (shell/worktree.rs);
+# the versions `url`'s domain names already build.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 # Option E (#238): mod_view/ draws what this receiver adopts.
 yebisu-mod-renderer.workspace = true
 yebisu-mod-wire.workspace = true

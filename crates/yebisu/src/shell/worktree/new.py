@@ -3,7 +3,8 @@
 REQUEST is set above this line by yebisu: the space's folder, the branch and
 the new folder's name, NUL-separated and hex-encoded, so no text from the
 document or the person reaches the shell. The checkout goes where the
-official app puts it: ~/.herdr/worktrees/<repository>/<name>.
+official app puts it: <directory>/<repository>/<name>, the directory being
+`worktrees.directory` of its settings.json, else ~/.herdr/worktrees.
 
 With these three alone nothing is made: the output is `plan`, the main
 checkout, the folder it would make and `known` or `new` for the branch. The
@@ -16,6 +17,7 @@ checkout already has is kept, and a copy that fails leaves the worktree in
 place. The output is `ok`, the checkout and each file not copied, or
 `error` and the reason, every field ending in NUL.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -41,6 +43,23 @@ def git(at, *words, data=None):
     return done.returncode, done.stdout, done.stderr.strip()
 
 
+def directory():
+    """Where the official app's settings put worktrees."""
+    config = os.environb.get(b"HERDR_APP_HOME") or b"~/.config/herdr-app"
+    chosen = None
+    try:
+        file = os.path.join(os.path.expanduser(config), b"settings.json")
+        with open(file, encoding="utf-8") as text:
+            chosen = json.load(text)["worktrees"]["directory"]
+    except (OSError, ValueError, LookupError, TypeError):
+        pass
+    if isinstance(chosen, str) and chosen.strip():
+        path = os.path.expanduser(os.fsencode(chosen.strip()))
+        if os.path.isabs(path):
+            return path
+    return os.path.join(os.path.expanduser(b"~"), b".herdr", b"worktrees")
+
+
 def included(main):
     """The ignored files of `main` that its .worktreeinclude names."""
     rules = os.path.join(main, b".worktreeinclude")
@@ -63,10 +82,7 @@ try:
     main = listed.split(b"\n", 1)[0].removeprefix(b"worktree ")
     if git(main, "check-ref-format", "--branch", branch)[0] != 0:
         say(b"error", b"That is no name for a branch")
-    home = os.fsencode(os.path.expanduser("~"))
-    path = os.path.join(
-        home, b".herdr", b"worktrees", os.path.basename(main), name
-    )
+    path = os.path.join(directory(), os.path.basename(main), name)
     known = git(main, "show-ref", "--verify", "--quiet", b"refs/heads/" + branch)[0] == 0
     plan = [main, path, b"known" if known else b"new"]
     if not shown:

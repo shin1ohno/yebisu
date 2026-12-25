@@ -647,7 +647,7 @@ pub(super) fn run(
                 | Command::ResizePane(_)
                 | Command::MoveDivider { .. }
                 | Command::Move { .. }
-                | Command::MoveTab { .. }
+                | Command::MoveTab(..)
                 | Command::Reopen
                 | Command::ClosePane(_)
                 | Command::CloseTerminal(_) => {
@@ -656,7 +656,7 @@ pub(super) fn run(
                     if !matches!(
                         command,
                         Command::ToggleZoom
-                            | Command::MoveTab { .. }
+                            | Command::MoveTab(..)
                             | Command::Reopen
                             | Command::ClosePane(_)
                             | Command::CloseTerminal(_)
@@ -689,7 +689,7 @@ pub(super) fn run(
                             &what,
                             (&beside, side),
                         )?,
-                        Command::MoveTab { id, forward } => {
+                        Command::MoveTab(id, forward) => {
                             panes.move_tab(&mut workspace, (&id, forward))
                         }
                         Command::Reopen => panes.reopen(&mut workspace, &mut active)?,

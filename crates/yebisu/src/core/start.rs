@@ -32,12 +32,16 @@ impl From<TabProgram> for Start {
 
 impl Start {
     /// The core's request for it, in `folder`, with the host's variables. A
-    /// machine this core added has folders and variables of its own.
+    /// machine this core added has folders, variables and a shell of its own.
     pub(super) fn run<'a>(&'a self, env: &'a Variables, folder: Option<&'a str>) -> Run<'a> {
         let name = self.name.trim();
         let here = self.on.is_none();
         Run {
-            argv: &self.argv,
+            argv: if here && self.argv.is_empty() {
+                env.shell()
+            } else {
+                &self.argv
+            },
             on: self.on.as_deref(),
             cwd: folder.filter(|_| here),
             env: if here {

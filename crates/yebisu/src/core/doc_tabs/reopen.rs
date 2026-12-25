@@ -156,6 +156,14 @@ impl DocTabs {
                 on: other_machine(old.as_str()).map(|(machine, _)| machine),
                 ..start.run(&env, folder.as_deref())
             };
+            // The chosen shell is this machine's.
+            let request = match request.on {
+                Some(_) => Run {
+                    argv: &[],
+                    ..request
+                },
+                None => request,
+            };
             let ran = match &closed.space {
                 Some((space, ..)) => run(backend, (space, &closed.tab), request),
                 None => folder::run(backend, &request),

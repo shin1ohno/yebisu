@@ -17,7 +17,7 @@ const MOST: usize = 64;
 pub(crate) const MOST_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Default, PartialEq, Eq)]
-pub(crate) struct Variables(BTreeMap<String, String>);
+pub(crate) struct Variables(BTreeMap<String, String>, Vec<String>);
 
 /// The names only: a value may be a secret.
 impl std::fmt::Debug for Variables {
@@ -27,6 +27,18 @@ impl std::fmt::Debug for Variables {
 }
 
 impl Variables {
+    /// The same, for terminals that start the shell at `path` when nothing
+    /// else is asked for (`host_shell.rs`); it is never kept here.
+    pub(crate) fn with_shell(self, path: String) -> Self {
+        let shell = Some(path).filter(|path| !path.is_empty());
+        Self(self.0, shell.into_iter().collect())
+    }
+
+    /// That shell as a command; empty for the core's own.
+    pub(crate) fn shell(&self) -> &[String] {
+        &self.1
+    }
+
     pub(crate) fn pairs(&self) -> BTreeMap<&str, &str> {
         let pairs = self.0.iter();
         pairs.map(|(k, v)| (k.as_str(), v.as_str())).collect()
@@ -70,7 +82,7 @@ impl Variables {
     }
 
     fn decode(text: &str) -> crate::Result<Self> {
-        let read = serde_json::from_str(text).map(Self);
+        let read = serde_json::from_str(text).map(|pairs| Self(pairs, Vec::new()));
         read.map_err(|_| unreadable())
     }
 }

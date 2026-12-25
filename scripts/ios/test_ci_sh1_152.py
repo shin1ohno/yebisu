@@ -250,6 +250,8 @@ UNRELATED = {
     "history_device": "physical-iPad history capture only; no Simulator edit-menu check drives it",
     "host_env": "outside the checks: a saved host's variables in the Keychain, read by the Herdr 2 worker and the Edit host "
                 "sheet; no edit-menu check opens that sheet or saves a variable",
+    "host_shell": "outside the checks: the shell chosen for a saved host, read by the Herdr 2 worker and the + menu; no "
+                  "edit-menu check opens that menu or chooses a shell",
     "host_settings": "P15 read-only settings file read: the Appearance page (p15_settings_view) and the core dial call it; "
                      "no edit-menu check opens that page or reads a host file",
     "host_text": "outside the checks: what a remote command printed, as one line of an SSH failure text; the edit-menu "

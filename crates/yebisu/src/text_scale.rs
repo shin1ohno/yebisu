@@ -324,14 +324,17 @@ impl Smoke {
             && !self.actions.palette.is_open()
     }
 
-    /// `run_action`, or what needs `cx`: one step of the app zoom, and Back
-    /// and Forward.
+    /// `run_action`, or what needs `cx`: one step of the app zoom, New
+    /// Worktree, and Back and Forward.
     pub(crate) fn run_command(
         &mut self,
         command: Command,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
         use Command::{Back, Forward};
+        if command == Command::NewWorktree {
+            return self.ask_worktree_here(cx);
+        }
         if let Back | Forward = command {
             return self.visit_tab(command == Back, cx);
         }

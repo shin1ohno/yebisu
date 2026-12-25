@@ -14,6 +14,7 @@ pub(crate) use super::pane_tree::Axis;
 use super::{
     herdr_doc_blocks::Blocks,
     herdr_doc_move::{self, Moved, Side},
+    herdr_doc_prune,
     herdr_doc_tabs::{self, Returning},
     herdr_doc_tree, herdr_doc_twins as twins,
     pane_tree::Node,
@@ -522,7 +523,7 @@ pub(crate) fn apply(value: &Value, intent: &Intent) -> Result<Applied, DocError>
             let Some(Value::Array(spaces)) = next.get_mut("spaces") else {
                 return Err(DocError::Missing("space"));
             };
-            let pruned = pruned(space, ended);
+            let pruned = herdr_doc_prune::pruned(space, ended);
             if pruned.as_ref() == Some(space) {
                 return Ok(Applied::Unchanged);
             }
@@ -837,7 +838,7 @@ fn only_intended(original: &Value, candidate: &Value, intent: &Intent) -> bool {
             .position(|known| known.id == *space)
             .is_some_and(|i| unpush(original, &mut undone, &["spaces".into(), i.into()], "tabs")),
         Intent::PruneSpace { id, space, ended } => twins::same(&view, original, id, space)
-            .is_some_and(|i| unprune(original, &mut undone, i, ended)),
+            .is_some_and(|i| herdr_doc_prune::unprune(original, &mut undone, i, ended)),
         Intent::ReorderTab { id, .. } => herdr_doc_tabs::unreorder(&view, &mut undone, id),
         Intent::PutBack(closed) => herdr_doc_tabs::unput(original, &view, &mut undone, closed),
         Intent::RemoveSpace { id } => {
@@ -890,44 +891,6 @@ fn only_intended(original: &Value, candidate: &Value, intent: &Intent) -> bool {
         }
     };
     restored && serde_json::to_vec(&undone).ok() == serde_json::to_vec(original).ok()
-}
-
-/// The space without its ended panes, or `None` when no tab is left.
-fn pruned(space: &Value, ended: &[String]) -> Option<Value> {
-    let ended = ended.iter().cloned().collect();
-    let next = super::herdr_doc_prune::prune_space(space, &ended);
-    let left = next
-        .get("tabs")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    (left > 0).then_some(next)
-}
-
-/// Undoes a prune of the original's space `i`: the candidate must hold
-/// exactly that space pruned (or no space there when none was left), and
-/// it is put back as it was.
-fn unprune(original: &Value, undone: &mut Value, i: usize, ended: &[String]) -> bool {
-    let Some(space) = locate(original, &["spaces".into(), i.into()]).cloned() else {
-        return false;
-    };
-    let expected = pruned(&space, ended);
-    let Some(Value::Array(spaces)) = undone.get_mut("spaces") else {
-        return false;
-    };
-    match expected {
-        Some(expected) => match spaces.get_mut(i) {
-            Some(slot) if *slot == expected => {
-                *slot = space;
-                true
-            }
-            _ => false,
-        },
-        None if i <= spaces.len() => {
-            spaces.insert(i, space);
-            true
-        }
-        None => false,
-    }
 }
 
 /// Removes the one item appended to the array `key` under `at`.

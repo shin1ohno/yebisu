@@ -123,6 +123,8 @@ pub(crate) fn supported(command: Command) -> bool {
         Find | Tab
             // New space (plan v2 7.6): a Herdr 1 workspace, from the footer.
             | Workspace
+            // Of the open space (`shell/worktree.rs`).
+            | NewWorktree
             | SplitRight
             | SplitDown
             | NextTab
@@ -259,6 +261,7 @@ fn core_recognizes(command: Command) -> bool {
     matches!(
         command,
         Tab | CloseTab
+            | NewWorktree
             | ReopenClosedTab
             | MoveTabPrevious
             | MoveTabNext
@@ -353,10 +356,7 @@ fn core_action(
                 return Err(R::NeedTwoTabs);
             }
             let tab = current.ok_or(R::MissingTarget)?;
-            Ok(CoreCommand::MoveTab {
-                id: tab.id.clone(),
-                forward: command == MoveTabNext,
-            })
+            Ok(CoreCommand::MoveTab(tab.id.clone(), command == MoveTabNext))
         }
         ReopenClosedTab => Ok(CoreCommand::Reopen),
         NextPane | PreviousPane | FocusLeft | FocusRight | FocusUp | FocusDown => {
@@ -612,6 +612,7 @@ impl Smoke {
             Command::IncreaseFontSize
             | Command::DecreaseFontSize
             | Command::ResetFontSize
+            | Command::NewWorktree
             | Command::Back
             | Command::Forward => {
                 return Err(crate::Error::PaletteUiContext);
