@@ -28,7 +28,12 @@ impl Smoke {
             return;
         }
         self.input_port.events += 1;
-        self.before_input(window, cx);
+        if event.is_held {
+            self.before_input(window, cx);
+        } else {
+            let keys = event.keystroke.modifiers;
+            self.before_press(!keys.platform && !keys.control, window, cx);
+        }
         if self.native_edit(event, window, cx) {
             return;
         }

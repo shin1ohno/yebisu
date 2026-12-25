@@ -40,8 +40,11 @@ reaches another; if its target is gone it is refused with a static reason.
    nothing until it is pressed again.
 2. A hardware key that types a plain character is sent from the press itself.
    UIKit is not asked, so no late callback exists for it. UIKit gets the press
-   only when the input source composes, or when there is marked text at the
-   cursor (`Core::holds_press`). A field for digits never asks UIKit; wide
+   only when the input source composes, or for a composition at the cursor.
+   The core hears of every key first, also in a composition: a Return behind
+   letters that are on their way, or a key behind a Delete that may empty the
+   composition, waits in the core, because UIKit loses it or them (F74, F75).
+   A field for digits never asks UIKit; wide
    digits from the software keyboard become plain ones.
 3. UIKit edits the document of one place, the front. It is the place that
    shows the cursor, except after a place change while UIKit can still have
@@ -95,10 +98,12 @@ of key listeners, all at the root of the window.
   If `drains` says no, a composition goes on here and telling UIKit would end
   it (F9).
 - herdr-uikit asks `marked_text_range` to decide where a press goes, once for
-  each press and before anything else. While a press is being routed, the app
-  answers with nothing unless `Core::holds_press`; UIKit's own questions get
-  the document's range. The app knows a press by the count of keys down, which
-  is higher than the one the core was told last.
+  each press and before anything else. While a press is being routed the app
+  answers that nothing is marked, so that the core hears of every key and
+  passes on what is for the composition. UIKit's own questions get the
+  document's range. The app knows a press by the count of keys down in
+  herdr-uikit's ledger, which is entered before the question: it is higher
+  than the presses that were asked about or told (`KeysDown`).
 - A repeat of a held key waits for one frame (16 ms). It counts only if no
   other key event and no text came since and the key is still down: after a
   stall herdr-uikit's timer fires before the release behind it is seen.

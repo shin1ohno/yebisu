@@ -5,6 +5,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import callbacks  # noqa: E402
 import received  # noqa: E402
 import table  # noqa: E402
 import test_build  # noqa: E402
@@ -24,6 +25,13 @@ class ReceivedTest(unittest.TestCase):
                 ([b"\x1b[13;2u", b"\x1b[97;5:3u"], [{"key": "shift-return"}, {"key": "control-a", "state": "lift"}]),
                 ([b"\xe3\x81"], ["\\xe3\\x81"])):
             self.assertEqual(received.items_of(pieces), wanted)
+
+    def test_a_held_key_comes_any_number_of_times(self):
+        left, some = {"key": "left"}, {"key": "left", "at-least": 2}
+        for found, right in ((["a", left, left, left, "b"], True), (["a", left, "b"], False), (["a", left, left], False)):
+            self.assertEqual(received.allows(["a", some, "b"], found), right, found)
+        self.assertTrue(received.allows([{"one-of": ["a", "b"]}, some], ["b", left, left]))
+        self.assertEqual(received.shown([some]), "⟨left ×2+⟩")
 
     def test_deletes_are_carried_out_as_a_line_editor_does(self):
         delete = {"key": "delete"}
@@ -45,7 +53,7 @@ class TableTest(unittest.TestCase):
     def test_builds_stand_side_by_side(self):
         old = {"build": "old", "commit": OLD, "error": "it `broke`", "scenarios": [
             {"id": "a", "verdict": "fail", "problems": ["p"], "arrived": {"A": ["x"]},
-             "fields": [{"field": "find:0", "expected": "に", "shows": None, "at": "step 1"}]},
+             "fields": [{"field": "find:0", "expected": "に", "shows": None, "right": False, "at": "step 1"}]},
             {"id": "b", "verdict": "blocked", "problems": ["no | here"]}]}
         new = {"build": "new", "commit": "", "scenarios": [
             {"id": "a", "verdict": "pass", "problems": [], "arrived": {"A": ["x", {"key": "return"}]}, "fields": []}]}
@@ -58,6 +66,22 @@ class TableTest(unittest.TestCase):
         self.assertIn("- by language: ja 1/1", text)
         self.assertIn("no \\| here", text)
         self.assertIn("it &#96;broke&#96;", text)
+
+
+class CallbacksTest(unittest.TestCase):
+    def key(self, usage, characters="", modifiers=0):
+        return [{"usage": usage, "characters": characters, "modifiers": modifiers}]
+
+    def test_the_order_of_keys_and_calls_can_be_read(self):
+        lines = [{"t": 90.0, "event": "becomeFirstResponder", "view": "V", "in": ""},
+                 {"t": 100.0, "event": "down", "keys": self.key(17, "n"), "late": 3, "in": ""},
+                 {"t": 101.5, "event": "setMarkedText", "string": "n", "in": "down"},
+                 {"t": 150.0, "event": "down", "keys": self.key(19, "P", 3 << 17 & ~(1 << 18) | 1 << 20), "late": 45,
+                  "in": ""}]
+        self.assertEqual(callbacks.render(lines).splitlines(), [
+            "    -10.0  becomeFirstResponder V", "      0.0  down n", '      1.5    setMarkedText "n"',
+            "     50.0  down shift-command-P (waited 45 ms)"])
+        self.assertEqual(callbacks.marked_at(lines), [("shift-command-P", "n")])
 
 
 class TestBuildTest(unittest.TestCase):

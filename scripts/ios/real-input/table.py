@@ -18,6 +18,11 @@ WORDS = {"pass": "pass", "fail": "**FAIL**", "unstable": "**FAIL** (one of two t
          "missing": "not played"}
 
 
+def words_of(text):
+    """What a field should show, or either of what it may."""
+    return " or ".join(text) if isinstance(text, list) else text or "nothing"
+
+
 def expected_of(scenario):
     expect = scenario["expect"]
     words = [f"{name}: {received.shown(received.joined(items))}" for name, items in expect.get("terminals", {}).items()
@@ -25,8 +30,8 @@ def expected_of(scenario):
     fields = dict(expect.get("fields", {}))
     for step in scenario["steps"]:
         if isinstance(step, dict):
-            words.append(f"{step['field']} shows {step['shows'] or 'nothing'}")
-    words += [f"{name} shows {text or 'nothing'}" for name, text in fields.items()]
+            words.append(f"{step['field']} shows {words_of(step['shows'])}")
+    words += [f"{name} shows {words_of(text)}" for name, text in fields.items()]
     return "; ".join(words) or "nothing anywhere"
 
 

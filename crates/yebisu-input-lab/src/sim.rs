@@ -558,9 +558,24 @@ impl<M: Machine> Sim<M> {
                 });
             }
             Step::TapClose => {
+                app.busy = false;
+                self.ghost.held = None;
                 if let Some(open) = app.open.pop() {
                     self.ghost.closed(open.surface);
                 }
+            }
+            Step::Job => {
+                app.busy = true;
+                let texts = self.fields();
+                if let Some(open) = self.app.open.last() {
+                    let of = |((surface, _), _): &((Surface, u8), String)| *surface == open.surface;
+                    let texts = texts.into_iter().filter(of).map(|(_, text)| text);
+                    self.ghost.hold(open.surface, texts.collect());
+                }
+            }
+            Step::JobDone => {
+                app.busy = false;
+                self.ghost.held = None;
             }
             Step::Menu => app.menu = true,
             Step::MenuGone => app.menu = false,

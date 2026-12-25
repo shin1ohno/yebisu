@@ -432,6 +432,9 @@ impl<M: Machine> Sim<M> {
         match app.top() {
             Some(top) => {
                 steps.push(Step::TapClose);
+                if self.input.strict() && top.surface.has_a_job() {
+                    steps.push(if app.busy { Step::JobDone } else { Step::Job });
+                }
                 for field in 0..top.surface.fields() {
                     if top.cursor != Some(field) {
                         steps.push(Step::TapField(field));

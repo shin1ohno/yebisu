@@ -101,7 +101,9 @@ pub fn play(name: &str, record: &Value) -> Run {
         tight: flag("tight"),
         ..App::default()
     };
-    let timing = if flag("burst") || flag("mac") {
+    let timing = if flag("stall") {
+        Timing::Stalled
+    } else if flag("mac") {
         Timing::Queued
     } else {
         Timing::Pad

@@ -143,10 +143,9 @@ impl Smoke {
         }
     }
 
-    /// The key that just went down is dealt with, or a frame passed.
+    /// The key that just went down is dealt with.
     fn press_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let native = self.native_state(window);
-        self.observe_native(native, window, cx);
+        self.observe_native(self.input_port.seen, window, cx);
     }
 
     fn observe_native(
@@ -166,7 +165,8 @@ impl Smoke {
     /// window's focus is where typing goes, and the keyboard is there.
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_input(Some(window), cx);
-        self.press_over(window, cx);
+        let native = self.native_state(window);
+        self.observe_native(native, window, cx);
         let focus = self.input_port.focus.clone();
         if !focus.is_focused(window) {
             focus.focus(window, cx);

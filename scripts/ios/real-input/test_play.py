@@ -70,7 +70,8 @@ class App:
     def terminate(self):
         self.sent = []
 
-    launch = terminate
+    def launch(self, more):
+        self.environment = more
 
     def write_state(self, machines):
         self.hosts = [machine.target for machine in machines]
@@ -128,6 +129,23 @@ class PlayTest(unittest.TestCase):
         self.assertEqual(result["problems"], ["the shortcut opened no find (step 1, key:open:find)",
                                               "A received ab, expected nothing"])
 
+    def test_either_of_two_texts_can_be_right(self):
+        entry = scenario(["type:ab"], terminals={"A": [{"one-of": ["ab", "cd"]}]})
+        self.assertEqual(self.play(entry)["verdict"], "pass")
+        entry["expect"] = {"terminals": {"A": ["a", {"one-of": ["c", "d"]}]}}
+        self.assertEqual(self.play(entry)["problems"], ["A received ab, expected ac or d"])
+        self.app.is_open = True
+        for shows, verdict in ((["ab", "x"], "pass"), (["x", "y"], "fail")):
+            self.app.find = ""
+            look = {"field": "find:0", "shows": shows}
+            self.assertEqual(self.play(scenario(["type:ab", look]))["verdict"], verdict)
+
+    def test_the_app_gets_what_was_copied_when_it_starts(self):
+        self.play(scenario(["clipboard:hello: you", "type:a"]))
+        self.assertEqual(self.app.environment, {"YEBISU_REAL_INPUT_COPY": "hello: you"})
+        self.play(scenario(["type:a"]))
+        self.assertEqual(self.app.environment, {})
+
     def test_the_language_is_switched_as_often_as_it_takes(self):
         entry = {**scenario(["switch-source:ko", "type:ㅎ"]), "language": ["en", "ja", "ko"]}
         self.play(entry)
@@ -141,7 +159,8 @@ class TwiceTest(unittest.TestCase):
                    for verdict in verdicts]
         path = Path(self.enterContext(__import__("tempfile").TemporaryDirectory())) / "trace"
         with mock.patch.object(run.play, "play", side_effect=results), mock.patch.object(run, "say"):
-            return run.play_one(mock.Mock(), {}, Log(), {"id": "x"}, path)["verdict"]
+            bench = mock.Mock(callbacks=lambda name: None)
+            return run.play_one(bench, {}, Log(), {"id": "x"}, path)["verdict"]
 
     def test_only_what_did_not_pass_is_played_again(self):
         self.assertEqual(self.decide("pass"), "pass")

@@ -4,6 +4,7 @@
 Key names are the US key caps (`a`, `3`, `;`) or one of NAMED.
 """
 import json
+import os
 from pathlib import Path
 import select
 import socket
@@ -114,7 +115,7 @@ class HidTyper:
     def __init__(self, tool, udid, env):
         self.process = subprocess.Popen([str(tool), udid], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
-        self.banner = []
+        self.banner, self.pending = [], b""
         while True:
             line = self._line(60)
             self.banner.append(line)
@@ -124,11 +125,18 @@ class HidTyper:
                 raise ProbeError(f"simkeys: {' | '.join(self.banner)}")
 
     def _line(self, limit):
-        ready, _, _ = select.select([self.process.stdout], [], [], limit)
-        line = self.process.stdout.readline() if ready else ""
-        if not line:
-            raise ProbeError(f"simkeys gave no answer (exit {self.process.poll()}) after {self.banner}")
-        return line.strip()
+        """The next answer. It is read from the pipe itself: `select` does not see lines that a buffered reader
+        already took, which happens when many keys are sent as one block."""
+        source = self.process.stdout.fileno()
+        end = time.monotonic() + limit
+        while b"\n" not in self.pending:
+            ready, _, _ = select.select([source], [], [], max(0.0, end - time.monotonic()))
+            data = os.read(source, 1 << 16) if ready else b""
+            if not data:
+                raise ProbeError(f"simkeys gave no answer (exit {self.process.poll()}) after {self.banner}")
+            self.pending += data
+        line, self.pending = self.pending.split(b"\n", 1)
+        return line.decode(errors="replace").strip()
 
     def _send(self, *lines):
         self.process.stdin.write("".join(line + "\n" for line in lines))

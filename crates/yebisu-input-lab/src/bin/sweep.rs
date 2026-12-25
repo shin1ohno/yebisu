@@ -96,7 +96,9 @@ fn run<M: Machine + Sync>(past_faults: bool) {
                 continue;
             }
             let fills = (0..surface.fields()).any(|field| surface.opens_with(field).is_some());
-            if groups.contains(&Group::Filled) && !fills {
+            if groups.contains(&Group::Filled) && !fills
+                || groups.contains(&Group::Job) && !surface.has_a_job()
+            {
                 continue;
             }
             let mut surfaces = vec![surface];

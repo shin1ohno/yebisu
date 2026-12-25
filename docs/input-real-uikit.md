@@ -33,14 +33,15 @@ by hand is not cancelled by a push.
 
 The job summary has the table. The artifact `real-input-table` has it as `table.json` for a page, and
 `real-input-<build>` has the evidence: `results.json`, `host.jsonl` (every byte with its time and connection),
-screenshots of what did not pass, and the logs. A build of one commit is made once and kept in the Actions cache.
+`callbacks/` (every key and every call of UIKit), screenshots of what did not pass, and the logs. A build of one
+commit is made once and kept in the Actions cache.
 
 On a Mac with Xcode 27.2, xcodegen and Python 3.9 or newer:
 
 ```sh
 python3 scripts/ios/real-input/suite.py my-suite.json
 python3 scripts/ios/real-input/test_build.py TREE     # a clean checkout of the commit to test; edits it
-app=$(cd TREE && bash scripts/ios/bundle.sh --package yebisu --bin yebisu | tail -1)
+app=$(cd TREE && bash scripts/ios/bundle.sh --release --package yebisu --bin yebisu | tail -1)
 python3 scripts/guarded.py python3 scripts/ios/real-input/run.py --app "$app" --build old \
   --suite my-suite.json --out target/real-input/evidence
 ```
@@ -98,7 +99,7 @@ The words are those of the lab (`crates/yebisu-input-lab/src/web.rs`), with real
 | `open:SURFACE` `close` | Opens a surface by touch; closes the one opened last |
 | `tap-field:N` | Touches field N of the open surface |
 | `tap-terminal` `menu` `menu-paste` `menu-gone` | Touches on the terminal and its menu |
-| `clipboard:TEXT` | Somebody copied TEXT in another app |
+| `clipboard:TEXT` | TEXT is on the clipboard, once per scenario and from the start of the app |
 | `switch-tab:A` `switch-tab:B` `switch-host` | The other tab, the other host, by touch |
 | `drop` `redial` | The network goes; it comes back and the app connects again |
 | `hold-frames` `frame` | The host draws nothing until `frame` |
@@ -123,13 +124,18 @@ The check says what to write instead.
 ### What is expected
 
 `terminals` lists what each terminal received from its first to its last byte: texts, `{"key": "return"}` and
-`{"paste": "..."}`, named as in the steps. `A`, `B`, `popup` and `other` are the names. **A terminal that is not
-listed must receive nothing**, so text in the wrong place always fails. `fields` lists fields that are open at the
-end, like the check in between: `{"find:0": "abc"}`.
+`{"paste": "..."}`, named as in the steps, and `{"key": "left", "at-least": 3}` for a key that was held. `A`, `B`,
+`popup` and `other` are the names. **A terminal that is not listed must receive nothing**, so text in the wrong place
+always fails. `fields` lists fields that are open at the end, like the check in between: `{"find:0": "abc"}`.
+
+Where the input source may write a word in two ways, both can be right: `{"one-of": ["にほん", "日本"]}` in a terminal's
+list, `["にほん", "日本"]` as what a field shows. iPadOS converts Japanese while one types (Live Conversion), after a
+delay of its own, so nearly every Japanese word needs this.
 
 Write what a person expects who looks at the screen. The file knows nothing of the inside of the app. What UIKit does
 in its own text fields is right by definition: ん at the end of a word is typed `nn` (`nihon` and Return commit にほn),
-and Escape has to be pressed twice before a Japanese word is gone.
+and Escape has to be pressed twice before a Japanese word is gone. In 2c5fd08 the sidebar search and Rename still are
+UIKit's own fields: `ja.search.fast` shows there what UIKit itself does with keys that come without a pause.
 
 A file is checked completely before anything runs; every mistake is named with its scenario and step.
 
@@ -147,6 +153,16 @@ What did not pass is played a second time, from a fresh start of the app. "A lin
 that the program got wrong characters and then Delete keys that take them back: a shell shows the right word, a program
 that acts on every key does not.
 
+To see why a scenario failed, read its callbacks and its bytes side by side:
+
+```sh
+python3 scripts/ios/real-input/callbacks.py callbacks/ja.palette.open-in-word-1.jsonl
+```
+
+Each line has the time, the calls it happened inside of, and the text UIKit typed or marked; a press that waited says
+for how long. `marked` in `results.json` is what UIKit had marked when a shortcut went down, which is what the screen
+showed.
+
 ## How it works
 
 | File in `scripts/ios/real-input` | |
@@ -155,6 +171,7 @@ that acts on every key does not.
 | `run.py`, `play.py` | Plays a file; carries out the steps of one scenario |
 | `keyboard.py`, `layouts.py` | Keys, their timing, and which key types what in a language. The events go through CoreSimulator (`uikit-probe/hid/simkeys.m`), key-down and key-up apart |
 | `bench.py`, `ui/` | The Simulator, the app's saved state, and a UI test that touches and reads |
+| `watch/Watch.m`, `callbacks.py` | A library that is loaded into the app of any build and writes down every key and every call between UIKit and the view that has the keyboard |
 | `screen.py` | Which controls open, close and switch what. The only file that knows a build's screens |
 | `fixture_host.py`, `core_wire.py` | The host with Herdr 2, played by this program |
 | `herdr1_host.py`, `herdr1_wire.py` | The host with Herdr 1 |
@@ -163,16 +180,18 @@ that acts on every key does not.
 | `test_build.py` | What a test build adds to a commit |
 | `plan.py`, `run.json` | What a run of the workflow does |
 
-The app is not told that this is a test beyond three environment variables. It reads its saved hosts, opens the last
+The app is not told that this is a test beyond a few environment variables. It reads its saved hosts, opens the last
 connection as after any launch, and reaches the host over its own SSH client with its own device key and pinned host
 key. On Herdr 2 the bytes are those the core would write to the program's PTY. Herdr 1 takes keys by name; there the
 bytes are what Herdr writes for a program without a keyboard protocol.
 
 `test_build.py` adds to a commit, and refuses a tree it does not fit: the saved connection opens although the QA layer
-is on, `qa.state` gets `texts`, and some controls get QA identifiers. It does not touch the code that takes keys or
-text. A tree that mentions `YEBISU_REAL_INPUT` is taken as it is, and has to bring the same itself:
+is on, what `clipboard:` names is on the clipboard, `qa.state` gets `texts`, and some controls get QA identifiers. It
+does not touch the code that takes keys or text. A tree that mentions `YEBISU_REAL_INPUT` is taken as it is, and has
+to bring the same itself:
 
-- a launch with `YEBISU_REAL_INPUT` in the environment opens the saved connection (`launch_restore.rs`);
+- a launch with `YEBISU_REAL_INPUT` in the environment opens the saved connection (`launch_restore.rs`), and one with
+  `YEBISU_REAL_INPUT_COPY` puts that text on the clipboard;
 - `qa.state` has `texts`: per open surface the texts of its fields, a composition included, named `find`, `palette`,
   `add-host`, `forward`, `settings`, and `search` and `rename` if they are not UIKit's own fields any more;
 - the identifiers in `screen.py`.
@@ -183,4 +202,8 @@ text. A tree that mentions `YEBISU_REAL_INPUT` is taken as it is, and has to bri
 - Dictation, press-and-hold accents and the character picker: nothing in the Simulator starts them.
 - The exact turn of UIKit's run loop between two events. A scenario gives an order and a pace; the lab gives every
   order. A pass means that this order came out right at this speed.
+- A paste of what another app copied: iPadOS asks first, and the Simulator refuses without showing the question. Here
+  the app itself put the text on the clipboard.
+- Kana typed on a Japanese keyboard: the Simulator has a US keyboard. Kana by touch works.
+- The software and the hardware keyboard in one scenario.
 - A paste that fails, and a host that refuses a switch.

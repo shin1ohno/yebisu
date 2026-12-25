@@ -35,8 +35,8 @@ pub(crate) enum Coming<T> {
     Text,
     /// A Delete. What it does shows by what UIKit takes back.
     Delete,
-    /// A key that went to UIKit unasked, as text was marked: a letter, or one
-    /// that nothing here hears of again.
+    /// A key that UIKit has and that the app was not asked about. Nothing else
+    /// may be heard of it.
     Hidden,
     /// On a Mac: a dead key, with the place it was pressed in and its accent,
     /// if anybody can say. It comes with the next letter.
@@ -135,6 +135,12 @@ pub struct Core<T> {
     pub(crate) native: Native,
     /// A hardware key went down since the call before, and the app gets it.
     pub(crate) pressed: bool,
+    /// One went down that UIKit has by now, if the app does not get it after
+    /// all, as a chord.
+    pub(crate) unasked: bool,
+    /// UIKit was given a press whose count was not told yet: herdr-uikit asks
+    /// where it goes first (`Core::ime_press`).
+    pub(crate) given_first: bool,
     /// On a Mac: where the key went down that the app did not get yet.
     /// herdr-uikit keeps a Control chord behind typed text.
     pub(crate) owed: Option<Place<T>>,
@@ -178,6 +184,8 @@ impl<T> Default for Core<T> {
             accent: None,
             native: Native::default(),
             pressed: false,
+            unasked: false,
+            given_first: false,
             owed: None,
             deaf: false,
             refused: String::new(),
@@ -555,10 +563,13 @@ impl<T: Clone + PartialEq> Core<T> {
             self.rest.clear();
         }
         let pressed = native.keys_down > self.native.keys_down;
-        // A key that goes down while text is marked is UIKit's.
-        let marked = self.holds_press();
-        self.pressed = pressed && !marked;
-        if pressed && marked {
+        // A key that goes down while text is marked is UIKit's, unless the app
+        // is asked about it next.
+        let marked = self.composes();
+        let news = pressed && !std::mem::take(&mut self.given_first);
+        self.pressed = news && !marked;
+        self.unasked = news && marked;
+        if self.unasked {
             self.busy = true;
             self.coming.push_back(Coming::Hidden);
         }

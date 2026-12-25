@@ -74,7 +74,8 @@ impl<T: Clone + PartialEq> Core<T> {
         let mut out = Vec::new();
         let owed = self.owed.take();
         let owed = owed.filter(|place| stroke.mods.has(Mods::CONTROL) && *place != self.place);
-        let pressed = std::mem::take(&mut self.pressed);
+        let asked = !repeat && may_pass && self.is_asked();
+        let pressed = std::mem::take(&mut self.pressed) || asked;
         // Without a press UIKit made it of one it was given: Return on the
         // software keyboard, or a Delete that found nothing before the caret.
         let uikits = may_pass
@@ -102,6 +103,16 @@ impl<T: Clone + PartialEq> Core<T> {
         self.outbox.flush(&self.world, &mut out);
         self.ask(&mut out);
         (answer, out)
+    }
+
+    /// The app is asked about the key that went down in a composition, so it is
+    /// none that UIKit just has.
+    fn is_asked(&mut self) -> bool {
+        let asked = std::mem::take(&mut self.unasked);
+        if asked {
+            self.coming.pop_back_if(|one| *one == Coming::Hidden);
+        }
+        asked
     }
 
     fn goes_down<M: Keymap>(
@@ -171,6 +182,8 @@ impl<T: Clone + PartialEq> Core<T> {
 
     pub fn key_up<C>(&mut self, key: &str) -> Out<T, C> {
         let mut out = Vec::new();
+        // A press that was over before its count was told.
+        self.given_first = false;
         let waits = self.late.iter_mut().rev().find_map(|late| match late {
             Late::Key { stroke, lifted, .. } if stroke.key == key && !*lifted => Some(lifted),
             _ => None,
@@ -238,9 +251,10 @@ impl<T: Clone + PartialEq> Core<T> {
         {
             return (false, out);
         }
+        let counted = std::mem::take(&mut self.pressed) || self.is_asked();
+        self.given_first = !counted;
         // An input source that composes puts no accent on a letter.
         self.end_accent(&mut out);
-        self.pressed = false;
         self.owed = None;
         self.deaf = false;
         self.took.clear();
@@ -267,11 +281,17 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if self.composes() {
             // UIKit loses letters that are still on their way when it gets a
-            // Return, or commits nothing (F74, F75).
+            // Return, or commits nothing (F74, F75). And behind a Delete that
+            // empties the composition it uses any such key up without a word.
+            let is = |what: Coming<T>| self.coming.iter().filter(|one| **one == what).count();
+            let deletes = is(Coming::Delete);
+            let left = self.front_text().chars().count() + is(Coming::Text);
+            let emptied = deletes > 0 && deletes >= left;
             return !may_pass
                 || !latched.is_empty()
                 || stroke.mods.has(Mods::COMMAND)
                 || (stroke.key == "enter" && self.awaits_text())
+                || (emptied && stroke.text.is_none() && stroke.key != "backspace")
                 || (stroke.interrupts() && matches!(self.place, Place::Terminal(_)));
         }
         self.busy || self.front_composing()
@@ -635,11 +655,10 @@ impl<T: Clone + PartialEq> Core<T> {
                     // It is for the composition as it is.
                     self.hold(&stroke.key, Claim::Native);
                     self.busy = true;
-                    self.coming.push_back(if stroke.key == "backspace" {
-                        Coming::Delete
-                    } else {
-                        Coming::Hidden
-                    });
+                    if stroke.key == "backspace" {
+                        // Every other key acts inside its press (F5).
+                        self.coming.push_back(Coming::Delete);
+                    }
                     return Answer::Pass;
                 }
                 // herdr-uikit would unmark the text and use the key up.

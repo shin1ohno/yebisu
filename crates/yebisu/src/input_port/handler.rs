@@ -13,7 +13,7 @@ impl Smoke {
     /// UIKit is about to be given a printable press first, as its input
     /// source composes (herdr-uikit `key_routing.rs`). Asked once per press.
     pub(crate) fn input_ime_press(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.before_input(window, cx);
+        self.before_press(true, window, cx);
         let option = window.modifiers().alt;
         let (first, effects) = self.with_core(|core, keys| core.ime_press(option, keys));
         self.carry_out(effects, Some(window), cx);
@@ -133,9 +133,10 @@ impl EntityInputHandler for Smoke {
     fn selected_text_range(
         &mut self,
         _: bool,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        self.asked_by_uikit(window);
         let document = self.input_port.core.document()?;
         Some(UTF16Selection {
             range: document.selected(),
@@ -143,19 +144,18 @@ impl EntityInputHandler for Smoke {
         })
     }
 
-    /// A press goes to UIKit without a word if there is marked text. Until the
-    /// block ran, UIKit's document has that of the place before, and a new
-    /// press is not for it.
+    /// With marked text a press goes to UIKit without a word. The core has to
+    /// hear of every key: it passes on what is for the composition, and keeps
+    /// what UIKit would lose or what is for another place.
     fn marked_text_range(
         &self,
         window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        let core = &self.input_port.core;
-        if self.routes_press(window) && !core.holds_press() {
+        if self.routes_press(window) {
             return None;
         }
-        core.document()?.marked()
+        self.input_port.core.document()?.marked()
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {

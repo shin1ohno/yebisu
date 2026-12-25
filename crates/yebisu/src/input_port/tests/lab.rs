@@ -245,6 +245,12 @@ impl Driver {
             let open = self.update(|this, _, _| Self::real(this, surface));
             assert_eq!(open, wanted, "{surface:?}");
         }
+        let held = app.is_held(Surface::Hosts);
+        self.update(|this, window, cx| {
+            // A sheet gets its cursor before a job can run in it.
+            this.sync_input(Some(window), cx);
+            this.setup.busy = held;
+        });
         let mut live = self.shown.clone();
         match app.link {
             Link::Down => live.apply(ClientEvent::Disconnected {
