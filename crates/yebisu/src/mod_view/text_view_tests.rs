@@ -479,3 +479,48 @@ fn a_text_views_colour_and_box_are_the_nodes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(f32::from(text(cx).top()), SLOT_Y - 100.);
 }
+
+/// The system took the finger away, or the pointer's release was lost: as in
+/// a terminal the range goes, and the clipboard keeps what it has.
+#[gpui::test]
+fn a_selection_cut_short_is_not_copied(cx: &mut TestAppContext) {
+    let ops = vec![on("selectable"), on("copy_on_select")];
+    let nodes = column(vec![markdown("one two three", ops)]);
+    let (view, cx) = host_nodes(cx, nodes);
+    view.update(cx, |host, cx| {
+        host.state.copy_on_select = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("old".into())));
+    let text = piece(cx, 0);
+    let at = |character: f32| text.origin + point(px(character * 7.8), px(8.));
+    for phase in [
+        TouchPhase::Started,
+        TouchPhase::Moved,
+        TouchPhase::Cancelled,
+    ] {
+        let position = if phase == TouchPhase::Started {
+            at(1.)
+        } else {
+            at(6.)
+        };
+        cx.simulate_event(LongPressEvent {
+            phase,
+            start_position: at(1.),
+            position,
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(clipboard(cx).as_deref(), Some("old"), "cancelled touch");
+    assert!(selected_quads(cx).is_empty(), "the range stayed");
+    cx.simulate_mouse_down(at(1.), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(at(6.), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selected_quads(cx).len(), 1, "fixture");
+    cx.simulate_mouse_move(at(9.), None, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("old"), "lost release");
+    assert!(selected_quads(cx).is_empty(), "the range stayed");
+}

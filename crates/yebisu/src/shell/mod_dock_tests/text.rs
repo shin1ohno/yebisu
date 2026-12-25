@@ -70,3 +70,28 @@ fn issue_1071_a_link_in_a_mods_text_opens_in_the_browser(cx: &mut TestAppContext
         Some("https://example.com/notes")
     );
 }
+
+/// Issue 2155 for a mod's text: the app leaves with the button down, and its
+/// release is never seen. The range goes and is not copied after the return.
+#[gpui::test]
+fn issue_2155_a_drag_in_a_mods_text_ends_as_the_app_leaves(cx: &mut TestAppContext) {
+    let (view, cx) = text(cx, true);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("old".into()));
+    let title = painted(cx, "mod-text-0-0");
+    let (from, to) = (title.origin + point(px(1.), px(6.)), title.bottom_right());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let selects = |this: &Smoke| this.shell.mod_view.selection.is_some();
+    assert!(view.read_with(cx, |this, _| selects(this)), "fixture");
+    view.update(cx, |this, cx| {
+        this.lifecycle(gpui::AppLifecyclePhase::Inactive, cx);
+        assert!(!selects(this), "the range stayed");
+        this.lifecycle(gpui::AppLifecyclePhase::Active, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("old"), "copied unasked");
+}
