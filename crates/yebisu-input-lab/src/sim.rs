@@ -6,7 +6,7 @@ use yebisu_input::{Item, Mods, Stroke};
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
     ghost::{FILLED, Fault, Ghost, State, Way, What},
-    letters::{Letters, marked},
+    letters::{GAP, Letters, letters, marked},
     machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
@@ -64,6 +64,9 @@ pub fn stroke(key: Key, char: char) -> Stroke {
             ..Stroke::new("b", Mods::ALT)
         },
         Key::Prefix => Stroke::new("a", Mods::CONTROL),
+        // herdr-uikit names it, also behind a dead key.
+        Key::Space => Stroke::typing("space", " "),
+        Key::Comma => Stroke::typing(",", ","),
         Key::Tab => Stroke::new("tab", Mods::NONE),
         Key::Function => Stroke::new("f1", Mods::NONE),
         Key::Interrupt => Stroke::new("c", Mods::CONTROL),
@@ -117,11 +120,21 @@ impl<M: Machine> Sim<M> {
     }
 
     pub(crate) fn fields(&self) -> Vec<((Surface, u8), String)> {
+        // Pinyin's gaps belong in marked text, and nowhere else.
+        let marked = Machine::marked(&*self.input, &self.app);
+        let text = |surface: Surface, field: u8| {
+            let shown = Machine::field(&*self.input, surface, field);
+            if !marked.is_empty() && shown.contains(&marked) {
+                letters(&shown.replace(&marked, &marked.replace(GAP, "")))
+            } else {
+                letters(&shown)
+            }
+        };
         self.app
             .open
             .iter()
             .flat_map(|open| (0..open.surface.fields()).map(|field| (open.surface, field)))
-            .map(|(surface, field)| ((surface, field), self.input.field(surface, field)))
+            .map(|(surface, field)| ((surface, field), text(surface, field)))
             .collect()
     }
 

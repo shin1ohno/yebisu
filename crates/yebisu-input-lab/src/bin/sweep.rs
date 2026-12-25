@@ -65,6 +65,16 @@ fn run<M: Machine + Sync>(past_faults: bool) {
     let seconds = word(4).parse().unwrap_or(55);
     let mut scopes = Vec::new();
     for groups in combinations(size) {
+        // One language at a time.
+        let tongues = [Group::Compose, Group::Pinyin, Group::Zhuyin];
+        if groups
+            .iter()
+            .filter(|group| tongues.contains(group))
+            .count()
+            > 1
+        {
+            continue;
+        }
         for surface in Surface::ALL {
             if word(0) != "all" && !word(0).split(',').any(|name| name == surface.name()) {
                 continue;

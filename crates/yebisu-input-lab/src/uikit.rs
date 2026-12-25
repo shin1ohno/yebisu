@@ -52,6 +52,9 @@ pub enum Job {
     Accented(char),
     Return,
     Escape,
+    Space,
+    /// A comma that accepts what is composed.
+    Comma,
     Delete,
     /// A Delete that was offered to the app and that the app left to UIKit.
     Declined,
@@ -229,6 +232,12 @@ impl UiKit {
         for job in &self.queue {
             if let Job::Letter(char) | Job::Accent(char) | Job::Accented(char) = job {
                 text.push(*char);
+            }
+            // What they type.
+            match job {
+                Job::Space => text.push(' '),
+                Job::Comma => text.push(','),
+                _ => {}
             }
         }
         text

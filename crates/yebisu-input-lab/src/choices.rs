@@ -4,7 +4,7 @@ use crate::{
     ghost::{FILLED, PASTED, Token, What},
     machine::{Did, Machine},
     sim::{QUOTE, SYMBOL, Sim},
-    step::{Key, Reset, Source, Step},
+    step::{Key, Reset, Source, Step, Tongue},
     uikit::{Down, Job, Route, Timing},
 };
 
@@ -322,6 +322,15 @@ impl<M: Machine> Sim<M> {
         if room && plain && free(Key::Quote) && !typed(QUOTE) {
             steps.push(Step::Press(Key::Quote));
         }
+        let composes = self.uikit.source == Source::Composing;
+        let ready = idle && self.ahead() < self.most_ahead();
+        if ready && free(Key::Space) && !typed(' ') {
+            steps.push(Step::Press(Key::Space));
+        }
+        let pinyin = composes && self.app.tongue == Tongue::Pinyin;
+        if ready && pinyin && free(Key::Comma) && !typed(',') {
+            steps.push(Step::Press(Key::Comma));
+        }
         // What an input source makes of Option in a composition is not known.
         let cursor = self.app.cursor();
         let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
@@ -393,7 +402,7 @@ impl<M: Machine> Sim<M> {
                     .any(|token| matches!(token.what, What::Key(_)))
                     && self.ahead() < self.most_ahead()
             }
-            Key::Accent | Key::Option | Key::Prefix => false,
+            Key::Accent | Key::Option | Key::Prefix | Key::Space | Key::Comma => false,
             _ => self.ahead() < self.most_ahead(),
         }
     }

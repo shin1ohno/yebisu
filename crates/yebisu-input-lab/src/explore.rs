@@ -8,7 +8,7 @@ use crate::{
     ghost::Fault,
     machine::Machine,
     sim::{Event, Sim},
-    step::{Key, Step},
+    step::{Key, Step, Tongue},
     uikit::Timing,
 };
 
@@ -33,6 +33,11 @@ pub enum Group {
     Filled,
     /// The app's prefix key.
     Prefix,
+    /// Space, and in Pinyin the comma.
+    Words,
+    /// As `Compose`, in Pinyin and in Zhuyin.
+    Pinyin,
+    Zhuyin,
     /// An input source that composes.
     Compose,
     /// Korean, which UIKit does not mark.
@@ -56,7 +61,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 22] = [
         Self::Held,
         Self::Keys,
         Self::Others,
@@ -65,7 +70,10 @@ impl Group {
         Self::Option,
         Self::Filled,
         Self::Prefix,
+        Self::Words,
         Self::Compose,
+        Self::Pinyin,
+        Self::Zhuyin,
         Self::Korean,
         Self::Soft,
         Self::Band,
@@ -95,6 +103,7 @@ impl Group {
             Step::Press(Key::Accent | Key::Quote) => Self::Accent,
             Step::Press(Key::Option) => Self::Option,
             Step::Press(Key::Prefix) => Self::Prefix,
+            Step::Press(Key::Space | Key::Comma) => Self::Words,
             Step::SwitchSource | Step::Accept | Step::AcceptPart | Step::Remark | Step::Abandon => {
                 Self::Compose
             }
@@ -140,6 +149,11 @@ impl Scope {
         app.reported |= app.report_all;
         app.option_is_alt |= self.groups.contains(&Group::Option);
         app.filled |= self.groups.contains(&Group::Filled);
+        if self.groups.contains(&Group::Pinyin) {
+            app.tongue = Tongue::Pinyin;
+        } else if self.groups.contains(&Group::Zhuyin) {
+            app.tongue = Tongue::Zhuyin;
+        }
         Sim::new(app, self.timing)
     }
     /// A letter can still be down as another key is pressed. Any other two keys
@@ -158,7 +172,12 @@ impl Scope {
             }
             _ => true,
         };
-        opens && Group::of(step).is_none_or(|group| self.groups.contains(&group))
+        let takes = |group| {
+            let composes = [Group::Pinyin, Group::Zhuyin];
+            self.groups.contains(&group)
+                || group == Group::Compose && composes.iter().any(|one| self.groups.contains(one))
+        };
+        opens && Group::of(step).is_none_or(takes)
     }
 }
 

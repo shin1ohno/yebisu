@@ -8,7 +8,7 @@ use crate::{
     letters::{but_last, letters},
     machine::{Did, Machine},
     sim::{ACCENT, Sim, takes_accent},
-    step::{Key, Source},
+    step::{Key, Source, Tongue},
     uikit::Job,
 };
 
@@ -329,7 +329,9 @@ impl<M: Machine> Sim<M> {
             }
             let what = What::Char(*char);
             let mut tokens = self.ghost.tokens.iter();
-            tokens.any(|token| token.what == what && token.spot == cursor)
+            tokens.any(|token| {
+                token.what == what && token.spot == cursor && token.state != State::Void
+            })
         };
         for job in &self.uikit.queue {
             match job {
@@ -338,6 +340,9 @@ impl<M: Machine> Sim<M> {
                 Job::Delete | Job::Again | Job::Declined => {
                     letters.pop();
                 }
+                // These accept it.
+                Job::Comma => letters.clear(),
+                Job::Space if self.app.tongue == Tongue::Pinyin => letters.clear(),
                 _ => {}
             }
         }
