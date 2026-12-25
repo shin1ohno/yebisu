@@ -331,6 +331,7 @@ fn a_narrow_column_draws_one_pane_and_the_tree_comes_back(cx: &mut TestAppContex
         cell_width: 8.0,
         cell_height: 16.0,
         focus_only: false,
+        margin: Default::default(),
     };
     // Below the two-pane width: one pane, all four stay in the tab.
     rig.column.publish(Some(metrics(500.0)));

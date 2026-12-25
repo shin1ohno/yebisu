@@ -359,6 +359,7 @@ fn a_view_never_drawn_attaches_at_the_columns_size() {
         cell_width: 10.,
         cell_height: 20.,
         focus_only: false,
+        margin: Default::default(),
     }));
     let one = shared.for_connection(None);
     // Less the terminal's 14 pt and 12 pt paddings.
@@ -366,6 +367,19 @@ fn a_view_never_drawn_attaches_at_the_columns_size() {
     one.note_size(cells(90, 28));
     assert_eq!(one.first_size(), Some(cells(90, 28)));
     // Another connection does not take this one's size.
+    assert_eq!(
+        shared.for_connection(None).first_size(),
+        Some(cells(100, 30))
+    );
+    // Settings › Fonts › Margin: Narrow leaves 4 pt on each side.
+    shared.publish(Some(ColumnMetrics {
+        width: 1008.,
+        height: 608.,
+        cell_width: 10.,
+        cell_height: 20.,
+        focus_only: false,
+        margin: crate::input_geometry::TerminalMargin::Narrow,
+    }));
     assert_eq!(
         shared.for_connection(None).first_size(),
         Some(cells(100, 30))

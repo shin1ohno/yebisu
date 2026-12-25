@@ -323,6 +323,7 @@ fn issue_1807_a_tab_with_such_a_size_still_shows_both_panes() {
         cell_width: 8.0,
         cell_height: 20.0,
         focus_only: false,
+        margin: Default::default(),
     };
     assert!(!arrange(size, &saved, Some(column)).single);
 }
