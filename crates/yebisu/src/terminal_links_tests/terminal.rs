@@ -150,3 +150,22 @@ fn issue_15_a_held_address_that_ended_goes_nowhere(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// The end of a longer word that the terminal wrapped is no address.
+#[test]
+fn issue_15_the_wrapped_end_of_a_word_is_no_address() {
+    let word = |s: &_, column, row| {
+        crate::terminal_links::terminal::word_at(s, column, row).map(|(word, _)| word)
+    };
+    let mut s = super::surface();
+    super::write(&mut s, super::WIDTH - 4, 1, "src/");
+    super::write(&mut s, 0, 2, "t7 done");
+    assert_eq!(word(&s, 0, 2).as_deref(), Some("t7"), "a line of its own");
+    let last = usize::from(super::WIDTH) * 2 - 1;
+    s.frame.cells[last].modifier |= crate::terminal_links::SOFT_WRAP;
+    assert_eq!(word(&s, 0, 2), None);
+    assert_eq!(word(&s, 4, 2).as_deref(), Some("done"));
+    // A line that wrapped between two words.
+    s.frame.cells[last].symbol = " ".into();
+    assert_eq!(word(&s, 0, 2).as_deref(), Some("t7"));
+}

@@ -6,7 +6,8 @@
 //! while the connected host lists a live terminal with exactly that address,
 //! and only a tap on the card moves the view. It sends the terminal nothing.
 use super::{
-    Link, Refusal, Target, link_cell, pane_area, pane_hyperlink_at, pane_link_at, shown,
+    Link, Refusal, Target, link_cell, pane_area, pane_hyperlink_at, pane_line_at, pane_link_at,
+    shown,
     touch::{CHANGED, Card, Proof},
 };
 use crate::{app::Smoke, core::Command, terminal_view::TerminalView};
@@ -23,8 +24,24 @@ fn belongs(c: char) -> bool {
 
 /// The word at frame cell (`column`, `row`) that an address could be, and its
 /// columns. One that touches the pane's right edge may go on in the next row,
-/// so it is none.
-fn word_at(surface: &PaneSurfaceFrame, column: u16, row: u16) -> Option<(String, Range<u16>)> {
+/// and the end of a word that the row above began is a part of it: they are
+/// none.
+pub(super) fn word_at(
+    surface: &PaneSurfaceFrame,
+    column: u16,
+    row: u16,
+) -> Option<(String, Range<u16>)> {
+/// Whether the terminal wrapped a word at the end of the row above into `row`.
+fn goes_on_from_above(surface: &PaneSurfaceFrame, column: u16, row: u16) -> bool {
+    let Some((columns, rows)) = pane_line_at(surface, column, row, true) else {
+        return false;
+    };
+    let width = usize::from(surface.frame.width);
+    let last = (usize::from(row) * width + usize::from(columns.end)).checked_sub(width + 1);
+    let last = last.and_then(|at| surface.frame.cells.get(at));
+    *rows.start() < row && last.is_some_and(|cell| shown(cell).chars().any(belongs))
+}
+
     let (columns, rows) = pane_area(surface, column, row)?;
     if !rows.contains(&row) {
         return None;
@@ -39,7 +56,7 @@ fn word_at(surface: &PaneSurfaceFrame, column: u16, row: u16) -> Option<(String,
     let start = (0..=selected).rev().take_while(|&i| letter(i).is_some());
     let end = (selected..cells.len()).take_while(|&i| letter(i).is_some());
     let (start, end) = (start.last()?, end.last()? + 1);
-    if end == cells.len() {
+    if end == cells.len() || start == 0 && goes_on_from_above(surface, column, row) {
         return None;
     }
     let word: String = (start..end).filter_map(letter).collect();
