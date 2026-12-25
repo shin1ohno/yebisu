@@ -1,6 +1,7 @@
 //! Changes to the key bar. A refused change leaves everything as it was.
 
 use super::{
+    catalog,
     codec::encode,
     config::{
         CUSTOM_END, CUSTOM_KEYS, CUSTOM_LIST, Entry, Extra, KeyRows, LIST, Stored, Surface,
@@ -57,6 +58,8 @@ pub enum Edit {
     },
     /// Deletes a custom key and takes it off every surface.
     DeleteCustom(u32),
+    /// The person has seen `KeyRows::new_keys` of the surface and wants none.
+    SeenNewKeys(Surface),
     /// Puts today's keys back on one surface.
     ResetSurface(Surface),
     /// Puts today's keys back on every surface; custom keys stay available.
@@ -161,6 +164,11 @@ impl KeyRows {
                     }
                 }
             }
+            Edit::SeenNewKeys(surface) => {
+                if let Some(rows) = self.stored_mut(surface) {
+                    rows.offer(catalog::names());
+                }
+            }
             Edit::ResetSurface(surface) => *self.stored_mut(surface) = None,
             Edit::ResetAll => {
                 for surface in Surface::ALL {
@@ -171,10 +179,16 @@ impl KeyRows {
         Ok(None)
     }
 
-    /// The lists of `surface` to change, today's if it has none of its own.
+    /// The lists of `surface` to change, today's if it has none of its own. A
+    /// new copy has every key of today to choose from.
     fn own(&mut self, surface: Surface) -> &mut SurfaceRows {
-        self.stored_mut(surface)
-            .get_or_insert_with(|| SurfaceRows::default_of(surface))
+        let rows = self
+            .stored_mut(surface)
+            .get_or_insert_with(|| SurfaceRows::default_of(surface));
+        if rows.offered.is_none() {
+            rows.offer(catalog::names());
+        }
+        rows
     }
 
     /// Takes a key that shows off `surface`.
@@ -208,9 +222,11 @@ impl KeyRows {
             return Err(Error::Full(zone_title(surface, zone)));
         }
         let at = shown.get(index).copied().unwrap_or(list.len());
-        self.own(surface)
-            .list_mut(zone)
-            .insert(at, Stored::Known(entry));
+        let rows = self.own(surface);
+        rows.list_mut(zone).insert(at, Stored::Known(entry));
+        if let Entry::Builtin(id) = entry {
+            rows.offer(catalog::by_id(id).map(|key| key.name).into_iter());
+        }
         Ok(())
     }
 }
