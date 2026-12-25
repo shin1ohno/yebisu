@@ -101,7 +101,8 @@ fn shortcuts_leave_terminal_prefix_extra_modifiers_and_composition_alone() {
 }
 /// The pinned catalog's keys: New Worktree is ⌘N and New Space ⇧⌘N. The
 /// keys a terminal program reads stay its own, and so do these chords once
-/// the terminal comes first.
+/// the terminal comes first. With Command as Control a program had ⌘[ as
+/// Escape, ⌘], ⌘N and ⇧⌘T before the app did, and it keeps them.
 #[test]
 fn new_worktree_back_forward_and_reopen_take_no_terminal_key() {
     let mut t = terminal();
@@ -125,7 +126,9 @@ fn new_worktree_back_forward_and_reopen_take_no_terminal_key() {
     for control in [false, true] {
         t.input.options.command_control = control;
         for (chord, command) in chords {
-            assert_eq!(app(&t, &state, chord), Some(command), "{chord}");
+            let had = ["cmd-n", "cmd-[", "cmd-]", "cmd-shift-t"].contains(&chord);
+            let expected = (!control || !had).then_some(command);
+            assert_eq!(app(&t, &state, chord), expected, "{chord}");
         }
         for chord in ["ctrl-n", "ctrl-[", "ctrl-]", "escape", "alt-["] {
             assert_eq!(read(&t, &state, chord), None, "{chord}");
