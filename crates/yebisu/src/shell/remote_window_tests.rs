@@ -238,6 +238,26 @@ fn typing_in_a_terminal_costs_nothing_while_no_remote_window_is_open() -> Outcom
     Ok(())
 }
 
+/// A notice of the host is for a moment above the picture, not above the keys.
+#[test]
+fn a_notice_does_not_cover_the_key_row() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    let _host = app.open()?;
+    let surface = app.surface()?;
+    surface.update(app.cx, |_, cx| {
+        let text = "The host's window asked for a file.".to_owned();
+        cx.emit(SurfaceEvent::Notice(text));
+    });
+    app.act(|_, _, cx| cx.notify());
+    let panel = app.cx.debug_bounds("notification-panel");
+    let panel = panel.ok_or("no notice")?;
+    let keys = app.cx.debug_bounds("remote-keys").ok_or("no row")?;
+    assert!(panel.bottom() <= keys.top(), "{panel:?} {keys:?}");
+    assert!(panel.size.height > px(0.0) && panel.top() > px(44.0));
+    Ok(())
+}
+
 /// Programs in the terminal behind it go on printing.
 #[test]
 fn output_behind_the_window_does_not_paint_it_again() -> Outcome {

@@ -162,6 +162,14 @@ impl Smoke {
         Some(AnyView::from(surface).cached(whole).into_any_element())
     }
 
+    /// The height at the foot of an open remote window that a toast must not
+    /// cover: its keys.
+    pub(crate) fn remote_window_foot(&self, window: &Window) -> Option<f32> {
+        self.shell.remote_window.open.as_ref()?;
+        let width = f32::from(window.viewport_size().width);
+        Some(self.remote_window_around(window).foot(width))
+    }
+
     fn remote_window_around(&self, window: &Window) -> Around {
         let insets = self.platform_insets(window);
         let viewport = window.viewport_size();

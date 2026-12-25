@@ -65,6 +65,19 @@ pub(crate) struct Around {
     pub(crate) hardware_keyboard: bool,
 }
 
+impl Around {
+    /// The height below the picture in a window this wide: the key row, and what
+    /// it stands on. A hardware keyboard has the keys, so there is no row.
+    pub(crate) fn foot(&self, width: f32) -> f32 {
+        let row = if self.hardware_keyboard {
+            0.0
+        } else {
+            chrome::row_height(width - self.safe_area.left - self.safe_area.right)
+        };
+        self.safe_area.bottom.max(self.keyboard) + row
+    }
+}
+
 /// What the surface asks of the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SurfaceEvent {
@@ -215,24 +228,13 @@ impl RemoteSurface {
     fn arrange(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
-        let Around {
-            safe_area,
-            keyboard,
-            hardware_keyboard,
-            ..
-        } = self.around;
-        let row = if hardware_keyboard {
-            0.0
-        } else {
-            chrome::row_height(width - safe_area.left - safe_area.right)
-        };
         let surroundings = Surroundings {
             width,
             height,
             scale: window.scale_factor(),
-            safe_area,
+            safe_area: self.around.safe_area,
             bar: chrome::BAR,
-            keyboard: safe_area.bottom.max(keyboard) + row,
+            keyboard: self.around.foot(width),
         };
         // Without room it keeps the size it had.
         let Some(mut fit) = surroundings.fit().or(self.fit) else {
