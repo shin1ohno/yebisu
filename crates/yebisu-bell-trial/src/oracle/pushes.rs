@@ -154,7 +154,7 @@ pub fn missing_gone(evidence: &Evidence) -> Vec<(String, String)> {
             continue;
         };
         // Notices of an earlier start stay; a press on one is refused.
-        let is_told = !matches!(closer.cause, Cause::Stop | Cause::Abandoned);
+        let is_told = !matches!(closer.cause, Cause::Stop | Cause::Cut | Cause::Abandoned);
         if !is_told || closer.span.to > last_moment(evidence) || !had_time(evidence, closer.span.to)
         {
             continue;

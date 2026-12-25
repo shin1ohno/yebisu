@@ -77,6 +77,7 @@ pub fn has_same_number(one: &Attempt, other: &Attempt) -> bool {
 
 /// Answers on this question that did something, by the program's own words. Of
 /// several copies of one press only the first: the others repeat its result.
+/// When the first got no reply, see `unanswered_on`.
 pub fn effects_on<'a>(
     evidence: &'a Evidence,
     question: &'a str,
@@ -85,7 +86,7 @@ pub fn effects_on<'a>(
         .filter(|attempt| is_effect(result(attempt)))
         .filter(|attempt| {
             let earlier = |other: &Attempt| {
-                is_effect(result(other))
+                (is_effect(result(other)) || result(other).is_empty())
                     && is_same_press(other, attempt)
                     && (other.span.to, std::ptr::from_ref(other))
                         < (attempt.span.to, std::ptr::from_ref(*attempt))

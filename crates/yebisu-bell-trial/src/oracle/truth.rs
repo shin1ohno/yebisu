@@ -82,7 +82,8 @@ pub fn check(evidence: &Evidence, ask: &AskFacts, attempt: &Attempt, findings: &
 /// The program was killed while it handed over this press, so its result was
 /// never told. What may be said about it afterwards: once it was committed, a
 /// new start calls it `unknown`, unless the end was written down in time. An
-/// answer that never got so far finds a question nobody knows any more.
+/// answer that never got so far was refused then, or finds a question that
+/// nobody knows any more; the record has to say the same.
 pub fn after_a_cut(
     evidence: &Evidence,
     ask: &AskFacts,
@@ -98,7 +99,7 @@ pub fn after_a_cut(
         return None;
     }
     if !is_committed(evidence, attempt) {
-        return Some(vec!["closed"]);
+        return Some(vec!["closed", "changed", "not_offered", "needs_more_trust"]);
     }
     Some(match ask.won.map(|won| won.by) {
         Some(Winner::Hook) => vec!["unknown", "applied"],

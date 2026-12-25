@@ -56,7 +56,7 @@ pub async fn run() -> Result<()> {
         // Those the last start had only committed are decided now.
         let mut decided = lines.clone();
         decided.extend(half_done(&lines).into_iter().map(|line| Line {
-            fields: undecided(line),
+            fields: undecided(&lines, line),
             ..line.clone()
         }));
         Presses::read(&decided)
@@ -76,7 +76,7 @@ pub async fn run() -> Result<()> {
                 fields["result"] = json!("unknown");
                 record.write("handed_over", fields)?;
             }
-            record.write("answer_decided", undecided(line))?;
+            record.write("answer_decided", undecided(&lines, line))?;
         }
     }
     if !mutant.is("forgets-the-old-epoch") {
@@ -168,13 +168,17 @@ fn half_done(lines: &[Line]) -> Vec<&Line> {
         .collect()
 }
 
-/// `answer_decided` for one of them: nobody knows what became of it.
-fn undecided(committed: &Line) -> Value {
+/// `answer_decided` for one of them. Unless the last start had already written
+/// down how the hand-over ended, nobody knows what became of it.
+fn undecided(lines: &[Line], committed: &Line) -> Value {
     let text = |name: &str| committed.text(name);
+    let handed = lines.iter().find(|line| {
+        line.event() == "handed_over" && line.text("request") == committed.text("request")
+    });
     json!({
         "event": "answer_decided", "question": text("question"), "device": text("device"),
         "request": text("request"), "content": text("content"),
-        "outcome": { "result": "unknown" },
+        "outcome": { "result": handed.map_or("unknown", |line| line.text("result")) },
     })
 }
 
