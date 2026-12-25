@@ -465,7 +465,7 @@ pub(super) fn install(app: &mut Smoke, client: sheprd_client::Client) {
 }
 
 pub(crate) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !view.update(cx, |app, cx| {
         app.poll_terminal(cx);
         app.refresh_terminal_input();

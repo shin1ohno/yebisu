@@ -436,9 +436,9 @@ fn issue_1168_enter_answers_on_herdr_2_too(cx: &mut TestAppContext) {
         panic!("not a Herdr 2 peer");
     };
     let expected = "\u{1b}[A\t\r";
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(10);
     let mut bytes = Vec::new();
-    while bytes.len() < expected.len() && std::time::Instant::now() < deadline {
+    while bytes.len() < expected.len() && Instant::now() < deadline {
         view.update(cx, |app, cx| app.poll_terminal(cx));
         cx.run_until_parked();
         for (_, sent) in wire.try_iter() {
