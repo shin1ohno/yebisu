@@ -485,7 +485,7 @@ impl<T: Clone + PartialEq> Core<T> {
 /// Whether a Delete makes `new` of the composition `old`. A letter can make
 /// it shorter as well, but then its end is another one (`sh` and `し`). Pinyin
 /// moves the gaps between its syllables.
-fn is_shorter(new: &str, old: &str) -> bool {
+pub(crate) fn is_shorter(new: &str, old: &str) -> bool {
     let bare = |text: &str| text.replace([' ', '\'', crate::core::GAP], "");
     let (new, old) = (bare(new), bare(old));
     new != old && old.starts_with(&new)

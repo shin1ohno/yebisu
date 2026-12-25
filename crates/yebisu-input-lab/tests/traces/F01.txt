@@ -1,0 +1,4 @@
+yebisu-input-trace/1
+see:0 begin
+live:t1 shown pending:t1 shown see:1 key:letter=y up:h0 see:0 pending:t2
+reach:t1 shown>t2.1 live:t2 shown see:1 key:digit=y>t2.1 up:h0 see:0
