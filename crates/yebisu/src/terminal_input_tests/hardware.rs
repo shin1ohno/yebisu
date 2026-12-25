@@ -9,6 +9,8 @@ mod command_chords;
 mod composed_text;
 #[path = "hardware/control_v.rs"]
 mod control_v;
+#[path = "hardware/full_screen_chord.rs"]
+mod full_screen_chord;
 #[path = "hardware/hangul.rs"]
 mod hangul;
 #[path = "hardware/held_backspace.rs"]
