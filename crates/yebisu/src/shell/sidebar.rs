@@ -88,8 +88,9 @@ pub(crate) struct SidebarState {
 #[derive(Debug, Default)]
 struct ReceiveOrder {
     received: BTreeMap<AgentIdentity, Seen>,
-    /// The agent on screen, and whether its row keeps its place in Done.
-    opened: Option<(AgentIdentity, bool)>,
+    /// The agent on screen, and the daemon's boot while its row keeps its
+    /// place in Done.
+    opened: Option<(AgentIdentity, Option<String>)>,
     /// Boot of the batch already taken for each connection.
     batches: BTreeMap<(String, HerdrKind), String>,
     counter: u64,
@@ -235,7 +236,7 @@ impl SidebarState {
                 .as_ref()
                 .is_none_or(|(opened, _)| *opened != id)
         {
-            order.opened = Some((id, false));
+            order.opened = Some((id, None));
         }
     }
 
@@ -247,7 +248,7 @@ impl SidebarState {
             order
                 .opened
                 .as_ref()
-                .is_some_and(|(id, held)| *held && *id == row.identity)
+                .is_some_and(|(id, held)| held.is_some() && *id == row.identity)
         });
         match row.status {
             SidebarStatus::Idle if held => SidebarStatus::Done,
@@ -293,12 +294,16 @@ impl ReceiveOrder {
             }
             let was = before.map(|seen| seen.status);
             let mut held = None;
-            if let Some((opened, keeps)) = &mut self.opened
+            if let Some((opened, kept)) = &mut self.opened
                 && *opened == id
             {
-                *keeps = agent.status == SidebarStatus::Idle
-                    && (*keeps || was == Some(SidebarStatus::Done));
-                held = before.filter(|_| *keeps).map(|seen| seen.stamp);
+                // Herdr 2's batches name a connection, not the daemon's run.
+                let same =
+                    (kept.as_ref()).is_some_and(|kept| kept == boot || kind == HerdrKind::Herdr2);
+                let keeps = agent.status == SidebarStatus::Idle
+                    && (same || was == Some(SidebarStatus::Done));
+                *kept = keeps.then(|| boot.to_owned());
+                held = before.filter(|_| keeps).map(|seen| seen.stamp);
             }
             let stamp = if initial {
                 0

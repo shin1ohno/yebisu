@@ -215,3 +215,51 @@ fn issue_1508_an_opened_done_agent_keeps_its_place() {
     state.note_opened(id("p1"));
     assert_eq!(list((Idle, 7), (Done, 1))[0].0, "p2");
 }
+
+/// The opened row stays where it was among the Done ones, also over a
+/// reconnect; the pane of another daemon run is another agent.
+#[test]
+fn an_opened_row_keeps_its_place_on_the_same_daemon_only() {
+    use model::{AgentLine, HostEntry, HostLink};
+    let state = SidebarState::default();
+    let id = |pane: &str| AgentIdentity {
+        host: "h".into(),
+        kind: HerdrKind::Herdr1,
+        pane: pane.into(),
+    };
+    let list = |boot: &str, agents: [(&str, SidebarStatus, u64); 3]| {
+        let seen = agents.map(|(pane, status, seq)| Observed {
+            pane: pane.into(),
+            status,
+            seq,
+        });
+        state.observe("h", HerdrKind::Herdr1, boot, &seen);
+        let mut host = HostEntry::new("h", HerdrKind::Herdr1, HostLink::Connected);
+        host.agents = agents
+            .iter()
+            .map(|(pane, status, _)| AgentLine {
+                row: row("h", pane, pane, *status, state.received(&id(pane))),
+                shown: (*pane).into(),
+                space: None,
+                space_id: None,
+                tab_name: None,
+                notes: Default::default(),
+            })
+            .collect();
+        let lines = state.ordered_agents(&[host]);
+        lines.into_iter().map(|line| line.shown).collect::<Vec<_>>()
+    };
+    let one = [("p1", Done, 1), ("p2", Done, 1), ("p3", Done, 1)];
+    assert_eq!(list("b", one), ["p1", "p2", "p3"]);
+    state.note_opened(id("p2"));
+    let two = [("p1", Done, 1), ("p2", Idle, 2), ("p3", Done, 1)];
+    assert_eq!(list("b", two), ["p1", "p2", "p3"], "it does not move up");
+    state.forget("h", HerdrKind::Herdr1);
+    assert_eq!(
+        list("b", two),
+        ["p1", "p2", "p3"],
+        "the same daemon is back"
+    );
+    state.forget("h", HerdrKind::Herdr1);
+    assert_eq!(list("c", two), ["p1", "p3", "p2"], "another daemon run");
+}
