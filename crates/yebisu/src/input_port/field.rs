@@ -79,9 +79,12 @@ impl InputField {
                             // A field a job reads keeps the cursor's place
                             // and shows no caret: it takes no text.
                             let cursor = this.field_takes_text(id);
-                            let document = this.input_port.core.field(id).cloned();
+                            let core = &this.input_port.core;
+                            let document = core.field(id).cloned();
+                            let accent = core.accent().filter(|_| cursor).map(str::to_owned);
                             let painted = FieldPaint::paint(
                                 &document.unwrap_or_default(),
+                                accent.as_deref().unwrap_or_default(),
                                 look,
                                 &placeholder,
                                 cursor,

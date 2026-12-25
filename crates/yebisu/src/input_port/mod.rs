@@ -172,9 +172,16 @@ impl Smoke {
     }
 
     /// Whether the terminal's cursor shows text its program does not have: a
-    /// composition, or a Korean syllable, which UIKit does not mark.
+    /// composition, or a Korean syllable or the accent of a dead key, which
+    /// UIKit does not mark.
     pub(crate) fn composing_at_terminal(&self) -> bool {
-        !self.input_port.core.waiting().0.is_empty()
+        !self.input_port.core.waiting().0.is_empty() || self.accent_at_terminal().is_some()
+    }
+
+    fn accent_at_terminal(&self) -> Option<&str> {
+        let core = &self.input_port.core;
+        let here = matches!(core.place(), Place::Terminal(_));
+        core.accent().filter(|_| here)
     }
 
     /// The text to draw at the terminal's cursor, and what is selected of it.
@@ -183,7 +190,13 @@ impl Smoke {
         let (text, offset) = core.waiting();
         let selected = core.composition().selected();
         let shown = |at: usize| at.saturating_sub(offset);
-        (text.to_owned(), shown(selected.start)..shown(selected.end))
+        let mut text = text.to_owned();
+        if let Some(accent) = self.accent_at_terminal() {
+            text.push_str(accent);
+            let end = text.encode_utf16().count();
+            return (text, end..end);
+        }
+        (text, shown(selected.start)..shown(selected.end))
     }
 
     /// Whether `id` shows the cursor.

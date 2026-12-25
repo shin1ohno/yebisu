@@ -16,6 +16,9 @@ pub(super) struct FieldPaint {
     line: ShapedLine,
     /// The text the line stands for; empty while it shows the placeholder.
     text: String,
+    /// The bytes of the line that are not in `text`: the accent of a dead
+    /// key, drawn at the caret until the next key takes it.
+    accent: Range<usize>,
     bounds: Bounds<Pixels>,
 }
 
@@ -41,9 +44,12 @@ impl Default for Look {
 impl FieldPaint {
     /// Draws `document` in `bounds`. With the cursor it shows the caret or
     /// the selection, beside the placeholder while it is empty, and scrolls
-    /// to keep the caret in view. Marked text is underlined.
+    /// to keep the caret in view. Marked text is underlined, and so is
+    /// `with`, the accent of a dead key, at the caret.
+    #[expect(clippy::too_many_arguments, reason = "one drawing, called once")]
     pub(super) fn paint(
         document: &Document,
+        with: &str,
         look: Look,
         placeholder: &str,
         cursor: bool,
@@ -51,11 +57,16 @@ impl FieldPaint {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let empty = document.is_empty();
+        let selected = document.selected();
+        let empty = document.is_empty() && with.is_empty();
+        let at = document.byte(selected.end);
+        let accent = at..at + with.len();
         let (label, ink) = if empty {
             (placeholder.to_owned(), color::MUTED)
         } else {
-            (document.text().to_owned(), color::TEXT)
+            let mut label = document.text().to_owned();
+            label.insert_str(at, with);
+            (label, color::TEXT)
         };
         let run = |len: usize, marked: bool| TextRun {
             len,
@@ -69,8 +80,13 @@ impl FieldPaint {
             }),
             strikethrough: None,
         };
+        // UIKit marks nothing while an accent waits.
         let marked = document.marked().filter(|_| !empty).unwrap_or(0..0);
-        let (start, end) = (document.byte(marked.start), document.byte(marked.end));
+        let (start, end) = if accent.is_empty() {
+            (document.byte(marked.start), document.byte(marked.end))
+        } else {
+            (accent.start, accent.end)
+        };
         let runs: Vec<TextRun> = [
             (start, false),
             (end - start, true),
@@ -86,15 +102,20 @@ impl FieldPaint {
             &runs,
             None,
         );
-        let selected = document.selected();
-        let x = |offset: usize| {
+        let x = |byte: usize| {
             if empty {
                 px(0.)
             } else {
-                line.x_for_index(document.byte(offset))
+                line.x_for_index(byte)
             }
         };
-        let (from, to) = (x(selected.start), x(selected.end));
+        // The caret is behind the accent.
+        let from = if selected.is_empty() {
+            accent.end
+        } else {
+            document.byte(selected.start)
+        };
+        let (from, to) = (x(from), x(accent.end));
         let scrolled = if cursor {
             (to + px(1.) - bounds.size.width).max(px(0.))
         } else {
@@ -129,6 +150,7 @@ impl FieldPaint {
         Self {
             line,
             text: document.text().to_owned(),
+            accent,
             bounds: drawn,
         }
     }
@@ -149,10 +171,12 @@ impl FieldPaint {
         }
         let x = |offset| {
             if self.text.is_empty() {
-                px(0.)
-            } else {
-                self.line.x_for_index(document.byte(offset))
+                return px(0.);
             }
+            let byte = document.byte(offset);
+            let behind = byte > self.accent.start;
+            let shift = if behind { self.accent.len() } else { 0 };
+            self.line.x_for_index(byte + shift)
         };
         let (start, end) = (x(range.start), x(range.end.max(range.start)));
         Some(Bounds::new(
@@ -169,7 +193,12 @@ impl FieldPaint {
         if self.text.is_empty() {
             return Some(0);
         }
-        let index = self.line.closest_index_for_x(at.x - self.bounds.left());
+        let mut index = self.line.closest_index_for_x(at.x - self.bounds.left());
+        if index > self.accent.start {
+            index = index
+                .saturating_sub(self.accent.len())
+                .max(self.accent.start);
+        }
         Some(self.text.get(..index)?.encode_utf16().count())
     }
     /// The text the last frame drew, placeholder included.

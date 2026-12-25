@@ -135,3 +135,43 @@ fn a_host_that_loads_late_changes_only_its_own_field(cx: &mut TestAppContext) {
     assert_eq!(smoke.as_deref(), Some("typed"));
     assert_eq!(host(&mut desk), "user@late");
 }
+
+/// An accent is drawn in the field at the caret, and is no part of its text.
+#[gpui::test]
+fn an_accent_is_drawn_at_the_caret_of_its_field(cx: &mut TestAppContext) {
+    let mut desk = add_host(cx);
+    let drawn = |desk: &mut Desk<'_>| {
+        desk.update(|this, _, _| {
+            let painted = this.input_port.painted.get(&HOST);
+            painted.map(|field| field.drawn().to_owned())
+        })
+    };
+    let caret_after = |desk: &mut Desk<'_>, offset: usize| {
+        desk.update(|this, window, cx| {
+            this.bounds_for_range(offset..offset, gpui::Bounds::default(), window, cx)
+                .unwrap_or_else(|| panic!("no bounds at {offset}"))
+                .left()
+        })
+    };
+    desk.insert("cafs");
+    let plain = caret_after(&mut desk, 4);
+    desk.press("left");
+    desk.accent("'", "´");
+    assert_eq!(drawn(&mut desk).as_deref(), Some("caf´s"));
+    assert_eq!(host(&mut desk), "cafs");
+    assert_eq!(
+        desk.update(|this, window, cx| this.marked_text_range(window, cx)),
+        None
+    );
+    assert!(
+        caret_after(&mut desk, 4) > plain,
+        "the text behind it moves on"
+    );
+    desk.press_with_text("e", "é");
+    assert_eq!(host(&mut desk), "cafés");
+    assert_eq!(drawn(&mut desk).as_deref(), Some("cafés"));
+    desk.accent("'", "´");
+    desk.press("cmd-,"); // the field keeps it when it loses the cursor
+    desk.press("escape");
+    assert_eq!(host(&mut desk), "café´s");
+}

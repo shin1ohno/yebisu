@@ -31,7 +31,7 @@ use yebisu_input::{Answer, Effect, FieldEvent, FieldId, Item, Mods, Quiet, Strok
 use yebisu_input_lab::{
     app::{App, Link, Name, Surface, Term},
     fresh::Fresh,
-    machine::{Machine, Out},
+    machine::{Did, Machine, Out},
     sim::{Event, Sim},
     step::{Key, Step},
     uikit::Timing,
@@ -192,9 +192,17 @@ impl Driver {
                 Effect::Refused(why) => outs.push(Out::Refused(why.code())),
                 Effect::AskQuiet => outs.push(Out::AskQuiet),
                 Effect::Run(AppCommand::Paste { .. }, _) => outs.push(Out::Paste),
-                Effect::Run(AppCommand::OpenSettings, _) => outs.push(Out::Open(Surface::Settings)),
-                Effect::Run(AppCommand::CloseSettings | AppCommand::CloseNewSpace, _)
-                | Effect::Field(_, FieldEvent::Cancel) => outs.push(Out::Close),
+                Effect::Run(AppCommand::OpenSettings, _) => outs.extend([
+                    Out::Did(Did::Open(Surface::Settings)),
+                    Out::Open(Surface::Settings),
+                ]),
+                Effect::Run(AppCommand::CloseSettings | AppCommand::CloseNewSpace, _) => {
+                    outs.extend([Out::Did(Did::Close), Out::Close]);
+                }
+                Effect::Field(id, FieldEvent::Cancel) => {
+                    let field = u8::from(id != field::HOST);
+                    outs.extend([Out::Did(Did::Cancel(Surface::Hosts, field)), Out::Close]);
+                }
                 Effect::Run(command, _) => panic!("nobody asked for {command:?}"),
                 Effect::Field(..) | Effect::Copy(_) | Effect::EndSelection => {}
             }
@@ -284,10 +292,10 @@ impl Driver {
                     switch.ask(Until::Command(serial), Instant::now());
                 });
             }
-            Step::Answer | Step::AnswerFailed => {
+            Step::Answer | Step::AnswerEarly | Step::AnswerFailed => {
                 let serial = self.asked.pop_front().unwrap_or_default();
                 self.answered = serial;
-                if step == Step::Answer {
+                if step != Step::AnswerFailed {
                     self.led.push((serial, pane(app.shown).into()));
                 }
             }
@@ -427,8 +435,13 @@ impl Machine for Window {
     fn drains(&mut self) -> bool {
         with(|driver| driver.update(|this, _, _| this.input_port.core.drains()))
     }
-    fn ime_press(&mut self, _: &App) -> (bool, Vec<Out>) {
+    fn ime_press(&mut self, _: &App, alt: bool) -> (bool, Vec<Out>) {
         with(|driver| {
+            let held = Modifiers {
+                alt,
+                ..Modifiers::none()
+            };
+            driver.cx.simulate_modifiers_change(held);
             let first = driver.update(|this, window, cx| this.input_ime_press(window, cx));
             (first, driver.outs())
         })
@@ -530,6 +543,9 @@ impl Machine for Window {
     fn reclaims(&self) -> bool {
         true
     }
+    fn strict(&self) -> bool {
+        true
+    }
     fn marked(&self, _: &App) -> String {
         with(|driver| {
             driver.update(|this, _, _| {
@@ -565,6 +581,10 @@ fn drives(sim: &Sim<Window>, step: Step) -> bool {
         Step::TapField(_) => top != Some(Surface::Settings),
         // Add host would dial.
         Step::Press(Key::Return) | Step::SoftReturn => top != Some(Surface::Hosts),
+        // The Herdr key bindings are off (`a_held_prefix_waits_for_one_chord`).
+        Step::Press(Key::Prefix) => false,
+        // The sheet has a field more than the lab's.
+        Step::Press(Key::Tab) => top != Some(Surface::Hosts),
         // The lab knows only the terminal's clipboard.
         Step::Press(Key::Paste) => top.is_none(),
         // The key band is not there beside a hardware keyboard, and its

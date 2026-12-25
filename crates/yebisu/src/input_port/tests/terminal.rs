@@ -1,5 +1,5 @@
 //! Keys, text and compositions at the terminal.
-use super::support::terminal;
+use super::support::{Desk, terminal};
 use gpui::{EntityInputHandler as _, TestAppContext, px, size};
 
 #[gpui::test]
@@ -146,4 +146,38 @@ fn a_korean_word_arrives_whole_and_its_open_syllable_is_drawn(cx: &mut TestAppCo
         }
     }
     assert_eq!(line, "$한글\n", "{sent:?}");
+}
+
+/// The accent of a dead key is drawn at the cursor and is not in the document
+/// UIKit reads (F31 to F34): the next key puts it on its letter, or comes
+/// after it, or takes it away.
+#[gpui::test]
+fn an_accent_waits_at_the_cursor_for_the_next_key(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    let open = |desk: &mut Desk<'_>, shown: &str| {
+        desk.update(|this, window, cx| {
+            assert_eq!(this.composition_shown().0, shown);
+            assert_eq!(this.composing_at_terminal(), !shown.is_empty());
+            assert_eq!(this.marked_text_range(window, cx), None);
+            let end = this.text_length_utf16(window, cx).unwrap_or_default();
+            let text = this.text_for_range(0..end, &mut None, window, cx);
+            assert!(!text.unwrap_or_default().contains('´'), "UIKit reads it");
+        });
+    };
+    desk.press("$");
+    desk.accent("'", "´");
+    open(&mut desk, "´");
+    assert_eq!(desk.received(), ["w1:p1:$"], "it has not been typed");
+    desk.press_with_text("e", "é");
+    open(&mut desk, "");
+    desk.accent("'", "´");
+    desk.press("left");
+    desk.accent("'", "´");
+    desk.press("backspace");
+    open(&mut desk, "");
+    desk.press("a");
+    assert_eq!(
+        desk.received(),
+        ["é", "´", "Left", "a"].map(|e| format!("w1:p1:{e}"))
+    );
 }

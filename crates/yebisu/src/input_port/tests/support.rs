@@ -1,5 +1,5 @@
 //! A person, UIKit and the host around one window.
-use crate::{app::Smoke, live::Live, mock_peer};
+use crate::{app::Smoke, input_port::native::View, live::Live, mock_peer};
 use gpui::{
     Entity, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     PlatformInput, TestAppContext, VisualTestContext, point, px, size,
@@ -208,6 +208,59 @@ impl Desk<'_> {
             let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
             assert!(result.propagate, "the app typed {key} itself");
         });
+    }
+    /// A dead key of a hardware keyboard as UIKit handles it: the app is
+    /// asked, UIKit marks the accent inside the press, and the app hears of
+    /// the release.
+    pub(crate) fn accent(&mut self, key: &str, accent: &str) {
+        self.view.update(self.cx, |this, _| {
+            this.shell.fit.hardware_keyboard_attached = true;
+        });
+        self.keys_down(1);
+        self.dead_key(key);
+        self.mark(accent);
+        self.release(key);
+    }
+    /// How many keys UIKit's view knows to be down.
+    fn keys_down(&mut self, keyed: usize) {
+        self.view.update(self.cx, |this, _| {
+            this.input_port.view = Some(View {
+                responder: true,
+                keyed,
+                complete: true,
+            });
+        });
+    }
+    fn release(&mut self, key: &str) {
+        self.keys_down(0);
+        let keystroke = Keystroke {
+            key: key.into(),
+            key_char: None,
+            modifiers: Modifiers::default(),
+        };
+        self.cx.update(|window, cx| {
+            window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+        });
+        self.cx.run_until_parked();
+    }
+    /// A press whose text is not what the key types alone, as after a dead
+    /// key, when UIKit puts the accent on the letter.
+    pub(crate) fn press_with_text(&mut self, key: &str, text: &str) {
+        self.keys_down(1);
+        let event = KeyDownEvent {
+            keystroke: Keystroke {
+                key: key.into(),
+                key_char: Some(text.into()),
+                modifiers: Modifiers::default(),
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        self.cx.update(|window, cx| {
+            let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
+            assert!(!result.propagate, "UIKit got {key} for an accent it lost");
+        });
+        self.release(key);
     }
     /// Text UIKit has and does not say before the app makes it: the end of a
     /// composition whose place is about to go, or a key it was given.
