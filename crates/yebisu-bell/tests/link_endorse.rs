@@ -101,6 +101,7 @@ async fn one_signature_lets_a_new_device_in_everywhere() {
     fleet.satellites[1].start();
     accepted(&fleet.satellites[1], fleet.phone.device).await;
     for site in &fleet.satellites {
+        http_support::eventually("its line", || !enrolled(site).is_empty()).await;
         assert_eq!(
             enrolled(site),
             [(json!(fleet.phone.device), json!(phone.device))]
@@ -176,13 +177,13 @@ async fn a_watch_comes_with_its_phone() {
     vouch(&fleet.phone, &other).await;
     accepted(mini, watch.device).await;
     let by = |device, by| (json!(device), json!(by));
-    assert_eq!(
-        enrolled(mini),
-        [
-            by(other.device, fleet.phone.device),
-            by(watch.device, other.device)
-        ]
-    );
+    let both = [
+        by(other.device, fleet.phone.device),
+        by(watch.device, other.device),
+    ];
+    // The status is a moment ahead of the record.
+    http_support::eventually("two lines", || enrolled(mini).len() >= both.len()).await;
+    assert_eq!(enrolled(mini), both);
     let agent = tokio::spawn(finishing(Asking::new(&mini.host.state(), "echo one")));
     let card = fleet.card("echo one").await;
     let answer = press(&watch, &card, "deny", 1);
