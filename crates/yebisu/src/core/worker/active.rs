@@ -724,6 +724,7 @@ pub(in crate::core) fn retain_fixture(
         active: workspace.active,
         doc_view: workspace.doc_view.clone(),
         doc_panes: workspace.doc_panes.clone(),
+        agents: workspace.agents.clone(),
         migrated: workspace.migrated,
         ..Workspace::default()
     };

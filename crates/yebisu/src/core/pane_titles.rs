@@ -1,5 +1,6 @@
-//! The names people gave the panes of a session: the pane's own in the
-//! shared document first, then the terminal's in the core.
+//! What a session's lists say about one pane beyond its status: an agent
+//! that can go on after a restart, and the names people gave it, the pane's
+//! own in the shared document first, then the terminal's in the core.
 use super::{DocRows, Session, SessionInfo};
 use std::collections::BTreeMap;
 
@@ -16,6 +17,15 @@ impl SessionInfo {
 }
 
 impl Session {
+    /// The agent a restart of the host ended in terminal `address`.
+    pub(crate) fn resume_offer(&self, address: &str) -> Option<super::resume::Offer> {
+        self.statuses.offer(address)
+    }
+
+    pub(crate) fn forget_resume_offer(&self, address: &str) {
+        self.statuses.forget_offer(address);
+    }
+
     /// The name each pane was given, by its terminal, as of the drawn epoch.
     pub(crate) fn given_names(&self, viewed_epoch: u64) -> BTreeMap<String, String> {
         let mut names = self.names();

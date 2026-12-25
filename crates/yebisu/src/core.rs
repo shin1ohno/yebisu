@@ -121,6 +121,7 @@ mod regression_tests;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) mod remote;
 pub(crate) mod remote_core;
+pub(crate) mod resume;
 mod running;
 pub(crate) mod running_only;
 #[cfg(all(test, unix))]

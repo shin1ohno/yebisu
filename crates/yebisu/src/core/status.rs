@@ -8,7 +8,10 @@
 //! dirty so the UI draws again, and the UI reads the list from the session.
 //! The poll stops when its guard drops (the worker returned) or the session
 //! is dropped, and the guard joins it within `JOIN_BOUND`.
-use super::kin::Facts;
+use super::{
+    kin::Facts,
+    resume::{Agents, Offer},
+};
 use crate::{live::Live, shell::herdr2_frame::CoreStatus};
 use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::{
@@ -129,9 +132,19 @@ pub(crate) struct StatusMailbox {
     busy: Arc<Mutex<Option<Vec<String>>>>,
     /// The processes and views of the same list, kept and cleared together.
     listing: Arc<Mutex<Listing>>,
-    /// The last list described a terminal in a new way (`kin::Facts`), which
+    /// The last list described a terminal in a new way (`kin::Facts`), or
+    /// offers another agent (`resume.rs`), which
     /// the next `publish` reports as a change even with the same statuses.
     described: Arc<AtomicBool>,
+    /// The agents remembered through a restart of the host; a failed list
+    /// clears none.
+    agents: Arc<Mutex<Remembered>>,
+}
+
+#[derive(Default)]
+struct Remembered {
+    agents: Agents,
+    offers: BTreeMap<String, Offer>,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -214,6 +227,46 @@ impl Listing {
 }
 
 impl StatusMailbox {
+    fn remembered(&self) -> std::sync::MutexGuard<'_, Remembered> {
+        self.agents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds the agents the layout file remembers.
+    pub(super) fn remember(&self, saved: &Agents) {
+        self.remembered().agents.merge(saved);
+    }
+
+    /// Brings `saved` up to date; true when it was not.
+    pub(super) fn agents_into(&self, saved: &mut Agents) -> bool {
+        let now = &self.remembered().agents;
+        let changed = now != saved;
+        if changed {
+            saved.clone_from(now);
+        }
+        changed
+    }
+
+    /// The agent a restart ended in terminal `address`.
+    pub(crate) fn offer(&self, address: &str) -> Option<Offer> {
+        self.remembered().offers.get(address).cloned()
+    }
+
+    /// The user went on with it, or does not want to.
+    pub(crate) fn forget_offer(&self, address: &str) {
+        let mut remembered = self.remembered();
+        remembered.offers.remove(address);
+        remembered.agents.forget(address);
+    }
+
+    /// Takes a test's list as the poll takes the core's.
+    #[cfg(test)]
+    pub(crate) fn note_list(&self, terminals: serde_json::Value) {
+        let terminals: Vec<Terminal> =
+            serde_json::from_value(terminals).unwrap_or_else(|e| panic!("terminals: {e}"));
+        let statuses = self.note(Instant::now(), &terminals, ("", ""));
+        self.publish(statuses);
+    }
+
     /// Names each of `tabs` after its first terminal as listed last; true
     /// when a name changed. A terminal not listed keeps its tab's name.
     pub(super) fn label(&self, tabs: &mut [super::store::Tab]) -> bool {
@@ -332,6 +385,13 @@ impl StatusMailbox {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(super::running::busy(terminals));
         let facts = Arc::new(super::kin::facts(terminals, own));
+        let offered = {
+            let mut remembered = self.remembered();
+            let offers = remembered.agents.take(terminals);
+            let changed = offers != remembered.offers;
+            remembered.offers = offers;
+            changed
+        };
         let mut listing = self.listing.lock().unwrap_or_else(PoisonError::into_inner);
         listing.pids = terminals
             .iter()
@@ -352,7 +412,7 @@ impl StatusMailbox {
             .collect();
         listing.asked = Some(asked);
         listing.serial += 1;
-        if listing.facts != facts {
+        if offered || listing.facts != facts {
             self.described.store(true, Ordering::Release);
         }
         listing.facts = facts;

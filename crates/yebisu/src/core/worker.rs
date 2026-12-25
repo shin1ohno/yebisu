@@ -119,6 +119,7 @@ pub(super) fn run(
     let mut workspace = store::open_workspace(root.as_deref(), &host, &name)?;
     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
     let mut gate = active::make_gate(&workspace, &qa, resumed)?;
+    listing.remember(&workspace.agents);
     if workspace.created == 0 {
         workspace.created = store::milliseconds(std::time::SystemTime::now());
     }
@@ -277,6 +278,7 @@ pub(super) fn run(
             refresh(&mut sessions, &name, &workspace, &doc);
             rows_changed = true;
         }
+        persist |= !qa_active && listing.agents_into(&mut workspace.agents);
         // #144 D5: the iPad's saved `default` tabs move in once.
         if doc.migration_due(&workspace) {
             let backup = || store::backup_once(root.as_deref(), &host);

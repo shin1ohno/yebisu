@@ -77,10 +77,10 @@ pub(crate) fn words(line: &str) -> Option<Vec<String>> {
     quote.is_none().then_some(words)
 }
 
-/// `argv` as a line that `words` reads back.
+/// `argv` as a line that `words`, or a shell, reads back.
 pub(crate) fn line(argv: &[String]) -> String {
     let word = |word: &String| {
-        let plain = |c: char| !c.is_whitespace() && !matches!(c, '\'' | '"' | '\\');
+        let plain = |c: char| c.is_alphanumeric() || "-_./:=@%+,".contains(c);
         if !word.is_empty() && word.chars().all(plain) {
             word.clone()
         } else {

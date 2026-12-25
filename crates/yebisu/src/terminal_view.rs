@@ -709,6 +709,7 @@ impl Smoke {
                     .child(self.terminal_wheel_canvas(cx))
                     .child(self.pane_grip_layer(cx))
                     .children(self.render_other_panes())
+                    .children(self.render_resume_offer(cx))
                     .children(self.jump_to_bottom_buttons(cx))
                     .children(self.loading_notice(cx))
                     .children(self.render_terminal_empty_state(cx))

@@ -615,6 +615,7 @@ impl DocTabs {
             tabs,
             active,
             doc_panes,
+            agents: workspace.agents.clone(),
             doc_view: workspace.doc_view.clone(),
             migrated: workspace.migrated,
             ..Workspace::default()
