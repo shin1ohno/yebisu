@@ -73,6 +73,14 @@ class XcodeSelectionTests(unittest.TestCase):
                 self.assertIn("xcrun --sdk iphoneos --show-sdk-version", step)
                 self.assertNotIn("continue-on-error", step)
 
+    def test_the_phone_app_is_also_built_for_devices(self):
+        # Its keys, App Group and push service are left out of a build for the Simulator.
+        steps = re.split(r"^      - ", job(PHONE, "app"), flags=re.M)
+        builds = [step for step in steps if "-scheme YebisuPhone" in step]
+        self.assertEqual(len(builds), 2, "one for the Simulator, one for devices")
+        self.assertIn("'generic/platform=iOS'", builds[1])
+        self.assertIn("-configuration Release", builds[1])
+
     def run_gate(self, sdk):
         script = gate_script(job(CI, "check-ios"))
         with tempfile.TemporaryDirectory() as tmp:

@@ -87,6 +87,15 @@ jobs:
           xcodebuild -project phone/*.xcodeproj -scheme YebisuPhone \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/phone" \
             CODE_SIGNING_ALLOWED=NO -quiet build
+      # What matters on a device is left out of a build for the Simulator: the keys of
+      # the Secure Enclave, the App Group, the push service. This also builds the
+      # watch app for its 32-bit watches. Nothing is signed here.
+      - name: Build the apps for devices
+        if: hashFiles('phone/project.yml') != ''
+        run: |
+          xcodebuild -project phone/*.xcodeproj -scheme YebisuPhone -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/phone-device" \
+            CODE_SIGNING_ALLOWED=NO -quiet build
   # The host program runs on Linux and macOS hosts; both have their own process
   # and service interfaces, and the iOS lint leaves it out.
   bell:
