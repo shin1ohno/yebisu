@@ -16,11 +16,13 @@
 use std::collections::VecDeque;
 
 use crate::{
+    accent::Accent,
     document::Document,
     effect::{Effect, Item, Keymap, Why},
     key::{Mods, Stroke},
     outbox::{Outbox, refuse},
     press::{Claim, Held},
+    syllable::ends_in_syllable,
     world::{Arrival, Dest, FieldId, LayerId, Place, Quiet, Slot, World},
 };
 
@@ -45,6 +47,8 @@ pub(crate) struct Awaited<T> {
     pub age: Age,
     /// It repeats a key whose place was left: its text goes nowhere.
     pub muted: bool,
+    /// A Delete. What it does shows by what UIKit takes back.
+    pub delete: bool,
 }
 
 /// A composition whose place changed while a hardware press may still add
@@ -117,6 +121,8 @@ pub(crate) struct Late<T> {
     pub place: Place<T>,
     pub stroke: Stroke,
     pub lifted: bool,
+    /// It was pressed after a prefix key of the app.
+    pub armed: bool,
     /// How often it repeated while it waited.
     pub repeats: u8,
 }
@@ -168,8 +174,8 @@ pub struct Core<T> {
     pub(crate) left: Option<Place<T>>,
     /// The part of a Korean word that the program has.
     pub(crate) given: String,
-    /// UIKit was given a Delete and has not done anything since.
-    pub(crate) apart: bool,
+    /// The jamo UIKit took back and did not insert again yet.
+    pub(crate) took: String,
     /// UIKit inserted a Korean syllable and can still take it back.
     pub(crate) syllable: bool,
     /// Text came as UIKit was told of a place change, so it can go on with
@@ -178,10 +184,21 @@ pub struct Core<T> {
     pub(crate) outbox: Outbox<T>,
     /// Modifiers tapped on the key band, for the next key.
     pub(crate) latch: Mods,
+    /// UIKit still marks an accent that is over here.
+    pub(crate) marked_over: bool,
+    /// The accent of a dead key that waits for the next key.
+    pub(crate) accent: Option<Accent<T>>,
     /// UIKit holds a dead key; the next key is its too.
     pub(crate) dead: bool,
     pub(crate) native: Native,
-    /// A hardware key went down since the call before.
+    /// A key went down while text was marked: UIKit has it, and the app was
+    /// not told which it was.
+    pub(crate) hidden: bool,
+    /// A key went down that the app did not get yet: on a Mac herdr-uikit
+    /// keeps a Control chord behind typed text. With the place it went down
+    /// in, once that was left.
+    pub(crate) owed: Option<Option<Place<T>>>,
+    /// A hardware key went down since the call before, and the app gets it.
     pub(crate) pressed: bool,
     /// What the hardware key that UIKit types now has typed last.
     pub(crate) typing: Option<Typed>,
@@ -221,10 +238,14 @@ impl<T> Default for Core<T> {
             retell: false,
             syllable: false,
             given: String::new(),
-            apart: false,
+            took: String::new(),
             outbox: Outbox::default(),
             latch: Mods::NONE,
+            marked_over: false,
+            accent: None,
             dead: false,
+            hidden: false,
+            owed: None,
             pressed: false,
             native: Native::default(),
             typing: None,
@@ -348,6 +369,11 @@ impl<T: Clone + PartialEq> Core<T> {
         if self.place == expected {
             self.place = known();
         }
+        if let Some(accent) = &mut self.accent
+            && accent.place == expected
+        {
+            accent.place = known();
+        }
         for awaited in &mut self.awaited {
             if awaited.place == expected {
                 awaited.place = known();
@@ -397,10 +423,13 @@ impl<T: Clone + PartialEq> Core<T> {
             return;
         }
         let old = std::mem::replace(&mut self.place, next);
+        if let Some(owed) = &mut self.owed {
+            owed.get_or_insert_with(|| old.clone());
+        }
         // The composition goes with its place, not with the press.
         self.ending = None;
         let was_quiet = self.left.is_none();
-        if (self.busy || self.syllable) && self.world.options.arrival == Arrival::AnyTime {
+        if self.syllable || (self.busy && self.world.options.arrival == Arrival::AnyTime) {
             self.left.get_or_insert_with(|| old.clone());
         }
         self.let_go(&old);
@@ -460,6 +489,47 @@ impl<T: Clone + PartialEq> Core<T> {
         self.remember(&text);
     }
 
+    /// The left composition is over. Keys that were pressed in its place
+    /// before the text came are for it, as they are in a composition here.
+    fn end_leaving<C>(&mut self, out: &mut Out<T, C>) {
+        while let Some(leaving) = &mut self.leaving
+            && !leaving.text.is_empty()
+            && !ends_in_syllable(&leaving.text)
+            && let Some(late) = self.late.front()
+            && late.place == leaving.owner
+        {
+            let key = late.stroke.key.as_str();
+            if late.stroke.interrupts() && matches!(leaving.owner, Place::Terminal(_)) {
+                // The program is to get it as well.
+                let text = std::mem::take(&mut leaving.text);
+                self.leaving = None;
+                self.remember(&text);
+                break;
+            }
+            if !late.stroke.edits() {
+                break;
+            }
+            let ends = match key {
+                "backspace" => {
+                    leaving.text.pop();
+                    false
+                }
+                "escape" => {
+                    let text = std::mem::take(&mut leaving.text);
+                    self.leaving = None;
+                    self.remember(&text);
+                    true
+                }
+                _ => true,
+            };
+            self.late.pop_front();
+            if ends {
+                break;
+            }
+        }
+        self.settle(None, out);
+    }
+
     /// `place` gets composed text that is over.
     pub(crate) fn hand_over<C>(&mut self, place: &Place<T>, text: &str, out: &mut Out<T, C>) {
         match place {
@@ -471,6 +541,15 @@ impl<T: Clone + PartialEq> Core<T> {
             Place::Field(id) => self.commit_in_field(*id, text, out),
             Place::Nowhere => {}
         }
+    }
+
+    /// Types `text` in `place`, which need not show the cursor.
+    pub(crate) fn type_at<C>(&mut self, place: &Place<T>, text: &str, out: &mut Out<T, C>) {
+        match place {
+            Place::Field(id) => self.insert_in_field(*id, None, text, out),
+            _ => self.hand_over(place, text, out),
+        }
+        self.outbox.flush(&self.world, out);
     }
 
     /// UIKit may still say `text`, which is over here.
@@ -508,7 +587,7 @@ impl<T: Clone + PartialEq> Core<T> {
             || !self.late.is_empty()
             || self.ending.is_some()
             || self.left.is_some()
-            || (self.retell && !self.composing())
+            || ((self.retell || self.marked_over) && !self.composing())
             || self.owes_deletes()
             || self.muted_up.is_some()
             || echo == Some(true)
@@ -544,10 +623,21 @@ impl<T: Clone + PartialEq> Core<T> {
         let delivered = app == Quiet::Delivered;
         let told = app != Quiet::Ran;
         let over = |age: Age| delivered || age == Age::Marked;
+        let idle: Vec<_> = self
+            .awaited
+            .iter()
+            .filter(|one| one.delete && over(one.age))
+            .map(|one| one.place.clone())
+            .collect();
         self.awaited.retain(|awaited| !over(awaited.age));
-        self.apart &= !told;
+        self.took.clear();
+        self.hidden &= !delivered;
+        for place in idle {
+            self.delete_anyway(place, keys, &mut out);
+        }
         let changed = self.left.take().is_some() || self.retell;
         self.retell = changed && (!told || self.said);
+        self.marked_over &= !told || self.said;
         if delivered || !self.composing() {
             self.busy = false;
         }
@@ -571,7 +661,7 @@ impl<T: Clone + PartialEq> Core<T> {
             .as_ref()
             .is_some_and(|leaving| told || over(leaving.age))
         {
-            self.settle(None, &mut out);
+            self.end_leaving(&mut out);
         }
         if told && !self.said {
             // It had nothing to deliver, and then telling it ends its
@@ -613,6 +703,9 @@ impl<T: Clone + PartialEq> Core<T> {
         self.said = false;
         !self.composing()
             || self.ending.is_some()
+            // A key that waits ends the composition, and UIKit can have more
+            // of it than was announced.
+            || !self.late.is_empty()
             || self.awaited.iter().any(|one| one.age == Age::Marked)
     }
 
@@ -653,7 +746,16 @@ impl<T: Clone + PartialEq> Core<T> {
             // Whatever is marked next, a key had a part in it.
             self.rest.clear();
         }
-        self.pressed = native.keys_down > self.native.keys_down;
+        // A key that goes down while text is marked is UIKit's.
+        let marks = self
+            .document()
+            .is_some_and(|document| document.marked().is_some());
+        let pressed = native.keys_down > self.native.keys_down;
+        self.pressed = pressed && !marks;
+        self.hidden |= pressed && marks;
+        if pressed && self.world.options.arrival == Arrival::NextTurn {
+            self.owed = Some(None);
+        }
         self.native = native;
         if !native.responder {
             if self.has_open_word() {
@@ -751,6 +853,9 @@ impl<T: Clone + PartialEq> Core<T> {
         let mut text = self.waiting().0.to_owned();
         if let Some(leaving) = &self.leaving {
             text.push_str(&leaving.text);
+        }
+        if let Some(accent) = &self.accent {
+            text.push_str(&accent.text);
         }
         for late in &self.late {
             let stroke = &late.stroke;

@@ -357,7 +357,7 @@ impl Machine for Legacy {
     }
     /// actions/herdr_keys/ime.rs:154-157 and gpui input.rs:297-300: a field
     /// that takes text lets the input source see a printable key first.
-    fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
+    fn ime_press(&mut self, app: &App, _: bool) -> (bool, Vec<Out>) {
         (self.accepts(app), Vec::new())
     }
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out> {

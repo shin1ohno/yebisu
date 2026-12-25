@@ -206,8 +206,8 @@ impl Machine for Recorded {
         self.add(json!({"call": "key_up", "key": key}), app, &out);
         out
     }
-    fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>) {
-        let (first, out) = self.legacy.ime_press(app);
+    fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>) {
+        let (first, out) = self.legacy.ime_press(app, alt);
         self.add(json!({"call": "ime_press", "first": first}), app, &out);
         (first, out)
     }

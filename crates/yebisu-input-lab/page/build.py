@@ -1,47 +1,201 @@
 #!/usr/bin/env python3
 """Builds lab.js and data.js of the public page.
 
-usage: build.py WASM NEW.json OLD.json STATUS.json
+usage: build.py WASM --new FILE... --old FILE... [--mac FILE...]
+
+WASM is the lab for wasm32-unknown-unknown. The files are records of `sweep`,
+one or many: the artifacts of .github/workflows/input-search.yml hold one for
+each surface, `ipad-*.json` for --new and `mac-*.json` for --mac. --old is a
+sweep of the port of 2c5fd08.
 """
+import argparse
 import base64
+from itertools import combinations
 import json
 from pathlib import Path
+import re
 import sys
 
 HERE = Path(__file__).resolve().parent
-GROUPS = {'Held': '押しっぱなし', 'Keys': '制御キー', 'Accent': 'アクセント', 'Compose': '変換', 'Soft': '画面のキーボード',
+LAB = HERE.parent
+FACTS = LAB.parents[1] / 'docs/uikit-facts.md'
+
+GROUPS = {'Held': '押しっぱなし', 'Keys': '制御キー', 'Accent': 'アクセント', 'Compose': '変換', 'Korean': '韓国語', 'Soft': '画面のキーボード',
           'Band': '補助キー列', 'Responder': '受け手の交代', 'Paste': '貼り付け', 'Menu': 'メニュー', 'Switch': 'タブ切替',
           'Host': 'ホストの都合', 'Connection': '切断・背面'}
-SURFACES = ['find', 'palette', 'search', 'hosts', 'forward', 'new-space', 'rename', 'settings']
+# On a Mac the lab has no software keyboard and no recording of Korean, so a
+# search with these finds nothing of its own (choices.rs).
+NOT_ON_A_MAC = {'Korean', 'Soft', 'Band'}
+SURFACES = {'find': '検索', 'palette': 'コマンド', 'search': 'サイドバー検索', 'hosts': 'ホスト追加', 'forward': 'ポート転送',
+            'new-space': '新しいスペース', 'rename': '名前の変更', 'settings': '設定'}
 KINDS = {
-    'key-letter': '文字キーを押す', 'key-second-letter': '前のキーを離す前に次の文字', 'key-accent': 'アクセントのキー', 'key-return': 'Return', 'key-escape': 'Escape', 'key-delete': '削除キー',
-    'key-arrow': '矢印キー', 'key-interrupt': 'Ctrl-C', 'key-control': 'Ctrl+文字', 'key-shortcut': 'アプリの ⌘ 操作', 'key-paste': '⌘V',
-    'key-repeat': '押しっぱなしの繰り返し', 'key-up': 'キーを離す', 'soft-letter': '画面のキーボードの文字', 'soft-return': '画面の改行キー',
-    'soft-delete': '画面の削除キー', 'band-control': '補助キー列の ctrl', 'band-escape': '補助キー列の esc', 'dictate': '音声入力',
-    'hide-keyboard': 'キーボードを隠す', 'switch-source': '入力言語の切替', 'compose-accept': '変換の確定', 'compose-accept-part': '変換の一部だけ確定', 'compose-accept-twice': '確定が二度届く',
-    'compose-abandon': '変換の取り消し', 'late-callback': 'UIKit の遅い応答', 'text-changed-told': 'UIKit が変更を知る', 'responder-gained': '入力の受け手になる',
-    'responder-lost': '入力の受け手を外れる', 'surface-open': '画面を開く', 'surface-close': '画面を閉じる', 'field-tap': '入力欄をタップ',
-    'terminal-tap': '端末をタップ', 'menu-open': 'メニューを開く', 'menu-close': 'メニューを閉じる', 'paste-ready': '貼り付けの準備完了',
-    'paste-failed': '貼り付けの失敗', 'switch-asked': 'タブ切替を頼む', 'switch-answered': '切替の応答', 'switch-failed': '切替を断られる',
-    'remote-focus': '他から切り替わる', 'popup-open': 'ポップアップが出る', 'popup-close': 'ポップアップが消える', 'resize': 'サイズ変更',
-    'late-frame': '遅れて届く描画', 'disconnect': '切断', 'redial': 'つなぎ直し', 'background': '別のアプリへ', 'foreground': '戻る',
-    'switch-host': 'ホストの切替'}
+    # keep-sorted start
+    'asked-for-quiet': 'UIKit に残りの文字を出させる',
+    'background': '別のアプリへ',
+    'band-control': '補助キー列の ctrl',
+    'band-escape': '補助キー列の esc',
+    'compose-abandon': '変換の取り消し',
+    'compose-accept': '変換の確定',
+    'compose-accept-part': '変換の一部だけ確定',
+    'compose-accept-twice': '確定が二度届く',
+    'compose-again': '候補の更新で同じ文字が届き直す',
+    'dictate': '音声入力',
+    'disconnect': '切断',
+    'field-tap': '入力欄をタップ',
+    'foreground': '戻る',
+    'hide-keyboard': 'キーボードを隠す',
+    'key-accent': 'アクセントのキー',
+    'key-arrow': '矢印キー',
+    'key-control': 'Ctrl+文字',
+    'key-delete': '削除キー',
+    'key-escape': 'Escape',
+    'key-interrupt': 'Ctrl-C',
+    'key-letter': '文字キーを押す',
+    'key-paste': '⌘V',
+    'key-repeat': '押しっぱなしの繰り返し',
+    'key-return': 'Return',
+    'key-second-letter': '前のキーを離す前に次の文字',
+    'key-shortcut': 'アプリの ⌘ 操作',
+    'key-up': 'キーを離す',
+    'late-callback': 'キーの文字が後から届く',
+    'late-frame': '遅れて届く描画',
+    'menu-close': 'メニューを閉じる',
+    'menu-open': 'メニューを開く',
+    'paste-failed': '貼り付けの失敗',
+    'paste-ready': '貼り付けの準備完了',
+    'popup-close': 'ポップアップが消える',
+    'popup-open': 'ポップアップが出る',
+    'redial': 'つなぎ直し',
+    'remote-focus': '他から切り替わる',
+    'report-all': 'プログラムがキーを離した合図を求める',
+    'resize': 'サイズ変更',
+    'responder-gained': '入力の受け手になる',
+    'responder-lost': '入力の受け手を外れる',
+    'soft-delete': '画面の削除キー',
+    'soft-letter': '画面のキーボードの文字',
+    'soft-return': '画面の改行キー',
+    'surface-close': '画面を閉じる',
+    'surface-open': '画面を開く',
+    'switch-answered': '切替の応答',
+    'switch-asked': 'タブ切替を頼む',
+    'switch-failed': '切替を断られる',
+    'switch-host': 'ホストの切替',
+    'switch-korean': '韓国語への切替',
+    'switch-source': '入力言語の切替',
+    'terminal-tap': '端末をタップ',
+    'text-changed-told': 'UIKit が変更を知る',
+    # keep-sorted end
+}
 SYMPTOMS = {'dead': 'どこにも打てない', 'misrouted': '別の場所に届く', 'lost': '消える', 'doubled': '二重になる', 'wrong-key': '違うキーになる', 'other': 'その他'}
 
 
-def grid(records):
-    rows = []
-    for surface in SURFACES:
-        cells = []
-        for group in GROUPS:
-            here = [one for one in records if one['surface'] == surface and group in one['groups']]
-            cells.append({
-                'states': sum(one['states'] for one in here),
-                'closed': bool(here) and all(one['closed'] for one in here),
-                'faults': sum(sum(one['faults'].values()) for one in here),
-            })
-        rows.append({'surface': surface, 'cells': cells})
-    return rows
+class PageError(Exception):
+    pass
+
+
+def between(text, start, end):
+    """The part of a source file from `start` to the next `end`."""
+    _, found, rest = text.partition(start)
+    if not found:
+        raise PageError(f'the lab has no `{start}` any more')
+    return rest.partition(end)[0]
+
+
+def of_the_lab():
+    """The kinds, groups and surfaces that the lab knows, from its source."""
+    source = {name: (LAB / 'src' / f'{name}.rs').read_text() for name in ('step', 'explore', 'app')}
+    return {
+        'kind': re.findall(r'"([a-z-]+)"', between(source['step'], 'pub fn kind(self)', '\n    }')),
+        'group': re.findall(r'Self::(\w+)', between(source['explore'], 'pub const ALL: [Self;', '];')),
+        'surface': re.findall(r'"([a-z-]+)"', between(source['app'], 'pub const fn name(self)', '\n    }')),
+    }
+
+
+def unnamed(known, records=()):
+    """What the page would have to show and has no Japanese name for."""
+    seen = {what: set(names) for what, names in known.items()}
+    for one in records:
+        seen['kind'].update(one['kinds'])
+        seen['group'].update(one['groups'])
+        seen['surface'].add(one['surface'])
+    names = {'kind': KINDS, 'group': GROUPS, 'surface': SURFACES}
+    return [f'{what} {name} has no name in build.py' for what in names for name in sorted(seen[what] - names[what].keys())]
+
+
+def key(record):
+    return record['surface'], frozenset(record['groups']), record['hardware'], record['tight']
+
+
+def windows(groups, mac):
+    """The windows `sweep` searches for `groups`: with and without a hardware
+    keyboard, and one that the software keyboard fills."""
+    return [(True, False), (False, False), (False, True)] if 'Soft' in groups and not mac else [(True, False)]
+
+
+def load(paths):
+    """The records of all files; none may be there twice."""
+    records = {}
+    for path in paths:
+        for one in json.loads(Path(path).read_text()):
+            if key(one) in records:
+                raise PageError(f'{path}: {one["surface"]} {"+".join(one["groups"])} was in an earlier file')
+            records[key(one)] = one
+    return records
+
+
+def faults(one):
+    return sum(one['faults'].values())
+
+
+def cell(wanted, records):
+    """What came of the searches `wanted`. One that did not run, or that
+    stopped at its limit, leaves the cell open."""
+    here = [records[one] for one in wanted if one in records]
+    closed = sum(one['closed'] for one in here)
+    found = sum(map(faults, here))
+    state = 'none' if not here else 'faults' if found else 'closed' if closed == len(wanted) else 'open'
+    return {'state': state, 'states': sum(one['states'] for one in here), 'closed': closed, 'of': len(wanted), 'faults': found}
+
+
+def atlas(name, records, mac=False):
+    """One map: every surface with every group of events."""
+    groups = [group for group in GROUPS if not (mac and group in NOT_ON_A_MAC)]
+    sizes = sorted({len(one['groups']) for one in records.values()})
+    wanted = [
+        (surface, frozenset(picked), *window)
+        for surface in SURFACES for size in sizes for picked in combinations(groups, size) for window in windows(picked, mac)
+    ]
+    records = {one: record for one, record in records.items() if set(record['groups']) <= set(groups)}
+    if strange := records.keys() - set(wanted):
+        raise PageError(f'{name}: {len(strange)} records that `sweep` does not make, such as {sorted(map(str, strange))[0]}')
+    rows = [
+        {'surface': surface, 'cells': [cell([one for one in wanted if one[0] == surface and group in one[1]], records) for group in groups]}
+        for surface in SURFACES
+    ]
+    ran = list(records.values())
+    closed = sum(one['closed'] for one in ran)
+    stopped, missing = len(ran) - closed, len(wanted) - len(ran)
+    found = sum(map(faults, ran))
+    more = '出来事の種類を 1 つずつ加え' if sizes == [1] else f'出来事の種類を {"・".join(map(str, sizes))} つずつ組み合わせ'
+    lead = (f'画面 8 種類それぞれについて、{more}、起こり得る順番を機械がたどります。'
+            f'新しいコアでは {len(ran):,} 通りの探索で延べ {sum(one["states"] for one in ran):,} の状態、{sum(one["steps"] for one in ran):,} の出来事を試しました。'
+            f'文字が消える・二重になる・別の場所に届く・順番が変わる、または打てなくなった状態は {found:,} 件です。')
+    if stopped or missing:
+        lead += f'すべての順番を試し終えた探索は {closed:,} 通りです。'
+        lead += f'{stopped:,} 通りは上限で止まりました。' if stopped else ''
+        lead += f'{missing:,} 通りはまだ動かしていません。' if missing else ''
+    else:
+        lead += 'どの探索も、新しい状態が出なくなるまで、すべての順番を試し終えました。'
+    summary = f'{name}: {len(ran)} of {len(wanted)} searches, {closed} closed, {found} faults'
+    return {'name': name, 'lead': lead, 'groups': [GROUPS[group] for group in groups], 'rows': rows}, summary
+
+
+def against_old(records):
+    """The port of 2c5fd08 does not take syllables back, so its Korean says
+    nothing."""
+    ran = [one for one in records.values() if 'Korean' not in one['groups']]
+    faulty = sum(1 for one in ran if one['faults'])
+    return f'同じ検査を今の版の写しにかけると、韓国語を除く {len(ran)} 通りの探索のうち {faulty} 通りで違反が出ます。'
 
 
 LAYERS = {'core': '入力コア', 'app': 'アプリのつなぎ目', 'none': '製品の不具合ではない'}
@@ -73,53 +227,95 @@ def fix(record):
     return row
 
 
-def sealed(status):
-    rows = json.loads((HERE / 'sealed.json').read_text())['rows']
-    count = {name: sum(row[name] for row in rows) for name in ('all', 'new', 'old')}
-    total = {'name': '合計', **count}
-    return {'lead': status['sealed_lead'].format(**count), 'note': status['sealed_note'], 'rows': [*rows, total]}
+COLUMNS = [('old', '今の版の写し'), ('new', '新しいコア'), ('old_stall', '停止中：写し'), ('new_stall', '停止中：新しいコア')]
 
 
-def main(wasm, new, old, status):
-    data = base64.b64encode(Path(wasm).read_bytes()).decode()
-    (HERE / 'lab.js').write_text(f"const LAB_WASM = '{data}';\n")
-    new = json.loads(Path(new).read_text())
-    old = json.loads(Path(old).read_text())
-    status = json.loads(Path(status).read_text())
+def sealed(rows):
+    """The table of unseen scenarios. A row can lack the counts of the stall;
+    then the total has none either."""
+    columns = [(name, label) for name, label in COLUMNS if any(name in row for row in rows)]
+    total = {'name': '合計'}
+    for name in ('all', *(name for name, _ in columns)):
+        if all(name in row for row in rows):
+            total[name] = sum(row[name] for row in rows)
+    return {'columns': columns, 'rows': [*rows, total]}
+
+
+def recorded(text):
+    """How much of UIKit was recorded and how late its text came."""
+    runs = [int(count) for count in re.findall(r'(\d+) scenarios \|', text)]
+    delay = re.search(r'median (\d+) ms, 95% under (\d+) ms, longest (\d+) ms', text)
+    if not runs or not delay:
+        raise PageError('docs/uikit-facts.md does not say how much was recorded, or its F3 changed')
+    return {'scenarios': sum(runs), 'runs': len(runs), **dict(zip(('median', 'most', 'longest'), delay.groups()))}
+
+
+def filled(value, facts):
+    if isinstance(value, str):
+        return value.format(**facts)
+    if isinstance(value, list):
+        return [filled(one, facts) for one in value]
+    return {name: filled(one, facts) for name, one in value.items()} if isinstance(value, dict) else value
+
+
+def page(new, old, mac=None):
+    """What data.js holds, and a line for each map."""
+    if problems := unnamed(of_the_lab(), [*new.values(), *old.values(), *(mac or {}).values()]):
+        raise PageError('\n'.join(problems))
+    past = json.loads((LAB / 'past-faults.json').read_text())
+    listed = [fix(record) for record in past]
+    parts = [part for record in past if record['layer'] != 'none' for part in (record, *record.get('more', []))]
+    table = sealed(json.loads((HERE / 'sealed.json').read_text())['rows'])
+    facts = {
+        **recorded(FACTS.read_text()),
+        **table['rows'][-1],
+        'caught': sum(row['done'] and row['now'] != NONE for row in listed),
+        'partly': sum('コアの分は' in row['now'] for row in listed),
+        'core_caught': sum(part['status'].startswith('caught') for part in parts),
+        'app_waiting': sum(part['status'] == 'waits for the port' for part in parts),
+    }
+    status = json.loads((HERE / 'status.json').read_text())
+    if 'new_stall' in facts and 'old_stall' in facts:
+        status['sealed_lead'] += status['sealed_stall']
+    del status['sealed_stall']
+    status = filled(status, facts)
+    maps = [atlas('iPad', new), *([atlas('Mac(想定)', mac, mac=True)] if mac else [])]
     kinds = {}
-    for record in new:
+    for record in [*new.values(), *(mac or {}).values()]:
         for kind, count in record['kinds'].items():
             kinds[kind] = kinds.get(kind, 0) + count
-    states = sum(one['states'] for one in new)
-    steps = sum(one['steps'] for one in new)
-    closed = sum(one['closed'] for one in new)
-    faults = sum(sum(one['faults'].values()) for one in new)
-    old_searches = sum(1 for one in old if one['faults'])
-    listed = [fix(record) for record in json.loads((HERE.parent / 'past-faults.json').read_text())]
-    caught = sum(row['done'] and row['now'] != NONE for row in listed)
-    partly = sum('コアの分は' in row['now'] for row in listed)
-    page = {
+    return {
+        'surfaces': SURFACES,
+        'timing': status['timing'],
         'presets': json.loads((HERE / 'presets.json').read_text()),
         'asks': status['asks'],
         'map': {
-            'lead': (f'画面 8 種類それぞれについて、出来事の種類を 2 つずつ組み合わせ、起こり得る順番を機械が全部たどります。'
-                     f'新しいコアでは {len(new)} 通りの探索で延べ {states:,} の状態、{steps:,} の出来事を試し、'
-                     f'消失・重複・誤配送・追い越し・打てない状態は {faults} 件でした。'
-                     f'このうち {closed} 通りは新しい状態が出なくなるまで調べ終え、{len(new) - closed} 通りは上限で打ち切っています。'),
-            'note': (f'数字は、その画面とその種類の出来事を含む探索で現れた状態の延べ数です。青は調べ終えた欄、色なしは打ち切りを含む欄、赤は違反が見つかった欄です。'
-                     f'同じ検査を今の版の写しにかけると、1 種類ずつの探索 {len(old)} 通りのうち {old_searches} 通りで違反が出ます。{status["map_note"]}'),
-            'groups': [{'label': label} for label in GROUPS.values()],
-            'rows': grid(new),
-            'kinds': [[KINDS.get(kind, kind), count] for kind, count in sorted(kinds.items(), key=lambda item: -item[1])],
+            'timings': [one for one, _ in maps],
+            'note': status['map_note'] + against_old(old),
+            'kinds': [[KINDS[kind], count] for kind, count in sorted(kinds.items(), key=lambda item: -item[1])],
         },
-        'fixes': {'lead': status['fixes_lead'].format(caught=caught, partly=partly), 'symptoms': SYMPTOMS, 'list': listed},
-        'sealed': sealed(status),
+        'fixes': {'lead': status['fixes_lead'], 'symptoms': SYMPTOMS, 'list': listed},
+        'sealed': {'lead': status['sealed_lead'], 'note': status['sealed_note'], **table},
         'progress': status['progress'],
         'stamp': status['stamp'],
-    }
-    (HERE / 'data.js').write_text('const DATA = ' + json.dumps(page, ensure_ascii=False) + ';\n')
-    print(f'{len(new)} searches, {closed} closed, {states} states, {steps} steps, {faults} faults; old {old_searches}/{len(old)}')
+    }, [line for _, line in maps]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('wasm', type=Path)
+    for name, wanted in (('new', True), ('old', True), ('mac', False)):
+        parser.add_argument(f'--{name}', nargs='+', type=Path, required=wanted, metavar='FILE')
+    args = parser.parse_args()
+    try:
+        data, lines = page(load(args.new), load(args.old), load(args.mac) if args.mac else None)
+    except PageError as error:
+        sys.exit(f'build.py: {error}')
+    wasm = base64.b64encode(args.wasm.read_bytes()).decode()
+    (HERE / 'lab.js').write_text(f"const LAB_WASM = '{wasm}';\n")
+    (HERE / 'data.js').write_text('const DATA = ' + json.dumps(data, ensure_ascii=False) + ';\n')
+    print('\n'.join(lines))
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:])
+    main()

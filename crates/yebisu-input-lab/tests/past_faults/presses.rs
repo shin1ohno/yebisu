@@ -107,7 +107,8 @@ fn only_the_command(out: Vec<Effect<u8, &'static str>>) {
 /// The lab has no shortcut of two keys, so its order only shows the latch.
 #[test]
 fn f48_a_chord_works_from_every_keyboard() {
-    arrives("F48", 0, &["A:<ctrl-a>", "A:c"]);
+    // The record wants the command to run, and the program to get neither key.
+    arrives("F48", 0, &[]);
     let control_a = Stroke::new("a", Mods::CONTROL);
 
     // The key band, then the software keyboard.

@@ -1,0 +1,169 @@
+# Typing on real UIKit
+
+`crates/yebisu-input-lab` proves the input core against a model of UIKit. This suite plays orders of the same kind
+on UIKit itself: hardware key events in the iPad Simulator, into the real app, connected over SSH to a host that
+writes down every byte its terminals receive. One file of scenarios runs on several builds of the app, and one table
+says, per scenario and language, what arrived where in each build and whether that is what a person expects.
+
+**A Simulator proves nothing about an iPad.** There is no Magic Keyboard, no real Bluetooth timing, no dictation, no
+Mac. A pass here is a reason to try it on a device, not a replacement for that. A failure here is worth more: the
+order can happen.
+
+## Start it
+
+| | |
+|---|---|
+| Both builds, the public suite | Actions, **Real input**, Run workflow, `builds`: `old=2c5fd08 new=HEAD` |
+| One build | `builds`: `new=<commit or branch>` |
+| A file that is in the repository | `suite`: its path |
+| A file that is not | `suite_text`: the whole file as text |
+| Some scenarios only | `only`: parts of their ids, for example `ja.,find` |
+| Without the button | change `scripts/ios/real-input/run.json` (the same three settings) and push to `claude/bold-franklin-h02sqp` or a branch named `real-input/...` |
+
+GitHub offers the button once the workflow is on the default branch. Until then use the last way.
+
+The job summary has the table. The artifact `real-input-table` has it as `table.json` for a page, and
+`real-input-<build>` has the evidence: `results.json`, `host.jsonl` (every byte with its time and connection),
+screenshots of what did not pass, and the logs. A build of one commit is made once and kept in the Actions cache.
+
+On a Mac with Xcode 27.2, xcodegen and Python 3.9 or newer:
+
+```sh
+python3 scripts/ios/real-input/suite.py my-suite.json
+python3 scripts/ios/real-input/test_build.py TREE     # a clean checkout of the commit to test; edits it
+app=$(cd TREE && bash scripts/ios/bundle.sh --package yebisu --bin yebisu | tail -1)
+python3 scripts/guarded.py python3 scripts/ios/real-input/run.py --app "$app" --build old \
+  --suite my-suite.json --out target/real-input/evidence
+```
+
+It makes its own Simulator and deletes it, and it starts its own SSH servers on 127.0.0.1.
+
+## The file
+
+```json
+{
+  "format": 1,
+  "name": "my-suite",
+  "scenarios": [
+    {
+      "id": "ja.find.commit",
+      "about": "A word in Find, then one in the terminal.",
+      "language": "ja",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["open:find", "type:nihon", "key:return", {"field": "find:0", "shows": "にほん"},
+                "close", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["あい"]}}
+    }
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `id` | Lower-case letters, digits, dots and dashes; unique in the file |
+| `about` | One sentence for the reader; may be left out |
+| `language` | `en`, `fr`, `ja` (romaji), `ja-kana`, `zh-pinyin`, `zh-zhuyin`, `ko`; or a list of up to three, the first one in use at the start |
+| `surface` | What the scenario is about, for the table: `terminal`, `find`, `palette`, `search` (of the sidebar), `hosts` (Add host), `new-space`, `forward`, `rename`, `settings` |
+| `host` | `herdr2` (default) or `herdr1`. Find, popups and a focus moved from outside exist on Herdr 1 only |
+| `start` | The tab that is on the screen: `A` (default) or `B` |
+| `pace` | `person` (default): seven keys a second, each held 60 ms; after a touch the scenario goes on when the app shows its effect. `fast`: every key right after the last, and nobody waits for anything |
+| `steps` | What happens, in order |
+| `expect` | What has to be true at the end |
+
+At the start the app is connected to one host with the tabs A and B, and a second host has the terminal `other`.
+Nothing has been typed or touched: the first key must arrive without a tap.
+
+### Steps
+
+The words are those of the lab (`crates/yebisu-input-lab/src/web.rs`), with real letters.
+
+| Step | |
+|---|---|
+| `press:K` `lift:K` | A key goes down, a key comes up |
+| `key:K` | Both |
+| `type:TEXT` | Every character of the text as a key |
+| `switch-source` `switch-source:LANG` | Control-Space until the next, or that, source is in use |
+| `soft:TEXT` `soft-return` `soft-delete` `soft-space` `hide-keyboard` | Touches on the software keyboard |
+| `band-control` | A touch on Control in the band above it |
+| `open:SURFACE` `close` | Opens a surface by touch; closes the one opened last |
+| `tap-field:N` | Touches field N of the open surface |
+| `tap-terminal` `menu` `menu-paste` `menu-gone` | Touches on the terminal and its menu |
+| `clipboard:TEXT` | Somebody copied TEXT in another app |
+| `switch-tab:A` `switch-tab:B` `switch-host` | The other tab, the other host, by touch |
+| `drop` `redial` | The network goes; it comes back and the app connects again |
+| `hold-frames` `frame` | The host draws nothing until `frame` |
+| `remote-focus:B` `popup` `popup-gone` | Somebody else moves the focus; a program opens a popup (Herdr 1) |
+| `output:TEXT` `report-all` | The program in A prints; it asks for every key and its release |
+| `background` `foreground` `resize` | The home screen and back; the iPad is turned |
+| `wait:MS` `settle` | Time passes; until nothing more arrives |
+| `{"field": "find:0", "shows": "abc"}` | Looks at a field now. Fields count from 0 |
+
+A key K is a character on a key cap of the language in use (`n`, `ㅎ`, `ㄋ`, `ぬ`; for French AZERTY `^` is the dead
+circumflex), one of `return escape delete tab space left right up down caps`, or `paste` (Command-V), `interrupt`
+(Control-C), `open:find`, `open:palette`, `open:settings` (the app's shortcuts). `control-`, `option-`, `shift-` and
+`command-` go in front of it. `type:` takes characters only.
+
+The lab's words for what UIKit or the app does by itself (`turn`, `accept`, `told`, `acquire`) are not steps here.
+The check says what to write instead.
+
+### What is expected
+
+`terminals` lists what each terminal received from its first to its last byte: texts, `{"key": "return"}` and
+`{"paste": "..."}`, named as in the steps. `A`, `B`, `popup` and `other` are the names. **A terminal that is not
+listed must receive nothing**, so text in the wrong place always fails. `fields` lists fields that are open at the
+end, like the check in between: `{"find:0": "abc"}`.
+
+Write what a person expects who looks at the screen. The file knows nothing of the inside of the app.
+
+A file is checked completely before anything runs; every mistake is named with its scenario and step.
+
+## Results
+
+| | |
+|---|---|
+| pass | Everything as expected |
+| **FAIL** | Something was lost, doubled or somewhere else, in both tries |
+| **FAIL** (one of two tries) | It happened once in two tries: the order decides, or the machine stalled |
+| not driven | A touch found no control, or the app never got as far. It says nothing about the input |
+| not played | The job's time was over |
+
+What did not pass is played a second time, from a fresh start of the app.
+
+## How it works
+
+| File in `scripts/ios/real-input` | |
+|---|---|
+| `suite.py` | The format and its check |
+| `run.py`, `play.py` | Plays a file; carries out the steps of one scenario |
+| `keyboard.py`, `layouts.py` | Keys, their timing, and which key types what in a language. The events go through CoreSimulator (`uikit-probe/hid/simkeys.m`), key-down and key-up apart |
+| `bench.py`, `ui/` | The Simulator, the app's saved state, and a UI test that touches and reads |
+| `screen.py` | Which controls open, close and switch what. The only file that knows a build's screens |
+| `fixture_host.py`, `core_wire.py` | The host with Herdr 2, played by this program |
+| `herdr1_host.py`, `herdr1_wire.py` | The host with Herdr 1 |
+| `sshd.py`, `relay.py`, `gate.py` | The Mac's own sshd on 127.0.0.1, which runs nothing but the relay; and the network that `drop` cuts |
+| `received.py`, `table.py` | Bytes into keys and texts; results into the table |
+| `test_build.py` | What a test build adds to a commit |
+| `plan.py`, `run.json` | What a run of the workflow does |
+
+The app is not told that this is a test beyond three environment variables. It reads its saved hosts, opens the last
+connection as after any launch, and reaches the host over its own SSH client with its own device key and pinned host
+key. On Herdr 2 the bytes are those the core would write to the program's PTY. Herdr 1 takes keys by name; there the
+bytes are what Herdr writes for a program without a keyboard protocol.
+
+`test_build.py` adds to a commit, and refuses a tree it does not fit: the saved connection opens although the QA layer
+is on, `qa.state` gets `texts`, and some controls get QA identifiers. It does not touch the code that takes keys or
+text. A tree that mentions `YEBISU_REAL_INPUT` is taken as it is, and has to bring the same itself:
+
+- a launch with `YEBISU_REAL_INPUT` in the environment opens the saved connection (`launch_restore.rs`);
+- `qa.state` has `texts`: per open surface the texts of its fields, a composition included, named `find`, `palette`,
+  `add-host`, `forward`, `settings`, and `search` and `rename` if they are not UIKit's own fields any more;
+- the identifiers in `screen.py`.
+
+## What it cannot do
+
+- A Magic Keyboard, Bluetooth, a Mac: other timing, and on a Mac another way for text to arrive.
+- Dictation, press-and-hold accents and the character picker: nothing in the Simulator starts them.
+- The exact turn of UIKit's run loop between two events. A scenario gives an order and a pace; the lab gives every
+  order. A pass means that this order came out right at this speed.
+- A paste that fails, and a host that refuses a switch.

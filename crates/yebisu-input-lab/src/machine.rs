@@ -52,9 +52,13 @@ pub enum Did {
     /// Return and Escape in a field, told to the surface.
     Submit(Surface, u8),
     Cancel(Surface, u8),
+    /// Tab went to this field, and selected its text.
+    Focus(Surface, u8),
     /// A shortcut of the app.
     Open(Surface),
     Close,
+    /// The letter after the prefix key.
+    Chord,
 }
 
 /// What came of `Out::Replace`.
@@ -88,7 +92,8 @@ pub trait Machine: Clone + Eq + Hash + Send {
         Vec::new()
     }
     /// Whether a printable press goes to the input source first.
-    fn ime_press(&mut self, app: &App) -> (bool, Vec<Out>);
+    /// `alt`: Option is down.
+    fn ime_press(&mut self, app: &App, alt: bool) -> (bool, Vec<Out>);
     /// `whole`: UIKit names the marked range, as when it unmarks.
     fn insert(&mut self, app: &App, whole: bool, text: &str) -> Vec<Out>;
     fn mark(&mut self, app: &App, text: &str) -> Vec<Out>;
@@ -99,6 +104,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
     /// The text UIKit reads before the caret.
     fn before_caret(&self, _app: &App) -> String {
         String::new()
+    }
+    /// The accent of a dead key waits for the next key.
+    fn accent_waits(&self) -> bool {
+        false
     }
     /// Text at the terminal that waits and is not marked.
     fn waiting(&self) -> String {

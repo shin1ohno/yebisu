@@ -22,19 +22,22 @@ pub enum Fault {
     Raw,
     /// The program was told of a press and never of its release.
     Stuck,
+    /// Something typed can no longer arrive, and the person was not told.
+    Silent,
     /// Typing does nothing until the terminal is tapped, or the software
     /// keyboard closed although a cursor is shown.
     Dead,
 }
 
 impl Fault {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Lost,
         Self::Doubled,
         Self::Misrouted,
         Self::Overtaken,
         Self::Raw,
         Self::Stuck,
+        Self::Silent,
         Self::Dead,
     ];
     pub const fn name(self) -> &'static str {
@@ -45,6 +48,7 @@ impl Fault {
             Self::Overtaken => "overtaken",
             Self::Raw => "raw",
             Self::Stuck => "stuck",
+            Self::Silent => "silent",
             Self::Dead => "dead",
         }
     }
@@ -97,11 +101,17 @@ pub struct Ghost {
     pub owed: Vec<Owed>,
     /// What the app has to be told of a key.
     pub due: Vec<Due>,
+    /// Something typed has no terminal any more, and nothing was said yet.
+    pub unsaid: bool,
+    /// A refusal was said in this step.
+    pub said: bool,
     /// The program wants releases now.
     pub asks: bool,
     /// Fields in which an arrow moved the caret: what is typed next stands
     /// anywhere.
     pub moved: Vec<Spot>,
+    /// A field whose text is selected: what is typed next takes its place.
+    pub selected: Vec<Spot>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -131,11 +141,19 @@ pub struct Way<'a> {
     pub quiet: bool,
     /// Something waits for a terminal: its frame, an answer, a paste.
     pub waits: bool,
+    /// Control keys whose turn has not come: they act where the cursor is
+    /// then.
+    pub chords: &'a [&'static str],
     /// The names of the hardware keys that are down.
     pub down: &'a [&'static str],
     /// The input code is held to the new contract (`Machine::strict`).
     pub strict: bool,
+    /// An accent waits for the next key.
+    pub dead: bool,
 }
+
+/// The clipboard's text, for a field. No letter has this name.
+pub const PASTED: char = '9';
 
 /// Key names are few and fixed.
 pub fn name(key: &str) -> &'static str {
@@ -144,6 +162,9 @@ pub fn name(key: &str) -> &'static str {
         "escape" => "escape",
         "backspace" => "backspace",
         "left" => "left",
+        "b" => "alt-b",
+        "tab" => "tab",
+        "f1" => "f1",
         "e" => "e",
         "c" => "c",
         _ => "other",
@@ -160,6 +181,17 @@ impl Ghost {
     }
 
     pub fn typed_with(&mut self, what: What, spot: Option<Spot>, control: bool) {
+        let replaces = matches!(what, What::Char(_) | What::Erase);
+        if let Some(at) = self.selected.iter().position(|one| Some(*one) == spot)
+            && replaces
+        {
+            self.selected.remove(at);
+            for token in &mut self.tokens {
+                if token.spot == spot {
+                    token.state = State::Void;
+                }
+            }
+        }
         let state = if spot.is_some() {
             State::Open
         } else {
@@ -205,6 +237,18 @@ impl Ghost {
         }
     }
 
+    /// The person was told that something did not arrive.
+    pub fn refused(&mut self, why: &str) {
+        // A field that does not take a character is another matter.
+        if ["_terminal_gone", "_switch_failed", "_no_cursor"]
+            .iter()
+            .any(|end| why.ends_with(end))
+        {
+            self.unsaid = false;
+            self.said = true;
+        }
+    }
+
     /// The app was told what a key came to.
     pub fn did(&mut self, did: Did, faults: &mut Vec<Fault>) {
         match self.due.iter().position(|due| due.did == did) {
@@ -213,6 +257,13 @@ impl Ghost {
             }
             // Nobody pressed a key for it, or once only.
             None => faults.push(Fault::Doubled),
+        }
+        if let Did::Focus(surface, field) = did {
+            let spot = Spot::Field(surface, field);
+            let shown = |token: &Token| token.spot == Some(spot) && token.state == State::Landed;
+            if self.tokens.iter().any(shown) && !self.selected.contains(&spot) {
+                self.selected.push(spot);
+            }
         }
     }
 
@@ -226,6 +277,7 @@ impl Ghost {
             }
         }
         self.moved.retain(|spot| !of(spot));
+        self.selected.retain(|spot| !of(spot));
         self.due.retain(|due| !due.spot.as_ref().is_some_and(of));
     }
 
@@ -243,27 +295,30 @@ impl Ghost {
         }
     }
 
-    /// The turn of a Control chord that waited has come: it acts where the cursor is
-    /// now, in the order it was pressed. `None`: the input source uses it.
+    /// The turn of a Control chord that waited has come: it acts in the place it
+    /// was pressed in, in the order it was pressed. `None`: the input source uses it.
     pub fn its_turn(&mut self, key: &'static str, spot: Option<Spot>) {
         let what = What::Key(key);
-        let at = self.tokens.iter().position(|token| token.what == what);
-        if let Some(at) = at {
+        let Some(at) = self.tokens.iter().position(|token| token.what == what) else {
+            // Its place is gone, or it was a field's.
+            return;
+        };
+        if spot.is_none() {
             self.tokens.remove(at);
-        }
-        if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
-            let state = State::Open;
-            self.tokens.insert(
-                at.unwrap_or(0),
-                Token {
-                    what,
-                    spot,
-                    state,
-                    control: true,
-                    composes: false,
-                    release: self.asks,
-                },
-            );
+        } else if self.tokens[at].spot != spot && key == "c" {
+            // It took back the composition that left with its place.
+            let place = self.tokens[at].spot;
+            for token in &mut self.tokens[..at] {
+                let letter = matches!(token.what, What::Char(_)) && token.state == State::Open;
+                if letter && token.spot == place {
+                    token.state = State::Loose;
+                }
+            }
+        } else if self.tokens[at].spot == spot {
+            let token = &mut self.tokens[at];
+            token.state = State::Open;
+            token.control = true;
+            token.release = self.asks;
         }
     }
 
@@ -278,10 +333,60 @@ impl Ghost {
         }
     }
 
+    /// The accent of a dead key goes with the letter that is typed at `spot`.
+    pub fn accent_follows(&mut self, spot: Option<Spot>) {
+        let accent = What::Char('^');
+        if self.accent_at(spot) {
+            return;
+        }
+        self.tokens.retain(|token| token.what != accent);
+        self.typed(accent, spot);
+    }
+
+    /// Another key came: the accent is typed where the dead key was, if that
+    /// place is still there.
+    pub fn accent_stays(&mut self, app: &App) {
+        for token in &mut self.tokens {
+            let gone = token.spot.is_none_or(|spot| !app.exists(spot));
+            if token.what == What::Char('^') && gone {
+                token.state = State::Void;
+            }
+        }
+    }
+
+    pub fn accent_at(&self, spot: Option<Spot>) -> bool {
+        self.tokens.iter().any(|token| {
+            token.what == What::Char('^') && token.spot == spot && token.state == State::Open
+        })
+    }
+
+    /// The key may arrive where it was pressed, and may not.
+    pub fn loosen_keys(&mut self, key: &'static str) {
+        for token in &mut self.tokens {
+            if token.what == What::Key(key) && token.state == State::Open {
+                token.state = State::Loose;
+            }
+        }
+    }
+
     /// What was recorded last may happen, and may not.
     pub fn loosen_last(&mut self) {
         if let Some(token) = self.tokens.last_mut() {
             token.state = State::Loose;
+        }
+    }
+
+    /// Control-C is still on its way: what it takes back may arrive before it.
+    pub fn interrupted_too_late(&mut self) {
+        let interrupt = |token: &Token| token.what == What::Key("c") && token.state == State::Open;
+        let Some(at) = self.tokens.iter().position(interrupt) else {
+            return;
+        };
+        let spot = self.tokens[at].spot;
+        for token in &mut self.tokens[..at] {
+            if token.spot == spot && matches!(token.what, What::Char(_)) {
+                token.state = State::Loose;
+            }
         }
     }
 
@@ -389,7 +494,8 @@ impl Ghost {
         // dead key has no text.
         let accent = stroke.key.chars().next().filter(|key| *key == '^');
         let typed = stroke.text.as_deref().and_then(|text| text.chars().next());
-        let what = typed.or(accent).map_or(What::Key(key), What::Char);
+        let typed = typed.or(accent).filter(|_| !stroke.mods.has(Mods::ALT));
+        let what = typed.map_or(What::Key(key), What::Char);
         let release = self.arrive(term, what, stroke.mods.has(Mods::CONTROL), faults);
         let mine = |owed: &Owed| owed.term == term && owed.key == key;
         if *phase == Phase::Press && app.reported && !self.owed.iter().any(mine) {
@@ -429,10 +535,22 @@ impl Ghost {
         faults: &mut Vec<Fault>,
     ) {
         for token in &mut self.tokens {
+            if way.dead && token.what == What::Char('^') && token.state == State::Open {
+                // The next key decides where it goes.
+                continue;
+            }
+            if matches!(token.what, What::Key(key) if way.chords.contains(&key)) {
+                continue;
+            }
             if token.spot.is_none_or(|spot| !app.exists(spot)) {
+                // What was typed in a field goes with it, as the person sees.
+                let sent = !matches!(token.spot, Some(Spot::Field(..)) | None)
+                    && !matches!(token.what, What::PasteKey);
+                self.unsaid |= way.strict && sent && token.state == State::Open && !self.said;
                 token.state = State::Void;
             }
         }
+        self.said = false;
         for ((surface, field), text) in fields {
             self.check_field(Spot::Field(*surface, *field), text, way, faults);
         }
@@ -454,7 +572,7 @@ impl Ghost {
                     way.held.contains(char) || shows(fields, token.spot, char)
                 }
                 (What::Char(char), State::Open) => {
-                    let held = way.held.contains(char);
+                    let held = way.held.contains(char) || (char == PASTED && !way.quiet);
                     if !held {
                         faults.push(Fault::Lost);
                     }
@@ -503,7 +621,9 @@ impl Ghost {
                 token.state = State::Landed;
             } else {
                 token.state = State::Open;
-                if !way.held.contains(char) {
+                // A paste that waits its turn is held as a key.
+                let waits = char == PASTED && !way.quiet;
+                if !way.held.contains(char) && !waits {
                     missing.push(at);
                 }
             }
