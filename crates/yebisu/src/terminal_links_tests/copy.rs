@@ -280,10 +280,16 @@ fn an_address_with_credentials_or_unseen_characters_never_opens() {
         plain::web(page).map(plain::target),
         Some(Target::Web(page.into()))
     );
-    for hidden in ['\u{200b}', '\u{202e}', '\u{2066}', '\u{feff}', '\u{ad}'] {
+    for hidden in [
+        '\u{200b}', '\u{202e}', '\u{2066}', '\u{feff}', '\u{ad}',
+        // Letters and signs that draw a blank: they push what follows away.
+        '\u{34f}', '\u{115f}', '\u{1160}', '\u{2028}', '\u{2800}', '\u{3164}', '\u{ffa0}',
+        '\u{fffa}',
+    ] {
         let text = format!("https://example.com/{hidden}x");
         assert_eq!(plain::web(&text), None, "{hidden:?}");
         assert!(!plain::copyable(&text), "{hidden:?}");
+        assert!(!super::super::all_shown(&text), "{hidden:?}");
     }
 }
 
