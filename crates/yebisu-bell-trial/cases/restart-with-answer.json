@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "name": "restart-with-answer",
+  "about": "The program is killed in the middle of an answer: after its first byte has reached the agent, right after the commit, and at the very moment it arrives. The device sends the same press again.",
+  "devices": [
+    {"name": "phone", "kind": "phone"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "cut", "press": "p1", "at": "printed"},
+    {"do": "send", "press": "p1", "times": 2},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "cut", "press": "p2", "at": "committed"},
+    {"do": "send", "press": "p2"},
+    {"do": "ask", "question": "q3", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q3", "pick": "allow", "level": "needed"},
+    {"do": "together", "steps": [{"do": "restart", "how": "kill"}, {"do": "send", "press": "p3"}]},
+    {"do": "send", "press": "p3"},
+    {"do": "ask", "question": "q4", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q4", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p4"}
+  ]
+}

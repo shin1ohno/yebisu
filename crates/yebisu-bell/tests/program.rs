@@ -1,0 +1,268 @@
+//! The real program: it starts, answers its commands, and ends in good order.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod http_support;
+mod program_support;
+
+use http_support::{Client, Phone, device::link};
+use program_support::{Host, Running};
+use serde_json::{Value, json};
+use std::{
+    fs, net::TcpListener, os::unix::fs::PermissionsExt as _, process::Stdio, time::Duration,
+};
+use yebisu_bell_core::{card::Card, id::HostId, trust::Level};
+
+const HERE: &str = "name = \"box\"\nlisten = \"127.0.0.1:0\"\n";
+
+fn stderr(output: &std::process::Output) -> String {
+    let text = String::from_utf8(output.stderr.clone()).unwrap();
+    assert_eq!(text.lines().count(), 1, "one clear line: {text}");
+    text
+}
+
+#[test]
+fn it_runs_once_says_how_it_is_and_stops_when_told() {
+    let host = Host::new(HERE);
+    let (down, well) = host.json("status");
+    assert_eq!((down, well), (json!({ "v": 1, "running": false }), false));
+    assert!(stderr(&host.run("devices")).contains("not running"));
+
+    let running = host.serve();
+    let (status, well) = host.json("status");
+    assert_eq!(status["running"], true);
+    assert_eq!(
+        (&status["name"], &status["trial"]),
+        (&json!("box"), &json!(false))
+    );
+    assert_eq!(status["push_key"]["state"], "missing");
+    assert!(!well, "a closed app hears nothing without a key");
+    assert!(
+        status["addresses"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("https://127.0.0.1:")
+    );
+    assert_eq!(host.json("devices"), (json!([]), true));
+
+    let second = host.run("serve");
+    assert!(!second.status.success());
+    assert!(stderr(&second).contains("another yebisu-bell uses this state directory"));
+    assert_eq!(host.json("status").0["started_ms"], status["started_ms"]);
+
+    for name in ["bell.sock", "control.sock"] {
+        let mode = fs::metadata(host.state().join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+    running.signal("TERM");
+    let (took, well) = running.ended();
+    assert!(well && took < Duration::from_secs(4), "{took:?}");
+    assert_eq!(host.events(), ["start", "stop"]);
+}
+
+#[test]
+fn a_killed_run_leaves_nothing_in_the_way_of_the_next() {
+    let host = Host::new(HERE);
+    let running = host.serve();
+    running.signal("KILL");
+    running.ended();
+    assert_eq!(host.json("status").0["running"], false);
+    let running = host.serve();
+    assert_eq!(host.json("status").0["running"], true);
+    running.signal("INT");
+    assert!(running.ended().1);
+    assert_eq!(host.events(), ["start", "start", "stop"]);
+}
+
+#[test]
+fn what_is_wrong_with_the_state_directory_or_the_port_is_said_in_one_line() {
+    let host = Host::new("name = \"box\"\nlissen = \"127.0.0.1:0\"\n");
+    let complaint = stderr(&host.run("serve"));
+    assert!(
+        complaint.contains("config.toml") && complaint.contains("lissen"),
+        "{complaint}"
+    );
+
+    let host = Host::new("role = \"satellite\"\n");
+    assert!(stderr(&host.run("serve")).contains("satellite"));
+
+    let host = Host::new(HERE);
+    fs::set_permissions(host.state(), fs::Permissions::from_mode(0o755)).unwrap();
+    let complaint = stderr(&host.run("serve"));
+    assert!(complaint.contains("chmod 700"), "{complaint}");
+    fs::set_permissions(host.state(), fs::Permissions::from_mode(0o700)).unwrap();
+
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = Host::new(&format!("listen = \"{}\"\n", taken.local_addr().unwrap()));
+    let complaint = stderr(&host.run("serve"));
+    assert!(complaint.contains("listen on 127.0.0.1:"), "{complaint}");
+    assert_eq!(
+        host.events(),
+        ["start", "stop"],
+        "the record still ends well"
+    );
+}
+
+#[test]
+fn a_push_key_that_cannot_be_used_does_not_stop_the_program() {
+    let host = Host::new(HERE);
+    fs::create_dir(host.state().join("apns")).unwrap();
+    fs::write(host.state().join("apns/config.json"), "{}").unwrap();
+    assert!(!host.run("apns check").status.success());
+    let running = host.serve();
+    let (status, well) = host.json("status");
+    assert_eq!(status["push_key"]["state"], "unusable");
+    assert!(!well);
+    drop(running);
+}
+
+/// `yebisu-bell pair`, and a phone that uses the code.
+async fn claim(host: &Host, seed: u8) -> (Running, Phone, String) {
+    let mut command = host.command(["pair", "--json"]);
+    let mut pair = Running::of(command.stdin(Stdio::piped()).spawn().unwrap());
+    let code = pair.next();
+    assert_eq!(code["is"], "code");
+    let (token, fingerprint) = link(code["link"].as_str().unwrap());
+    let address = code["address"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("https://")
+        .unwrap();
+    let pin: Vec<u8> = (0..32)
+        .map(|at| u8::from_str_radix(&fingerprint[at * 2..at * 2 + 2], 16).unwrap())
+        .collect();
+    let client = Client::new(address.parse().unwrap(), pin.try_into().unwrap());
+    let mut phone = Phone::new(seed, client);
+    let hub = host.json("status").0["host"].as_str().unwrap().to_owned();
+    phone.hub = HostId::parse(&hub).unwrap();
+    let claimed = phone
+        .client
+        .post("/v1/pair/claim", &phone.claim_body(&token))
+        .await
+        .ok();
+    assert_eq!(
+        pair.next(),
+        json!({ "is": "claimed", "name": format!("iPhone {seed}"), "kind": "phone" })
+    );
+    (pair, phone, claimed["code"].as_str().unwrap().to_owned())
+}
+
+async fn paired(host: &Host, seed: u8) -> Phone {
+    let (mut pair, mut phone, digits) = claim(host, seed).await;
+    // As the phone shows them.
+    pair.type_in(&format!("{} {}\n", &digits[..3], &digits[3..]));
+    let done = pair.next();
+    assert_eq!(done["is"], "paired");
+    phone.device = serde_json::from_value(done["device"].clone()).unwrap();
+    assert!(pair.ended().1);
+    phone.sign_in().await;
+    phone
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_is_paired_by_its_digits_and_revoked_by_its_name() {
+    let host = Host::new(HERE);
+    let _running = host.serve();
+    let mut phone = paired(&host, 1).await;
+    let (devices, _) = host.json("devices");
+    assert_eq!(devices[0]["device"], json!(phone.device));
+    assert_eq!(devices[0]["push"], "no_token");
+
+    for typed in ["000000\n", "yes\n", "\n"] {
+        let (mut pair, _, digits) = claim(&host, 2).await;
+        assert_ne!(digits, "000000");
+        pair.type_in(typed);
+        assert!(!pair.ended().1, "{typed:?}");
+    }
+    // Interrupted: the code is void at once.
+    let (pair, _, _) = claim(&host, 3).await;
+    pair.signal("INT");
+    pair.ended();
+    assert_eq!(host.json("devices").0.as_array().unwrap().len(), 1);
+
+    assert!(!host.run("revoke nobody").status.success());
+    let (revoked, well) = {
+        let output = host
+            .command(["revoke", "iPhone 1", "--json"])
+            .output()
+            .unwrap();
+        (
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            output.status.success(),
+        )
+    };
+    assert_eq!(
+        (revoked, well),
+        (json!({ "is": "revoked", "devices": [phone.device] }), true)
+    );
+    assert_eq!(host.json("devices").0, json!([]));
+    assert_eq!(
+        phone.client.get("/v1/state", &phone.token).await.status,
+        401
+    );
+    phone.token.clear();
+    let events = host.events();
+    assert_eq!(events, ["start", "device_paired", "device_revoked"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_test_question_takes_the_whole_way_and_stays_out_of_the_report() {
+    let host = Host::new(HERE);
+    let running = host.serve();
+    let phone = paired(&host, 1).await;
+    let ask = || Running::of(host.command(["ask-test", "--json"]).spawn().unwrap());
+    let mut test = ask();
+    let question = test.next()["question"].clone();
+    assert!(!host.run("ask-test").status.success(), "one at a time");
+    let state = phone.state().await;
+    let card: Card = serde_json::from_value(state["cards"][0].clone()).unwrap();
+    assert_eq!(json!(card.question), question);
+    let answer = phone.press(&card, "allow", Level::Unlocked, 1);
+    assert_eq!(phone.answer(&answer).await["result"], "applied");
+    let over = test.next();
+    assert_eq!(
+        (&over["is"], &over["question"]),
+        (&json!("test_over"), &question)
+    );
+    assert_eq!(over["answered"]["choice"], "allow");
+    assert_eq!(over["devices"][0]["device"], "iPhone 1");
+    assert_eq!(over["devices"][0]["reason"], "no_token");
+    assert!(test.ended().1);
+
+    // Taken back with Ctrl-C.
+    let mut test = ask();
+    test.next();
+    test.signal("INT");
+    test.ended();
+
+    let (report, _) = host.json("report");
+    assert_eq!(
+        (&report["questions"], &report["excluded"]["test"]),
+        (&json!(0), &json!(2))
+    );
+    running.signal("TERM");
+    assert!(running.ended().1);
+    let events = host.events();
+    for event in [
+        "committed",
+        "handed_over",
+        "answer_decided",
+        "resumed",
+        "stop",
+    ] {
+        assert_eq!(
+            events.iter().filter(|known| *known == event).count(),
+            1,
+            "{event}"
+        );
+    }
+    let sources: Vec<_> = host
+        .record()
+        .iter()
+        .filter_map(|line| line["source"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(sources, ["ask_test", "ask_test"]);
+}

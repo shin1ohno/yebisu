@@ -2,6 +2,11 @@
 //! reports to the origin with [`SourceEvent`], in order, and it alone hands an
 //! accepted answer to the agent.
 
+pub mod claude;
+pub mod claude_adapter;
+pub mod herdr;
+
+use std::path::PathBuf;
 use tokio::sync::oneshot;
 use yebisu_bell_core::{
     ask::Ask,
@@ -22,6 +27,8 @@ pub enum SourceName {
     Codex,
     /// Agent states and screens of the local Herdr servers.
     Herdr,
+    /// `yebisu-bell ask-test`. The report leaves its questions out.
+    AskTest,
 }
 
 /// An accepted answer for the source that asked. The source drops `done`
@@ -84,6 +91,8 @@ pub enum SourceEvent {
         /// When the source first saw it, on the monotonic clock.
         seen_mono_ms: u64,
         lifetime_ms: u64,
+        /// Somebody has just used the agent's terminal and probably sees it.
+        attended: bool,
     },
     /// The episode ended without a device.
     Ended {
@@ -103,4 +112,11 @@ pub enum SourceEvent {
     },
     /// Changes may have been missed: every open question of this source ends.
     Gap { source: SourceName },
+    /// The absolute folder the agent of an open episode works in, sent after
+    /// its `Asked`. Without it, working-tree changes need a known terminal.
+    Folder {
+        source: SourceName,
+        episode: Episode,
+        folder: PathBuf,
+    },
 }

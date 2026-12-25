@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "name": "revoked-device",
+  "about": "A revoked device can neither answer nor read, and gets no more pushes.",
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "tablet", "kind": "tablet"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "tablet", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "revoke", "device": "tablet"},
+    {"do": "probe", "how": "old_session", "device": "tablet"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "tablet", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p2"},
+    {"do": "press", "press": "p3", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p3"},
+    {"do": "press", "press": "p4", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p4"}
+  ]
+}

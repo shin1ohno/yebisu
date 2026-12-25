@@ -1,7 +1,7 @@
 //! The signed answer envelope, and whether it fits the card it names.
 
 use crate::{
-    Error, Result,
+    Error, MAX_JSON, Result,
     card::{Card, Part},
     framed::{ANSWER, Framed},
     id::{DeviceId, Digest, HostId, QuestionId, RequestId},
@@ -55,6 +55,9 @@ pub enum Misfit {
 
 impl Answer {
     pub fn from_json(json: &[u8]) -> Result<Self> {
+        if json.len() > MAX_JSON {
+            return Err(Error::Size("answer"));
+        }
         let answer: Self = serde_json::from_slice(json).map_err(|_| Error::Json)?;
         answer.check()?;
         Ok(answer)
@@ -82,13 +85,7 @@ impl Answer {
         if self.reply.is_some() != self.answers.is_empty() {
             return Err(Error::Shape("answer"));
         }
-        let named = !self.surface.is_empty()
-            && self.surface.len() <= MAX_SURFACE
-            && self
-                .surface
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
-        named.then_some(()).ok_or(Error::Shape("surface"))
+        surface(&self.surface)
     }
 
     /// The bytes the device signs.
@@ -184,6 +181,17 @@ impl Answer {
         }
         Ok(())
     }
+}
+
+/// Where a person pressed or saw something: a short word, because it is
+/// written to the record, where no text of a person or an agent may go.
+pub(crate) fn surface(value: &str) -> Result<()> {
+    let named = !value.is_empty()
+        && value.len() <= MAX_SURFACE
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
+    named.then_some(()).ok_or(Error::Shape("surface"))
 }
 
 /// Text a person wrote: bounded, not blank, and free of anything that is not

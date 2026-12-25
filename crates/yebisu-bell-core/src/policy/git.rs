@@ -1,6 +1,6 @@
 //! Which git commands lose work, rewrite history or change what git runs.
 
-use super::{Risk, command::Args};
+use super::{Risk, args::Args};
 
 /// Options in front of the subcommand that take a value.
 const VALUED: [&str; 7] = [
@@ -67,7 +67,8 @@ pub(super) fn risk(args: Args<'_>, shell: impl Fn(&str) -> Option<Risk>) -> Opti
                 || rest.0.iter().any(|word| word.text.starts_with(['+', ':']))
         }
         "reset" => rest.long("--hard") || rest.long("--merge"),
-        "clean" => !(rest.short("n") || rest.long("--dry-run")),
+        // What follows `-e` is a pattern, not more letters.
+        "clean" => !(rest.short_before("n", "e") || rest.long("--dry-run")),
         "rebase" | "filter-branch" | "filter-repo" | "replace" | "update-ref" => true,
         "commit" => rest.long("--amend"),
         "reflog" => matches!(first, "expire" | "delete" | "drop"),

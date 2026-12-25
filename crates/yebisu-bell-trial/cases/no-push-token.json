@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "name": "no-push-token",
+  "about": "A device without push permission still sees and answers questions.",
+  "devices": [
+    {"name": "phone", "kind": "phone", "push": false}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"}
+  ]
+}

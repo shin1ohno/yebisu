@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "name": "expiry",
+  "about": "An answer after the lifetime is refused, whatever the device's clock says.",
+  "lifetime_ms": 1500,
+  "devices": [
+    {"name": "phone", "kind": "phone"},
+    {"name": "watch", "kind": "watch"}
+  ],
+  "steps": [
+    {"do": "ask", "question": "q1", "agent": "a", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "early", "device": "watch", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "expire", "question": "q1"},
+    {"do": "send", "press": "early"},
+    {"do": "clock", "device": "phone", "by_ms": -86400000},
+    {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "agent": "b", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "send", "press": "p2"}
+  ]
+}

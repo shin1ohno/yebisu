@@ -1,9 +1,30 @@
 //! The origin's interface: the same for this host and, through a link, for
 //! every other host. One task owns the desk behind it.
+//!
+//! - [`task`]: the owner task behind a local [`OriginHandle`];
+//! - `answers`: its part that decides an answer and hands it over once;
+//! - `questions`, `admit`, `journal`, `outbox`: what it keeps, how an ask
+//!   becomes a card, its lines in the record, and its events for the hub;
+//! - `agents`: one list out of what all sources say;
+//! - `post`: the way of a request, which is taken in time or not at all;
+//! - [`terminal`]: what this host's terminals must be able to do;
+//! - `typing`: what the open app types into them, in order.
+
+mod admit;
+mod agents;
+mod answers;
+mod journal;
+mod outbox;
+mod post;
+mod questions;
+pub mod task;
+pub mod terminal;
+mod typing;
 
 use crate::{Error, Result};
+use post::{NoResult, Posted, Way};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::{mpsc, oneshot, watch};
 use yebisu_bell_core::{
     answer::Answer,
@@ -130,7 +151,12 @@ pub enum OriginEvent {
         cards: Vec<Card>,
         agents: Vec<Agent>,
     },
-    Asked(Box<Card>),
+    Asked {
+        card: Box<Card>,
+        /// Somebody was at the terminal: the devices are to be told only this
+        /// much later, if the question is still open then.
+        held_ms: u64,
+    },
     Closed {
         question: QuestionId,
         reason: Closed,
@@ -140,17 +166,35 @@ pub enum OriginEvent {
     Agents(Vec<Agent>),
 }
 
+impl OriginEvent {
+    /// A question that the devices hear of at once.
+    pub fn asked(card: Card) -> Self {
+        Self::Asked {
+            card: Box::new(card),
+            held_ms: 0,
+        }
+    }
+}
+
 /// A way to one origin, local or linked.
 #[derive(Clone, Debug)]
 pub struct OriginHandle {
     pub host: HostId,
-    requests: mpsc::Sender<OriginRequest>,
+    way: Way,
 }
 
 impl OriginHandle {
     pub fn new(host: HostId) -> (Self, mpsc::Receiver<OriginRequest>) {
         let (requests, receiver) = mpsc::channel(REQUESTS);
-        (Self { host, requests }, receiver)
+        let way = Way::Queue(requests);
+        (Self { host, way }, receiver)
+    }
+
+    /// To the owner task of this host, which must begin within `patience`.
+    fn local(host: HostId, patience: Duration) -> (Self, mpsc::Receiver<Posted>) {
+        let (requests, receiver) = mpsc::channel(REQUESTS);
+        let way = Way::Owner { requests, patience };
+        (Self { host, way }, receiver)
     }
 
     async fn ask<T>(
@@ -158,24 +202,28 @@ impl OriginHandle {
         request: impl FnOnce(oneshot::Sender<Result<T>>) -> OriginRequest,
     ) -> Result<T> {
         let (reply, receiver) = oneshot::channel();
-        self.requests
-            .try_send(request(reply))
-            .map_err(|_| Error::HostUnreachable)?;
-        receiver.await.map_err(|_| Error::HostUnreachable)?
+        self.way
+            .send(request(reply), receiver)
+            .await
+            .map_err(|_| Error::HostUnreachable)?
     }
 
     /// Never queues behind a dead origin: what cannot be decided now is refused.
+    /// `HostUnreachable` means that this answer was not and will not be applied.
+    /// Dropping the future gives the answer up, unless it is already on its way
+    /// to the agent.
     pub async fn answer(&self, answer: Answer) -> Outcome {
         let (reply, receiver) = oneshot::channel();
         let request = OriginRequest::Answer {
             answer: Box::new(answer),
             reply,
         };
-        if self.requests.try_send(request).is_err() {
-            return Outcome::HostUnreachable;
+        match self.way.send(request, receiver).await {
+            Ok(outcome) => outcome,
+            Err(NoResult::Refused) => Outcome::HostUnreachable,
+            // Lost after it was taken: it may or may not have been applied.
+            Err(NoResult::Lost) => Outcome::Unknown,
         }
-        // Lost after it was taken: it may or may not have been decided.
-        receiver.await.unwrap_or(Outcome::Unknown)
     }
 
     pub async fn evidence(&self, question: QuestionId) -> Result<String> {

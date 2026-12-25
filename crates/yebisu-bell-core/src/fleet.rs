@@ -34,8 +34,10 @@ pub struct Agent {
     pub place: String,
     pub state: AgentState,
     pub since_ms: u64,
-    /// The open question of this agent, when there is one.
-    pub question: Option<QuestionId>,
+    /// The open questions of this agent, oldest first: parallel tool calls each
+    /// ask their own.
+    #[serde(default)]
+    pub questions: Vec<QuestionId>,
     /// Whether the app may open this agent's terminal.
     pub terminal: bool,
 }

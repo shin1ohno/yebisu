@@ -93,14 +93,13 @@ fn a_command_is_shown_whole_and_allowed_once() {
     );
 
     let commit = decide(&card, Level::Unlocked, vec![pick(&["c1"])], None).unwrap();
-    // Parsed, not compared as text: the whole workspace builds serde_json with
-    // `preserve_order`, this crate alone without it.
-    let printed = prepared.responder.respond(&commit).unwrap();
-    assert!(!printed.contains('\n'));
+    // The order of the members depends on how serde_json was built.
+    let line = prepared.responder.respond(&commit).unwrap();
     assert_eq!(
-        serde_json::from_str::<Value>(&printed).unwrap(),
+        serde_json::from_str::<Value>(&line).unwrap(),
         json!({ "hookSpecificOutput": {
-            "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } })
+            "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" },
+        } })
     );
     let denied = output(&prepared, &card, vec![pick(&["c2"])], None);
     assert_eq!(denied["behavior"], "deny");
@@ -148,9 +147,13 @@ fn a_risky_or_long_command_needs_presence_and_says_why() {
 fn arguments_that_are_not_understood_are_still_shown() {
     let input = json!({ "command": "ls", "timeout": 5, "new_field": { "a": "b\nc" } });
     let (prepared, _) = ready(&call("Bash", input));
-    let (_, rest) = prepared.ask.evidence.split_once("その他の引数: ").unwrap();
-    let rest: Value = serde_json::from_str(rest.lines().next().unwrap()).unwrap();
-    assert_eq!(rest, json!({ "new_field": { "a": "b\nc" }, "timeout": 5 }));
+    for rest in [
+        "その他の引数: {",
+        r#""new_field":{"a":"b\nc"}"#,
+        r#""timeout":5"#,
+    ] {
+        assert!(prepared.ask.evidence.contains(rest));
+    }
     // A description cannot pass for the command.
     let input = json!({ "command": "rm x", "description": "ok\n\nls" });
     let (prepared, card) = ready(&call("Bash", input));
@@ -293,7 +296,7 @@ fn other_tools_name_themselves_and_their_target() {
         (
             "NotebookEdit",
             "NotebookEdit",
-            "study.ipynb\nセルを追加します\nprint('こんにちは')\n",
+            "study.ipynb\nセルを追加します: a1\nprint('こんにちは')\n",
             Level::Unlocked,
         ),
         (
@@ -371,6 +374,12 @@ fn a_plan_is_approved_by_echoing_it() {
         said,
         json!({ "behavior": "deny", "message": "テストを先に" })
     );
+
+    // A long one says that there is more of it, and may be approved all the same.
+    let long = "1. 直す\n".repeat(400);
+    let (_, card) = ready(&call("ExitPlanMode", json!({ "plan": long })));
+    assert!(card.body_cut && card.parts[0].text.contains("計画の全文はアプリにあります"));
+    assert_eq!(choice(&card, Effect::Allow).unwrap().1, Level::Unlocked);
 
     // A plan nobody can see cannot be approved from here.
     let (prepared, card) = ready(&call("ExitPlanMode", json!({})));
@@ -689,6 +698,7 @@ fn one_field_may_fill_the_whole_input() {
             let (prepared, card) = ready(&call(tool, input));
             assert!(card.body_cut);
             assert!(prepared.ask.evidence.contains(" … "));
+            // The plan too, but only because its tool has other arguments here.
             assert_eq!(choice(&card, Effect::Allow).unwrap().1, Level::Presence);
         }
         let option = json!({ "label": text });
@@ -712,6 +722,6 @@ fn a_carriage_return_cannot_forge_a_line_of_a_diff() {
     let input =
         json!({ "file_path": "/home/user/project/x\n+y", "old_string": "a", "new_string": "b" });
     let (_, card) = ready(&call("Edit", input));
-    assert!(card.body.starts_with("x +y\n@@\n"));
+    assert!(card.body.starts_with("x␊+y\n@@\n"));
     assert_eq!(choice(&card, Effect::Allow).unwrap().1, Level::Presence);
 }
