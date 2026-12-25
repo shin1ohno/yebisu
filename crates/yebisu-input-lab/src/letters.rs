@@ -191,6 +191,9 @@ impl<M: Machine> Machine for Letters<M> {
     fn strict(&self) -> bool {
         self.0.strict()
     }
+    fn has_band(&self, app: &App) -> bool {
+        self.0.has_band(app)
+    }
     fn marked(&self, app: &App) -> String {
         letters(&self.0.marked(app))
     }

@@ -201,3 +201,19 @@ fn a_line_break_in_text_is_refused_by_the_palette() {
     let text = crate::machine::Machine::field(&sim.input, crate::app::Surface::Palette, 0);
     assert_eq!(text, "^");
 }
+
+/// shell/key_band/sync.rs:45: a hardware keyboard takes the key band away, so
+/// nobody can tap its Control.
+#[test]
+fn a_hardware_keyboard_hides_the_key_band() {
+    let offered = |hardware| {
+        let app = App {
+            hardware,
+            ..App::default()
+        };
+        let steps = Sim::<Legacy>::new(app, Timing::Pad).steps();
+        steps.contains(&crate::step::Step::BandControl)
+    };
+    assert!(offered(false));
+    assert!(!offered(true));
+}
