@@ -5,8 +5,8 @@ use yebisu_input::{Item, Mods, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
-    ghost::{FILLED, Fault, Ghost, State, Way, What},
-    letters::{Letters, marked},
+    ghost::{FILLED, Fault, Ghost, State, Way, What, Word},
+    letters::{GAP, Letters, letters, marked},
     machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
     uikit::{Job, Timing, UiKit},
@@ -63,7 +63,12 @@ pub fn stroke(key: Key, char: char) -> Stroke {
             text: Some(SYMBOL.into()),
             ..Stroke::new("b", Mods::ALT)
         },
+        Key::AltDead => Stroke::new("u", Mods::ALT),
+        Key::Command => Stroke::new("e", Mods::COMMAND),
         Key::Prefix => Stroke::new("a", Mods::CONTROL),
+        // herdr-uikit names it, also behind a dead key.
+        Key::Space => Stroke::typing("space", " "),
+        Key::Comma => Stroke::typing(",", ","),
         Key::Tab => Stroke::new("tab", Mods::NONE),
         Key::Function => Stroke::new("f1", Mods::NONE),
         Key::Interrupt => Stroke::new("c", Mods::CONTROL),
@@ -117,11 +122,21 @@ impl<M: Machine> Sim<M> {
     }
 
     pub(crate) fn fields(&self) -> Vec<((Surface, u8), String)> {
+        // Pinyin's gaps belong in marked text, and nowhere else.
+        let marked = Machine::marked(&*self.input, &self.app);
+        let text = |surface: Surface, field: u8| {
+            let shown = Machine::field(&*self.input, surface, field);
+            if !marked.is_empty() && shown.contains(&marked) {
+                letters(&shown.replace(&marked, &marked.replace(GAP, "")))
+            } else {
+                letters(&shown)
+            }
+        };
         self.app
             .open
             .iter()
             .flat_map(|open| (0..open.surface.fields()).map(|field| (open.surface, field)))
-            .map(|(surface, field)| ((surface, field), self.input.field(surface, field)))
+            .map(|(surface, field)| ((surface, field), text(surface, field)))
             .collect()
     }
 
@@ -130,6 +145,16 @@ impl<M: Machine> Sim<M> {
         let mut events = Vec::new();
         let mut faults = Vec::new();
         let before = self.app.cursor();
+        let types = |key: Key| key.is_letter();
+        if !matches!(step, Step::Lift(_) | Step::SoftLetter)
+            && !matches!(step, Step::Press(key) if types(key))
+            && (step.is_by_hand() || step == Step::Resign || matches!(step, Step::Told(_)))
+        {
+            self.ghost.word = match step {
+                Step::SwitchSource | Step::SwitchKorean => Word::Begins,
+                _ => Word::Unknown,
+            };
+        }
         if step.is_by_hand() && !matches!(step, Step::Lift(_)) {
             self.uikit.overdue = self.uikit.tell || self.untold();
         }
@@ -169,6 +194,9 @@ impl<M: Machine> Sim<M> {
                     *place = cursor;
                 }
             }
+        }
+        if !stays(before) {
+            self.ghost.word = Word::Begins;
         }
         if !stays(before) {
             self.maybe_armed = self.prefix_waits;
@@ -316,6 +344,9 @@ impl<M: Machine> Sim<M> {
                 self.typed_accent();
                 if !self.soft_chord(cursor, char, control) {
                     self.ghost.typed_with(What::Char(char), cursor, control);
+                }
+                if self.uikit.source == Source::Syllables && !control {
+                    self.ghost.joins();
                 }
                 self.typed_nowhere(cursor);
                 self.latched &= composing;

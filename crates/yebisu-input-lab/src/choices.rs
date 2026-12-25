@@ -4,7 +4,7 @@ use crate::{
     ghost::{FILLED, PASTED, Token, What},
     machine::{Did, Machine},
     sim::{QUOTE, SYMBOL, Sim},
-    step::{Key, Reset, Source, Step},
+    step::{Key, Reset, Source, Step, Tongue},
     uikit::{Down, Job, Route, Timing},
 };
 
@@ -297,7 +297,9 @@ impl<M: Machine> Sim<M> {
             if self.uikit.source == Source::Composing {
                 steps.extend([Step::Accept, Step::Abandon]);
             }
-            if self.uikit.marked.chars().nth(1).is_some() {
+            // Recorded in Japanese only (F21).
+            let japanese = self.app.tongue == Tongue::Japanese;
+            if japanese && self.uikit.marked.chars().nth(1).is_some() {
                 steps.push(Step::AcceptPart);
             }
             if self.uikit.timing == Timing::Pad {
@@ -322,6 +324,15 @@ impl<M: Machine> Sim<M> {
         if room && plain && free(Key::Quote) && !typed(QUOTE) {
             steps.push(Step::Press(Key::Quote));
         }
+        let composes = self.uikit.source == Source::Composing;
+        let ready = idle && self.ahead() < self.most_ahead();
+        if ready && free(Key::Space) && !typed(' ') {
+            steps.push(Step::Press(Key::Space));
+        }
+        let pinyin = composes && self.app.tongue == Tongue::Pinyin;
+        if ready && pinyin && free(Key::Comma) && !typed(',') {
+            steps.push(Step::Press(Key::Comma));
+        }
         // What an input source makes of Option in a composition is not known.
         let cursor = self.app.cursor();
         let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
@@ -330,6 +341,14 @@ impl<M: Machine> Sim<M> {
         let symbol = SYMBOL.chars().any(typed);
         if idle && alone && (plain || at_terminal) && free(Key::Option) && !symbol {
             steps.push(Step::Press(Key::Option));
+        }
+        let used = at_terminal && self.app.option_is_alt && !self.uikit.dead;
+        // What becomes of the accent in a composing source is not recorded.
+        if idle && alone && used && plain && free(Key::AltDead) {
+            steps.push(Step::Press(Key::AltDead));
+        }
+        if ready && at_terminal && self.app.command_is_control && free(Key::Command) {
+            steps.push(Step::Press(Key::Command));
         }
         // After a stall the letter comes before the shortcuts have seen the
         // prefix key.
@@ -393,7 +412,13 @@ impl<M: Machine> Sim<M> {
                     .any(|token| matches!(token.what, What::Key(_)))
                     && self.ahead() < self.most_ahead()
             }
-            Key::Accent | Key::Option | Key::Prefix => false,
+            Key::Accent
+            | Key::Option
+            | Key::AltDead
+            | Key::Command
+            | Key::Prefix
+            | Key::Space
+            | Key::Comma => false,
             _ => self.ahead() < self.most_ahead(),
         }
     }

@@ -38,6 +38,9 @@ impl<M: Machine> Sim<M> {
         faults: &mut Vec<Fault>,
     ) {
         self.uikit.word_spot = self.ghost.spot_of(char).or(self.uikit.word_spot);
+        let open = self.uikit.open.chars().count();
+        self.ghost
+            .joined(char, open == 0 || open >= SYLLABLE, faults);
         let mut text = std::mem::take(&mut self.uikit.open);
         if text.chars().count() < SYLLABLE && !text.is_empty() {
             let old = syllable(&text);
