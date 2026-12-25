@@ -320,8 +320,10 @@ fn document_space_rows_open_their_space(cx: &mut TestAppContext) {
             .unwrap_or_else(|e| panic!("start: {e}")),
         );
     });
+    // The rows of an epoch are readable just before its first frame is: the
+    // host is connected, and its spaces shown, only with that frame.
     wait_for(&view, cx, "the first document space", |this| {
-        tab_labels(this) == ["1", "logs"]
+        this.terminal.live.connected && tab_labels(this) == ["1", "logs"]
     });
     view.update(cx, |this, cx| {
         let row = herdr2_hosts(&this.shell.sidebar, &this.terminal, &this.board.hidden)

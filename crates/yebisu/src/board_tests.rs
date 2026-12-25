@@ -178,10 +178,20 @@ fn check_navigation(
             )
             .is_err()
         );
-        assert!(
-            this.navigate_board("A", target, "boot-v1", this.terminal.link.generation)
-                .is_ok()
-        );
+        // While the reader writes the mailbox a tap is answered "Host state
+        // busy; tap again", so this one taps again.
+        while let Err(error) = this.navigate_board(
+            "A",
+            target.clone(),
+            "boot-v1",
+            this.terminal.link.generation,
+        ) {
+            assert!(
+                error.to_string().contains("Host state busy") && Instant::now() < deadline,
+                "{error}"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert!(this.terminal.navigating.is_some());
         assert!(
             this.navigate_board(
