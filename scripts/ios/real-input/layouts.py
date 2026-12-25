@@ -2,7 +2,10 @@
 
 A Simulator has a US keyboard attached. What its keys mean follows the input source's own hardware layout, as it does
 on an iPad: with French AZERTY the key left of S types q. A scenario writes the character that is on the key cap of
-the language (`q`, `ㅎ`, `ㄋ`, `ぬ`), and this file finds the key.
+the language (`q`, `ㅎ`, `ㄋ`), and this file finds the key.
+
+The Kana source takes romaji from a US keyboard: さくら typed on the kana places of a Japanese keyboard came out as
+xほ (run 51760063743). Its kana are keys of the software keyboard only.
 """
 
 ENGLISH, FRENCH, ROMAJI, KANA, PINYIN, ZHUYIN, KOREAN = (
@@ -19,13 +22,15 @@ SOURCES = {
     KOREAN: ("ko_KR@sw=Korean;hw=Automatic", "ko-KR"),
 }
 
+# Characters that only the software keyboard has as keys.
+SOFT_ONLY = {KANA: "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをんー"}
+
 # Key cap of the US keyboard -> characters without and with Shift.
 US_SHIFTED = dict(zip("`1234567890-=[]\\;',./", '~!@#$%^&*()_+{}|:"<>?'))
 KOREAN_KEYS = dict(zip("qwertasdfgzxcvyuiophjklbnm", "ㅂㅈㄷㄱㅅㅁㄴㅇㄹㅎㅋㅌㅊㅍㅛㅕㅑㅐㅔㅗㅓㅏㅣㅠㅜㅡ"))
 KOREAN_SHIFTED = dict(zip("qwertop", "ㅃㅉㄸㄲㅆㅒㅖ"))
 ZHUYIN_KEYS = dict(zip("1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/-", "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ"))
 ZHUYIN_KEYS.update({"3": "ˇ", "4": "ˋ", "6": "ˊ", "7": "˙"})
-KANA_KEYS = dict(zip("1234567890-qwertyuiopasdfghjkl;zxcvbnm,./", "ぬふあうえおやゆよわほたていすかんなにらせちとしはきくまのりれつさそひこみもねるめ"))
 # As recorded (scripts/ios/uikit-probe, E3.layout.fr). ^ and ¨ are dead keys.
 FRENCH_KEYS = {
     **{letter: letter for letter in "bcdefghijklnoprstuvxy"}, **dict(zip("aqzw;m,./`'", "qawzm,;:=<ù")),
@@ -42,7 +47,7 @@ def table(language):
     keys.update({shifted: (key, True) for key, shifted in US_SHIFTED.items()})
     plain, shifted = {
         FRENCH: (FRENCH_KEYS, FRENCH_SHIFTED), KOREAN: (KOREAN_KEYS, KOREAN_SHIFTED),
-        ZHUYIN: (ZHUYIN_KEYS, {}), KANA: (KANA_KEYS, {}),
+        ZHUYIN: (ZHUYIN_KEYS, {}),
     }.get(language, ({}, {}))
     if language == FRENCH:
         keys = {plain[key].upper(): (key, True) for key in plain if "a" <= plain[key] <= "z"}

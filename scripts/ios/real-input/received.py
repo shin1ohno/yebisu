@@ -101,6 +101,20 @@ def first_character(data):
     return data[:size]
 
 
+def settled(found):
+    """What a program that edits a line would show: every Delete takes the character before it."""
+    shown_items = []
+    for item in found:
+        last = shown_items[-1] if shown_items else None
+        if item == {"key": "delete"} and isinstance(last, str):
+            shown_items[-1] = last[:-1]
+            if not shown_items[-1]:
+                shown_items.pop()
+        else:
+            shown_items = joined([*shown_items, item])
+    return shown_items
+
+
 def joined(expected):
     """An expected list in the same form: text next to text is one item, empty text is none."""
     found = []
