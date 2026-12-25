@@ -59,3 +59,16 @@ fn issue_1110_a_narrow_bar_leaves_quote_to_the_menu_and_keeps_cancel() {
     assert_eq!(narrow.overflow, [PasteImage, Quote]);
     assert_eq!(narrow.shown, [Copy, CopyOneLine, Paste, Cancel]);
 }
+
+/// The layer that XCTest reads is off in this build, so the sources say which
+/// identifier each control has.
+#[test]
+fn issue_1110_quote_has_its_own_identifiers() {
+    let one_line = |source: &str| source.split_whitespace().collect::<String>();
+    let bar = one_line(include_str!("../edit_bar.rs"));
+    assert!(
+        bar.contains("EditBarItem::Quote=>{crate::qa_ax::mark(crate::qa_ax::ids::EDIT_BAR_QUOTE,")
+    );
+    let menu = one_line(include_str!("../overflow_menu.rs"));
+    assert!(menu.contains("Self::Quote=>crate::qa_ax::mark(ids::MENU_QUOTE,label)"));
+}
