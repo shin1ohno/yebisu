@@ -7,6 +7,7 @@
 //! prototype draws; `draw` makes GPUI elements of it; `events` queues the
 //! taps and keys the runner receives back. Decoding runs on a background task
 //! and the UI thread only swaps in the latest scene (AGENTS.md mailbox rule).
+mod depth;
 mod draw;
 mod events;
 pub(crate) mod fixtures;
@@ -392,6 +393,10 @@ mod events_tests;
 #[cfg(test)]
 #[path = "mod_view/depth_tests.rs"]
 mod depth_tests;
+
+#[cfg(test)]
+#[path = "mod_view/nesting_tests.rs"]
+mod nesting_tests;
 
 #[cfg(test)]
 #[path = "mod_view/draw_tests.rs"]

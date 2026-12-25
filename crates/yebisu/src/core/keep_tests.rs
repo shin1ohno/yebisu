@@ -23,6 +23,8 @@ use std::{
 
 #[path = "keep_tests/edges.rs"]
 mod edges;
+#[path = "keep_tests/stale.rs"]
+mod stale;
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 type Wire = Receiver<(u32, Vec<u8>)>;

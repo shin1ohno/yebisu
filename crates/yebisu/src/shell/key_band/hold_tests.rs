@@ -269,3 +269,55 @@ fn review_9912453374_the_repeat_never_follows_the_input_elsewhere(cx: &mut TestA
     pass(cx, 1000);
     assert_eq!(lefts(&view, cx, &replies), 0, "after the key went away");
 }
+
+/// Issue 2156 in a narrow window: the app leaves with a finger or a pointer on
+/// the arrow, and its end never arrives. The arrow stops there and stays
+/// stopped after the return, until it is pressed again.
+#[gpui::test]
+fn issue_2156_a_held_compact_arrow_stops_when_the_app_leaves(cx: &mut TestAppContext) {
+    use gpui::AppLifecyclePhase as Phase;
+    let (view, cx, replies) = compact(cx);
+    let at = center(cx);
+    let enter = |cx: &mut VisualTestContext, phase: Phase| {
+        view.update(cx, |app, cx| app.lifecycle(phase, cx));
+    };
+    for by in [By::Finger, By::Pointer] {
+        // Before the first repeat, and between two.
+        for (held, sent) in [(400, 0), (501, 1)] {
+            down(cx, by, at);
+            pass(cx, held);
+            assert_eq!(lefts(&view, cx, &replies), sent, "{by:?}: held");
+            enter(cx, Phase::Inactive);
+            enter(cx, Phase::Active);
+            pass(cx, 3000);
+            let after = lefts(&view, cx, &replies);
+            assert_eq!(after, 0, "{by:?}: gone after {held} ms");
+            up(cx, by, at);
+            pass(cx, 1000);
+            lefts(&view, cx, &replies);
+        }
+        down(cx, by, at);
+        pass(cx, 501);
+        assert_eq!(lefts(&view, cx, &replies), 1, "{by:?}: pressed again");
+        up(cx, by, at);
+        pass(cx, 1000);
+        assert_eq!(lefts(&view, cx, &replies), 0, "{by:?}: let go");
+    }
+}
+
+/// iPadOS stops an app that is away: its timers run out only as it is back,
+/// and GPUI offers the long press of the old touch then. That press reaches
+/// back to before the return, so it is over as well.
+#[gpui::test]
+fn issue_2156_a_long_press_from_before_the_return_is_over(cx: &mut TestAppContext) {
+    use gpui::AppLifecyclePhase as Phase;
+    let (view, cx, _replies) = compact(cx);
+    view.update(cx, |app, cx| app.lifecycle(Phase::Inactive, cx));
+    cx.executor().advance_clock(Duration::from_secs(5));
+    view.update(cx, |app, cx| app.lifecycle(Phase::Active, cx));
+    let returned = cx.executor().now();
+    view.read_with(cx, |app, _| {
+        assert!(app.left_since(returned - Duration::from_millis(450)));
+        assert!(!app.left_since(returned + Duration::from_millis(1)));
+    });
+}

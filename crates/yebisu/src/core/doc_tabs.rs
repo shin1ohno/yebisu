@@ -936,6 +936,19 @@ pub(super) fn arranged(workspace: &Workspace) -> Option<(Option<Node>, bool, boo
     Some((layout.layout(), layout.zoomed, layout.protected))
 }
 
+/// Whether nobody chose `name`: it is empty, or the `tab 5` that a client
+/// stored when it made the tab (herdr-app #2157). The tab then follows its
+/// program's title.
+fn generated(name: &str) -> bool {
+    let name = one_line(name);
+    name.is_empty()
+        || name.split_once(' ').is_some_and(|(word, number)| {
+            word.eq_ignore_ascii_case("tab")
+                && !number.is_empty()
+                && number.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
 /// Design E: a named tab shows its name, an unnamed one its position.
 fn tab_name(name: &str, index: usize) -> String {
     let name = one_line(name);
@@ -969,7 +982,7 @@ fn doc_space(
             .map(|(index, tab)| TabInfo {
                 id: tab.id.clone(),
                 label: tab_name(&tab.name, index),
-                auto_name: one_line(&tab.name).is_empty(),
+                auto_name: generated(&tab.name),
                 panes: tab.terminals.clone(),
                 active: false,
                 focused_pane: 0,
