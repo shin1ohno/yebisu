@@ -211,11 +211,12 @@ fn is_mark(kind: &str) -> bool {
     kind == FILE_URL || kind.starts_with(FILES_APP)
 }
 
-/// An address, or a type made up for an extension that iPadOS does not know:
-/// neither has the contents of a file.
+/// An address, a type made up for an extension that iPadOS does not know, or
+/// what a clipboard manager says of an item: none has the contents of a file.
 #[cfg(any(target_os = "ios", test))]
 fn is_bare(kind: &str) -> bool {
-    is_mark(kind) || kind.starts_with("public.url") || kind.starts_with("dyn.")
+    const BARE: [&str; 3] = ["public.url", "dyn.", "org.nspasteboard."];
+    is_mark(kind) || BARE.iter().any(|bare| kind.starts_with(bare))
 }
 
 /// The type that has the bytes of a file, a public one before Apple's own.
@@ -265,8 +266,8 @@ fn is_picture_copy(types: &[String]) -> bool {
 #[cfg(any(target_os = "ios", test))]
 pub(crate) fn file_items(items: &[Vec<String>]) -> Vec<(usize, Kind)> {
     const FOLDERS: [&str; 3] = ["public.folder", "public.directory", "public.volume"];
-    /// Text, links and system objects that are no file.
-    const NO_FILE: [&str; 10] = [
+    /// Text, links, system objects and secrets that are no file.
+    const NO_FILE: [&str; 11] = [
         "public.text",
         "public.plain-text",
         "public.utf",
@@ -277,6 +278,7 @@ pub(crate) fn file_items(items: &[Vec<String>]) -> Vec<(usize, Kind)> {
         "com.apple.rtfd",
         "com.apple.webarchive",
         "com.apple.uikit.",
+        "org.nspasteboard.ConcealedType",
     ];
     let marked = |types: &[String]| types.iter().any(|kind| is_mark(kind));
     // Among files a picture is a file, so that none is left out.

@@ -54,6 +54,7 @@ pub(crate) fn cases(folder: &Folder) -> Vec<Case> {
     let rich = folder.file("letter.rtf", b"{\\rtf1 bold}");
     let contact = folder.file("Kate Bell.vcf", b"BEGIN:VCARD");
     let event = folder.file("Lunch.ics", b"BEGIN:VCALENDAR");
+    let secret = folder.file("secret", b"hunter2");
     let odd = folder.file("notes.xyzzy", b"odd");
     let docs = folder.path("docs");
     std::fs::create_dir_all(&docs).unwrap_or_else(|e| panic!("{e}"));
@@ -309,6 +310,18 @@ pub(crate) fn cases(folder: &Folder) -> Vec<Case> {
             ],
             None,
             Text("hunter2"),
+        ),
+        one(
+            "a password without its text",
+            bare(&["org.nspasteboard.ConcealedType", "com.example.password"]),
+            Some(&secret),
+            Refused(NOTHING),
+        ),
+        one(
+            "a PDF with the mark of a clipboard manager",
+            bare(&["org.nspasteboard.source", "com.adobe.pdf"]),
+            Some(&pdf),
+            Files(the_pdf()),
         ),
         one(
             "a file of an unknown type",
