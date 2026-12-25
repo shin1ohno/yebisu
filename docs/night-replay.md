@@ -125,7 +125,8 @@ compared for three intervals gets `Compared` with 0 rows.
 ### Effect on the host
 
 Budget with 20 terminals: at most 2% of one core at 2 KiB/s for each, 200 MB of memory, and no measurable
-change in the programs. Measured at 8 KiB/s for each: 2.1 to 3.2% of a core, most of it for the masks. An open
+change in the programs. Not met yet, measured
+on 2026-12-25 with real screens of agents: 4.0 to 5.5% at 2 KiB/s, 10 to 11% at 8 KiB/s, most of it for the masks. An open
 terminal of 200x120 takes about 3 MB; the service may use a quarter of the host's memory. A program printing flat out runs 19 to 34% longer with any
 viewer attached to 0.1.13, the recorder included (measured, 53 MB of output); at 64 KB/s for each of
 20 terminals the core's extra work was 0.06 CPU seconds in 8 seconds.
