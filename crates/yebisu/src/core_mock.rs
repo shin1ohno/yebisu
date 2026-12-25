@@ -584,6 +584,9 @@ impl Host {
                     });
                     let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
                     server.write_all(&encode(0, Kind::Data, reply.to_string().as_bytes())?)?;
+                    if channel.is_some() {
+                        viewers.wait_to_paint();
+                    }
                     if let Some((channel, pieces)) = paint {
                         for piece in pieces {
                             server.write_all(&encode(channel, Kind::Data, &piece)?)?;

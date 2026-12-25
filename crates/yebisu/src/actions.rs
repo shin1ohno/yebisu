@@ -22,6 +22,10 @@ pub(crate) struct Actions {
     pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
     pub consumed: BTreeSet<String>,
+    pub held_key: crate::terminal_controls::unfinished::HeldKey,
+    /// When the app was away from the front last, its return included: every
+    /// press from before is over.
+    pub away_at: Option<std::time::Instant>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
@@ -62,6 +66,8 @@ impl Default for Actions {
             palette: crate::palette::PaletteState::default(),
             terminal_priority: false,
             consumed: BTreeSet::new(),
+            held_key: crate::terminal_controls::unfinished::HeldKey::default(),
+            away_at: None,
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),

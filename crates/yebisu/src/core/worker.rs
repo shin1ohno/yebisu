@@ -287,6 +287,7 @@ pub(super) fn run(
                     Command::Input(..)
                         | Command::Wheel { .. }
                         | Command::Resize(_)
+                        | Command::Returned
                         | Command::SelectTab(_)
                         | Command::Focus(_)
                 )
@@ -311,7 +312,7 @@ pub(super) fn run(
             }
             let queued_epoch = command.input_epoch;
             // The user acts: a failed stop's notice has been seen.
-            if !matches!(command.command, Command::Resize(_)) {
+            if !matches!(command.command, Command::Resize(_) | Command::Returned) {
                 clear_notice(session_list);
             }
             match command.command {
@@ -437,6 +438,10 @@ pub(super) fn run(
                 Command::TakeSize => {
                     let room = (size, column.latest());
                     changed |= keep::take(&backend, &mut workspace, &mut active, room)?;
+                }
+                Command::Returned => {
+                    let room = (size, column.latest());
+                    changed |= keep::returned(&backend, &mut workspace, &mut active, room)?;
                 }
                 Command::Resize(next) => {
                     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]

@@ -28,7 +28,7 @@ pub(crate) use tint::{VISIBLE, over};
 pub(crate) use window::ModWindow;
 
 use super::{
-    Error, Result,
+    Error, Result, depth,
     markdown::{Budget, Document},
     tables::{
         CONTENT, GROUP_HOVER, ON_CLICK, ON_HOVER, ON_KEY_DOWN, ON_SIZE_CHANGE, ON_TEXT_LAYOUT,
@@ -163,6 +163,8 @@ impl Scene {
         };
         tint::diff_rows(&mut scene);
         merge::texts(&mut scene.nodes);
+        // Last: what is made of nodes in each other is made by now.
+        depth::flatten(&mut scene.nodes, scene.root);
         Ok(scene)
     }
 

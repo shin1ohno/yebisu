@@ -52,7 +52,9 @@ the held finger travels past the 8 px touch slop onto another cell, the hold's
 menu is dismissed and a range from the held cell follows the finger; the lift
 ends it (Copy on selection copies then) and presents the edit menu there. It
 is a pointer range, not a claimed one: output elsewhere keeps it while its
-cells are unchanged, and a Cancelled contact discards it without copying. A
+cells are unchanged, and a Cancelled contact discards it without copying. An
+inactive scene discards every range still being dragged, by a finger or a
+pointer (`terminal_controls/unfinished.rs`); a finished one stays while the link does. A
 hold that starts a link card never selects. A contact that catches an existing fling stops
 that fling; the following fresh contact can start a selection. Trackpad pointer
 drags use the existing pointer path. Copy on selection runs on release only.

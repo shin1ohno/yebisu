@@ -350,6 +350,7 @@ impl Smoke {
             hidden.insert(previous.reconnect.target.clone(), previous);
         }
         self.terminal.reconnect.target = host.to_owned();
+        self.terminal.session_returned();
         self.terminal.input.detach();
         self.terminal.size = None;
         self.terminal.open = true;

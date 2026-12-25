@@ -557,3 +557,8 @@ mod hold_menu_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 #[path = "handoff_view/selection_menu_tests.rs"]
 mod selection_menu_tests;
+
+// The grace seams are for host tests (grace_seams.rs).
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "handoff_view/away_selection_tests.rs"]
+mod away_selection_tests;

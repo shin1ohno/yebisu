@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 /// One `terminal.attach` and the channel it got. Channels are numbered per
@@ -35,6 +36,8 @@ struct State {
     records: BTreeMap<String, Value>,
     /// What the program of a terminal asked for: part of every first paint.
     modes: BTreeMap<String, String>,
+    /// How long after its reply an attach gets its first paint.
+    paint_after: Duration,
 }
 
 /// Shared by every connection of a [`super::Host`].
@@ -133,6 +136,18 @@ impl Viewers {
     /// Whether an attach reply reports the terminal's own size.
     pub(super) fn tracks_sizes(&self) -> bool {
         self.lock().sizes.is_some()
+    }
+
+    /// Waits as long as a test wants between an attach's reply and its paint.
+    pub(super) fn wait_to_paint(&self) {
+        let after = self.lock().paint_after;
+        std::thread::sleep(after);
+    }
+
+    /// From now on the first paint of an attach comes `after` its reply, as
+    /// over a slow line.
+    pub(crate) fn paint_after(&self, after: Duration) {
+        self.lock().paint_after = after;
     }
 
     pub(super) fn modes(&self, terminal: &str) -> String {

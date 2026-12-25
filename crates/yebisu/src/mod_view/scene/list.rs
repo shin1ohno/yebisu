@@ -98,6 +98,15 @@ impl List {
         })
     }
 
+    /// `sent` other rows are drawn than the manifest's (`depth.rs`): each is
+    /// as high as its own content, and no row it can name is there.
+    pub(in crate::mod_view) fn other_rows(&mut self, sent: usize) {
+        self.heights.clear();
+        (self.sent, self.counted) = (sent, sent + self.unsent);
+        self.content = self.estimate * self.counted as f32;
+        self.request = None;
+    }
+
     /// Every row, published or not.
     pub(crate) fn rows(&self) -> usize {
         self.counted.max(self.sent)

@@ -73,12 +73,18 @@ impl Smoke {
         let connections = entered.connections;
         crate::shell::swipe::motion::reduce_motion_at(phase, cx);
         // An inactive scene (app switcher, Control Center) may never deliver
-        // the finger's end: drop a claimed touch range without copying. Here,
-        // since `lifecycle_inner` returns early while suspended.
+        // the end of a touch or a key press: a range still being dragged goes
+        // without copying, and nothing repeats
+        // (`terminal_controls/unfinished.rs`). Here, since `lifecycle_inner`
+        // returns early while suspended.
         if phase != AppLifecyclePhase::Active && phase != AppLifecyclePhase::Foreground {
-            self.abort_touch_selection(cx);
+            self.end_unfinished_presses(cx);
         }
+        self.actions.away_at = Some(cx.background_executor().now());
         self.input_transition(|this| this.lifecycle_inner(phase, connections, cx));
+        if phase == AppLifecyclePhase::Active {
+            self.terminal.session_returned();
+        }
         // Outside `lifecycle_inner`: its early return for a second Background
         // or a Disconnected while already suspended must not skip the flush.
         self.flush_before_suspension(phase);

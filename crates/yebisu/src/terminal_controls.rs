@@ -1,3 +1,5 @@
+pub(crate) mod unfinished;
+
 use crate::shell::text_size::TextPoints as _;
 use crate::{
     actions::herdr_keys::Route, app::Smoke, settings_pages::toolbar_sync::ToolbarSetting,
@@ -318,6 +320,15 @@ impl Smoke {
             },
             "down",
         );
+        if !self
+            .actions
+            .held_key
+            .down(&event.keystroke.key, event.is_held)
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if self.terminal_focus.is_focused(window) && is_settings_shortcut(&event.keystroke) {
             if !event.is_held {
                 self.open_settings_from_shortcut(window, cx);
@@ -746,6 +757,7 @@ impl Smoke {
             },
             "up",
         );
+        self.actions.held_key.up(&event.keystroke.key);
         if self.end_closing_press(&event.keystroke.key) {
             cx.stop_propagation();
             return;

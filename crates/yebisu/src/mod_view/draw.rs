@@ -221,6 +221,24 @@ impl Painter {
         if node.kind == Kind::HoverCard {
             return self.node(node.trigger?, room);
         }
+        // A placeholder stands for all that is in it, and a list draws the
+        // rows on the screen itself.
+        let whole = !matches!(node.kind, Kind::Unknown(_)) && node.list.is_none();
+        let children = node.children.iter().filter(|_| whole);
+        let children = children.filter_map(|&child| self.node(child, room.inside(node)));
+        Some(self.element(index, node, room, children.collect()))
+    }
+
+    /// Node `index` around its `children`. It takes much stack, so it is not
+    /// under way while the nodes inside are made (`depth.rs`).
+    #[inline(never)]
+    fn element(
+        &self,
+        index: usize,
+        node: &SceneNode,
+        room: Room,
+        children: Vec<AnyElement>,
+    ) -> AnyElement {
         let mut element = div()
             .id(("mod-node", index))
             .debug_selector(move || format!("mod-node-{index}"));
@@ -249,14 +267,9 @@ impl Painter {
                 caret.then_some(&self.focus),
             );
         }
-        // A placeholder stands for all that is in it.
-        let whole = !matches!(node.kind, Kind::Unknown(_));
         element = match &node.list {
             Some(list) => list::rows(element, index, node, list, room, self),
-            None => {
-                let children = node.children.iter().filter(|_| whole);
-                element.children(children.filter_map(|&child| self.node(child, room.inside(node))))
-            }
+            None => element.children(children),
         };
         element = measure::node(element, index, node, &self.route);
         if !self.inert && node.hover.is_some() {
@@ -278,7 +291,7 @@ impl Painter {
                 route(Hit::Tap(index), window, cx);
             });
         }
-        Some(element.into_any_element())
+        element.into_any_element()
     }
 }
 

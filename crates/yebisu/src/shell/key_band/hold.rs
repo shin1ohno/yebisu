@@ -4,7 +4,8 @@
 //!
 //! A pointer's press arrives as a mouse down and up. A finger's arrives as a
 //! long press while it rests, and as a tap (a down and an up at once) only
-//! when it lifts early, so both are listened for.
+//! when it lifts early, so both are listened for. Neither end may come when
+//! the app leaves the front meanwhile, so that ends the press too (#2156).
 use super::{Action, Destination};
 use crate::app::Smoke;
 use gpui::{
@@ -12,7 +13,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Styled as _, Task, TouchPhase, WeakEntity,
     Window, canvas,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DELAY: Duration = Duration::from_millis(500);
 const EVERY: Duration = Duration::from_millis(100);
@@ -46,7 +47,7 @@ pub(super) fn layer(action: Action, cx: &mut Context<Smoke>) -> impl IntoElement
                         && event.button == MouseButton::Left
                         && hitbox.is_hovered(window)
                     {
-                        start(&app, &hold, action, DELAY, window, cx);
+                        start(&app, &hold, action, Duration::ZERO, window, cx);
                     }
                 }
             });
@@ -77,7 +78,7 @@ pub(super) fn layer(action: Action, cx: &mut Context<Smoke>) -> impl IntoElement
                         if !window.default_prevented()
                             && hitbox.is_hovered_at(event.start_position, window) =>
                     {
-                        start(&app, &hold, action, Duration::ZERO, window, cx);
+                        start(&app, &hold, action, DELAY, window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
                     }
@@ -102,30 +103,34 @@ fn stop(hold: &Entity<Hold>, cx: &mut App) {
     hold.update(cx, |hold, _| hold.task = None);
 }
 
-/// Presses the key after `wait` and then every `EVERY`, for as long as the
-/// input goes where it went when the press began.
+/// Presses the key when it was held for `DELAY` and then every `EVERY`, for as
+/// long as the input goes where it went and the app stays in front. The press
+/// began `held` ago.
 fn start(
     app: &WeakEntity<Smoke>,
     hold: &Entity<Hold>,
     action: Action,
-    mut wait: Duration,
+    held: Duration,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let now = cx.background_executor().now();
+    let began = now.checked_sub(held).unwrap_or(now);
+    let mut wait = DELAY.saturating_sub(held);
     let destination = app
         .read_with(cx, |app, _| app.terminal.input.destination.clone())
         .ok()
         .flatten();
     let task = destination.map(|destination| {
-        let (app, held) = (app.clone(), hold.downgrade());
+        let (app, hold) = (app.clone(), hold.downgrade());
         window.spawn(cx, async move |cx| {
             loop {
                 cx.background_executor().timer(wait).await;
                 wait = EVERY;
                 let pressed = cx
-                    .update(|window, cx| press(&app, action, &destination, window, cx))
+                    .update(|window, cx| press(&app, action, (&destination, began), window, cx))
                     .unwrap_or(false);
-                if !pressed || held.update(cx, |hold, _| hold.repeated = true).is_err() {
+                if !pressed || hold.update(cx, |hold, _| hold.repeated = true).is_err() {
                     break;
                 }
             }
@@ -139,16 +144,18 @@ fn start(
     });
 }
 
-/// Whether the key was pressed: not once the input goes elsewhere.
+/// Whether the key was pressed: not once the input goes elsewhere, or the app
+/// has left the front since the press `began`.
 fn press(
     app: &WeakEntity<Smoke>,
     action: Action,
-    destination: &Destination,
+    (destination, began): (&Destination, Instant),
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
     app.update(cx, |app, cx| {
-        let same = app.terminal.input.destination.as_ref() == Some(destination);
+        let same =
+            app.terminal.input.destination.as_ref() == Some(destination) && !app.left_since(began);
         if same {
             app.press_compact_key(action, window, cx);
         }

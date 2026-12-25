@@ -266,6 +266,15 @@ impl Smoke {
         cx.notify();
     }
 
+    /// The app leaves the screen and the lift may never come: the arrow stops
+    /// repeating (issue 2156).
+    pub(crate) fn release_arrow_key(&mut self, cx: &mut Context<Self>) {
+        if self.shell.frame.quick.finger.is_some() {
+            self.shell.frame.quick = QuickState::default();
+            cx.notify();
+        }
+    }
+
     /// Whether `event` is of the touch that the arrow key has now.
     fn holds_flick(&self, event: &TouchDragEvent) -> bool {
         let finger = self.shell.frame.quick.finger.as_ref();
