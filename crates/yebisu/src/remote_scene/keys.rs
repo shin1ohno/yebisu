@@ -53,6 +53,10 @@ impl RemoteSurface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.gallery_is_shown() {
+            // It is for the gallery, or typed into its search field.
+            return;
+        }
         let key = &event.keystroke;
         if self.takes_text() && is_unfinished(key) {
             return;
@@ -114,6 +118,9 @@ impl RemoteSurface {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
+        if self.gallery_is_shown() {
+            return;
+        }
         let said = self.keys.set_hardware(mods(event.modifiers));
         self.say(said);
     }

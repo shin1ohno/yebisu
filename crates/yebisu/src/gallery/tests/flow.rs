@@ -205,8 +205,6 @@ fn a_search_is_typed_composed_and_cleared() -> Outcome {
     let mut app = app();
     let mut hall = Hall::with_rows(&mut app, 40)?;
     hall.click("gallery-search")?;
-    let focused = hall.act(|gallery, window, cx| gallery.takes_text(window, cx))?;
-    assert!(focused);
     hall.stage.cx.simulate_input("he");
     assert_eq!(searches(&mut hall)?, "h");
     assert_eq!(searches(&mut hall)?, "he");
@@ -284,7 +282,7 @@ fn a_long_list_is_asked_for_where_it_is_looked_at() -> Outcome {
     let mut app = app();
     let mut hall = Hall::with_rows(&mut app, 2_846)?;
     let list = hall.bounds("gallery-list").ok_or("no list")?.center();
-    let mut wheel = |hall: &mut Hall, lines: f32| {
+    let wheel = |hall: &mut Hall, lines: f32| {
         hall.stage.cx.simulate_event(ScrollEvent {
             position: list,
             delta: ScrollDelta::Pixels(point(px(0.0), px(lines * list::ROW))),
@@ -302,7 +300,7 @@ fn a_long_list_is_asked_for_where_it_is_looked_at() -> Outcome {
         };
         offsets.push(offset);
         hall.answer_page(id, &ask, 2_846)?;
-        hall.until("the page", |gallery| !gallery.model.shelf.waits())?;
+        hall.until("the page", |gallery| !gallery.model.shelf.is_asked(id))?;
         let is_there = hall.read(|gallery| gallery.model.shelf.row(2_000).is_some())?;
         if is_there {
             break;
@@ -326,6 +324,7 @@ fn a_lost_link_is_said_and_everything_is_asked_again() -> Outcome {
     hall.click("gallery-install")?;
     let (_, ask) = hall.deed()?;
     assert!(matches!(ask, GalleryAsk::Install { .. }));
+    hall.is_down.store(true, Ordering::SeqCst);
     hall.stage.host.stream.shutdown(std::net::Shutdown::Both)?;
     hall.until("the loss", |gallery| !gallery.model.is_online())?;
     // What was read stays, and says that it is old. Nothing can be done with it.
@@ -339,7 +338,7 @@ fn a_lost_link_is_said_and_everything_is_asked_again() -> Outcome {
     }
     hall.click("gallery-install")?;
     hall.click("gallery-switch")?;
-
+    hall.is_down.store(false, Ordering::SeqCst);
     let mut host = support::arrival(&hall.stage.hosts)?;
     host.greet()?;
     hall.stage.host = host;

@@ -11,8 +11,8 @@ use crate::shell::{
     text_size::TextPoints as _,
 };
 use gpui::{
-    AnyElement, Context, Focusable as _, Role, SharedString, Toggled, Window, div, prelude::*, px,
-    rgb, uniform_list,
+    AnyElement, Context, Role, SharedString, Toggled, Window, div, prelude::*, px, rgb,
+    uniform_list,
 };
 use std::ops::Range;
 use yebisu_scene_wire::GalleryItem;
@@ -331,10 +331,5 @@ impl Gallery {
             )),
             second(item.summary.clone()),
         ]
-    }
-
-    /// Whether typed text goes to the search field.
-    pub(crate) fn takes_text(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.is_shown && self.search.focus_handle(cx).is_focused(window)
     }
 }

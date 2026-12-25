@@ -5,15 +5,20 @@ use super::*;
 use crate::remote_scene::{
     SurfaceEvent,
     tests::{
-        stage::{Stage, WINDOW, app, regions},
+        stage::{Stage, WINDOW, app, network, regions},
         support::{self, Outcome},
     },
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui::{EntityInputHandler as _, Modifiers, ScrollDelta, ScrollEvent, TouchPhase};
 use image::{DynamicImage, ImageFormat, RgbaImage};
-use std::{cell::RefCell, io::Cursor, rc::Rc};
-use yebisu_scene_client::Insets;
+use std::{
+    cell::RefCell,
+    io::Cursor,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+};
+use yebisu_scene_client::{Fault, Insets};
 use yebisu_scene_wire::{GalleryAsk, GalleryFacts, GalleryItem, GalleryKind, GalleryTool, Notes};
 
 mod flow;
@@ -117,6 +122,8 @@ fn done(item: GalleryItem, ways: &[&str]) -> GalleryAnswer {
 /// The window with the gallery over it.
 struct Hall<'a> {
     stage: Stage<'a>,
+    /// Nobody answers a dial now.
+    is_down: Arc<AtomicBool>,
     said: Rc<RefCell<Vec<SurfaceEvent>>>,
 }
 
@@ -127,8 +134,14 @@ impl<'a> Hall<'a> {
             hardware_keyboard: true,
             ..Around::default()
         };
-        // The link comes back by itself, soon.
-        let mut stage = Stage::with(cx, around, support::one_ping())?;
+        let is_down = Arc::new(AtomicBool::new(false));
+        let (mut dial, hosts) = network();
+        let down = is_down.clone();
+        let dial = move || match down.load(Ordering::SeqCst) {
+            true => Err(Fault::Unreachable),
+            false => dial(),
+        };
+        let stage = Stage::on(cx, around, support::one_ping(), Box::new(dial), hosts)?;
         let said: Rc<RefCell<Vec<SurfaceEvent>>> = Rc::default();
         let (kept, surface) = (said.clone(), stage.surface.clone());
         stage.cx.update(|_, cx| {
@@ -137,7 +150,11 @@ impl<'a> Hall<'a> {
             })
             .detach();
         });
-        let mut hall = Self { stage, said };
+        let mut hall = Self {
+            stage,
+            is_down,
+            said,
+        };
         hall.click("remote-gallery")?;
         Ok(hall)
     }
@@ -146,6 +163,9 @@ impl<'a> Hall<'a> {
     fn with_rows(cx: &'a mut gpui::TestAppContext, rows: usize) -> Outcome<Self> {
         let mut hall = Self::new(cx)?;
         hall.answer_list(rows)?;
+        hall.until("the rows", |gallery| {
+            gallery.model.shelf.rows() == Some(rows)
+        })?;
         hall.settle()?;
         Ok(hall)
     }
@@ -244,22 +264,25 @@ impl<'a> Hall<'a> {
             let mark = ClientControl::Leave { win: 4_000 };
             let uplink = self.read(|gallery| gallery.uplink.clone())?;
             uplink.ok_or("no uplink")?.send(mark.clone())?;
-            let mut has_asked = false;
+            let mut answered = Vec::new();
             loop {
                 match self.stage.said()? {
                     heard if heard == mark => break,
                     ClientControl::Gallery { id, ask } => {
-                        has_asked = true;
                         self.answer_reading(id, &ask)?;
+                        answered.push(id);
                     }
                     ClientControl::Fetch { .. } => {}
                     other => return Err(format!("unexpected: {other:?}").into()),
                 }
             }
-            if !has_asked {
+            if answered.is_empty() {
                 return Ok(());
             }
-            self.until("the answers", |gallery| !gallery.model.shelf.waits())?;
+            self.until("the answers", |gallery| {
+                let shelf = &gallery.model.shelf;
+                !answered.iter().any(|id| shelf.is_asked(*id))
+            })?;
         }
     }
 

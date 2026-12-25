@@ -349,15 +349,15 @@ impl Gallery {
 
     /// Escape goes back one step.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Nothing of it is for the host's window.
-        cx.stop_propagation();
-        window.prevent_default();
-        let key = event.keystroke.key.as_str();
-        if event.is_held {
+        let search = self.search.read(cx);
+        let is_typing = search.focus_handle(cx).is_focused(window);
+        if is_typing && search.is_composing() {
             return;
         }
+        let key = event.keystroke.key.as_str();
         let platform = event.keystroke.modifiers.platform;
         match (platform, key) {
+            _ if event.is_held && !is_typing => {}
             (true, "f") if self.model.card.is_none() => {
                 self.search.focus_handle(cx).focus(window, cx);
                 window.request_virtual_keyboard();
@@ -370,8 +370,12 @@ impl Gallery {
                 self.change(window, cx, Model::leave_entry);
             }
             (false, "escape") => cx.emit(GalleryEvent::Hide),
+            // The system types it into the field.
+            _ if is_typing => return,
             _ => {}
         }
+        cx.stop_propagation();
+        window.prevent_default();
     }
 
     /// Lets go of a picture that is not on the screen any more.

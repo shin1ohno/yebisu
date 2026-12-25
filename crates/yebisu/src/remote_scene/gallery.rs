@@ -65,11 +65,11 @@ impl RemoteSurface {
             });
         }
         self.gallery.is_shown = true;
-        self.gallery_follows(cx);
         if let Some(open) = &self.gallery.open {
             open.gallery
                 .update(cx, |gallery, cx| gallery.show(window, cx));
         }
+        self.gallery_follows(cx);
         self.follow_keyboard(window);
         cx.notify();
     }
