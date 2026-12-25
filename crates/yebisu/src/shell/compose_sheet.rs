@@ -16,6 +16,7 @@ mod view;
 
 pub(crate) use field::ComposeField;
 use field::FieldEvent;
+pub(crate) use view::SECOND_TAP;
 
 use crate::{
     app::Smoke,
@@ -387,7 +388,7 @@ impl Smoke {
         }
         self.shell.compose.gone = Some(cx.background_executor().now());
         cx.spawn(async |weak, cx| {
-            cx.background_executor().timer(view::SECOND_TAP).await;
+            cx.background_executor().timer(SECOND_TAP).await;
             let _ = weak.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -432,7 +433,7 @@ impl Smoke {
             cx.notify();
             return;
         };
-        if now.saturating_duration_since(asked) < view::SECOND_TAP {
+        if now.saturating_duration_since(asked) < SECOND_TAP {
             // A double tap did not read the question.
             return;
         }

@@ -296,8 +296,9 @@ fn type_into(view: &Entity<Smoke>, cx: &mut VisualTestContext, index: usize, tex
     assert_eq!(read.as_deref(), Some(text));
 }
 
-/// Escape leaves the editor, then the sheet; nothing typed reaches the
-/// terminal, and an open editor does not survive the sheet.
+/// Escape asks about what was typed, leaves the editor, then the sheet;
+/// nothing typed reaches the terminal, and an open editor does not survive
+/// the sheet.
 #[gpui::test]
 fn escape_closes_the_editor_first_and_nothing_is_saved(cx: &mut TestAppContext) {
     let root = directory("escape");
@@ -307,6 +308,8 @@ fn escape_closes_the_editor_first_and_nothing_is_saved(cx: &mut TestAppContext) 
     tap(cx, "key-editor-text");
     type_into(&view, cx, 2, "hunter2");
     // A hardware keyboard's Escape, which the field with the focus sees first.
+    cx.simulate_keystrokes("escape");
+    read_the_question(cx);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     view.read_with(cx, |app, _| {
@@ -327,6 +330,179 @@ fn escape_closes_the_editor_first_and_nothing_is_saved(cx: &mut TestAppContext) 
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The question about an unsaved key is on the sheet, and long enough there
+/// that the next tap or key is an answer.
+fn read_the_question(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("key-editor-unsaved").is_some(), "not asked");
+    assert!(cx.debug_bounds("key-editor-save").is_some(), "it closed");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
+/// Every way out of the key editor but Save and Delete.
+#[derive(Clone, Copy, Debug)]
+enum Out {
+    Escape,
+    Cancel,
+    Beside,
+    Done,
+    OtherPage,
+}
+
+impl Out {
+    const ALL: [Self; 5] = [
+        Self::Escape,
+        Self::Cancel,
+        Self::Beside,
+        Self::Done,
+        Self::OtherPage,
+    ];
+
+    fn go(self, cx: &mut VisualTestContext) {
+        match self {
+            Self::Escape => cx.simulate_keystrokes("escape"),
+            Self::Cancel => tap(cx, "key-editor-cancel"),
+            Self::Beside => {
+                let panel = cx.debug_bounds("settings-panel");
+                let panel = panel.unwrap_or_else(|| panic!("no sheet"));
+                let beside = point(panel.left() / 2., panel.center().y);
+                cx.simulate_click(beside, Default::default());
+            }
+            Self::Done => close(cx),
+            Self::OtherPage => tap(cx, "settings-page-input"),
+        }
+        cx.run_until_parked();
+    }
+
+    /// Whether the person is where this way leads.
+    fn arrived(self, app: &Smoke) -> bool {
+        let editor = app.shell.key_rows.page.editor.is_some();
+        let (sheet, page) = match self {
+            Self::Escape | Self::Cancel => (true, Page::KeyRows),
+            Self::Beside | Self::Done => (false, Page::KeyRows),
+            Self::OtherPage => (true, Page::Input),
+        };
+        !editor && app.settings_modal == sheet && app.settings_page == page
+    }
+}
+
+fn arrived(view: &Entity<Smoke>, cx: &mut VisualTestContext, out: Out) -> bool {
+    view.read_with(cx, |app, _| out.arrived(app))
+}
+
+/// A person who typed a snippet and touched something else by mistake is
+/// asked once; the same again, or Discard, goes where they wanted to go.
+#[gpui::test]
+fn an_unsaved_key_is_asked_about_once_on_every_way_out(cx: &mut TestAppContext) {
+    let root = directory("unsaved");
+    let (view, cx, _replies) = opened(cx, &root);
+    for out in Out::ALL {
+        for discard in [false, true] {
+            edit_keys(&view, cx);
+            tap(cx, "key-rows-new");
+            tap(cx, "key-editor-text");
+            type_into(&view, cx, 2, "git status");
+            out.go(cx);
+            read_the_question(cx);
+            if discard {
+                tap_band(cx, "key-editor-discard");
+            } else {
+                out.go(cx);
+            }
+            assert!(arrived(&view, cx, out), "{out:?} {discard}");
+            assert!(cx.debug_bounds("key-editor-unsaved").is_none());
+            if view.read_with(cx, |app, _| app.settings_modal) {
+                close(cx);
+            }
+        }
+    }
+    assert!(!root.join("yebisu-key-rows.json").exists());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Taps a control of the band under the sheet's title, which never scrolls.
+fn tap_band(cx: &mut VisualTestContext, id: &'static str) {
+    let control = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+    let header = cx.debug_bounds("settings-header");
+    let header = header.unwrap_or_else(|| panic!("no title"));
+    assert!(control.top() >= header.bottom(), "{id} is under the title");
+    cx.simulate_click(control.center(), Default::default());
+    cx.run_until_parked();
+}
+
+/// Nothing to lose, no question: an untouched editor, a new key with only a
+/// kind chosen, and a key that was changed and changed back.
+#[gpui::test]
+fn an_unchanged_key_closes_without_a_question(cx: &mut TestAppContext) {
+    let root = directory("unchanged");
+    let (view, cx, _replies) = opened(cx, &root);
+    for out in Out::ALL {
+        edit_keys(&view, cx);
+        tap(cx, "key-rows-new");
+        tap(cx, "key-editor-text");
+        tap(cx, "key-editor-return-1");
+        out.go(cx);
+        assert!(arrived(&view, cx, out), "a new key: {out:?}");
+        if view.read_with(cx, |app, _| app.settings_modal) {
+            close(cx);
+        }
+    }
+    edit_keys(&view, cx);
+    tap(cx, "key-rows-new");
+    tap(cx, "key-editor-pick-left");
+    tap(cx, "key-editor-save");
+    for out in Out::ALL {
+        edit_keys(&view, cx);
+        tap(cx, "key-rows-edit-1000");
+        tap(cx, "key-editor-mod-shift");
+        tap(cx, "key-editor-mod-shift");
+        out.go(cx);
+        assert!(arrived(&view, cx, out), "changed back: {out:?}");
+        if view.read_with(cx, |app, _| app.settings_modal) {
+            close(cx);
+        }
+    }
+    // One modifier more is a change.
+    edit_keys(&view, cx);
+    tap(cx, "key-rows-edit-1000");
+    tap(cx, "key-editor-mod-shift");
+    Out::Cancel.go(cx);
+    read_the_question(cx);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The question is about what was there when it was asked: Keep editing and
+/// more typing take it back, and a double tap is no answer.
+#[gpui::test]
+fn the_question_about_a_key_is_asked_again_after_more_work(cx: &mut TestAppContext) {
+    let root = directory("again");
+    let (view, cx, _replies) = opened(cx, &root);
+    edit_keys(&view, cx);
+    tap(cx, "key-rows-new");
+    tap(cx, "key-editor-text");
+    type_into(&view, cx, 2, "git status");
+    // Two taps at once beside the sheet: the second did not read it.
+    Out::Beside.go(cx);
+    Out::Beside.go(cx);
+    read_the_question(cx);
+    tap_band(cx, "key-editor-keep");
+    assert!(cx.debug_bounds("key-editor-unsaved").is_none());
+    Out::Beside.go(cx);
+    read_the_question(cx);
+    type_into(&view, cx, 0, "st");
+    assert!(cx.debug_bounds("key-editor-unsaved").is_none(), "answered");
+    Out::Beside.go(cx);
+    read_the_question(cx);
+    // Saving answers it too.
+    tap(cx, "key-editor-save");
+    assert!(cx.debug_bounds("key-editor-unsaved").is_none());
+    view.read_with(cx, |app, _| {
+        assert!(app.shell.frame.key_rows.custom(1000).is_some());
+    });
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// docs/p10-settings.md: only an explicit Reset replaces a file that this
 /// build cannot read.
 #[gpui::test]
@@ -340,10 +516,18 @@ fn a_refused_file_is_replaced_only_by_its_button(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("key-rows-new").is_none());
     let read = || std::fs::read(&file).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(read(), br#"{"version":2}"#);
+    // It asks once more, as the resets do.
+    tap(cx, "key-rows-replace");
+    view.update(cx, |app, cx| app.poll_settings(cx));
+    assert!(cx.debug_bounds("key-rows-new").is_none(), "after one tap");
+    assert_eq!(read(), br#"{"version":2}"#);
     tap(cx, "key-rows-replace");
     saved(&view, cx);
     assert_ne!(read(), br#"{"version":2}"#);
     assert!(cx.debug_bounds("key-rows-new").is_some());
+    // The replaced file is still there to look at.
+    let aside = std::fs::read(root.join("yebisu-key-rows.damaged"));
+    assert_eq!(aside.ok().as_deref(), Some(&br#"{"version":2}"#[..]));
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }
 

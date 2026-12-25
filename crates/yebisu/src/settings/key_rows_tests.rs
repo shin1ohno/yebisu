@@ -27,6 +27,11 @@ fn read(root: &Path) -> Vec<u8> {
     fs::read(file(root)).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// The copy of a file that Reset replaced.
+fn aside(root: &Path) -> Vec<u8> {
+    fs::read(file(root).with_extension("damaged")).unwrap_or_else(|e| panic!("{e}"))
+}
+
 fn remove(root: &Path) {
     fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
 }
@@ -130,9 +135,42 @@ fn a_file_this_build_cannot_read_stays_until_reset() {
         host.key_rows.replace_refused();
         wait(&mut host, |h| h.save_status() == SaveStatus::Saved);
         assert_ne!(read(&root), bytes);
+        assert_eq!(aside(&root), bytes, "the damaged file is gone");
         assert_eq!(**open(&root).key_rows.rows(), KeyRows::default());
         remove(&root);
     }
+}
+
+/// The copy is made before the new file: when it cannot be made, the old
+/// file stays, and Retry does both.
+#[test]
+fn a_damaged_file_is_never_replaced_without_its_copy() {
+    let root = directory("key-rows-no-copy");
+    write(&root, b"{broken");
+    let mut host = open(&root);
+    // Nothing can be renamed over a directory with something in it.
+    let blocked = file(&root).with_extension("damaged");
+    fs::create_dir_all(blocked.join("x")).unwrap_or_else(|e| panic!("{e}"));
+    host.key_rows.replace_refused();
+    wait(&mut host, |h| {
+        matches!(h.save_status(), SaveStatus::Failed { retry: true, .. })
+    });
+    assert_eq!(read(&root), b"{broken");
+    // An edit made meanwhile goes with it.
+    assert!(host.key_rows.apply(REMOVE_CTRL).is_ok());
+    wait(&mut host, |h| h.key_rows.idle());
+    assert_eq!(read(&root), b"{broken");
+    remove(&blocked);
+    host.retry();
+    wait(&mut host, |h| h.save_status() == SaveStatus::Saved);
+    assert_eq!(aside(&root), b"{broken");
+    let rows = host.key_rows.rows().clone();
+    assert_eq!(*open(&root).key_rows.rows(), rows);
+    // A later save is no replacement: the copy stays the damaged file's.
+    assert!(host.key_rows.apply(snippet("ls")).is_ok());
+    wait(&mut host, |h| h.save_status() == SaveStatus::Saved);
+    assert_eq!(aside(&root), b"{broken");
+    remove(&root);
 }
 
 #[test]
