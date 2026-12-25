@@ -21,8 +21,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         UNUserNotificationCenter.current().delegate = self
         guard LaunchOptions.current.scene == nil else { return true }
         NoticeBoard.register()
-        // Without a question to the person: only showing notices needs consent.
-        application.registerForRemoteNotifications()
+        if let token = LaunchOptions.current.pushToken {
+            TokenPost.hand(.alert(token))
+        } else {
+            // Without a question to the person: only showing notices needs consent.
+            application.registerForRemoteNotifications()
+        }
         // Here and not in a screen: an activity that a push started gives its
         // token to an app without a window.
         ActivityKeeper.shared.start()

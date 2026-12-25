@@ -79,7 +79,7 @@ No test here proves these. Write down the device, its iOS version and what happe
 `SampleScene`. The hub behind it is `SampleHub`, which speaks the real API, so everything above
 the transport runs as it does for the owner. The watch app knows the same scenes.
 `-pairLink URL` pairs at once.
-the transport runs as it does for the owner. `-pairLink URL` pairs at once.
+`-pushToken BASE64` stands in for Apple's token, so a test's own push service gets the pushes.
 
 ## UI tests
 
@@ -92,4 +92,18 @@ xcodebuild test -project YebisuPhone.xcodeproj -scheme YebisuPhone \
 xcrun xcresulttool export attachments --path out.xcresult --output-path screenshots
 ```
 
-They say nothing about a real host, Face ID, a real input method or the camera.
+They say nothing about Face ID, a real input method or the camera.
+
+`HostTests` is the one that needs a host. It is skipped unless `scripts/bell/phone_e2e.py` leads it:
+
+```sh
+cargo build -p yebisu-bell
+python3 scripts/bell/phone_e2e.py --bell target/debug/yebisu-bell --work DIR            # a Mac
+python3 scripts/bell/phone_e2e.py --bell target/debug/yebisu-bell --work DIR --pretend  # anywhere
+```
+
+The app in the Simulator pairs with the real program, and answers real `yebisu-bell hook claude`
+processes there. What the hooks print and the host record decide, never the page. An order that the
+script gives has the same name in `HostTests.swift` and in `scripts/bell/phone_lab/pretend.py`, the
+pretended app of `--pretend`. This build is signed for the Simulator (`SIGNED` in the script):
+without a signature an app has no Keychain, and pairing fails.
