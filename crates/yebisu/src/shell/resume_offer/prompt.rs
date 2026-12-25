@@ -40,6 +40,10 @@ pub(super) struct Line {
     visible: bool,
     /// Nothing typed is right of the cursor.
     clear: bool,
+    /// Its first row is in the pane.
+    whole: bool,
+    /// Nothing is under it, such as the rest of a command of many lines.
+    last: bool,
 }
 
 /// A line over more rows than this is not read.
@@ -88,15 +92,24 @@ impl Line {
             }
             rows.push(above);
         }
+        let rows_read = rows.len();
         let shown = rows.into_iter().rev().flatten().filter(|cell| !cell.skip);
         let text = shown.flat_map(text).collect::<String>();
         let history = pane.scroll.map_or(0, |s| s.max_offset_from_bottom);
+        // Wrapped from the pane's first row on: the start of the line, and the
+        // prompt, can be above it. A cursor in the first of several rows is
+        // where a cleared screen begins.
+        let top = rows_read == usize::from(down) + 1 && (down > 0 || area.height == 1);
+        let begins = pane.scroll.is_some_and(|s| s.max_offset_from_bottom == 0);
+        let mut under = (cursor.y + 1..area.y.saturating_add(area.height)).filter_map(cells);
         Ok(Self {
             text: text.trim_end().to_owned(),
             row: history.saturating_add(u64::from(down)),
             width: area.width,
             visible: cursor.visible,
             clear: clear(right),
+            whole: begins || !top,
+            last: under.all(|row| row.iter().all(blank)),
         })
     }
 }
@@ -211,7 +224,8 @@ impl Prompts {
         // More than the prompt known here: the rest was typed.
         let more = !same && seen.is_some_and(|seen| line.text.starts_with(seen.as_str()));
         // A program that hides the cursor draws its own screen.
-        let looks = line.visible && !more && looks_empty(&line.text);
+        let alone = line.visible && line.whole && line.last;
+        let looks = alone && !more && looks_empty(&line.text);
         if line.clear && (same || looks) {
             Ok(())
         } else {

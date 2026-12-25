@@ -324,3 +324,67 @@ fn issue_288_marks_of_no_width_in_the_cells_change_nothing() {
     assert_eq!(Prompts::default().check("p", &marked(ZSH)), Ok(()));
     assert!(Prompts::default().check("p", &marked("$ rm")).is_err());
 }
+
+/// A line longer than the pane is high has its start out of sight, where the
+/// prompt before it is.
+#[test]
+fn issue_288_a_line_that_goes_on_above_the_pane_is_not_a_prompt() {
+    let typed = format!("user@host:~$ echo {} $ ", "x".repeat(230));
+    for rows in [1, 2, 3] {
+        let line = Line::read(&tall(rows, &[&typed]), "p");
+        let passes = line.is_ok_and(|line| Prompts::default().check("p", &line).is_ok());
+        assert!(!passes, "{rows} rows");
+    }
+    // A prompt of two rows at the top, with nothing above it, and one in the
+    // first row of a pane with history.
+    let long = format!("user@host:~/{}$ ", "x".repeat(60));
+    let top = Line::read(&tall(2, &[&long]), "p").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(Prompts::default().check("p", &top), Ok(()));
+    let cleared = format!("{}\x1b[H\x1b[J{BASH}", "\r\n".repeat(20));
+    assert!(passes(&[&cleared]));
+    // One known already passes also there.
+    let mut above = surface(&["\r\n".repeat(20).as_str(), "\x1b[H\x1b[J", &long]);
+    let line = Line::read(&above, "p").unwrap_or_else(|e| panic!("{e}"));
+    assert!(Prompts::default().check("p", &line).is_err());
+    let mut known = Prompts::default();
+    known.seen.insert("p".into(), line.text.clone());
+    assert_eq!(known.check("p", &line), Ok(()));
+    // No word on the history: nothing says that the line starts here.
+    above.panes[0].scroll = None;
+    let line = Line::read(&above, "p").unwrap_or_else(|e| panic!("{e}"));
+    assert!(Prompts::default().check("p", &line).is_err());
+}
+
+/// Another connection's panes are others, whatever their names.
+#[test]
+fn issue_288_a_known_prompt_stays_with_its_connection() {
+    let mut state = super::super::ResumeOfferState::default();
+    let prompts = &mut state.of(1).prompts;
+    prompts.seen.insert("p".into(), line(&[ROBBY]).text);
+    assert_eq!(state.of(1).prompts.check("p", &line(&[ROBBY])), Ok(()));
+    assert!(state.of(2).prompts.check("p", &line(&[ROBBY])).is_err());
+}
+
+/// Wide characters and a narrow pane, typed behind a prompt or in it.
+#[test]
+fn issue_288_wide_characters_are_read_as_drawn() {
+    for prompt in ["user@host:~/書類$ ", "~/図 ❯ "] {
+        assert!(passes(&[prompt]), "{prompt}");
+        assert!(!passes(&[prompt, "echo 書類"]), "{prompt}");
+        assert!(!passes(&[prompt, "echo 書類 $"]), "{prompt}");
+        assert!(!passes(&[prompt, "書類", "\x08\x08\x08\x08"]), "{prompt}");
+    }
+}
+
+/// A command of many lines whose first is still empty, with the cursor in it.
+#[test]
+fn issue_288_text_under_the_prompt_is_not_joined() {
+    let parts = [BASH, "\r\n  rm -rf ./\x1b[A\x1b[19G"];
+    let first = line(&parts);
+    assert_eq!(first.text, line(&[BASH]).text);
+    assert!(Prompts::default().check("p", &first).is_err());
+    // What a shell keeps under every prompt is known after a Ctrl-C.
+    let mut known = Prompts::default();
+    known.seen.insert("p".into(), first.text.clone());
+    assert_eq!(known.check("p", &first), Ok(()));
+}
