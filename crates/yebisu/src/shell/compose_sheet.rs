@@ -70,6 +70,8 @@ pub(crate) struct ComposeState {
     wanted: Option<u64>,
     /// Old drafts made room: the sheet opens with the next frame.
     reopen: bool,
+    /// The quote that the sheet was to open with then.
+    pub(super) quote: Option<String>,
 }
 
 struct OpenSheet {
@@ -233,6 +235,7 @@ impl Smoke {
         self.find_open_retry = None;
         self.retire_find(cx);
         self.shell.compose.wanted = None;
+        self.shell.compose.quote = None;
         self.shell.compose.gone = None;
         if self.terminal.open && self.terminal.navigating.is_some() {
             // The message is for the pane that comes, not for the one that goes.
@@ -293,7 +296,12 @@ impl Smoke {
     fn open_wanted_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.shell.compose.reopen) {
             self.drop_unused_photos(cx);
-            return self.open_compose(window, cx);
+            let quote = self.shell.compose.quote.take();
+            self.open_compose(window, cx);
+            if let Some(quote) = quote {
+                self.put_quote(quote, window, cx);
+            }
+            return;
         }
         let Some(since) = self.shell.compose.wanted else {
             return;
