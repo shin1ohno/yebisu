@@ -9,7 +9,7 @@ use std::ops::Range;
 #[path = "text_end.rs"]
 mod text_end;
 use text_end::path_like;
-pub(super) use text_end::{address_end, windows_path};
+pub(super) use text_end::{address_end, file_position, windows_path};
 
 /// The longest address accepted, the bound the fork's `WebUrl` keeps.
 const MAX_URL_BYTES: usize = 8192;

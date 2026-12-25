@@ -214,8 +214,10 @@ fn explicit_target(destination: &str) -> Target {
     if let Some(url) = plain::web(destination) {
         return Target::Web(url);
     }
-    // A drive letter is no scheme.
-    if plain::windows_path(destination) && !destination.chars().any(char::is_control) {
+    // Neither a drive letter nor the name in `main.rs:12:5` is a scheme.
+    if (plain::windows_path(destination) && !destination.chars().any(char::is_control))
+        || plain::file_position(destination)
+    {
         return Target::Refused(Refusal::Path);
     }
     match plain::scheme(destination) {

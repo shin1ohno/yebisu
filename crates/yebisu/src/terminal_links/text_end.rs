@@ -106,6 +106,33 @@ pub(super) fn path_like(word: &str) -> bool {
         || word
             .rsplit_once('/')
             .is_some_and(|(_, file)| has_extension(file))
+        || file_position(word)
+}
+
+/// Last labels of host names that `name:number` more likely means a port
+/// for than a line: `example.com:443`.
+const HOST_ENDINGS: [&str; 12] = [
+    "ai", "app", "cloud", "com", "dev", "internal", "io", "jp", "lan", "local", "net", "org",
+];
+
+/// Whether `word` is a file's bare name with a place in it, as compilers
+/// print one: `main.rs:12:5`, `main.rs:12`. A scheme may hold dots too, so
+/// such a name would otherwise read as the scheme `main.rs`.
+pub(in crate::terminal_links) fn file_position(word: &str) -> bool {
+    let mut parts = word.split(':');
+    let name = parts.next().unwrap_or_default();
+    let numbers: Vec<_> = parts.collect();
+    let named = has_extension(name) && !name.contains(['/', '@']);
+    let port = numbers.len() == 1
+        && name
+            .rsplit_once('.')
+            .is_some_and(|(_, end)| HOST_ENDINGS.contains(&end.to_ascii_lowercase().as_str()));
+    named
+        && !port
+        && matches!(numbers.len(), 1 | 2)
+        && numbers
+            .iter()
+            .all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Whether `file` ends in an extension, with or without a line and column
