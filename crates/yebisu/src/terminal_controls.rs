@@ -248,6 +248,17 @@ impl Smoke {
         // A writer that failed has detached the input.
         self.terminal.input.destination.is_some()
     }
+    /// Sends the keys that waited behind a message, in their order.
+    pub(crate) fn send_held(&mut self) {
+        self.refresh_terminal_input();
+        let mut held = std::mem::take(&mut self.handoff.held);
+        while !held.is_empty() {
+            for event in held.drain(..held.len().min(crate::link::HELD_LIMIT)) {
+                self.terminal.input.queue(event);
+            }
+            self.flush_terminal();
+        }
+    }
     pub(crate) fn flush_terminal(&mut self) {
         if self.find.is_some() || self.find_handoff.paused {
             return;
@@ -260,13 +271,15 @@ impl Smoke {
             return;
         }
         while let Some(event) = self.terminal.input.next() {
-            let Some(target) = &self.terminal.input.destination else {
+            let Some(target) = self.terminal.input.destination.clone() else {
                 break;
             };
             let result = if let Some(core) = &self.terminal.core {
-                core.send(crate::core::Command::Input(target.clone(), event))
+                core.send(crate::core::Command::Input(target, event))
             } else {
-                self.terminal.link.send_verified(target, event)
+                let more = std::iter::from_fn(|| self.terminal.input.next());
+                let events = std::iter::once(event).chain(more).collect();
+                self.terminal.link.send_all_verified(&target, events)
             };
             if let Err(error) = result {
                 self.terminal.live.status = error.to_string();

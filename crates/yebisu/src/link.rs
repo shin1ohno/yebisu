@@ -210,6 +210,9 @@ impl Drop for Link {
     }
 }
 
+/// The most events that wait for a terminal.
+pub(crate) const HELD_LIMIT: usize = 64;
+
 /// P4 input queue: a bounded FIFO tied to a boot and Pane/Popup, never replayed.
 #[allow(dead_code)]
 pub(crate) struct HeldInput {
@@ -227,7 +230,7 @@ impl HeldInput {
         }
     }
     pub fn push(&mut self, event: sheprd_client::protocol::ClientPaneInputEvent) -> bool {
-        if self.fifo.len() >= 64 {
+        if self.fifo.len() >= HELD_LIMIT {
             return false;
         }
         self.fifo.push_back(event);
@@ -264,6 +267,16 @@ impl Link {
         destination: &crate::terminal_input::Destination,
         event: sheprd_client::protocol::ClientPaneInputEvent,
     ) -> crate::Result<()> {
+        self.send_all_verified(destination, vec![event])
+    }
+
+    /// `send_verified` for events that are ready together. They take one place
+    /// in the connection's queue, which has room for few commands.
+    pub(crate) fn send_all_verified(
+        &self,
+        destination: &crate::terminal_input::Destination,
+        events: Vec<sheprd_client::protocol::ClientPaneInputEvent>,
+    ) -> crate::Result<()> {
         let changed = || {
             Err(crate::Error::Ssh(
                 "Input target changed; input discarded".into(),
@@ -298,10 +311,10 @@ impl Link {
             .ok_or_else(|| crate::Error::Ssh("Disconnected; input discarded".into()))?;
         match &destination.target {
             crate::terminal::InputTarget::Pane(id) => {
-                handle.send_input(&destination.boot, id, [event])
+                handle.send_input(&destination.boot, id, events)
             }
             crate::terminal::InputTarget::Popup(id) => {
-                handle.send_popup_input(&destination.boot, id, [event])
+                handle.send_popup_input(&destination.boot, id, events)
             }
         }
         .map_err(|e| crate::Error::Ssh(e.to_string()))

@@ -486,9 +486,7 @@ impl Smoke {
                 if current {
                     self.handoff.preparing = false;
                     self.handoff.refused_tail = false;
-                    for event in std::mem::take(&mut self.handoff.held) {
-                        self.send_terminal(event);
-                    }
+                    self.send_held();
                 }
                 if pieces {
                     self.notifications

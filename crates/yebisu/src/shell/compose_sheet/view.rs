@@ -307,7 +307,7 @@ impl Smoke {
     fn compose_header(&self, cx: &mut Context<Self>) -> Div {
         let open = self.shell.compose.open.as_ref();
         let name = open.map_or_else(String::new, |open| open.name.clone());
-        let discarding = open.is_some_and(|open| open.discarding);
+        let discarding = open.is_some_and(|open| open.discarding.is_some());
         let written = open.is_some_and(|open| !open.field.read(cx).composer().draft().is_empty());
         let side = || div().w(px(HEADER_SIDE)).flex_none().flex();
         div()

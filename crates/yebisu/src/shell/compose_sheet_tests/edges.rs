@@ -220,6 +220,24 @@ fn issue_2090_settings_over_a_japanese_word_type_nothing(cx: &mut TestAppContext
     assert_eq!(text(&view, cx), "直してにほん");
 }
 
+/// The question that Discard asks is for exactly this finger.
+#[gpui::test]
+fn a_double_tap_on_discard_deletes_nothing(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    open(&view, cx);
+    type_text(&view, cx, "an hour of work");
+    let discard = cx
+        .debug_bounds("compose-discard")
+        .unwrap_or_else(|| panic!("no Discard"));
+    for _ in 0..3 {
+        cx.simulate_click(discard.center(), Modifiers::default());
+    }
+    assert_eq!(text(&view, cx), "an hour of work");
+    tap(cx, "compose-discard");
+    assert!(!view.read_with(cx, |this, _| this.compose_open()));
+    assert!(!view.read_with(cx, |this, _| this.compose_has_draft()));
+}
+
 /// A second tap on Send comes when the sheet is gone. What is under the
 /// finger then is Return, or another button of the status line.
 #[gpui::test]
