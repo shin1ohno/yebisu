@@ -471,18 +471,25 @@ pub(super) fn install(app: &mut Smoke, client: sheprd_client::Client) {
 
 pub(super) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !view.update(cx, |app, cx| {
-        app.poll_terminal(cx);
-        app.refresh_terminal_input();
-        app.terminal.input.ready && !app.row_tabs().is_empty()
-    }) {
+    loop {
+        view.update(cx, |app, cx| {
+            app.poll_terminal(cx);
+            app.refresh_terminal_input();
+        });
+        // Drawing can ask the peer for another size, and the terminal is not
+        // ready again until the peer has it.
+        cx.run_until_parked();
+        if view.read_with(cx, |app, _| {
+            app.terminal.input.ready && !app.row_tabs().is_empty()
+        }) {
+            return;
+        }
         assert!(
             Instant::now() < deadline,
             "private peer did not become ready"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    cx.run_until_parked();
 }
 
 /// A software keyboard docked `height` points tall (none at 0), or a
