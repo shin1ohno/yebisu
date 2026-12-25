@@ -1444,6 +1444,20 @@ and every type below. Use a Herdr 2 terminal at a shell prompt.
 | P5 | Select three files in Files, Copy, and paste | Three paths in the order of Files, one space between them |
 | P6 | Copy a file that is only in iCloud, turn Airplane Mode on, connect the host over a USB or LAN link that stays up, and paste | `… is not downloaded, or is no file`; nothing is sent |
 
+## One machine under two addresses (herdr-app#1987, physical iPad)
+
+Two saved hosts are drawn as one when both were trusted, both have exactly the
+same pinned host keys and the same user, and both report the same Herdr 2 core
+id or Herdr 1 boot ID. An id alone is only the host's claim.
+
+| # | Do | Expect |
+|---|---|---|
+| W1 | Save one Mac as `me@<LAN address>` and `me@<tailnet name>`, trust both and connect both | One host row; every space and agent stands once in the sidebar, the rail and Search. The Hosts sheet still lists both |
+| W2 | With the LAN address on screen, turn Wi-Fi off and leave cellular on | When that link ends, the rows go to the tailnet address; a tap on a space opens it there |
+| W3 | Turn Wi-Fi on and open the LAN address from Hosts | Its rows lead again; opening another space of it does not move them to the other address |
+| W4 | Let an agent finish in the background, both connected, notifications on | One notification |
+| W5 | Save the same Mac with another user | Two host rows |
+
 ## Machines of a connected host's SSH config (herdr-app#586, physical iPad)
 
 | # | Do | Expect |

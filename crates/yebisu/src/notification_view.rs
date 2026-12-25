@@ -45,6 +45,7 @@ pub(crate) struct State {
     pub toast: Option<Toast>,
     posted: VecDeque<Posted>,
     waiting: VecDeque<(Event, TargetContext)>,
+    repeats: repeats::Repeats,
     sound: Option<notifications::sound::Service>,
     sound_context: Option<TargetContext>,
     session: String,
@@ -112,6 +113,7 @@ impl Default for State {
             toast: None,
             posted: VecDeque::new(),
             waiting: VecDeque::new(),
+            repeats: Default::default(),
             sound: None,
             sound_context: None,
             session,
@@ -126,6 +128,7 @@ impl State {
     pub fn pause_foreground(&mut self) {
         self.toast = None;
         self.waiting.clear();
+        self.repeats.clear_spares();
         if let Some(sound) = &self.sound {
             sound.cancel();
         }
@@ -173,6 +176,7 @@ impl State {
         self.toast = None;
         self.sound_context = None;
         self.waiting.clear();
+        self.repeats.clear_spares();
         if let Some(sound) = &self.sound {
             sound.cancel();
         }
@@ -463,7 +467,14 @@ impl Smoke {
             }
         }
         let mut changed = !events.is_empty();
-        for pair in events {
+        let accounts = &self.setup.accounts;
+        let same = |a: &str, b: &str| accounts.same(a, b);
+        for (event, target) in events {
+            let new = self
+                .notifications
+                .repeats
+                .first(event, target, same, Instant::now());
+            let Some(pair) = new else { continue };
             if self.notifications.waiting.len() >= notifications::LIMIT {
                 self.notifications.waiting.pop_front();
                 self.notifications.fail(Failure::Overflow);
@@ -508,7 +519,14 @@ impl Smoke {
                     self.notifications
                         .submit(event, target, active, inbox, told);
                 }
-                Err(error) => self.notifications.fail(error),
+                Err(error) => {
+                    let accounts = &self.setup.accounts;
+                    let same = |a: &str, b: &str| accounts.same(a, b);
+                    match self.notifications.repeats.spare(&event, &target, same) {
+                        Some(spare) => kept.push_back(spare),
+                        None => self.notifications.fail(error),
+                    }
+                }
             }
         }
         self.notifications.waiting = kept;
@@ -677,6 +695,8 @@ impl Smoke {
         panel.children(controls).into_any_element()
     }
 }
+
+mod repeats;
 
 #[cfg(test)]
 mod tests;

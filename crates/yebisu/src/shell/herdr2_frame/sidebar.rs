@@ -25,6 +25,10 @@ use std::collections::BTreeMap;
 pub(crate) struct Listed {
     pub(crate) current: String,
     pub(crate) rows: Vec<SessionInfo>,
+    /// The id of the core that served `current`.
+    pub(crate) core_id: Option<String>,
+    /// Herdr 1: the boot ID of its last snapshot. It has no `rows`.
+    pub(crate) boot: Option<String>,
 }
 
 impl Listed {
@@ -36,6 +40,9 @@ impl Listed {
     /// Another core serves the space now: its row stays, without what the
     /// core before it had.
     pub(super) fn core_changed(&mut self, name: &str) {
+        if self.current == name {
+            self.core_id = None;
+        }
         for row in self.rows.iter_mut().filter(|row| row.name == name) {
             row.core_id = None;
             row.doc = None;
@@ -49,7 +56,13 @@ impl TerminalView {
     /// Keeps the list of a connected session for `Listed`; called with each
     /// update the view takes.
     pub(crate) fn note_listed(&mut self) {
-        if !self.core_mode || !self.live.connected {
+        if !self.live.connected {
+            return;
+        }
+        if !self.core_mode {
+            if let Some(snapshot) = crate::board::snapshot(&self.live) {
+                self.listed.boot = Some(snapshot.boot_id.clone());
+            }
             return;
         }
         let Some(core) = &self.core else {
@@ -60,12 +73,15 @@ impl TerminalView {
             self.listed = Listed {
                 current: core.name().to_owned(),
                 rows,
+                core_id: core.core_id(),
+                boot: None,
             };
         }
     }
 }
 
-/// Herdr 2 host rows: every Herdr 2 terminal view (current and hidden)
+/// Herdr 2 host rows, before `same_host::Folds`: every Herdr 2 terminal view
+/// (current and hidden)
 /// whose session has a list, or that listed spaces before. A host with
 /// neither has no row; one that is not connected keeps its row with the
 /// spaces it listed last, each not connected.
