@@ -127,8 +127,8 @@ def _cells(*cells: Any) -> str:
     return "| " + " | ".join(str(cell) for cell in cells) + " |"
 
 
-def _list(counts: dict[str, int]) -> str:
-    return "; ".join(f"{text}: {number}" for text, number in sorted(counts.items())) or "none"
+def _list(counts: dict[str, int]) -> list[str]:
+    return [f"- {text}: {number}" for text, number in sorted(counts.items())] or ["- none"]
 
 
 def _look(result: Json) -> str:
@@ -192,9 +192,9 @@ def page(about: Json, result: Json) -> str:
         *(_cells(kind, number) for kind, number in result["kinds"].items()), "",
         _cells("Case", "Questions", "What happens"), _cells("---", "---:", "---"),
         *(_cells(case, number, CASES.get(case, "")) for case, number in result["cases"].items()), "",
-        "Races, terminal and phone within 40 ms: "
-        + _list(result["race"]) + ".", "",
-        "What the phone was told about late answers: " + _list(result["late_said"]) + ". `lost` means that",
-        "yebisu-bell had not heard of the terminal's answer yet, but saw that the agent took that one.", "",
+        "Races, terminal and phone within 40 ms:", "", *_list(result["race"]), "",
+        "What the phone was told about late answers:", "", *_list(result["late_said"]), "",
+        "`lost` means that yebisu-bell had not heard of the terminal's answer yet, but then saw that",
+        "the agent took that one.", "",
     ]
     return "\n".join(lines).rstrip() + "\n"

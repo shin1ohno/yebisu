@@ -324,7 +324,7 @@ class ResultsTest(unittest.TestCase):
         self.assertIn("| Herdr | herdr 0.9.5 |", text)
         self.assertIn("| **wrong: the agent got something else than was answered to this question** | **0** |", text)
         self.assertIn("| Answer leaves the phone -> its result is at the model | 1 | 51 | 51 | 51 |", text)
-        self.assertIn("told about late answers: none.", text)
+        self.assertIn("told about late answers:\n\n- none\n", text)
         self.assertTrue(text.endswith("\n") and not text.endswith("\n\n"))
 
 

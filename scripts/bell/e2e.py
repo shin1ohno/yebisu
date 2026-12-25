@@ -22,6 +22,7 @@ import json
 import os
 import secrets
 import shutil
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -88,9 +89,17 @@ def outside(options: argparse.Namespace) -> int:
     return code
 
 
+def checkout() -> str:
+    """The commit of this checkout; the program may be older when it was not built again."""
+    done = subprocess.run(["git", "-C", str(HERE), "describe", "--always", "--dirty=, changed", "--exclude=*"],
+                          capture_output=True, text=True, check=False)
+    return done.stdout.strip() or "unknown"
+
+
 def about(options: argparse.Namespace, seed: int, versions: dict[str, str]) -> dict[str, object]:
     return {
-        "date": datetime.datetime.now(datetime.timezone.utc).date().isoformat(), "versions": versions,
+        "date": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
+        "versions": {**versions, "Commit of the scripts": checkout()},
         "commands": [
             "cargo build --locked --release -p yebisu-bell",
             "YEBISU_E2E_BELL=target/release/yebisu-bell YEBISU_E2E_HERDR=/path/to/herdr \\",
@@ -119,6 +128,8 @@ def inside(options: argparse.Namespace) -> int:
                  "foreign": host.model.foreign}
         result = results.summary(trial.rows, trial.late, trial.checks, phone, host.record())
         result["times"]["look"] = results.spread(list(host.herdr.looks)) if host.herdr else None
+        # Others may compile on the same machine; that shows in the times.
+        versions["Machine"] = f"{os.cpu_count()} processors, load {os.getloadavg()[1]:.1f} over the last 5 minutes"
         (host.out / "result.json").write_text(json.dumps({"versions": versions, "result": result}, ensure_ascii=False))
         shorter = {key: len(value) if isinstance(value, list) else value for key, value in result.items()}
         print(json.dumps(shorter, ensure_ascii=False, indent=1))
