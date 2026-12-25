@@ -21,6 +21,8 @@ use std::{
 /// a busy host. A box that shows what is typed by nature is worth waiting
 /// for; a key taken for swallowed that comes after all costs the line.
 const BOX_REDRAW: Duration = Duration::from_millis(600);
+/// How long a shell at the other end of a connection may take.
+const FAR_REDRAW: Duration = Duration::from_millis(1500);
 
 fn shape(field: &Field) -> Option<Shape> {
     match field.wrap {
@@ -68,7 +70,10 @@ impl Engine {
     /// lost packet it comes a whole retransmission later than the receipt.
     pub(super) fn redraw(&self, pending: &Pending) -> Duration {
         let boxed = |lock: &Lock| shape(&lock.field).is_some();
-        if !self.lock.as_ref().is_some_and(boxed) {
+        if !self.lock.as_ref().is_some_and(boxed) && self.front.remote() {
+            // Nobody tells how far away the other end is.
+            FAR_REDRAW
+        } else if !self.lock.as_ref().is_some_and(boxed) {
             super::REDRAW
         } else if pending.state.is_some() {
             BOX_REDRAW + self.rtt.overdue()
