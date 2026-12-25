@@ -42,7 +42,9 @@ struct Directory(PathBuf);
 
 impl Directory {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("ybr-{name}-{}", std::process::id()));
+        // Not the system's own folder: on macOS its name is so long that a
+        // socket below it no longer fits into an address.
+        let path = PathBuf::from(format!("/tmp/ybr-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }

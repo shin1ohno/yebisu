@@ -274,7 +274,7 @@ async fn a_long_label_may_be_cut() {
 #[test]
 fn a_directory_open_to_others_is_noticed() {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-    let state = std::env::temp_dir().join(format!("ybr-mode-{}", std::process::id()));
+    let state = std::path::PathBuf::from("/tmp").join(format!("ybr-mode-{}", std::process::id()));
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(&state)

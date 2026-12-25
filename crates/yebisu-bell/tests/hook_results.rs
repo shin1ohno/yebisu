@@ -413,6 +413,10 @@ fn a_question_ends_with_its_agent() {
     daemon.quiet_for(Duration::from_millis(700));
     agent.kill();
     assert_eq!(daemon.line(), "ended 1 Withdrawn");
+    if cfg!(not(target_os = "linux")) {
+        // No containers of this kind there: the agent's number is believed.
+        assert_eq!(daemon.line(), "ended 2 Withdrawn");
+    }
     daemon.quiet_for(Duration::from_millis(700));
 
     if cfg!(target_os = "linux") {

@@ -112,8 +112,15 @@ fn a_full_queue_costs_at_most_the_connection_limit() {
     rustix::net::bind(&socket, &address).unwrap();
     rustix::net::listen(&socket, 0).unwrap();
     std::fs::set_permissions(state.socket(), std::fs::Permissions::from_mode(0o600)).unwrap();
-    // Fills the queue: nothing ever accepts.
-    let _first = UnixStream::connect(state.socket()).unwrap();
+    // Fills the queue: nothing ever accepts. Linux would let one more client
+    // wait; macOS takes a few and then refuses.
+    let mut waiting = vec![UnixStream::connect(state.socket()).unwrap()];
+    if cfg!(not(target_os = "linux")) {
+        while let Ok(client) = UnixStream::connect(state.socket()) {
+            waiting.push(client);
+            assert!(waiting.len() < 1_000, "this system has no limit");
+        }
+    }
     let left = Hook::start(state.path(), &question("ls")).finish();
     left.assert_silent();
     assert!(left.after < Duration::from_millis(900), "{:?}", left.after);

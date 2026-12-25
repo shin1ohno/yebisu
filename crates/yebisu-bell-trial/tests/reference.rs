@@ -165,7 +165,8 @@ fn trial(arguments: &[&str]) -> (Option<i32>, String) {
 
 #[test]
 fn a_sealed_run_shows_counts_and_a_commitment_only() {
-    let directory = std::env::temp_dir().join(format!("ybt-test-{}", std::process::id()));
+    let directory =
+        std::path::PathBuf::from("/tmp").join(format!("ybt-test-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let seed = directory.join("seed");
     std::fs::write(&seed, "a secret seed of enough length\n").unwrap();
@@ -210,7 +211,7 @@ fn a_sealed_run_shows_counts_and_a_commitment_only() {
 /// An interrupted run must not leave programs behind that hold ports and sockets.
 #[test]
 fn an_interrupted_run_leaves_nothing_behind() {
-    let work = std::env::temp_dir().join(format!("ybt-stop-{}", std::process::id()));
+    let work = std::path::PathBuf::from("/tmp").join(format!("ybt-stop-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
     let mut run = Command::new(TRIAL)
         .args(["run", "--bell", REFERENCE, "--case", "expiry", "--work"])
@@ -259,7 +260,8 @@ fn exit_codes() {
         trial(&["run", "--bell", "/bin/false", "--case", "deny"]).0,
         Some(3)
     );
-    let profile = std::env::temp_dir().join(format!("ybt-profile-{}", std::process::id()));
+    let profile =
+        std::path::PathBuf::from("/tmp").join(format!("ybt-profile-{}", std::process::id()));
     for (mutant, code) in [("answers-twice", 2), ("forgets-wait", 1)] {
         let mut assumptions = mutants::profile();
         assumptions
