@@ -84,6 +84,8 @@ pub(crate) struct RemoteSurface {
     broken: bool,
     /// The app is off the screen: do not dial.
     paused: bool,
+    /// The host was told that nobody looks.
+    hidden: bool,
 
     around: Around,
     fit: Option<Fit>,
@@ -135,6 +137,7 @@ impl RemoteSurface {
             listening: None,
             broken: false,
             paused: false,
+            hidden: false,
             around: Around::default(),
             fit: None,
             fixed: None,
@@ -272,15 +275,16 @@ impl RemoteSurface {
             return;
         };
         let news = link.take();
+        if news.status.is_connected() && !self.status.is_connected() {
+            // The host answers again; what it said at its last end is over.
+            self.notice.said = None;
+        }
         self.status = news.status;
         self.cursor = pointer::cursor(news.cursor.as_deref());
         for event in self.screen.update(news) {
             self.hear(event, window, cx);
         }
         self.notice.forget_closed();
-        if self.status == Status::Online {
-            self.notice.said = None;
-        }
         self.follow_front(window, cx);
         cx.notify();
     }
@@ -337,6 +341,7 @@ impl RemoteSurface {
     pub(crate) fn leave_screen(&mut self, held: bool, cx: &mut Context<Self>) {
         self.let_go(cx);
         if held {
+            self.hidden = true;
             self.show(false);
             return;
         }
@@ -351,7 +356,9 @@ impl RemoteSurface {
         if let Some(link) = &self.link {
             link.resume();
         }
-        self.show(true);
+        if std::mem::take(&mut self.hidden) {
+            self.show(true);
+        }
         cx.notify();
     }
 
