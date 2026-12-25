@@ -121,6 +121,9 @@ struct Entry {
     /// The calls in the transcript that can be the question's; empty while
     /// that is not known.
     calls: Vec<String>,
+    /// The calls in the transcript that could be the question's when it was too
+    /// early to be sure. They only say which of several questions is likelier.
+    hints: Vec<String>,
     /// A device's answer was handed over.
     answered: bool,
     /// `Ran` was reported to it, or its call does not run at all: an equal
@@ -153,17 +156,21 @@ impl Entry {
     }
 
     /// Among several that a report fits, the lowest comes first, and of those
-    /// the oldest. Taking a wrong one would hide a question that is open.
-    fn rank(&self, report: &Subject) -> u8 {
-        if report.id.is_some() && self.known() == report.id.as_ref() {
-            0
-        } else if self.over {
-            1
-        } else if self.answered {
-            2
-        } else {
-            3
-        }
+    /// the oldest. Taking a wrong one would hide a question that is open, or
+    /// keep one that was answered at the terminal.
+    fn rank(&self, report: &Subject) -> (u8, u8) {
+        let named = match &report.id {
+            id @ Some(_) if self.known() == id.as_ref() => 0,
+            // The transcript had only other calls for it.
+            Some(id) if !self.hints.is_empty() && !self.hints.contains(id) => 2,
+            _ => 1,
+        };
+        let state = match (self.over, self.answered) {
+            (true, _) => 0,
+            (false, true) => 1,
+            (false, false) => 2,
+        };
+        (named, state)
     }
 }
 
@@ -193,6 +200,7 @@ impl Book {
             episode,
             subject,
             calls: Vec::new(),
+            hints: Vec::new(),
             answered: false,
             ran: false,
             over: false,
@@ -279,10 +287,16 @@ impl Page {
 
     /// Which calls the transcript leaves for this question; one of them is its
     /// own. Once only one is left, it stays that one.
-    pub fn can_be(&self, calls: &[Call]) {
+    /// Before the transcript is `sure` to have it, they are hints.
+    pub fn can_be(&self, calls: &[Call], sure: bool) {
         self.change(|entry| {
             if entry.known().is_none() && !calls.is_empty() {
-                entry.calls = calls.iter().map(|call| call.id.clone()).collect();
+                let calls = calls.iter().map(|call| call.id.clone()).collect();
+                if sure {
+                    entry.calls = calls;
+                } else {
+                    entry.hints = calls;
+                }
             }
         });
     }

@@ -121,9 +121,7 @@ impl Open {
     /// Looks at everything outside the hook, and learns which call it is.
     pub(super) async fn look(&mut self) -> View {
         let view = self.watch.look(self.page.others()).await;
-        if view.sure {
-            self.page.can_be(&view.calls);
-        }
+        self.page.can_be(&view.calls, view.sure);
         view
     }
 

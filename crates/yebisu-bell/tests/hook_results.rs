@@ -184,6 +184,48 @@ fn an_earlier_equal_call_does_not_end_a_new_question() {
     assert!(two.is_running());
 }
 
+/// The first question ended before anybody could be sure which call it was. The
+/// report of the second one, which is just like it, must not be taken for its.
+#[test]
+fn a_report_is_not_given_to_an_equal_question_that_is_over() {
+    let (state, agent) = (State::new(), Agent::new());
+    let daemon = Daemon::start(state.path());
+    let one = agent.asks(state.path(), "t1", "ls");
+    assert_eq!(daemon.line(), "asked 1 once ls");
+    one.signal("KILL");
+    assert_eq!(daemon.line(), "ended 1 Withdrawn");
+    agent.refuses("t1");
+    let two = agent.asks(state.path(), "t2", "ls");
+    assert_eq!(daemon.line(), "asked 2 once ls");
+    let ran = with(agent.event("PostToolUse", "ls"), "tool_use_id", "t2");
+    report(&state, &ran);
+    let soon = Duration::from_millis(500);
+    assert_eq!(daemon.line_within(soon), "ended 2 AnsweredAtTerminal");
+    two.finish().assert_silent();
+}
+
+/// Two equal calls wait side by side, and a device allows the second one. Its
+/// report must not end the first, whose dialog is still open.
+#[test]
+fn a_report_goes_to_the_answered_one_of_two_equal_questions() {
+    let (state, agent) = (State::new(), Agent::new());
+    let mut daemon = Daemon::start(state.path());
+    let mut one = agent.asks(state.path(), "t1", "ls");
+    assert_eq!(daemon.line(), "asked 1 once ls");
+    let two = agent.asks(state.path(), "t2", "ls");
+    assert_eq!(daemon.line(), "asked 2 once ls");
+    // Long enough for a look at both, too short to be sure of either.
+    daemon.quiet_for(Duration::from_millis(400));
+    daemon.tell("answer 2 c1");
+    assert!(!two.finish().stdout.is_empty());
+    agent.starts("t2");
+    agent.takes("t2", "allow");
+    let ran = with(agent.event("PostToolUse", "ls"), "tool_use_id", "t2");
+    report(&state, &ran);
+    assert_eq!(daemon.line(), "settled 2 true Ok(Applied)");
+    assert!(one.is_running());
+}
+
 /// Reports name calls that no transcript has explained.
 #[test]
 fn a_late_report_finds_its_question_without_the_transcript() {

@@ -235,6 +235,7 @@ async fn ask(
     }
     // The first look tells this call from earlier ones like it.
     let first = watch.look(page.others()).await;
+    page.can_be(&first.calls, first.sure);
     if late && (first.past || first.gone) {
         return;
     }
