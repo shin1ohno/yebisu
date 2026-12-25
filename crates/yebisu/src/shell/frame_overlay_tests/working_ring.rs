@@ -10,7 +10,7 @@ use sheprd_client::protocol::AgentStatus;
 /// Goes `ms` on, then delivers one frame of the display. Returns how many had
 /// asked for it, and the angle of the rings painted (every agent's is the
 /// same).
-fn frame(cx: &mut VisualTestContext, ms: u64) -> (usize, Vec<f64>) {
+pub(super) fn frame(cx: &mut VisualTestContext, ms: u64) -> (usize, Vec<f64>) {
     PAINTED.with(|painted| painted.borrow_mut().clear());
     cx.executor().advance_clock(Duration::from_millis(ms));
     let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
@@ -21,7 +21,7 @@ fn frame(cx: &mut VisualTestContext, ms: u64) -> (usize, Vec<f64>) {
 }
 
 /// The window as the app opens it, with one agent at work.
-fn turning(
+pub(super) fn turning(
     cx: &mut TestAppContext,
 ) -> (Entity<Smoke>, working_still::Costs, &mut VisualTestContext) {
     let (view, costs, cx) = working(cx);
