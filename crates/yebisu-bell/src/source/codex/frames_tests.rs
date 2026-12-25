@@ -3,6 +3,9 @@
 use super::*;
 use tokio::net::UnixListener;
 
+/// For a machine that has no time for these tests: both ends are in here.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 fn frame(first: u8, payload: &[u8]) -> Vec<u8> {
     let mut frame = vec![first];
     match payload.len() {
@@ -150,7 +153,10 @@ async fn answers(listener: &UnixListener, reply: &str) -> (UnixStream, String) {
     while !head.ends_with(b"\r\n\r\n") {
         head.push(stream.read_u8().await.unwrap());
     }
-    stream.write_all(reply.as_bytes()).await.unwrap();
+    // A client that has seen enough leaves in the middle of a long reply.
+    if let Err(error) = stream.write_all(reply.as_bytes()).await {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe, "{error}");
+    }
     (stream, String::from_utf8(head).unwrap())
 }
 
@@ -160,7 +166,8 @@ async fn a_client_asks_for_no_extension_and_masks_what_it_sends() {
     let socket = folder.path().join("s");
     let listener = UnixListener::bind(&socket).unwrap();
     let reply = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n";
-    let (connected, (mut server, head)) = tokio::join!(connect(&socket), answers(&listener, reply));
+    let (connected, (mut server, head)) =
+        tokio::join!(connect_within(&socket, PATIENCE), answers(&listener, reply));
     let (mut reader, mut writer) = connected.unwrap();
     assert!(head.starts_with("GET / HTTP/1.1\r\n"));
     assert!(!head.to_lowercase().contains("extensions"));
@@ -201,7 +208,8 @@ async fn whatever_is_no_websocket_is_refused() {
         "SSH-2.0\r\n\r\n",
         &endless,
     ] {
-        let (connected, _server) = tokio::join!(connect(&socket), answers(&listener, reply));
+        let (connected, _server) =
+            tokio::join!(connect_within(&socket, PATIENCE), answers(&listener, reply));
         assert!(matches!(connected, Err(Error::Protocol(_))), "{reply:.20}");
     }
     assert!(connect(&folder.path().join("nothing")).await.is_err());

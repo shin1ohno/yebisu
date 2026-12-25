@@ -80,6 +80,8 @@ pub fn check(evidence: &Evidence, ask: &AskFacts, attempt: &Attempt, findings: &
         ("lost", Some(won)) if won.by == Winner::Hook => {
             fault("denied_but_taken", "the agent took it");
         }
+        // An agent that was gone by then has certainly not taken it.
+        ("lost", Some(won)) if won.by == Winner::Nobody && won.at <= attempt.span.to => {}
         ("lost", _) => fault("lost_unproven", "nobody else had answered"),
         // The contract: a run that finds a commit without a result calls it
         // unknown, whatever the agent has said since.

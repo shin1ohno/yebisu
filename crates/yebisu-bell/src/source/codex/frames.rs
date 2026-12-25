@@ -65,13 +65,17 @@ pub(super) struct Writer(OwnedWriteHalf);
 /// Connects to `socket`, which must belong to this user: whoever answers there
 /// is shown to the owner as an agent.
 pub(super) async fn connect(socket: &Path) -> Result<(Reader, Writer)> {
-    let stream = timeout(TIMEOUT, UnixStream::connect(socket))
+    connect_within(socket, TIMEOUT).await
+}
+
+async fn connect_within(socket: &Path, limit: Duration) -> Result<(Reader, Writer)> {
+    let stream = timeout(limit, UnixStream::connect(socket))
         .await
         .map_err(|_| Error::Timeout)??;
     if stream.peer_cred()?.uid() != rustix::process::getuid().as_raw() {
         return Err(Error::Foreign);
     }
-    timeout(TIMEOUT, handshake(stream))
+    timeout(limit, handshake(stream))
         .await
         .map_err(|_| Error::Timeout)?
 }

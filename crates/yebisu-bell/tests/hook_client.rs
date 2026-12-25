@@ -29,9 +29,13 @@ fn listen(state: &State) -> UnixListener {
 
 fn accept(listener: &UnixListener) -> UnixStream {
     let (stream, _) = listener.accept().unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
+    // macOS refuses this for a client that has left already, and then no read
+    // waits either.
+    match stream.set_read_timeout(Some(Duration::from_secs(5))) {
+        Err(error)
+            if cfg!(target_os = "macos") && error.kind() == std::io::ErrorKind::InvalidInput => {}
+        limited => limited.unwrap(),
+    }
     stream
 }
 

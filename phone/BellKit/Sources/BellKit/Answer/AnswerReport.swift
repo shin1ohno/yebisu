@@ -109,7 +109,8 @@ public struct AnswerReport: Hashable, Sendable {
         switch outcome {
         case .applied: "エージェントが受け取りました。"
         case .started: "エージェントが再開しました。"
-        case .lost, .closed(.answeredAtTerminal): "端末で先に回答されていました。"
+        case .lost: "届きませんでした。端末で先に回答されたか、エージェントが質問をやめていました。"
+        case .closed(.answeredAtTerminal): "端末で先に回答されていました。"
         case .unknown, .other: "エージェントが受け取ったか分かりません。端末で確認してください。"
         case .closed(.answered): "ほかのデバイスで回答済みです。"
         case .closed(.expired): "質問の期限が切れていました。"

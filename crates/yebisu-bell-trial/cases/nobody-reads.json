@@ -10,6 +10,10 @@
     {"do": "press", "press": "p1", "device": "phone", "question": "q1", "pick": "allow", "level": "needed"},
     {"do": "terminal", "question": "q1", "how": "close", "settle": false},
     {"do": "pause", "ms": 30},
-    {"do": "send", "press": "p1"}
+    {"do": "send", "press": "p1"},
+    {"do": "ask", "question": "q2", "prompt": {"tool": "bash", "command": "echo {mark}"}},
+    {"do": "press", "press": "p2", "device": "phone", "question": "q2", "pick": "allow", "level": "needed"},
+    {"do": "terminal", "question": "q2", "how": "close", "settle": false},
+    {"do": "send", "press": "p2"}
   ]
 }

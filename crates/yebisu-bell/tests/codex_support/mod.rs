@@ -101,7 +101,8 @@ pub async fn meet(listener: &UnixListener) -> Server {
 
 impl Host {
     pub fn new() -> Self {
-        let folder = tempfile::tempdir().unwrap();
+        // The system's own folder is too long for a socket's address on macOS.
+        let folder = tempfile::tempdir_in("/tmp").unwrap();
         // As the system names it, also where temporary folders are links.
         let work = folder.path().canonicalize().unwrap();
         let seats = Arc::new(Mutex::new(Some(vec![seat(u32::MAX, &work)])));
