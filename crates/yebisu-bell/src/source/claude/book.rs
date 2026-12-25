@@ -121,8 +121,10 @@ struct Entry {
     /// The calls in the transcript that can be the question's; empty while
     /// that is not known.
     calls: Vec<String>,
-    /// The calls in the transcript that could be the question's when it was too
-    /// early to be sure. They only say which of several questions is likelier.
+    /// The calls that the first look found in the transcript and that could be
+    /// the question's. It was too early to be sure: the agent may write its call
+    /// down a moment after it has asked. So they only say which of several equal
+    /// questions a report is likelier to be about.
     hints: Vec<String>,
     /// A device's answer was handed over.
     answered: bool,
@@ -158,12 +160,16 @@ impl Entry {
     /// Among several that a report fits, the lowest comes first, and of those
     /// the oldest. Taking a wrong one would hide a question that is open, or
     /// keep one that was answered at the terminal.
-    fn rank(&self, report: &Subject) -> (u8, u8) {
+    fn rank(&self, report: &Subject) -> (usize, u8) {
+        const NOTHING_KNOWN: usize = usize::MAX - 1;
+        const ONLY_OTHERS: usize = usize::MAX;
         let named = match &report.id {
             id @ Some(_) if self.known() == id.as_ref() => 0,
-            // The transcript had only other calls for it.
-            Some(id) if !self.hints.is_empty() && !self.hints.contains(id) => 2,
-            _ => 1,
+            // Equal calls appear one after another, so the fewer there were at
+            // the first look, the more it says that this one was among them.
+            Some(id) if self.hints.contains(id) => self.hints.len(),
+            Some(_) if !self.hints.is_empty() => ONLY_OTHERS,
+            _ => NOTHING_KNOWN,
         };
         let state = match (self.over, self.answered) {
             (true, _) => 0,
@@ -294,7 +300,7 @@ impl Page {
                 let calls = calls.iter().map(|call| call.id.clone()).collect();
                 if sure {
                     entry.calls = calls;
-                } else {
+                } else if entry.hints.is_empty() {
                     entry.hints = calls;
                 }
             }

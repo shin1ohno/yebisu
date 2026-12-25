@@ -264,6 +264,32 @@ fn a_report_goes_to_the_answered_one_of_two_equal_questions() {
     assert!(one.is_running());
 }
 
+/// Nobody has answered yet, and somebody at the terminal allows one of the two.
+#[test]
+fn a_report_ends_the_right_one_of_two_equal_questions() {
+    for ran_first in [true, false] {
+        let (state, agent) = (State::new(), Agent::new());
+        let daemon = Daemon::start(state.path());
+        let one = agent.asks(state.path(), "t1", "ls");
+        assert_eq!(daemon.line(), "asked 1 once ls");
+        let two = agent.asks(state.path(), "t2", "ls");
+        assert_eq!(daemon.line(), "asked 2 once ls");
+        let ran = if ran_first { "t1" } else { "t2" };
+        let ran = with(agent.event("PostToolUse", "ls"), "tool_use_id", ran);
+        report(&state, &ran);
+        let (number, ended, mut open) = if ran_first {
+            (1, one, two)
+        } else {
+            (2, two, one)
+        };
+        let line = format!("ended {number} AnsweredAtTerminal");
+        assert_eq!(daemon.line_within(Duration::from_millis(500)), line);
+        ended.finish().assert_silent();
+        daemon.quiet_for(Duration::from_millis(1_200));
+        assert!(open.is_running());
+    }
+}
+
 /// Reports name calls that no transcript has explained.
 #[test]
 fn a_late_report_finds_its_question_without_the_transcript() {
