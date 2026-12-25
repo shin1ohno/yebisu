@@ -473,8 +473,8 @@ fn rail_item(
                 ))
             },
         )
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.open_rail_target(&target, window, cx);
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.open_rail_target(&target, cx);
             cx.notify();
         }))
         .into_any_element()

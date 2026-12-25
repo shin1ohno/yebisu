@@ -64,34 +64,40 @@ fn another_terminal_under_the_palette_ends_it_without_closing_it(cx: &mut TestAp
     }
 }
 
-fn small_viewport_closes(cx: &mut TestAppContext, core: bool) {
-    let (view, cx, wire) = super::support::connected(cx, core);
-    cx.simulate_keystrokes("cmd-shift-p");
-    cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("action-palette").is_some(),
-        "palette did not open"
-    );
-    cx.simulate_resize(size(px(120.), px(120.)));
-    cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("action-palette").is_none(),
-        "unusable viewport left palette mounted"
-    );
-    cx.update(|window, cx| {
-        let state = view.read(cx).palette_qa(window);
-        assert_eq!(
-            state["open"], false,
-            "unusable viewport retained a session: {state}"
-        );
-    });
-    assert!(!wire.observed_contains("palette-only-query"));
-}
-
+/// What is typed for the palette goes on in it when the window gets too small
+/// for all of it: a shell would run it.
 #[gpui::test]
-fn unusable_viewport_retires_session(cx: &mut TestAppContext) {
-    small_viewport_closes(cx, false);
-    small_viewport_closes(cx, true);
+fn a_small_window_keeps_the_palette(cx: &mut TestAppContext) {
+    for core in [false, true] {
+        let (view, cx, wire) = super::support::connected(cx, core);
+        let full = cx.update(|window, _| window.viewport_size());
+        cx.simulate_keystrokes("cmd-shift-p");
+        cx.run_until_parked();
+        let small = size(px(120.), px(120.));
+        for (window, query) in [
+            (full, "split"),
+            (small, "splitsplit"),
+            (full, "splitsplitsplit"),
+        ] {
+            cx.simulate_resize(window);
+            cx.run_until_parked();
+            cx.simulate_input("split");
+            view.read_with(cx, |this, _| {
+                assert!(this.actions.palette.is_open(), "closed by itself");
+                assert_eq!(this.palette_query(), query);
+            });
+            let window = gpui::Bounds::new(gpui::Point::default(), window);
+            for part in ["palette-field", "palette-close"] {
+                let drawn = cx.debug_bounds(part);
+                let drawn = drawn.unwrap_or_else(|| panic!("{part} is not drawn"));
+                assert!(window.contains(&drawn.center()), "{part} at {drawn:?}");
+            }
+        }
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| assert!(!this.actions.palette.is_open()));
+        super::support::assert_fresh_input(&view, cx, &wire, "split");
+    }
 }
 
 #[gpui::test]

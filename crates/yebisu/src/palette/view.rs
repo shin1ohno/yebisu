@@ -15,6 +15,9 @@ const HINT: &str = "↑ ↓ move · Return runs · Esc closes";
 /// The terminal under the palette is not the one it opened over.
 pub(super) const ENDED: &str = "The terminal changed · Return or Esc closes";
 const PLACEHOLDER: &str = "Search commands";
+/// Width and height with room for all of it. In less, the palette is the
+/// field, its close button and the rows that fit.
+const ROOMY: (f32, f32) = (192., 252.);
 
 impl Smoke {
     pub(crate) fn shortcuts_settings_line(&self) -> String {
@@ -54,8 +57,10 @@ impl Smoke {
             paint.selected = None;
         }
         let (left, top, usable_width, usable_height) = self.palette_usable_viewport(window);
-        let width = (usable_width - 32.).min(680.);
-        let max_height = (usable_height - 32.).min(780.);
+        let roomy = usable_width >= ROOMY.0 && usable_height >= ROOMY.1;
+        let margin = if roomy { 16. } else { 0. };
+        let width = (usable_width - 2. * margin).clamp(0., 680.);
+        let max_height = (usable_height - 2. * margin).clamp(0., 780.);
         let rows = self.palette_catalog();
         let query = self.palette_query().to_owned();
         let selection = session.selected;
@@ -171,7 +176,7 @@ impl Smoke {
                 list = list.child(self.palette_row(&rows[index], selection, cx));
             }
         }
-        let (available, total) = super::model::counts(&rows);
+        let counts = super::model::counts(&rows);
         let notice = if session.ended {
             ENDED.to_owned()
         } else {
@@ -185,28 +190,48 @@ impl Smoke {
         } else {
             "Herdr 1"
         };
-        let settings_line = self.shortcuts_settings_line();
-        let key_notice = self
-            .actions
-            .herdr_prefix
-            .then(|| {
-                self.actions
-                    .host_keys
-                    .shortcut_notice(&self.terminal, self.actions.use_server_keybindings)
-            })
-            .flatten();
+        let close = Self::palette_close(cx);
+        let (head, foot) = if roomy {
+            let title = div()
+                .px_4()
+                .min_h(px(metric::TOUCH))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child("Command Palette")
+                .child(host_kind)
+                .child(close);
+            (
+                vec![title.into_any_element(), field],
+                Vec::from(self.palette_foot(notice, counts, host_kind, cx)),
+            )
+        } else {
+            let field = div().flex_1().min_w_0().child(field);
+            let row = div().flex().flex_none().items_center().child(field);
+            // What the keys do is no news; anything else is.
+            let news = (notice != HINT).then(|| div().px_4().child(notice).into_any_element());
+            (
+                std::iter::once(row.child(close).into_any_element())
+                    .chain(news)
+                    .collect(),
+                Vec::new(),
+            )
+        };
         let panel = div()
             .id("action-palette")
             .debug_selector(|| "action-palette".into())
             .absolute()
             .left(px(left + (usable_width - width) / 2.))
-            .top(px(top + ((usable_height - max_height) / 2.).clamp(16., 96.)))
+            .top(px(
+                top + ((usable_height - max_height) / 2.).clamp(margin, 96.)
+            ))
             .w(px(width))
             .max_h(px(max_height))
             .flex()
             .flex_col()
             .rounded(px(radius::POPOVER))
             .shadow(vec![shadow::POPOVER.box_shadow()])
+            .overflow_hidden()
             .bg(rgb(color::RAISED))
             .text_color(rgb(color::TEXT))
             .children(crate::qa_ax::mark(
@@ -234,86 +259,9 @@ impl Smoke {
                 }
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .px_4()
-                    .min_h(px(metric::TOUCH))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child("Command Palette")
-                    .child(host_kind)
-                    .child(
-                        div()
-                            .id("palette-close")
-                            .debug_selector(|| "palette-close".into())
-                            .relative()
-                            .min_h(px(metric::TOUCH))
-                            .min_w(px(metric::TOUCH))
-                            .child("×")
-                            .children(crate::qa_ax::mark(
-                                crate::qa_ax::ids::PALETTE_CLOSE,
-                                "Close",
-                            ))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_palette_for(window, cx, "close-button")
-                            })),
-                    ),
-            )
-            .child(field)
+            .children(head)
             .child(list)
-            .child(
-                div()
-                    .px_4()
-                    .min_h(px(metric::TOUCH))
-                    .text_color(rgb(color::MUTED))
-                    .child(notice)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_x_4()
-                            .child(format!(
-                                "{available} / {total} commands available on {host_kind}"
-                            ))
-                            .child(
-                                div()
-                                    .debug_selector(|| "palette-touch-hint".into())
-                                    .child(TOUCH_LINK_HINT),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .px_4()
-                    .min_h(px(metric::TOUCH))
-                    .flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(settings_line)
-                    .children(key_notice)
-                    .child(
-                        div()
-                            .id("palette-settings")
-                            .debug_selector(|| "palette-settings".into())
-                            .relative()
-                            .min_h(px(metric::TOUCH))
-                            .child("Change in Settings › Input")
-                            .children(crate::qa_ax::mark(
-                                crate::qa_ax::ids::PALETTE_SETTINGS,
-                                "Change in Settings › Input",
-                            ))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.actions.palette.retire();
-                                this.actions.palette.last_close = Some("settings");
-                                this.settings_page = crate::settings_pages::Page::Input;
-                                this.begin_settings_modal(window, cx);
-                                cx.notify();
-                            })),
-                    ),
-            );
+            .children(foot);
         Some(
             div()
                 .id("palette-backdrop")
@@ -338,6 +286,99 @@ impl Smoke {
                 .child(panel)
                 .into_any_element(),
         )
+    }
+
+    /// The notice and what the keys do, below the rows.
+    fn palette_foot(
+        &self,
+        notice: String,
+        (available, total): (usize, usize),
+        host_kind: &'static str,
+        cx: &mut Context<Self>,
+    ) -> [AnyElement; 2] {
+        let settings_line = self.shortcuts_settings_line();
+        let key_notice = self
+            .actions
+            .herdr_prefix
+            .then(|| {
+                self.actions
+                    .host_keys
+                    .shortcut_notice(&self.terminal, self.actions.use_server_keybindings)
+            })
+            .flatten();
+        [
+            div()
+                .px_4()
+                .min_h(px(metric::TOUCH))
+                .text_color(rgb(color::MUTED))
+                .child(notice)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_x_4()
+                        .child(format!(
+                            "{available} / {total} commands available on {host_kind}"
+                        ))
+                        .child(
+                            div()
+                                .debug_selector(|| "palette-touch-hint".into())
+                                .child(TOUCH_LINK_HINT),
+                        ),
+                )
+                .into_any_element(),
+            div()
+                .px_4()
+                .min_h(px(metric::TOUCH))
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .child(settings_line)
+                .children(key_notice)
+                .child(
+                    div()
+                        .id("palette-settings")
+                        .debug_selector(|| "palette-settings".into())
+                        .relative()
+                        .min_h(px(metric::TOUCH))
+                        .child("Change in Settings › Input")
+                        .children(crate::qa_ax::mark(
+                            crate::qa_ax::ids::PALETTE_SETTINGS,
+                            "Change in Settings › Input",
+                        ))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.actions.palette.retire();
+                            this.actions.palette.last_close = Some("settings");
+                            this.settings_page = crate::settings_pages::Page::Input;
+                            this.begin_settings_modal(window, cx);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        ]
+    }
+
+    fn palette_close(cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("palette-close")
+            .debug_selector(|| "palette-close".into())
+            .relative()
+            .flex_none()
+            .min_h(px(metric::TOUCH))
+            .min_w(px(metric::TOUCH))
+            .child("×")
+            .children(crate::qa_ax::mark(
+                crate::qa_ax::ids::PALETTE_CLOSE,
+                "Close",
+            ))
+            .on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.close_palette_for(window, cx, "close-button")
+                }),
+            )
+            .into_any_element()
     }
 
     fn render_palette_field(

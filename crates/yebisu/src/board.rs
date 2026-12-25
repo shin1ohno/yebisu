@@ -513,9 +513,8 @@ impl Smoke {
                                             host,
                                             live.status
                                         ))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                        .on_click(cx.listener(move |this, _, _, cx| {
                                             this.select_host(&choose);
-                                            window.dismiss_virtual_keyboard();
                                             cx.notify();
                                         })),
                                 )
@@ -530,8 +529,7 @@ impl Smoke {
                                         .py(gpui::px(4.))
                                         .text_color(rgb(color))
                                         .child(format!("● {} · {}", row.label, label))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            window.dismiss_virtual_keyboard();
+                                        .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Err(e) = this.navigate_board(
                                                 &host,
                                                 row.target.clone(),

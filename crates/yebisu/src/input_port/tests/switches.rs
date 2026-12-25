@@ -174,7 +174,7 @@ fn two_switches_keep_what_was_typed_for_each(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_popup_takes_only_what_is_typed_after_it_opened(cx: &mut TestAppContext) {
     let mut desk = terminal(cx);
-    let mut change = |desk: &mut Desk<'_>, open: &'static str, shown: Option<&'static str>| {
+    let change = |desk: &mut Desk<'_>, open: &'static str, shown: Option<&'static str>| {
         desk.mark(open);
         desk.uikit_holds(open);
         desk.both(|live| popup(live, shown));

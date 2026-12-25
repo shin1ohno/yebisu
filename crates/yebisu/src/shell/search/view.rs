@@ -81,6 +81,8 @@ impl Smoke {
             .debug_selector(|| "search-panel".into())
             .role(Role::Dialog)
             .aria_label(TITLE)
+            // Nothing behind the panel is there for VoiceOver.
+            .a11y_synthetic_children(|builder| builder.parent_node().set_modal())
             .absolute()
             .left(bounds.origin.x)
             .top(bounds.origin.y)

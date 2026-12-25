@@ -56,14 +56,11 @@ impl Smoke {
         let Some(session) = self.actions.palette.session.as_ref() else {
             return;
         };
-        let (_, _, width, height) = self.palette_usable_viewport(window);
-        let small = width < 192. || height < 252.;
+        // A window that got too small does not close it: what is typed for the
+        // palette would go on in a shell.
         let covered =
             self.input_modal() || self.find_asked() || self.search_open() || self.rename_open();
-        if small || covered || !self.terminal.open {
-            if small {
-                self.terminal.live.status = "Window too small for the command palette".into();
-            }
+        if covered || !self.terminal.open {
             self.close_palette(window, cx);
             return;
         }
@@ -156,10 +153,7 @@ impl Smoke {
             self.close_palette_for(window, cx, "toggle");
             return Ok(());
         }
-        let (_, _, width, height) = self.palette_usable_viewport(window);
-        if width < 192.
-            || height < 252.
-            || !window.is_window_active()
+        if !window.is_window_active()
             || !self.terminal_has_keys()
             || !(if prefix {
                 actions::catalog_for_keys(&self.terminal, &self.actions, true)

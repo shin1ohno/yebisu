@@ -381,9 +381,6 @@ impl Future for AsyncPublicationGate {
 }
 #[cfg(test)]
 impl PublicationControl {
-    pub fn entered(&self) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).entered
-    }
     pub fn release(self) {
         let wake = {
             let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());

@@ -47,14 +47,6 @@ impl PasteTicket {
             *state = TicketState::Failed;
         }
     }
-    #[cfg(test)]
-    pub fn is_finished(&self) -> bool {
-        match &*self.lock() {
-            TicketState::Pending => false,
-            TicketState::Queued(gate) => gate.is_finished(),
-            _ => true,
-        }
-    }
     pub fn cancel(&self) -> Cancellation {
         let mut state = self.lock();
         match &*state {

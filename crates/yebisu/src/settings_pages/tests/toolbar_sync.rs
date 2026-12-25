@@ -6,7 +6,7 @@ use crate::{
     settings::SettingsHost,
     settings_pages::{choices::Choice, toolbar_sync::ToolbarSetting},
 };
-use gpui::{AppContext as _, KeyDownEvent, Keystroke, TestAppContext};
+use gpui::{AppContext as _, TestAppContext};
 
 fn host(this: &mut Smoke) -> &mut SettingsHost {
     this.settings
@@ -67,14 +67,6 @@ fn sheet_save_updates_toolbar_toggle(cx: &mut TestAppContext) {
         assert!(!this.terminal.reconnect.automatic, "Return: Tap reconnect");
         wait(host(this), SettingsHost::ready);
     });
-}
-
-fn key(name: &'static str) -> KeyDownEvent {
-    KeyDownEvent {
-        keystroke: Keystroke::parse(name).unwrap_or_else(|e| panic!("key: {e}")),
-        is_held: false,
-        prefer_character_input: false,
-    }
 }
 
 #[gpui::test]
