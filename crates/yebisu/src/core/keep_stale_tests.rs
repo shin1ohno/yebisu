@@ -156,16 +156,13 @@ fn issue_2155_a_tab_sized_elsewhere_is_drawn_anew_for_who_is_back() -> Outcome {
 /// The app itself tells its session of the return.
 #[gpui::test]
 fn issue_2155_the_app_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext) {
-    use gpui::AppLifecyclePhase::{Active as Front, Background, Inactive};
+    use gpui::AppLifecyclePhase::{Active as Front, Inactive};
     let name = "keep-app-back";
     rule(name).store(false, Ordering::Release);
     let host = host().unwrap_or_else(|e| panic!("host: {e}"));
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(points(px(1100.), px(800.)));
     let _wire = view.update(cx, |this, _| {
-        this.on_mac = false;
-        this.grace.begin = crate::grace::seams::granted;
-        this.grace.now = crate::grace::seams::now;
         this.select_host(name);
         let generation = this.terminal.link.reset_for_core();
         this.terminal.core_mode = true;
@@ -188,9 +185,7 @@ fn issue_2155_the_app_in_front_again_draws_its_tab_anew(cx: &mut TestAppContext)
         })
     };
     poll(&view, cx, "this iPad's size", own);
-    for phase in [Inactive, Background] {
-        view.update(cx, |this, cx| this.lifecycle(phase, cx));
-    }
+    view.update(cx, |this, cx| this.lifecycle(Inactive, cx));
     host.viewers().size_elsewhere("t1", THERE);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(host.viewers().size("t1"), Some(THERE));

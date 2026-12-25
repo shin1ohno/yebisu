@@ -23,10 +23,10 @@ The owner asked for every screen and function of the official app in yebisu, wit
   opened tab of the `herdr-app` document (Herdr 2): it is drawn whole at the computer's size, takes the iPad's with the
   first key, a new pane or Fit to iPad, and is given back when another screen sizes it. A mouse event for a program that
   reads the mouse goes through a viewer of the size the pane has. When the computer gives it another size, it is
-  attached anew once that size settled: what the program drew meanwhile was read here at the old one. "Always fit to iPad" in the header menu is per host; what another
-  screen sized there takes the iPad's size again when the app is in front again, or with the next key.
-  Tabs the computer does not show are sized at once. On Herdr 1 an opened tab still takes the iPad's size: its protocol
-  sends a client only what fits the size it asked for.
+  attached anew once that size settled: what the program drew meanwhile was read here at the old one. "Always fit to
+  iPad" in the header menu is per host; what another screen sized there takes the iPad's size again when the app is in
+  front again, or with the next key. Tabs the computer does not show are sized at once. On Herdr 1 an opened tab still
+  takes the iPad's size: its protocol sends a client only what fits the size it asked for.
 - **Helpers** (Herdr 2's `parent`) are drawn under the agent that started them and fold away; a tap on one that is in no
   tab is a peek, with Open as tab. Herdr 1 does not say who started what, so its agents stay a flat list.
 - **The pane map** opens from the current tab's map, the header menu or Shift-Command-M. A Herdr 1 tab has a layout only
