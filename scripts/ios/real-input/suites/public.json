@@ -1,0 +1,567 @@
+{
+  "format": 1,
+  "name": "public",
+  "about": "Every surface and every input source once, with paste, menus, reconnects, tabs and hosts. Expected is what a person expects who looks at the screen.",
+  "scenarios": [
+    {
+      "id": "en.terminal.line",
+      "about": "A command and Return.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:ls -la", "key:return"],
+      "expect": {"terminals": {"A": ["ls -la", {"key": "return"}]}}
+    },
+    {
+      "id": "en.terminal.fast",
+      "about": "A line as fast as the keyboard can send it.",
+      "language": "en",
+      "surface": "terminal",
+      "pace": "fast",
+      "steps": ["type:the quick brown fox jumps", "key:return"],
+      "expect": {"terminals": {"A": ["the quick brown fox jumps", {"key": "return"}]}}
+    },
+    {
+      "id": "en.terminal.keys",
+      "about": "Keys that are not text, in between.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:ab", "key:delete", "key:tab", "key:escape", "key:left", "key:up", "key:control-c", "key:control-a", "type:z"],
+      "expect": {"terminals": {"A": ["ab", {"key": "delete"}, {"key": "tab"}, {"key": "escape"}, {"key": "left"}, {"key": "up"}, {"key": "control-c"}, {"key": "control-a"}, "z"]}}
+    },
+    {
+      "id": "en.terminal.rollover",
+      "about": "Each key goes down before the last one is up.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["press:t", "press:h", "lift:t", "press:e", "lift:h", "press:n", "lift:e", "lift:n", "key:return"],
+      "expect": {"terminals": {"A": ["then", {"key": "return"}]}}
+    },
+    {
+      "id": "en.terminal.dead-option",
+      "about": "Option-e and then e is an accent.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["key:option-e", "type:e", "key:return"],
+      "expect": {"terminals": {"A": ["é", {"key": "return"}]}}
+    },
+    {
+      "id": "fr.terminal.dead",
+      "about": "The dead circumflex joins the next letter.",
+      "language": "fr",
+      "surface": "terminal",
+      "steps": ["type:f^ete", "key:return"],
+      "expect": {"terminals": {"A": ["fête", {"key": "return"}]}}
+    },
+    {
+      "id": "fr.terminal.dead-return",
+      "about": "Return after a dead key types the accent and then the line end.",
+      "language": "fr",
+      "surface": "terminal",
+      "steps": ["type:a^", "key:return", "type:b"],
+      "expect": {"terminals": {"A": ["a^", {"key": "return"}, "b"]}}
+    },
+    {
+      "id": "fr.terminal.fast",
+      "about": "Dead keys and accents at full speed.",
+      "language": "fr",
+      "surface": "terminal",
+      "pace": "fast",
+      "steps": ["type:^ete ^ane d^ome", "key:return"],
+      "expect": {"terminals": {"A": ["ête âne dôme", {"key": "return"}]}}
+    },
+    {
+      "id": "fr.terminal.accents",
+      "about": "Letters with an accent of their own.",
+      "language": "fr",
+      "surface": "terminal",
+      "steps": ["type:déjà ça", "key:return"],
+      "expect": {"terminals": {"A": ["déjà ça", {"key": "return"}]}}
+    },
+    {
+      "id": "ja.terminal.commit",
+      "about": "Romaji, committed by Return, which is not a line end.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihon", "key:return"],
+      "expect": {"terminals": {"A": ["にほん"]}}
+    },
+    {
+      "id": "ja.terminal.commit-return",
+      "about": "The second Return is a line end.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihon", "key:return", "key:return"],
+      "expect": {"terminals": {"A": ["にほん", {"key": "return"}]}}
+    },
+    {
+      "id": "ja.terminal.fast",
+      "about": "A word and both Returns at full speed.",
+      "language": "ja",
+      "surface": "terminal",
+      "pace": "fast",
+      "steps": ["type:nihongo", "key:return", "key:return"],
+      "expect": {"terminals": {"A": ["にほんご", {"key": "return"}]}}
+    },
+    {
+      "id": "ja.terminal.convert",
+      "about": "Space converts, Return commits.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihon", "key:space", "key:return"],
+      "expect": {"terminals": {"A": ["日本"]}}
+    },
+    {
+      "id": "ja.terminal.next-word",
+      "about": "The next letter commits the converted word.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihon", "key:space", "type:no", "key:return", "key:return"],
+      "expect": {"terminals": {"A": ["日本の", {"key": "return"}]}}
+    },
+    {
+      "id": "ja.terminal.escape",
+      "about": "Escape gives up the word; the next one is typed as usual.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihon", "key:escape", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["あい"]}}
+    },
+    {
+      "id": "ja.terminal.delete",
+      "about": "Delete shortens the word that is not committed yet.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:niho", "key:delete", "type:wa", "key:return"],
+      "expect": {"terminals": {"A": ["にわ"]}}
+    },
+    {
+      "id": "ja.terminal.control-c",
+      "about": "Control-C stops the program and gives up the word.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihon", "key:control-c", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": [{"key": "control-c"}, "あい"]}}
+    },
+    {
+      "id": "ja-kana.terminal.commit",
+      "about": "Kana, one key for each.",
+      "language": "ja-kana",
+      "surface": "terminal",
+      "steps": ["type:さくら", "key:return", "key:return"],
+      "expect": {"terminals": {"A": ["さくら", {"key": "return"}]}}
+    },
+    {
+      "id": "zh-pinyin.terminal.candidate",
+      "about": "Space takes the first candidate.",
+      "language": "zh-pinyin",
+      "surface": "terminal",
+      "steps": ["type:nihao", "key:space", "key:return"],
+      "expect": {"terminals": {"A": ["你好", {"key": "return"}]}}
+    },
+    {
+      "id": "zh-pinyin.terminal.letters",
+      "about": "Return commits the letters as they are.",
+      "language": "zh-pinyin",
+      "surface": "terminal",
+      "steps": ["type:nihao", "key:return", "key:return"],
+      "expect": {"terminals": {"A": ["nihao", {"key": "return"}]}}
+    },
+    {
+      "id": "zh-pinyin.terminal.fast",
+      "about": "A candidate and Return at full speed.",
+      "language": "zh-pinyin",
+      "surface": "terminal",
+      "pace": "fast",
+      "steps": ["type:nihao", "key:space", "key:return"],
+      "expect": {"terminals": {"A": ["你好", {"key": "return"}]}}
+    },
+    {
+      "id": "zh-zhuyin.terminal.commit",
+      "about": "Zhuyin with tones, committed by Return.",
+      "language": "zh-zhuyin",
+      "surface": "terminal",
+      "steps": ["type:ㄋㄧˇㄏㄠˇ", "key:return", "key:return"],
+      "expect": {"terminals": {"A": ["你好", {"key": "return"}]}}
+    },
+    {
+      "id": "zh-zhuyin.terminal.fast",
+      "about": "The same at full speed.",
+      "language": "zh-zhuyin",
+      "surface": "terminal",
+      "pace": "fast",
+      "steps": ["type:ㄋㄧˇㄏㄠˇ", "key:return", "key:return"],
+      "expect": {"terminals": {"A": ["你好", {"key": "return"}]}}
+    },
+    {
+      "id": "ko.terminal.word",
+      "about": "Two syllables and Return.",
+      "language": "ko",
+      "surface": "terminal",
+      "steps": ["type:ㅎㅏㄴㄱㅡㄹ", "key:return"],
+      "expect": {"terminals": {"A": ["한글", {"key": "return"}]}}
+    },
+    {
+      "id": "ko.terminal.fast",
+      "about": "The same at full speed.",
+      "language": "ko",
+      "surface": "terminal",
+      "pace": "fast",
+      "steps": ["type:ㅎㅏㄴㄱㅡㄹ", "key:return"],
+      "expect": {"terminals": {"A": ["한글", {"key": "return"}]}}
+    },
+    {
+      "id": "ko.terminal.final-moves",
+      "about": "A final consonant moves to the next syllable.",
+      "language": "ko",
+      "surface": "terminal",
+      "steps": ["type:ㅇㅏㄴㄴㅕㅇ ㅎㅏㅅㅔㅇㅛ", "key:return"],
+      "expect": {"terminals": {"A": ["안녕 하세요", {"key": "return"}]}}
+    },
+    {
+      "id": "ja.terminal.source",
+      "about": "The language is switched in the middle of a line.",
+      "language": ["en", "ja"],
+      "surface": "terminal",
+      "steps": ["type:echo ", "switch-source:ja", "type:nihon", "key:return", "switch-source:en", "type:ok", "key:return"],
+      "expect": {"terminals": {"A": ["echo にほんok", {"key": "return"}]}}
+    },
+    {
+      "id": "en.terminal.paste",
+      "about": "Command-V, and typing goes on behind it.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["clipboard:hello", "type:a", "key:paste", "type:b"],
+      "expect": {"terminals": {"A": ["a", {"paste": "hello"}, "b"]}}
+    },
+    {
+      "id": "ja.terminal.paste-in-word",
+      "about": "Command-V commits the open word first.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["clipboard:hello", "type:nihon", "key:paste", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["にほん", {"paste": "hello"}, "あい"]}}
+    },
+    {
+      "id": "en.terminal.menu-paste",
+      "about": "Paste from the menu under a finger.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["clipboard:hello", "menu", "menu-paste", "type:b"],
+      "expect": {"terminals": {"A": [{"paste": "hello"}, "b"]}}
+    },
+    {
+      "id": "en.terminal.menu-gone",
+      "about": "A menu that is dismissed takes nothing with it.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:a", "menu", "menu-gone", "type:b"],
+      "expect": {"terminals": {"A": ["ab"]}}
+    },
+    {
+      "id": "en.terminal.reconnect",
+      "about": "What is typed without a connection is refused; afterwards typing works without a tap.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:ab", "drop", "type:cd", "redial", "type:ef"],
+      "expect": {"terminals": {"A": ["abef"]}}
+    },
+    {
+      "id": "ja.terminal.reconnect",
+      "about": "A word that was open when the connection went goes nowhere.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihon", "drop", "redial", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["あい"]}}
+    },
+    {
+      "id": "ko.terminal.reconnect",
+      "about": "Korean after a new connection starts a new syllable.",
+      "language": "ko",
+      "surface": "terminal",
+      "steps": ["type:ㄱㅏ ", "drop", "redial", "type:ㄴㅏ", "key:return"],
+      "expect": {"terminals": {"A": ["가 나", {"key": "return"}]}}
+    },
+    {
+      "id": "en.terminal.background",
+      "about": "Away from the app and back.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:ab", "background", "foreground", "type:cd"],
+      "expect": {"terminals": {"A": ["abcd"]}}
+    },
+    {
+      "id": "ja.terminal.resize",
+      "about": "The iPad is turned while a word is open.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:ni", "resize", "type:hon", "key:return"],
+      "expect": {"terminals": {"A": ["にほん"]}}
+    },
+    {
+      "id": "en.terminal.tabs",
+      "about": "Another tab and back.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:ab", "switch-tab:B", "type:cd", "switch-tab:A", "type:ef"],
+      "expect": {"terminals": {"A": ["abef"], "B": ["cd"]}}
+    },
+    {
+      "id": "en.terminal.tab-fast",
+      "about": "Typing goes on at once after the touch on a tab.",
+      "language": "en",
+      "surface": "terminal",
+      "pace": "fast",
+      "steps": ["type:ab", "switch-tab:B", "type:cdef"],
+      "expect": {"terminals": {"A": ["ab"], "B": ["cdef"]}}
+    },
+    {
+      "id": "ja.terminal.tab-in-word",
+      "about": "The open word stays with the tab it was typed in.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihon", "switch-tab:B", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["にほん"], "B": ["あい"]}}
+    },
+    {
+      "id": "ko.terminal.tab-in-syllable",
+      "about": "The open syllable stays with the tab it was typed in.",
+      "language": "ko",
+      "surface": "terminal",
+      "steps": ["type:ㅎㅏㄴ", "switch-tab:B", "type:ㄱㅡㄹ", "key:return"],
+      "expect": {"terminals": {"A": ["한"], "B": ["글", {"key": "return"}]}}
+    },
+    {
+      "id": "en.terminal.late-frame",
+      "about": "The other tab's picture comes late; what was typed meanwhile is not lost.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["hold-frames", "switch-tab:B", "wait:300", "type:cd", "frame", "type:e"],
+      "expect": {"terminals": {"B": ["cde"]}}
+    },
+    {
+      "id": "en.terminal.host",
+      "about": "Another host and back.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:ab", "switch-host", "type:cd", "switch-host", "type:ef"],
+      "expect": {"terminals": {"A": ["abef"], "other": ["cd"]}}
+    },
+    {
+      "id": "ja.terminal.host-in-word",
+      "about": "The open word stays with the host it was typed on.",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihon", "switch-host", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["にほん"], "other": ["あい"]}}
+    },
+    {
+      "id": "en.terminal.remote-focus",
+      "about": "Another client moves the focus to the other tab.",
+      "language": "en",
+      "surface": "terminal",
+      "host": "herdr1",
+      "steps": ["type:ab", "remote-focus:B", "type:cd"],
+      "expect": {"terminals": {"A": ["ab"], "B": ["cd"]}}
+    },
+    {
+      "id": "en.terminal.popup",
+      "about": "A popup of the program takes the keys while it is there.",
+      "language": "en",
+      "surface": "terminal",
+      "host": "herdr1",
+      "steps": ["type:ab", "popup", "type:y", "popup-gone", "type:cd"],
+      "expect": {"terminals": {"A": ["abcd"], "popup": ["y"]}}
+    },
+    {
+      "id": "en.find.type",
+      "about": "Find by its shortcut, Escape closes it, typing goes on in the terminal.",
+      "language": "en",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["key:open:find", "type:abc", {"field": "find:0", "shows": "abc"}, "key:escape", "type:x"],
+      "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "en.find.fast",
+      "about": "The same without any pause.",
+      "language": "en",
+      "surface": "find",
+      "host": "herdr1",
+      "pace": "fast",
+      "steps": ["type:a", "key:open:find", "type:bc", "key:escape", "type:de"],
+      "expect": {"terminals": {"A": ["ade"]}}
+    },
+    {
+      "id": "ja.find.commit",
+      "about": "A word in Find, then one in the terminal.",
+      "language": "ja",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["open:find", "type:nihon", "key:return", {"field": "find:0", "shows": "にほん"}, "close", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["あい"]}}
+    },
+    {
+      "id": "ko.find.word",
+      "about": "Korean in Find.",
+      "language": "ko",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["open:find", "type:ㅎㅏㄴㄱㅡㄹ", {"field": "find:0", "shows": "한글"}, "close", "type:ㄴㅏ", "key:return"],
+      "expect": {"terminals": {"A": ["나", {"key": "return"}]}}
+    },
+    {
+      "id": "en.find.paste",
+      "about": "Command-V goes to the field.",
+      "language": "en",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["clipboard:hello", "key:open:find", "key:paste", {"field": "find:0", "shows": "hello"}, "key:escape", "type:x"],
+      "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "en.palette.type",
+      "about": "The palette by its shortcut, Escape, and back in the terminal.",
+      "language": "en",
+      "surface": "palette",
+      "steps": ["key:open:palette", "type:zoom", {"field": "palette:0", "shows": "zoom"}, "key:escape", "type:x"],
+      "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "en.palette.fast",
+      "about": "The same without any pause.",
+      "language": "en",
+      "surface": "palette",
+      "pace": "fast",
+      "steps": ["type:a", "key:open:palette", "type:zoom", "key:escape", "type:bc"],
+      "expect": {"terminals": {"A": ["abc"]}}
+    },
+    {
+      "id": "fr.palette.dead",
+      "about": "A dead key in the palette.",
+      "language": "fr",
+      "surface": "palette",
+      "steps": ["open:palette", "type:f^ete", {"field": "palette:0", "shows": "fête"}, "close", "type:a^e"],
+      "expect": {"terminals": {"A": ["aê"]}}
+    },
+    {
+      "id": "zh-pinyin.palette.candidate",
+      "about": "A candidate in the palette.",
+      "language": "zh-pinyin",
+      "surface": "palette",
+      "steps": ["open:palette", "type:nihao", "key:space", {"field": "palette:0", "shows": "你好"}, "key:escape", "type:nihao", "key:space"],
+      "expect": {"terminals": {"A": ["你好"]}}
+    },
+    {
+      "id": "ja.palette.open-in-word",
+      "about": "The palette opens while a word is open in the terminal.",
+      "language": "ja",
+      "surface": "palette",
+      "steps": ["type:nihon", "key:open:palette", "type:ai", "key:return", {"field": "palette:0", "shows": "あい"}, "key:escape"],
+      "expect": {"terminals": {"A": ["にほん"]}}
+    },
+    {
+      "id": "en.search.type",
+      "about": "Search of the sidebar by touch.",
+      "language": "en",
+      "surface": "search",
+      "steps": ["open:search", "type:alp", {"field": "search:0", "shows": "alp"}, "close", "type:x"],
+      "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "ja.search.commit",
+      "about": "A Japanese word in the search.",
+      "language": "ja",
+      "surface": "search",
+      "steps": ["open:search", "type:nihon", "key:return", {"field": "search:0", "shows": "にほん"}, "close", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["あい"]}}
+    },
+    {
+      "id": "zh-zhuyin.search.commit",
+      "about": "Zhuyin in the search.",
+      "language": "zh-zhuyin",
+      "surface": "search",
+      "steps": ["open:search", "type:ㄋㄧˇㄏㄠˇ", "key:return", {"field": "search:0", "shows": "你好"}, "close", "type:ㄋㄧˇ", "key:return"],
+      "expect": {"terminals": {"A": ["你"]}}
+    },
+    {
+      "id": "en.hosts.fields",
+      "about": "Both fields of Add host.",
+      "language": "en",
+      "surface": "hosts",
+      "steps": ["open:hosts", "tap-field:0", "type:me@box", {"field": "hosts:0", "shows": "me@box"}, "tap-field:1", "type:lab", {"field": "hosts:1", "shows": "lab"}, "close", "type:x"],
+      "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "ja.hosts.name",
+      "about": "A Japanese name for a host.",
+      "language": "ja",
+      "surface": "hosts",
+      "steps": ["open:hosts", "tap-field:1", "type:nihon", "key:return", {"field": "hosts:1", "shows": "にほん"}, "close", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["あい"]}}
+    },
+    {
+      "id": "ko.hosts.name",
+      "about": "A Korean name for a host.",
+      "language": "ko",
+      "surface": "hosts",
+      "steps": ["open:hosts", "tap-field:1", "type:ㅎㅏㄴㄱㅡㄹ", {"field": "hosts:1", "shows": "한글"}, "close", "type:ㄴㅏ", "key:return"],
+      "expect": {"terminals": {"A": ["나", {"key": "return"}]}}
+    },
+    {
+      "id": "en.new-space.no-field",
+      "about": "New space has no field: what is typed goes nowhere.",
+      "language": "en",
+      "surface": "new-space",
+      "steps": ["open:new-space", "type:abc", "close", "type:x"],
+      "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "en.forward.port",
+      "about": "A port number.",
+      "language": "en",
+      "surface": "forward",
+      "steps": ["open:forward", "tap-field:0", "type:8080", {"field": "forward:0", "shows": "8080"}, "close", "type:x"],
+      "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "ja.forward.port",
+      "about": "Digits while the Japanese source is in use.",
+      "language": "ja",
+      "surface": "forward",
+      "steps": ["open:forward", "tap-field:0", "type:8080", {"field": "forward:0", "shows": "8080"}, "close", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["あい"]}}
+    },
+    {
+      "id": "en.rename.commit",
+      "about": "A new name for a tab, and back in the terminal.",
+      "language": "en",
+      "surface": "rename",
+      "steps": ["open:rename", "type:ship", {"field": "rename:0", "shows": "ship"}, "key:return", "wait:500", "type:x"],
+      "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "ja.rename.commit",
+      "about": "A Japanese name: the first Return commits the word, the second the name.",
+      "language": "ja",
+      "surface": "rename",
+      "steps": ["open:rename", "type:nihon", "key:return", {"field": "rename:0", "shows": "にほん"}, "key:return", "wait:500", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": ["あい"]}}
+    },
+    {
+      "id": "en.settings.path",
+      "about": "The path of the host's settings file.",
+      "language": "en",
+      "surface": "settings",
+      "steps": ["open:settings", "tap-field:0", "type:/tmp/a", {"field": "settings:0", "shows": "/tmp/a"}, "close", "type:x"],
+      "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "en.settings.shortcut",
+      "about": "Settings by its shortcut: typing goes nowhere until it is closed.",
+      "language": "en",
+      "surface": "settings",
+      "steps": ["type:a", "key:open:settings", "type:bc", "close", "type:d"],
+      "expect": {"terminals": {"A": ["ad"]}}
+    }
+  ]
+}
