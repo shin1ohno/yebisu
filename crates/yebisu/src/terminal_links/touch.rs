@@ -420,9 +420,11 @@ impl Smoke {
             .as_ref()
             .is_some_and(|link| !link.continued.is_empty())
             .then_some(url.as_str());
+        let pane = card.context.pane.as_ref().map(|(pane, ..)| pane.as_str());
+        let machine = super::localhost::elsewhere(&url, pane);
         crate::qa_ax::count("url_card_open");
         self.terminal.url_actions.opened += 1;
-        self.open_web_link(&url, joined, cx);
+        self.open_web_link(&url, joined, machine.as_deref(), cx);
         self.url_card_receipt("opened");
         cx.notify();
     }
@@ -648,7 +650,7 @@ impl CardContext {
 
 /// The pane holding frame cell `cell`: its ID, inner rectangle and content
 /// revision; `None` for a surface without panes.
-fn pane_identity(
+pub(super) fn pane_identity(
     surface: &PaneSurfaceFrame,
     (column, row): (u16, u16),
 ) -> Option<(String, SurfaceRect, u64)> {

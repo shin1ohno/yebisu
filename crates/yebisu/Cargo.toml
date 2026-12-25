@@ -36,6 +36,9 @@ image.workspace = true
 # Skips to the next escape in terminal output (core/clipboard.rs); GPUI and the
 # emulator already build this version.
 memchr = "2"
+# Reads the host of a pressed address as a browser does
+# (terminal_links/localhost.rs); GPUI and the mod wire already build this version.
+url = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The QA layer's pasteboard read-back digest (qa_ax_keys.rs); herdr-ssh already
 # builds this version for every target, so no new crate is compiled.

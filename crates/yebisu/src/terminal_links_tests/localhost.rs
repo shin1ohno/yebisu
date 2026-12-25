@@ -212,6 +212,70 @@ fn issue_1192_the_address_opens_on_the_host_whose_terminal_showed_it(cx: &mut Te
     );
 }
 
+/// The terminal is now one of the machine `box`, which the host's core added.
+/// Returns the point to press on its address.
+fn on_machine(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    view.update(cx, |this, cx| {
+        this.terminal.core_mode = true;
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("surface");
+        };
+        let mut surface = (**shown).clone();
+        let (width, height) = (surface.frame.width, surface.frame.height);
+        surface.panes = crate::mock_peer::split::panes(width, height, [true, true], false);
+        surface.panes.truncate(1);
+        let pane = &mut surface.panes[0];
+        pane.pane_id = "box/t7".into();
+        (pane.rect.width, pane.rect.x) = (width, 0);
+        pane.inner_rect = pane.rect;
+        this.terminal.live.surface = Some(Arc::new(surface));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        let (_, surface) = this.terminal.coherent_frame()?;
+        let cell = this.terminal.geometry.cell_bounds(&surface, (3, 5))?;
+        Some(cell.center())
+    })
+    .unwrap_or_else(|| panic!("the address is not drawn"))
+}
+
+/// A Herdr 2 core also shows terminals of the machines it added. `localhost`
+/// there is that machine, so no forward of the host has its page.
+#[gpui::test]
+fn issue_1192_an_address_of_another_machines_terminal_opens_no_port_of_the_host(
+    cx: &mut TestAppContext,
+) {
+    let port = free_port();
+    let (view, cx, _) = showing(cx, &format!("http://localhost:{port}/a"));
+    forward(&view, cx, HOST, port);
+    let at = on_machine(&view, cx);
+    let refused = |cx: &mut VisualTestContext, how: &str| {
+        poll(&view, cx, |_| true);
+        assert_eq!(cx.opened_url(), None, "{how}: a page of another machine");
+        assert_eq!(sheet(&view, cx), None, "{how}");
+        let expected = format!("Not opened: port {port} is on box · forward it from there");
+        view.update(cx, |this, _| {
+            assert_eq!(this.terminal_status(), expected, "{how}");
+            this.actions.key_status = None;
+        });
+    };
+    press(cx, at, command());
+    refused(cx, "Command");
+    touch::hold(cx, at);
+    touch::lift(cx, at);
+    touch::tap_button(cx, "url-card-open");
+    refused(cx, "the card");
+    // The palette asks a live Herdr 2 session for its commands.
+    view.update(cx, |this, _| this.terminal.core_mode = false);
+    super::picker::open_palette(&view, cx);
+    cx.simulate_input(&format!("localhost:{port}"));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    refused(cx, "the palette");
+}
+
 #[gpui::test]
 fn issue_441_a_login_address_keeps_its_token_through_the_forward(cx: &mut TestAppContext) {
     let port = free_port();

@@ -6,7 +6,10 @@
 //! A press it takes reaches nothing else: no focus change, no selection, no
 //! keyboard request and no byte for the terminal. A press it does not take
 //! (no Command, or no link under it) goes on as before.
-use super::{Link, Refusal, Target, pane_hyperlink_at, plain, preview::hidden_target};
+use super::{
+    Link, Refusal, Target, localhost::elsewhere, pane_hyperlink_at, plain, preview::hidden_target,
+    touch::pane_identity,
+};
 use crate::{actions::KeyStatus, app::Smoke};
 use gpui::{Context, MouseDownEvent, Pixels, Point, Window};
 use sha2::{Digest, Sha256};
@@ -70,7 +73,9 @@ impl Smoke {
                 ..
             }) => {
                 let whole = (!continued.is_empty()).then_some(url.as_str());
-                self.open_web_link(&url, whole, cx)
+                let pane = pane_identity(&surface, cell);
+                let machine = elsewhere(&url, pane.as_ref().map(|(pane, ..)| pane.as_str()));
+                self.open_web_link(&url, whole, machine.as_deref(), cx)
             }
             Some(Link {
                 target: Target::Refused(refusal),
@@ -116,14 +121,16 @@ impl Smoke {
     /// Opens `url`; `joined` is the whole address when Herdr, or a Herdr 2
     /// frame's soft-wrap marks, proved that it wraps, which the status line
     /// then shows, since no row shows it whole. An address on the host itself
-    /// opens through a port forward (`localhost.rs`).
+    /// opens through a port forward; `machine` is the machine of the terminal
+    /// that showed it, when the host only reaches it (`localhost.rs`).
     pub(crate) fn open_web_link(
         &mut self,
         url: &str,
         joined: Option<&str>,
+        machine: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        if self.open_on_host(url, cx) {
+        if self.open_on_host(url, machine, cx) {
             return;
         }
         let host = plain::host(url).unwrap_or_default();
@@ -163,7 +170,7 @@ impl Smoke {
     /// status line of a link in a pane.
     pub(crate) fn open_mod_link(&mut self, url: &str, cx: &mut Context<Self>) {
         match plain::web(url).map(plain::target) {
-            Some(Target::Web(url)) => self.open_web_link(&url, None, cx),
+            Some(Target::Web(url)) => self.open_web_link(&url, None, None, cx),
             Some(Target::Refused(refusal)) => self.refuse_link(&refusal),
             Some(Target::Terminal(_)) | None => self.refuse_link(&Refusal::Malformed),
         }
