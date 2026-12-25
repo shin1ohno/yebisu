@@ -11,28 +11,49 @@ fn issue_1128_control_j_is_left_and_other_keys_are_sent() {
     let chord = key("ctrl-j", false);
     assert_eq!(input.key_down(&chord, false), None);
     assert_eq!(input.key_drop(&chord, false), None, "not a lost key");
-    assert_eq!(input.commit("\n"), None, "the same press, typed by UIKit");
-    let sent = input.commit("\n").map(|input| input.event);
-    assert_eq!(
-        sent,
-        Some(ClientPaneInputEvent::TextCommit("\n".into())),
-        "the next line break is the user's"
-    );
     let sent = input.key_down(&key("ctrl-c", false), false);
     assert_eq!(
         code_and_modifiers(sent),
         (ClientKeyCode::Char('c'), CONTROL)
     );
-    // A press the input method took leaves no fence behind.
-    input.key_down(&chord, false);
-    input.key_down(&key("ctrl-c", false), false);
-    assert!(input.commit("\n").is_some());
 
     input.options.control_j_ime = false;
     let sent = input.key_down(&chord, false);
     assert_eq!(
         code_and_modifiers(sent),
         (ClientKeyCode::Char('j'), CONTROL)
+    );
+}
+
+/// Return with no key of its own: the software keyboard's, or a line break
+/// UIKit typed.
+fn software_return(view: &gpui::Entity<crate::app::Smoke>, cx: &mut gpui::VisualTestContext) {
+    let key = keystroke("enter", Some("\n"));
+    press(view, cx, key.clone(), false);
+    lift(cx, key);
+}
+
+/// An input method took Control-J: the Returns after it are the user's.
+#[gpui::test]
+fn issue_1128_a_return_after_the_press_is_not_lost(cx: &mut TestAppContext) {
+    let (view, cx, receipts) = herdr1(cx, false);
+    view.update(cx, |this, _| {
+        this.terminal.input.options.control_j_ime = true
+    });
+    let chord = keystroke("ctrl-j", None);
+    press(&view, cx, chord.clone(), false);
+    lift(cx, chord.clone());
+    // Dictation's line break is text.
+    commit(&view, cx, "\n");
+    software_return(&view, cx);
+    press(&view, cx, chord.clone(), false);
+    press(&view, cx, keystroke("shift-enter", None), false);
+    lift(cx, chord);
+    let enter =
+        |modifiers| expected_key(ClientKeyCode::Enter, modifiers, ClientKeyKind::Press, false);
+    assert_eq!(
+        events(&view, cx, &receipts),
+        [window::text("\n"), enter(0), enter(SHIFT)]
     );
 }
 
@@ -47,9 +68,14 @@ fn issue_1128_the_press_passes_the_window_and_types_nothing(cx: &mut TestAppCont
                 "[keys]\nprefix = 'ctrl+a'\nnew_tab = 'ctrl+j'\n",
             );
         });
-        // UIKit types the break when no input method takes the press.
-        let chord = keystroke("ctrl-j", Some("\n"));
+        // UIKit types a break when no input method takes the press, and
+        // again while it is held. herdr-uikit makes a Return key of each
+        // (its text_input/editing.rs `insert_text`, `tap_key`).
+        let chord = keystroke("ctrl-j", None);
         assert!(!press(view, cx, chord.clone(), false), "taken by the app");
+        for _ in 0..2 {
+            software_return(view, cx);
+        }
         lift(cx, chord);
         view.read_with(cx, |this, _| {
             assert!(!this.terminal.input.requires_gesture(), "typing stopped");

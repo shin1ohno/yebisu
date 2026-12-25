@@ -173,8 +173,8 @@ pub(crate) struct TerminalInput {
     /// gesture (`fresh_gesture`). Unlike a discard fence, native retirement
     /// never ends it, and a detach, a sync or a reconnect keeps it.
     tap_hold: Option<&'static str>,
-    /// The last press was left to the input method (`leaves_to_ime`): the
-    /// line break UIKit may type for it is not the user's.
+    /// The key of a press left to the input method (`leaves_to_ime`) is
+    /// down: a Return UIKit types for it is not the user's.
     ime_press: bool,
 }
 
@@ -428,15 +428,17 @@ impl TerminalInput {
         self.ime_press = left;
         left
     }
-    /// Whether `text` is only what UIKit types for such a press when no input
-    /// method takes it.
-    pub fn takes_ime_newline(&mut self, text: &str) -> bool {
-        std::mem::take(&mut self.ime_press) && matches!(text, "\n" | "\r" | "\r\n")
+    /// Whether the press is only the line break UIKit types, once or again
+    /// and again, while such a key is down and no input method takes it.
+    /// herdr-uikit makes a Return key of it (its editing.rs `insert_text`).
+    pub fn is_ime_newline(&self, event: &KeyDownEvent) -> bool {
+        self.ime_press && event.keystroke.key == "enter" && !event.keystroke.modifiers.modified()
+    }
+    /// `key` went up: the next Return is the user's.
+    pub fn ime_press_ended(&mut self, key: &str) {
+        self.ime_press &= key != "j";
     }
     pub fn commit(&mut self, text: &str) -> Option<GeneratedInput> {
-        if self.takes_ime_newline(text) {
-            return None;
-        }
         self.composition = Input::default();
         if self.cancelled
             || self.tap_hold.is_some()

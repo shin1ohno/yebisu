@@ -463,6 +463,12 @@ impl Smoke {
         if self.search_key(event, window, cx) {
             return;
         }
+        if self.terminal.input.is_ime_newline(event) {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // Before Herdr's keys: the user gave this one to the input method.
         if !self.actions.host_keys.armed() && self.terminal.input.leaves_to_ime(event) {
             return;
@@ -719,6 +725,7 @@ impl Smoke {
             },
             "up",
         );
+        self.terminal.input.ime_press_ended(&event.keystroke.key);
         if self.end_closing_press(&event.keystroke.key) {
             cx.stop_propagation();
             return;
