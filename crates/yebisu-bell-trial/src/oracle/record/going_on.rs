@@ -3,7 +3,7 @@
 use crate::evidence::{AskFacts, Attempt, Episode, Evidence, Micros, Winner};
 
 use super::super::agents::is_heard;
-use super::super::facts::{ask, effects_on, is_due, life_at, result, unanswered_on};
+use super::super::facts::{ask, effects_on, has_twin, is_due, life_at, result, unanswered_on};
 use super::Book;
 use super::times::{SLACK, ms};
 
@@ -29,8 +29,12 @@ impl<'a> Book<'a> {
             .episodes
             .iter()
             .any(|other| other.question == episode.question && other.life > episode.life);
+        // Of two equal calls it cannot say which one ran.
+        let unsure = effects_on(evidence, &episode.question)
+            .any(|attempt| result(attempt) == "unknown")
+            && ask.is_some_and(|ask| has_twin(evidence, ask));
         let ran = ask
-            .filter(|ask| is_heard(ask) && !newer)
+            .filter(|ask| is_heard(ask) && !newer && !unsure)
             .and_then(|ask| ask.tool_ran);
         let started = started(evidence, episode);
         let due = evidence.expect_resumed

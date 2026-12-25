@@ -6,7 +6,7 @@ use crate::prompts::Decision;
 use crate::schedule::Terminal;
 
 use super::answers::is_fitting;
-use super::facts::{effects_on, episode, is_same_press, picked, result, unanswered_on};
+use super::facts::{effects_on, episode, has_twin, is_same_press, picked, result, unanswered_on};
 use super::meaning::{Meaning, meaning};
 
 /// The answers that may stand behind what this agent's hook printed: those the
@@ -93,7 +93,11 @@ pub fn check(evidence: &Evidence, ask: &AskFacts, attempt: &Attempt, findings: &
         {
             fault("proof_ignored", "the agent had named the terminal");
         }
-        ("unknown", _) if in_time(since(ask)) && lets_run(evidence, ask, attempt) => {
+        ("unknown", _)
+            if in_time(since(ask))
+                && lets_run(evidence, ask, attempt)
+                && !has_twin(evidence, ask) =>
+        {
             fault("start_ignored", "the agent had begun the allowed call");
         }
         _ => {}

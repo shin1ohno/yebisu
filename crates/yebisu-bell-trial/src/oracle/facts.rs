@@ -28,6 +28,21 @@ pub fn ask<'a>(evidence: &'a Evidence, question: &str) -> Option<&'a AskFacts> {
     evidence.asks.iter().find(|ask| ask.question == question)
 }
 
+/// Whether an equal call of the same session waited at the same time. The
+/// transcript then does not say which of the two questions a call belongs to,
+/// so its start proves nothing about either.
+pub fn has_twin(evidence: &Evidence, ask: &AskFacts) -> bool {
+    let until = |ask: &AskFacts| ask.ended_at.unwrap_or(u64::MAX);
+    evidence.asks.iter().any(|other| {
+        other.question != ask.question
+            && other.agent == ask.agent
+            && other.tool_name == ask.tool_name
+            && other.tool_input == ask.tool_input
+            && other.asked < until(ask)
+            && ask.asked < until(other)
+    })
+}
+
 /// The schedule's name of the question an envelope speaks of.
 pub fn target<'a>(evidence: &'a Evidence, attempt: &Attempt) -> Option<&'a str> {
     episode(evidence, &attempt.envelope.question).map(|episode| episode.question.as_str())

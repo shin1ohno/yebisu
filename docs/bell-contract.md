@@ -232,7 +232,8 @@ monotonic clock.
   that was seen starting and does not end within about a second is `started`. Its `resumed` line follows at once and
   `proved` when the call has ended; `proved` changes no reply. The sign has to be the agent's own record of the start of
   exactly this call, written after the answer left. A subagent's call leaves none, so its answer is `applied` when it
-  ends within the 5 s, and else `unknown`. That a plan or a question goes on does not show with which answer; they are
+  ends within the 5 s, and else `unknown`. So is one of two equal calls that a session has open at the same time, as long
+  as nothing tells them apart. That a plan or a question goes on does not show with which answer; they are
   never `started`.
 - A question belongs to a request, never to a terminal. One agent may have several open at once.
 - A source offers only what it can express for its agent. If an accepted answer cannot be expressed, it is `unknown`.
