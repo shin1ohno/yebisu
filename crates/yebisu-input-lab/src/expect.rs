@@ -3,7 +3,7 @@
 use yebisu_input::{Mods, Stroke};
 
 use crate::{
-    app::{Spot, Surface},
+    app::{App, Open, Spot, Surface},
     ghost::{Due, State, Token, What},
     letters::letters,
     machine::{Did, Machine},
@@ -17,6 +17,41 @@ fn one_by_one(text: &str) -> Vec<String> {
 }
 
 impl<M: Machine> Sim<M> {
+    /// The app once every shortcut and every key of a surface that waits has
+    /// done what it is to do. What is pressed behind them is for that.
+    fn app_to_be(&self) -> Option<App> {
+        let mut due = self.ghost.due.iter().filter(|due| !due.excused).peekable();
+        due.peek()?;
+        let mut app = self.app.clone();
+        for due in due {
+            match due.did {
+                Did::Open(surface) => app.open.push(Open {
+                    surface,
+                    cursor: surface.starts_with_cursor().then_some(0),
+                }),
+                Did::Submit(surface, _) if !surface.return_closes() => {}
+                Did::Submit(..) | Did::Cancel(..) | Did::Close => {
+                    app.open.pop();
+                }
+                Did::Focus(_, field) => {
+                    if let Some(top) = app.open.last_mut() {
+                        top.cursor = Some(field);
+                    }
+                }
+                Did::Chord => {}
+            }
+        }
+        Some(app)
+    }
+
+    /// Where a key that is pressed now belongs.
+    pub(crate) fn place_to_be(&self) -> Option<Spot> {
+        match self.app_to_be() {
+            Some(app) => app.cursor(),
+            None => self.app.cursor(),
+        }
+    }
+
     /// Control-C: the person takes the composition back, and a letter still
     /// held was part of it.
     pub(crate) fn interrupt(&mut self) {
@@ -174,7 +209,9 @@ impl<M: Machine> Sim<M> {
 
     /// What a shortcut for `surface` does with what is open now.
     pub(crate) fn shortcut(&self, surface: Surface) -> Option<Did> {
-        match self.app.top().map(|top| top.surface) {
+        let to_be = self.app_to_be();
+        let app = to_be.as_ref().unwrap_or(&self.app);
+        match app.top().map(|top| top.surface) {
             None => Some(Did::Open(surface)),
             // The palette's own shortcut closes it.
             Some(Surface::Palette) if surface == Surface::Palette => Some(Did::Close),
@@ -243,12 +280,11 @@ impl<M: Machine> Sim<M> {
                 .collect(),
             Source::Syllables => one_by_one(&(self.uikit.word.concat() + &self.uikit.open)),
         };
-        let composes = self.uikit.source == Source::Composing;
         let here = |text: &String| {
             let mut tokens = self.ghost.tokens.iter();
             let it =
                 |char| tokens.any(|token| token.what == What::Char(char) && token.spot == cursor);
-            composes || text.chars().next_back().is_some_and(it)
+            text.chars().next_back().is_some_and(it)
         };
         self.coming(cursor, shown.into_iter().filter(here).collect())
     }

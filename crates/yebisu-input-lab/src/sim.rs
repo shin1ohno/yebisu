@@ -5,7 +5,7 @@ use yebisu_input::{Item, Mods, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
-    ghost::{FILLED, Fault, Ghost, State, Way, What},
+    ghost::{FILLED, Fault, Ghost, State, Way, What, opens},
     letters::{Letters, marked},
     machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
@@ -195,8 +195,11 @@ impl<M: Machine> Sim<M> {
                 self.ghost.loosen(&self.uikit.holds());
             }
         }
+        let comes = |spot| opens(&self.ghost.due, spot);
         for down in &mut self.uikit.down {
-            down.spot = cursor.filter(|_| stays(down.spot));
+            if !down.spot.is_some_and(comes) {
+                down.spot = cursor.filter(|_| stays(down.spot));
+            }
         }
         let fields = self.fields();
         let mut held = self.input.holds();

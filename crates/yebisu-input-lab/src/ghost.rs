@@ -177,6 +177,15 @@ pub fn name(key: &str) -> &'static str {
     }
 }
 
+/// A shortcut that waits is to open the surface of `spot`.
+pub fn opens(due: &[Due], spot: Spot) -> bool {
+    let Spot::Field(surface, _) = spot else {
+        return false;
+    };
+    let mut due = due.iter();
+    due.any(|due| !due.excused && due.did == Did::Open(surface))
+}
+
 fn goes_to(spot: Option<Spot>, term: Term) -> bool {
     matches!(spot, Some(Spot::Terminal(to) | Spot::Switch(to)) if to == term)
 }
@@ -572,6 +581,9 @@ impl Ghost {
             if matches!(token.what, What::Key(key) if way.chords.contains(&key)) {
                 continue;
             }
+            if token.spot.is_some_and(|spot| opens(&self.due, spot)) {
+                continue;
+            }
             if token.spot.is_none_or(|spot| !app.exists(spot)) {
                 // What was typed in a field goes with it, as the person sees.
                 let sent = !matches!(token.spot, Some(Spot::Field(..)) | None)
@@ -619,8 +631,10 @@ impl Ghost {
             app.alive(owed.term) && (owed.wanted || comes)
         });
         self.owed.sort_by_key(|owed| (owed.term, owed.key));
-        for due in &mut self.due {
-            due.excused |= due.spot != app.cursor();
+        for at in 0..self.due.len() {
+            let spot = self.due[at].spot;
+            let comes = spot.is_some_and(|spot| opens(&self.due[..at], spot));
+            self.due[at].excused |= !comes && spot != app.cursor();
         }
         self.due.retain(|due| !(due.excused && way.quiet));
     }

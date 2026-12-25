@@ -479,6 +479,11 @@ impl<T: Clone + PartialEq> Core<T> {
     /// key held now does anything until it is pressed again.
     pub(crate) fn let_go(&mut self, old: &Place<T>) {
         self.rest.clear();
+        for late in &mut self.late {
+            if let Late::Key { lifted, .. } = late {
+                *lifted = true;
+            }
+        }
         for held in &mut self.held {
             if held.claim == Claim::Native {
                 continue;

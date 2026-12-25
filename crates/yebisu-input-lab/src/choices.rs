@@ -351,7 +351,7 @@ impl<M: Machine> Sim<M> {
     fn repeats(&self, down: &Down) -> bool {
         // A key repeats after 0.4 s, when the text of its press has come.
         // The app's block does not leave room for one either.
-        if self.uikit.timing == Timing::Pad && !self.uikit.queue.is_empty() {
+        if self.uikit.timing != Timing::AtOnce && !self.uikit.queue.is_empty() {
             return false;
         }
         // A letter UIKit types does not repeat outside a composition

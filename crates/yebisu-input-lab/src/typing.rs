@@ -42,7 +42,7 @@ impl<M: Machine> Sim<M> {
     }
 
     pub(crate) fn press(&mut self, key: Key, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        let cursor = self.app.cursor();
+        let cursor = self.place_to_be();
         let char = match key {
             Key::Letter | Key::Second => match self.letter() {
                 Some(char) => char,
@@ -53,7 +53,7 @@ impl<M: Machine> Sim<M> {
             _ => ' ',
         };
         let mut stroke = stroke(key, char);
-        let app_marked = !self.input.marked(&self.app).is_empty();
+        let app_marked = self.input.holds_press(&self.app);
         // Whatever the key is, it uses the accent up. A letter has it in its
         // characters, wherever it is typed (F67, F70).
         let dead = std::mem::take(&mut self.uikit.dead);
@@ -127,7 +127,10 @@ impl<M: Machine> Sim<M> {
                 let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
                 let source = self.uikit.source == Source::Composing && !digits;
                 let free = self.uikit.responder && !self.latched;
-                if source && free && cursor.is_some() {
+                // For a place that a shortcut is still to open it may come as
+                // it is typed: UIKit works on the old one.
+                let shown = cursor.is_some() && cursor == self.app.cursor();
+                if source && free && shown {
                     self.ghost.composes();
                 }
             }

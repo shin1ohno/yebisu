@@ -168,6 +168,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
     }
     /// The marked text UIKit reads back.
     fn marked(&self, app: &App) -> String;
+    /// Whether a press goes to UIKit unasked, because text is marked.
+    fn holds_press(&self, app: &App) -> bool {
+        !self.marked(app).is_empty()
+    }
     /// The text a field shows, marked text included.
     fn field(&self, surface: Surface, field: u8) -> String;
     /// All text it holds that has not reached a terminal, fields excluded.
