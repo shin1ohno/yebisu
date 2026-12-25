@@ -27,7 +27,7 @@ fn wait_viewed(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
 /// The drawer of a forced rail, then the window becomes compact.
 #[gpui::test]
 fn a_drawer_left_open_does_not_stop_reading_in_a_compact_window(cx: &mut TestAppContext) {
-    let (view, _receipts, cx) = peer::terminal_at(cx, "A", 420.);
+    let (view, _receipts, cx) = narrow_at(cx, "A", 420.);
     tick(&view, cx);
     wait_viewed(&view, cx);
     tap(cx, "rail-inbox");
@@ -44,7 +44,7 @@ fn a_drawer_left_open_does_not_stop_reading_in_a_compact_window(cx: &mut TestApp
 /// The compact drawer, then the window becomes wide.
 #[gpui::test]
 fn a_compact_drawer_left_open_does_not_stop_reading_when_wide(cx: &mut TestAppContext) {
-    let (view, _receipts, cx) = peer::terminal_at(cx, "A", 320.);
+    let (view, _receipts, cx) = narrow_at(cx, "A", 320.);
     tick(&view, cx);
     tap(cx, "shell-compact-menu");
     cx.simulate_resize(size(px(1200.), px(1000.)));
@@ -69,7 +69,7 @@ fn open_in_a_herdr2_menu_closes_the_drawer(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn open_in_a_herdr1_menu_closes_the_drawer(cx: &mut TestAppContext) {
-    let (view, receipts, cx) = peer::terminal_at(cx, "A", 420.);
+    let (view, receipts, cx) = narrow_at(cx, "A", 420.);
     tick(&view, cx);
     tap(cx, "rail-inbox");
     peer::requests(&receipts);
@@ -83,7 +83,7 @@ fn open_in_a_herdr1_menu_closes_the_drawer(cx: &mut TestAppContext) {
 /// The compact drawer (the base commit has the same list handler).
 #[gpui::test]
 fn open_in_a_menu_closes_the_compact_drawer(cx: &mut TestAppContext) {
-    let (view, _receipts, cx) = peer::terminal_at(cx, "A", 320.);
+    let (view, _receipts, cx) = narrow_at(cx, "A", 320.);
     tick(&view, cx);
     tap(cx, "shell-compact-menu");
     agent_menu::send(cx, H1_ROW, Input::LongPress);
@@ -275,7 +275,7 @@ fn a_dot_survives_a_poll_without_an_answer(cx: &mut TestAppContext) {
 /// The search panel lies over the terminal: nothing behind it is seen.
 #[gpui::test]
 fn nothing_is_read_behind_the_search_panel(cx: &mut TestAppContext) {
-    let (view, _receipts, cx) = peer::terminal_at(cx, "A", 320.);
+    let (view, _receipts, cx) = narrow_at(cx, "A", 320.);
     tick(&view, cx);
     let _fake = peer::install_fake(&view, cx);
     view.update_in(cx, |this, window, cx| {

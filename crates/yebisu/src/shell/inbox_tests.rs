@@ -124,6 +124,25 @@ pub(crate) fn says(
     cx.run_until_parked();
 }
 
+/// A connected Herdr 1 window of `width`. A narrow one asks the peer for one
+/// pane by itself, and a tap before the answer is refused: the app polls on,
+/// the fixture stops, so the answer is waited for here.
+pub(super) fn narrow_at<'a>(
+    cx: &'a mut TestAppContext,
+    host: &str,
+    width: f32,
+) -> (
+    Entity<Smoke>,
+    crate::shell::search::tests::Receipts,
+    &'a mut VisualTestContext,
+) {
+    let (view, receipts, cx) = crate::shell::search::tests::terminal_at(cx, host, width);
+    crate::shell::search::tests::wait(&view, cx, "the first request is answered", |this| {
+        this.terminal.navigating.is_none()
+    });
+    (view, receipts, cx)
+}
+
 pub(super) fn tick(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     view.update(cx, |this, cx| this.poll_inbox(cx));
     cx.run_until_parked();

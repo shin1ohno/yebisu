@@ -207,7 +207,7 @@ fn the_rails_button_expands_to_the_inbox(cx: &mut TestAppContext) {
 /// terminal; a tap beside it, or on an agent, closes it.
 #[gpui::test]
 fn a_narrow_windows_rail_opens_the_inbox_over_the_terminal(cx: &mut TestAppContext) {
-    let (view, receipts, cx) = peer::terminal_at(cx, "A", 420.);
+    let (view, receipts, cx) = narrow_at(cx, "A", 420.);
     tick(&view, cx);
     tap(cx, "rail-inbox");
     assert!(cx.debug_bounds("inbox-drawer").is_some());
