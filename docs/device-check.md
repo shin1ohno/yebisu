@@ -1276,6 +1276,14 @@ shows. Use a hardware keyboard unless the row says otherwise.
 - [ ] #1217: press Globe-F and Globe-Control-Left with the terminal focused and
       `cat -v` running. The window goes full screen and tiles; `cat -v` shows
       nothing.
+- [ ] #1128: set Settings > Shortcuts > Control-J to Input method and press
+      Control-J with a Japanese input method on. The input method gets it and
+      `cat -v` shows nothing. The same on the Mac with an SKK input method.
+- [ ] #890, #891: hold Option by itself: the agents get numbers, and they go on
+      release. Press Option-Command-2: the second agent opens. Type `é` with
+      Option-E, E: no number appears.
+- [ ] #196: in the palette and in Add host type two words, then Control-W and
+      Control-U. Each deletes once, on the iPad and on the Mac.
 
 ## Pointer selection from the issue list (owner, physical iPad)
 
@@ -1285,6 +1293,8 @@ reports for a trackpad with a hardware keyboard.
 - [ ] #1407: drag over some words with the trackpad, then hold Shift and click a
       few lines below. The selection grows to the click, its start stays, and
       Command-C copies all of it.
+- [ ] #465: in a shell type a line with Japanese in it, then hold Option and
+      click a character with the trackpad. The caret goes there.
 
 ## Connection failures (owner, physical iPad)
 
