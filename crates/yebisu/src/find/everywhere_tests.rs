@@ -202,3 +202,38 @@ fn issue_1633_a_host_that_is_not_connected_is_named(cx: &mut TestAppContext) {
         assert!(missed.contains("away (not connected)"), "{missed}");
     });
 }
+
+/// One connection reads one session of a host; the others are named.
+#[gpui::test]
+fn issue_1633_other_sessions_of_a_host_are_named(cx: &mut TestAppContext) {
+    let host = host();
+    let (view, _wire, cx) = printed(cx, &host, 300);
+    find(cx);
+    type_query(&view, cx, "nowhere");
+    settle(&view, cx);
+    for (others, notice) in [
+        (0, None),
+        (1, Some("1 other session on pro-dev")),
+        (2, Some("2 other sessions on pro-dev")),
+    ] {
+        view.update(cx, |this, cx| {
+            let epoch = this.terminal.live.input_epoch;
+            let core = this.terminal.core.as_ref();
+            let core = core.unwrap_or_else(|| panic!("no core"));
+            let mut rows = core.sessions(epoch);
+            rows.retain(|row| row.name == core.name());
+            assert_eq!(rows.len(), 1, "fixture: its own session");
+            for number in 0..others {
+                let mut row = rows[0].clone();
+                row.name = format!("other-{number}");
+                rows.push(row);
+            }
+            core.publish_sessions(epoch, rows);
+            this.find_everywhere(cx);
+            let missed = list(this).map(|list| list.missed().to_vec());
+            let missed = missed.unwrap_or_default();
+            let named = missed.iter().find(|line| line.contains("other"));
+            assert_eq!(named.map(String::as_str), notice);
+        });
+    }
+}

@@ -9,7 +9,7 @@ use std::collections::HashSet;
 const MAX_LINKS: usize = 100;
 
 /// The most cells asked for a link, whatever a program fills the screen with.
-const MAX_READS: usize = 400;
+pub(super) const MAX_READS: usize = 400;
 
 /// Whether `cells`, up to the end of their row, start with `http` or as much
 /// of it as fits there.
@@ -29,7 +29,7 @@ pub(crate) struct ScreenLink {
 
 /// The web links of `surface`'s panes from its top row down, each address
 /// once. One whose end nothing proves is left out, as it opens nothing.
-fn screen_links(surface: &PaneSurfaceFrame, marked: bool) -> Vec<ScreenLink> {
+pub(super) fn screen_links(surface: &PaneSurfaceFrame, marked: bool) -> Vec<ScreenLink> {
     let frame = &surface.frame;
     let mut links: Vec<ScreenLink> = Vec::new();
     let mut read = HashSet::new();

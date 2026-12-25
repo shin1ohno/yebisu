@@ -15,6 +15,8 @@ mod core_open;
 mod gates;
 #[path = "terminal_links_tests/hover.rs"]
 mod hover;
+#[path = "terminal_links_tests/list.rs"]
+mod list;
 #[path = "terminal_links_tests/marked.rs"]
 mod marked;
 #[path = "terminal_links_tests/menu.rs"]

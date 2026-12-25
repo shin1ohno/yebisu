@@ -285,3 +285,30 @@ fn issue_89_a_step_before_the_last_one_is_drawn_still_arrives(cx: &mut TestAppCo
     find.heading = Some((offset, Instant::now() - ARRIVES));
     assert_eq!(find.offset(&pane), 0, "a turn that never came");
 }
+
+/// The same in the app: the second step is answered before the first turn is
+/// drawn, and still lands on its match.
+#[gpui::test]
+fn issue_89_two_quick_steps_land_on_the_second_match(cx: &mut TestAppContext) {
+    let host = Host::default();
+    let (view, _wire, cx) = printed(cx, &host, 300);
+    cx.simulate_keystrokes(sheprd_commands::platform_default("cmd-f"));
+    type_query(&view, cx, "99");
+    wait(&view, cx, "the newest match", |this| reads(this, "3 / 3"));
+    settle(&view, cx);
+    for label in ["2 / 3", "1 / 3"] {
+        step(&view, cx, true);
+        let until = Instant::now() + Duration::from_secs(15);
+        // Only Find is polled, so no turn is drawn meanwhile.
+        while !view.update(cx, |this, cx| {
+            this.poll_find(cx);
+            reads(this, label)
+        }) {
+            assert!(Instant::now() < until, "no answer {label}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    wait(&view, cx, "the first match", |this| {
+        marked(this).as_deref() == Some("t1:0000099")
+    });
+}
