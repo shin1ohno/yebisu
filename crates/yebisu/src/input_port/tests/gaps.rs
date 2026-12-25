@@ -94,3 +94,26 @@ fn a_connection_without_a_terminal_takes_no_text(cx: &mut TestAppContext) {
     });
     assert!(!desk.accepts());
 }
+
+/// Settings > About says how often something did not arrive, and why.
+#[gpui::test]
+fn what_was_refused_is_counted_on_the_about_page(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    let refused = |desk: &mut Desk<'_>| desk.update(|this, _, _| this.typing_report().refused);
+    assert_eq!(
+        refused(&mut desk),
+        "Everything typed since the app started was accepted."
+    );
+    desk.press("a");
+    desk.update(|this, _, _| this.terminal.reconnect.suspended = true);
+    desk.frames();
+    desk.insert("secret");
+    desk.insert("words");
+    assert_eq!(refused(&mut desk), "2 x Not typed: no terminal is ready");
+    desk.update(|this, window, cx| {
+        this.settings_page = crate::settings_pages::Page::General;
+        this.begin_settings_modal(window, cx);
+    });
+    let report = desk.cx.debug_bounds("settings-typing-refused");
+    assert!(report.is_some(), "the page does not show it");
+}

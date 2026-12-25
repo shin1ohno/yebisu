@@ -5,7 +5,7 @@
 //! contract is docs/input-core.md.
 mod dest;
 mod reach;
-mod refused;
+pub(crate) mod refused;
 mod send;
 mod switch;
 

@@ -177,12 +177,17 @@ impl<M: Machine> Sim<M> {
     fn typing_steps(&self, steps: &mut Vec<Step>) {
         let app = &self.app;
         let cursor = app.cursor();
+        // The fields of a surface share its letters.
+        let near = |spot| match (spot, cursor) {
+            (Some(Spot::Field(one, _)), Some(Spot::Field(other, _))) => one == other,
+            (spot, cursor) => spot == cursor,
+        };
         let room = self.letter().is_some()
             && self
                 .ghost
                 .tokens
                 .iter()
-                .filter(|token| token.spot == cursor && token.what != What::Char(PASTED))
+                .filter(|token| near(token.spot) && token.what != What::Char(PASTED))
                 .count()
                 < self.field()
             && self.ahead() < self.most_ahead()

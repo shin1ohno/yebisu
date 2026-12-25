@@ -42,7 +42,7 @@ impl Legacy {
     /// came yet (terminal_input.rs:61-76).
     pub(super) fn text_gate(&self, app: &App) -> Gate {
         let focused = self.focus == self.active_focus();
-        let hold = app.link == Link::Dialed
+        let hold = (app.link == Link::Dialed || self.view().unframed)
             && !self.input().requires_gesture()
             && self.input().held_until_tap().is_none();
         Gate::decide(Facts {

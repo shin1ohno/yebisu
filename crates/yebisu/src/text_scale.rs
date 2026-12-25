@@ -268,10 +268,6 @@ impl Smoke {
 
     /// A zoom key, pressed or held (`input_port::keymap`).
     pub(crate) fn text_scale_key(&mut self, step: Step, cx: &mut Context<Self>) {
-        // A resize would move the text being composed.
-        if self.input_port.core.composing() {
-            return;
-        }
         let now = cx.background_executor().now();
         let repeated = self
             .text_scale
@@ -283,18 +279,6 @@ impl Smoke {
         if self.step_text_scale(step, cx) {
             self.text_scale.last_key = Some(now);
         }
-    }
-
-    /// Whether a held key is a zoom key: it goes on stepping, where every
-    /// other shortcut runs once per press.
-    pub(crate) fn zoom_repeats(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let masked = crate::actions::command_priority_masked(&self.terminal, &self.actions);
-        let Some(step) = Step::for_key(key).filter(|_| !(masked && self.terminal_has_keys()))
-        else {
-            return false;
-        };
-        self.text_scale_key(step, cx);
-        true
     }
 
     /// `run_action`, or one step of the app zoom, which needs `cx`.

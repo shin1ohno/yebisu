@@ -27,10 +27,6 @@ impl Smoke {
         if self.native_edit(event, window, cx) {
             return;
         }
-        if event.is_held && self.zoom_repeats(&event.keystroke, cx) {
-            take(window, cx);
-            return;
-        }
         let card = self.terminal.url_actions.card.is_some() && !event.is_held;
         if !event.is_held {
             // A new key ends an earlier key binding's failure reason (L57).
