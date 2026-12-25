@@ -133,6 +133,7 @@ impl Smoke {
             .child(
                 div()
                     .id("forward-close")
+                    .debug_selector(|| "forward-close".into())
                     .relative()
                     .w(px(CLOSE_WIDTH))
                     .h(px(metric::TOUCH))

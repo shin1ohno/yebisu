@@ -158,6 +158,30 @@ fn draw(cx: &mut VisualTestContext) {
     });
 }
 
+/// Store reviews 12008330417 and 7318471030: no account stands before the
+/// first host. The first window the app draws after its launch takes the
+/// address, with nothing to answer before it.
+#[gpui::test]
+fn review_12008330417_the_first_window_takes_an_address(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    answer(&view, cx, hosts(&[]));
+    view.update(cx, |_, cx| cx.notify());
+    draw(cx);
+    let field = cx
+        .debug_bounds("target-field")
+        .unwrap_or_else(|| panic!("something stands before the address"));
+    cx.simulate_click(field.center(), gpui::Modifiers::default());
+    cx.simulate_input("me@mini.example");
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.setup_input.text, "me@mini.example");
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("hosts-add-connect").is_some(),
+        "the address leads to no connection"
+    );
+}
+
 #[gpui::test]
 fn issue_796_escape_closes_add_host_and_it_stays_closed_on_the_next_launch(
     cx: &mut TestAppContext,

@@ -235,3 +235,38 @@ fn issue_720_spaces_are_found_where_the_login_shell_keeps_them() -> crate::Resul
     }
     Ok(())
 }
+
+/// herdr-app#1441: asking a host what runs starts nothing. The host has
+/// Herdr 2 installed and a space whose server is stopped; the question never
+/// calls the program, whose `ls` and `connect` would start the server.
+#[test]
+fn issue_1441_asking_a_host_never_starts_a_stopped_server() -> crate::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = Home::new("stopped")?;
+    std::fs::create_dir_all(home.0.join(".local/state/herdr-core/one"))?;
+    let bin = home.0.join(".local/bin");
+    std::fs::create_dir_all(&bin)?;
+    let called = home.0.join("called");
+    for name in ["hc", "herdr-core"] {
+        let program = bin.join(name);
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho \"$0 $*\" >> '{}'\n", called.display()),
+        )?;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    // With python3, and the names-only list without it.
+    for program in [
+        script(false),
+        script(false).replace("command -v python3", "false"),
+    ] {
+        let output = on_host(&program, &home.0, &path);
+        assert!(output.status.success());
+        assert!(crate::core::running_spaces(&output.stdout).is_empty());
+        assert!(crate::core::listed_spaces(&output.stdout).contains("one"));
+        let calls = std::fs::read_to_string(&called).unwrap_or_default();
+        assert_eq!(calls, "", "the question ran Herdr 2");
+    }
+    Ok(())
+}

@@ -248,3 +248,20 @@ fn a_mods_own_keys_leave_the_terminal_its_keys() {
     // The person may give an action any key a command can have.
     assert!(run("[keys]\n'mod:agents.open' = 'f1'", "ctrl+c", "f1"));
 }
+
+#[test]
+fn issue_651_changing_one_key_keeps_every_other_default() {
+    let profile = parse("[keys]\nprefix = 'ctrl+b'\nnew_tab = 'prefix+t'\nzoom = []");
+    let mut state = Prefix::default();
+    let mut route = |spec| state.route(&profile, &profile, &key(spec), false);
+    for (chord, command) in [
+        ("t", Some(Command::Tab)),
+        ("v", Some(Command::SplitRight)),
+        ("3", Some(Command::TabNumber(3))),
+        ("c", None),
+        ("z", None),
+    ] {
+        assert_eq!(route("ctrl+b"), Route::Consume(None));
+        assert_eq!(route(chord), Route::Consume(command), "{chord}");
+    }
+}
