@@ -73,12 +73,18 @@
   "steps": ["resize", "press:letter=o", "lift:letter", "press:letter=k", "lift:letter", "frame"]
  },
  {
-  "name": "アプリが止まった間に打つ(未解決)",
-  "story": "アプリが止まっている間に、日本語で「か」、⌘F、「き」と続けて打ちます。「き」は検索欄に入るべきですが、いまはどちらも正しく動きません。",
+  "name": "アクセント ^ のあとに Escape",
+  "story": "フランス語などの配列の ^ は、次の文字に付くまで待つキーです。^ を押し、文字を付けずに Escape、続けて e と打ちます。^、Escape、e がこの順で届くべきです。",
+  "old": "fails",
+  "steps": ["press:accent", "lift:accent", "press:escape", "lift:escape", "press:letter=e", "lift:letter"]
+ },
+ {
+  "name": "アプリが止まった間に打つ(一部未解決)",
+  "story": "アプリが止まっている間に、日本語で「か」と打ち、検索を開き、「き」と打ちます。新しい方は場所は正しいのですが、「き」が変換されず ki のまま入ります。今の版の写しでは「か」まで検索欄に混ざります。",
   "old": "fails",
   "new": "fails",
   "timing": "stall",
   "exact": true,
-  "steps": ["switch-source", "press:letter=k", "lift:letter", "press:letter=a", "lift:letter", "press:open:find", "lift:open:find", "press:letter=k", "lift:letter", "press:letter=i", "lift:letter", "rest"]
+  "steps": ["switch-source", "press:letter=k", "lift:letter", "press:letter=a", "lift:letter", "open:find", "press:letter=k", "lift:letter", "press:letter=i", "lift:letter", "rest"]
  }
 ]

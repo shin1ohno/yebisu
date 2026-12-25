@@ -11,11 +11,18 @@ const number = (count) => count.toLocaleString('ja-JP');
 const short = new Intl.NumberFormat('ja-JP', {notation: 'compact', maximumFractionDigits: 1});
 
 $('bench-note').textContent = DATA.timing.about;
+const list = (name, lines) => {
+  const made = element(name);
+  made.append(...lines.map((line) => element('li', '', line)));
+  return made;
+};
 for (const ask of DATA.asks) {
   const item = element('li');
   item.append(element('b', '', ask.title), ask.text);
+  if (ask.points) item.append(list('ul', ask.points), ask.more, list('ul', ask.left));
   $('asks').append(item);
 }
+$('changes').append(element('h2', '', DATA.changes.title), element('p', '', DATA.changes.lead), list('ol', DATA.changes.points));
 
 // What came of the searches behind one cell.
 const CELL = {
@@ -30,7 +37,7 @@ for (const map of DATA.map.timings) {
   const table = element('table', 'grid');
   const head = element('tr');
   head.append(element('th', 'name', '開いている画面'));
-  for (const group of map.groups) head.append(element('th', '', group));
+  for (const family of map.families) head.append(element('th', '', family));
   table.createTHead().append(head);
   const body = table.createTBody();
   for (const row of map.rows) {
@@ -39,13 +46,26 @@ for (const map of DATA.map.timings) {
     row.cells.forEach((cell, at) => {
       const [look, text] = CELL[cell.state](cell);
       const made = element('td', look);
-      made.dataset.l = map.groups[at];
+      made.dataset.l = map.families[at];
       made.append(element('span', '', cell.state === 'none' ? '—' : short.format(cell.states)), element('b', '', text));
       line.append(made);
     });
     body.append(line);
   }
   part.append(table);
+  // A family says that something in it failed or is open; this says what.
+  const groups = element('ul', 'groups');
+  for (const {name, places} of map.open) {
+    const item = element('li');
+    item.append(element('b', '', name));
+    for (const place of places) {
+      const [look, text] = CELL[place.state](place);
+      item.append(element('span', look, `${DATA.surfaces[place.surface]} ${text}`));
+    }
+    groups.append(item);
+  }
+  if (map.open.length) part.append(element('h4', '', '途中か違反のある種類'), groups);
+  if (map.whole.length) part.append(element('p', 'whole', `どの画面でも全部試した種類：${map.whole.join('、')}`));
   $('maps').append(part);
 }
 $('map-note').textContent = DATA.map.note;

@@ -20,12 +20,23 @@ HERE = Path(__file__).resolve().parent
 LAB = HERE.parent
 FACTS = LAB.parents[1] / 'docs/uikit-facts.md'
 
-GROUPS = {'Held': '押しっぱなし', 'Keys': '制御キー', 'Accent': 'アクセント', 'Compose': '変換', 'Korean': '韓国語', 'Soft': '画面のキーボード',
-          'Band': '補助キー列', 'Responder': '受け手の交代', 'Paste': '貼り付け', 'Menu': 'メニュー', 'Switch': 'タブ切替',
-          'Host': 'ホストの都合', 'Connection': '切断・背面'}
-# On a Mac the lab has no software keyboard and no recording of Korean, so a
-# search with these finds nothing of its own (choices.rs).
-NOT_ON_A_MAC = {'Korean', 'Soft', 'Band'}
+PLAN = LAB / 'search.json'
+COMPARED = LAB / 'src/legacy/README.md'
+
+# The groups of events by what a person would call them. The map has a column
+# for each of the families, and names every group in it that failed or is open.
+FAMILIES = {
+    'キーボード': {'Held': '押しっぱなし', 'Keys': '制御キー', 'Others': 'Tab・F1', 'Prefix': 'プレフィックスキー', 'Option': 'Option',
+              'Releases': '離した合図', 'Keyboard': 'キーボードの着脱'},
+    '変換': {'Compose': '日本語・中国語', 'Korean': '韓国語', 'Accent': 'アクセント'},
+    '画面で打つ': {'Soft': '画面のキーボード', 'Band': '補助キー列'},
+    '画面と貼り付け': {'Responder': '受け手の交代', 'Paste': '貼り付け', 'Menu': 'メニュー'},
+    '端末と接続': {'Switch': 'タブ切替', 'Host': 'ホストの都合', 'Connection': '切断・背面'},
+}
+GROUPS = {group: name for family in FAMILIES.values() for group, name in family.items()}
+# On a Mac the lab has no software keyboard, so a search with these finds
+# nothing of its own (choices.rs).
+NOT_ON_A_MAC = {'Soft', 'Band'}
 SURFACES = {'find': '検索', 'palette': 'コマンド', 'search': 'サイドバー検索', 'hosts': 'ホスト追加', 'forward': 'ポート転送',
             'new-space': '新しいスペース', 'rename': '名前の変更', 'settings': '設定'}
 KINDS = {
@@ -49,14 +60,21 @@ KINDS = {
     'key-control': 'Ctrl+文字',
     'key-delete': '削除キー',
     'key-escape': 'Escape',
+    'key-function': 'F1',
     'key-interrupt': 'Ctrl-C',
     'key-letter': '文字キーを押す',
+    'key-option': 'Option+文字',
     'key-paste': '⌘V',
+    'key-prefix': 'プレフィックスキー',
+    'key-quote': '引用符のキー',
     'key-repeat': '押しっぱなしの繰り返し',
     'key-return': 'Return',
     'key-second-letter': '前のキーを離す前に次の文字',
     'key-shortcut': 'アプリの ⌘ 操作',
+    'key-tab': 'Tab',
     'key-up': 'キーを離す',
+    'keyboard-attached': 'キーボードをつなぐ',
+    'keyboard-detached': 'キーボードを外す',
     'late-callback': 'キーの文字が後から届く',
     'late-frame': '遅れて届く描画',
     'menu-close': 'メニューを閉じる',
@@ -77,6 +95,7 @@ KINDS = {
     'surface-close': '画面を閉じる',
     'surface-open': '画面を開く',
     'switch-answered': '切替の応答',
+    'switch-answered-early': '描画より先に届く切替の応答',
     'switch-asked': 'タブ切替を頼む',
     'switch-failed': '切替を断られる',
     'switch-host': 'ホストの切替',
@@ -157,8 +176,17 @@ def cell(wanted, records):
     return {'state': state, 'states': sum(one['states'] for one in here), 'closed': closed, 'of': len(wanted), 'faults': found}
 
 
+def group_line(group, wanted, records):
+    """One group over all surfaces, and each surface where it failed or is
+    open."""
+    here = [one for one in wanted if group in one[1]]
+    places = [{'surface': surface, **cell([one for one in here if one[0] == surface], records)} for surface in SURFACES]
+    return {'name': GROUPS[group], 'state': cell(here, records)['state'], 'places': [one for one in places if one['state'] != 'closed']}
+
+
 def atlas(name, records, mac=False):
-    """One map: every surface with every group of events."""
+    """One map: every surface with every family of events, and the groups that
+    are not whole."""
     groups = [group for group in GROUPS if not (mac and group in NOT_ON_A_MAC)]
     sizes = sorted({len(one['groups']) for one in records.values()})
     wanted = [
@@ -168,10 +196,12 @@ def atlas(name, records, mac=False):
     records = {one: record for one, record in records.items() if set(record['groups']) <= set(groups)}
     if strange := records.keys() - set(wanted):
         raise PageError(f'{name}: {len(strange)} records that `sweep` does not make, such as {sorted(map(str, strange))[0]}')
+    families = {family: set(names) & set(groups) for family, names in FAMILIES.items() if set(names) & set(groups)}
     rows = [
-        {'surface': surface, 'cells': [cell([one for one in wanted if one[0] == surface and group in one[1]], records) for group in groups]}
+        {'surface': surface, 'cells': [cell([one for one in wanted if one[0] == surface and picked & one[1]], records) for picked in families.values()]}
         for surface in SURFACES
     ]
+    details = [group_line(group, wanted, records) for group in groups]
     ran = list(records.values())
     closed = sum(one['closed'] for one in ran)
     stopped, missing = len(ran) - closed, len(wanted) - len(ran)
@@ -179,15 +209,23 @@ def atlas(name, records, mac=False):
     more = '出来事の種類を 1 つずつ加え' if sizes == [1] else f'出来事の種類を {"・".join(map(str, sizes))} つずつ組み合わせ'
     lead = (f'画面 8 種類それぞれについて、{more}、起こり得る順番を機械がたどります。'
             f'新しいコアでは {len(ran):,} 通りの探索で延べ {sum(one["states"] for one in ran):,} の状態、{sum(one["steps"] for one in ran):,} の出来事を試しました。'
-            f'文字が消える・二重になる・別の場所に届く・順番が変わる、または打てなくなった状態は {found:,} 件です。')
-    if stopped or missing:
+            f'文字が消える・二重になる・別の場所に届く・打てなくなるなどの違反が起きた状態は {found:,} 件です。')
+    # The search of the workflow combines more; without it this is a part.
+    few = max(sizes, default=0) < json.loads(PLAN.read_text())['size']
+    if stopped or missing or few:
+        lead += 'この地図はまだ全体の一部です。'
+        lead += '2 種類以上を組み合わせた順番は、まだ含めていません。' if few else ''
         lead += f'すべての順番を試し終えた探索は {closed:,} 通りです。'
         lead += f'{stopped:,} 通りは上限で止まりました。' if stopped else ''
         lead += f'{missing:,} 通りはまだ動かしていません。' if missing else ''
     else:
         lead += 'どの探索も、新しい状態が出なくなるまで、すべての順番を試し終えました。'
     summary = f'{name}: {len(ran)} of {len(wanted)} searches, {closed} closed, {found} faults'
-    return {'name': name, 'lead': lead, 'groups': [GROUPS[group] for group in groups], 'rows': rows}, summary
+    return {
+        'name': name, 'lead': lead, 'families': list(families), 'rows': rows,
+        'whole': [one['name'] for one in details if one['state'] == 'closed'],
+        'open': sorted((one for one in details if one['state'] != 'closed'), key=lambda one: one['state'] != 'faults'),
+    }, summary
 
 
 def against_old(records):
@@ -241,13 +279,33 @@ def sealed(rows):
     return {'columns': columns, 'rows': [*rows, total]}
 
 
+def numbers(pattern, text, where):
+    """The numbers of a sentence that the page repeats."""
+    match = re.search(pattern, text)
+    if not match:
+        raise PageError(f'{where} has no "{pattern}" any more')
+    return match.groupdict()
+
+
 def recorded(text):
-    """How much of UIKit was recorded and how late its text came."""
+    """How much of UIKit was recorded, and what the page says of it."""
     runs = [int(count) for count in re.findall(r'(\d+) scenarios \|', text)]
-    delay = re.search(r'median (\d+) ms, 95% under (\d+) ms, longest (\d+) ms', text)
-    if not runs or not delay:
-        raise PageError('docs/uikit-facts.md does not say how much was recorded, or its F3 changed')
-    return {'scenarios': sum(runs), 'runs': len(runs), **dict(zip(('median', 'most', 'longest'), delay.groups()))}
+    if not runs:
+        raise PageError(f'{FACTS.name} does not say how much was recorded')
+    return {
+        'scenarios': sum(runs), 'runs': len(runs),
+        **numbers(r'median (?P<median>\d+) ms, 95% under (?P<most>\d+) ms, longest (?P<longest>\d+) ms', text, FACTS.name),
+        **numbers(r'Of (?P<pairs>\d+) neighbouring pairs (?P<together>\d+) came in the same run loop turn', text, FACTS.name),
+        **numbers(r'accent and key both arrive and the next letter is plain, (?P<accents>\d+) of (?P=accents)\.', text, FACTS.name),
+    }
+
+
+def compared(text):
+    """The runs that were given to the port and to the real application."""
+    runs = [(int(agree), int(count)) for agree, count in re.findall(r'\| (\d+) of (\d+) \|', text)]
+    if not runs:
+        raise PageError('src/legacy/README.md does not say how the port was compared')
+    return {'agreed': f'{sum(agree for agree, _ in runs):,}', 'compared': f'{sum(count for _, count in runs):,}'}
 
 
 def filled(value, facts):
@@ -265,10 +323,13 @@ def page(new, old, mac=None):
     past = json.loads((LAB / 'past-faults.json').read_text())
     listed = [fix(record) for record in past]
     parts = [part for record in past if record['layer'] != 'none' for part in (record, *record.get('more', []))]
-    table = sealed(json.loads((HERE / 'sealed.json').read_text())['rows'])
+    unseen = json.loads((HERE / 'sealed.json').read_text())
+    table = sealed(unseen['rows'])
     facts = {
         **recorded(FACTS.read_text()),
+        **compared(COMPARED.read_text()),
         **table['rows'][-1],
+        'commit': unseen['commit'],
         'caught': sum(row['done'] and row['now'] != NONE for row in listed),
         'partly': sum('コアの分は' in row['now'] for row in listed),
         'core_caught': sum(part['status'].startswith('caught') for part in parts),
@@ -289,6 +350,7 @@ def page(new, old, mac=None):
         'timing': status['timing'],
         'presets': json.loads((HERE / 'presets.json').read_text()),
         'asks': status['asks'],
+        'changes': status['changes'],
         'map': {
             'timings': [one for one, _ in maps],
             'note': status['map_note'] + against_old(old),
