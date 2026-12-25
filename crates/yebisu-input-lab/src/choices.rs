@@ -1,7 +1,7 @@
 //! Which steps are possible in a state.
 use crate::{
-    app::{Link, Name, Surface},
-    ghost::{Token, What},
+    app::{Link, Name, Spot, Surface},
+    ghost::{PASTED, Token, What},
     machine::Machine,
     sim::Sim,
     step::{Key, Reset, Source, Step},
@@ -156,7 +156,7 @@ impl<M: Machine> Sim<M> {
                 .ghost
                 .tokens
                 .iter()
-                .filter(|token| token.spot == cursor)
+                .filter(|token| token.spot == cursor && token.what != What::Char(PASTED))
                 .count()
                 < FIELD
             && self.ahead() < AHEAD
@@ -202,7 +202,14 @@ impl<M: Machine> Sim<M> {
                 );
                 let pastes = |token: &&Token| matches!(token.what, What::Paste | What::PasteKey);
                 let pasting = self.ghost.tokens.iter().filter(pastes).count();
-                if !self.paste && pasting == 0 && free(Key::Paste) {
+                let pasted = |token: &Token| token.what == What::Char(PASTED);
+                let again = match cursor {
+                    Some(Spot::Field(..)) => {
+                        self.input.strict() && !self.ghost.tokens.iter().any(pasted)
+                    }
+                    _ => !self.paste && pasting == 0,
+                };
+                if again && free(Key::Paste) {
                     steps.push(Step::Press(Key::Paste));
                 }
             }

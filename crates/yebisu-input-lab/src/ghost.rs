@@ -145,6 +145,9 @@ pub struct Way<'a> {
     pub strict: bool,
 }
 
+/// The clipboard's text, for a field. No letter has this name.
+pub const PASTED: char = '9';
+
 /// Key names are few and fixed.
 pub fn name(key: &str) -> &'static str {
     match key {
@@ -479,7 +482,7 @@ impl Ghost {
                     way.held.contains(char) || shows(fields, token.spot, char)
                 }
                 (What::Char(char), State::Open) => {
-                    let held = way.held.contains(char);
+                    let held = way.held.contains(char) || (char == PASTED && !way.quiet);
                     if !held {
                         faults.push(Fault::Lost);
                     }
@@ -528,7 +531,9 @@ impl Ghost {
                 token.state = State::Landed;
             } else {
                 token.state = State::Open;
-                if !way.held.contains(char) {
+                // A paste that waits its turn is held as a key.
+                let waits = char == PASTED && !way.quiet;
+                if !way.held.contains(char) && !waits {
                     missing.push(at);
                 }
             }

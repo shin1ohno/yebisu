@@ -78,4 +78,12 @@ SPECS = (
          ((OUTBOX, "Slot::Expected(_) => Some(Why::SwitchFailed),", "Slot::Expected(_) => { continue; }"),)),
     Spec("no-word-when-there-is-no-cursor", "find connection 20000 ipad", ("silent",),
          ((PRESS, "                        refuse(Why::NoCursor, out);\n", ""),)),
+    # Command-V in a field.
+    Spec("field-paste-at-the-front", "find paste 20000 ipad", ("overtaken",),
+         ((NATIVE, "        self.insert_in_field(id, None, text, &mut out);\n        self.ask(&mut out);\n",
+           "        self.insert_in_field(id, Some(0..0), text, &mut out);\n        self.ask(&mut out);\n"),)),
+    Spec("field-paste-does-nothing", "find paste 20000 ipad", ("lost",),
+         ((PRESS, '            "v" if command && !repeat => Some(FieldEvent::Paste),\n', '            "v" if command && !repeat => None,\n'),)),
+    Spec("a-paste-behind-a-composition-is-lost", "find paste,compose 20000 ipad", ("lost",),
+         ((PRESS, "                || stroke.mods.has(Mods::COMMAND)\n", ""),)),
 )

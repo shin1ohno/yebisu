@@ -7,6 +7,7 @@ use yebisu_input::{
 
 use crate::{
     app::{App, Link, Name, Open, Surface, Term},
+    ghost::PASTED,
     machine::{Did, Machine, Out},
     step::Step,
     uikit::Timing,
@@ -163,6 +164,13 @@ impl Fresh {
                     if !submit || surface.return_closes() {
                         outs.push(Out::Close);
                     }
+                }
+                // The app reads the clipboard while it carries this out, so
+                // that no other key comes in between.
+                Effect::Field(id, FieldEvent::Paste) => {
+                    let effects = self.core.paste_text(id, &PASTED.to_string());
+                    let rest = self.outs(effects);
+                    outs.extend(rest);
                 }
                 Effect::Field(..) | Effect::Copy(_) | Effect::EndSelection => {}
                 Effect::Refused(why) => outs.push(Out::Refused(why.code())),

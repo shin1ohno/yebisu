@@ -6,7 +6,7 @@ use yebisu_input::{Answer, Mods, Quiet};
 
 use crate::{
     app::{Spot, Surface},
-    ghost::{Due, Fault, State, Token, What},
+    ghost::{Due, Fault, PASTED, State, Token, What},
     letters::converted,
     machine::{Did, Machine, Out},
     sim::{ACCENT, Event, Sim, stroke, takes_accent},
@@ -196,6 +196,11 @@ impl<M: Machine> Sim<M> {
             // While a composition is open it is the input source's.
             Key::Control if app_marked && !waits => {}
             Key::Control => self.expect_key("e", cursor, true),
+            Key::Paste if matches!(cursor, Some(Spot::Field(..))) => {
+                if self.input.strict() {
+                    self.ghost.typed(What::Char(PASTED), cursor);
+                }
+            }
             Key::Paste => self.ghost.paste_key(cursor),
             Key::Open(surface) => {
                 // With Control latched it is another key.
