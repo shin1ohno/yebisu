@@ -49,6 +49,7 @@ impl Smoke {
         let held = event.is_held;
         let (answer, effects) = self.with_core(|core, keys| core.key_down(&stroke, held, keys));
         self.carry_out(effects, Some(window), cx);
+        self.press_over(window, cx);
         if card {
             // Any key closes a link card; Escape does nothing else.
             self.close_url_card(cx);

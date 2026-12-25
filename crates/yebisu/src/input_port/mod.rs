@@ -30,7 +30,7 @@ pub(crate) use world::Surface;
 use crate::{app::Smoke, input_target::Target};
 use gpui::{AnyWindowHandle, Context, FocusHandle, Window};
 use std::{collections::BTreeMap, ops::Range};
-use yebisu_input::{Core, FieldId, Place};
+use yebisu_input::{Core, FieldId, Native, Place};
 
 pub(crate) struct InputPort {
     pub(crate) core: Core<Target>,
@@ -47,6 +47,8 @@ pub(crate) struct InputPort {
     later: effects::Effects,
     window: Option<AnyWindowHandle>,
     keyboard: keyboard::Keyboard,
+    /// What the core heard last of UIKit's text view.
+    seen: Option<Native>,
     #[cfg(any(target_os = "ios", test))]
     keys_down: native::KeysDown,
     /// TEMPORARY: a field that is not the core's yet has the focus.
@@ -79,6 +81,7 @@ impl InputPort {
             later: effects::Effects::new(),
             window: None,
             keyboard: keyboard::Keyboard::default(),
+            seen: None,
             #[cfg(any(target_os = "ios", test))]
             keys_down: native::KeysDown::default(),
             foreign: false,
@@ -128,19 +131,42 @@ impl Smoke {
     }
 
     /// Before every key and every text callback: the core gets the state of
-    /// UIKit's text view and of the app.
+    /// UIKit's text view and of the app. herdr-uikit asks about a press
+    /// before it offers it (`input_ime_press`), and the core tells a press
+    /// from a key UIKit made by the count it hears first: the same state is
+    /// not told twice before the key is handled (`press_over`).
     fn before_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(native) = self.native_state(window) {
+        let native = self.native_state(window);
+        if native != self.input_port.seen {
+            self.observe_native(native, window, cx);
+        }
+        self.sync_input(Some(window), cx);
+    }
+
+    /// The key that just went down is dealt with, or a frame passed.
+    fn press_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let native = self.native_state(window);
+        self.observe_native(native, window, cx);
+    }
+
+    fn observe_native(
+        &mut self,
+        native: Option<Native>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input_port.seen = native;
+        if let Some(native) = native {
             let effects = self.input_port.core.observe(native);
             self.carry_out(effects, Some(window), cx);
         }
-        self.sync_input(Some(window), cx);
     }
 
     /// Once per frame, when what is drawn is known: the core is told, the
     /// window's focus is where typing goes, and the keyboard is there.
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.before_input(window, cx);
+        self.press_over(window, cx);
+        self.sync_input(Some(window), cx);
         let focus = self
             .foreign_field()
             .unwrap_or_else(|| self.input_port.focus.clone());
