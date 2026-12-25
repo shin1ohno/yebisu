@@ -36,6 +36,14 @@ impl Upload {
             render: Render::Path,
         }
     }
+
+    /// A copied file under its own name, whose path is the whole paste.
+    pub fn file(name: String, bytes: Vec<u8>) -> Self {
+        Self {
+            files: vec![(name, Arc::new(bytes))],
+            render: Render::Path,
+        }
+    }
 }
 
 impl Render {

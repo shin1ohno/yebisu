@@ -283,6 +283,9 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
+        if let Some(read) = crate::clipboard_file::copied(cx).filter(|_| !image_only) {
+            return self.start_core_file(read, cx);
+        }
         match crate::terminal_controls::clipboard::read(image_only, cx) {
             Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {
                 // Acquisition is bounded on the UI thread; mode-aware encoding

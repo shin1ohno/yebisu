@@ -1,4 +1,4 @@
-//! UI reservation and completion for Herdr 2 image pastes.
+//! UI reservation and completion for Herdr 2 pastes of an image or a file.
 use crate::{
     app::Smoke,
     core::{Command, PasteOutcome, Upload},
@@ -62,6 +62,23 @@ pub(crate) fn await_outcome(
 
 impl Smoke {
     pub(crate) fn start_core_image(&mut self, payload: Payload, cx: &mut Context<Self>) {
+        let upload = move || {
+            let prepared = crate::handoff::prepare(payload, CORE_IMAGE_LIMIT);
+            match prepared.map_err(paste_error)? {
+                Prepared::Image(bytes) => Ok(Upload::image(bytes)),
+                _ => Err("Paste failed: unexpected preparation".into()),
+            }
+        };
+        self.start_core_upload("Preparing image", upload, cx);
+    }
+
+    /// Sends what `prepare` gives, on a worker, and pastes its paths.
+    pub(crate) fn start_core_upload(
+        &mut self,
+        status: &str,
+        prepare: impl FnOnce() -> Result<Upload, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(stamp) = self.handoff.stamp.clone() else {
             return;
         };
@@ -75,11 +92,9 @@ impl Smoke {
         };
         self.handoff.core_ticket = Some(ticket.clone());
         self.handoff.preparing = true;
-        self.terminal.live.status = "Preparing image".into();
+        self.terminal.live.status = status.into();
         self.handoff.workers += 1;
-        let work = cx
-            .background_executor()
-            .spawn(async move { crate::handoff::prepare(payload, CORE_IMAGE_LIMIT) });
+        let work = cx.background_executor().spawn(async move { prepare() });
         #[cfg(test)]
         let completion_gate = self.handoff.completion_gate.take();
         #[cfg(test)]
@@ -102,9 +117,7 @@ impl Smoke {
                     {
                         return Err("Paste cancelled: target changed".into());
                     }
-                    let Prepared::Image(bytes) = prepared.map_err(paste_error)? else {
-                        return Err("Paste failed: unexpected preparation".into());
-                    };
+                    let upload = prepared?;
                     this.terminal
                         .core
                         .as_ref()
@@ -112,7 +125,7 @@ impl Smoke {
                         .send(Command::PutImage {
                             destination: stamp.destination,
                             ticket: ticket.clone(),
-                            upload: Upload::image(bytes),
+                            upload,
                             reply,
                         })
                         .map_err(|_| "Paste failed: connection busy".to_owned())

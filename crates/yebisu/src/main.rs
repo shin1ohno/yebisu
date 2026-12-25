@@ -123,6 +123,10 @@ mod mock_commands;
 mod review_r5_tests;
 
 #[cfg(any(target_os = "ios", test))]
+mod clipboard_file;
+#[cfg(any(target_os = "ios", test))]
+mod core_file_paste;
+#[cfg(any(target_os = "ios", test))]
 mod core_paste_view;
 #[cfg(any(target_os = "ios", test))]
 mod handoff;

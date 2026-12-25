@@ -139,11 +139,15 @@ fn issue_497_a_space_of_an_unreachable_host_can_be_put_away(cx: &mut TestAppCont
         assert_eq!(spaces(&view, cx), [a.clone(), b.clone()]);
         assert!(!pick(&view, cx, PressedRow::Host(HOST.into()), SHOW));
         assert!(pick(&view, cx, space_row(&b), HIDE));
-        assert_eq!(spaces(&view, cx), [a.clone()]);
+        assert_eq!(spaces(&view, cx), std::slice::from_ref(&a));
         // Nothing went to the host: no kill, no document write.
         assert_eq!(host.doc().methods().len(), methods);
         connect(&host, &view, cx);
-        assert_eq!(spaces(&view, cx), [a.clone()], "the reconnect undid it");
+        assert_eq!(
+            spaces(&view, cx),
+            std::slice::from_ref(&a),
+            "the reconnect undid it"
+        );
         assert!(host.doc().sets().is_empty());
         let sent = host.doc().methods();
         assert!(!sent.iter().any(|method| method == "terminal.kill"));
@@ -155,7 +159,11 @@ fn issue_497_a_space_of_an_unreachable_host_can_be_put_away(cx: &mut TestAppCont
     view.update(cx, |this, cx| this.open_hidden_spaces(root.clone(), cx));
     cx.run_until_parked();
     connect(&host, &view, cx);
-    assert_eq!(spaces(&view, cx), [a.clone()], "forgotten at the launch");
+    assert_eq!(
+        spaces(&view, cx),
+        std::slice::from_ref(&a),
+        "forgotten at the launch"
+    );
     assert!(pick(&view, cx, PressedRow::Host(HOST.into()), SHOW));
     assert_eq!(spaces(&view, cx), [a, b]);
     assert!(!pick(&view, cx, PressedRow::Host(HOST.into()), SHOW));

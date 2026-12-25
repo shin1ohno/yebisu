@@ -1417,3 +1417,15 @@ with the same connections or was left. Return: Automatic, a terminal open.
 | L1 | iPad A: Hosts, Copy list. iPad B with the same Apple Account, Handoff on: Hosts, Paste list | iPadOS may ask to allow the paste; the hosts appear with their names and SSH options, and the status says how many |
 | L2 | iPad B: Open on one of them | It is refused with `Check the host key`; that opens Edit host, and Scan shows the fingerprint to compare |
 | L3 | Copy any other text and tap Paste list | `The clipboard has no yebisu host list.` or `No host was added: …`; the list is unchanged |
+
+## Paste a file copied in Files (App Store review 9918424168, physical iPad)
+
+What Files puts on the clipboard cannot be tested on a host: check the name
+and every type below. Use a Herdr 2 terminal at a shell prompt.
+
+| # | Do | Expect |
+|---|---|---|
+| P1 | In Files, touch and hold a small PDF, Copy; in yebisu, Paste | `Sending the file`, then the path of the file on the host at the prompt, spaces escaped, no Return. The host file is identical and has the PDF's name (`pasted-file.pdf` when iPadOS does not give the name) |
+| P2 | The same with a `.txt`, a `.zip`, a file with a Japanese name and one that is only in iCloud | As P1; the app stays responsive while iCloud fetches the file |
+| P3 | The same with a 100 MB video | `… was not sent: a pasted file can have 2 MiB`; nothing is typed |
+| P4 | Copy text, a picture and a link in Safari, and paste each | As before: the text, the picture's path; a link that has no text is refused |
