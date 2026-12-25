@@ -412,10 +412,14 @@ fn a_question_ends_with_its_agent() {
     assert_eq!(daemon.line(), "asked 2 terminal terminal b");
     daemon.quiet_for(Duration::from_millis(700));
     agent.kill();
-    assert_eq!(daemon.line(), "ended 1 Withdrawn");
-    if cfg!(not(target_os = "linux")) {
-        // No containers of this kind there: the agent's number is believed.
-        assert_eq!(daemon.line(), "ended 2 Withdrawn");
+    if cfg!(target_os = "linux") {
+        assert_eq!(daemon.line(), "ended 1 Withdrawn");
+    } else {
+        // No containers of this kind there, so the agent's number is believed
+        // and both end at the same look, in no particular order.
+        let mut ended = [daemon.line(), daemon.line()];
+        ended.sort();
+        assert_eq!(ended, ["ended 1 Withdrawn", "ended 2 Withdrawn"]);
     }
     daemon.quiet_for(Duration::from_millis(700));
 

@@ -105,6 +105,7 @@ jobs:
       # An independent reading of the contract plays the phone, Apple, the agent and
       # an attacker against the real program (crates/yebisu-bell-trial/README.md).
       - name: Run the independent trial
+        if: ${{ !cancelled() }}
         run: |
           cargo build --locked -p yebisu-bell -p yebisu-bell-trial
           target/debug/yebisu-bell-trial run --bell target/debug/yebisu-bell
@@ -135,6 +136,7 @@ jobs:
       # An independent reading of the contract plays the phone, Apple, the agent and
       # an attacker against the real program (crates/yebisu-bell-trial/README.md).
       - name: Run the independent trial
+        if: ${{ !cancelled() }}
         run: |
           cargo build --locked -p yebisu-bell -p yebisu-bell-trial
           target/debug/yebisu-bell-trial run --bell target/debug/yebisu-bell
