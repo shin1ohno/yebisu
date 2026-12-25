@@ -1,6 +1,6 @@
 //! Moments in which the terminal on screen cannot take a key at once: its
 //! frame is on the way (SH1-420), it ended, or its host went.
-use super::support::{Desk, terminal};
+use super::support::{Desk, tap, terminal};
 use gpui::TestAppContext;
 use sheprd_client::{ClientEvent, VersionMismatch};
 use std::sync::Arc;
@@ -116,4 +116,29 @@ fn what_was_refused_is_counted_on_the_about_page(cx: &mut TestAppContext) {
     });
     let report = desk.cx.debug_bounds("settings-typing-refused");
     assert!(report.is_some(), "the page does not show it");
+}
+
+/// The record to send with a report: its button copies it, and nothing that
+/// was typed is in it.
+#[gpui::test]
+fn the_typing_record_is_copied_without_what_was_typed(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.press("q");
+    desk.press("7");
+    desk.insert("Zürich");
+    desk.mark("ひみつ");
+    desk.insert("秘密");
+    desk.update(|this, window, cx| {
+        this.settings_page = crate::settings_pages::Page::General;
+        this.begin_settings_modal(window, cx);
+    });
+    desk.cx.run_until_parked();
+    tap(desk.cx, "settings-typing-copy");
+    let copied = desk.cx.read_from_clipboard().and_then(|item| item.text());
+    let copied = copied.unwrap_or_else(|| panic!("nothing was copied"));
+    assert!(copied.starts_with("yebisu-input-trace/1"), "{copied}");
+    assert!(copied.contains("key:letter"), "{copied}");
+    for typed in ["Zürich", "ひ", "秘", "密", "w1:p1", "boot-v1"] {
+        assert!(!copied.contains(typed), "{typed} is in {copied}");
+    }
 }

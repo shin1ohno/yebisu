@@ -30,10 +30,11 @@ pub(crate) use world::Surface;
 use crate::{app::Smoke, input_target::Target};
 use gpui::{AnyWindowHandle, Context, FocusHandle, Window};
 use std::{collections::BTreeMap, ops::Range};
-use yebisu_input::{Core, FieldId, Native, Place};
+use yebisu_input::{FieldId, Native, Place, Recorder};
 
 pub(crate) struct InputPort {
-    pub(crate) core: Core<Target>,
+    /// The core, with a record of the calls that has nothing of what was typed.
+    pub(crate) core: Recorder<Target>,
     /// The window's one focus for typing, on its root element.
     pub(crate) focus: FocusHandle,
     pub(crate) pastes: paste::Pastes,
@@ -66,7 +67,7 @@ pub(crate) struct InputPort {
 impl InputPort {
     pub(crate) fn new(cx: &mut Context<Smoke>) -> Self {
         Self {
-            core: Core::default(),
+            core: Recorder::default(),
             focus: cx.focus_handle(),
             pastes: paste::Pastes::default(),
             painted: BTreeMap::new(),

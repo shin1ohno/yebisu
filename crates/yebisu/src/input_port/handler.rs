@@ -7,7 +7,7 @@ use gpui::{
     InputHandler, Pixels, Point, TextInputConfiguration, UTF16Selection, Window,
 };
 use std::ops::Range;
-use yebisu_input::{Core, Effect, FieldEvent, Place};
+use yebisu_input::{Effect, FieldEvent, Place, Recorder};
 
 impl Smoke {
     /// UIKit is about to be given a printable press first, as its input
@@ -27,7 +27,7 @@ impl Smoke {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        give: impl FnOnce(&mut Core<Target>, &mut Keys<'_>) -> Effects,
+        give: impl FnOnce(&mut Recorder<Target>, &mut Keys<'_>) -> Effects,
     ) {
         self.input_port.events += 1;
         let told = self.actions.key_status.take();

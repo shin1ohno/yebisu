@@ -710,7 +710,7 @@ fn play(
         }
         if ours != theirs || sim.uikit != lab.uikit {
             let last = with(|driver| std::mem::take(&mut driver.last));
-            let core = with(|d| d.update(|this, _, _| format!("{:?}", this.input_port.core)));
+            let core = with(|d| d.update(|this, _, _| format!("{:?}", *this.input_port.core)));
             return Err(format!(
                 "seed {seed}, {order:?}\n app {ours:?}\n lab {theirs:?}\n app did {last:?}\n app {:?}\n lab {:?}\n app {core}\n lab {:?}",
                 sim.uikit, lab.uikit, lab.input

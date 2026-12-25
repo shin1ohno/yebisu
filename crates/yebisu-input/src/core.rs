@@ -437,9 +437,14 @@ impl<T: Clone + PartialEq> Core<T> {
         self.outbox.flush(&self.world, out);
     }
 
+    /// Whether something waits for the block that nobody asked for yet.
+    pub(crate) fn is_due(&self) -> bool {
+        !self.marker && (self.must_deliver() || self.owes_deletes() || self.moving)
+    }
+
     /// Asks for the block if something waits for it.
     pub(crate) fn ask<C>(&mut self, out: &mut Out<T, C>) {
-        if !self.marker && (self.must_deliver() || self.owes_deletes() || self.moving) {
+        if self.is_due() {
             self.marker = true;
             out.push(Effect::AskQuiet);
         }

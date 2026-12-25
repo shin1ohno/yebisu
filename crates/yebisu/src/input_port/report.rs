@@ -34,16 +34,15 @@ impl Refused {
 
 pub(crate) struct Report {
     pub(crate) refused: String,
-    /// The text to copy; `None` while nothing is recorded.
-    pub(crate) record: Option<String>,
+    /// The text to copy (docs/input-core.md, "What a device reports").
+    pub(crate) record: String,
 }
 
 impl Smoke {
     pub(crate) fn typing_report(&self) -> Report {
         Report {
             refused: self.input_port.refused.text(),
-            // `yebisu_input::Recorder` will have it.
-            record: None,
+            record: self.input_port.core.trace().record().to_string(),
         }
     }
 }
