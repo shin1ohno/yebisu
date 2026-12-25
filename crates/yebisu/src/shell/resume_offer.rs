@@ -1,7 +1,7 @@
 //! "Claude ran here before the restart": a note over the pane in use while
 //! a restart of the host left a shell where an agent was (herdr-app #1568).
-//! Continue types the agent's own command and Return, once; nothing is ever
-//! typed without that press.
+//! Continue types the command the note shows and Return, once; nothing is
+//! ever typed without that press.
 use crate::shell::style::{color, metric, radius, shadow, text};
 use crate::shell::text_size::TextPoints as _;
 use crate::{app::Smoke, core::resume::Offer, terminal::InputTarget};
@@ -82,6 +82,14 @@ impl Smoke {
                 "{} ran here{place} before the host restarted.",
                 offer.app
             ))
+            // Whole: the folder in it is the host's word.
+            .children(offer.command.clone().map(|command| {
+                div()
+                    .debug_selector(|| "resume-command".into())
+                    .max_w_full()
+                    .text_color(rgb(color::MUTED))
+                    .child(command)
+            }))
             .children(offer.command.map(|_| {
                 button("resume-continue", "Continue", color::ACCENT).on_click(cx.listener(
                     move |this, _, _, cx| {

@@ -29,7 +29,7 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
             "claude",
             102,
             json!({"foreground": {"pid": 9, "name": "claude",
-            "cwd": "/w/it's"}})
+            "cwd": "/w/my it"}})
         ),
         listed("t4", "goose", 103, json!({})),
         listed("t5", "codex", 104, json!({})),
@@ -45,7 +45,7 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
             "claude",
             102,
             json!({"foreground": {"pid": 9, "name": "claude",
-            "cwd": "/w/it's"}})
+            "cwd": "/w/my it"}})
         ),
         listed("t4", "goose", 103, json!({})),
         listed("t5", "codex", 104, json!({})),
@@ -85,7 +85,7 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
     assert_eq!(offer.command.as_deref(), Some("claude --continue"));
     assert_eq!(
         command("t3"),
-        Some(Some(r"cd -- '/w/it'\''s' && claude --continue".into()))
+        Some(Some("cd -- '/w/my it' && claude --continue".into()))
     );
     assert_eq!(command("t4"), Some(None), "no command is known: text only");
     for none in ["t2", "t5", "t6"] {
@@ -97,4 +97,42 @@ fn issue_1568_an_agent_a_restart_ended_is_offered_again() {
     now.forget_offer("t1");
     now.note_list(list);
     assert_eq!(now.offer("t1"), None);
+}
+
+/// The host names the folder: one that a shell, whichever it is, could read
+/// as more than a folder is shown and never typed.
+#[test]
+fn issue_1568_a_folder_no_shell_may_misread_is_never_typed() {
+    let offer = |folder: &str| {
+        let agent = Agent {
+            app: "claude".into(),
+            folder: folder.into(),
+            pid: None,
+        };
+        agent.offer("/home/me")
+    };
+    for hostile in [
+        // The quoting of sh ends early in fish, and in PowerShell.
+        r"/w/x\'; touch owned #",
+        "/w/x\u{2019}; touch owned; \u{2019}",
+        "/w/it's",
+        "/w/$(touch owned)",
+        "/w/`touch owned`",
+        "/w/a\nb",
+        "/w/%PATH%",
+        "/w/hidden\u{202e}txt",
+        r"C:\",
+    ] {
+        let offer = offer(hostile);
+        assert_eq!(offer.command, None, "{hostile}");
+        assert!(!offer.folder.is_empty(), "{hostile} is still named");
+    }
+    for (plain, typed) in [
+        ("/w/app-1.2_x", "/w/app-1.2_x"),
+        ("/w/日本語 メモ", "'/w/日本語 メモ'"),
+        (r"C:\src\app", r"'C:\src\app'"),
+    ] {
+        let wanted = format!("cd -- {typed} && claude --continue");
+        assert_eq!(offer(plain).command, Some(wanted));
+    }
 }

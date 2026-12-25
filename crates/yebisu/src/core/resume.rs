@@ -10,6 +10,10 @@ use sheprd_core_client::wire::{Terminal, TerminalState};
 use std::collections::BTreeMap;
 
 const RESTARTED: &str = "stopped_by_restart";
+/// What a folder typed for the user may hold beside letters and digits. The
+/// host names the folder and its shell is not known: a quote, a dollar sign
+/// or a backslash at the end can end the quotes of one shell or another.
+const PLAIN: &str = " -_./\\:@+,~";
 /// The most agents remembered, and the longest folder: the layout file has
 /// a byte bound.
 const MOST: usize = 32;
@@ -38,8 +42,9 @@ pub(crate) struct Agents(BTreeMap<String, Agent>);
 pub(crate) struct Offer {
     pub(crate) app: String,
     pub(crate) folder: String,
-    /// What goes on with it, typed into the terminal's shell; `None` for a
-    /// program yebisu does not know.
+    /// What goes on with it, typed into the terminal's shell and shown whole
+    /// before; `None` for a program yebisu does not know and for a folder
+    /// that is not safe to type.
     pub(crate) command: Option<String>,
 }
 
@@ -130,14 +135,14 @@ impl Agent {
     /// The offer in a shell that is in `here`.
     fn offer(&self, here: &str) -> Offer {
         let known = KNOWN.iter().find(|(app, _)| *app == self.app);
-        // A folder that is no plain line is never typed.
-        let there = !self.folder.is_empty() && !self.folder.chars().any(char::is_control);
+        let plain = |c: char| c.is_alphanumeric() || PLAIN.contains(c);
+        let typed = self.folder.chars().all(plain) && !self.folder.ends_with('\\');
         let command = known.and_then(|(_, command)| {
             if self.folder == here || self.folder.is_empty() {
                 return Some((*command).to_owned());
             }
             let folder = super::line(std::slice::from_ref(&self.folder));
-            there.then(|| format!("cd -- {folder} && {command}"))
+            typed.then(|| format!("cd -- {folder} && {command}"))
         });
         Offer {
             app: self.app.clone(),
