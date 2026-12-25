@@ -100,9 +100,13 @@ impl Mind<'_> {
         let now = self.now();
         // A choice still on the screen after a while was not taken. A text was
         // seen to go, and its question may stay in the transcript for long.
-        let lately = |at: f64| now - at < STALE / 2.0 || asked.options.is_empty();
+        let text = asked.options.is_empty();
+        let shown = self.shown_who();
         self.handled.iter().any(|h| {
-            h.at > self.opened_at && lately(h.at) && question::same_question(&words, &h.question)
+            let lately = now - h.at < STALE / 2.0;
+            let same = question::same_question(&words, &h.question);
+            let by_card = h.on_card && h.who.is(&shown);
+            h.at > self.opened_at && (same && (lately || text) || by_card && lately)
         })
     }
 
@@ -140,6 +144,7 @@ impl Mind<'_> {
             *open = true;
         }
         self.opened = who;
+        self.opened_at = self.now();
         Ok(())
     }
 
@@ -463,7 +468,7 @@ impl Mind<'_> {
                 let shown = self.shown_who();
                 if self.tap(&answers[index])? == Touched::Down {
                     self.by_card = (!shown.is(&card.who())).then(|| (self.pic.clone(), card.who()));
-                    self.handled(card.who(), read);
+                    self.handled(card.who(), read, true);
                 }
                 Ok(())
             }
@@ -619,7 +624,7 @@ impl Mind<'_> {
                 return self.think("what this asks");
             }
         }
-        self.handled(who, question);
+        self.handled(who, question, false);
         Ok(())
     }
 
@@ -729,7 +734,7 @@ impl Mind<'_> {
         self.spend(seconds, "search", describe(button))
     }
 
-    fn handled(&mut self, who: Who, question: String) {
+    fn handled(&mut self, who: Who, question: String, on_card: bool) {
         self.note("answered", who.to_string());
         let at = self.now();
         // A second answer to the same question is not a second agent.
@@ -747,7 +752,12 @@ impl Mind<'_> {
         if let Some(known) = known {
             self.waiting[known].1 = false;
         }
-        self.handled.push(Handled { who, question, at });
+        self.handled.push(Handled {
+            who,
+            question,
+            on_card,
+            at,
+        });
         self.scanned = (false, false);
     }
 }
