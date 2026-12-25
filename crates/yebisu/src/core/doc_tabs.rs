@@ -10,17 +10,19 @@ use super::{
     DocCatalog, DocRows, SessionInfo,
     doc_recent::Recent,
     folder,
-    herdr_doc::{Axis, Drawable, Intent, MigratedTab, SpaceView, TabView, View, new_id},
+    herdr_doc::{Axis, Drawable, Intent, SpaceView, View, new_id},
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
     herdr_doc_twins,
     openers::Openers,
-    pane_tree::Node,
     status::StatusMailbox,
-    store::{Saved, Tab, Workspace},
+    store::{Tab, Workspace},
     tab_program::TabProgram,
 };
+mod drawing;
+mod migrate;
 mod rows;
-use rows::{doc_space, tab_name};
+pub(super) use drawing::{arranged, drawn};
+use rows::doc_space;
 use serde_json::{Value, json};
 use sheprd_backend::{Spawn, TerminalId};
 use sheprd_core_client::{CoreBackend, wire::Run};
@@ -116,87 +118,6 @@ impl DocTabs {
         }
         self.draw(space, workspace);
         true
-    }
-
-    /// Whether the iPad's saved `default` tabs should move into the document
-    /// now: it is readable, the tabs are there, and no migration ran before
-    /// or is running (Design G, AC12).
-    pub(super) fn migration_due(&self, workspace: &Workspace) -> bool {
-        workspace.migrated.is_none()
-            && self.migrating.is_none()
-            && !self.tried
-            && self.view().is_some()
-            && self.local_tabs(workspace) > 0
-    }
-
-    /// Queues the one intent that moves every iPad-only tab into a new
-    /// space "iPad" (decision 4), after `backup` kept the iPad file. The
-    /// terminals keep no labels (Design G). Tried once per connection.
-    pub(super) fn migrate(
-        &mut self,
-        writer: Option<&DocWriter>,
-        workspace: &Workspace,
-        backup: impl FnOnce() -> crate::Result<()>,
-    ) -> crate::Result<()> {
-        self.tried = true;
-        let writer = writer.ok_or(crate::Error::CoreQueue)?;
-        backup()?;
-        let tabs = self
-            .local(workspace)
-            .iter()
-            .map(|tab| {
-                let panes = tab.layout.ids.iter().map(|terminal| {
-                    Ok::<_, crate::Error>((id("p")?, terminal.as_str().to_owned()))
-                });
-                let tab_id = id("tb")?;
-                let panes = panes.collect::<crate::Result<Vec<_>>>()?;
-                // A tree deeper than a document may nest moves in flat.
-                let tree = match tab.layout.tree.as_ref().filter(|tree| {
-                    tab.layout.ids.len() > 1 && tree.depth() < super::herdr_doc_tree::MAX_DEPTH
-                }) {
-                    Some(tree) => Some(migrated_tree(tree, &tab_id, &panes)?),
-                    None => None,
-                };
-                Ok(MigratedTab {
-                    tab_id,
-                    panes,
-                    vertical: tab.layout.vertical,
-                    tree,
-                })
-            })
-            .collect::<crate::Result<Vec<_>>>()?;
-        let space = id("sp")?;
-        writer.send(Intent::Migrate {
-            space_id: space.clone(),
-            tabs,
-        })?;
-        self.migrating = Some((space, self.stats.finished));
-        Ok(())
-    }
-
-    /// Records the migration once the document shows it: its space, or no
-    /// iPad-only tab left (a migration that landed before). A migration
-    /// that ended otherwise stays undone until the next connection.
-    fn settle_migration(&mut self, workspace: &mut Workspace) {
-        if workspace.migrated.is_some() || self.view().is_none() {
-            return;
-        }
-        let none_left = self.local_tabs(workspace) == 0;
-        match self.migrating.clone() {
-            Some((space, _)) if self.space(&space).is_some() || none_left => {
-                workspace.migrated = Some(self.version);
-                self.pending = Some(space);
-                self.migrating = None;
-            }
-            Some((_, before)) if self.stats.finished > before => {
-                self.migrating = None;
-                self.tried = true;
-            }
-            Some(_) => {}
-            // Nothing saved to move: there is nothing to migrate later.
-            None if none_left && !self.tried => workspace.migrated = Some(self.version),
-            None => {}
-        }
     }
 
     /// The notice of an intent that was not saved, once per intent.
@@ -726,163 +647,6 @@ impl DocTabs {
         tabs.retain(|tab| !tab.layout.ids.is_empty());
         *active = (*active).min(tabs.len().saturating_sub(1));
     }
-
-    fn draw(&mut self, space: Option<String>, workspace: &mut Workspace) {
-        let local = self.local_tabs(workspace) > 0;
-        self.recent.drawn(space.as_ref(), local);
-        let built = space.as_deref().and_then(|id| self.space(id)).map(|view| {
-            let tabs = self.space_tabs(view, workspace);
-            let chosen = workspace.doc_view.tabs.get(&view.id);
-            let active = chosen
-                .map(|id| self.shown_for(id, &tabs, &workspace.tabs))
-                .unwrap_or(0);
-            // A drawn tab that is gone: the one shown for it is chosen now.
-            // A tab not drawn yet (a new one) stays chosen.
-            let gone = chosen.is_some_and(|id| {
-                workspace.tabs.iter().any(|tab| tab.id == *id)
-                    && !tabs.iter().any(|tab| tab.id == *id)
-            });
-            (tabs, active, gone)
-        });
-        match built {
-            Some((tabs, active, gone)) => {
-                if gone && let (Some(space), Some(tab)) = (&space, tabs.get(active)) {
-                    let chosen = &mut workspace.doc_view.tabs;
-                    chosen.insert(space.clone(), tab.id.clone());
-                }
-                if self.local.is_none() {
-                    self.local = Some((std::mem::take(&mut workspace.tabs), workspace.active));
-                }
-                workspace.tabs = tabs;
-                workspace.active = active;
-                workspace.doc_view.space = space;
-            }
-            None => {
-                if let Some((tabs, active)) = self.local.take() {
-                    workspace.tabs = tabs;
-                    workspace.active = active;
-                }
-                workspace.doc_view.space = None;
-            }
-        }
-    }
-
-    /// The place in `tabs` of the chosen tab `id`, or of the tab to show
-    /// for it: when it was drawn (in `before`) and is gone, as after a
-    /// close; when it is not drawn yet, the tab it was opened from.
-    fn shown_for(&self, id: &str, tabs: &[Tab], before: &[Tab]) -> usize {
-        let place = |tabs: &[Tab]| tabs.iter().position(|tab| tab.id == id);
-        place(tabs)
-            .or_else(|| place(before).map(|index| self.openers.after(id, index, tabs)))
-            .or_else(|| self.openers.place(id, tabs))
-            .unwrap_or(0)
-    }
-
-    /// A tab per document tab with a live terminal: all its live terminals
-    /// in depth-first order, as its own tree when that is terminals in rows
-    /// and columns (N panes); any other tree is drawn one terminal at a time
-    /// and protected from changes (Design F). The focus stays on its
-    /// terminal when panes come or go around it (herdr-app #1392), and Zoom
-    /// with it; so does the direction of a tree yebisu cannot draw.
-    fn space_tabs(&self, view: &SpaceView, workspace: &Workspace) -> Vec<Tab> {
-        let Some(Taken::Readable { live, .. }) = &self.taken else {
-            return Vec::new();
-        };
-        view.tabs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, doc)| {
-                let alive = doc
-                    .terminals
-                    .iter()
-                    .filter(|address| live.contains(*address))
-                    .filter(|address| !self.closed_here.contains(*address))
-                    .filter_map(|address| TerminalId::new(address.clone()).ok());
-                let ids = match &self.shown {
-                    Some((tab, address)) if *tab == doc.id => alive
-                        .filter(|id| id.as_str() == address)
-                        .take(1)
-                        .collect::<Vec<_>>(),
-                    _ => alive.collect(),
-                };
-                if ids.is_empty() || doc.id.is_empty() {
-                    return None;
-                }
-                let kept = workspace.tabs.iter().find(|tab| tab.id == doc.id);
-                Some(Tab {
-                    id: doc.id.clone(),
-                    label: tab_name(&doc.name, index),
-                    layout: drawn_layout(doc, ids, kept.map(|tab| &tab.layout), live),
-                })
-            })
-            .collect()
-    }
-}
-
-/// The layout a document tab draws from its live terminals `ids`.
-fn drawn_layout(
-    doc: &TabView,
-    ids: Vec<TerminalId>,
-    kept: Option<&Saved>,
-    live: &HashSet<String>,
-) -> Saved {
-    let tree = doc
-        .tree
-        .as_ref()
-        .and_then(|tree| tree.retain(|terminal| live.contains(terminal)))
-        .filter(|tree| {
-            tree.terminals()
-                .into_iter()
-                .eq(ids.iter().map(TerminalId::as_str))
-        });
-    let vertical = match (doc.drawable, &tree) {
-        (Drawable::Two { vertical }, _) => vertical,
-        (_, Some(Node::Split { axis, .. })) => axis.vertical(),
-        _ => kept.is_some_and(|saved| saved.vertical),
-    };
-    let protected = doc.drawable == Drawable::Not || !doc.writable;
-    let focused = kept
-        .and_then(|saved| saved.ids.get(saved.active))
-        .and_then(|focused| ids.iter().position(|id| id == focused));
-    // Its terminal left the tab: the pane now in its place.
-    let nearest = || kept.map_or(0, |saved| saved.active.min(ids.len() - 1));
-    Saved {
-        active: focused.unwrap_or_else(nearest),
-        zoomed: kept.is_some_and(|saved| saved.zoomed) && focused.is_some() && ids.len() > 1,
-        tree: tree.filter(|_| !protected && ids.len() > 1),
-        protected,
-        ids,
-        vertical,
-        watched: None,
-    }
-}
-
-/// A saved tab's tree with the document's new ids: the panes' ids for its
-/// leaves, new container ids, and the tab's id for its root (Design G).
-fn migrated_tree(tree: &Node, tab_id: &str, panes: &[(String, String)]) -> crate::Result<Node> {
-    let mut tree = tree.clone();
-    let mut pending = vec![&mut tree];
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::Terminal { id: leaf, terminal } => {
-                if let Some((pane, _)) = panes.iter().find(|(_, t)| t == terminal) {
-                    leaf.clone_from(pane);
-                }
-            }
-            Node::Split {
-                id: split,
-                children,
-                ..
-            } => {
-                *split = id("s")?;
-                pending.extend(children.iter_mut().map(|child| &mut child.node));
-            }
-        }
-    }
-    if let Node::Split { id: root, .. } = &mut tree {
-        *root = tab_id.to_owned();
-    }
-    Ok(tree)
 }
 
 /// A created space not in this read keeps waiting while the document is
@@ -920,19 +684,4 @@ fn run(
         ..Run::default()
     };
     folder::run(backend, &run)
-}
-
-/// The drawn tab's id and panes, to tell whether it must attach again.
-pub(super) fn drawn(workspace: &Workspace) -> Option<(String, Vec<String>)> {
-    let tab = workspace.tabs.get(workspace.active)?;
-    let ids = tab.layout.ids.iter().map(|id| id.as_str().to_owned());
-    Some((tab.id.clone(), ids.collect()))
-}
-
-/// How the drawn tab's panes share the frame: its tree, or one pane alone.
-/// Panes that stay in the same order can still be given other sizes by
-/// another app (herdr-app #1696).
-pub(super) fn arranged(workspace: &Workspace) -> Option<(Option<Node>, bool, bool)> {
-    let layout = &workspace.tabs.get(workspace.active)?.layout;
-    Some((layout.layout(), layout.zoomed, layout.protected))
 }

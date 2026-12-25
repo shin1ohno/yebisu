@@ -13,10 +13,12 @@ use super::{
     viewer::Viewer,
 };
 use crate::core::{
+    Command,
     doc_tabs::DocTabs,
     ended, folder,
     herdr_doc::Intent,
     herdr_doc_sync::DocWriter,
+    keep,
     pane_tree::{self, Axis, Direction, Node},
     screen::{self, Screen},
     store::{Saved, Workspace},
@@ -58,6 +60,55 @@ pub(super) struct Panes<'a> {
 }
 
 impl Panes<'_> {
+    /// Carries out a pane command. Closing the last pane is Close Tab,
+    /// which tells `error` what did not end.
+    pub(super) fn carry_out(
+        mut self,
+        command: Command,
+        workspace: &mut Workspace,
+        active: &mut Active,
+        error: &mut Option<String>,
+    ) -> crate::Result<Done> {
+        // Whoever lays the tab out here works here, so it takes the size.
+        // Zoom only changes what this iPad draws.
+        if !matches!(
+            command,
+            Command::ToggleZoom | Command::ClosePane(_) | Command::CloseTerminal(_)
+        ) {
+            keep::take(self.backend, workspace, active, (self.size, self.column))?;
+        }
+        Ok(match command {
+            Command::SplitInDirection(vertical) => self.split(workspace, active, Some(vertical))?,
+            Command::Split => self.split(workspace, active, None)?,
+            Command::ToggleZoom => self.zoom(workspace),
+            Command::Orientation => self.turn(workspace)?,
+            Command::ResizePane(direction) => self.resize(workspace, direction),
+            Command::MoveDivider { path, index, at } => self.drag(workspace, (&path, index, at)),
+            Command::CloseTerminal(address) if !drawn(workspace, &address) => {
+                self.close_elsewhere(workspace, &address)
+            }
+            Command::ClosePane(address) | Command::CloseTerminal(address) => {
+                match self.close(workspace, active, &address)? {
+                    Some(done) => done,
+                    // The last pane: Close Tab.
+                    None => {
+                        let Some(tab) = workspace.tabs.get(workspace.active) else {
+                            return Ok(Done::Nothing);
+                        };
+                        let id = tab.id.clone();
+                        let place = (id.as_str(), self.size, self.column);
+                        if close_tab(self.backend, workspace, self.doc, active, place, error)? {
+                            Done::Changed
+                        } else {
+                            Done::Nothing
+                        }
+                    }
+                }
+            }
+            _ => Done::Nothing,
+        })
+    }
+
     /// Split right/down (`Some(vertical)`) or Split along the focused pane's
     /// own split (`None`): a new terminal beside the focused pane, focused.
     /// There is no pane-count limit and no refusal for a full viewport: a

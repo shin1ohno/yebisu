@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_backend::ClientPaneInputEvent;
 
 #[test]
 fn saved_workspace_rejects_another_host() -> crate::Result<()> {
