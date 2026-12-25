@@ -73,6 +73,33 @@ pub(crate) fn erase(
     Ok((saved, Report { erased, kept, key }))
 }
 
+/// `erase`, unless the file saves a host that `named`, the question's list,
+/// does not have: the list may have failed to load, or changed since. Returns
+/// what is saved now and what to say.
+pub(crate) fn erase_named(
+    store: &Store,
+    named: &[String],
+    layouts: Option<&Path>,
+    provider: &dyn Provider,
+) -> crate::Result<(SavedHosts, Vec<String>)> {
+    let saved = store.load_hosts()?;
+    let unnamed: Vec<_> = saved
+        .targets
+        .iter()
+        .filter(|host| !named.contains(host))
+        .map(String::as_str)
+        .collect();
+    if !unnamed.is_empty() {
+        let line = format!(
+            "Nothing was erased: {} is saved too. Ask again to erase every host.",
+            unnamed.join(", ")
+        );
+        return Ok((saved, vec![line]));
+    }
+    let (saved, report) = erase(store, layouts, provider)?;
+    Ok((saved, report.lines()))
+}
+
 /// The page's part: asked, running, or what came of it.
 #[derive(Debug, Default)]
 pub(crate) enum Step {

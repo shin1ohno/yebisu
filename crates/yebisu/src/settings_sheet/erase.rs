@@ -48,6 +48,14 @@ impl Smoke {
         asking
     }
 
+    /// Whether the key is on its way out: a read now would show it, or make
+    /// a new one for the erase to take.
+    pub(crate) fn erasing(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_some_and(|host| matches!(host.erase.step, Step::Running))
+    }
+
     fn erase_idle(&self) -> bool {
         !self.setup.busy
             && self
@@ -77,26 +85,33 @@ impl Smoke {
         host.keys.forget();
         host.erase.step = Step::Running;
         self.key_ticket = None;
-        for saved in self.setup.hosts.clone() {
-            self.forget_host_connections(&saved, cx);
+        // Gone from the list first, or closing one host would open the next,
+        // which is about to go too.
+        let named = std::mem::take(&mut self.setup.hosts);
+        let listed = named.clone();
+        for saved in &named {
+            self.forget_host_connections(saved, cx);
         }
         // Nothing else reads or writes the saved hosts meanwhile.
         self.setup.busy = true;
         self.setup.epoch = self.setup.epoch.wrapping_add(1);
-        let work = cx
-            .background_executor()
-            .spawn(async move { erase::erase(&store, layouts.as_deref(), provider.as_ref()) });
+        let work = cx.background_executor().spawn(async move {
+            erase::erase_named(&store, &named, layouts.as_deref(), provider.as_ref())
+        });
         cx.spawn(async move |weak, cx| {
             let result = work.await;
             // The view may be gone with its window; the files are done.
             let _ = weak.update(cx, |this, cx| {
                 this.setup.busy = false;
                 let lines = match result {
-                    Ok((hosts, report)) => {
+                    Ok((hosts, lines)) => {
                         this.apply_setup_result(Ok(Reply::Hosts(hosts, String::new())));
-                        report.lines()
+                        lines
                     }
-                    Err(error) => vec![format!("Nothing was erased: {error}")],
+                    Err(error) => {
+                        this.setup.hosts = listed;
+                        vec![format!("Nothing was erased: {error}")]
+                    }
                 };
                 this.erase_step(Step::Done(lines), cx);
             });

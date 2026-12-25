@@ -343,7 +343,7 @@ impl Smoke {
         }
     }
     pub(crate) fn read_device_key(&mut self, cx: &mut gpui::Context<Self>) {
-        if !self.key_provider_preflight("read") {
+        if self.erasing() || !self.key_provider_preflight("read") {
             return;
         }
         if let Some(host) = &mut self.settings {

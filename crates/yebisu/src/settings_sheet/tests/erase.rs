@@ -3,7 +3,7 @@
 use crate::{
     app::Smoke,
     hosts::Store,
-    palette::tests::support::connected,
+    palette::tests::support::{Wire, connected},
     settings::{
         SettingsHost,
         key_ops::{Failure, Owner, Provider},
@@ -85,37 +85,45 @@ fn files(root: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBu
     found
 }
 
-#[gpui::test]
-fn issue_269_cancel_changes_nothing_and_erase_forgets(cx: &mut TestAppContext) {
-    // The host the fixture connects to is the one saved.
-    const HOST: &str = "sandbox";
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../target/erase-page-{}", std::process::id()));
+/// The host the fixture connects to.
+const HOST: &str = "sandbox";
+/// The host saved on disk.
+const SAVED: &str = "me@sandbox";
+
+fn store(name: &str) -> Store {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../target/erase-page-{name}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("ssh")).unwrap_or_else(|e| panic!("{e}"));
-    let store = Store { root: root.clone() };
+    let store = Store { root };
     store
-        .save_with_name("me@sandbox", None)
+        .save_with_name(SAVED, None)
         .unwrap_or_else(|e| panic!("{e}"));
-    // A trusted host key and a Herdr 2 layout of the host.
-    let pin = "sandbox ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHooS6ZFNGKNoEEPg0yvrG/ZYGJxNIk98w7H1XHhFMkt\n";
-    std::fs::write(root.join("ssh/known_hosts"), pin).unwrap_or_else(|e| panic!("{e}"));
-    let hex: String = "me@sandbox".bytes().map(|b| format!("{b:02x}")).collect();
-    let layout = root.join(format!("herdr2/core-{hex}-default.json"));
-    std::fs::create_dir_all(root.join("herdr2")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(&layout, "{}").unwrap_or_else(|e| panic!("{e}"));
-    let before = files(&root);
-    assert!(before.len() >= 3, "{before:?}");
-    let (view, cx, _wire) = connected(cx, false);
+    store
+}
+
+/// The peer's end, and the log without which no key is touched.
+type Held = (Wire, std::sync::mpsc::Receiver<serde_json::Value>);
+
+/// The Hosts and keys page over a connected terminal, with the key read and
+/// `listed` as the hosts the app shows.
+fn page<'a>(
+    cx: &'a mut TestAppContext,
+    store: &Store,
+    listed: &[&str],
+) -> (Entity<Smoke>, &'a mut VisualTestContext, Arc<Key>, Held) {
+    let (view, cx, wire) = connected(cx, false);
     let key = Arc::new(Key::default());
-    let (logs, _records) = std::sync::mpsc::sync_channel(256);
+    let (logs, records) = std::sync::mpsc::sync_channel(256);
     view.update(cx, |this, _| {
-        let mut host = SettingsHost::open(root.clone()).unwrap_or_else(|e| panic!("{e}"));
+        let mut host = SettingsHost::open(store.root.clone()).unwrap_or_else(|e| panic!("{e}"));
         host.keys = Owner::new(key.clone());
-        host.erase.root = Some(root.clone());
+        host.erase.root = Some(store.root.clone());
         this.settings = Some(host);
         this.observation = crate::observation::Observation::injected(logs);
-        this.setup.hosts = vec![HOST.into()];
+        this.setup.hosts = listed.iter().map(|host| (*host).to_owned()).collect();
         this.setup.loaded = true;
         this.settings_page = Page::DeviceKey;
     });
@@ -123,16 +131,104 @@ fn issue_269_cancel_changes_nothing_and_erase_forgets(cx: &mut TestAppContext) {
         this.settings.as_ref().is_some_and(SettingsHost::ready)
     });
     cx.update(|window, cx| view.update(cx, |this, cx| this.begin_settings_modal(window, cx)));
-    let idle = |this: &Smoke| {
-        this.settings
-            .as_ref()
-            .is_some_and(|h| h.keys.line().is_some())
-    };
     until(&view, cx, "the key", idle);
+    (view, cx, key, (wire, records))
+}
+
+fn idle(this: &Smoke) -> bool {
+    this.settings
+        .as_ref()
+        .is_some_and(|h| h.keys.line().is_some())
+}
+
+fn reopen(this: &mut Smoke, window: &mut gpui::Window, cx: &mut gpui::Context<Smoke>) {
+    this.end_settings_modal(window, cx);
+    this.begin_settings_modal(window, cx);
+}
+
+fn result(this: &Smoke) -> Vec<String> {
+    match this.settings.as_ref().map(|host| &host.erase.step) {
+        Some(crate::settings::erase::Step::Done(lines)) => lines.clone(),
+        other => panic!("no result: {other:?}"),
+    }
+}
+
+/// The page opened again while the erase still runs must not read the key:
+/// the read would show, or make, a key that is about to go.
+#[gpui::test]
+fn issue_269_a_page_opened_during_the_erase_reads_no_key(cx: &mut TestAppContext) {
+    let store = store("running");
+    let (view, cx, key, _held) = page(cx, &store, &[HOST, SAVED]);
+    tap(&view, cx, "settings-erase");
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.confirm_erase(cx);
+            assert!(this.setup.busy, "the erase did not start");
+            reopen(this, window, cx);
+            this.read_device_key(cx);
+            // A second answer to the question changes nothing.
+            this.confirm_erase(cx);
+        });
+    });
+    until(&view, cx, "the erase", |this| !this.setup.busy);
+    std::thread::sleep(Duration::from_millis(50));
+    until(&view, cx, "the page", |_| true);
+    assert_eq!(key.erases.load(Ordering::SeqCst), 1);
+    assert_eq!(key.reads.load(Ordering::SeqCst), 1, "only the page's first");
+    assert!(
+        !view.read_with(cx, |this, _| idle(this)),
+        "an old key shows"
+    );
+    // Opened once more, the page has a new key to show.
+    cx.update(|window, cx| view.update(cx, |this, cx| reopen(this, window, cx)));
+    until(&view, cx, "a new key", idle);
+    let _ = std::fs::remove_dir_all(&store.root);
+}
+
+/// A host the question did not name stays: the list may have failed to load,
+/// or changed since.
+#[gpui::test]
+fn issue_269_only_the_hosts_the_question_named_are_erased(cx: &mut TestAppContext) {
+    let store = store("unnamed");
+    let (view, cx, key, _held) = page(cx, &store, &[HOST]);
+    let before = files(&store.root);
+    tap(&view, cx, "settings-erase");
+    tap(&view, cx, "settings-erase-confirm");
+    until(&view, cx, "the answer", |this| !this.setup.busy);
+    assert!(files(&store.root) == before, "an unnamed host went");
+    assert_eq!(key.erases.load(Ordering::SeqCst), 0);
+    let text = view.read_with(cx, |this, _| result(this)).join("\n");
+    assert!(
+        text.contains("Nothing was erased") && text.contains(SAVED),
+        "{text}"
+    );
+    // The question now names it, and the answer counts.
+    assert!(view.read_with(cx, |this, _| this.setup.hosts == [SAVED]));
+    tap(&view, cx, "settings-erase");
+    tap(&view, cx, "settings-erase-confirm");
+    until(&view, cx, "the erase", |this| !this.setup.busy);
+    assert_eq!(key.erases.load(Ordering::SeqCst), 1);
+    let _ = std::fs::remove_dir_all(&store.root);
+}
+
+#[gpui::test]
+fn issue_269_cancel_changes_nothing_and_erase_forgets(cx: &mut TestAppContext) {
+    let store = store("cancel");
+    let root = store.root.clone();
+    // A trusted host key and a Herdr 2 layout of the host.
+    let pin = "sandbox ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHooS6ZFNGKNoEEPg0yvrG/ZYGJxNIk98w7H1XHhFMkt\n";
+    std::fs::write(root.join("ssh/known_hosts"), pin).unwrap_or_else(|e| panic!("{e}"));
+    let hex: String = SAVED.bytes().map(|b| format!("{b:02x}")).collect();
+    let layout = root.join(format!("herdr2/core-{hex}-default.json"));
+    std::fs::create_dir_all(root.join("herdr2")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&layout, "{}").unwrap_or_else(|e| panic!("{e}"));
+    let before = files(&root);
+    assert!(before.len() >= 3, "{before:?}");
+    let (view, cx, key, _held) = page(cx, &store, &[HOST, SAVED]);
 
     let here = |cx: &mut VisualTestContext| {
         let still = view.read_with(cx, |this, _| {
-            this.terminal.live.connected && this.setup.hosts == [HOST]
+            this.terminal.live.connected && this.setup.hosts == [HOST, SAVED]
         });
         assert!(files(&root) == before, "a file changed unasked");
         assert_eq!(key.reads.load(Ordering::SeqCst), 1, "the page's own read");
@@ -177,12 +273,7 @@ fn issue_269_cancel_changes_nothing_and_erase_forgets(cx: &mut TestAppContext) {
 
     // A question left open is gone when the sheet opens again.
     tap(&view, cx, "settings-erase");
-    cx.update(|window, cx| {
-        view.update(cx, |this, cx| {
-            this.end_settings_modal(window, cx);
-            this.begin_settings_modal(window, cx);
-        });
-    });
+    cx.update(|window, cx| view.update(cx, |this, cx| reopen(this, window, cx)));
     until(&view, cx, "the key again", idle);
     assert!(bounds(cx, "settings-erase-confirm").is_none());
     assert!(files(&root) == before);
@@ -203,15 +294,8 @@ fn issue_269_cancel_changes_nothing_and_erase_forgets(cx: &mut TestAppContext) {
             .as_ref()
             .map(|host| host.keys.line().is_none());
         assert_eq!(keys, Some(true), "the erased key is still shown");
-        let Some(crate::settings::erase::Step::Done(lines)) =
-            this.settings.as_ref().map(|host| &host.erase.step)
-        else {
-            panic!("no result");
-        };
-        assert!(
-            lines.iter().any(|line| line.contains("me@sandbox")),
-            "{lines:?}"
-        );
+        let lines = result(this);
+        assert!(lines.iter().any(|line| line.contains(SAVED)), "{lines:?}");
     });
     let _ = std::fs::remove_dir_all(root);
 }
