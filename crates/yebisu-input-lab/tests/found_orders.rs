@@ -47,19 +47,19 @@ const FOUND: &[(Timing, &str)] = &[
         "press:open:find press:accent open:settings close open:settings",
     ),
     // Control-C and what was typed around it.
-    (Timing::Announced, "press:interrupt press:letter"),
-    (Timing::Announced, "open:find press:interrupt press:escape"),
+    (Timing::Stalled, "press:interrupt press:letter"),
+    (Timing::Stalled, "open:find press:interrupt press:escape"),
     (
-        Timing::Announced,
+        Timing::Stalled,
         "switch-source press:interrupt press:letter",
     ),
     (
-        Timing::Announced,
+        Timing::Stalled,
         "switch-source press:letter lift:letter turn turn press:return turn press:interrupt",
     ),
     // A key repeats while its press waits.
     (
-        Timing::Announced,
+        Timing::Stalled,
         "switch-source open:settings tap-field:0 press:letter turn turn close press:second repeat",
     ),
     // A paste and a letter that both waited.
@@ -75,11 +75,11 @@ const FOUND: &[(Timing, &str)] = &[
     ),
     // Repeats of a key whose place was left, and the press after them.
     (
-        Timing::Announced,
+        Timing::Stalled,
         "switch-source press:letter turn turn open:settings turn tap-field:0 repeat press:second",
     ),
     (
-        Timing::Announced,
+        Timing::Stalled,
         "press:accent lift:accent turn press:letter turn turn turn open:settings tap-field:0 repeat \
          lift:letter turn press:accent",
     ),
@@ -99,7 +99,7 @@ fn orders_that_failed_once_arrive() {
             .filter(|timing| play(*timing, order))
             .count();
         assert!(
-            played > 0 || *found == Timing::Announced,
+            played > 0 || *found == Timing::Stalled,
             "{found:?} {order} is not possible any more"
         );
     }

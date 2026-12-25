@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin explore surfaces groups limit [mac|burst|once]`
+//! `cargo run --release -p yebisu-input-lab --bin explore surfaces groups limit [mac|once]`
 //!
 //! `surfaces` and `groups` are comma-separated names, or `all`.
 use yebisu_input_lab::{
@@ -43,7 +43,6 @@ fn main() {
         Some("mac") => Timing::Queued,
         Some("fast") => Timing::Fast,
         Some("stall") => Timing::Stalled,
-        Some("burst") => Timing::Announced,
         Some("once") => Timing::AtOnce,
         _ => Timing::Pad,
     };

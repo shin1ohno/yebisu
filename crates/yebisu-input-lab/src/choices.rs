@@ -27,15 +27,9 @@ impl<M: Machine> Sim<M> {
         let chord = |job: &Job| matches!(job, Job::Chord(_));
         let behind = self.uikit.types() || self.uikit.queue.iter().any(chord);
         if self.uikit.timing.is_mac() && behind {
-            // After a stall several key events reach the app before the main
-            // queue runs. Taps come in their turn.
+            // The next key and a tap come in a turn of their own.
             self.typing_steps(&mut steps);
-            let burst = self.uikit.timing == Timing::Announced;
-            steps.retain(|step| match step {
-                Step::Press(_) | Step::Repeat => burst,
-                Step::Lift(_) => true,
-                _ => false,
-            });
+            steps.retain(|step| matches!(step, Step::Lift(_)));
             // What the host says can be on the queue before the text.
             if !self.uikit.moved {
                 self.host_steps(&mut steps);
@@ -85,11 +79,10 @@ impl<M: Machine> Sim<M> {
                 step => !step.is_by_hand(),
             });
         } else if !self.uikit.queue.is_empty() && self.uikit.timing != Timing::Pad {
-            // Presses can come in a burst after a stall; a touch gets a turn
-            // of its own.
-            let burst = self.uikit.timing != Timing::Queued;
+            // A key and a touch get a turn of their own.
+            let at_once = self.uikit.timing != Timing::Queued;
             steps.retain(|step| match step {
-                Step::Press(_) => burst,
+                Step::Press(_) => at_once,
                 Step::Lift(_) => true,
                 step => !step.is_by_hand(),
             });
@@ -297,7 +290,11 @@ impl<M: Machine> Sim<M> {
         }
         if composing && !self.uikit.types() {
             if self.uikit.source == Source::Composing {
-                steps.extend([Step::Accept, Step::AcceptTwice, Step::Abandon]);
+                steps.extend([Step::Accept, Step::Abandon]);
+                // No recording has it. A Mac cannot be recorded.
+                if self.uikit.timing.is_mac() {
+                    steps.push(Step::AcceptTwice);
+                }
             }
             if self.uikit.marked.chars().nth(1).is_some() {
                 steps.push(Step::AcceptPart);
@@ -335,9 +332,9 @@ impl<M: Machine> Sim<M> {
         }
         // After a stall the letter comes before the shortcuts have seen the
         // prefix key.
-        let burst = self.uikit.timing == Timing::Announced || self.uikit.stalled;
+        let stalled = self.uikit.stalled;
         let chord = self.ghost.due.iter().any(|due| due.did == Did::Chord);
-        if idle && !burst && !chord && self.ahead() < self.most_ahead() && free(Key::Prefix) {
+        if idle && !stalled && !chord && self.ahead() < self.most_ahead() && free(Key::Prefix) {
             steps.push(Step::Press(Key::Prefix));
         }
     }

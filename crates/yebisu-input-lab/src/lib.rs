@@ -7,6 +7,7 @@
 pub mod app;
 mod canon;
 mod choices;
+mod expect;
 pub mod explore;
 pub mod fresh;
 pub mod ghost;

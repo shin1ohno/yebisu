@@ -1,4 +1,4 @@
-//! `cargo run --release -p yebisu-input-lab --bin replay ipad|fast|stall|mac|burst|once new|old step...`
+//! `cargo run --release -p yebisu-input-lab --bin replay ipad|fast|stall|mac|once new|old step...`
 //!
 //! Plays one order, step names as in `web::step`, and prints what arrived,
 //! what went wrong and what the state says after each step. With
@@ -14,7 +14,6 @@ fn main() {
         "mac" => Timing::Queued,
         "fast" => Timing::Fast,
         "stall" => Timing::Stalled,
-        "burst" => Timing::Announced,
         "once" => Timing::AtOnce,
         _ => Timing::Pad,
     };

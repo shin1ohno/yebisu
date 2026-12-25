@@ -110,6 +110,9 @@ impl<M: Machine> Sim<M> {
         let mut held = self.input.holds() + &self.uikit.holds() + &self.uikit.marked;
         // A key has one name while it is down.
         held.extend(self.uikit.down.iter().map(|down| down.char));
+        // Text the program has and UIKit still sees: taking a letter away and
+        // typing the same one is no change.
+        held += &self.input.before_caret(&self.app);
         self.ghost.letter(&held)
     }
 
@@ -181,11 +184,6 @@ impl<M: Machine> Sim<M> {
             // tells the app of it. With the place gone it may do nothing.
             if self.uikit.queue.contains(&Job::Delete) {
                 self.ghost.loosen_keys("backspace");
-            }
-            for job in &mut self.uikit.queue {
-                if matches!(job, Job::Delete | Job::Declined) {
-                    *job = Job::OldDelete;
-                }
             }
         }
         if std::mem::take(&mut self.uikit.again) {
@@ -281,13 +279,6 @@ impl<M: Machine> Sim<M> {
 
     fn act(&mut self, step: Step, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
         let cursor = self.app.cursor();
-        if matches!(
-            step,
-            Step::SoftLetter | Step::SoftReturn | Step::SoftDelete | Step::Dictate
-        ) {
-            // Not known: whether a dead key outlives typing on glass.
-            self.uikit.dead = false;
-        }
         match step {
             Step::Press(key) => self.press(key, events, faults),
             Step::Repeat => self.repeat(events, faults),
@@ -317,7 +308,7 @@ impl<M: Machine> Sim<M> {
                 let accent = self.uikit.accent.is_some();
                 let composing = !self.input.marked(&self.app).is_empty();
                 let control = self.latched && !composing && !accent;
-                self.typed_accent(cursor);
+                self.typed_accent();
                 if !self.soft_chord(cursor, char, control) {
                     self.ghost.typed_with(What::Char(char), cursor, control);
                 }

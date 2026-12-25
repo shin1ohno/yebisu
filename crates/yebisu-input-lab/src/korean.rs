@@ -1,6 +1,8 @@
 //! UIKit's Korean input source as recorded (docs/uikit-facts.md F23, F50): it
 //! marks nothing. With the next key it takes the open syllable back from the
 //! document and inserts a longer one. Two letters make a syllable here.
+use yebisu_input::Answer;
+
 use crate::{
     ghost::Fault,
     letters::{but_last, syllable},
@@ -26,11 +28,6 @@ impl<M: Machine> Sim<M> {
                 .iter()
                 .any(|job| matches!(job, Job::Letter(_)))
                 || (!open.is_empty() && self.input.before_caret(&self.app).ends_with(open)))
-    }
-
-    pub(crate) fn deletes_coming(&self) -> bool {
-        let mut queue = self.uikit.queue.iter();
-        queue.any(|job| matches!(job, Job::Delete | Job::Declined))
     }
 
     pub(crate) fn type_syllable(
@@ -61,20 +58,22 @@ impl<M: Machine> Sim<M> {
 
     /// Delete takes the last letter off the syllable. With none left UIKit
     /// goes on with the syllable before.
-    pub(crate) fn shorten_syllable(&mut self, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+    pub(crate) fn shorten_syllable(
+        &mut self,
+        job: Job,
+        events: &mut Vec<Event>,
+        faults: &mut Vec<Fault>,
+    ) {
         let mut text = std::mem::take(&mut self.uikit.open);
         let old = syllable(&text);
-        let gone = text.pop();
+        text.pop();
         if text.is_empty() {
             self.uikit.read = but_last(&self.reads()).into();
-            self.take_back(1, events, faults);
+            let out = self.delete_before_caret(job);
+            self.take(out, events, faults);
             text = self.uikit.word.pop().unwrap_or_default();
         } else {
             self.rewrite(&old, &syllable(&text), events, faults);
-        }
-        if let Some(gone) = gone {
-            // Without a document of its own the program has it already.
-            self.ghost.loosen(&gone.to_string());
         }
         if text.is_empty() {
             self.uikit.forget_word();
@@ -117,37 +116,49 @@ impl<M: Machine> Sim<M> {
         let out = if there > 0 {
             self.input.erase(&self.app, there)
         } else {
-            let delete = stroke(Key::Delete, ' ');
-            let (_, mut out) = self.input.key_down(&self.app, &delete, false);
-            out.extend(self.input.key_up(&self.app, &delete.key));
-            out
+            self.delete_backward(None)
         };
         self.take(out, events, faults);
     }
 
-    pub(crate) fn erase_before_caret(&mut self, pressed: bool) -> Vec<Out> {
-        let marked = !self.input.marked(&self.app).is_empty();
-        let composes = self.uikit.source == Source::Composing;
-        let programs = self.app.top().is_none() && !marked && !self.waits_unmarked();
-        if programs && !pressed {
-            // Held down it may find what the program has, or nothing.
-            self.expect_key("backspace", self.app.cursor(), false);
-            self.ghost.loosen_last();
-        } else if programs && !composes {
-            // The program has it, and is told to delete it.
-            let cursor = self.app.cursor();
-            self.expect_key("backspace", cursor, false);
-            self.before_the_rest();
+    /// Delete outside a composition: UIKit selects the character before the
+    /// caret and deletes it, or deletes where there is none (F35).
+    pub(crate) fn delete_before_caret(&mut self, job: Job) -> Vec<Out> {
+        if self.reads().is_empty() {
+            self.delete_backward(Some(job))
+        } else {
+            self.input.erase(&self.app, 1)
         }
-        let before = self.input.before_caret(&self.app);
-        if before.is_empty() {
+    }
+
+    /// `deleteBackward` with nothing selected and nothing before the caret.
+    /// herdr-uikit offers the app the Delete key. While the key that UIKit got
+    /// is still down, it looks for a character itself instead, finds none, and
+    /// tells nobody (`delete_backward` in its editing.rs).
+    fn delete_backward(&mut self, job: Option<Job>) -> Vec<Out> {
+        if self.uikit.has_delete_down() {
+            // Known loss, if the app was not asked about this Delete.
+            if matches!(job, Some(Job::Delete | Job::Again)) {
+                self.ghost.loosen_keys("backspace");
+            }
             return Vec::new();
         }
-        let out = self.input.erase(&self.app, 1);
-        let after = self.input.before_caret(&self.app);
-        let gone = before.strip_prefix(after.as_str()).unwrap_or_default();
-        self.ghost.loosen(gone);
+        let delete = stroke(Key::Delete, ' ');
+        let (answer, mut out) = self.input.key_down(&self.app, &delete, false);
+        out.extend(self.input.key_up(&self.app, &delete.key));
+        if answer == Answer::Pass && !self.reads().is_empty() {
+            out.extend(self.input.erase(&self.app, 1));
+        }
         out
+    }
+
+    /// A Delete took what is gone from `before`. One character can stand for
+    /// two letters, and the Delete is recorded for the last of them.
+    pub(crate) fn takes_a_syllable(&mut self, before: &str) {
+        let after = self.input.before_caret(&self.app);
+        if let Some(gone) = before.strip_prefix(after.as_str()) {
+            self.ghost.loosen(but_last(gone));
+        }
     }
 
     /// UIKit was told. It goes on with a syllable if the text before the caret
