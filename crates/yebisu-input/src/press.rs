@@ -69,6 +69,10 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
     ) -> (Answer, Out<T, M::Command>) {
         let mut out = Vec::new();
+        if self.pressed {
+            // What UIKit takes back it puts back before the next press.
+            self.took.clear();
+        }
         if !repeat && self.takes_back(stroke) {
             self.take_back(&mut out);
             return (Answer::Taken, out);
@@ -95,10 +99,11 @@ impl<T: Clone + PartialEq> Core<T> {
             self.ends_composition(stroke);
             let uikits = self.accents(stroke) || self.takes_syllable_apart(stroke);
             let to_uikit = may_pass && self.late.is_empty() && uikits;
-            // Without a press it is a key UIKit made, in its turn already.
+            // Without a press it is a key UIKit made of one it was given
+            // before those that wait.
             let in_turn = may_pass
                 && !self.pressed
-                && self.late.is_empty()
+                && stroke.mods.is_empty()
                 && self.world.options.arrival == Arrival::AnyTime;
             if !to_uikit && !in_turn && self.must_wait(stroke.mods.has(Mods::CONTROL)) {
                 self.late.push_back(Late {
@@ -173,13 +178,28 @@ impl<T: Clone + PartialEq> Core<T> {
             || keys.armed()
             || !self.latch.is_empty()
             || !self.late.is_empty()
+            || self.must_be_told()
         {
             return (false, out);
         }
         self.pressed = false;
+        self.took.clear();
         self.await_text(None, false);
         self.ask(&mut out);
         (true, out)
+    }
+
+    /// UIKit has a composition that is over here, and a press comes before the
+    /// block that is to tell it, as after a stall. It would make one word of
+    /// the letter and that composition, in the wrong place. The letter is typed
+    /// as it is instead, once the block ran.
+    fn must_be_told(&self) -> bool {
+        self.marker
+            && self.world.options.arrival == Arrival::AnyTime
+            && (self.left.is_some()
+                || self.leaving.is_some()
+                || self.ending.is_some()
+                || self.settled.is_some())
     }
 
     fn await_text(&mut self, accent: Option<String>, dead: bool) {
@@ -191,7 +211,17 @@ impl<T: Clone + PartialEq> Core<T> {
             before_control: false,
             age: Age::Fresh,
             muted: false,
+            delete: false,
         });
+    }
+
+    /// A letter or accent of a press is still to come.
+    pub(crate) fn awaits_text(&self) -> bool {
+        self.awaited.iter().any(|one| !one.delete)
+    }
+
+    pub(crate) fn awaits_delete(&self) -> bool {
+        self.awaited.iter().any(|one| one.delete)
     }
 
     /// UIKit got a press, or repeats one, that `ime_press` and `key_down` did
@@ -257,6 +287,10 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// Runs the presses that waited, in order, as far as they can go.
     pub(crate) fn run_late<M: Keymap>(&mut self, keys: &mut M, out: &mut Out<T, M::Command>) {
+        if self.marker && self.world.options.arrival == Arrival::AnyTime {
+            // More of what was typed before them can come until the block runs.
+            return;
+        }
         while let Some(late) = self.late.pop_front() {
             let rest = std::mem::take(&mut self.late);
             let blocked = self.must_wait(late.stroke.mods.has(Mods::CONTROL));
@@ -309,6 +343,8 @@ impl<T: Clone + PartialEq> Core<T> {
             Place::Field(_) if stroke.plain_text(false).is_some() => {
                 refuse(Why::FieldClosed, out);
             }
+            // It was pressed while no terminal was shown.
+            Place::Nowhere if self.world.layers.is_empty() => refuse(Why::NoCursor, out),
             _ => {}
         }
     }
@@ -401,7 +437,7 @@ impl<T: Clone + PartialEq> Core<T> {
             // The syllable is gone, and the program is to delete now.
             Some(Claim::Native)
                 if stroke.key == "backspace"
-                    && !self.apart
+                    && !self.awaits_delete()
                     && !self.takes_syllable_apart(stroke) =>
             {
                 self.press(stroke, false, keys, out)
@@ -412,7 +448,7 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     /// `may_pass`: UIKit can still be given this press.
-    fn press<M: Keymap>(
+    pub(crate) fn press<M: Keymap>(
         &mut self,
         stroke: &Stroke,
         may_pass: bool,
@@ -428,7 +464,10 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         if self.takes_syllable_apart(&stroke) && may_pass {
             self.hold(&stroke.key, Claim::Native);
-            self.apart = true;
+            self.await_text(None, false);
+            if let Some(awaited) = self.awaited.back_mut() {
+                awaited.delete = true;
+            }
             return Answer::Pass;
         }
         if self.composing() {

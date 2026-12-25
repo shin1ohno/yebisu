@@ -45,6 +45,8 @@ pub(crate) struct Awaited<T> {
     pub age: Age,
     /// It repeats a key whose place was left: its text goes nowhere.
     pub muted: bool,
+    /// A Delete. What it does shows by what UIKit takes back.
+    pub delete: bool,
 }
 
 /// A composition whose place changed while a hardware press may still add
@@ -168,8 +170,8 @@ pub struct Core<T> {
     pub(crate) left: Option<Place<T>>,
     /// The part of a Korean word that the program has.
     pub(crate) given: String,
-    /// UIKit was given a Delete and has not done anything since.
-    pub(crate) apart: bool,
+    /// The jamo UIKit took back and did not insert again yet.
+    pub(crate) took: String,
     /// UIKit inserted a Korean syllable and can still take it back.
     pub(crate) syllable: bool,
     /// Text came as UIKit was told of a place change, so it can go on with
@@ -181,7 +183,10 @@ pub struct Core<T> {
     /// UIKit holds a dead key; the next key is its too.
     pub(crate) dead: bool,
     pub(crate) native: Native,
-    /// A hardware key went down since the call before.
+    /// A key went down while text was marked: UIKit has it, and the app was
+    /// not told which it was.
+    pub(crate) hidden: bool,
+    /// A hardware key went down since the call before, and the app gets it.
     pub(crate) pressed: bool,
     /// What the hardware key that UIKit types now has typed last.
     pub(crate) typing: Option<Typed>,
@@ -221,10 +226,11 @@ impl<T> Default for Core<T> {
             retell: false,
             syllable: false,
             given: String::new(),
-            apart: false,
+            took: String::new(),
             outbox: Outbox::default(),
             latch: Mods::NONE,
             dead: false,
+            hidden: false,
             pressed: false,
             native: Native::default(),
             typing: None,
@@ -400,7 +406,7 @@ impl<T: Clone + PartialEq> Core<T> {
         // The composition goes with its place, not with the press.
         self.ending = None;
         let was_quiet = self.left.is_none();
-        if (self.busy || self.syllable) && self.world.options.arrival == Arrival::AnyTime {
+        if self.syllable || (self.busy && self.world.options.arrival == Arrival::AnyTime) {
             self.left.get_or_insert_with(|| old.clone());
         }
         self.let_go(&old);
@@ -544,8 +550,18 @@ impl<T: Clone + PartialEq> Core<T> {
         let delivered = app == Quiet::Delivered;
         let told = app != Quiet::Ran;
         let over = |age: Age| delivered || age == Age::Marked;
+        let idle: Vec<_> = self
+            .awaited
+            .iter()
+            .filter(|one| one.delete && over(one.age))
+            .map(|one| one.place.clone())
+            .collect();
         self.awaited.retain(|awaited| !over(awaited.age));
-        self.apart &= !told;
+        self.took.clear();
+        self.hidden &= !delivered;
+        for place in idle {
+            self.delete_anyway(place, keys, &mut out);
+        }
         let changed = self.left.take().is_some() || self.retell;
         self.retell = changed && (!told || self.said);
         if delivered || !self.composing() {
@@ -613,6 +629,9 @@ impl<T: Clone + PartialEq> Core<T> {
         self.said = false;
         !self.composing()
             || self.ending.is_some()
+            // A key that waits ends the composition, and UIKit can have more
+            // of it than was announced.
+            || !self.late.is_empty()
             || self.awaited.iter().any(|one| one.age == Age::Marked)
     }
 
@@ -653,7 +672,13 @@ impl<T: Clone + PartialEq> Core<T> {
             // Whatever is marked next, a key had a part in it.
             self.rest.clear();
         }
-        self.pressed = native.keys_down > self.native.keys_down;
+        // A key that goes down while text is marked is UIKit's.
+        let marks = self
+            .document()
+            .is_some_and(|document| document.marked().is_some());
+        let pressed = native.keys_down > self.native.keys_down;
+        self.pressed = pressed && !marks;
+        self.hidden |= pressed && marks;
         self.native = native;
         if !native.responder {
             if self.has_open_word() {

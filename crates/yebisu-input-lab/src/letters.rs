@@ -40,14 +40,46 @@ pub fn marked(text: &str) -> String {
     converted(before) + last
 }
 
+/// The consonants that the letters 1 to 4 begin a syllable with, and which of
+/// the first consonants of a syllable they are. As its second letter they are
+/// the first four vowels.
+const FIRST: [(char, u32); 4] = [('ㄱ', 0), ('ㄴ', 2), ('ㄷ', 3), ('ㄹ', 5)];
+const VOWELS: u32 = 28;
+const FIRSTS: u32 = 588;
+
 /// One syllable of up to two letters.
 pub fn syllable(letters: &str) -> String {
-    let code = letters
-        .chars()
-        .rev()
-        .try_fold(0, |code, char| Some(code * 5 + number(char)?));
-    code.and_then(|code| char::from_u32(HANGUL + code))
-        .map_or_else(|| letters.into(), String::from)
+    let mut digits = letters.chars().map(number);
+    let first = digits.next().flatten().and_then(|digit| {
+        let at = usize::try_from(digit).ok()?.checked_sub(1)?;
+        FIRST.get(at)
+    });
+    let made = match (first, digits.next(), digits.next()) {
+        (Some((alone, _)), None, _) => Some(*alone),
+        (Some((_, first)), Some(Some(vowel)), None) => {
+            char::from_u32(HANGUL + first * FIRSTS + (vowel - 1) * VOWELS)
+        }
+        _ => None,
+    };
+    made.map_or_else(|| letters.into(), String::from)
+}
+
+/// The letters that made one syllable.
+fn typed(char: char) -> Option<String> {
+    let name = |at: usize| {
+        u32::try_from(at + 1)
+            .ok()
+            .and_then(|at| char::from_digit(at, 10))
+    };
+    if let Some(at) = FIRST.iter().position(|(alone, _)| *alone == char) {
+        return Some(name(at)?.into());
+    }
+    let code = u32::from(char).checked_sub(HANGUL)?;
+    let at = FIRST
+        .iter()
+        .position(|(_, first)| *first == code / FIRSTS)?;
+    let vowel = char::from_digit(code % FIRSTS / VOWELS + 1, 10)?;
+    Some([name(at)?, vowel].into_iter().collect())
 }
 
 /// The letters that made `text`.
@@ -57,14 +89,8 @@ fn letters(text: &str) -> String {
         let code = u32::from(char);
         if (CONVERTED + 1..=CONVERTED + 4).contains(&code) {
             letters.extend(char::from_digit(code - CONVERTED, 10));
-        } else if (HANGUL + 1..HANGUL + 25).contains(&code) {
-            let code = code - HANGUL;
-            letters.extend(char::from_digit(code % 5, 10));
-            letters.extend(
-                (code >= 5)
-                    .then(|| char::from_digit(code / 5, 10))
-                    .flatten(),
-            );
+        } else if let Some(typed) = typed(char) {
+            letters += &typed;
         } else {
             letters.push(char);
         }

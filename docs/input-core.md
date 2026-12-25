@@ -113,14 +113,15 @@ by the counters below and by the owner's session.
 
 | | Assumption | Evidence |
 |---|---|---|
-| A1 | On an iPad the text of a press comes 13 to 440 ms later from a queue of UIKit's own, after blocks on the main queue, in the order typed. Return, Escape and a dead key act at once, a Delete does not | F1 to F6 |
-| A2 | Telling UIKit of a change delivers the text of every pending press before it returns. With nothing pending it ends the composition; with something pending the composition survives, so the core has it told until nothing comes | F7 to F13 |
+| A1 | On an iPad the text of a press comes later, after 13 ms in the middle and 440 ms at most, from a queue of UIKit's own, after blocks on the main queue, in the order typed. At once come: Return, Escape and Space (Japanese, Pinyin) that end or convert a composition, and the accent of a dead key. Delete does not, nor a Return outside a composition | F1 to F6 |
+| A2 | Telling UIKit of a change delivers the text of every pending press before it returns. With nothing pending it ends the composition; with something pending the composition survives, so the core has it told until nothing comes. In Korean it closes the syllable only if the text before the cursor changed or a key was pending | F7 to F13 |
 | A3 | Nobody types on the software keyboard while a hardware key is down | |
-| A4 | The app's block runs before the next key event | not recorded for a stalled main thread; searched without it as `stall` |
+| A4 | The app's block runs before the next key event | F2 for normal typing; after a stalled main thread not recorded, and searched without it as `stall` |
 | A5 | On a Mac the text of a press comes from a block on the main queue, in the order typed, and telling works as in A2 | herdr-uikit `key_queue.rs`; an iPad app on a Mac cannot be recorded in the Simulator |
-| A6 | A key held down repeats only while it is the last one pressed; letters repeat in a Japanese or Chinese composition only | F37, F38 |
+| A6 | A key held down repeats only while it is the last one pressed. UIKit repeats letters in a Japanese or Chinese composition only; a plain letter that the app took from its press is repeated by herdr-uikit | F37, F38, herdr-uikit `keys.rs` |
 | A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press (`Core::forwarded_press`); searched as `burst` |
 | A8 | While text is marked, herdr-uikit gives every key but Command and Control chords to UIKit without asking the app | `key_routing.rs` |
+| A9 | A change of input source ends a composition as Return does, when Control is released (Korean: without a callback). Caps Lock changes nothing. Escape drops a Japanese or Pinyin composition and commits a Zhuyin one | F20, F47, F48 |
 
 ## What a device reports
 

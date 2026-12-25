@@ -80,7 +80,8 @@ impl<M: Machine> Sim<M> {
 
     pub(crate) fn erase_before_caret(&mut self) -> Vec<Out> {
         let marked = !self.input.marked(&self.app).is_empty();
-        if self.app.top().is_none() && !marked && !self.waits_unmarked() {
+        let expected = self.uikit.source == Source::Composing;
+        if self.app.top().is_none() && !marked && !expected && !self.waits_unmarked() {
             // The program has it, and is told to delete it.
             let cursor = self.app.cursor();
             self.expect_key("backspace", cursor, false);
