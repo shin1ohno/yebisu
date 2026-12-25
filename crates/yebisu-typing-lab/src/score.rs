@@ -2,7 +2,6 @@
 
 use crate::{
     caret::same_line,
-    recording::Note,
     replay::Schedule,
     screens::{BLANK, State, Timeline},
     session::Session,
@@ -114,8 +113,7 @@ impl<'a> Scorer<'a> {
             .zip(&session.keys)
             .enumerate()
             .map(|(index, (truth, key))| {
-                let Note { input, .. } = key.note;
-                let input = input && !key.is_secret() && (truth.changed || truth.is_group());
+                let input = truth.is_input(key);
                 let last = index == truth.last;
                 KeyScore {
                     input,

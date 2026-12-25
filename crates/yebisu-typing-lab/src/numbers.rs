@@ -111,6 +111,7 @@ fn row(totals: &Totals) -> Value {
         "judged",
         "keys",
         "leaked",
+        "mostly_unscored",
         "repair_frames_max",
         "secret_keys",
         "sessions",

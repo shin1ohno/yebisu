@@ -101,7 +101,10 @@ delays in ms. `--no-receipts` stops the answers for `Engine::received`.
 Behind the line: `stale-suggestion` keys were right, but the grey text after the
 caret was still the old one; `stray` guesses came before any key; `never` keys
 never stood on the screen; `emulator-not-server` cells differ between this
-emulator and `hc read`, without any guess.
+emulator and `hc read`, without any guess (variation selectors are ignored);
+`MOSTLY-UNSCORED-SESSIONS` have 20 or more typed characters of which fewer than
+half became input keys, usually because no caret was found: stderr names them,
+and their score says little.
 
 A program that is given several keys at once redraws once, so the server never
 showed what the keys before the last one did. If only plain text follows a key,

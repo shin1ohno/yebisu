@@ -271,8 +271,17 @@ fn without_empty_end(mut rows: Vec<String>) -> Vec<String> {
 
 /// The rows of this screen beside the server's, matched from the last one up.
 /// Rows that only the server gives above the top belong to its history, and
-/// so does the start of a line whose end is the top row.
+/// so does the start of a line whose end is the top row. Variation selectors
+/// (U+FE0E, U+FE0F) take no cell, and only one of the two keeps them.
 pub fn beside_server(shown: &[String], server: &[String]) -> Vec<(String, String)> {
+    let plain = |row: &String| {
+        let row = row.replace(['\u{fe0e}', '\u{fe0f}'], "");
+        row.trim_end().to_owned()
+    };
+    let (shown, server): (Vec<_>, Vec<_>) = (
+        shown.iter().map(plain).collect(),
+        server.iter().map(plain).collect(),
+    );
     let extra = server.len().saturating_sub(shown.len());
     let missing = shown.len().saturating_sub(server.len());
     shown

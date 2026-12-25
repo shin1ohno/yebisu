@@ -426,3 +426,26 @@ fn every_lie_is_found() {
         assert_eq!(totals.lies_found, totals.lies_told, "seed {seed}");
     }
 }
+
+#[test]
+fn a_program_that_paints_its_caret_is_scored_or_named() {
+    let load = |caret: &str| {
+        let mut tape = Tape::new().out(0, &format!("\u{1b}[?25l> {caret}"));
+        for (at, c) in (0..).zip("typed by some person".chars()) {
+            let at = 1000 + at * 200;
+            let echo = format!("\u{8}{c}{caret}");
+            tape = tape.key(at, &c.to_string()).out(at + 2, &echo);
+        }
+        // Wide enough for the whole line.
+        tape.0.header.cols = 40;
+        crate::report::Loaded::new("x".into(), tape.session())
+    };
+    let input = |loaded: &crate::report::Loaded| {
+        let keys = loaded.session.keys.iter().zip(&loaded.truths.keys);
+        keys.filter(|(key, truth)| truth.is_input(key)).count()
+    };
+    let painted = load("\u{1b}[30;47m \u{1b}[0m");
+    assert_eq!((input(&painted), painted.mostly_unscored()), (20, None));
+    let lost = load("_");
+    assert_eq!((input(&lost), lost.mostly_unscored()), (0, Some((20, 0))));
+}

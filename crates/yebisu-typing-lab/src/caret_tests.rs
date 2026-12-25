@@ -87,3 +87,31 @@ fn suggestions_after_the_caret_do_not_count() {
     assert!(!same("t status", ""), "typed text after the caret counts");
     assert!(!same("\u{1b}[31mt", ""), "red is not a suggestion");
 }
+
+/// A caret in explicit colours, as `ESC [ 30;47 m` draws it.
+const PAINTED: &str = "\u{1b}[30;47m \u{1b}[0m";
+
+#[test]
+fn a_caret_in_explicit_colours_is_found() {
+    let at = |x, y| {
+        Some(Caret {
+            x,
+            y,
+            hardware: false,
+        })
+    };
+    // Alone on the screen, wherever the hidden cursor is.
+    assert_eq!(
+        caret_of(&format!("\u{1b}[?25l> hi{PAINTED}\r\n\r\n")),
+        at(4, 0)
+    );
+    // Beside another one, only the hidden cursor can tell.
+    let two = format!("\u{1b}[?25l{PAINTED}\r\n> hi{PAINTED}");
+    assert_eq!(caret_of(&two), None);
+    assert_eq!(caret_of(&format!("{two}\u{8}")), at(4, 1));
+    // Under the hidden cursor it wins over a reversed glyph elsewhere.
+    let icon = format!("\u{1b}[?25l\u{1b}[7mx\u{1b}[0m\r\n> 日{PAINTED}\u{8}");
+    assert_eq!(caret_of(&icon), at(4, 1));
+    // A coloured run is a bar, not a caret.
+    assert_eq!(caret_of("\u{1b}[?25l\u{1b}[47m bar \u{1b}[0m"), None);
+}

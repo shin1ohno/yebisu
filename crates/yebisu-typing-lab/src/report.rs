@@ -7,11 +7,15 @@ use crate::{
     recording::{Header, Recording},
     replay::{self, Faults, ORIGIN, Schedule},
     score::{KeyScore, Reason, Scorer},
-    session::Session,
-    truth::Truths,
+    session::{Session, Typed},
+    truth::{Truth, Truths},
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use yebisu_predict::Key;
+
+/// With this many typed characters, a session must have input keys.
+const ENOUGH: usize = 20;
 
 /// A recording, ready to be replayed any number of times.
 #[derive(Debug)]
@@ -52,6 +56,20 @@ impl Loaded {
             truths,
             shown_secrets: shown,
         }
+    }
+
+    /// Text keys that a script types into an input line, and how many of them
+    /// are input keys, when that is fewer than half: most likely no caret was
+    /// found, and the session's score says little.
+    pub fn mostly_unscored(&self) -> Option<(usize, usize)> {
+        let typed = |key: &&(&Typed, &Truth)| {
+            matches!(key.0.key, Some(Key::Text(_))) && key.0.note.input && !key.0.is_secret()
+        };
+        let keys: Vec<_> = self.session.keys.iter().zip(&self.truths.keys).collect();
+        let keys: Vec<_> = keys.iter().filter(typed).collect();
+        let input = keys.iter().filter(|(key, truth)| truth.is_input(key));
+        let (typed, input) = (keys.len(), input.count());
+        (typed >= ENOUGH && 2 * input < typed).then_some((typed, input))
     }
 }
 
@@ -118,6 +136,8 @@ pub struct Totals {
     pub final_guessed: usize,
     /// Cells of the emulator's last screen that differ from the server's own.
     pub final_server: usize,
+    /// Sessions whose typed text mostly did not become input keys.
+    pub mostly_unscored: usize,
     /// Sessions without the server's own final screen.
     pub final_unknown: usize,
     pub faults: Faults,
@@ -184,6 +204,7 @@ impl Totals {
         self.never += other.never;
         self.final_guessed += other.final_guessed;
         self.final_server += other.final_server;
+        self.mostly_unscored += other.mostly_unscored;
         self.final_unknown += other.final_unknown;
         self.faults.stuck += other.faults.stuck;
         self.faults.refused += other.faults.refused;
@@ -227,6 +248,7 @@ impl Totals {
             "lies_found": self.lies_found,
             "lies_told": self.lies_told,
             "lies_unjudged": self.lies_unjudged,
+            "mostly_unscored": self.mostly_unscored,
             "never": self.never,
             "repair_frames_max": self.repair_frames,
             "repair_ms_max": self.repair_longest as f64 / 1000.0,
@@ -275,6 +297,7 @@ pub fn score(loaded: &Loaded, profile: &Profile, setup: &Setup) -> Totals {
         stray: usize::try_from(scorer.stray).unwrap_or(usize::MAX),
         final_guessed: ending.guessed,
         final_server: ending.server.unwrap_or(0),
+        mostly_unscored: usize::from(loaded.mostly_unscored().is_some()),
         final_unknown: usize::from(ending.server.is_none()),
         faults,
         ..Totals::default()
@@ -350,6 +373,7 @@ pub fn line(name: &str, totals: &Totals) -> String {
         ("stale-suggestion", totals.stale_suggestions),
         ("stray", totals.stray),
         ("never", totals.never),
+        ("MOSTLY-UNSCORED-SESSIONS", totals.mostly_unscored),
         ("emulator-not-server", totals.final_server),
         ("no-server-screen", totals.final_unknown),
         ("ENGINE-STUCK", count(totals.faults.stuck)),

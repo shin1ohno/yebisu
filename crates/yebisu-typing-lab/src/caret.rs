@@ -8,7 +8,7 @@ use yebisu_predict::{Cursor, Style};
 pub struct Caret {
     pub x: u16,
     pub y: u16,
-    /// The terminal's own cursor, not a cell the program drew in reverse.
+    /// The terminal's own cursor, not a cell the program painted.
     pub hardware: bool,
 }
 
@@ -36,35 +36,68 @@ pub fn lone_reversed(cells: &[Cell]) -> Vec<u16> {
     found
 }
 
-/// The hardware cursor, or the reversed glyph a program draws when it hides
-/// the cursor. Of several, the one under the hidden cursor, else the one
-/// closest to the caret before, else the lowest.
-pub fn detect(rows: &[Arc<Row>], cursor: Option<Cursor>, previous: Option<Caret>) -> Option<Caret> {
-    if let Some(Cursor { x, y, .. }) = cursor.filter(|cursor| cursor.visible) {
-        return Some(Caret {
-            x,
-            y,
-            hardware: true,
-        });
-    }
-    let near = |caret: &Caret| match (cursor, previous) {
-        (Some(cursor), _) if (cursor.x, cursor.y) == (caret.x, caret.y) => 0,
-        (_, Some(Caret { x, y, .. })) => {
-            1 + u32::from(caret.y.abs_diff(y)) * 10_000 + u32::from(caret.x.abs_diff(x))
-        }
-        _ => 1 + u32::from(u16::MAX - caret.y),
-    };
-    rows.iter()
-        .enumerate()
-        .filter_map(|(y, row)| Some((u16::try_from(y).ok()?, row)))
-        .flat_map(|(y, row)| {
-            row.reversed.iter().map(move |&x| Caret {
-                x,
-                y,
-                hardware: false,
+/// Columns of the glyphs that stand out from both neighbours: a program can
+/// draw its caret in explicit colours instead of reverse video. The rule of
+/// the engine (`Grid::stands_out`).
+pub fn painted(cells: &[Cell]) -> Vec<u16> {
+    let stands_out = |x: usize| {
+        let style = cells[x].style;
+        let wide = cells.get(x + 1).is_some_and(|cell| cell.spacer);
+        let sides = [x.checked_sub(1), Some(x + if wide { 2 } else { 1 })];
+        let unlike = |x: Option<usize>| {
+            x.and_then(|x| cells.get(x)).is_none_or(|cell| {
+                cell.style.reversed() != style.reversed() || cell.style.bg != style.bg
             })
-        })
-        .min_by_key(near)
+        };
+        !cells[x].spacer && (style.reversed() || style.bg != 0) && sides.into_iter().all(unlike)
+    };
+    (0..cells.len())
+        .filter(|&x| stands_out(x))
+        .filter_map(|x| u16::try_from(x).ok())
+        .collect()
+}
+
+/// The hardware cursor, or what a program draws when it hides the cursor: the
+/// glyph that stands out under the hidden cursor; else a lone glyph in
+/// reverse video, of several the one closest to the caret before or the
+/// lowest; else the only cell on the screen with a background of its own.
+pub fn detect(rows: &[Arc<Row>], cursor: Option<Cursor>, previous: Option<Caret>) -> Option<Caret> {
+    let caret = |x, y| Caret {
+        x,
+        y,
+        hardware: false,
+    };
+    if let Some(cursor) = cursor {
+        let caret = Caret {
+            hardware: cursor.visible,
+            ..caret(cursor.x, cursor.y)
+        };
+        let parked = rows
+            .get(usize::from(caret.y))
+            .is_some_and(|row| row.reversed.contains(&caret.x) || row.painted.contains(&caret.x));
+        if cursor.visible || parked {
+            return Some(caret);
+        }
+    }
+    let near = |caret: &Caret| match previous {
+        Some(Caret { x, y, .. }) => {
+            u32::from(caret.y.abs_diff(y)) * 10_000 + u32::from(caret.x.abs_diff(x))
+        }
+        None => u32::from(u16::MAX - caret.y),
+    };
+    let rows = || (0..).zip(rows);
+    let reversed = rows().flat_map(|(y, row)| row.reversed.iter().map(move |&x| caret(x, y)));
+    if let Some(caret) = reversed.min_by_key(near) {
+        return Some(caret);
+    }
+    let mut painted = rows().flat_map(|(y, row)| {
+        let own = |x: &&u16| !row.cells[usize::from(**x)].style.reversed();
+        row.painted.iter().filter(own).map(move |&x| caret(x, y))
+    });
+    match (painted.next(), painted.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
 }
 
 /// Greys that shells and prompts use for text that is not typed: bright
