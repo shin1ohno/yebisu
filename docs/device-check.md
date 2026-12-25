@@ -1303,6 +1303,11 @@ shows. Use a hardware keyboard unless the row says otherwise.
       Option-E, E: no number appears.
 - [ ] #196: in the palette and in Add host type two words, then Control-W and
       Control-U. Each deletes once, on the iPad and on the Mac.
+- [ ] #196: in Compose type two lines, then Control-A, Control-K, Control-B
+      and Control-H, on the iPad and on the Mac. Each acts once, on the line
+      with the caret. With a Japanese composition open, Control-H and
+      Control-K do what they do in Notes. Close the sheet: the terminal got
+      none of them.
 
 ## Pointer selection from the issue list (owner, physical iPad)
 
