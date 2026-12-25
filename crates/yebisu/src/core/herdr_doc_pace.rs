@@ -7,9 +7,9 @@ use sheprd_core_client::event::{Notice, TerminalChange};
 use std::time::{Duration, Instant};
 
 /// With an open event stream and nothing unsettled, the document is read
-/// again only every this many poll periods: 60 s. It covers a change whose
-/// event the core lost without a `missed`, which no known core does, so it
-/// only has to be rare enough to cost nothing.
+/// again only every this many poll periods: 60 s. It covers a change of the
+/// document alone whose event the core lost without a `missed`, which no known
+/// core does; the terminals, listed every period, show any other loss.
 pub(super) const SAFETY_POLLS: u32 = 12;
 
 /// What one look at the core reads.
@@ -82,13 +82,27 @@ impl Pace {
         self.terminals = true;
     }
 
-    /// What to look at now. A changed terminal waits until a period after
-    /// the last look, so a busy core is listed no more often than before.
-    pub(super) fn look(&self, now: Instant, document: bool) -> Option<Look> {
-        if document {
-            return Some(Look::Document);
+    /// What to look at now if no notice asks for the document. The terminals
+    /// are listed every period, as before: the list is small, and it shows
+    /// when a stream lost events unsaid (`told`).
+    pub(super) fn look(&self, now: Instant, followed: bool) -> Option<Look> {
+        if self.due(now, followed) {
+            Some(Look::Document)
+        } else {
+            self.due(now, false).then_some(Look::Terminals)
         }
-        (self.terminals && self.due(now, false)).then_some(Look::Terminals)
+    }
+
+    /// Whether an event said that the next list differs. One that differs
+    /// without it comes from a stream that no longer tells everything.
+    pub(super) fn told(&self) -> bool {
+        self.terminals
+    }
+
+    /// The stream lost an event: the document is read, and a new stream
+    /// opened, without waiting for the period.
+    pub(super) fn distrust(&mut self) {
+        self.looked = None;
     }
 
     pub(super) fn looked(&mut self, now: Instant, look: Look) {

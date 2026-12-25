@@ -11,8 +11,9 @@
 //! while something is unsettled (a failed read, an ended pane that needs its
 //! second read), it is read every `DOC_POLL`; a stream that ended is opened
 //! again at the next poll. With each read it lists the live terminals (a
-//! document block whose terminal is gone is not drawn); a terminal's own
-//! event lists them again, at most once per period, without the document.
+//! document block whose terminal is gone is not drawn), and every `DOC_POLL`
+//! without the document. A list that changed though no event said so means a
+//! stream that lost events: the document is read and a new stream opened.
 //! The result goes into a latest-state mailbox the session owns; a change
 //! marks the shared `Live` dirty, and the worker, the only publisher of the
 //! session's rows, takes it.
@@ -322,14 +323,17 @@ impl DocSync {
                 let mut events = None;
                 let mut pace = Pace::new(reader.period);
                 while !stopped() {
-                    let mut due = pace.due(Instant::now(), events.is_some() && reader.settled);
-                    if due && events.is_none() {
+                    let followed = events.is_some() && reader.settled;
+                    let mut look = pace.look(Instant::now(), followed);
+                    if look.is_some() && events.is_none() {
                         events = reader.backend.core().subscribe().ok();
                     }
                     match events.as_mut() {
                         Some(subscription) => match subscription.next(EVENT_WAIT) {
                             Ok(notices) => {
-                                due |= notices.iter().any(|n| reader.news(n));
+                                if notices.iter().any(|n| reader.news(n)) {
+                                    look = Some(Look::Document);
+                                }
                                 if notices.iter().any(lists_again) {
                                     pace.terminals_changed();
                                 }
@@ -339,10 +343,16 @@ impl DocSync {
                         },
                         None => wait(EVENT_WAIT, &stopped),
                     }
-                    let look = pace.look(Instant::now(), due).filter(|_| !stopped());
+                    let look = look.filter(|_| !stopped());
                     if let Some(look) = look {
+                        let told = look == Look::Document || pace.told();
+                        let listed = (reader.live.clone(), reader.busy.clone());
                         reader.look(look, &stopped);
                         pace.looked(Instant::now(), look);
+                        if !told && listed != (reader.live.clone(), reader.busy.clone()) {
+                            events = None;
+                            pace.distrust();
+                        }
                     }
                     #[cfg(test)]
                     crate::core_mock::doc::startup_probe::pause(&reader.host, "doc-before-write");

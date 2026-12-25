@@ -260,3 +260,44 @@ fn issue_1283_a_lost_event_is_caught_by_the_safety_read() {
     running.host.doc().set_silent(json!({"spaces": []}));
     assert!(running.next(BOUND, version(1)).is_some());
 }
+
+#[test]
+fn issue_1283_a_stream_that_lost_events_unsaid_is_not_trusted_for_a_minute() {
+    // The safety read would come after 12 s.
+    let mut running = start(Host::default(), Duration::from_secs(1));
+    running
+        .next(BOUND, version(0))
+        .unwrap_or_else(|| panic!("first"));
+    running.host.doc().set_silent(json!({"spaces": []}));
+    running.host.set_live(&["t1", "t9"]);
+    let live = running.next(Duration::from_secs(5), |snapshot| {
+        snapshot.live == ["t1", "t9"] && snapshot.version == 1
+    });
+    assert!(live.is_some(), "the document waited for the safety read");
+}
+
+#[test]
+fn issue_1283_an_ended_stream_is_replaced_and_misses_nothing() {
+    // The safety read would come after 12 s.
+    let mut running = start(Host::default(), Duration::from_secs(1));
+    running
+        .next(BOUND, version(0))
+        .unwrap_or_else(|| panic!("first"));
+    running.host.doc().end_streams();
+    running.host.doc().set_silent(json!({"spaces": []}));
+    let polled = running.next(Duration::from_secs(5), version(1));
+    assert!(polled.is_some(), "the ended stream was still trusted");
+    // The new stream brings the next change.
+    let streams = || {
+        let methods = running.host.doc().methods();
+        let streams = methods.iter().filter(|name| *name == "events.subscribe");
+        streams.count()
+    };
+    let deadline = Instant::now() + BOUND;
+    while streams() < 2 {
+        assert!(Instant::now() < deadline, "no new stream");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    running.host.doc().set_external(two_spaces());
+    assert!(running.next(Duration::from_secs(5), version(2)).is_some());
+}

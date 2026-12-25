@@ -34,14 +34,20 @@ fn issue_1283_terminal_events_list_once_per_period_and_do_not_put_off_the_safety
     let start = Instant::now();
     let mut pace = read_at(start);
     let later = start + Duration::from_secs(30);
-    assert_eq!(pace.look(later, false), None, "nothing happened");
+    assert_eq!(pace.look(later, true), Some(Look::Terminals));
+    // Without a stream a list alone is not enough.
+    assert_eq!(pace.look(later, false), Some(Look::Document));
+    assert!(!pace.told(), "nothing happened");
     pace.terminals_changed();
-    assert_eq!(pace.look(start + Duration::from_secs(4), false), None);
-    assert_eq!(pace.look(later, true), Some(Look::Document));
-    assert_eq!(pace.look(later, false), Some(Look::Terminals));
+    assert!(pace.told());
+    assert_eq!(pace.look(start + Duration::from_secs(4), true), None);
     pace.looked(later, Look::Terminals);
-    assert_eq!(pace.look(later + PERIOD, false), None, "answered once");
+    assert!(!pace.told(), "answered once");
+    assert_eq!(pace.look(later + Duration::from_secs(4), true), None);
+    assert!(!pace.due(start + Duration::from_secs(59), true));
     assert!(pace.due(start + Duration::from_secs(60), true));
+    pace.distrust();
+    assert!(pace.due(later, false), "a stream that lost events");
 }
 
 #[test]

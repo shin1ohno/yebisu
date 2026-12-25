@@ -52,6 +52,9 @@ struct State {
     /// `events.subscribe` is refused: no event stream.
     #[cfg(test)]
     no_events: bool,
+    /// The open event streams are to be closed.
+    #[cfg(test)]
+    end_streams: bool,
     /// `doc.set`s wait unanswered until `release_sets` (`hold_sets`).
     held: bool,
     /// `doc.set`s waiting now.
@@ -463,6 +466,15 @@ impl Store {
             "finished",
             json!({"reason": reason}),
         ));
+    }
+
+    /// The core closes every event stream; a new one can be opened.
+    pub(crate) fn end_streams(&self) {
+        self.lock().end_streams = true;
+    }
+
+    pub(crate) fn take_end_streams(&self) -> bool {
+        std::mem::take(&mut self.lock().end_streams)
     }
 
     /// `events.subscribe` is refused from now on.
