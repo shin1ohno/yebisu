@@ -32,7 +32,7 @@ const STARTED: usize = 256;
 /// They count from the last size this iPad sent: one that was on its way then
 /// is from before it.
 const LOST: u8 = 2;
-/// Lists after a return that may still tell of a size given meanwhile.
+/// Lists after a return or a key that may still tell of a size given before it.
 const BACK: u8 = LOST + 1;
 
 /// Tabs open without the computer's terminals changing, unless a host is set
@@ -67,7 +67,7 @@ pub(super) struct Keep {
     lost: u8,
     /// Another screen sized the drawn tab, which is this iPad's.
     elsewhere: bool,
-    /// The lists since the person came back that are still to come.
+    /// The lists since the person came back or typed that are still to come.
     back: u8,
     /// The size each terminal had when the session began: the first attach
     /// asks for it, so connecting changes none.
@@ -138,8 +138,9 @@ impl Workspace {
 /// The iPad's room for the drawn tab.
 pub(super) type Room = (Size, Option<ColumnMetrics>);
 
-/// Gives the drawn tab this iPad's size, and draws one that another screen
-/// sized anew. True when it was attached anew.
+/// The person is here: gives the drawn tab this iPad's size, and draws one that
+/// another screen sized anew, now or when the next lists tell of it. True when
+/// it was attached anew.
 pub(super) fn take(
     backend: &CoreBackend,
     workspace: &mut Workspace,
@@ -153,6 +154,8 @@ pub(super) fn take(
             .map(|tab| tab.id.clone());
         workspace.keep.lost = 0;
     } else if !workspace.keep.elsewhere {
+        // The lists may tell of another size only now.
+        workspace.keep.back = BACK;
         return Ok(false);
     }
     active.attach_again(backend, workspace, room)?;
@@ -203,11 +206,7 @@ pub(super) fn returned(
     if active.watching() {
         return Ok(false);
     }
-    let anew = take(backend, workspace, active, room)?;
-    if !anew {
-        workspace.keep.back = BACK;
-    }
-    Ok(anew)
+    take(backend, workspace, active, room)
 }
 
 /// Follows a changed rule, and what the host's lists say of the sizes: a tab
