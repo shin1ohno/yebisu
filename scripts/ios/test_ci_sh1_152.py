@@ -437,7 +437,7 @@ class PathFilterTests(unittest.TestCase):
             "crates/yebisu/src/mock_commands.rs", "crates/yebisu/src/mock_notifications.rs",
             "crates/yebisu/src/link.rs", "crates/yebisu/src/theme.rs", "crates/yebisu/src/board.rs", "crates/yebisu/src/i18n.rs",
             "scripts/ios/sh1-156-check.py", "crates/yebisu/src/sh1_156_qa.rs",
-            "crates/yebisu/src/input_retirement.rs", "crates/yebisu/src/native_retirement.rs",
+            "crates/yebisu/src/input_port/mod.rs", "crates/yebisu/src/input_port/drain.rs", "crates/yebisu/src/input_target/dest.rs",
             "scripts/ios/search-check.py", "scripts/ios/test_search_check.py",
         )
         self.assert_real_selectors_pass(*paths, areas={"edit-menu", "simulator-smoke"})

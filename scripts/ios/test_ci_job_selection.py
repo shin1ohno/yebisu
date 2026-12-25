@@ -356,8 +356,8 @@ class P12SelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             outputs, _ = filter_outputs("pull_request", ["crates/yebisu/src/palette/tests/support.rs"], tmp)
         self.assertEqual(outputs["p12-mutations"], "true")
-        # 50 palette::tests cases, M-F8-palette and the three input::hold_tests cases (SH1-420).
-        self.assertEqual(len(outputs["p12-cases"].split()), 54)
+        # 50 palette::tests cases and M-F8-palette.
+        self.assertEqual(len(outputs["p12-cases"].split()), 51)
         self.assertIn("M-F8-palette", outputs["p12-cases"].split())
         self.assertEqual((outputs["layout-mutations"], outputs["layout-cases"]), ("true", "l6-catalog-filter"))
 
