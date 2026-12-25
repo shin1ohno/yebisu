@@ -85,6 +85,8 @@ impl Smoke {
         cx.notify();
     }
     pub(crate) fn start_paste(&mut self, image_only: bool, cx: &mut Context<Self>) {
+        // What was said about the paste before is not about this one.
+        self.paste_notice = None;
         self.input_transition(|this| {
             if !this.paste_behind_resize(image_only, cx) {
                 this.start_paste_inner(image_only, cx);
@@ -95,7 +97,7 @@ impl Smoke {
         self.refresh_terminal_input();
         self.sync_handoff();
         let Some(stamp) = self.handoff.stamp.clone() else {
-            return;
+            return self.refuse_paste(crate::paste_notice::NO_INPUT, cx);
         };
         // One preparation at a time: cancelled workers keep their slot until exit.
         let ticket = self.handoff.core_ticket.as_ref();
@@ -215,6 +217,10 @@ impl Smoke {
                 cx.notify();
                 this.sync_handoff();
                 if this.handoff.serial != serial {
+                    // One that had gone out before is no news.
+                    if result.is_err() {
+                        this.refuse_paste(crate::clipboard_file::CANCELLED, cx);
+                    }
                     return;
                 }
                 this.handoff.preparing = false;
