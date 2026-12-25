@@ -139,8 +139,11 @@ fn closing_a_marked_field_drops_its_late_commit_and_types_on(cx: &mut TestAppCon
     }
     let (mut desk, _root) = path_field(cx);
     desk.mark("変😀中");
-    desk.update(|this, window, cx| this.end_settings_modal(window, cx));
-    desk.insert("変😀中");
+    desk.update(|this, window, cx| {
+        this.end_settings_modal(window, cx);
+        // Before UIKit heard that the field is gone.
+        this.replace_text_in_range(None, "変😀中", window, cx);
+    });
     desk.press("f");
     desk.insert("resh");
     assert_eq!(desk.received().concat(), "w1:p1:fw1:p1:resh");
