@@ -80,7 +80,7 @@ It makes its own Simulator and deletes it, and it starts its own SSH servers on 
 | `surface` | What the scenario is about, for the table: `terminal`, `find`, `palette`, `search` (of the sidebar), `hosts` (Add host), `new-space`, `forward`, `rename`, `settings` |
 | `host` | `herdr2` (default) or `herdr1`. Find, popups and a focus moved from outside exist on Herdr 1 only |
 | `start` | The tab that is on the screen: `A` (default) or `B` |
-| `pace` | `person` (default): seven keys a second, each held 60 ms; after a touch the scenario goes on when the app shows its effect. `fast`: every key right after the last, and nobody waits for anything |
+| `pace` | `person` (default): seven keys a second, each held 60 ms; `pauses` in `results.json` says how much longer the pauses really were; after a touch the scenario goes on when the app shows its effect. `fast`: every key right after the last, and nobody waits for anything |
 | `steps` | What happens, in order |
 | `expect` | What has to be true at the end |
 

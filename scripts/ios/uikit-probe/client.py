@@ -116,6 +116,8 @@ class HidTyper:
         self.process = subprocess.Popen([str(tool), udid], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
         self.banner, self.pending = [], b""
+        # How much longer than asked each pause between two events was, in milliseconds.
+        self.late = []
         while True:
             line = self._line(60)
             self.banner.append(line)
@@ -143,8 +145,19 @@ class HidTyper:
         self.process.stdin.flush()
         for line in lines:
             answer = self._line(20)
-            if answer != "ok":
+            word, _, slept = answer.partition(" ")
+            if word != "ok":
                 raise ProbeError(f"simkeys {line}: {answer}")
+            if slept:
+                self.late.append(int(slept) - int(line.split()[1]))
+
+    def pauses(self):
+        """In words, how exact the timing of the keys was."""
+        late = sorted(self.late)
+        if not late:
+            return "no pauses"
+        return (f"{len(late)} pauses, too long by {late[len(late) // 2]} ms in the middle, "
+                f"{late[len(late) * 95 // 100]} ms at 95 %, {late[-1]} ms at worst")
 
     def key(self, name, mods=()):
         held = [MODIFIERS[mod] for mod in mods]

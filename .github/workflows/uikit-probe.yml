@@ -44,7 +44,7 @@ jobs:
         env:
           # One job does not hold every group (scenarios.GROUPS): a push records what the input core needs next.
           PHASES: >-
-            ${{ inputs.phases || 'hid:echoes' }}
+            ${{ inputs.phases || 'hid:returning' }}
         run: python3 -u scripts/guarded.py python3 -u scripts/ios/uikit-probe/run.py --minutes 39 --phases "$PHASES"
       - name: Upload the recordings
         if: always()

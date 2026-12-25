@@ -27,6 +27,20 @@ def start(name="hid/E2.ja.return"):
             ("scenario.ready", {"mode": {"identifier": "ja_JP-Romaji@sw=QWERTY-Japanese;hw=Automatic"}})]
 
 
+class PausesTests(unittest.TestCase):
+    def test_a_pause_that_was_too_long_is_told(self):
+        typer = client.HidTyper.__new__(client.HidTyper)
+        typer.late = []
+        self.assertEqual(typer.pauses(), "no pauses")
+        typer.late = [130, 2, 1]
+        self.assertEqual(typer.pauses(),
+                         "3 pauses, too long by 2 ms in the middle, 130 ms at 95 %, 130 ms at worst")
+
+    def test_a_pause_between_keys_is_no_key(self):
+        self.assertEqual(run.Play.keys("sa,%160,return"), ["s", "a", "%160", "return"])
+        self.assertEqual(client.HidTyper._events(["a", "%160"], []), ["down 4", "up 4", "sleep 160"])
+
+
 class ReportTests(unittest.TestCase):
     def render(self, *events, **options):
         with tempfile.TemporaryDirectory() as folder:

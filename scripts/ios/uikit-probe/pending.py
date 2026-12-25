@@ -126,6 +126,19 @@ def places_with_echo():
     return found
 
 
+def returning():
+    """E31, E32. The word comes back when it is ended in the last 60 ms before its candidate refresh, which is due some
+    440 ms after the last letter (E29). A key that waits for the view to be quiet hits that moment often, so E31 is
+    just words and Returns. In E32 the place changes about then."""
+    found = [(f"E31.ja.{echo}.{turn}", JA, f"@consume:ends @echo:{echo} " + "k a return s i return " * 4)
+             for turn in range(1, 6) for echo in ("takes", "drops", "dropsAndTells")]
+    found += [(f"E32.ja.{pause}.{echo}.{turn}", JA,
+               f"@echo:{echo} @arm:pressBegan.after#4:leave:after.{pause} @fast:sasi @wait:1300 k a return")
+              for turn in (1, 2, 3) for pause in range(370, 431, 10) for echo in ("takes", "dropsAndTells")]
+    return found
+
+
+RETURNING = returning()
 ECHOES = echoes() + places_with_echo()
 KEPT = [scenario for mode in (JA, PINYIN) for scenario in kept(mode)]
 RETURNS = [scenario for mode in (JA, PINYIN) for scenario in returns(mode)]

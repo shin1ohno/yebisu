@@ -267,6 +267,7 @@ class Bench:
 
     def finish(self):
         if "hid" in self.typers:
+            say("simkeys", self.typers["hid"].pauses())
             self.typers["hid"].close()
         if self.xctest and self.xctest.poll() is None:
             try:
