@@ -12,6 +12,7 @@ mod desk;
 mod dictation;
 mod drafts;
 mod editor;
+mod history;
 mod outbox;
 mod reader;
 mod template;
@@ -25,6 +26,7 @@ pub use desk::{Desk, Outgoing, ReturnMemory};
 pub use dictation::{DictateFailure, Dictating, DictationId, Transcript, choose_locale, joiner};
 pub use drafts::{Draft, DraftKey, Drafts, MAX_DRAFTS};
 pub use editor::{EditKey, Editor};
+pub use history::MAX_UNDO_STEPS;
 pub use outbox::{
     CANCEL_WAIT_MS, Outbox, PASTE_WAIT_MS, Phase, RETURN_DELAY_MS, Report, SendFailure, SendId,
     Sent, Step, TARGET_WAIT_MS, Target, upload_limit_ms,
@@ -74,6 +76,10 @@ pub enum Msg {
     },
     /// Text from the clipboard.
     Paste(String),
+    /// Takes the last change of the text back.
+    Undo,
+    /// Makes the change again that Undo took back.
+    Redo,
     /// The Photo button.
     PickPhotos,
     /// The Screenshot button.
@@ -230,6 +236,9 @@ pub struct Composer {
     transcript: Transcript,
     next_dictation: DictationId,
     failure: Option<SendFailure>,
+    /// The failure of a message that is gone from here, and where in the
+    /// changes it went: Undo brings both back, or none.
+    gone: Option<(SendFailure, u64)>,
     notice: Option<Notice>,
     stage: Stage,
 }
@@ -243,12 +252,10 @@ impl Composer {
         image_room: usize,
         number: u64,
     ) -> Result<Self> {
-        let mut editor = Editor::default();
-        editor.replace(None, &draft.text)?;
         Ok(Self {
             key,
             agent,
-            editor,
+            editor: Editor::with_text(&draft.text)?,
             photos: draft.attachments,
             image_room,
             press_return: draft.press_return,
@@ -260,6 +267,7 @@ impl Composer {
                 take: 0,
             },
             failure: draft.failure,
+            gone: None,
             notice: None,
             stage: Stage::Open,
         })
@@ -338,6 +346,7 @@ impl Composer {
         if !quiet {
             self.notice = None;
         }
+        let steps = matches!(msg, Msg::Undo | Msg::Redo);
         if let Err(error) = self.apply(msg, &mut effects) {
             self.notice = Some(Notice::Refused(error));
         }
@@ -351,9 +360,20 @@ impl Composer {
         if waited && self.complete().is_ok() {
             self.notice = None;
         }
+        let position = self.editor.position();
+        if steps
+            && let Some((failure, gone)) = self.gone
+            && position < gone
+        {
+            // Before the old message went, it is here again.
+            self.failure = Some(failure);
+        }
         // With the old message gone, a new one was never sent.
-        if self.editor.text().is_empty() && self.photos.is_empty() {
-            self.failure = None;
+        if self.editor.text().is_empty()
+            && self.photos.is_empty()
+            && let Some(failure) = self.failure.take()
+        {
+            self.gone = Some((failure, position));
         }
         effects
     }
@@ -390,6 +410,14 @@ impl Composer {
                     self.editor.paste(&text)?;
                     self.end_dictation(effects);
                 }
+            }
+            Msg::Undo => {
+                self.end_dictation(effects);
+                self.editor.undo();
+            }
+            Msg::Redo => {
+                self.end_dictation(effects);
+                self.editor.redo();
             }
             Msg::PickPhotos => effects.push(self.pick(false)?),
             Msg::PickScreenshot => effects.push(self.pick(true)?),

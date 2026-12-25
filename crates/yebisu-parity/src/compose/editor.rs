@@ -1,5 +1,10 @@
 //! The message's text, with UTF-16 offsets as UIKit and browsers count them.
-use super::{MAX_TEXT_BYTES, clean, clean::keeps_some, joiner};
+use super::{
+    MAX_TEXT_BYTES, clean,
+    clean::keeps_some,
+    history::{Cause, History},
+    joiner,
+};
 use crate::{Error, Result};
 use std::ops::Range;
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -56,6 +61,7 @@ pub struct Editor {
     reversed: bool,
     /// Can be empty while the recognizer takes back its first words.
     provisional: Option<Range<usize>>,
+    history: History,
 }
 
 /// One replacement, in UTF-16 units.
@@ -121,6 +127,14 @@ fn too_large() -> Error {
 }
 
 impl Editor {
+    /// An editor that begins with `text`: Undo does not go back before it.
+    pub fn with_text(text: &str) -> Result<Self> {
+        let mut editor = Self::default();
+        editor.replace(None, text)?;
+        editor.history = History::default();
+        Ok(editor)
+    }
+
     /// The whole text, with marked and dictated text in it.
     pub fn text(&self) -> &str {
         &self.text
@@ -169,11 +183,22 @@ impl Editor {
     /// selection. This is typing and the commit of an IME. Text with only
     /// control characters changes nothing.
     pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) -> Result<()> {
+        let one = text.chars().nth(1).is_none();
+        let caret = self.bytes(&self.place(range.clone())).is_empty();
+        let cause = match self.marked {
+            Some(_) => Cause::More,
+            None if one && caret => Cause::Typed,
+            None => Cause::Whole,
+        };
+        self.put(range, text, cause)
+    }
+
+    fn put(&mut self, range: Option<Range<usize>>, text: &str, cause: Cause) -> Result<()> {
         if !self.changes(range.as_ref(), text) {
             return Ok(());
         }
         let new = admit(text)?;
-        let change = self.apply(self.bytes(&self.place(range)), &new)?;
+        let change = self.apply(self.bytes(&self.place(range)), &new, cause)?;
         self.provisional = None;
         match self.marked.take() {
             // The IME goes on: the caret stays in its text.
@@ -205,7 +230,11 @@ impl Editor {
             return Ok(());
         }
         let new = admit(text)?;
-        let change = self.apply(self.bytes(&self.place(range)), &new)?;
+        let cause = match self.marked {
+            Some(_) => Cause::More,
+            None => Cause::Whole,
+        };
+        let change = self.apply(self.bytes(&self.place(range)), &new, cause)?;
         self.marked = (change.start < change.new_end).then_some(change.start..change.new_end);
         self.provisional = None;
         self.caret(change.new_end);
@@ -232,7 +261,7 @@ impl Editor {
             None => self.selected.clone(),
         };
         let marked = self.marked.take();
-        let pasted = self.replace(Some(range), text);
+        let pasted = self.put(Some(range), text, Cause::Whole);
         if pasted.is_err() {
             self.marked = marked;
         }
@@ -326,7 +355,11 @@ impl Editor {
                 joiner(words.chars().next_back(), after)
             )
         };
-        let change = self.apply(bytes, &new)?;
+        let cause = match self.provisional {
+            Some(_) => Cause::More,
+            None => Cause::Whole,
+        };
+        let change = self.apply(bytes, &new, cause)?;
         self.marked = None;
         self.provisional = Some(change.start..change.new_end);
         if follows {
@@ -343,6 +376,40 @@ impl Editor {
         self.provisional = None;
     }
 
+    /// Takes the last change back; false when there is none. A word that was
+    /// typed, a composition of an IME and a dictation are one change each.
+    /// While the IME composes, its keys are its own and nothing changes.
+    pub fn undo(&mut self) -> bool {
+        if self.marked.is_some() {
+            return false;
+        }
+        let Some((selected, reversed)) = self.history.undo(&mut self.text) else {
+            return false;
+        };
+        self.provisional = None;
+        (self.selected, self.reversed) = (selected, reversed);
+        true
+    }
+
+    /// Makes the change again that `undo` took back last; false when there is
+    /// none, or when the text was changed since.
+    pub fn redo(&mut self) -> bool {
+        if self.marked.is_some() {
+            return false;
+        }
+        let Some(end) = self.history.redo(&mut self.text) else {
+            return false;
+        };
+        self.provisional = None;
+        self.caret(self.offset(end));
+        true
+    }
+
+    /// Where this text is among the changes: smaller after `undo`.
+    pub(super) fn position(&self) -> u64 {
+        self.history.position()
+    }
+
     /// Where text without a range goes.
     fn place(&self, range: Option<Range<usize>>) -> Range<usize> {
         range
@@ -351,10 +418,13 @@ impl Editor {
     }
 
     /// Replaces bytes of the text, or changes nothing when it gets too long.
-    fn apply(&mut self, bytes: Range<usize>, new: &str) -> Result<Change> {
+    fn apply(&mut self, bytes: Range<usize>, new: &str, cause: Cause) -> Result<Change> {
         if self.text.len() - bytes.len() + new.len() > MAX_TEXT_BYTES {
             return Err(too_large());
         }
+        let selected = (self.selected.clone(), self.reversed);
+        self.history
+            .record(&self.text, bytes.clone(), new, cause, selected);
         let start = self.offset(bytes.start);
         let old_end = start + units(&self.text[bytes.clone()]);
         self.text.replace_range(bytes, new);
@@ -369,8 +439,12 @@ impl Editor {
         if bytes.is_empty() {
             return;
         }
+        let cause = match self.marked {
+            Some(_) => Cause::More,
+            None => Cause::Removed,
+        };
         // Text that gets shorter is never refused.
-        if let Ok(change) = self.apply(bytes, "") {
+        if let Ok(change) = self.apply(bytes, "", cause) {
             self.marked = self.marked.take().and_then(|mark| change.moved_mark(&mark));
             self.provisional = None;
             self.caret(change.start);
@@ -384,7 +458,12 @@ impl Editor {
 
     fn select_bytes(&mut self, bytes: Range<usize>, reversed: bool) {
         self.reversed = reversed && !bytes.is_empty();
-        self.selected = self.offset(bytes.start)..self.offset(bytes.end);
+        let to = self.offset(bytes.start)..self.offset(bytes.end);
+        // UIKit also tells where the caret is already.
+        if to != self.selected {
+            self.history.moved();
+        }
+        self.selected = to;
         let selected = &self.selected;
         self.marked = self
             .marked
