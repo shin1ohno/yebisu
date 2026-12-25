@@ -11,7 +11,7 @@
 use super::field_paint::{FieldPaint, border};
 use crate::{
     hosts::ssh_options::MAX_OPTIONS_BYTES,
-    input::Input,
+    input::{Input, LineEdit},
     shell::style::{color, metric, radius},
 };
 use gpui::{prelude::*, *};
@@ -173,6 +173,18 @@ impl OptionsField {
         if !self.accepts_text_input(window, cx) || self.input.marked.is_some() {
             return;
         }
+        if let Some(edit) = self.input.line_edit(&event.keystroke) {
+            match edit {
+                LineEdit::Caret(at) => self.input.selected = at..at,
+                LineEdit::Delete(range) if range.is_empty() => {}
+                LineEdit::Delete(range) => self.edit(Some(range), "", false, None, window, cx),
+            }
+            window.notify_text_input_changed(&self.focus);
+            cx.notify();
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         let key = event.keystroke.key.as_str();
         let platform = event.keystroke.modifiers.platform;
         let mut range = self.input.selected.clone();
@@ -230,6 +242,11 @@ impl OptionsField {
     /// An IME composition is open: Escape cancels it first.
     pub(super) fn composing(&self) -> bool {
         self.input.marked.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
     /// The field takes typed text: it has the focus and no job runs.

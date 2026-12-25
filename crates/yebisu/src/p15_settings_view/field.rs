@@ -1,7 +1,7 @@
 //! A local, single-line path input with retired callbacks fenced at the field.
 use crate::{
     app::Smoke,
-    input::Input,
+    input::{Input, LineEdit},
     shell::style::{color, metric, radius, text, tint},
 };
 use gpui::{prelude::*, *};
@@ -166,6 +166,18 @@ impl PathField {
                 cx.stop_propagation();
                 window.prevent_default();
             }
+            return;
+        }
+        if let Some(edit) = self.input.line_edit(&event.keystroke) {
+            match edit {
+                LineEdit::Caret(at) => self.input.selected = at..at,
+                LineEdit::Delete(range) if range.is_empty() => {}
+                LineEdit::Delete(range) => self.edit(Some(range), "", false, None, window, cx),
+            }
+            window.notify_text_input_changed(&self.focus);
+            cx.notify();
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         let mut range = self.input.selected.clone();

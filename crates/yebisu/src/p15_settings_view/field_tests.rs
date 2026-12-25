@@ -230,3 +230,12 @@ fn issue_403_selected_text_stays_readable_in_the_path_field(cx: &mut TestAppCont
         cx,
     );
 }
+
+#[gpui::test]
+fn issue_196_the_path_field_edits_with_control_chords(cx: &mut TestAppContext) {
+    crate::input::tests::line_edit::check_field(
+        cx,
+        |cx| PathField::new(None, cx),
+        |field| field.focus.clone(),
+    );
+}

@@ -2,7 +2,11 @@
 //! while it is the search field. Once retired it stays GPUI's platform input
 //! handler until the next draw; only then, behind the terminal's own guards,
 //! does it hand callbacks to the terminal input path.
-use crate::{app::Smoke, input::Input, terminal_painter::TerminalPainter};
+use crate::{
+    app::Smoke,
+    input::{Input, LineEdit},
+    terminal_painter::TerminalPainter,
+};
 use gpui::{prelude::*, *};
 use sheprd_client::scrollback::MAX_SEARCH_QUERY_BYTES;
 use std::ops::Range;
@@ -183,6 +187,17 @@ impl Field {
                     self.changed(window, cx);
                 }
             }
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        if let Some(edit) = self.input.line_edit(&event.keystroke) {
+            match edit {
+                LineEdit::Caret(at) => self.input.selected = at..at,
+                LineEdit::Delete(range) if range.is_empty() => {}
+                LineEdit::Delete(range) => self.replace(Some(range), "", false, None, window, cx),
+            }
+            self.changed(window, cx);
             cx.stop_propagation();
             window.prevent_default();
             return;

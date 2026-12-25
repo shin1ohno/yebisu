@@ -30,12 +30,19 @@ impl Smoke {
         let owner = window.window_handle();
         let view = cx.entity().downgrade();
         self.settings_shortcut = Some(cx.intercept_keystrokes(move |event, window, app| {
-            if window.window_handle() != owner
-                || !crate::terminal_controls::is_settings_shortcut(&event.keystroke)
-            {
+            if window.window_handle() != owner {
                 return;
             }
+            let shortcut = crate::terminal_controls::is_settings_shortcut(&event.keystroke);
             let _ = view.update(app, |this, cx| {
+                if !shortcut {
+                    // The Host field is no element of its own to hear keys.
+                    if this.host_field_line_edit(&event.keystroke, window, cx) {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                    }
+                    return;
+                }
                 // If the terminal owns the key path, its handler opens Settings once.
                 let terminal_receives_key = this.terminal.open
                     && this.shell.fit.too_small.is_none()
