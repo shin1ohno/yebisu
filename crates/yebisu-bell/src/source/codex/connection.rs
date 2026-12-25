@@ -17,13 +17,7 @@ use super::{
 };
 use crate::source::{HandOff, SourceEvent};
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    future::poll_fn,
-    pin::Pin,
-    task::Poll,
-    time::Duration,
-};
+use std::{collections::HashMap, future::poll_fn, pin::Pin, task::Poll, time::Duration};
 use tokio::{
     sync::mpsc,
     task::JoinSet,
@@ -306,7 +300,9 @@ impl Connection {
             return Ok(());
         }
         let about = self.threads.get(thread);
-        let changes = about.and_then(|thread| thread.change(&request.item)).cloned();
+        let changes = about
+            .and_then(|thread| thread.change(&request.item))
+            .cloned();
         let home = about.map(|thread| thread.home.clone()).unwrap_or_default();
         let question = Question {
             id: raw.id.clone(),
@@ -501,7 +497,8 @@ impl Connection {
     async fn close_thread(&mut self, thread: &str) {
         self.end_where(Closed::Withdrawn, |question| question.thread == thread)
             .await;
-        self.questions.retain(|_, question| question.thread != thread);
+        self.questions
+            .retain(|_, question| question.thread != thread);
     }
 
     /// Ends the questions that `over` picks, for every device.
