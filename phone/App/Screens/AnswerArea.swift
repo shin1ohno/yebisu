@@ -34,6 +34,8 @@ struct AnswerArea: View {
                 wideButton(Strings.retry, retry)
             case .terminalOnly:
                 StatusLine(tone: .caution, title: Strings.answerAtTerminal, detail: Strings.terminalOnly)
+            case .hostNotice:
+                StatusLine(tone: .caution, title: Strings.nothingToAnswer, detail: Strings.hostNotice)
             case .hostUnreachable:
                 if let report = page.report { ReportLine(report: report) } else {
                     StatusLine(tone: .caution, title: Strings.cannotAnswerNow, detail: Strings.hostAway)
@@ -46,7 +48,11 @@ struct AnswerArea: View {
                 wideButton(Strings.refreshNow) { Task { await state.refresh() } }
             case let .ended(reason):
                 if let report = page.report { ReportLine(report: report) } else {
-                    StatusLine(tone: .caution, title: reason.words, detail: Strings.questionOver)
+                    let isNotice = page.card?.isHostNotice == true
+                    StatusLine(
+                        tone: .caution, title: reason.words(about: page.card),
+                        detail: isNotice ? Strings.noticeOver : Strings.questionOver
+                    )
                 }
             }
         }

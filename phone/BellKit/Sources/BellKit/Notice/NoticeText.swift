@@ -6,7 +6,7 @@ enum NoticeText {
     /// For a push that was sent to be silent: nobody waits because of it.
     static let quietCoverBody = "エージェントの状態が変わりました"
 
-    static func title(_ card: Card) -> String { title(card.kind, card.title) }
+    static func title(_ card: Card) -> String { card.isHostNotice ? HostNotice.title : title(card.kind, card.title) }
 
     private static func title(_ kind: Card.Kind, _ title: String) -> String {
         let label = switch kind {

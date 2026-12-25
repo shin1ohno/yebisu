@@ -59,6 +59,14 @@ struct ChangesTests {
         }
     }
 
+    /// An older host does not say whether it left something out.
+    @Test func aScreenSaysThatItIsAPartOfALargerOne() throws {
+        let screen = { (more: String) throws -> TermScreen in try decode(#"{"rev":1,"columns":9,"rows":[]\#(more)}"#) }
+        #expect(try screen(#","cut":true"#).cut)
+        #expect(try !screen(#","cut":false"#).cut)
+        #expect(try !screen("").cut)
+    }
+
     @Test func aJoinedEmojiStaysWholeOnAScreen() throws {
         let screen: TermScreen = try decode(#"{"rev":1,"columns":9,"rows":[[{"text":"👩‍💻\u202e\u200b"}]]}"#)
         #expect(screen.rows[0][0].text == "👩‍💻\u{FFFD}\u{FFFD}")

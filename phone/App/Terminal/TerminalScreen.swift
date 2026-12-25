@@ -116,6 +116,10 @@ struct TerminalScreen: View {
                 }
                 .accessibilityIdentifier("terminal.question")
             }
+            if session?.screen?.cut == true {
+                strip(Strings.cutScreen, image: "scissors")
+                    .accessibilityIdentifier("terminal.cut")
+            }
         }
     }
 
@@ -125,10 +129,12 @@ struct TerminalScreen: View {
         return state.inbox.open.filter { asked.contains($0.question) && $0.isAnswerable }
     }
 
-    private func strip(_ text: String, image: String, button: String, action: @escaping @MainActor () -> Void) -> some View {
+    private func strip(
+        _ text: String, image: String, button: String? = nil, action: @escaping @MainActor () -> Void = {}
+    ) -> some View {
         HStack(spacing: 8) {
             Label(text, systemImage: image).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
-            Button(button, action: action).font(.footnote.weight(.semibold)).buttonStyle(.bordered)
+            if let button { Button(button, action: action).font(.footnote.weight(.semibold)).buttonStyle(.bordered) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

@@ -16,6 +16,8 @@ extension Card {
     public var heading: String { NoticeText.title(self) }
     /// Which agent asks, and where it runs.
     public var asker: String { NoticeText.subtitle(agent: agent, place: place, hostName: hostName) }
+    /// The name of a page about it.
+    public var pageName: String { isHostNotice ? "お知らせ" : kind.label }
 }
 
 extension Brief {
@@ -26,6 +28,8 @@ extension Brief {
 extension ClosedReason {
     /// How the question ended.
     public var words: String { NoticeText.ended(self) }
+    /// The same for what was on this card.
+    public func words(about card: Card?) -> String { card?.isHostNotice == true ? HostNotice.over : words }
 }
 
 /// How long ago something was, in the few characters a list has room for.

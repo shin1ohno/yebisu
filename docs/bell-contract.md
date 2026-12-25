@@ -471,7 +471,8 @@ when nothing else is left, which is room for some thousand lines. Lines of satel
 MiB; they stay there and come later. When the reserve is in use, and again when it is used up, the origin tells the
 devices once with a card of its own: agent `yebisu-bell`, `kind` `text`, no answer. It is the only card that may be shown
 before its `wait` line is written, which has the source `ask_test`, so the report leaves it out. It ends as soon as there
-is room again.
+is room again. No agent asks and no terminal waits there, so the devices name it a notice of the host and do not send
+anybody to a terminal.
 
 A new run first ends what an earlier one left open: a `committed` without a result gets `handed_over` and
 `answer_decided` with `unknown`, and every open `wait` its `resolved`. All attempts of a push carry the same number. A

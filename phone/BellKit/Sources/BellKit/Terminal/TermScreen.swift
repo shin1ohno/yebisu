@@ -13,6 +13,8 @@ public struct TermScreen: Decodable, Hashable, Sendable {
     public var rev: UInt64
     public var columns: Int
     public var rows: [[Run]]
+    /// The terminal has more than the host sent.
+    public var cut: Bool
 
     public struct Run: Decodable, Hashable, Sendable {
         public var text: String
@@ -66,12 +68,13 @@ public struct TermScreen: Decodable, Hashable, Sendable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case rev, columns, rows }
+    private enum CodingKeys: String, CodingKey { case rev, columns, rows, cut }
 
-    public init(rev: UInt64 = 0, columns: Int, rows: [[Run]]) {
+    public init(rev: UInt64 = 0, columns: Int, rows: [[Run]], cut: Bool = false) {
         self.rev = rev
         self.columns = columns
         self.rows = rows
+        self.cut = cut
     }
 
     public init(from decoder: Decoder) throws {
@@ -79,6 +82,7 @@ public struct TermScreen: Decodable, Hashable, Sendable {
         rev = try c.decode(UInt64.self, forKey: .rev)
         columns = try c.decode(Int.self, forKey: .columns)
         rows = try c.decode([[Run]].self, forKey: .rows)
+        cut = try c.decodeIfPresent(Bool.self, forKey: .cut) ?? false
         guard (0...Self.maxColumns).contains(columns), rows.count <= Self.maxRows,
               rows.reduce(0, { $0 + $1.count }) <= Self.maxRuns
         else { throw BellError.size("screen") }

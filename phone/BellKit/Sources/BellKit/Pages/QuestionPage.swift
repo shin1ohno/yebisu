@@ -22,6 +22,8 @@ public struct QuestionPage: Hashable, Sendable {
         case unknown
         case open(Offers)
         case terminalOnly
+        /// The host speaks for itself, and there is nothing to answer.
+        case hostNotice
         /// Its host is out of reach, and with it the agent.
         case hostUnreachable
         case sending
@@ -89,7 +91,7 @@ public struct QuestionPage: Hashable, Sendable {
         guard let card else { return .loading }
         if card.hasExpired(hubNowMs: hubNowMs) { return .ended(.expired) }
         if isAbout, let report, report.end != .undecided, !report.mayAnswerAgain { return .refused }
-        guard card.isAnswerable else { return .terminalOnly }
+        guard card.isAnswerable else { return card.isHostNotice ? .hostNotice : .terminalOnly }
         return .open(Offers.of(card, on: .app))
     }
 }

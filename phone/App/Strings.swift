@@ -115,6 +115,9 @@ enum Strings {
     static let hostAway = "エージェントのホストに接続できません。つながると回答できます。"
     static let terminalOnly = "この質問はアプリから回答できません。端末で回答してください。"
     static let questionOver = "この質問にはもう回答できません。"
+    static let nothingToAnswer = "回答は必要ありません"
+    static let hostNotice = "エージェントからの質問ではありません。ホストの状態が元に戻ると、自動で終了します。"
+    static let noticeOver = "対応は必要ありません。"
     static let addedLine = "追加"
     static let removedLine = "削除"
 
@@ -290,6 +293,9 @@ enum Strings {
     static let copy = "コピー"
     static let selectAll = "すべて選択"
     static let showQuestion = "質問を見る"
+
+    /// The host leaves out what stands above or to the right of what it sends.
+    static let cutScreen = "画面が大きいため、上端か右端を省略しています。全体はホストの端末で確認してください。"
 
     static func openQuestions(_ count: Int) -> String { "回答待ちの質問が\(count)件あります。回答は質問の画面から送ってください。" }
 
