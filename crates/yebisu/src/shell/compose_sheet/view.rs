@@ -99,7 +99,7 @@ impl Smoke {
             rest += CARD + metric::SMALL_INSET;
         }
         let rows = rows_in(available.size.height.into(), rest);
-        field.update(cx, |field, _| field.room = rows);
+        field.update(cx, |field, _| field.set_room(rows));
         let width = sheet_width(available.size.width.into());
         let bottom = window.viewport_size().height - available.bottom() + px(BOTTOM_GAP);
         let panel = div()

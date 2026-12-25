@@ -72,6 +72,28 @@ fn every_button_stays_on_the_screen_above_the_keyboard(cx: &mut TestAppContext) 
     }
 }
 
+/// The keyboard comes up under a long message, and goes down again.
+#[gpui::test]
+fn the_caret_stays_in_view_when_the_keyboard_comes_up(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let field = open(&view, cx);
+    type_text(&view, cx, &"a line of text\n".repeat(11));
+    for height in [380., 1000., 500., 340.] {
+        cx.simulate_resize(size(px(1200.), px(height)));
+        cx.run_until_parked();
+        let caret = cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                let end = field.composer().editor().len_utf16();
+                field
+                    .bounds_for_range(end..end, Bounds::default(), window, cx)
+                    .unwrap_or_else(|| panic!("not painted"))
+            })
+        });
+        let shown = bounds(cx, "compose-text");
+        assert_eq!(caret.intersect(&shown), caret, "{height}");
+    }
+}
+
 /// In a compact window the button is an icon. While photos go to the host a
 /// tap on it stops them, so it must not look like the way to a new message.
 #[gpui::test]
