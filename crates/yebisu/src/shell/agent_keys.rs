@@ -168,7 +168,7 @@ impl Smoke {
                     .top(px(metric::TIGHT_GAP))
                     .debug_selector(move || format!("agent-number-{number}"))
                     .px(px(metric::TIGHT_GAP))
-                    .rounded(px(radius::CONTROL))
+                    .rounded(radius::of(radius::CONTROL))
                     .bg(rgb(color::ACCENT))
                     .text_points(text::SMALL)
                     .text_color(rgb(color::BACKGROUND))

@@ -1,6 +1,6 @@
 //! Commands that go to another agent or space by its place in the sidebar:
 //! the host's `focus_agent`, `next_agent`, `switch_workspace` and the like,
-//! and Option-Command-1 to 9 for the agents as AGENTS lists them (#891).
+//! and Option-Command-1 to 9 for the agents as the sidebar lists them (#891).
 //! They need every host's rows, so they are outside the catalog, which knows
 //! one terminal.
 use super::{

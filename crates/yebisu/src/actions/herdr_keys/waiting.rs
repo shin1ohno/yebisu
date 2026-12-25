@@ -61,7 +61,7 @@ impl Smoke {
                 .aria_label(label.clone())
                 .flex_none()
                 .px(px(metric::SMALL_INSET))
-                .rounded(px(radius::CONTROL))
+                .rounded(radius::of(radius::CONTROL))
                 .bg(rgb(color::RAISED))
                 .text_color(rgb(color::TEXT))
                 .child(label)

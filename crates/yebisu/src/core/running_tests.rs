@@ -79,6 +79,7 @@ fn issue_679_vim_is_known_until_a_list_shows_another_program() -> Outcome {
             "foreground": {"pid": 9, "name": name, "argv": [name]}}))
     };
     let mailbox = crate::core::status::StatusMailbox::default();
+    let note = |list: &[Terminal]| mailbox.note(std::time::Instant::now(), list, ("", ""));
     for (name, vim) in [
         ("/opt/homebrew/bin/nvim", true),
         ("-zsh", false),
@@ -86,16 +87,16 @@ fn issue_679_vim_is_known_until_a_list_shows_another_program() -> Outcome {
         ("vimtutor", false),
         ("vim.exe", true),
     ] {
-        mailbox.note(&[running(name)?]);
+        note(&[running(name)?]);
         assert_eq!(mailbox.runs_vim("t1"), vim, "{name}");
         assert!(!mailbox.runs_vim("t2"), "another terminal");
     }
-    mailbox.note(&[terminal(json!({"state": "finished", "argv": ["vim"]}))?]);
+    note(&[terminal(json!({"state": "finished", "argv": ["vim"]}))?]);
     assert!(!mailbox.runs_vim("t1"), "it ended");
-    mailbox.note(&[running("vim")?]);
-    mailbox.note(&[]);
+    note(&[running("vim")?]);
+    note(&[]);
     assert!(!mailbox.runs_vim("t1"), "it is gone");
-    mailbox.note(&[running("vim")?]);
+    note(&[running("vim")?]);
     mailbox.clear();
     assert!(!mailbox.runs_vim("t1"), "nobody can say");
     Ok(())

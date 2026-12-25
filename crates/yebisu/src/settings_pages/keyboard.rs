@@ -69,7 +69,7 @@ pub(crate) fn shortcut_rows_in_context(
     });
     rows.push(ShortcutRow {
         command_id: None,
-        label: "Go to agent 1–9, as AGENTS lists them (hold ⌥ to see the numbers)".into(),
+        label: "Go to agent 1–9, as the sidebar lists them (hold ⌥ to see the numbers)".into(),
         shortcuts: vec![crate::shell::agent_keys::SHORTCUTS.into()],
         available: true,
         reason: None,
