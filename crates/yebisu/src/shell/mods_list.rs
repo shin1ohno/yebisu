@@ -63,6 +63,18 @@ impl Smoke {
         let line = state_line(&entry, fits);
         let ModEntry { id, label, off, .. } = entry;
         let verb = if entry.shown { "Close" } else { "Open" };
+        let windows = self.mod_has_closed_windows(&id).then(|| {
+            let id = id.clone();
+            button(
+                ("shell-mods-windows", index),
+                "Show window",
+                format!("Show the closed window of {label}"),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.reopen_mod_windows(&id, cx);
+            }))
+        });
         let (toggled, switched, retried) = (id.clone(), id.clone(), id);
         let (words, switch) = if off {
             ("Turn on", format!("Turn on {label}"))
@@ -116,6 +128,7 @@ impl Smoke {
             .text_points(text::NAME)
             .child(open)
             .children(retry)
+            .children(windows)
             .child(switch)
             .into_any_element()
     }

@@ -44,8 +44,8 @@ pub(crate) struct ModWindows {
     /// The last one is on top.
     open: Vec<Open>,
     places: BTreeMap<Key, Place>,
-    /// Closed by the person. The mod opens one again by leaving it out of a
-    /// publication and publishing it anew.
+    /// Closed by the person, the last closed last. A mod cannot open one
+    /// again: it stays closed until the person asks for it in the Mods list.
     closed: Vec<Key>,
     drag: Option<(Key, Drag)>,
     /// The scenes `open` is of, by copy.
@@ -181,7 +181,6 @@ impl ModWindows {
             return;
         }
         let named = |key: &Key| scene.windows.iter().any(|window| window.id == key.1);
-        self.closed.retain(|key| key.0 != *copy || named(key));
         self.keep(|key| key.0 != *copy || named(key));
         for window in &scene.windows {
             let key = (copy.clone(), window.id.clone());
@@ -208,8 +207,24 @@ impl ModWindows {
 
     fn close(&mut self, key: &Key) {
         self.keep(|open| open != key);
+        if self.closed.len() == PLACES {
+            self.closed.remove(0);
+        }
         self.closed.push(key.clone());
         self.drag = None;
+    }
+
+    /// Whether the person closed a window that this mod still publishes.
+    fn has_closed(&self, Showing { copy, scene, .. }: &Showing) -> bool {
+        let mut windows = scene.windows.iter();
+        windows.any(|window| self.closed.contains(&(copy.clone(), window.id.clone())))
+    }
+
+    /// The person wants the windows this mod publishes back.
+    fn reopen(&mut self, Showing { copy, scene, .. }: &Showing) {
+        let named = |id: &str| scene.windows.iter().any(|window| window.id == id);
+        self.closed.retain(|key| key.0 != *copy || !named(&key.1));
+        self.scenes.remove(copy);
     }
 
     /// A press on `key`'s window, drawn at `start`: it comes to the front.
@@ -251,6 +266,23 @@ impl ModWindows {
 }
 
 impl Smoke {
+    /// Whether the Mods list offers the closed windows of mod `id`.
+    pub(in crate::shell) fn mod_has_closed_windows(&self, id: &str) -> bool {
+        let mods = self.mods_with_windows();
+        let mut mods = mods.iter().filter(|shown| shown.copy == id);
+        mods.any(|shown| self.shell.mod_windows.has_closed(shown))
+    }
+
+    pub(in crate::shell) fn reopen_mod_windows(&mut self, id: &str, cx: &mut Context<Self>) {
+        for shown in self.mods_with_windows() {
+            if shown.copy == id {
+                self.shell.mod_windows.reopen(&shown);
+            }
+        }
+        self.shell.fit.mods_open = false;
+        cx.notify();
+    }
+
     /// The mods' windows over the frame, or nothing without any.
     pub(in crate::shell) fn render_mod_windows(
         &mut self,

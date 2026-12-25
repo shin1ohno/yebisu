@@ -170,7 +170,7 @@ fn issue_849_a_finger_resizes_the_window_and_the_terminal_keeps_out(cx: &mut Tes
         .map(|event| (event.generation, event.target, event.callback, event.kind))
         .collect();
     assert_eq!(sent, [(11, 1, 9, EventKind::Click)]);
-    // Close holds until the mod opens it anew.
+    // Close holds until the person asks for the window.
     let close = drawn(cx, "mod-window-notes-close").center();
     cx.simulate_click(close, Modifiers::none());
     cx.run_until_parked();
@@ -179,7 +179,15 @@ fn issue_849_a_finger_resizes_the_window_and_the_terminal_keeps_out(cx: &mut Tes
     assert!(cx.debug_bounds(window).is_none());
     publish(&view, cx, 3, false);
     publish(&view, cx, 4, true);
+    assert!(cx.debug_bounds(window).is_none());
+    reopen(&view, cx);
     assert_eq!(rect(drawn(cx, window)), [550., 350., 340., 240.]);
+}
+
+/// The person asks for the mod's closed windows.
+fn reopen(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    view.update(cx, |this, cx| this.reopen_mod_windows("fixture", cx));
+    cx.run_until_parked();
 }
 
 /// Publishes the window `notes` for the copy `copy` of the mod "Notes".
@@ -384,6 +392,7 @@ fn issue_849_a_closed_window_gives_back_its_pictures_and_the_keys(cx: &mut TestA
     for by_mod in [false, true] {
         let first = if by_mod { 3 } else { 1 };
         publish_window(&view, cx, first, "Notes", nodes());
+        reopen(&view, cx);
         cx.update(|window, cx| view.read(cx).terminal_focus.clone().focus(window, cx));
         let pictures = view.update(cx, |this, _| {
             this.shell.mod_windows.open[0].state.pictures.clone()
@@ -440,9 +449,41 @@ fn issue_849_a_window_of_any_size_can_be_closed(cx: &mut TestAppContext) {
         let root = vec![dim("w", side), dim("h", side), place("left"), place("top")];
         let nodes = vec![with(Component::Div, None, &[], root)];
         publish_window(&view, cx, round * 2 + 1, &title, nodes);
+        reopen(&view, cx);
         inside(cx, 1000., 700.);
         press(cx, "mod-window-notes-close");
         assert!(cx.debug_bounds("mod-window-notes").is_none(), "{side}");
         publish(&view, cx, round * 2 + 2, false);
     }
+}
+
+#[gpui::test]
+fn issue_849_a_closed_window_stays_closed_until_the_person_opens_it(cx: &mut TestAppContext) {
+    let (view, cx) = terminal(cx);
+    publish(&view, cx, 1, true);
+    let window = "mod-window-notes";
+    drag(cx, "mod-window-notes-title", (-50., 0.));
+    let place = rect(drawn(cx, window));
+    let list = |cx: &mut VisualTestContext| {
+        view.update(cx, |this, cx| {
+            this.toggle_mods_overlay();
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    list(cx);
+    let offer = "shell-mods-windows-0";
+    assert!(cx.debug_bounds(offer).is_none(), "nothing is closed");
+    list(cx);
+    press(cx, "mod-window-notes-close");
+    // The mod publishes it again, leaves it out, and publishes it anew.
+    for (pub_rev, open) in [(2, true), (3, false), (4, true), (5, true)] {
+        publish(&view, cx, pub_rev, open);
+        assert!(cx.debug_bounds(window).is_none(), "revision {pub_rev}");
+    }
+    list(cx);
+    press(cx, offer);
+    assert_eq!(rect(drawn(cx, window)), place, "where the person left it");
+    list(cx);
+    assert!(cx.debug_bounds(offer).is_none(), "it is open");
 }
