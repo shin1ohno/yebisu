@@ -172,3 +172,15 @@ fn the_row_is_in_view_each_time_the_mode_begins(cx: &mut TestAppContext) {
         "{row:?} in {list:?}"
     );
 }
+
+/// An agent's row, which is drawn elsewhere than a space's, has the mark too.
+#[gpui::test]
+fn an_agents_row_has_the_mark(cx: &mut TestAppContext) {
+    let (view, _receipts, cx) = terminal_at(cx, "A", 1200.);
+    focus(&view, cx);
+    keys(&view, cx, &format!("cmd-shift-l{}", " down".repeat(20)));
+    let last = ["sidebar-agent-A-w1:p1", "sidebar-agent-A-w2:p2"];
+    let last = last.map(|row| cx.debug_bounds(row));
+    let on = cx.debug_bounds(CURSOR);
+    assert!(on.is_some() && last.contains(&on), "{on:?} in {last:?}");
+}
