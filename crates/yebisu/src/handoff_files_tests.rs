@@ -51,7 +51,9 @@ pub(crate) fn heic(width: u32, height: u32) -> Vec<u8> {
 }
 
 fn files(paths: &[PathBuf]) -> Payload {
-    Payload::Files(Files(paths.iter().cloned().map(Source::Path).collect()))
+    Payload::Files(Files::new(
+        paths.iter().cloned().map(Source::Path).collect(),
+    ))
 }
 
 fn ready(paths: &[PathBuf]) -> Vec<(String, Vec<u8>)> {
@@ -96,12 +98,24 @@ fn issue_1867_the_ipads_items_are_files_by_their_types() {
     // An address comes with the file's name as text and its icon.
     check(
         &[&["public.file-url", "public.utf8-plain-text", "public.tiff"]],
-        &[(0, Kind::Address)],
+        &[(0, Kind::Address { place: 0, of: 1 })],
     );
     check(&[&["public.folder", MARK]], &[(0, Kind::Folder)]);
     check(
         &[&["public.file-url", "public.folder"]],
         &[(0, Kind::Folder)],
+    );
+    // iPadOS lists the addresses without the numbers of their items. One of a
+    // web page, or an item without one, must not shift the file's own.
+    let file = |place, of| Kind::Address { place, of };
+    check(
+        &[
+            &["public.url"],
+            &["public.png", MARK],
+            &["public.file-url", "public.url"],
+            &["public.file-url"],
+        ],
+        &[(1, data("public.png")), (2, file(1, 3)), (3, file(2, 3))],
     );
     // A PDF from another app has no mark.
     check(&[&["com.adobe.pdf"]], &[(0, data("com.adobe.pdf"))]);
@@ -348,4 +362,27 @@ fn an_upload_that_is_too_late_sends_no_further_file() {
         Ok(_) => panic!("accepted"),
     }
     assert_eq!(sent.load(Ordering::Relaxed), 1);
+}
+
+/// Loading a file copies or downloads it, which a refused paste must not do.
+#[test]
+fn a_folder_or_a_ninth_file_refuses_all_before_one_is_loaded() {
+    let file = |index| (index, Kind::Data("com.adobe.pdf".into()));
+    let eight: Vec<_> = (0..8).map(file).collect();
+    assert_eq!(refusal(&eight), None);
+    let nine: Vec<_> = (0..9).map(file).collect();
+    assert_eq!(refusal(&nine), Some((0, Refused::TooMany)));
+    let refused = refusal(&[file(0), (3, Kind::Folder)]);
+    assert_eq!(refused, Some((1, Refused::Folder)));
+    let files = Files {
+        count: 2,
+        sources: Err((1, Refused::Folder)),
+    };
+    match prepare(Payload::Files(files), CORE_IMAGE_LIMIT) {
+        Err(error) => assert_eq!(
+            paste_error(error),
+            "Paste refused: file 2: a folder cannot be pasted"
+        ),
+        Ok(_) => panic!("accepted"),
+    }
 }

@@ -24,10 +24,14 @@ use std::{
 
 const POLL: Duration = Duration::from_millis(50);
 
-/// The type identifiers of every item on the clipboard. iPadOS asks no
-/// question for them.
-pub fn types() -> Vec<Vec<String>> {
-    UIPasteboard::generalPasteboard()
+/// The type identifiers of every item on the clipboard, and the number of the
+/// change that brought them. iPadOS asks no question for them.
+pub fn types() -> (isize, Vec<Vec<String>>) {
+    let board = UIPasteboard::generalPasteboard();
+    // SAFETY: the app reads its pasteboard on the main thread only. The number
+    // comes first: content that is newer than it is refused by `begin`.
+    let change = unsafe { board.changeCount() };
+    let items = board
         .pasteboardTypesForItemSet(None)
         .map(|items| {
             items
@@ -35,7 +39,17 @@ pub fn types() -> Vec<Vec<String>> {
                 .map(|types| types.iter().map(|name| name.to_string()).collect())
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    (change, items)
+}
+
+/// A file to get from the clipboard.
+pub enum Wanted<'a> {
+    /// The item with this number, as this type.
+    Data(usize, &'a str),
+    /// The file that an address names: the one at `place` of the `of`
+    /// addresses that the clipboard has, those of web pages with them.
+    Address { place: usize, of: usize },
 }
 
 /// A copied file on its way.
@@ -92,27 +106,42 @@ impl Drop for Kept {
     }
 }
 
-/// Starts to get the items with these numbers: as the type that is named, or
-/// without one the file that the item's address names. One answer for each, in
-/// order. Main thread only, as every use of the pasteboard.
-pub fn begin(wanted: &[(usize, Option<&str>)]) -> Vec<Copied> {
+/// Starts to get files, one answer for each, in order. When the clipboard is
+/// not the one of `change` any more, or has another count of addresses than
+/// its types say, no file is sure to be the one that is meant, and it is lost.
+/// Main thread only, as every use of the pasteboard.
+pub fn begin(change: isize, wanted: &[Wanted<'_>]) -> Vec<Copied> {
     let board = UIPasteboard::generalPasteboard();
-    // SAFETY: the app reads its pasteboard on the main thread only.
-    let (providers, addresses) = unsafe { (board.itemProviders(), board.URLs()) };
-    let mut files = addresses
+    // Addresses are content: asked for only when one is needed.
+    let addressed = wanted
         .iter()
-        .flat_map(|all| all.iter())
-        .filter(|address| address.isFileURL());
+        .any(|file| matches!(file, Wanted::Address { .. }));
+    // SAFETY: the app reads its pasteboard on the main thread only.
+    let (providers, addresses, same) = unsafe {
+        let addresses = if addressed { board.URLs() } else { None };
+        (
+            board.itemProviders(),
+            addresses,
+            board.changeCount() == change,
+        )
+    };
     wanted
         .iter()
-        .map(|(index, kind)| {
-            Copied(match kind {
-                Some(kind) => providers
+        .map(|file| {
+            let source = match file {
+                _ if !same => None,
+                Wanted::Data(item, kind) => providers
                     .iter()
-                    .nth(*index)
-                    .map_or(Source::Lost, |item| Source::Loading(load(&item, kind))),
-                None => files.next().map_or(Source::Lost, Source::InPlace),
-            })
+                    .nth(*item)
+                    .map(|item| Source::Loading(load(&item, kind))),
+                Wanted::Address { place, of } => addresses
+                    .as_ref()
+                    .filter(|all| all.len() == *of)
+                    .and_then(|all| all.iter().nth(*place))
+                    .filter(|address| address.isFileURL())
+                    .map(Source::InPlace),
+            };
+            Copied(source.unwrap_or(Source::Lost))
         })
         .collect()
 }

@@ -24,15 +24,17 @@ const CHUNK: usize = 256 * 1024;
 const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The copied files of one paste, not read yet.
-pub(crate) struct Files(Vec<Source>);
+pub(crate) struct Files {
+    count: usize,
+    /// The files, or which one refuses them all before any was opened.
+    sources: Result<Vec<Source>, (usize, Refused)>,
+}
 
 pub(crate) enum Source {
     #[cfg(any(not(target_os = "ios"), test))]
     Path(std::path::PathBuf),
     #[cfg(target_os = "ios")]
     Copied(yebisu_native::copied::Copied),
-    #[cfg(target_os = "ios")]
-    Folder,
 }
 
 /// Why a file is not pasted.
@@ -66,8 +68,13 @@ pub(crate) enum Refused {
 #[cfg(any(target_os = "ios", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// It says where the file is.
-    Address,
+    /// It says where the file is, with the address at `place` of the `of`
+    /// addresses of the clipboard. Those of web pages count too: iPadOS gives
+    /// all of them in one list, without the numbers of their items.
+    Address {
+        place: usize,
+        of: usize,
+    },
     /// The file as this type.
     Data(String),
     Folder,
@@ -102,6 +109,12 @@ pub(crate) fn file_items(items: &[Vec<String>]) -> Vec<(usize, Kind)> {
             .find(|name| !mark(name))
             .map(|name| Kind::Data(name.clone()))
     };
+    let addressed = |types: &[String]| {
+        types
+            .iter()
+            .any(|name| name == ADDRESS || name == "public.url")
+    };
+    let addresses = |items: &[Vec<String>]| items.iter().filter(|item| addressed(item)).count();
     let marked: Vec<_> = items
         .iter()
         .enumerate()
@@ -111,7 +124,10 @@ pub(crate) fn file_items(items: &[Vec<String>]) -> Vec<(usize, Kind)> {
             let kind = if FOLDERS.into_iter().any(has) {
                 Kind::Folder
             } else if has(ADDRESS) {
-                Kind::Address
+                Kind::Address {
+                    place: addresses(&items[..index]),
+                    of: addresses(items),
+                }
             } else {
                 // The mark alone has nothing to read; loading it says so.
                 content(types).unwrap_or_else(|| Kind::Data(FILES_APP.to_owned()))
@@ -134,39 +150,56 @@ pub(crate) fn file_items(items: &[Vec<String>]) -> Vec<(usize, Kind)> {
         .collect()
 }
 
+/// Which of these files refuses them all, by what is known without opening one.
+/// Nothing of them is copied or downloaded then.
+#[cfg(any(target_os = "ios", test))]
+fn refusal(items: &[(usize, Kind)]) -> Option<(usize, Refused)> {
+    if items.len() > MAX_FILES {
+        return Some((0, Refused::TooMany));
+    }
+    let folder = items.iter().position(|(_, kind)| *kind == Kind::Folder)?;
+    Some((folder, Refused::Folder))
+}
+
 /// Whether the clipboard has copied files. It reads types only, so iPadOS
 /// asks nothing and no file is opened.
 #[cfg(target_os = "ios")]
 pub(crate) fn held(_: &gpui::App) -> bool {
-    !file_items(&yebisu_native::copied::types()).is_empty()
+    !file_items(&yebisu_native::copied::types().1).is_empty()
 }
 
 /// The copied files for a paste of the person. On iPadOS they start to come
 /// here; a worker waits for them.
 #[cfg(target_os = "ios")]
 pub(crate) fn copied(_: &gpui::App) -> Option<Files> {
-    let mut items = file_items(&yebisu_native::copied::types());
+    use yebisu_native::copied::{Wanted, begin, types};
+    let (change, types) = types();
+    let items = file_items(&types);
     if items.is_empty() {
         return None;
     }
-    // One more than fits is enough to refuse them all.
-    items.truncate(MAX_FILES + 1);
-    let wanted: Vec<_> = items
-        .iter()
-        .map(|(index, kind)| match kind {
-            Kind::Data(name) => (*index, Some(name.as_str())),
-            Kind::Address | Kind::Folder => (*index, None),
-        })
-        .collect();
-    let started = yebisu_native::copied::begin(&wanted);
-    let sources = items.iter().zip(started).map(|((_, kind), file)| {
-        if *kind == Kind::Folder {
-            Source::Folder
-        } else {
-            Source::Copied(file)
-        }
-    });
-    Some(Files(sources.collect()))
+    let sources = if let Some(refused) = refusal(&items) {
+        Err(refused)
+    } else {
+        let wanted: Vec<_> = items
+            .iter()
+            .filter_map(|(index, kind)| match kind {
+                Kind::Data(name) => Some(Wanted::Data(*index, name)),
+                Kind::Address { place, of } => Some(Wanted::Address {
+                    place: *place,
+                    of: *of,
+                }),
+                // `refusal` ended those.
+                Kind::Folder => None,
+            })
+            .collect();
+        let started = begin(change, &wanted);
+        Ok(started.into_iter().map(Source::Copied).collect())
+    };
+    Some(Files {
+        count: items.len(),
+        sources,
+    })
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -187,7 +220,7 @@ pub(crate) fn copied(cx: &gpui::App) -> Option<Files> {
         .flatten()
         .map(Source::Path)
         .collect();
-    (!paths.is_empty()).then_some(Files(paths))
+    (!paths.is_empty()).then(|| Files::new(paths))
 }
 
 /// What a file holds.
@@ -199,8 +232,16 @@ enum Content {
 }
 
 impl Files {
+    #[cfg(any(not(target_os = "ios"), test))]
+    fn new(sources: Vec<Source>) -> Self {
+        Self {
+            count: sources.len(),
+            sources: Ok(sources),
+        }
+    }
+
     pub fn count(&self) -> usize {
-        self.0.len()
+        self.count
     }
 
     /// Reads every file, or none: the first that cannot be pasted ends it. A
@@ -224,9 +265,12 @@ impl Files {
         if count > MAX_FILES {
             return Err(failed(0, Refused::TooMany));
         }
+        let sources = self
+            .sources
+            .map_err(|(index, refused)| failed(index, refused))?;
         let most = limit.min(pictures::FILE_LIMIT);
         let mut files = Vec::with_capacity(count);
-        for (index, source) in self.0.into_iter().enumerate() {
+        for (index, source) in sources.into_iter().enumerate() {
             let (content, extension) = source
                 .read(most, stop)
                 .map_err(|refused| failed(index, refused))?;
@@ -270,8 +314,6 @@ impl Source {
                 let content = read_path(file.path(), most, stop)?;
                 Ok((content, extension(file.path())))
             }
-            #[cfg(target_os = "ios")]
-            Self::Folder => Err(Refused::Folder),
         }
     }
 }
@@ -320,11 +362,7 @@ fn read_path(path: &Path, most: usize, stop: &dyn Fn() -> bool) -> Result<Conten
     } else if in_cloud(&seen) {
         return Err(Refused::Cloud);
     }
-    let mut file = File::open(path).map_err(|error| lost(path, &error))?;
-    let opened = file.metadata().map_err(|_| Refused::Unreadable)?;
-    if !opened.is_file() || !same_file(&seen, &opened) {
-        return Err(Refused::Changed);
-    }
+    let (mut file, opened) = open(path, &seen)?;
     let size = usize::try_from(opened.len()).unwrap_or(usize::MAX);
     if size == 0 {
         return Err(Refused::Empty);
@@ -365,6 +403,17 @@ fn read_path(path: &Path, most: usize, stop: &dyn Fn() -> bool) -> Result<Conten
     } else {
         Content::Other(bytes)
     })
+}
+
+/// Opens the file that was `seen`, not one that took its place since, by a
+/// link for example.
+fn open(path: &Path, seen: &Metadata) -> Result<(File, Metadata), Refused> {
+    let file = File::open(path).map_err(|error| lost(path, &error))?;
+    let opened = file.metadata().map_err(|_| Refused::Unreadable)?;
+    if !opened.is_file() || !same_file(seen, &opened) {
+        return Err(Refused::Changed);
+    }
+    Ok((file, opened))
 }
 
 /// Why there is no file at `path`. iCloud Drive can leave `.name.icloud` in
