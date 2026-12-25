@@ -9,10 +9,12 @@ import io
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "bell"))
@@ -183,6 +185,15 @@ class SmallPartsTests(unittest.TestCase):
         self.assertEqual(phone_e2e.arguments(["--bell", "b", "--work", "w", "--cases", "deny,allow"]).cases, ["deny", "allow"])
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             phone_e2e.arguments(["--bell", "b", "--work", "w", "--cases", "nothing"])
+
+    def test_a_push_that_the_system_does_not_take_is_no_error(self):
+        app = phone_e2e.SimulatedApp.__new__(phone_e2e.SimulatedApp)
+        payload = {"push": "0123456789abcdef", "aps": {}}
+        hangs = subprocess.TimeoutExpired("simctl", 60)
+        done = [subprocess.CompletedProcess("simctl", 0), subprocess.CompletedProcess("simctl", 1), hangs]
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(phone_e2e.simulator, "run", side_effect=done):
+            (app.work, app.udid) = (Path(work), "A")
+            self.assertEqual([app.deliver(payload) for _ in done], [True, False, False])
 
     def test_only_the_host_test_runs_and_it_learns_the_folder(self):
         command = phone_e2e.test_command("UDID", Path("/w"), Path("/w/host.xcresult"))

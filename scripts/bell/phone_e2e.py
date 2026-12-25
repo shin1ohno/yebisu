@@ -108,10 +108,15 @@ class SimulatedApp:
     def is_alive(self) -> bool:
         return self.child is not None and self.child.poll() is None
 
-    def deliver(self, payload: Json) -> None:
+    def deliver(self, payload: Json) -> bool:
+        """Whether the system took the push. On a busy Mac the command can hang,
+        which says nothing about the app."""
         path = self.work / f"push-{payload['push'][:8]}.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
-        simulator.run("xcrun", "simctl", "push", self.udid, APP, path, limit=60)
+        try:
+            return simulator.run("xcrun", "simctl", "push", self.udid, APP, path, limit=60).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
 
     def finish(self) -> list[str]:
         """Waits for the test's end and collects its pictures."""
@@ -152,8 +157,9 @@ class Pretended:
     def is_alive(self) -> bool:
         return self.app is not None and self.app.is_alive()
 
-    def deliver(self, payload: Json) -> None:
+    def deliver(self, payload: Json) -> bool:
         print(f"        a push of {len(json.dumps(payload))} characters would go to the Simulator", flush=True)
+        return True
 
     def finish(self) -> list[str]:
         assert self.app is not None
