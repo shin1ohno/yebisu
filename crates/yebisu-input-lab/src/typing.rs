@@ -221,7 +221,7 @@ impl<M: Machine> Sim<M> {
             _ => ' ',
         };
         let mut stroke = stroke(key, char);
-        let app_marked = !self.input.marked(&self.app).is_empty();
+        let app_marked = self.input.holds_press(&self.app);
         // Whatever the key is, it uses the accent up.
         let dead = std::mem::take(&mut self.uikit.dead) && !self.latched;
         let types = matches!(key, Key::Option)

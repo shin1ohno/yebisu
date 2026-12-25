@@ -312,6 +312,9 @@ impl Machine for Fresh {
     fn tells(&mut self) -> bool {
         self.core.tells()
     }
+    fn holds_press(&self, _: &App) -> bool {
+        self.core.holds_press()
+    }
     fn fill(&mut self, _: &App, of: Surface, field: u8, text: &str, selected: bool) -> bool {
         let id = field_id(of, field);
         self.core.set_text(id, text);

@@ -20,6 +20,15 @@ impl<T: Clone + PartialEq> Core<T> {
         self.front == self.place && self.front_composing()
     }
 
+    /// Whether a press that goes down now is UIKit's without asking, because it
+    /// has marked text at the cursor. The document can have marked text that a
+    /// press is not for: of the place before, or one that a key which waits is
+    /// to end. The app answers `markedTextRange` with nothing then, as long as
+    /// herdr-uikit asks where to send a press.
+    pub fn holds_press(&self) -> bool {
+        self.front == self.place && self.is_marked() && self.late.is_empty()
+    }
+
     /// The same where UIKit works.
     pub(crate) fn front_composing(&self) -> bool {
         self.has_open_word() || self.is_marked()
