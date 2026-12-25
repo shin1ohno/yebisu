@@ -148,6 +148,145 @@ fn a_new_size_does_not_stop_the_upload(cx: &mut TestAppContext) {
     assert_eq!(peer.wait(&view, cx, 4), all);
 }
 
+/// An agent opens a pane beside its own while the photos go up.
+#[gpui::test]
+fn a_new_pane_beside_it_does_not_stop_the_upload(cx: &mut TestAppContext) {
+    let (view, cx, peer, probe) = uploading_2(cx);
+    let front = |this: &Smoke| {
+        let live = &this.terminal.live;
+        let pane = live.snapshot.as_ref()?.focused_pane_id.clone()?;
+        Some((live.input_epoch, pane))
+    };
+    let before = view.read_with(cx, |this, _| front(this));
+    view.update(cx, |this, _| {
+        this.core_command(crate::core::Command::Split);
+        this.core_command(crate::core::Command::Focus(0));
+    });
+    // The two are one change for the app.
+    std::thread::sleep(Duration::from_millis(500));
+    until(&view, cx, |this| front(this) != before);
+    let after = view.read_with(cx, |this, _| front(this));
+    assert_eq!(
+        after.map(|(_, pane)| pane),
+        before.map(|(_, pane)| pane),
+        "fixture"
+    );
+    finish_2(&probe);
+    assert_eq!(peer.wait(&view, cx, 2), SENT);
+}
+
+/// Puts another pane in front, as the host does when someone else works there.
+fn focus(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str) {
+    view.update(cx, |this, _| {
+        for live in [
+            &mut this.terminal.live,
+            &mut *this
+                .terminal
+                .link
+                .inbox
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        ] {
+            let snapshot = live.snapshot.as_mut().map(Arc::make_mut);
+            snapshot
+                .unwrap_or_else(|| panic!("no snapshot"))
+                .focused_pane_id = Some(pane.into());
+        }
+    });
+}
+
+#[gpui::test]
+fn a_message_never_goes_to_the_pane_that_comes_in_front(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    let first = view.read_with(cx, |this, _| {
+        let snapshot = this.terminal.live.snapshot.as_ref();
+        snapshot
+            .and_then(|snapshot| snapshot.focused_pane_id.clone())
+            .unwrap_or_default()
+    });
+    let finish = uploading_1(&view, cx);
+    focus(&view, cx, "w1:p9");
+    tick(&view, cx);
+    let _ = finish.send(());
+    settle(&view, cx);
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+    view.read_with(cx, |this, _| {
+        assert_eq!(failure(this), Some(SendFailure::TargetChanged));
+        assert!(!this.compose_has_draft(), "the draft is of the other pane");
+    });
+    // It does not go by itself when its pane is back.
+    focus(&view, cx, &first);
+    assert_eq!(peer.received(&view, cx), [""; 0]);
+    let field = open(&view, cx);
+    assert_eq!(text(&view, cx), "look");
+    assert_eq!(
+        field.read_with(cx, |field, _| field.composer().view().photos.len()),
+        1
+    );
+}
+
+/// The photos go over a connection of their own, which outlives the other.
+#[gpui::test]
+fn an_upload_goes_on_through_a_new_connection(cx: &mut TestAppContext) {
+    let (view, cx, old) = connected(cx, false);
+    let finish = uploading_1(&view, cx);
+    let peer = edges::reconnect(&view, cx);
+    for _ in 0..5 {
+        tick(&view, cx);
+    }
+    let _ = finish.send(());
+    assert_eq!(peer.wait(&view, cx, 2), SENT);
+    assert_eq!(old.received(&view, cx), [""; 0]);
+}
+
+/// A long upload, and a person who already types the next command.
+#[gpui::test]
+fn everything_typed_behind_a_message_follows_it(cx: &mut TestAppContext) {
+    let (view, cx, peer) = connected(cx, false);
+    let finish = uploading_1(&view, cx);
+    let typed = "next ".repeat(100);
+    for letter in typed.split_inclusive(|_| true) {
+        cx.simulate_input(letter);
+    }
+    let _ = finish.send(());
+    let mut received = peer.wait(&view, cx, 3);
+    let text = |inputs: &[String]| inputs.concat().replace("text:", "");
+    let deadline = Instant::now() + WAIT;
+    while text(&received[2..]).len() < typed.len() && Instant::now() < deadline {
+        received.extend(peer.received(&view, cx));
+    }
+    assert_eq!(received[..2], SENT);
+    assert_eq!(text(&received[2..]), typed);
+}
+
+/// Arrow keys do not join. When no more fit, the message and the first ones
+/// still go, and nothing overtakes them.
+#[test]
+fn a_full_queue_behind_a_message_drops_neither_it_nor_the_first_keys() {
+    let key = || crate::terminal_input::GeneratedInput {
+        destination: Destination {
+            generation: 1,
+            epoch: 1,
+            boot: "boot".into(),
+            target: InputTarget::Pane("p".into()),
+        },
+        event: ClientPaneInputEvent::TextCommit("\u{1b}[A".into()),
+    };
+    let mut handoff = crate::handoff::Handoff {
+        message: true,
+        preparing: true,
+        ..Default::default()
+    };
+    for _ in 0..crate::handoff::EVENT_LIMIT {
+        assert!(handoff.hold(key()));
+    }
+    for _ in 0..2 {
+        assert!(!handoff.hold(key()));
+        assert!(handoff.preparing, "a later key would overtake the message");
+        assert_eq!(handoff.held.len(), crate::handoff::EVENT_LIMIT);
+    }
+}
+
 /// Settings is a look at something else, not another terminal.
 #[gpui::test]
 fn a_sheet_over_the_terminal_does_not_stop_the_upload(cx: &mut TestAppContext) {

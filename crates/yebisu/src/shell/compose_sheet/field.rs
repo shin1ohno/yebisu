@@ -40,8 +40,8 @@ pub(crate) struct ComposeField {
     stale: bool,
     /// Where Up and Down want the caret, while they follow each other.
     column: Option<Pixels>,
-    /// The most rows that fit now; the sheet sets it.
-    pub(super) room: f32,
+    /// The most rows that fit now (`set_room`).
+    room: f32,
     /// The IME still composed when the sheet was sent or closed.
     composed: bool,
     /// The key of the KeyDown that is handled now.
@@ -174,8 +174,7 @@ impl ComposeField {
     /// Scrolls so that the row of the caret can be seen.
     fn show_caret(&self) {
         let caret = self.lines.caret(self.head());
-        let view = self.scroll.bounds().size.height;
-        let rows = (self.rows() * self.lines.shape().line_height).max(view);
+        let rows = self.rows() * self.lines.shape().line_height;
         let mut offset = self.scroll.offset();
         if caret.top() + offset.y < px(0.) {
             offset.y = -caret.top();
@@ -183,6 +182,14 @@ impl ComposeField {
             offset.y = rows - caret.bottom();
         }
         self.scroll.set_offset(offset);
+    }
+
+    /// The sheet has room for this many rows. With fewer of them, as when the
+    /// keyboard comes up, the caret stays in view.
+    pub(super) fn set_room(&mut self, rows: f32) {
+        if std::mem::replace(&mut self.room, rows) > rows {
+            self.show_caret();
+        }
     }
 
     /// How many rows the field shows.
