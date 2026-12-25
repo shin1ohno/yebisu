@@ -14,6 +14,8 @@ use std::{
 
 #[path = "file_put_tests.rs"]
 mod file_put;
+#[path = "file_put_partial_tests.rs"]
+mod file_put_partial;
 
 fn png() -> Vec<u8> {
     let mut bytes = std::io::Cursor::new(Vec::new());

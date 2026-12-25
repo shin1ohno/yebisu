@@ -99,8 +99,8 @@ struct Pending {
 
 pub(super) struct Uploads {
     pending: BTreeMap<u64, Pending>,
-    send: Sender<(u64, Result<Vec<Put>, Error>)>,
-    receive: Receiver<(u64, Result<Vec<Put>, Error>)>,
+    send: Sender<(u64, Result<Vec<Put>, PasteError>)>,
+    receive: Receiver<(u64, Result<Vec<Put>, PasteError>)>,
 }
 impl Default for Uploads {
     fn default() -> Self {
@@ -175,22 +175,23 @@ impl Uploads {
                         .load(std::sync::atomic::Ordering::Acquire)
                     {
                         return {
-                            let _ = send.send((serial, Err(Error::Busy)));
+                            let _ = send.send((serial, Err(failed(Error::Busy))));
                         };
                     }
                     // One after another, and none after a cancelled paste.
                     files
                         .iter()
-                        .map(|(name, bytes)| {
-                            if ticket.pending() {
-                                backend.core().put(&address, name, bytes)
-                            } else {
-                                Err(Error::Lost)
+                        .enumerate()
+                        .map(|(sent, (name, bytes))| {
+                            if !ticket.pending() {
+                                return Err(failed(Error::Lost));
                             }
+                            let put = backend.core().put(&address, name, bytes);
+                            put.map_err(|error| part(failed(error), name, sent, files.len()))
                         })
                         .collect()
                 } else {
-                    Err(Error::Lost)
+                    Err(failed(Error::Lost))
                 };
                 let _ = send.send((serial, result));
             });
@@ -217,7 +218,7 @@ impl Uploads {
                 continue;
             };
             let result = (|| -> Result<Queued, PasteError> {
-                let puts = result.map_err(failed)?;
+                let puts = result?;
                 if !puts.iter().map(|put| put.bytes).eq(pending.sizes) {
                     return Err(PasteError::new(
                         SendFailure::BadAnswer,
@@ -285,6 +286,16 @@ fn refuse(ticket: PasteTicket, reply: SyncSender<PasteOutcome>, error: PasteErro
         serial: ticket.serial,
         result: Err(error),
     });
+}
+
+/// `error` at the file `name`, after `sent` of `files`. Those that arrived
+/// stay on the host, so the person is told of them.
+fn part(mut error: PasteError, name: &str, sent: usize, files: usize) -> PasteError {
+    if files > 1 {
+        let why = &error.text;
+        error.text = format!("{name}: {why} ({sent} of {files} files sent, none pasted)");
+    }
+    error
 }
 
 fn failed(error: Error) -> PasteError {

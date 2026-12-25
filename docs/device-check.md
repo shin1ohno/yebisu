@@ -1443,6 +1443,8 @@ and every type below. Use a Herdr 2 terminal at a shell prompt.
 | P4 | Copy text, a picture and a link in Safari, and paste each | As before: the text, the picture's path; a link that has no text is refused, with the notice |
 | P5 | Select three files in Files, Copy, and paste | Three paths in the order of Files, one space between them |
 | P6 | Copy a file that is only in iCloud, turn Airplane Mode on, connect the host over a USB or LAN link that stays up, and paste | `… is not downloaded, or is no file`; nothing is sent |
+| P7 | Copy a PDF and a file with an extension no app knows (`a.xyzzy`) together, and paste | `Paste refused: iPadOS does not offer the contents of …`; nothing is sent. If iPadOS gives such a file no `public.file-url`, the name is `pasted-file` |
+| P8 | Paste three files over a slow link and go to another terminal at once | `Paste cancelled: the terminal changed`; at most the file being sent arrives on the host, and no path is typed anywhere |
 
 ## One machine under two addresses (herdr-app#1987, physical iPad)
 

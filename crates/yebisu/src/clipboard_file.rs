@@ -12,8 +12,22 @@ pub(crate) struct File {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// Whether the paste still goes somewhere: if not, nothing else is read.
+pub(crate) type Pending<'a> = &'a dyn Fn() -> bool;
+
 /// Reads the files, in the clipboard's order; blocks, so only on a worker.
-pub(crate) type Read = Box<dyn FnOnce() -> Result<Vec<File>> + Send>;
+pub(crate) type Read = Box<dyn FnOnce(Pending<'_>) -> Result<Vec<File>> + Send>;
+
+pub(crate) const CANCELLED: &str = "Paste cancelled: the terminal changed";
+
+/// An error once the paste is cancelled.
+fn wanted(pending: Pending<'_>) -> Result<()> {
+    if pending() {
+        Ok(())
+    } else {
+        Err(Error::Ssh(CANCELLED.into()))
+    }
+}
 
 /// Files sent with one paste.
 const MOST: usize = 10;
@@ -73,6 +87,12 @@ fn admit(name: &str, len: u64) -> Result<()> {
     Ok(())
 }
 
+/// iPadOS made up a type for its extension, so its bytes cannot be asked for.
+#[cfg(any(target_os = "ios", test))]
+fn unknown_type(name: &str) -> Error {
+    refused(&format!("iPadOS does not offer the contents of {name}"))
+}
+
 /// The Files app offers a file that is only in iCloud too, and a folder.
 fn not_there(name: &str) -> Error {
     refused(&format!("{name} is not downloaded, or is no file"))
@@ -80,24 +100,29 @@ fn not_there(name: &str) -> Error {
 
 #[cfg(target_os = "ios")]
 pub(crate) fn copied(_: &gpui::App) -> Option<Read> {
-    use objc2_ui_kit::UIPasteboard;
-    let types = UIPasteboard::generalPasteboard().pasteboardTypesForItemSet(None)?;
-    let items: Vec<Vec<String>> = types
-        .iter()
-        .map(|item| item.iter().map(|kind| kind.to_string()).collect())
-        .collect();
+    let items = types()?;
     let kinds = file_types(&items)?;
     // Files on iCloud Drive may be fetched only now.
-    Some(Box::new(move || {
+    Some(Box::new(move |pending| {
         admit_count(kinds.len())?;
         kinds
             .into_iter()
             .map(|(index, kind)| {
+                wanted(pending)?;
                 let name = data(FILE_URL, index)
                     .and_then(|url| String::from_utf8(url.to_vec()).ok())
                     .and_then(|url| url_name(&url))
-                    .map_or_else(|| unnamed(&kind), |name| clean_name(&name));
-                let bytes = data(&kind, index).ok_or_else(|| not_there(&name))?;
+                    .map_or_else(
+                        || unnamed(kind.as_deref().unwrap_or_default()),
+                        |name| clean_name(&name),
+                    );
+                let kind = kind.ok_or_else(|| unknown_type(&name))?;
+                let bytes = data(&kind, index);
+                // Something copied while these were fetched is not theirs.
+                if types().as_ref() != Some(&items) {
+                    return Err(refused("the clipboard changed"));
+                }
+                let bytes = bytes.ok_or_else(|| not_there(&name))?;
                 admit(&name, bytes.len() as u64)?;
                 Ok(File {
                     name,
@@ -106,6 +131,17 @@ pub(crate) fn copied(_: &gpui::App) -> Option<Read> {
             })
             .collect()
     }))
+}
+
+/// The types of each item on the clipboard.
+#[cfg(target_os = "ios")]
+fn types() -> Option<Vec<Vec<String>>> {
+    let types = objc2_ui_kit::UIPasteboard::generalPasteboard().pasteboardTypesForItemSet(None)?;
+    let kinds = |item: objc2::rc::Retained<_>| -> Vec<String> {
+        let item: &objc2_foundation::NSArray<objc2_foundation::NSString> = &item;
+        item.iter().map(|kind| kind.to_string()).collect()
+    };
+    Some(types.iter().map(kinds).collect())
 }
 
 /// What the clipboard's item `index` holds as `kind`.
@@ -130,9 +166,13 @@ pub(crate) fn copied(cx: &gpui::App) -> Option<Read> {
         }
     }
     (!paths.is_empty()).then(|| -> Read {
-        Box::new(move || {
+        Box::new(move |pending| {
             admit_count(paths.len())?;
-            paths.iter().map(|path| read_path(path)).collect()
+            let read = |path: &std::path::PathBuf| {
+                wanted(pending)?;
+                read_path(path)
+            };
+            paths.iter().map(read).collect()
         })
     })
 }
@@ -170,10 +210,11 @@ const READ_THERE: [&str; 5] = [
 ];
 
 /// The items that are files, and the type that holds the bytes of each: its
-/// first that is no address of something else. `None` without one, and with
-/// text or a picture on the clipboard.
+/// first that is no address of something else. A file without such a type
+/// stays in the list, so that it is refused and not left out in silence.
+/// `None` without a file, and with text or a picture on the clipboard.
 #[cfg(any(target_os = "ios", test))]
-fn file_types(items: &[Vec<String>]) -> Option<Vec<(usize, String)>> {
+fn file_types(items: &[Vec<String>]) -> Option<Vec<(usize, Option<String>)>> {
     let mut types = items.iter().flatten();
     if types.any(|kind| READ_THERE.contains(&kind.as_str())) {
         return None;
@@ -183,11 +224,16 @@ fn file_types(items: &[Vec<String>]) -> Option<Vec<(usize, String)>> {
         .enumerate()
         .filter_map(|(index, item)| {
             let mut kinds = item.iter();
-            let kind = kinds.find(|kind| kind.contains('.') && !is_address(kind))?;
-            Some((index, kind.clone()))
+            let kind = kinds.find(|kind| kind.contains('.') && !is_address(kind));
+            let made_up = |kind: &String| kind == FILE_URL || kind.starts_with("dyn.");
+            (kind.is_some() || item.iter().any(made_up)).then(|| (index, kind.cloned()))
         })
         .collect();
-    (!found.is_empty()).then_some(found)
+    // A made-up type alone may be anything another app copied.
+    let mut files = found.iter();
+    files
+        .any(|(index, kind)| kind.is_some() || items[*index].iter().any(|kind| kind == FILE_URL))
+        .then_some(found)
 }
 
 /// A link, an app's own object, or a type made up for a file extension that

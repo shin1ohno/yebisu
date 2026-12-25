@@ -1,11 +1,11 @@
 //! A file copied in another app, pasted into a Herdr 2 terminal.
 use super::*;
 
-struct Copied(std::path::PathBuf);
+pub(super) struct Copied(std::path::PathBuf);
 
 impl Copied {
     /// Copies a file as the Files app does: no text and no picture with it.
-    fn new(cx: &mut TestAppContext, name: &str, bytes: &[u8]) -> Self {
+    pub(super) fn new(cx: &mut TestAppContext, name: &str, bytes: &[u8]) -> Self {
         let folder = std::env::temp_dir().join(format!("yebisu-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
         let copied = Self(folder);
@@ -14,11 +14,11 @@ impl Copied {
         copied
     }
 
-    fn path(&self, name: &str) -> std::path::PathBuf {
+    pub(super) fn path(&self, name: &str) -> std::path::PathBuf {
         self.0.join(name)
     }
 
-    fn copy(&self, cx: &mut TestAppContext, names: &[&str], text: Option<&str>) {
+    pub(super) fn copy(&self, cx: &mut TestAppContext, names: &[&str], text: Option<&str>) {
         let paths = gpui::ExternalPaths(names.iter().map(|name| self.path(name)).collect());
         let text = text.map(|text| ClipboardEntry::String(text.to_owned().into()));
         let entries = std::iter::once(ClipboardEntry::ExternalPaths(paths))
@@ -34,7 +34,7 @@ impl Drop for Copied {
     }
 }
 
-fn names(probe: &Probe) -> Vec<serde_json::Value> {
+pub(super) fn names(probe: &Probe) -> Vec<serde_json::Value> {
     let state = probe.lock();
     let names = state.puts.iter();
     names
