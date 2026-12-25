@@ -12,11 +12,10 @@ import threading
 import time
 from typing import Any, Callable
 
-from e2e_lab.host import Failed
 
 from . import oracle
 from .agent import Agent, Call, bash, heard, option, question
-from .desk import Desk, Stuck
+from .desk import Desk
 from .host import PhoneHost, digits_of
 
 Json = dict[str, Any]
