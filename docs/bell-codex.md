@@ -139,11 +139,12 @@ account and no network, on 2026-12-25. These are test numbers.
   `codex resume --last` the question was told again and could be answered. The
   same race as above, 300 times: 11 were over before the thread could be joined,
   and for the other 289 every word agreed with what Codex had done.
-- The same race with commit 877afb4 (2027-01-01), 400 times: 13 were over before
-  the thread could be joined, and a late key for the question before ended 11
-  more before the device answered. In the other 376 the device won 116 and the
-  terminal 260; 16 answers had been sent and lost. No answer reached another
-  request, and every word agreed with what Codex had done.
+- The same race with commit c1c8f38 (2027-01-01), 400 times: 13 were over before
+  the thread could be joined, and a late key for the question before ended one
+  more before the device answered. In the other 386 the device won 130 and the
+  terminal 256; 10 answers had been sent and lost. No answer reached another
+  request, and every word agreed with what Codex had done. The commit before the
+  last repairs gave the same in another 400.
 - Terminal killed with a question open: noticed at the next look; an answer sent
   50 ms after the kill was not passed on, and the command did not run.
 - A turn begun with `codex queue --resume` after its terminal was closed, beside

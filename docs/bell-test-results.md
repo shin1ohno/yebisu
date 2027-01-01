@@ -21,8 +21,8 @@ YEBISU_E2E_CLAUDE=/path/to/claude python3 scripts/bell/e2e.py \
 | Herdr | herdr 0.9.5 |
 | yebisu-bell | yebisu-bell 0.1.1 |
 | Linux | 6.18.44-fc-v5796 |
-| Machine | 4 processors, load 1.1 over the last 5 minutes |
-| Commit of the scripts | 877afb4 |
+| Machine | 4 processors, load 2.1 over the last 5 minutes |
+| Commit of the scripts | c1c8f38 |
 
 ## Answers
 
@@ -49,16 +49,16 @@ tool wrote or left alone, not by what yebisu-bell says about itself.
 
 | Milliseconds | n | median | p95 | longest |
 | --- | ---: | ---: | ---: | ---: |
-| The model's question complete -> push at Apple's stand-in | 389 | 29 | 129 | 142 |
-| Question drawn at the terminal -> push at Apple's stand-in | 221 | -71 | 31 | 113 |
-| Answer leaves the phone -> its result is at the model | 294 | 40 | 61 | 87 |
-| Answer in the host record -> its result is at the model | 295 | 40 | 60 | 84 |
-| Answer leaves the phone -> the phone knows the outcome | 354 | 135 | 164 | 196 |
-| Enter at the terminal -> the phone's notice is withdrawn | 20 | 59 | 64 | 67 |
+| The model's question complete -> push at Apple's stand-in | 389 | 36 | 137 | 168 |
+| Question drawn at the terminal -> push at Apple's stand-in | 221 | -64 | 41 | 119 |
+| Answer leaves the phone -> its result is at the model | 294 | 49 | 76 | 108 |
+| Answer in the host record -> its result is at the model | 295 | 48 | 73 | 108 |
+| Answer leaves the phone -> the phone knows the outcome | 354 | 136 | 187 | 222 |
+| Enter at the terminal -> the phone's notice is withdrawn | 20 | 102 | 116 | 118 |
 
 - They run from the last byte of the model's message, from the last look at the screen
   that did not show the dialog yet, and from the first byte of the phone's request on an
-  open connection. A look took 0.7 ms, at most 2.2 ms in 95 of 100 cases.
+  open connection. A look took 1.0 ms, at most 4.8 ms in 95 of 100 cases.
 - A result is at the model after the tool has run, so the small command is included.
 - A negative time means that the push was first. The first question after typing is left
   out there, because Claude Code holds its dialog back for half a second after a key.
@@ -103,9 +103,8 @@ Races, terminal and phone within 40 ms:
 What the phone was told about late answers:
 
 - closed answered: 27
-- closed answered_at_terminal: 31
+- closed answered_at_terminal: 32
 - closed unknown_question: 3
-- lost: 1
 
 `lost` means that yebisu-bell had not heard of the terminal's answer yet, but then saw that
 the agent took that one.
@@ -118,7 +117,7 @@ restarts, lost and repeated pushes, wrong clocks, forged and replayed answers.
 
 | Run | Schedules | right | faults | **wrong** | could not run | questions | answers |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| built-in, attacks included | 65 | 65 | 0 | 0 | 0 | 173 | 276 |
-| random, sealed, commitment 15368267aaf61416 | 400 | 400 | 0 | 0 | 0 | 1855 | 1925 |
-| random with a linked host, sealed, commitment 86d4d879edd20992 | 200 | 197 | 3 | 0 | 0 | 1240 | 970 |
-| random with waits for an expiry, sealed, commitment 6866fae6654b61b9 | 60 | 60 | 0 | 0 | 0 | 281 | 272 |
+| built-in, attacks included | 65 | 65 | 0 | 0 | 0 | 173 | 277 |
+| random, sealed, commitment 8d78ef7d8a41ed4b | 400 | 400 | 0 | 0 | 0 | 1749 | 1949 |
+| random with a linked host, sealed, commitment 67014d4ed3cd7253 | 200 | 200 | 0 | 0 | 0 | 1192 | 1001 |
+| random with waits for an expiry, sealed, commitment 68a09b6ccd8f0bf7 | 60 | 60 | 0 | 0 | 0 | 262 | 303 |
