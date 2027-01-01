@@ -226,7 +226,9 @@ impl<T: Clone + PartialEq> Core<T> {
             .is_some()
         {}
         let did = self.coming.pop_front_if(|one| *one == Coming::Delete);
-        self.recount |= did.is_none() && self.coming.front() == Some(&Coming::Text);
+        // In Korean it can be the letter itself that takes text back.
+        let early = did.is_none() && self.coming.front() == Some(&Coming::Text);
+        self.recount |= early && !self.syllable;
     }
 
     /// UIKit has a press that types. The word before it does not come again.

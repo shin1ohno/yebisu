@@ -534,6 +534,18 @@ impl Ghost {
         }
     }
 
+    /// The character that was typed last at `spot`, however many Deletes are
+    /// behind it.
+    pub fn last_char(&self, spot: Option<Spot>) -> Option<(char, State)> {
+        let mut tokens = self.tokens.iter().rev();
+        tokens.find_map(|token| match token.what {
+            What::Char(char) if token.spot == spot && token.state != State::Void => {
+                Some((char, token.state))
+            }
+            _ => None,
+        })
+    }
+
     /// A Delete takes back what is on its way to a terminal: the letters
     /// `text` of one character. Either it never arrives, or the program gets
     /// the Delete after it.

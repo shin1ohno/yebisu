@@ -1,6 +1,6 @@
 //! A Delete that is held down goes on, and UIKit tells the app nothing of the
 //! repeats. What they did is not what the next Delete did.
-use yebisu_input::{Answer, Core, Dest, Mods, Native, NoKeys, Stroke, World};
+use yebisu_input::{Answer, Core, Dest, Effect, Mods, Native, NoKeys, Stroke, World};
 
 fn down(core: &mut Core<&'static str>, keys_down: usize) {
     core.observe::<()>(Native {
@@ -56,4 +56,27 @@ fn its_repeat_takes_no_letter_from_the_count() {
     let enter = Stroke::new("enter", Mods::NONE);
     let (answer, _) = core.key_down(&enter, false, &mut NoKeys);
     assert_eq!(answer, Answer::Taken, "Return waits for it");
+}
+
+/// A Korean letter takes its syllable back to write it anew. That is no Delete
+/// that came too early: UIKit is not to be told, which would end the syllable.
+#[test]
+fn a_korean_letter_does_not_make_uikit_deliver() {
+    let mut core = Core::default();
+    let world = World {
+        dest: Dest::Live("a"),
+        reach: vec!["a"],
+        ..World::default()
+    };
+    core.sync::<NoKeys>(world, &mut NoKeys);
+    down(&mut core, 0);
+    letter(&mut core);
+    core.insert(None, "ㄱ", &mut NoKeys);
+    letter(&mut core);
+    let mut out = core.insert(Some(0..1), "", &mut NoKeys);
+    out.extend(core.insert(None, "가", &mut NoKeys));
+    assert!(!out.contains(&Effect::AskQuiet), "{out:?}");
+    core.drains();
+    core.quiet::<NoKeys>(&mut NoKeys);
+    assert!(!core.tells(), "the next letter belongs to the syllable");
 }
