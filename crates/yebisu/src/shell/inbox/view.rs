@@ -6,6 +6,8 @@ use crate::{
     app::Smoke,
     settings::sidebar_view::SidebarView,
     shell::{
+        list_window::{ListView, ListWindow},
+        rename::{RenameAnchor, RenameObject},
         sidebar::{
             AgentIdentity,
             icons::Icon,
@@ -176,22 +178,42 @@ impl Smoke {
     }
 
     /// The Inbox's groups over the agents the filter left. An agent whose
-    /// host is gone since the last read has no line and is not drawn.
+    /// host is gone since the last read has no line and is not drawn; of the
+    /// others only those in sight are built (`list_window`).
     pub(in crate::shell) fn inbox_groups(
         &self,
+        view: ListView,
         hosts: &[HostEntry],
         agents: &[AgentLine],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let sections = self.listed_sections(agents);
         let tab = |row: &Row| tab_of(row, agents);
-        let mut drawn = Vec::new();
-        for (group, entries) in tabs::entries(&sections, tab, &self.shell.inbox.open_tabs) {
-            drawn.push(group_heading(group, entries.len()));
+        let groups = tabs::entries(&sections, tab, &self.shell.inbox.open_tabs);
+        // Every row has a line in `agents` (`listed_sections`).
+        let height = self
+            .shell
+            .sidebar
+            .sidebar_row_height(crate::shell::sidebar::AGENT_ROW_HEIGHT);
+        let length = groups
+            .iter()
+            .map(|(_, entries)| metric::HEADING_ROW + entries.len() as f32 * height)
+            .sum();
+        let empty = groups.is_empty();
+        let mut drawn = ListWindow::new(view, length);
+        for (group, entries) in groups {
+            drawn.row(metric::HEADING_ROW, false, || {
+                group_heading(group, entries.len())
+            });
             for entry in entries {
                 match entry {
                     Entry::Agent(row) => {
-                        drawn.extend(self.inbox_row_element(row, hosts, agents, cx))
+                        let pane = super::feed::identity(&row.key).pane;
+                        let object = RenameObject::Pane(pane);
+                        let editing = self.shell.rename.editing(RenameAnchor::AgentRow, &object);
+                        drawn.try_row(height, editing, || {
+                            self.inbox_row_element(row, hosts, agents, cx)
+                        });
                     }
                     Entry::Tab(folded) => {
                         let line = agents.iter().find(|line| {
@@ -199,12 +221,15 @@ impl Smoke {
                                 && line.space_id.as_deref() == Some(folded.key.1.as_str())
                                 && line.row.identity.host == super::feed::saved_host(&folded.key.0)
                         });
-                        drawn.extend(line.map(|line| self.tab_row_element(folded, line, cx)));
+                        drawn.try_row(height, false, || {
+                            line.map(|line| self.tab_row_element(folded, line, cx))
+                        });
                     }
                 }
             }
         }
-        if drawn.is_empty() {
+        let mut drawn = drawn.finish();
+        if empty {
             drawn.push(
                 div()
                     .debug_selector(|| "inbox-empty".into())

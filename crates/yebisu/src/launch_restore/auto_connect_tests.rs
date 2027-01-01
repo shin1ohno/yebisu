@@ -562,3 +562,52 @@ fn issue_2076_no_dial_starts_a_server_on_a_running_only_host(cx: &mut TestAppCon
     assert_eq!(connected, [false, false, true, true]);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// herdr-app #905: a Mac shows the terminal of a host this iPad connected in
+/// the background; it must not be reflowed for a screen nobody looks at.
+#[gpui::test]
+fn issue_905_a_host_connected_in_the_background_sizes_no_terminal(cx: &mut TestAppContext) {
+    let (view, cx) = auto_connected(cx);
+    wait_until(&view, cx, "the first dial fails", |this| {
+        hidden(this, TWO).is_some_and(|view| view.core.as_ref().is_some_and(|c| c.finished()))
+    });
+    let host = crate::core_mock::Host::default();
+    host.set_live(&[]);
+    let (backend, _wire) = host.recorded(false).unwrap_or_else(|e| panic!("{e}"));
+    let (running, _) = answering(&["default"]);
+    view.update(cx, |this, cx| {
+        this.launch.running_probe = Some(running);
+        let two = this.board.hidden_core.get_mut(TWO);
+        two.unwrap_or_else(|| panic!("no TWO")).core_test_backend = Some(backend);
+        this.redial_hidden_core(TWO.into(), "default".into(), cx);
+    });
+    wait_until(&view, cx, "TWO is listed", |this| {
+        hidden(this, TWO).is_some_and(|view| view.live.connected)
+    });
+    host.sizes().set("t1", (144, 36));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(host.sizes().sent("t1"), [], "sized for nobody");
+    assert_eq!(host.sizes().of("t1"), (144, 36));
+
+    view.update(cx, |this, cx| {
+        this.select_host_kind(TWO, HerdrKind::Herdr2);
+        cx.notify();
+    });
+    wait_until(&view, cx, "TWO is drawn", |this| {
+        let surface = this.terminal.live.surface.as_ref();
+        surface.is_some_and(|s| {
+            this.terminal.size.is_some_and(|size| {
+                (s.frame.width, s.frame.height) == (size.surface_size.cols, size.surface_size.rows)
+            })
+        })
+    });
+    let drawn = view.read_with(cx, |this, _| this.terminal.size);
+    let drawn = drawn.unwrap_or_else(|| panic!("no size")).surface_size;
+    let sent = host.sizes().sent("t1");
+    assert_eq!(sent.iter().filter(|sent| sent.attach).count(), 1);
+    assert!(
+        sent.iter()
+            .all(|sent| sent.size == (drawn.cols, drawn.rows)),
+        "{sent:?}"
+    );
+}

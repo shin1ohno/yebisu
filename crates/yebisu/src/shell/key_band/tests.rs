@@ -465,6 +465,11 @@ pub(super) fn install(app: &mut Smoke, client: sheprd_client::Client) {
 }
 
 pub(crate) fn wait_for_terminal(view: &gpui::Entity<Smoke>, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    // Only a window on its way needs it: a held key counts the clock.
+    if view.read_with(cx, |app, _| app.shell.settle.holds()) {
+        crate::terminal_view::settle::settled(cx);
+    }
     let deadline = Instant::now() + Duration::from_secs(30);
     while !view.update(cx, |app, cx| {
         app.poll_terminal(cx);

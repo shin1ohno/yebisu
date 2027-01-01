@@ -19,10 +19,25 @@ const FEATURES_MAX: usize = 16;
 /// The face in the app bundle: terminal text and every Nerd Font icon.
 pub(crate) const BUNDLED: &str = "SauceCodePro Nerd Font Mono";
 
+/// Most names in `terminal_font_fallbacks`.
+const MAX_FALLBACKS: usize = 7;
+/// How far the rows may close up or spread, times the usual line height.
+pub(crate) const LINE_HEIGHTS: std::ops::RangeInclusive<f32> = 0.8..=2.0;
+const FALLBACKS: &str = "terminal_font_fallbacks";
+const LINE_HEIGHT: &str = "terminal_line_height";
+const CJK: &str = "terminal_cjk_font_family";
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TerminalFont {
     pub size: Option<f32>,
     pub family: String,
+    /// More names, tried in order for a character `family` has none for.
+    pub fallbacks: Vec<String>,
+    /// The family Chinese, Japanese and Korean text falls to; the system
+    /// picks one without it.
+    pub cjk: Option<String>,
+    /// Times the usual line height, within `LINE_HEIGHTS`.
+    pub line_height: f32,
     /// The weight of text that is not bold, 100 to 900.
     pub weight: u16,
     /// The weight of bold text; `None` is a step above `weight`.
@@ -37,6 +52,9 @@ impl Default for TerminalFont {
         Self {
             size: None,
             family: BUNDLED.into(),
+            fallbacks: Vec::new(),
+            cjk: None,
+            line_height: 1.,
             weight: 400,
             bold_weight: None,
             features: Vec::new(),
@@ -56,12 +74,20 @@ impl TerminalFont {
 
     pub fn metrics(&self, compact: bool) -> (f32, f32) {
         let (size, height) = if compact { (12., 17.) } else { (14., 20.) };
-        self.size
-            .map_or((size, height), |value| (value, value * height / size))
+        let (size, height) = self
+            .size
+            .map_or((size, height), |value| (value, value * height / size));
+        (size, height * self.line_height)
+    }
+    /// The line height one 5 % step looser or tighter.
+    pub fn stepped_line_height(&self, steps: f32) -> f32 {
+        let next = ((self.line_height * 20.).round() + steps) / 20.;
+        next.clamp(*LINE_HEIGHTS.start(), *LINE_HEIGHTS.end())
     }
 
     /// The face every terminal text is shaped in, painted or measured. Another
-    /// family takes the icons it lacks from the bundled one.
+    /// family takes the icons it lacks from the bundled one, before the CJK
+    /// family could offer its own, two cells wide, for a symbol.
     pub(crate) fn face(&self) -> Font {
         let mut features: Vec<(String, u32)> = Vec::new();
         for (tag, value) in self.features.iter().filter_map(|entry| feature(entry)) {
@@ -69,11 +95,15 @@ impl TerminalFont {
             features.retain(|(earlier, _)| earlier != tag);
             features.push((tag.to_owned(), value));
         }
+        let mut names = self.fallbacks.clone();
+        if self.family != BUNDLED && !names.iter().any(|name| name == BUNDLED) {
+            names.push(BUNDLED.into());
+        }
+        names.extend(self.cjk.clone());
         Font {
             weight: FontWeight(f32::from(self.weight)),
             features: FontFeatures(Arc::new(features)),
-            fallbacks: (self.family != BUNDLED)
-                .then(|| FontFallbacks::from_fonts(vec![BUNDLED.into()])),
+            fallbacks: (!names.is_empty()).then(|| FontFallbacks::from_fonts(names)),
             ..gpui::font(self.family.clone())
         }
     }
@@ -107,11 +137,15 @@ impl TerminalFont {
         {
             return Err(Error::Settings("invalid terminal font size".into()));
         }
-        if self.family.trim().is_empty()
-            || self.family.len() > 128
-            || self.family.chars().any(char::is_control)
+        if self.fallbacks.len() > MAX_FALLBACKS
+            || !std::iter::once(&self.family)
+                .chain(&self.fallbacks)
+                .all(|name| valid_family(name))
         {
             return Err(Error::Settings("invalid terminal font family".into()));
+        }
+        if self.cjk.as_ref().is_some_and(|name| !valid_family(name)) {
+            return Err(Error::Settings("invalid terminal CJK font family".into()));
         }
         let weights = 100..=900;
         for (key, valid) in [
@@ -126,6 +160,8 @@ impl TerminalFont {
                     && self.features.iter().all(|entry| feature(entry).is_some()),
             ),
             (CELL_WIDTH, Self::CELL_WIDTHS.contains(&self.cell_width)),
+            // A NaN is in no range.
+            (LINE_HEIGHT, LINE_HEIGHTS.contains(&self.line_height)),
         ] {
             if !valid {
                 return Err(invalid(key));
@@ -134,10 +170,9 @@ impl TerminalFont {
         Ok(())
     }
     pub fn from_json(value: &Value) -> Result<Self> {
+        let present = |key| value.get(key).filter(|stored: &&Value| !stored.is_null());
         let mut font = Self::default();
-        if let Some(size) = value.get("terminal_font_size")
-            && !size.is_null()
-        {
+        if let Some(size) = present("terminal_font_size") {
             font.size = Some(
                 size.as_f64()
                     .ok_or_else(|| Error::Settings("invalid terminal font size".into()))?
@@ -145,10 +180,29 @@ impl TerminalFont {
             );
         }
         if let Some(family) = value.get("terminal_font_family") {
-            font.family = family
-                .as_str()
+            let mut names = families(family)
                 .ok_or_else(|| Error::Settings("invalid terminal font family".into()))?
-                .into();
+                .into_iter();
+            // An empty list leaves an empty name, which `validate` refuses.
+            font.family = names.next().unwrap_or_default();
+            font.fallbacks = names.collect();
+        }
+        // Keys a build before them ignores, and which in turn never fail the
+        // file: a value this build cannot use leaves the default.
+        if let Some(names) = present(FALLBACKS).and_then(families)
+            && names.len() <= MAX_FALLBACKS
+            && names.iter().all(|name| valid_family(name))
+        {
+            font.fallbacks = names;
+        }
+        font.cjk = present(CJK)
+            .and_then(Value::as_str)
+            .filter(|name| valid_family(name))
+            .map(str::to_owned);
+        if let Some(height) = present(LINE_HEIGHT).and_then(Value::as_f64)
+            && LINE_HEIGHTS.contains(&(height as f32))
+        {
+            font.line_height = height as f32;
         }
         if let Some(weight) = value.get(WEIGHT) {
             font.weight = whole(weight).ok_or_else(|| invalid(WEIGHT))?;
@@ -176,11 +230,25 @@ impl TerminalFont {
         Ok(font)
     }
 
-    /// Writes the keys added after the size and family. A default is not
-    /// written, so the file of someone who changed none of them stays as it was.
+    /// Writes the font's keys. What the defaults say is left out, except the
+    /// two keys older builds always wrote.
     pub(super) fn save(&self, document: &mut Map<String, Value>) {
+        document.insert("terminal_font_size".into(), Value::from(self.size));
+        // One name, always: older builds refuse the file for anything else.
+        document.insert(
+            "terminal_font_family".into(),
+            Value::from(self.family.as_str()),
+        );
         let default = Self::default();
+        // Two decimals: 0.9, not the 0.8999999761581421 an f32 widens to.
+        let height = (f64::from(self.line_height) * 100.).round() / 100.;
         for (key, value) in [
+            (
+                FALLBACKS,
+                (!self.fallbacks.is_empty()).then(|| self.fallbacks.clone().into()),
+            ),
+            (CJK, self.cjk.as_deref().map(Value::from)),
+            (LINE_HEIGHT, (height != 1.).then(|| height.into())),
             (
                 WEIGHT,
                 (self.weight != default.weight).then(|| self.weight.into()),
@@ -206,6 +274,22 @@ impl TerminalFont {
 
 fn whole(value: &Value) -> Option<u16> {
     value.as_u64().and_then(|value| u16::try_from(value).ok())
+}
+
+/// The names in a string or a list of strings.
+fn families(value: &Value) -> Option<Vec<String>> {
+    match value {
+        Value::String(name) => Some(vec![name.clone()]),
+        Value::Array(names) => names
+            .iter()
+            .map(|name| name.as_str().map(str::to_owned))
+            .collect(),
+        _ => None,
+    }
+}
+
+fn valid_family(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
 }
 
 fn invalid(key: &str) -> Error {

@@ -1,6 +1,6 @@
 //! What one mod showed in each space, so that coming back draws it at once:
-//! the same scene, the node with the keys, the scrolled lists.
-use super::{Error, Lists, ModViewState, Scene, Selection, reports::Reports};
+//! the same scene, the node with the keys, the scrolled region and lists.
+use super::{Error, Lists, ModViewState, Scene, Scroller, Selection, reports::Reports};
 use std::sync::Arc;
 
 /// Views kept for the spaces the person is not in.
@@ -21,6 +21,7 @@ pub(super) struct View {
     focused: Option<usize>,
     selection: Option<Selection>,
     lists: Lists,
+    scroller: Scroller,
     reports: Reports,
     carried: bool,
 }
@@ -49,7 +50,7 @@ impl ModViewState {
         }
         let back = self.kept.iter().position(|view| view.place == *place);
         let back = back.map(|index| self.kept.remove(index));
-        let lists = self.lists.fork();
+        let (lists, scroller) = (self.lists.fork(), self.scroller.fork());
         if let Some(scene) = self.scene.clone() {
             self.kept.push(View {
                 place: before,
@@ -58,6 +59,7 @@ impl ModViewState {
                 focused: self.focused.take(),
                 selection: self.selection.take(),
                 lists: std::mem::replace(&mut self.lists, lists),
+                scroller: std::mem::replace(&mut self.scroller, scroller),
                 reports: self.reports.clone(),
                 carried: self.carried,
             });
@@ -72,6 +74,7 @@ impl ModViewState {
             self.focused = view.focused;
             self.selection = view.selection;
             self.lists = view.lists;
+            self.scroller = view.scroller;
             self.reports = view.reports;
             self.carried = view.carried;
         }

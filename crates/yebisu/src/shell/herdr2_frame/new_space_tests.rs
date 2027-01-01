@@ -809,3 +809,151 @@ fn issue_1899_the_new_tab_button_starts_a_space_when_none_is_open(cx: &mut gpui:
     click(cx, "shell-new-tab");
     assert_eq!(requested(&receipts), ["workspace.create"]);
 }
+
+/// Opens New space and taps `host`.
+fn open_and_pick(view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext, host: &'static str) {
+    view.update(cx, |this, cx| this.open_new_space(cx));
+    cx.run_until_parked();
+    click(cx, host);
+    cx.run_until_parked();
+}
+
+fn selection(
+    view: &gpui::Entity<Smoke>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<(String, HerdrKind)> {
+    view.read_with(cx, |this, _| {
+        let chooser = this.shell.herdr2.new_space.as_ref()?;
+        let (host, kind) = chooser.selection()?;
+        Some((host.to_owned(), kind))
+    })
+}
+
+type Answers = std::rc::Rc<std::cell::RefCell<Vec<gpui::Task<Checked>>>>;
+
+/// A window with the hosts Studio Mac (index 0) and mini (index 1), whose
+/// probes give `answers`, last one first, or never answer. Returns the
+/// destinations asked.
+fn probed(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<Smoke>,
+    &mut gpui::VisualTestContext,
+    Answers,
+    std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+) {
+    let answers = Answers::default();
+    let asked = std::rc::Rc::<std::cell::RefCell<Vec<String>>>::default();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let executor = cx.background_executor.clone();
+    view.update(cx, |this, _| {
+        this.setup = crate::hosts::test_support::named_setup();
+        let (answers, asked) = (answers.clone(), asked.clone());
+        this.shell.herdr2.test_check = Some(TestCheck(Box::new(move |host| {
+            asked.borrow_mut().push(host.to_owned());
+            let answer = answers.borrow_mut().pop();
+            answer.unwrap_or_else(|| executor.spawn(std::future::pending()))
+        })));
+    });
+    (view, cx, answers, asked)
+}
+
+const STUDIO: &str = "dev@studio.local";
+
+/// Issue 292: a host already connected needs no answer to be used, and its
+/// probe is not started again while it runs.
+#[gpui::test]
+fn issue_292_a_known_herdr_can_be_chosen_while_the_host_is_asked(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _, asked) = probed(cx);
+    view.update(cx, |this, _| {
+        this.terminal.reconnect.target = STUDIO.into();
+        this.terminal.open = true;
+        this.terminal.live.connected = true;
+        this.shell.herdr2.confirm_session(STUDIO, "default");
+        // Herdr 1 is not known: the panel still asks for it.
+        this.terminal.core_mode = true;
+    });
+    for _ in 0..2 {
+        open_and_pick(&view, cx, "new-space-host-0");
+        assert_eq!(
+            selection(&view, cx),
+            Some((STUDIO.to_owned(), HerdrKind::Herdr2))
+        );
+        view.read_with(cx, |this, _| {
+            let chooser = this.shell.herdr2.new_space.as_ref();
+            assert!(chooser.is_some_and(|chooser| chooser.checking));
+        });
+        assert!(cx.debug_bounds("new-space-kind-1").is_some(), "Herdr 2");
+        assert_eq!(*asked.borrow(), [STUDIO], "asked once");
+        click(cx, "new-space-cancel-0");
+        cx.run_until_parked();
+    }
+    // Create answers at once: here it says why it cannot, with setup busy.
+    open_and_pick(&view, cx, "new-space-host-0");
+    view.update(cx, |this, _| this.setup.busy = true);
+    click(cx, "new-space-create-0");
+    view.read_with(cx, |this, _| {
+        assert!(this.terminal.live.status.contains("host setup"));
+    });
+}
+
+#[gpui::test]
+fn issue_292_a_hosts_answer_is_kept_for_a_minute(cx: &mut gpui::TestAppContext) {
+    let (view, cx, answers, asked) = probed(cx);
+    let ready = |kinds: &[HerdrKind]| gpui::Task::ready(Ok(kinds.to_vec()));
+    // Out of reach first: that answer is not kept.
+    answers.borrow_mut().extend([
+        ready(&[HerdrKind::Herdr1]),
+        ready(&[HerdrKind::Herdr1]),
+        ready(&[]),
+    ]);
+    open_and_pick(&view, cx, "new-space-host-0");
+    assert_eq!(selection(&view, cx), None);
+    for _ in 0..3 {
+        click(cx, "new-space-cancel-0");
+        open_and_pick(&view, cx, "new-space-host-0");
+        assert_eq!(
+            selection(&view, cx),
+            Some((STUDIO.to_owned(), HerdrKind::Herdr1))
+        );
+        assert_eq!(asked.borrow().len(), 2);
+    }
+    cx.executor().advance_clock(check::KEPT);
+    click(cx, "new-space-cancel-0");
+    open_and_pick(&view, cx, "new-space-host-0");
+    assert_eq!(asked.borrow().len(), 3, "asked again after a minute");
+}
+
+/// An answer that comes late adds a choice; it does not change the one made,
+/// nor the host picked meanwhile.
+#[gpui::test]
+fn issue_292_a_late_answer_leaves_the_choice_alone(cx: &mut gpui::TestAppContext) {
+    let (view, cx, answers, asked) = probed(cx);
+    let executor = cx.executor();
+    let clock = executor.clone();
+    let slow = executor.spawn(async move {
+        clock.timer(std::time::Duration::from_secs(2)).await;
+        Ok(vec![HerdrKind::Herdr1, HerdrKind::Herdr2])
+    });
+    answers.borrow_mut().push(slow);
+    view.update(cx, |this, _| {
+        this.terminal.reconnect.target = STUDIO.into();
+        this.terminal.live.connected = true;
+    });
+    open_and_pick(&view, cx, "new-space-host-0");
+    let first = selection(&view, cx);
+    assert_eq!(first, Some((STUDIO.to_owned(), HerdrKind::Herdr1)));
+    assert!(cx.debug_bounds("new-space-kind-1").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(selection(&view, cx), first, "still Herdr 1");
+    assert!(cx.debug_bounds("new-space-kind-1").is_some(), "now offered");
+    view.read_with(cx, |this, _| {
+        let chooser = this.shell.herdr2.new_space.as_ref();
+        assert!(chooser.is_some_and(|chooser| !chooser.checking));
+    });
+    // The answer is fresh: another tap starts nothing.
+    click(cx, "new-space-host-0");
+    assert_eq!(asked.borrow().len(), 1);
+}

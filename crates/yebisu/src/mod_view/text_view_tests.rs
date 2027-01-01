@@ -89,7 +89,11 @@ fn issue_1744_a_long_text_has_its_height_on_the_first_frame(cx: &mut TestAppCont
         let window = cx.add_window(|_, _| {
             let mut state = ModViewState::default();
             state.install(Ok(adopted));
-            Host::of(state)
+            // All of it is in sight; what is below the region is not drawn.
+            Host {
+                size: (SLOT_W, 100_000.),
+                ..Host::of(state)
+            }
         });
         // One frame, and nothing that waited for a second one.
         let mut cx = VisualTestContext::from_window(window.into(), cx);

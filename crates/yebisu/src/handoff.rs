@@ -49,6 +49,12 @@ pub(crate) struct Handoff {
     /// A finger held on a terminal cell that may still drag out a range
     /// (handoff_view/hold_selection.rs). Cleared by every `cancel`.
     pub hold: Option<Hold>,
+    /// A press on a program that reads the mouse, until its release
+    /// (terminal_tap.rs). Cleared by every `cancel`.
+    pub click: Option<crate::terminal_tap::Click>,
+    /// A scroll thumb being dragged (terminal_wheel/scrollbar.rs). Cleared by
+    /// every `cancel`.
+    pub thumb: Option<crate::terminal_wheel::scrollbar::ThumbDrag>,
     pub stamp: Option<Stamp>,
     pub selection: Option<Selection>,
     /// What `selection` is the part on screen of, when it is longer
@@ -64,6 +70,9 @@ pub(crate) struct Handoff {
     pub second_press: crate::terminal_view::second_press::SecondPress,
     /// The last terminal press may be a plain tap (no Select, one click).
     pub tap_to_type: bool,
+    /// The cell of a press that hides the keyboard if released there
+    /// (handoff_view/tap_keyboard.rs).
+    pub keyboard_press: Option<(u16, u16)>,
     pub drag_select: bool,
     pub copy_on_select: bool,
     pub clear_after_copy: bool,
@@ -121,6 +130,8 @@ impl Handoff {
         self.touch_owner = None;
         self.hold = None;
         self.copy_mode = None;
+        self.click = None;
+        self.thumb = None;
         if let Some(ticket) = self.core_ticket.take() {
             ticket.cancel();
         }

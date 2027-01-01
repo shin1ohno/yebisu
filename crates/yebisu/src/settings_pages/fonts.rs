@@ -72,3 +72,42 @@ impl Density {
 
 /// The only bundled face currently consumed by the terminal painter.
 pub(crate) const TERMINAL_FAMILY: &str = "SauceCodePro Nerd Font Mono";
+
+/// Families for Chinese, Japanese and Korean text that iPadOS brings.
+const SYSTEM_CJK: &[&str] = &[
+    // keep-sorted start
+    "Apple SD Gothic Neo",
+    "Hiragino Maru Gothic ProN",
+    "Hiragino Sans",
+    "PingFang SC",
+    "PingFang TC",
+    // keep-sorted end
+];
+/// In the names of the usual terminal faces with CJK glyphs a person installs.
+const INSTALLED_CJK: &[&str] = &[
+    // keep-sorted start
+    "Cica",
+    "CJK",
+    "HackGen",
+    "PlemolJP",
+    "Sarasa",
+    "UDEV Gothic",
+    // keep-sorted end
+];
+const MAX_CJK: usize = 8;
+
+/// The families Settings offers for CJK text: those of `installed` known to
+/// have it, and the one in use.
+pub(crate) fn cjk_families(installed: &[String], chosen: Option<&str>) -> Vec<String> {
+    let known = installed.iter().map(String::as_str).filter(|family| {
+        SYSTEM_CJK.contains(family) || INSTALLED_CJK.iter().any(|part| family.contains(part))
+    });
+    let mut families: Vec<String> = Vec::new();
+    for family in chosen.into_iter().chain(known) {
+        if families.len() < MAX_CJK && !families.iter().any(|listed| listed == family) {
+            families.push(family.to_owned());
+        }
+    }
+    families.sort();
+    families
+}

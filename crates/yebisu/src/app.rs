@@ -71,6 +71,7 @@ pub(crate) struct Smoke {
     pub(crate) local_theme: crate::theme_picker::Palette,
     pub(crate) host_theme: crate::theme_picker::ghostty::HostTheme,
     pub(crate) ghostty_import: crate::theme_picker::ghostty::read::Import,
+    pub(crate) terminal_look: crate::settings::terminal_look::TerminalLook,
     pub(crate) text_scale: crate::text_scale::TextScaleState,
     pub(crate) look: crate::settings::look::Look,
     pub(crate) theme_import: crate::p15_settings_view::imported::ThemeImport,
@@ -85,6 +86,9 @@ pub(crate) struct Smoke {
     pub(crate) terminal: crate::terminal_view::TerminalView,
     pub(crate) board: crate::board::Board,
     pub(crate) handoff: crate::handoff::Handoff,
+    pub(crate) feel: crate::settings::feel::Feel,
+    pub(crate) sidebar_look: crate::settings::sidebar_look::SidebarLook,
+    pub(crate) motions: crate::motion::Motions,
     pub(crate) edit_menu: crate::edit_menu::EditMenu,
     #[cfg(all(target_os = "ios", target_abi = "sim"))]
     pub(crate) menu_qa: crate::edit_menu_qa_sh1_152::MenuQa,
@@ -113,6 +117,8 @@ pub(crate) struct Smoke {
     pub(crate) paste_notice: Option<crate::paste_notice::PasteNotice>,
     /// Whether ended Herdr 2 links are dialed again on their own.
     pub(crate) redial: crate::core_redial::Policy,
+    /// Wakes this window for the shown terminal's output.
+    pub(crate) output: crate::output_wake::OutputWake,
     /// `follow_lifecycle`; ends with the view.
     _lifecycle_events: Option<gpui::Subscription>,
 }
@@ -268,6 +274,7 @@ impl Smoke {
             local_theme: crate::theme_picker::Palette::default(),
             host_theme: Default::default(),
             ghostty_import: Default::default(),
+            terminal_look: Default::default(),
             text_scale: Default::default(),
             look: Default::default(),
             theme_import: Default::default(),
@@ -289,6 +296,9 @@ impl Smoke {
                 drag_select: crate::qa_ax::launch_drag_select(),
                 ..Default::default()
             },
+            feel: Default::default(),
+            sidebar_look: Default::default(),
+            motions: Default::default(),
             edit_menu: Default::default(),
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             menu_qa: Default::default(),
@@ -306,6 +316,7 @@ impl Smoke {
             deep_links: Default::default(),
             paste_notice: None,
             redial: Default::default(),
+            output: crate::output_wake::OutputWake::new(cx),
             _lifecycle_events: None,
         }
     }
@@ -335,6 +346,7 @@ impl Smoke {
                 } else {
                     this.host_entry_suspended = false;
                 }
+                crate::motion::follow_system(cx);
                 this.lifecycle(phase, cx)
             });
         }));
@@ -364,6 +376,7 @@ impl Render for Smoke {
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.p12_tick(window, cx);
         self.front_layers.clear();
+        self.motions.clear();
         if self.edit_menu.activation.is_none() {
             self.edit_menu.activation =
                 Some(cx.observe_window_activation(window, |this, window, _| {
@@ -829,7 +842,9 @@ fn open_main_window(cx: &mut App) {
         }
         let focus = entity.read(cx).focus.clone();
         focus.focus(window, cx);
-        entity
+        crate::motion::follow_system(cx);
+        let motions = entity.read(cx).motions.clone();
+        cx.new(|cx| crate::motion::MotionRoot::new(entity.into(), motions, cx))
     }) {
         Ok(_) => {
             crate::diagnostics::record("window_opened");

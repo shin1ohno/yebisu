@@ -5,7 +5,10 @@ use crate::{
     app::Smoke,
     layout::{Layout, RULE, SIDEBAR_WIDTH, SidebarSide},
     settings::sidebar_view::SidebarView,
-    shell::style::{color, shadow, tint},
+    shell::{
+        list_window::ListView,
+        style::{color, shadow, tint},
+    },
 };
 use gpui::{AnyElement, Context, MouseButton, Role, Window, div, prelude::*, px, rgb};
 
@@ -19,6 +22,7 @@ impl Smoke {
     /// An agent or a space was opened from a list over the terminal: show it.
     pub(crate) fn close_list_over_terminal(&mut self) {
         self.shell.inbox.drawer = false;
+        self.close_sidebar_drawer();
         self.close_compact_panel();
     }
 
@@ -33,7 +37,9 @@ impl Smoke {
         if !self.shell.inbox.drawer {
             return None;
         }
-        let list = self.render_sidebar_list(cx);
+        let height = f32::from(window.viewport_size().height);
+        let list = ListView::new(self.shell.indicators.inbox_drawer.handle(), height);
+        let list = self.render_sidebar_list(list, cx);
         let selection = self.board.selection;
         let request = |this: &Self| this.terminal.navigating.as_ref().map(|n| n.request.clone());
         let navigation = request(self);

@@ -194,7 +194,16 @@ impl Smoke {
             .h(px(rect.height));
         Some(
             region(dock, ModSurface::Dock, self.front_layers.clone(), cx)
-                .child(mod_view::slot(&self.shell.mod_view, &focus, route))
+                .child(mod_view::slot(
+                    &self.shell.mod_view,
+                    mod_view::Region {
+                        width: rect.width,
+                        height: rect.height,
+                    },
+                    &self.motions,
+                    &focus,
+                    route,
+                ))
                 // Painted after the scene: it is safe once this ran.
                 .children(mark)
                 .into_any_element(),
