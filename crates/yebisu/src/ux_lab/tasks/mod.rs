@@ -11,6 +11,8 @@ use questions::{Deck, Kind};
 use seed::Rng;
 
 mod content;
+mod costs;
+mod practice;
 mod projects;
 mod questions;
 pub(crate) mod run;
@@ -141,7 +143,7 @@ fn notice_one(seed: u64) -> Setup {
 }
 
 /// Ten wait from the start, on several hosts and with every kind of question;
-/// three more begin while the owner works through them.
+/// three more begin while the owner works through them, and all are answered.
 fn clear_ten(seed: u64) -> Setup {
     let mut fleet = Fleet::new(seed, &DAY);
     let mut deck = Deck::new(seed);
@@ -190,8 +192,10 @@ fn clear_ten(seed: u64) -> Setup {
         meant.push(ask(&mut fleet, &mut deck, at, kind, from));
         agents.push(at);
     }
+    // All of them: whoever could leave three would leave those that want
+    // words, and designs that put these last would have less to do.
     let goal = Goal::Answer {
-        count: 10,
+        count: agents.len(),
         reading: None,
         meant,
     };

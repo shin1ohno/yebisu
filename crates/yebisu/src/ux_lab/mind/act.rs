@@ -25,7 +25,8 @@ const STANDING: f32 = 8.0;
 pub(super) enum Touched {
     /// The finger was lifted where it was aimed; the app decides what it hit.
     Down,
-    /// The target moved or left before the finger came down.
+    /// The target moved or left before the finger came down, or the finger
+    /// gave an answer that stands beside it.
     Gone,
 }
 
@@ -76,9 +77,9 @@ impl Mind<'_> {
     /// the person looks for (`search`, `read`).
     pub(super) fn look(&mut self) -> Go {
         self.pic = self.picture()?;
-        if self.hosts_first.is_none() {
-            // A list shows its top when it is seen for the first time.
-            self.hosts_first = self.pic.hosts_first();
+        if self.habits.hosts_first.is_none() {
+            // A list shows its top when it is opened for the first time.
+            self.habits.hosts_first = self.pic.hosts_first();
         }
         Ok(())
     }
@@ -137,7 +138,11 @@ impl Mind<'_> {
         if fixed {
             return 40;
         }
-        let key = format!("{:?} {}", thing.does, thing.who());
+        // Of cards the next one is looked for, whoever it is.
+        let key = match thing.does {
+            Does::Card => "card".to_owned(),
+            does => format!("{does:?} {}", thing.who()),
+        };
         let place = (thing.at.x, thing.at.y);
         let entry = self.places.entry(key).or_insert((place, 0));
         if (entry.0.0 - place.0).hypot(entry.0.1 - place.1) > 8.0 {
@@ -147,21 +152,33 @@ impl Mind<'_> {
         entry.1 - 1
     }
 
-    /// Reads words where they stand.
+    /// Reads words where they stand; what the programs say every time is only
+    /// recognised.
     pub(super) fn read(&mut self, words: &[Words], what: &'static str) -> Go {
         let Some(first) = words.first() else {
             return Ok(());
         };
         self.gaze = first.at.centre();
         let start = self.now();
+        let lines: Vec<&str> = words.iter().map(|w| w.text.trim()).collect();
+        let parted = knows::parted(&lines);
+        let ease = words.iter().map(|w| w.ease).fold(1.0, f64::min);
         let mut seconds = 0.0;
-        for part in words {
-            seconds += self.person.read(part.text.trim(), part.ease);
+        for (known, shown) in &parted.known {
+            seconds += self.person.read_as(known, shown, ease);
+        }
+        for (part, fresh) in words.iter().zip(&parted.fresh) {
+            if !fresh.is_empty() {
+                seconds += self.person.read(fresh, part.ease);
+            }
         }
         let text = super::picture::join(words.iter());
         self.gaze = words.last().map_or(self.gaze, |w| w.at.centre());
         let done = self.wait(seconds);
-        self.note_since(start, what, text);
+        // What was only seen takes no time and no step.
+        if seconds > 0.0 {
+            self.note_since(start, what, text);
+        }
         done
     }
 
@@ -203,6 +220,20 @@ impl Mind<'_> {
     }
 
     // Fingers
+
+    /// Counts touches on the glass outside the software keyboard.
+    pub(super) fn touched(&mut self, count: usize) {
+        self.out.taps += count;
+        let now = self.now();
+        self.out.touched.extend(std::iter::repeat_n(now, count));
+    }
+
+    /// Counts touches on the software keyboard, and keys of a hardware one.
+    pub(super) fn typed(&mut self, count: usize) {
+        self.out.keys += count;
+        let now = self.now();
+        self.out.touched.extend(std::iter::repeat_n(now, count));
+    }
 
     /// The hand leaves the hardware keyboard for the glass.
     pub(super) fn to_glass(&mut self) -> Go {
@@ -260,10 +291,13 @@ impl Mind<'_> {
         // The whole window can take presses for the app's own use.
         let hit = self.screen.control_at(at(landing));
         let hit = hit.filter(|hit| hit != "shell-frame");
-        self.out.taps += 1;
+        self.touched(1);
+        self.missed = true;
         match &hit {
-            Some(hit) if knows::same_effect(hit, &thing.name) => {}
-            Some(hit) if knows::does(hit).0 == Does::Part && thing.at.holds(landing) => {}
+            Some(hit) if knows::same_effect(hit, &thing.name) => self.missed = false,
+            Some(hit) if knows::does(hit).0 == Does::Part && thing.at.holds(landing) => {
+                self.missed = false;
+            }
             Some(hit) => {
                 self.out.wrong_taps += 1;
                 let label = self.pic.find(hit).map(|t| t.label().to_owned());
@@ -277,8 +311,20 @@ impl Mind<'_> {
         }
         self.touch(landing, contact);
         self.note_since(start, "tap", describe(&thing));
-        if hit.is_some_and(|hit| knows::does(&hit).0 == Does::Other) {
+        let astray = |hit: &String| {
+            let does = knows::does(hit).0;
+            does == Does::Other || (does == Does::NewSpace && !knows::same_effect(hit, &thing.name))
+        };
+        if hit.as_ref().is_some_and(astray) {
             self.leave()?;
+        }
+        // What opens a card stands close to what answers one.
+        let answers = |hit: &String| knows::does(hit).0 == Does::AnswerCard;
+        if hit.as_ref().is_some_and(answers)
+            && thing.does != Does::AnswerCard
+            && self.answered_astray()?
+        {
+            return Ok(Touched::Gone);
         }
         if self.now() > self.limit {
             return Err(Stop::Limit);
@@ -286,12 +332,16 @@ impl Mind<'_> {
         Ok(Touched::Down)
     }
 
-    /// Closes the page that a finger beside its target opened, such as the
-    /// settings below the list.
+    /// Closes the page or the sheet that a finger beside its target opened,
+    /// such as the settings below the list.
     fn leave(&mut self) -> Go {
-        let page = |p: &Picture| p.first(Does::Leave).is_some();
-        if self.watch(0.6, "what came", page)?
-            && let Some(close) = self.pic.first(Does::Leave)
+        let close = |p: &Picture| {
+            let cancel = |t: &&Thing| t.label() == "Cancel";
+            let cancel = || p.doing(Does::MenuItem).find(cancel).cloned();
+            p.first(Does::Leave).or_else(cancel)
+        };
+        if self.watch(0.6, "what came", |p| close(p).is_some())?
+            && let Some(close) = close(&self.pic)
         {
             let seconds = self.person.react();
             self.spend(seconds, "look", "not what was meant")?;
@@ -510,7 +560,7 @@ impl Mind<'_> {
         let mut tapped = 0;
         while !self.screen.hands.keyboard.is_up() {
             let key = self.pic.first(Does::Keyboard);
-            let patience = if key.is_some() || !self.keyboard_comes {
+            let patience = if key.is_some() || !self.habits.keyboard_comes {
                 0.0
             } else {
                 0.8
@@ -526,7 +576,7 @@ impl Mind<'_> {
                     return Ok(false);
                 };
                 // It stays away when the person hid it and opened nothing since.
-                self.keyboard_comes &= self.hid_keyboard_at > self.opened_at;
+                self.habits.keyboard_comes &= self.hid_keyboard_at > self.opened_at;
                 self.tap(&target)?;
                 self.wait(0.4)?;
                 continue;
@@ -545,7 +595,7 @@ impl Mind<'_> {
         if self.keys() == Keys::Hardware {
             let seconds = self.person.key();
             self.wait(seconds)?;
-            self.out.keys += 1;
+            self.typed(1);
             self.screen.hands.press(keystroke(key), true);
             self.note_since(start, "key", name(key));
             return Ok(());
@@ -579,7 +629,7 @@ impl Mind<'_> {
         self.wait(seconds)?;
         self.finger = landing;
         self.gaze = target.centre();
-        self.out.keys += 1;
+        self.typed(1);
         let beside = key.is_ascii_digit().then_some('1'..='9');
         let hit = std::iter::once(key)
             .chain(beside.into_iter().flatten())
@@ -610,7 +660,7 @@ impl Mind<'_> {
     pub(super) fn backspace(&mut self) -> Go {
         let seconds = self.person.key();
         self.wait(seconds)?;
-        self.out.keys += 1;
+        self.typed(1);
         let hardware = self.keys() == Keys::Hardware;
         self.screen.hands.press(keystroke('\u{8}'), hardware);
         Ok(())
@@ -649,7 +699,7 @@ impl Mind<'_> {
             .enumerate()
         {
             self.wait(press.seconds)?;
-            self.out.keys += press.touches;
+            self.typed(press.touches);
             let hands = &mut self.screen.hands;
             match press.stroke {
                 Stroke::Insert(text) if keys == Keys::Hardware && text.is_ascii() => {

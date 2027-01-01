@@ -196,6 +196,11 @@ fn reading_keeps_the_published_speeds() {
         again += person.read(text, 1.0);
     }
     near("skimmed text", first / again, 1.5, 0.05);
+    // What is known by heart takes one look, however long it is.
+    let mut person = typical("desk_expert");
+    let long = "word ".repeat(40);
+    person.knows_well(&long);
+    assert!(person.read(&long, 1.0) < 0.6 && person.read(&long, 1.0) < 0.6);
 }
 
 #[test]

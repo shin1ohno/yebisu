@@ -158,8 +158,21 @@ impl Mind<'_> {
             return Ok(());
         }
         let there = |p: &Picture| p.lines.iter().any(|l| l.text.contains("[Image"));
+        let mut page = self.pic.clone();
         for _ in 0..3 {
-            if !picture || there(&self.pic) || !self.open_menu()? {
+            if !picture || there(&self.pic) {
+                break;
+            }
+            // A finger beside its target can have opened another terminal.
+            if self.pic.turned(&page) {
+                let seconds = self.person.react();
+                self.spend(seconds, "look", "another terminal")?;
+                if !self.go_to(Wanted::Name(agent))? {
+                    return Ok(());
+                }
+                page = self.pic.clone();
+            }
+            if !self.open_menu()? {
                 break;
             }
             let words = ["Paste image", "Paste"]
@@ -223,7 +236,7 @@ impl Mind<'_> {
     /// Touches and holds at `from`, and lifts.
     fn hold(&mut self, from: Rect, what: &str) -> Go {
         let start = self.now();
-        self.out.taps += 1;
+        self.touched(1);
         let points_per_mm = self.screen.device.points_per_mm;
         self.to_glass()?;
         let (seconds, down) = self.person.tap(self.finger, from, points_per_mm);
@@ -241,7 +254,7 @@ impl Mind<'_> {
     /// its end is put right before the finger leaves the glass.
     fn mark(&mut self, from: Rect, to: Rect, what: &str, marker: &str) -> Go {
         let start = self.now();
-        self.out.taps += 1;
+        self.touched(1);
         let points_per_mm = self.screen.device.points_per_mm;
         self.to_glass()?;
         let (seconds, down) = self.person.tap(self.finger, from, points_per_mm);
@@ -278,10 +291,16 @@ impl Mind<'_> {
         let bar = |p: &Picture| p.doing(Does::Edit).next().is_some();
         // A page that goes on takes the line away from under the finger, and
         // the app asks to touch it again.
+        let mut failed = false;
         for _ in 0..12 {
             let Some(line) = self.line_with(marker)? else {
                 return Ok(());
             };
+            // At an edge the page moves under the finger: the line is brought
+            // further in before the next try.
+            if std::mem::take(&mut failed) && self.away_from_edge(&line)? {
+                continue;
+            }
             // Past the end of the line is as good as at its end.
             let end = |x: f32| Rect::new(x, line.at.y, 14.0, line.size * 1.4);
             let (left, right) = (end(line.at.x - 4.0), end(line.at.right() + 8.0));
@@ -309,10 +328,33 @@ impl Mind<'_> {
             }
             let marked = super::picture::join(self.pic.marked.iter());
             self.note("marked wrong", marked);
+            failed = true;
             let cancel = |p: &Picture| p.first(Does::Cancel);
             self.tap_until("the mark goes", cancel, |p| !bar(p))?;
         }
         Ok(())
+    }
+
+    /// Moves the page when this line stands in the first or last two rows of
+    /// the terminal; where there are hardly more, the software keyboard goes.
+    /// Whether anything was done.
+    fn away_from_edge(&mut self, line: &Words) -> Go<bool> {
+        let Some(terminal) = self.pic.terminal else {
+            return Ok(false);
+        };
+        let rows = line.size * 3.0;
+        let up = line.at.y < terminal.y + rows;
+        let down = line.at.bottom() > terminal.bottom() - rows;
+        if up && down && self.screen.hands.keyboard.is_up() {
+            self.hide_keyboard()?;
+            return Ok(true);
+        }
+        if up == down {
+            return Ok(false);
+        }
+        let before = self.pic.clone();
+        self.flick(terminal, if up { -0.4 } else { 0.4 })?;
+        Ok(before.page_moved(&self.pic) > 4.0)
     }
 
     /// How often the browser came to the front. It covers the app on an iPad;
@@ -477,7 +519,7 @@ impl Mind<'_> {
         let (seconds, landing) = self.person.tap(self.finger, key, points_per_mm);
         self.wait(seconds)?;
         self.finger = landing;
-        self.out.keys += 1;
+        self.typed(1);
         if key.holds(landing) {
             self.screen.hands.hide_key();
         }

@@ -53,7 +53,8 @@ crates/yebisu/src/ux_lab/        compiled only with cfg(ux_lab)
   search_view.rs                 stand-in for UIKit's search panel
   web.rs                         the browser's entry, compiled only there
   person/                        timing, noticing, reading, slips, decisions
-  tasks/                         fleets from a seed, tasks, one run, its score
+  mind/                          what the person knows, sees, chooses and does
+  tasks/                         fleets from a seed, tasks, the practice, one run, its score
   trace.rs                       the touches of a run, and its film
   catchup.rs                     checks of the summary, the finder and lost hosts
 crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
@@ -64,10 +65,11 @@ crates/yebisu/src/shell/design.rs   the switchable design; default = today's app
 
 1. A commit without the lab (2c5fd08) is built with the same lab files. No task,
    person or score may know which design it is looking at.
-2. The person learns about the world only through `Look` (what is drawn) and what
-   the person already did. Ground truth (`World`) is for scoring only.
+2. The person learns about the world, and about the design, only through `Look`
+   (what is drawn) and what the person already did, in the run and in a practice
+   before it. Ground truth (`World`) is for scoring only.
 3. A practised user knows what a control *does* from its name (`Knows` table in
-   `person/knows.rs`) but must first *see* it: found by eye at a cost, large and
+   `mind/knows.rs`) but must first *see* it: found by eye at a cost, large and
    clear enough, not covered. A design that hides or shrinks something pays.
 4. Every touch lands with a finger's scatter and is hit-tested by the app itself.
    Misses, wrong rows and rows that moved are the app's own reaction, not a formula.
@@ -82,25 +84,32 @@ One run = one design x task x device x person x seed, one JSON line:
  "done":true,"seconds":41.2,"idle_seconds":0,"taps":21,"keys":10,"scrolls":2,
  "errors":{"wrong_answer":0,"wrong_agent":0,"stray_keys":0,"dead_taps":1,"wrong_taps":0},
  "missed":0,"notice_seconds":[3.1],"answer_seconds":[4.0],
+ "answers":[{"kind":"allow","seconds":4.0,"touches":2}],
  "steps":[["look",0.4],["tap",0.6]]}
 ```
 
 `YEBISU_UX_JOBS` names a file with one job per line, `{design, task, device,
 person, seed}` and, when wanted, `name` (what the record calls the design),
 `pictures` (a folder for the first and the last screen), `person_file` (below),
+`fresh` (the app as a launch leaves it and no practice, as on the comparison page),
 `touches` (adds every touch and step to the record) and `film` (`trace.rs`). Each job gets an app
 of its own and prints one line `RECORD {..}`; a job that breaks prints a record
 with `error` and ends the process.
 
 - `done`: the world is as the goal wants it. A wrong answer ends its question
   too, so it counts here and is told in `errors`.
-- `idle_seconds`: the part of `seconds` before the first question could be
-  answered (nobody had asked, or the host was away). No design can shorten it.
+- `idle_seconds`: the part of `seconds`, before the last question, in which
+  nobody could be answered (nobody asked, or the host was away). No design can
+  shorten it.
+- `answers`: what each answer cost since the one before, by kind: `allow` (let an
+  agent do something or not), `choose` (between explained ways), `write`. The
+  report shows the kinds one by one.
 - `answer_seconds`: from each question, or the start of the task, to its right
   answer. `notice_seconds` is what the person says; this is the fleet's log.
 - `missed`: questions open for ten seconds or more at the end that the person
   neither answered nor noticed; after a catch-up, agents missing from the
-  report or with a wrong state in it.
+  report or with a wrong state in it. A name cut by its row counts when what is
+  left of it, with the place if that was read too, fits one agent alone.
 
 `taps` are touches on the glass outside the software keyboard; `keys` are touches
 on the software keyboard or its row and presses of a hardware key. Both are
@@ -117,7 +126,7 @@ in English and Japanese. The same seed gives the same fleet.
 | Task | What the owner is given | Done when |
 |---|---|---|
 | `notice-one` | reads one agent; 5 to 45 s later another one asks | it is answered |
-| `clear-ten` | ten wait on at least four hosts, every kind of question; three more begin | ten are answered |
+| `clear-ten` | ten wait on at least four hosts, every kind of question; three more begin | all thirteen are answered, so that no design gains by what it puts last |
 | `morning` | 7 wait, 5 failed, 14 finished since last night | the report is given |
 | `find-back` | two half-remembered words of one title, and who is on the screen now | it was shown, and the first terminal is again |
 | `compare` | two agents of one tab | both were shown at once, one alone at the end, no new terminal left |
@@ -162,7 +171,7 @@ tournament.py compare --before-lab W/a --after-lab W/b --before REV --after REV 
   of them. The lab is asked for its fields and refuses what it does not know:
   a switch needs no entry in `space.json`, a number or a choice does.
 - Time is `seconds` less `idle_seconds`, the part of a run in which no agent
-  waited yet and there was nothing to do. A record without it counts whole.
+  waited and there was nothing to do. A record without it counts whole.
 - Ranking: half the way to a third of the time, half the way to half the taps
   (both in logs; what goes beyond a goal counts a quarter), less 2 for each
   error and each missed agent more per run.
@@ -271,29 +280,67 @@ folder and are sealed with it; no command uses them yet.
 
 After every look the person (`mind/`) lists the ways it can see towards the next
 step: answer the question on the terminal, answer on a card, open a row, a card,
-"Next" or a space, wait for what comes by itself, open a closed list, look
-further. Each has the seconds a daily user expects of it: finding it, the way of
-the finger, the screen's reply. The shortest is taken. The expectations are
-corrected in the run: how long a terminal takes to come, how often a card held
-the whole question, whether the keyboard and the next agent come by themselves.
+"Next" or a space, go back to the cards behind the number of those who wait, wait
+for what comes by itself, open a closed list, look further. Each has the seconds
+a daily user expects of it: finding it, the way of the finger, the screen's
+reply. The shortest is taken. The expectations are corrected in the run: how long
+a terminal takes to come, how often a card held the whole question, how long one
+took there and in its terminal, whether the keyboard and the next agent come by
+themselves.
+
+**What a daily user has learned of a design** is not written anywhere: nobody
+tells the person what a design does. Before its first run on a device a process
+lets a person answer two questions with it in another fleet (`tasks/practice.rs`).
+From there come the first expectations, whether the next agent opens by itself,
+and whether the top of the list shows who waits. Where it does not, as in
+today's app with its hosts above the agents, the list was left at the agents
+before the task began, for the app keeps its place. Not after a return
+(`clear-ten`, `morning`), and not by the newcomer, who has had no practice.
+
 What a daily user knows beforehand is the same for every design:
 
 - `knows.rs`: what each control does, which words mean waiting, and that lists of
   agents have those who wait first, so that a row that does not wait ends the search
-  (and that the list goes back to its top after it);
-- a tap that changed nothing is repeated; a clock or a spinner is no change;
+  (and that the list goes back to its top after it). When only the one just
+  answered is left there, the person looks whether it goes;
+- `label.rs`: "Allow", "Yes, proceed" and "Yes" are one answer, so are "Always
+  allow" and "Yes, and don't ask again", "Deny" and "No". Words are compared whole;
+- what the programs and the cards say in the same words every time (`FIXED` in
+  `knows.rs`) takes one fixation, and lines without a letter or digit none; only
+  what differs is read. Terminal and card are read in the same way, from the line
+  next to the answers upwards until it is clear what to answer;
+- a tap that changed nothing is repeated; a clock or a spinner is no change. A
+  finger beside an answer sees what came of it, also when it answered another card;
+- a page or a sheet opened by a finger gone astray is closed again;
 - of a split tab, the pane with the coloured frame takes the keys;
 - an agent opened from AGENTS stands alone; its space shows both panes, once the
   keyboard, and in a narrow window the list, are out of the way;
-- a question cut off by a low terminal is read by moving the page; a card or a
-  terminal with no room above the software keyboard makes the person put it away;
+- a card is cut off when one of its edges is out of sight, and not because it is
+  the last one in view; it is moved into view, or the software keyboard is put away;
+- a question cut off by a low terminal: with an answer pad the keyboard goes, which
+  nobody needs then; without one the page is moved, because the answer is a key.
+  Nobody leaves a question that is before the eyes for another one;
+- nobody stops while somebody is seen to wait, whatever the count says, and nobody
+  waits on when two rounds through the lists show that nobody is left;
+- a button of the answer pad is taken when its words are the right ones, and its
+  digit, if it has one; else the person looks twice and uses the keyboard.
+  Explained options are read before one is taken, wherever the explanations stand;
+- a name of which a row leaves less than some twelve letters is not enough to
+  report an agent: then its place is read too;
 - the page that greets a return is put aside before a task that is no return;
 - a narrow control beside one that closes an agent is left alone if there is another way.
+
+**What the person does not know** is that a design leaves something out. A card
+that says so ("3 more lines", "…", no answers) is opened. When the folder or the
+change is missing without a word, four of five people answer by the command or
+the file alone (judgement), and are wrong as often as that is wrong.
 
 A change is noticed by its size, colour, motion and distance from the eye; every
 30 s the person looks the app over anyway. A tone (`ux_lab::sounded`, only one
 named `request`) is heard unless the iPad is muted; then the person looks for
-who calls as after a glimpse. A tone names nobody.
+who calls as after a glimpse. A tone names nobody. A dock that pushes the page
+away is noticed by that, before a tone could matter: runs of docks say nothing
+about the use of a tone.
 What the edge of sight takes in is one event a moment: as large as its largest
 part, coloured when any part is. A page that is pushed away or covered while it
 is read is noticed at once.
@@ -302,9 +349,14 @@ is read is noticed at once.
 the app over (30 s), how many put the software keyboard away before they read
 (0.7), how often the iPad is muted (0.35 to 0.7 by kind; 0.54 of notifications came
 to silent phones), a tone missed (0.05), patience with the screen (1.5 s), the
-fourfold patience with a tap that does nothing, the size a badge must have, and
-the slowing of crowded rows. A result that turns when one of these is halved or
+fourfold patience with a tap that does nothing, the size a badge must have, the
+slowing of crowded rows, the letters that tell a name, and how many miss what a
+card left out (0.8). A result that turns when one of these is halved or
 doubled is no result.
+
+**Known failures of every design.** `open-link` cannot be finished where another
+agent of the tab prints: the app takes the card of the link away at each change of
+the tab, also of a pane that is not shown, sooner than it can be tapped.
 
 ## Fitting to the owner
 
@@ -376,8 +428,9 @@ fields.
 **What the fit leaves out, and counts aloud.** A question of `one` whose first touch
 comes 2.5 times later than after noticing was not noticed but found by looking
 around. The same holds for every question of a fleet that nobody in the lab
-noticed: today's design does not show those of fleets 2 and 3 before one
-scrolls, and the lab's person finds them after about a minute. Neither says how
+noticed. On today's design a row of a space is all that changes on the first
+screen of the page, and the lab's person misses it in a quarter of the runs (8 of
+32; on the new design never). Neither says how
 fast somebody notices; how often one looks around stays a judgement
 (`check_every_s`), because on the page the owner waits for the question and at
 work does not. A question that was there before the page's clock started has no
@@ -405,7 +458,8 @@ with known numbers:
 | whole seconds of a run of `one`, fitted without `one` | 18 % (17 %) | 20 % |
 | seconds in the lab when the person file plays all of it itself, 5 owners | 11 % | 22 % |
 
-The 90 % intervals held the truth in 79 to 96 % of the owners. For `one` the fit
+These numbers are of the person and the table of December 2026 and were not
+measured again since. The 90 % intervals held the truth in 79 to 96 % of the owners. For `one` the fit
 was better than the public person in only 16 of 24. The program refused 2 of the 24,
 who were close to the public person, and all of 480 sets of 8 or 16 runs whose
 times were drawn at random or shuffled. Of 60 owners drawn from the table instead
@@ -533,7 +587,9 @@ used the other one for longer.
   from 54 columns on. Compare them without spaces: the terminal sets Japanese
   characters apart, and Japanese beside Latin letters is read as two texts.
 - `mind/` pursues a `Goal` through `Screen` alone:
-  `pursue(&mut Screen, &mut Person, &Goal, limit: f64) -> Outcome`.
+  `pursue(&mut Screen, &mut Person, &Goal, limit: f64, Habits) -> Outcome`. `Habits`
+  come from `practise`, or are `Habits::none()`; `settle_in` leaves the app as its
+  owner left it, within the warm-up, so that each task begins at the same second.
 - `person/` knows how long acts take and how they fail; it knows no goal.
 
 ## Designs of the waiting list

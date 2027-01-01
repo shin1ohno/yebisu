@@ -210,6 +210,11 @@ impl Person {
         Some(person)
     }
 
+    /// In the first weeks with the app: nothing of it has become a habit.
+    pub(crate) fn is_new(&self) -> bool {
+        self.kind == "careful_newcomer"
+    }
+
     /// Takes the iPad: the size of the window the thumbs reach over.
     pub(crate) fn hold(&mut self, width: f32, height: f32) {
         self.window = (width, height);
@@ -290,6 +295,12 @@ impl Person {
     pub(crate) fn sees_target_move(&mut self) -> bool {
         let p = self.traits.p_miss_colour;
         !self.luck.notice.chance(p)
+    }
+
+    /// Whether this person answers by what is there and does not miss what a
+    /// question left out without a word: in four of five cases (judgement).
+    pub(crate) fn settles_for_less(&mut self) -> bool {
+        self.luck.slips.chance(0.8)
     }
 
     /// Picks one of `n` evenly, for slips and guesses.

@@ -46,6 +46,9 @@ fn japanese(c: char) -> bool {
     matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}')
 }
 
+/// Readings after which one fixation is enough, however long the text is.
+const BY_HEART: u32 = u32::MAX;
+
 /// A line without its number, bullet and spacing.
 fn known_as(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -81,13 +84,20 @@ impl Person {
     /// Reads `text` at `ease` (1 = clear print, see `ease`). A line read
     /// before is skimmed, one read three times or more is only recognised.
     pub(crate) fn read(&mut self, text: &str, ease: f64) -> f64 {
-        let before = self.read.entry(known_as(text)).or_default();
+        self.read_as(text, text, ease)
+    }
+
+    /// Reads `text`, which is `known` or a part of it, and is remembered as
+    /// that.
+    pub(crate) fn read_as(&mut self, known: &str, text: &str, ease: f64) -> f64 {
+        let before = self.read.entry(known_as(known)).or_default();
         let times = match *before {
             0 => 1.0,
             1 | 2 => self.traits.skim_multiplier,
+            BY_HEART => f64::INFINITY,
             _ => self.shared.scan_multiplier.value,
         };
-        *before += 1;
+        *before = before.saturating_add(1);
         let floor = self.shared.fixation_s.value;
         let mean = (self.reading_time(text) / times / ease.max(0.05)).max(floor);
         let cv = self.shared.trial_cv_motor.value;
@@ -97,7 +107,7 @@ impl Person {
 
     /// This person has met `text` so often that a glance recognises it.
     pub(crate) fn knows_well(&mut self, text: &str) {
-        self.read.insert(known_as(text), 3);
+        self.read.insert(known_as(text), BY_HEART);
     }
 
     /// How well print of this size and contrast can be read: 1 at ordinary

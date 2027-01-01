@@ -337,8 +337,11 @@ class CommandLine(Folder):
         self.assertEqual(value['kind'], 'compare')
         self.assertAlmostEqual(value['compared']['time']['ratio'], 0.3, delta=0.08)
         self.assertEqual([one['task'] for one in value['tasks']], list(fake_lab.SPACE['tasks']))
+        # Each kind of question by itself; a kind nobody asked is left out.
+        self.assertEqual([one['kind'] for one in value['kinds']], ['allow', 'write'])
+        self.assertEqual(value['kinds'][1]['after']['touches'], 9)
         text = (self.folder / 'two' / 'report.md').read_text()
-        for part in (report.STAMP, 'Each pair is 2c5fd08 → abc12345', 'Modelled, not real'):
+        for part in (report.STAMP, 'Each pair is 2c5fd08 → abc12345', 'Modelled, not real', '| write an answer |'):
             self.assertIn(part, text)
 
 

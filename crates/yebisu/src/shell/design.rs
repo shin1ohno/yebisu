@@ -332,7 +332,13 @@ impl Design {
         if !self.tiny_targets {
             return Vec::new();
         }
-        let strip = || div().absolute().left_0().right_0().occlude();
+        let strip = || {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .block_mouse_except_scroll()
+        };
         let edge = px(((points - TINY) / 2.).max(0.));
         vec![
             strip().top_0().h(edge).into_any_element(),
