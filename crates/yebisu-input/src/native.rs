@@ -81,6 +81,16 @@ impl<T: Clone + PartialEq> Core<T> {
             self.outbox.flush(&self.world, &mut out);
             return out;
         }
+        if range.is_none() && text == "\t" {
+            // Tab on a software keyboard, or behind a sign in Pinyin (F90).
+            self.end_ended(&mut out);
+            let tab = Stroke::new("tab", Mods::NONE);
+            self.press_elsewhere(self.front.clone(), &tab, Mods::NONE, keys, &mut out);
+            self.outbox.flush(&self.world, &mut out);
+            self.stale = true;
+            self.ask(&mut out);
+            return out;
+        }
         let whole = range.is_some() && range == self.front_document().and_then(Document::marked);
         let known = self.ended && whole && text == self.front_text();
         if known || (!text.is_empty() && text == self.over) {

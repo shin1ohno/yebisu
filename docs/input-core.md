@@ -204,7 +204,7 @@ that are missing here were such, and are judged now.
 | E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
 | E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
 | E8 | A shortcut that waited while its place was left | The core does nothing with it, and refuses the keys behind it aloud. The record would take it as well if it acted |
-| E11 | In Pinyin, a Space behind letters that are on their way and a comma or a Delete that ends their word. And an arrow, Tab, function or Control key behind such a comma | UIKit loses a Space behind letters on their way (F86), and nobody recorded whether a comma between them changes that: **one Space can be lost**, and the app never hears of it. The core does not know which key UIKit got first, so it takes the comma for a letter and lets UIKit have the arrow, which may use it up |
+| E11 | In Pinyin, a Space behind letters that are on their way and a comma or a Delete that ends their word. And an arrow, Tab, function or Control key behind such a comma | UIKit drops the Space and the arrow itself, in its own text field too (F90, F91), and the app never hears of it: **one Space, or one arrow, can be lost**. Tab arrives as text behind the sign (F90), and is the key again in the core. Function and Control keys were not recorded: the core does not know which key UIKit got first, so it takes the comma for a letter and lets UIKit have the key |
 
 ## What a device reports
 
