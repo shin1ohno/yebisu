@@ -212,23 +212,27 @@ impl Session {
             return Vec::new();
         };
         let state = state_of(round);
-        let missing = missing(&self.seen(gesture), cycle, &state);
-        let mut acts: Vec<Act> = missing
-            .into_iter()
-            .map(|(name, value)| match value {
-                Value::Bool(on) if name == KEY_REPORTS => Act::ReportKeys {
-                    host: cycle.host.clone(),
-                    on,
-                },
-                value => Act::Set {
-                    option: name,
-                    value,
-                },
-            })
-            .collect();
         let before = cycle.before.iter();
         let before = before.filter(|before| holds(&state, &before.when));
-        acts.extend(before.flat_map(|before| before.acts.iter().cloned()));
+        // First, because a host that is opened begins anew.
+        let mut acts: Vec<Act> = before.flat_map(|before| before.acts.clone()).collect();
+        let opens = |act: &Act| matches!(act, Act::Open { host, .. } if *host == cycle.host);
+        let mut missing = missing(&self.seen(gesture), cycle, &state);
+        if acts.iter().any(opens)
+            && let Some(reports) = state.get(KEY_REPORTS)
+        {
+            missing.insert(KEY_REPORTS.to_owned(), reports.clone());
+        }
+        acts.extend(missing.into_iter().map(|(name, value)| match value {
+            Value::Bool(on) if name == KEY_REPORTS => Act::ReportKeys {
+                host: cycle.host.clone(),
+                on,
+            },
+            value => Act::Set {
+                option: name,
+                value,
+            },
+        }));
         acts.extend(round.own_acts().0.iter().cloned());
         acts
     }

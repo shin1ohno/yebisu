@@ -5,7 +5,7 @@ mod support;
 use serde_json::{Value, json};
 use support::{Tape, tape};
 use yebisu_check::{
-    catalog::Catalog,
+    catalog::{Act, Catalog},
     checks::Verdict,
     event::{Button, Cells, Event, KeyPhase, Pointer, TouchPhase},
     session::{Session, Standing, Unsettled},
@@ -418,4 +418,41 @@ fn a_dead_round_fails_a_claim_about_several() {
     assert_eq!(verdicts(&session), ["fail"], "no Copy came up");
     second(&mut session);
     assert_eq!(verdicts(&session), ["fail"]);
+}
+
+/// A host that is opened anew, by the cycle or because the app was started again, has
+/// forgotten that its program asks for key reports.
+#[test]
+fn a_host_that_was_opened_anew_is_told_again() {
+    let mut gesture = keys();
+    gesture["cycle"]["vary"] = json!([{"option": "key_reports", "values": [true]}]);
+    gesture["cycle"]["before"] = json!([{"acts": [{"do": "open", "host": "h1"}]}]);
+    let mut session = session(gesture);
+    let reports = Act::ReportKeys {
+        host: "h1".into(),
+        on: true,
+    };
+    let does = |session: &mut Session, acts: &[Act]| {
+        for act in acts {
+            let did = if *act == reports {
+                "report_keys"
+            } else {
+                "open"
+            };
+            session.push(tape().host(did).events[1].event.clone(), session.ms());
+        }
+    };
+    for (key, signs) in [("up", "↑"), ("down", "⌘C")] {
+        let acts = session.turn_cycle(true, session.ms() + 33).acts;
+        assert_eq!(acts.last(), Some(&reports), "{acts:?}");
+        assert_eq!(acts.len(), 2);
+        does(&mut session, &acts);
+        session.turn_cycle(true, session.ms() + 33);
+        assert_eq!(sign(&session).map(|(sign, _)| sign).as_deref(), Some(signs));
+        arrow(&mut session, key);
+    }
+    feed(&mut session, tape().add(Event::Launch { pid: 2 }));
+    session.nothing_happened(session.ms() + 10);
+    let acts = session.turn_cycle(true, session.ms() + 33).acts;
+    assert!(acts.contains(&reports), "{acts:?}");
 }

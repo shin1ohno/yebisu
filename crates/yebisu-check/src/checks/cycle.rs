@@ -119,9 +119,12 @@ impl<'a> Settings<'a> {
             },
             Event::Host { host, did, .. } if *host == self.cycle.host => match did.as_str() {
                 "report_keys" => (KEY_REPORTS, json!(true)),
-                "report_keys off" => (KEY_REPORTS, json!(false)),
+                // It begins anew, and nobody asked it for reports yet.
+                "report_keys off" | "open" | "restart" => (KEY_REPORTS, json!(false)),
                 _ => return false,
             },
+            // The practice hosts ended with the process.
+            Event::Launch { .. } => (KEY_REPORTS, json!(false)),
             _ => return false,
         };
         let old = self.now.insert(name.to_owned(), value.clone());
