@@ -70,16 +70,21 @@ fn launch(files: &Files<'_>, results: &Kept) -> Found {
     }
 }
 
+/// How the models of Macs with an Apple chip begin; the later ones are all `Mac`.
+const MACS: [&str; 5] = ["Mac", "Macmini", "MacBookPro", "MacBookAir", "iMac"];
+
 /// The identifier of a model fits the environment: `iPad16,6` on an iPad,
-/// `Mac15,3` on a Mac.
+/// `Mac15,3` or `Macmini9,1` on a Mac.
 pub(super) fn model(results: &Kept) -> Found {
     let build = &results.build;
-    let begins = match build.environment {
-        Environment::Device => "iPad",
-        Environment::Mac => "Mac",
+    let (named, begins): (_, &[&str]) = match build.environment {
+        Environment::Device => ("iPad", &["iPad"]),
+        Environment::Mac => ("Mac", &MACS),
         _ => return bad("the results are from no device"),
     };
-    let number = build.model.strip_prefix(begins);
+    let first = build.model.find(|c: char| c.is_ascii_digit());
+    let (name, number) = build.model.split_at(first.unwrap_or(0));
+    let number = begins.contains(&name).then_some(number);
     let numbered = number
         .and_then(|number| number.split_once(','))
         .is_some_and(|(a, b)| {
@@ -89,7 +94,7 @@ pub(super) fn model(results: &Kept) -> Found {
     if numbered {
         Ok(build.model.clone())
     } else {
-        bad(format!("{:?} is no model of {begins}", build.model))
+        bad(format!("{:?} is no model of {named}", build.model))
     }
 }
 

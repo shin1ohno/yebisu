@@ -112,6 +112,18 @@ fn a_run_has_its_date_its_device_and_its_system() {
                 on(Environment::Mac, "Mac15,3", "26.1"),
             ),
             (
+                "a Mac mini with an M1",
+                Want::Good,
+                "Macmini9,1",
+                on(Environment::Mac, "Macmini9,1", "26.1"),
+            ),
+            (
+                "the name of a Mac",
+                Want::Bad,
+                "no model of Mac",
+                on(Environment::Mac, "Macmini of Anna,1", "26.1"),
+            ),
+            (
                 "a Mac that says it is an iPad",
                 Want::Bad,
                 "no model of Mac",
