@@ -55,7 +55,7 @@ pub struct HandOff {
 pub struct Right {
     roster: Roster,
     device: DeviceId,
-    keys: DeviceKeys,
+    keys: Box<DeviceKeys>,
 }
 
 impl Right {
@@ -65,7 +65,7 @@ impl Right {
         Some(Self {
             roster: roster.clone(),
             device,
-            keys,
+            keys: Box::new(keys),
         })
     }
 
@@ -75,7 +75,7 @@ impl Right {
 
     /// Whether the device still has it, with the same keys.
     pub fn holds(&self) -> bool {
-        self.roster.borrow().get(&self.device) == Some(&self.keys)
+        self.roster.borrow().get(&self.device) == Some(&*self.keys)
     }
 }
 
