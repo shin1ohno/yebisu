@@ -1443,6 +1443,24 @@ swipe feels, nor a real daemon's answer to Esc.
 | IN4 | Let an agent finish while another one is open, then open it | A blue dot, also on the rail's Inbox button; it goes when the agent is on screen |
 | IN5 | At Slide Over and at a Split View third, open the Inbox | The drawer, or the list beside the rail, opens and closes |
 
+## Tab row swipe, pull to search, heat, idle window (owner, physical iPad; pending)
+
+Host tests cover which pane a swipe goes to (`shell/header_swipe_tests.rs`), how
+far the list is pulled (`shell/search_tests/jump.rs`) and that an idle redraw
+moves nothing in yebisu's own layout (`issue_1857_*`). They show neither the feel
+of a finger, nor heat, nor what the display does with a frame.
+
+| ID | Do | Pass |
+|---|---|---|
+| TS1 | In a tab with three panes swipe across the free part of the tab row, to the left and to the right, slowly and as a flick; the same with two fingers on a trackpad | One swipe goes one pane: left to the next, right to the one before. The terminal under it does not scroll and gets no key |
+| TS2 | With more tabs than fit, drag the tabs themselves sideways, to the end and beyond it | The tabs scroll, and no swipe over them changes the pane |
+| TS3 | Write half a Japanese word with the software keyboard, then swipe on the tab row | The pane stays, and the composition goes on |
+| SP1 | At the top of the sidebar's list pull down slowly past the first rows; go back up before the lift; then pull again and lift | The line above the list follows the finger and says `Release to search`. Without the lift there nothing opens; after the second one search is open with the keyboard |
+| SP2 | Scroll the list up with a flick and let it run to its top; do the same in the drawer of a narrow window | Search does not open by itself |
+| HT1 | Unplugged, at the usual brightness, use yebisu for 30 minutes with an agent at work in view; note the percent of battery before and after, and feel the back | Warm at most; the display does not dim by itself and typing stays as quick as at the start. Write down the percent |
+| HT2 | Leave yebisu in front for 10 minutes with nothing running, then 10 minutes with one agent whose status changes; note the percent after each | The back is as cool as before the first ten minutes. Write down both numbers |
+| ID1 | Settings › Display & Brightness › Display Zoom: More Space, then an external display at a scaled size (herdr-app#1857). Record the screen for 30 seconds while nothing is touched and one agent's status changes | In the recording, frame by frame, the tab titles and the terminal's first column stay at the same pixel |
+
 ## Terminal font (owner, physical iPad; pending)
 
 Settings › Display, with a connected terminal that shows

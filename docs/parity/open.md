@@ -192,7 +192,7 @@ official app, about 15 minutes, would replace the tap counts that are now estima
 | iPad, hardware keyboard | Korean, Vietnamese and Chinese input arrive once and whole, also after 30 minutes and after Return | 93 231 392 562 1940 R14771703970 |
 | iPad, hardware keyboard | Control-J to the input method; emoji picker; held Backspace; the hidden keyboard comes back at a tap | 1128 1356 1403 R10018315133 |
 | iPad | The list of installed fonts. It is built and switched off (`settings_sheet/view/family.rs`) | 82 |
-| iPad and external display | Lock, unlock, display off and on (CF4, CF5); an idle window does not move. #1857 has no row in the list yet | 1768 1857 |
+| iPad and external display | Lock, unlock, display off and on (CF4, CF5); an idle window does not move (ID1) | 1768 1857 |
 | iPad and Mac | A dictation tool of another maker accepts the terminal | 1567 |
 | Simulator | Five drawn-text tests in `SmokeQA+Drawn.swift` (`wip/p-terminal`); no Mac has compiled them | 270 345 844 1022 1069 |
 | Simulator | Input source after quick changes of focus; the Simulator test is not written, the iPad step is in the list | 556 |
