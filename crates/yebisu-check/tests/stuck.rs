@@ -336,3 +336,46 @@ fn a_click_on_the_mark_is_no_selection() {
     polls(&mut session, 600);
     assert_eq!(verdicts(&session), ["pass", "open"]);
 }
+
+/// Without a Copy the round ends with the selection, which begins at the first cell. What
+/// the last cell did comes a frame after the button is up.
+#[test]
+fn a_round_that_ends_with_the_selection_waits_for_the_lift() {
+    let pad = Pointer::Trackpad;
+    let mut gesture = texts("trackpad");
+    for target in 0..2 {
+        gesture["cycle"]["targets"][target]["ends"] = json!({"is": "selected"});
+        gesture["claims"][target]["checks"][0]["checks"][0]["clipboard"] = json!(null);
+    }
+    let mut session = session(gesture);
+    let block = tape().window(1376.0, 1032.0, 42).prints(TEXT, 4, 10);
+    feed(&mut session, block);
+    polls(&mut session, 100);
+    let marks = |tape: Tape, text: &str, to: u16| {
+        tape.add(Event::Selection {
+            text: Some(text.into()),
+            range: true,
+        })
+        .add(Event::Drawn {
+            part: "highlight".into(),
+            field: None,
+            text: None,
+            on: None,
+            rect: Some(support::rect(280.0, 130.0, 80.0, 20.0)),
+            whole: true,
+            covered: false,
+            cells: vec![Cells(4, 10, to)],
+        })
+    };
+    let slow = tape().on_cell(pad, TouchPhase::Began, 4, 10);
+    let slow = marks(slow.on_cell(pad, TouchPhase::Moved, 4, 11), "ab", 11).wait(900);
+    let slow = slow
+        .on_cell(pad, TouchPhase::Moved, 4, 12)
+        .on_cell(pad, TouchPhase::Ended, 4, 12);
+    feed(&mut session, slow);
+    polls(&mut session, 30);
+    feed(&mut session, marks(tape(), "abc", 12));
+    polls(&mut session, 600);
+    assert_eq!(verdicts(&session), ["pass", "open"]);
+    assert_eq!(sign(&session), asks("a → f", 1));
+}

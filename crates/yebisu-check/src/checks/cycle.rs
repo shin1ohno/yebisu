@@ -502,6 +502,7 @@ struct Contact<'a> {
     from: &'a Cell,
     to: &'a Cell,
     began: usize,
+    lifted: u64,
 }
 
 /// How the round of a text stands, whether the app may go on, and whether a contact
@@ -542,7 +543,8 @@ fn selected(part: &Seen<'_>, now: u64, target: &Target) -> (Standing, bool, bool
     let rested = part
         .events
         .get(end)
-        .is_some_and(|event| now >= event.ms + target.rest_ms);
+        // A selection is there from the first cell on.
+        .is_some_and(|event| now >= event.ms.max(contact.lifted) + target.rest_ms);
     if hit {
         let standing = if rested {
             Standing::Clean
@@ -582,7 +584,12 @@ fn contacts<'a>(part: &Seen<'a>, target: &Target) -> Vec<Contact<'a>> {
             TouchPhase::Began => open = cell.as_ref().map(|cell| (index, cell)),
             TouchPhase::Ended => {
                 if let (Some((began, from)), Some(to)) = (open.take(), cell) {
-                    all.push(Contact { from, to, began });
+                    all.push(Contact {
+                        from,
+                        to,
+                        began,
+                        lifted: event.ms,
+                    });
                 }
             }
             TouchPhase::Cancelled => open = None,
