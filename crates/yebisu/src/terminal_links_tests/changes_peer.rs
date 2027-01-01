@@ -11,6 +11,7 @@ use sheprd_client::{
 use std::{
     net::Shutdown,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
+    time::{Duration, Instant},
 };
 
 type Failed = Box<dyn std::error::Error>;
@@ -337,18 +338,37 @@ impl Peer {
         lock(&self.state).held = Some(Vec::new());
     }
 
-    /// Sends the answers held back; false when none was asked for.
+    /// Sends the answers held back, once the first question has come; false
+    /// when none was asked.
     pub(super) fn release(&self) -> bool {
-        let mut state = lock(&self.state);
-        let held = state.held.take().unwrap_or_default();
-        for answer in &held {
-            state.send(answer).unwrap_or_else(|e| panic!("answer: {e}"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut state = lock(&self.state);
+            if state.held.as_ref().is_some_and(|held| !held.is_empty()) {
+                for answer in state.held.take().unwrap_or_default() {
+                    state
+                        .send(&answer)
+                        .unwrap_or_else(|e| panic!("answer: {e}"));
+                }
+                return true;
+            }
+            drop(state);
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
-        !held.is_empty()
     }
 
-    /// The transport ends, as when a host goes away.
+    /// The transport ends, as when a host goes away: after the first frame,
+    /// since a host that ends before its welcome counts as an outdated one,
+    /// which is never dialed again.
     pub(super) fn hang_up(&self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lock(&self.state).serial == 0 {
+            assert!(Instant::now() < deadline, "the peer sent no frame");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let _ = lock(&self.state).out.shutdown(Shutdown::Both);
     }
 }

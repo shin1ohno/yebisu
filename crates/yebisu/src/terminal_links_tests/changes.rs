@@ -13,11 +13,14 @@ use super::{
 };
 use crate::{
     app::Smoke,
-    grace::seams,
+    grace::Task,
     terminal_links::touch::{CHANGED, Phase},
 };
 use gpui::{AppLifecyclePhase, TestAppContext};
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant, SystemTime},
+};
 
 fn row(change: Change) -> String {
     format!("{change:?}")
@@ -301,6 +304,15 @@ fn a_late_answer_opens_nothing_on_a_changed_screen(cx: &mut TestAppContext) {
     report.done();
 }
 
+/// Background time the system grants, or refuses.
+fn background_time(granted: bool) -> fn() -> Option<Task> {
+    if granted {
+        || Some(Box::new(()))
+    } else {
+        || None
+    }
+}
+
 /// D4: the app leaving the front closes the card, and the status line says so
 /// after the return: to the same link within the background grace, and to a
 /// link dialed again once the grace ran out (docs/terminal-links.md). While
@@ -317,8 +329,9 @@ fn leaving_the_front_closes_the_card_and_the_return_says_so(cx: &mut TestAppCont
         }
         let generation = scene.view.update(scene.cx, |this, _| {
             this.on_mac = false;
-            this.grace.begin = if kept { seams::granted } else { seams::refused };
-            this.grace.now = seams::now;
+            this.grace.begin = background_time(kept);
+            // The trip takes no time, however slow this machine is.
+            this.grace.now = || SystemTime::UNIX_EPOCH;
             this.terminal.test_client = Some(client);
             this.terminal.link.generation
         });
@@ -338,7 +351,9 @@ fn leaving_the_front_closes_the_card_and_the_return_says_so(cx: &mut TestAppCont
         activate(&scene.view, scene.cx);
         if name == "first dial failed" {
             wait(&scene.view, scene.cx, "the dial did not fail", |this| {
-                !this.terminal.live.connected && !this.terminal.live.status.is_empty()
+                // Neither the old link's own text nor `Connecting…`.
+                let over = this.terminal.link.drained.load(Ordering::Acquire);
+                over && this.terminal.live.status.starts_with("Disconnected")
             });
             let (status, reason) = scene.view.read_with(scene.cx, |this, _| {
                 (this.terminal_status(), this.terminal.live.status.clone())

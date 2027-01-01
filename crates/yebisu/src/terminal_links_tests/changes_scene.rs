@@ -86,13 +86,16 @@ impl Report {
     }
 }
 
+/// A Herdr 2 peer and what its connections received, by channel.
+pub(super) type Core = (core_mock::Host, mpsc::Receiver<(u32, Vec<u8>)>);
+
 /// A terminal with a card waiting for a tap on Open.
 pub(super) struct Scene<'a> {
     pub(super) view: Entity<Smoke>,
     pub(super) cx: &'a mut VisualTestContext,
     /// The Herdr 1 peers, the shown host's first.
     pub(super) peers: Vec<Peer>,
-    pub(super) core: Option<(core_mock::Host, mpsc::Receiver<(u32, Vec<u8>)>)>,
+    pub(super) core: Option<Core>,
     pub(super) card: Card,
     pub(super) open: Point<Pixels>,
 }
@@ -308,11 +311,7 @@ impl<'a> Scene<'a> {
 
     /// A Herdr 2 terminal with the second tab or pane the change goes to, and
     /// a plain address in the focused terminal.
-    pub(super) fn core(
-        view: &Entity<Smoke>,
-        cx: &mut VisualTestContext,
-        change: Change,
-    ) -> (core_mock::Host, mpsc::Receiver<(u32, Vec<u8>)>) {
+    pub(super) fn core(view: &Entity<Smoke>, cx: &mut VisualTestContext, change: Change) -> Core {
         let host = core_mock::Host::default();
         let (backend, wire) = host
             .recorded(false)
