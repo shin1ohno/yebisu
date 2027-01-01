@@ -401,7 +401,9 @@ On the card:
   app instead, and also when the app could not do its part after that. What
   closing it does to an open attempt, such as ending a composition, is no failure.
 - The start page of an unfinished session and the last page list what failed, each
-  gesture with the recorded reason. 「やり直す」 does one again as a new attempt,
+  gesture with the recorded reason, then what could not be done or was not seen,
+  and the gesture done last, also when it passed: a finger may have slipped onto an
+  answer. 「やり直す」 does one again as a new attempt,
   and the session goes on where it stood. Only the build that recorded it can.
 - 「ここで終える」 on the start page ends the session for good and asks first.
 - While a page lies over the app, nothing typed reaches a host, and no keyboard

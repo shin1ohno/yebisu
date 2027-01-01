@@ -1,7 +1,7 @@
 //! The pages over the whole app: before a session, while it is paused, and after
-//! it. What failed is listed there, and can be done again.
+//! it. What failed or was left open is listed there, and can be done again.
 use super::*;
-use crate::device_check::view_model::{Failures, Rest, Start, Summary};
+use crate::device_check::view_model::{Failure, Failures, Rest, Start, Summary};
 
 const REDO: &str = "やり直す";
 
@@ -39,7 +39,7 @@ pub(super) fn start_page(app: &Smoke, start: &Start, cx: &mut Context<Smoke>) ->
                 .children(qa_ax::mark(ids::CHECK_NORMAL, leave)),
         )
         .children(paused.then(|| muted("画面の端に出る「確認を続ける」で、ここに戻れます。")))
-        .children(failures.and_then(|failures| failure_list(failures, start.ready, cx)))
+        .children(failures.map(|failures| redo_lists(failures, start.ready, cx)))
         .children(start.unfinished.is_some().then(|| ends(start.ready, cx)))
         // Nothing handles a touch on it, so a UI test touches it first.
         .child(
@@ -168,7 +168,7 @@ pub(super) fn summary_page(summary: &Summary, cx: &mut Context<Smoke>) -> AnyEle
                     color::MUTED,
                 )),
         )
-        .children(failure_list(&summary.failures, summary.ready, cx))
+        .child(redo_lists(&summary.failures, summary.ready, cx))
         .child("結果はこのiPadに保存しました。Macで just ipad-session-results を実行すると取り込めます。")
         .child(
             button("device-check-close", CLOSE, Weight::Primary)
@@ -178,43 +178,58 @@ pub(super) fn summary_page(summary: &Summary, cx: &mut Context<Smoke>) -> AnyEle
         .into_any_element()
 }
 
-/// What failed, with the recorded reasons, and a way back to each gesture.
-fn failure_list(failures: &Failures, ready: bool, cx: &mut Context<Smoke>) -> Option<AnyElement> {
-    if failures.all.is_empty() {
-        return None;
-    }
-    let rows = failures.all.iter().enumerate().map(|(index, failure)| {
-        let redo = failures.redo.then(|| {
-            let press = Press::Redo(failure.gesture.clone());
-            button(("device-check-redo", index), REDO, look(ready, false))
-                .flex_none()
-                .on_click(pressed(&None, press, cx))
-                .children(if index == 0 {
-                    qa_ax::mark(ids::CHECK_REDO_1, REDO)
-                } else {
-                    None
-                })
-        });
-        div()
-            .flex()
-            .items_start()
-            .gap(px(metric::INLINE_GAP))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_weight(weight::SEMIBOLD)
-                            .child(failure.title.clone()),
-                    )
-                    .children(failure.lines.iter().cloned().map(muted)),
-            )
-            .children(redo)
-    });
-    let list = column()
+/// What failed or was left open, each with why, and the gesture before this page,
+/// with a way back to each.
+fn redo_lists(failures: &Failures, ready: bool, cx: &mut Context<Smoke>) -> AnyElement {
+    let mut listed = 0;
+    let mut list = |heading: String, some: &[Failure]| {
+        let first = listed;
+        listed += some.len();
+        (!some.is_empty()).then(|| {
+            let rows = some.iter().enumerate().map(|(index, one)| {
+                let redo = failures.redo.then(|| redo(one, first + index, ready, cx));
+                redo_row(one, redo)
+            });
+            column()
+                .gap(px(metric::INLINE_GAP))
+                .child(div().child(heading))
+                .children(rows.collect::<Vec<_>>())
+        })
+    };
+    let (wrong, open) = (failures.all.len(), failures.open.len());
+    column()
+        .children(list(format!("違った操作（{wrong}個）"), &failures.all))
+        .children(list(
+            format!("できなかった操作、見られなかった操作（{open}個）"),
+            &failures.open,
+        ))
+        .children(list(
+            "直前の操作。答えを押し間違えたときは、やり直せます。".to_owned(),
+            failures.last.as_slice(),
+        ))
+        .into_any_element()
+}
+
+fn redo(one: &Failure, index: usize, ready: bool, cx: &mut Context<Smoke>) -> AnyElement {
+    let press = Press::Redo(one.gesture.clone());
+    button(("device-check-redo", index), REDO, look(ready, false))
+        .flex_none()
+        .on_click(pressed(&None, press, cx))
+        .children(if index == 0 {
+            qa_ax::mark(ids::CHECK_REDO_1, REDO)
+        } else {
+            None
+        })
+        .into_any_element()
+}
+
+fn redo_row(one: &Failure, redo: Option<AnyElement>) -> gpui::Div {
+    let title = div().font_weight(weight::SEMIBOLD).child(one.title.clone());
+    let text = div().flex_1().min_w_0().child(title);
+    div()
+        .flex()
+        .items_start()
         .gap(px(metric::INLINE_GAP))
-        .child(div().child(format!("違った操作（{}個）", failures.all.len())))
-        .children(rows);
-    Some(list.into_any_element())
+        .child(text.children(one.lines.iter().cloned().map(muted)))
+        .children(redo)
 }

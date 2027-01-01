@@ -89,6 +89,82 @@ fn of_another_build(bench: &Bench) {
         .unwrap_or_else(|error| panic!("{error}"));
 }
 
+/// The gestures that a page offers to do again.
+fn offered(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.update(cx, |this, _| {
+        let failures = match &this.device_check.card {
+            Some(Card::Start(start)) => start.unfinished.as_ref().map(|rest| &rest.failures),
+            Some(Card::Summary(summary)) => Some(&summary.failures),
+            other => panic!("no page: {other:?}"),
+        };
+        let all = failures.into_iter().flat_map(|failures| failures.every());
+        all.map(|one| one.gesture.clone()).collect()
+    })
+}
+
+/// A reason is two taps away, and the keyboard that was not at hand turns up. What
+/// was skipped can be done later like what failed.
+#[gpui::test]
+fn what_was_skipped_can_still_be_done(cx: &mut TestAppContext) {
+    let bench = Bench::new("back-skipped");
+    let (view, cx) = bench.launch(words(), cx);
+    first_turn(&view, cx);
+    press(&view, cx, Press::Cannot("必要な機器が手元にない"));
+    press(&view, cx, Press::Nothing);
+    press(&view, cx, Press::Keep);
+    assert_eq!(gesture(&view, cx).0, "c");
+    press(&view, cx, Press::Pause);
+    rest(&view, cx);
+    assert_eq!(offered(&view, cx), ["a", "b"]);
+    press(&view, cx, Press::Redo("a".into()));
+    press(&view, cx, Press::Ready);
+    owners_turn(&view, cx);
+    types(&view, cx, "a");
+    assert_eq!(gesture(&view, cx), ("c".into(), 1));
+    types(&view, cx, "c");
+    summary_of(&view, cx);
+    // `c` was the last one, see below.
+    assert_eq!(offered(&view, cx), ["b", "c"]);
+    files_written(&view, cx);
+    assert_eq!(
+        statuses(&bench.results()),
+        [
+            pair("i/a", "pass"),
+            pair("i/b", "not_observed"),
+            pair("i/c", "pass")
+        ]
+    );
+}
+
+/// A finger that slipped onto the right answer passes the gesture, and it closes by
+/// itself. The owner who notices says so with another attempt.
+#[gpui::test]
+fn an_answer_by_mistake_can_be_taken_back(cx: &mut TestAppContext) {
+    let bench = Bench::new("back-slip");
+    let mut plain = moments();
+    for gesture in plain.gestures.iter_mut().take(1) {
+        gesture.questions.remove(0);
+        gesture.claims.remove(0);
+    }
+    let (view, cx) = bench.launch(plain, cx);
+    first_turn(&view, cx);
+    received("x");
+    press(&view, cx, answer("plain", "yes"));
+    poll_ahead(&view, cx, QUIET);
+    assert_eq!(gesture(&view, cx).0, "a", "it closed by itself");
+    press(&view, cx, Press::Pause);
+    rest(&view, cx);
+    assert_eq!(offered(&view, cx), ["moment"]);
+    press(&view, cx, Press::Redo("moment".into()));
+    press(&view, cx, Press::Ready);
+    owners_turn(&view, cx);
+    received("x");
+    press(&view, cx, answer("plain", "no"));
+    press(&view, cx, Press::Keep);
+    files_written(&view, cx);
+    assert_eq!(statuses(&bench.results()), [pair("i/plain", "fail")]);
+}
+
 /// 「操作したのに反応がない」 with a question still open: the record has it all, so
 /// the card must not send the owner back to do it again.
 #[gpui::test]

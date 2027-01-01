@@ -46,10 +46,16 @@ pub(crate) struct Rest {
     pub(super) failures: Failures,
 }
 
-/// What failed so far, by gesture and in the order of the session.
+/// What can be done again, by gesture and in the order of the session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Failures {
+    /// What failed.
     pub(super) all: Vec<Failure>,
+    /// What could not be done, or was not seen.
+    pub(super) open: Vec<Failure>,
+    /// The gesture that was done last, also when it passed: a finger that slipped
+    /// onto an answer has no other way back.
+    pub(super) last: Option<Failure>,
     /// This build recorded them, so the gestures can be done again.
     pub(super) redo: bool,
 }
@@ -58,7 +64,7 @@ pub(crate) struct Failures {
 pub(crate) struct Failure {
     pub(super) gesture: String,
     pub(super) title: String,
-    /// Each claim with the recorded reason.
+    /// Each claim with the recorded reason, or the owner's.
     pub(super) lines: Vec<String>,
 }
 
@@ -275,25 +281,59 @@ impl Rest {
 impl Failures {
     fn of(session: &Session, redo: bool) -> Self {
         let found = failures(session.results());
-        let mut all: Vec<Failure> = Vec::new();
+        let (mut all, mut open, mut last) = (Vec::new(), Vec::new(), None);
+        // What nobody came to has no attempt.
+        let mut tried = session.results().iter().filter(|claim| claim.attempt > 0);
+        let latest = tried.next_back().map(|claim| &claim.gesture);
         for gesture in &session.catalog().gestures {
+            let entry = |lines| Failure {
+                gesture: gesture.id.clone(),
+                title: gesture.title.clone(),
+                lines,
+            };
             let mine = || found.iter().filter(|claim| claim.gesture == gesture.id);
             // An earlier attempt often failed for the same.
-            let last = mine().map(|claim| claim.attempt).max();
+            let attempt = mine().map(|claim| claim.attempt).max();
             let lines: Vec<String> = mine()
-                .filter(|claim| Some(claim.attempt) == last)
+                .filter(|claim| Some(claim.attempt) == attempt)
                 .map(|claim| reason(gesture, claim))
                 .collect();
             if !lines.is_empty() {
-                all.push(Failure {
-                    gesture: gesture.id.clone(),
-                    title: gesture.title.clone(),
-                    lines,
-                });
+                all.push(entry(lines));
+            } else if !redo {
+                // Another build cannot do it again.
+            } else if let Some(why) = undone(session.results(), &gesture.id) {
+                open.push(entry(vec![why]));
+            } else if latest == Some(&gesture.id) {
+                last = Some(entry(Vec::new()));
             }
         }
-        Self { all, redo }
+        Self {
+            all,
+            open,
+            last,
+            redo,
+        }
     }
+
+    /// All of them, as the page lists them.
+    pub(super) fn every(&self) -> impl Iterator<Item = &Failure> {
+        self.all.iter().chain(&self.open).chain(&self.last)
+    }
+}
+
+/// Why a gesture that did not fail has an item without a result: the owner's reason,
+/// or that it was not seen. Which claims these are stays unsaid, because their
+/// questions may still be asked.
+fn undone(results: &[ClaimResult], gesture: &str) -> Option<String> {
+    let mine = results.iter().filter(|claim| claim.gesture == gesture);
+    let mine: Vec<ClaimResult> = mine.filter(|claim| claim.attempt > 0).cloned().collect();
+    let items = items(&mine);
+    let open = items.iter().find(|item| item.status != Status::Pass)?;
+    Some(match open.status {
+        Status::NotPossible => open.why.clone(),
+        _ => "見られなかった".to_owned(),
+    })
 }
 
 /// A failed claim with why, as it was recorded. An answer is named by the words

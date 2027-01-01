@@ -68,7 +68,7 @@ fn open_reasons(cx: &mut Context<Smoke>) -> impl Fn(&ClickEvent, &mut Window, &m
 fn reasons(drawn: &Drawn, stage: bool, cx: &mut Context<Smoke>) -> AnyElement {
     const BACK: &str = "戻る";
     let mut list = row().child(muted(
-        "理由を選ぶと、できなかったこととして記録して次へ進みます。",
+        "理由を選ぶと、できなかったこととして記録して次へ進みます。あとで「中断」からやり直せます。",
     ));
     for (index, reason) in REASONS.into_iter().enumerate() {
         let press = if stage {
