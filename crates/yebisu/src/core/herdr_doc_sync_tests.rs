@@ -192,6 +192,7 @@ fn test_builds_read_nothing_unless_asked() {
 fn mailbox_hands_each_change_once() {
     let mailbox = DocMailbox::default();
     let snapshot = DocSnapshot {
+        listed: Listed(Instant::now()),
         version: 1,
         read: Read::Unreadable,
         live: Vec::new(),
@@ -209,8 +210,13 @@ fn mailbox_hands_each_change_once() {
         !mailbox.publish(snapshot.clone()),
         "the same read is no change"
     );
-    assert_eq!(mailbox.since(&mut seen), Some(snapshot));
+    assert_eq!(mailbox.since(&mut seen), Some(snapshot.clone()));
     assert!(mailbox.since(&mut seen).is_none());
+    // Only a part of it could be taken: the same read again is news, once.
+    mailbox.again();
+    assert!(mailbox.publish(snapshot.clone()));
+    assert!(!mailbox.publish(snapshot.clone()));
+    assert_eq!(mailbox.since(&mut seen), Some(snapshot));
 }
 
 /// How a counting namer was called.

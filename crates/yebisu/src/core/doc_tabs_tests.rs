@@ -6,7 +6,7 @@ use super::{
     DocRows,
     doc_tabs::DocTabs,
     herdr_doc::{Applied, Intent, apply, check_write, parse_view},
-    herdr_doc_sync::{DocSnapshot, Read},
+    herdr_doc_sync::{DocSnapshot, Listed, Read},
     pane_tree::Axis,
     store::{self, DocView, Saved, Tab, Workspace},
 };
@@ -33,6 +33,7 @@ macro_rules! fixture {
 
 fn snapshot(value: &Value, live: &[&str]) -> DocSnapshot {
     DocSnapshot {
+        listed: Listed(std::time::Instant::now()),
         version: 3,
         read: Read::Readable(parse_view(value).unwrap_or_else(|e| panic!("view: {e}"))),
         live: live.iter().map(|t| (*t).to_owned()).collect(),
@@ -908,5 +909,7 @@ fn issue_447_what_another_app_adds_leaves_the_chosen_space_and_tab() {
 
 /// The names of tabs and spaces, and what the document holds that yebisu
 /// does not draw.
+#[path = "doc_tabs_tests/left.rs"]
+mod left;
 #[path = "doc_tabs_tests/names.rs"]
 mod names;

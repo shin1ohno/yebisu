@@ -256,9 +256,10 @@ impl Panes<'_> {
         let mut closing =
             (self.doc).closing(self.backend, workspace, workspace.active, Some(&pane));
         let mut told = None;
-        if let Err(error) = self.backend.kill(&pane) {
-            match failure::unended(address, &error) {
-                Unended::Gone => {}
+        match self.backend.kill(&pane) {
+            Ok(_) => self.doc.left(address),
+            Err(error) => match failure::unended(address, &error) {
+                Unended::Gone => self.doc.left(address),
                 Unended::ClosedHere(text) => {
                     self.doc.closed_here(address);
                     // It may still run: nothing to start again.
@@ -271,7 +272,7 @@ impl Panes<'_> {
                         failure::said(&error)
                     ))));
                 }
-            }
+            },
         }
         self.doc.keep_closed(closing);
         let Some(saved) = active_layout_mut(workspace) else {
@@ -295,7 +296,7 @@ impl Panes<'_> {
     /// Close Terminal for one that is not in the tab in use: it ends, and
     /// leaves the tab that lists it. A document space that is not drawn
     /// loses its pane when the next reads find it ended (`ended_spaces.rs`).
-    pub(super) fn close_elsewhere(&self, workspace: &mut Workspace, address: &str) -> Done {
+    pub(super) fn close_elsewhere(&mut self, workspace: &mut Workspace, address: &str) -> Done {
         let Ok(id) = sheprd_backend::TerminalId::new(address.to_owned()) else {
             return Done::Nothing;
         };
@@ -315,6 +316,7 @@ impl Panes<'_> {
         if let Err(error) = self.backend.kill(&id) {
             return Done::Refused(format!("Could not close Herdr 2 terminal: {error}"));
         }
+        self.doc.left(address);
         self.doc.keep_closed(closing);
         if ended::remove_terminal(workspace, &id) {
             Done::Changed
@@ -520,9 +522,15 @@ pub(super) fn close_tab(
     let mut elsewhere = Vec::new();
     // Ends one terminal; true when its pane stays.
     let mut stays = |pane: &str| match backend.core().kill(pane) {
-        Ok(_) => false,
+        Ok(_) => {
+            doc.left(pane);
+            false
+        }
         Err(refused) => match failure::unended(pane, &refused) {
-            Unended::Gone => false,
+            Unended::Gone => {
+                doc.left(pane);
+                false
+            }
             Unended::ClosedHere(text) => {
                 doc.closed_here(pane);
                 elsewhere.push(pane.to_owned());

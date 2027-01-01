@@ -86,10 +86,24 @@ pub(crate) enum Read {
     Unavailable(String),
 }
 
+/// When the terminals of a read were asked for. It is not part of what the
+/// read says: two reads that say the same are equal.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Listed(pub(crate) Instant);
+
+impl PartialEq for Listed {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Listed {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DocSnapshot {
     pub(crate) version: u64,
     pub(crate) read: Read,
+    pub(crate) listed: Listed,
     /// The live terminals listed with the read.
     pub(crate) live: Vec<String>,
     /// The live terminals that run a program or an agent (`running`): a
@@ -190,18 +204,27 @@ enum Outcome {
 /// The session's latest document read. The count grows with each change,
 /// so the worker takes each one once.
 #[derive(Clone, Default)]
-pub(crate) struct DocMailbox(Arc<Mutex<(u64, Option<DocSnapshot>)>>);
+pub(crate) struct DocMailbox(Arc<Mutex<Slot>>);
+
+#[derive(Default)]
+struct Slot(u64, Option<DocSnapshot>, bool);
 
 impl DocMailbox {
     /// Stores `next`; true when it differs from what was there.
     pub(crate) fn publish(&self, next: DocSnapshot) -> bool {
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if slot.1.as_ref() == Some(&next) {
+        if !std::mem::take(&mut slot.2) && slot.1.as_ref() == Some(&next) {
             return false;
         }
         slot.0 += 1;
         slot.1 = Some(next);
         true
+    }
+
+    /// The next read counts as a change even when it says the same: what was
+    /// taken of the last one was not all it says (`doc_tabs/left.rs`).
+    pub(crate) fn again(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).2 = true;
     }
 
     /// The first read, so a new connection draws the right space at once;
@@ -332,6 +355,7 @@ impl DocSync {
             inbox,
             held: None,
             doc: None,
+            listed: Listed(Instant::now()),
             live: Vec::new(),
             busy: Vec::new(),
             names: BTreeMap::new(),
@@ -461,6 +485,7 @@ struct Reader {
     /// The last read's value and version while it was readable; `None`
     /// refuses every write (D-5).
     doc: Option<(Value, u64)>,
+    listed: Listed,
     live: Vec<String>,
     busy: Vec<String>,
     names: BTreeMap<String, String>,
@@ -548,7 +573,9 @@ impl Reader {
         // made before it was read. A failed list keeps the last one: a pane
         // is not dropped for it, and no space is removed.
         let mut asked = true;
+        let asked_at = Listed(Instant::now());
         let listing = core.list(true).ok().map(|list| {
+            self.listed = asked_at;
             let listing = Listing::new(&list.terminals);
             if let Read::Readable(view) = &read {
                 self.adopting =
@@ -581,6 +608,8 @@ impl Reader {
                 .collect();
             listing
         });
+        #[cfg(test)]
+        crate::core_mock::doc::startup_probe::pause(&self.host, "doc-listed");
         let complete = listing.is_some() && !matches!(read, Read::Unavailable(_));
         self.due = match (&self.doc, &read, listing) {
             (Some((value, _)), Read::Readable(view), Some(mut listing)) => {
@@ -602,6 +631,7 @@ impl Reader {
         let snapshot = DocSnapshot {
             version: self.held.unwrap_or_default(),
             read,
+            listed: self.listed,
             live: self.live.clone(),
             busy: self.busy.clone(),
             names: self.names.clone(),

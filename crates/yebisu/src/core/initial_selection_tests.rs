@@ -2,7 +2,7 @@ use super::{
     InitialDocSelection as Selection,
     doc_tabs::DocTabs,
     herdr_doc::parse_view,
-    herdr_doc_sync::{DocSnapshot, Read},
+    herdr_doc_sync::{DocSnapshot, Listed, Read},
     start_selection::apply,
     store::Workspace,
 };
@@ -13,6 +13,7 @@ fn document(read: Read) -> (DocTabs, Workspace) {
     let mut workspace = Workspace::default();
     doc.take(
         DocSnapshot {
+            listed: Listed(std::time::Instant::now()),
             version: 1,
             read,
             live: vec!["t1".into(), "t2".into(), "t30".into()],
