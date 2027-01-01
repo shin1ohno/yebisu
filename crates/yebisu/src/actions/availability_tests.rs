@@ -61,7 +61,7 @@ fn current_session_drives_specific_reasons_and_commands() {
     current.tabs[0].protected = true;
     assert!(matches!(
         core_action(Command::SplitRight, &current),
-        Err(UnavailableReason::Unsupported)
+        Err(UnavailableReason::ProtectedLayout)
     ));
 }
 

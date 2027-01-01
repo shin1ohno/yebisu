@@ -15,12 +15,19 @@ pub(crate) enum UnavailableReason {
     MissingTarget,
     MissingMethod,
     CoreSession,
-    MissingTab { number: u8, count: usize },
+    MissingTab {
+        number: u8,
+        count: usize,
+    },
     NeedTwoTabs,
     NeedTwoPanes,
     WrongOrientation,
     AlreadyFocused,
     ForcedSidebar,
+    TerminalPriority,
+    Zoomed,
+    /// The tab's document layout is one the iPad cannot change.
+    ProtectedLayout,
     Rename(&'static str),
 }
 
@@ -46,6 +53,9 @@ impl fmt::Display for UnavailableReason {
             Self::WrongOrientation => "No pane in that direction",
             Self::AlreadyFocused => "That pane is already focused",
             Self::ForcedSidebar => crate::shell::rail::WINDOW_TOO_NARROW,
+            Self::TerminalPriority => "Shortcut priority is Terminal",
+            Self::Zoomed => "Unzoom the pane first",
+            Self::ProtectedLayout => crate::core::PROTECTED_LAYOUT,
             Self::Rename(reason) => reason,
         })
     }

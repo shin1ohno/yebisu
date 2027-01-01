@@ -202,13 +202,16 @@ pub(crate) fn command_priority_masked(terminal: &TerminalView, state: &Actions) 
     state.terminal_priority && terminal.input.options.command_control
 }
 
+/// The rows terminal priority takes. Without the terminal's focus nothing runs
+/// either; `presentation::apply_context` then names the focus instead.
 fn mask_catalog(terminal: &TerminalView, masked: bool) -> Vec<Action> {
+    let reason = availability::UnavailableReason::TerminalPriority;
     let mut rows = catalog(terminal);
     for row in &mut rows {
         if masked && row.available {
             row.available = false;
-            row.reason = Some("Command unavailable in this context".into());
-            row.unavailable_reason = Some(availability::UnavailableReason::Context);
+            row.reason = Some(reason.to_string());
+            row.unavailable_reason = Some(reason.clone());
         }
     }
     rows
@@ -305,7 +308,7 @@ fn core_action(
         SplitRight | SplitDown => {
             let tab = current.ok_or(R::MissingTarget)?;
             if tab.protected {
-                return Err(R::Unsupported);
+                return Err(R::ProtectedLayout);
             }
             Ok(CoreCommand::SplitInDirection(command == SplitDown))
         }
@@ -339,19 +342,14 @@ fn core_action(
         ClosePane => {
             let tab = current.ok_or(R::MissingTarget)?;
             if tab.protected {
-                return Err(R::Unsupported);
+                return Err(R::ProtectedLayout);
             }
             let pane = tab.panes.get(tab.focused_pane).ok_or(R::MissingTarget)?;
             Ok(CoreCommand::ClosePane(pane.clone()))
         }
         ResizeLeft | ResizeRight | ResizeUp | ResizeDown => {
             let tab = current.ok_or(R::MissingTarget)?;
-            if tab.panes.len() < 2 {
-                return Err(R::NeedTwoPanes);
-            }
-            if tab.protected || tab.zoomed {
-                return Err(R::Unsupported);
-            }
+            resizable_tab(tab)?;
             let direction = direction(command).ok_or(R::Unsupported)?;
             if !resizable(tab, direction) {
                 return Err(R::WrongOrientation);
@@ -399,11 +397,20 @@ pub(crate) fn resize_mode_check(
         .iter()
         .find(|tab| tab.active)
         .ok_or(R::MissingTarget)?;
+    resizable_tab(tab)
+}
+
+/// Whether the tab's lines can move at all.
+fn resizable_tab(tab: &TabInfo) -> Result<(), availability::UnavailableReason> {
+    use availability::UnavailableReason as R;
     if tab.panes.len() < 2 {
         return Err(R::NeedTwoPanes);
     }
-    if tab.protected || tab.zoomed {
-        return Err(R::Unsupported);
+    if tab.protected {
+        return Err(R::ProtectedLayout);
+    }
+    if tab.zoomed {
+        return Err(R::Zoomed);
     }
     Ok(())
 }
