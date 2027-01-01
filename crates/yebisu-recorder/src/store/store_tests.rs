@@ -18,9 +18,10 @@ fn screen(events: impl IntoIterator<Item = Event>) -> Vec<String> {
     screen.text()
 }
 
-/// Where a gap begins when nothing is known but the moment of the last event.
+/// Where a gap begins when nothing is known but the moment of the last event, and that
+/// the terminal was made at the start.
 fn before(last: Moment) -> Moment {
-    Moment(last.0 - 1_000)
+    Moment((last.0 - 1_000).max(START))
 }
 
 #[test]
@@ -54,6 +55,68 @@ fn what_is_given_is_read_back_masked_and_sealed() {
         Event::Ended { code: Some(0), .. }
     ));
     assert_eq!(bench.problems(), [""; 0]);
+}
+
+/// The other terminal shows a part of the value: before it and after it, at every
+/// place between two looks of the store, and also when it ends at once.
+#[test]
+fn a_value_of_one_terminal_is_known_in_all_before_they_are_stored() {
+    let token = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    let mut round = 0;
+    let bench = Bench::new();
+    let store = bench.store();
+    for lag in [-400_i64, -100, 0, 50, 100, 200, 300] {
+        for begins in (0..250).step_by(50) {
+            for ends in [false, true] {
+                if ends && lag < 0 {
+                    continue;
+                }
+                round += 2;
+                // Values that were seen in an earlier round would be known.
+                let token: String = token
+                    .char_indices()
+                    .map(|(at, c)| {
+                        if at > 8 && at % 9 == round % 9 {
+                            'z'
+                        } else {
+                            c
+                        }
+                    })
+                    .chain(format!("{round:03}").chars())
+                    .collect();
+                let part = &token[14..38];
+                let mut first = Hand::new(&bench, &store, uid(round as u8));
+                let mut second = Hand::new(&bench, &store, uid(round as u8 + 1));
+                first.begin();
+                second.begin();
+                let start = 2_000 + begins;
+                for now in (0..8_000_i64).step_by(10) {
+                    if now == start {
+                        ok(first.give(Event::Output(
+                            format!("{token}\x1b[2J\x1b[H$ ").into_bytes(),
+                        )));
+                    }
+                    if now == start + lag {
+                        ok(second.give(Event::Output(format!("rest {part} x\r\n").into_bytes())));
+                        if ends {
+                            second.end();
+                        }
+                    }
+                    if now % 250 == 0 {
+                        store.tick();
+                    }
+                    bench.pass(10);
+                }
+                store.beat();
+                let stored = bench.output(second.uid);
+                assert!(
+                    stored.contains("rest "),
+                    "{lag} {begins} {ends}: {stored:?}"
+                );
+                assert!(!stored.contains(part), "{lag} {begins} {ends}: {stored:?}");
+            }
+        }
+    }
 }
 
 #[test]

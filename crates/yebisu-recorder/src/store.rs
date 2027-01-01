@@ -43,6 +43,7 @@ pub use catalog::Listing;
 pub use disk::{Disk, Plain};
 pub use meta::Meta;
 pub use text::{Closed, Cover, Index, TextFile, TextInfo, TextSink, Texts};
+pub(crate) use text::{TRIES, is_gone};
 
 use crate::{
     Error, Result,
@@ -50,7 +51,7 @@ use crate::{
     config::{Config, Exclude},
     core::discover,
     journal::{self, Fact, Journal, Line},
-    mask::Rules,
+    mask::{self, Rules},
 };
 use belief::Belief;
 use catalog::Catalog;
@@ -63,7 +64,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -82,6 +83,10 @@ const GIVEN_UP: usize = 4;
 /// Screens that are in memory as emulators at most, but for those that rest
 /// between two ticks.
 const AWAKE: usize = 64;
+/// How long output may wait for the masks to read it. With the time between two ticks
+/// it is less than the time for which output waits in any case: nothing has to wait
+/// longer for this, and most is read by then, for its own terminal's sake.
+const UNREAD: u64 = 900;
 /// Events of the last moments may still be on their way to the store.
 const ON_THE_WAY: u64 = 2_000;
 
@@ -110,6 +115,9 @@ pub(crate) struct Shared {
     pub rules: Arc<Rules>,
     pub exclude: Exclude,
     pub booted: Option<Moment>,
+    /// Until when the masks have read everything that came, of every terminal, by the
+    /// steady clock. Before that nobody knows all values that were shown.
+    read: AtomicU64,
     /// Bytes in memory that wait for the disk.
     pub waiting: AtomicUsize,
     works: AtomicBool,
@@ -164,6 +172,13 @@ impl Shared {
 
     pub fn putting(&self) -> MutexGuard<'_, ()> {
         lock(&self.putting)
+    }
+
+    /// The last moment whose output may be released at `now`, both by the steady
+    /// clock: a value that was shown before it, on whatever terminal, is known.
+    pub fn may_release(&self, now: Moment) -> Moment {
+        let read = Moment(self.read.load(Ordering::Relaxed));
+        now.min(read.plus(mask::SETTLE_MS))
     }
 
     /// Writes a line into the journal. False while the disk refuses it.
@@ -280,6 +295,7 @@ impl Store {
                 rules,
                 exclude: config.exclude.clone(),
                 booted: around.booted,
+                read: AtomicU64::new(0),
                 waiting: AtomicUsize::new(0),
                 works: AtomicBool::new(true),
                 noted: Mutex::default(),
@@ -590,6 +606,7 @@ impl Store {
     /// quarter of a second.
     pub fn tick(&self) {
         let now = self.cx.now();
+        self.read_up(UNREAD);
         let mut files = Vec::new();
         let mut over = Vec::new();
         for shelved in self.shelved() {
@@ -608,6 +625,19 @@ impl Store {
             lock(&self.tapes).retain(|uid, _| !over.contains(uid));
         }
         self.look_for_unseen(now);
+    }
+
+    /// Lets the masks read what came more than `age` ago, so that a value shown on one
+    /// terminal is known before its fragment on another one is stored.
+    fn read_up(&self, age: u64) {
+        let now = self.cx.steady();
+        let until = Moment(now.0.saturating_sub(age));
+        let mut read = now;
+        for shelved in self.shelved() {
+            let waits = lock(&shelved).read_up(until);
+            read = waits.map_or(read, |since| read.min(Moment(since.0.saturating_sub(1))));
+        }
+        self.cx.read.store(read.0, Ordering::Relaxed);
     }
 
     /// Gives back the memory of screens on which nothing is drawn, and of those
@@ -699,6 +729,7 @@ impl Store {
 
     /// Everything to the disk, and until when it is all there.
     fn settle(&self, now: Moment, all: bool) -> Moment {
+        self.read_up(0);
         let mut whole = Moment(now.0.saturating_sub(ON_THE_WAY));
         let mut files = Vec::new();
         for shelved in self.shelved() {
@@ -727,6 +758,11 @@ impl Store {
         for shelved in self.shelved() {
             lock(&shelved).slept(&self.cx, from, to);
         }
+    }
+
+    /// The recorder did nothing from `from` to `to`, and the host went on.
+    pub fn stood(&self, from: Moment, to: Moment) {
+        self.cx.note(Fact::Stood { from, to });
     }
 
     /// The last word, once the capture has given everything. `from`: since when
@@ -917,6 +953,7 @@ impl Sink for Recording {
 
     fn ended(&mut self, uid: TerminalUid) -> Result<()> {
         if let Some(tape) = self.open.remove(&uid) {
+            self.store.read_up(0);
             // The rest happens at a tick if the disk does not take it now.
             lock(&tape).end(&self.store.cx);
         }

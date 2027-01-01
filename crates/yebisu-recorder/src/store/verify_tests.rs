@@ -1,6 +1,6 @@
 use crate::store::{
     Store,
-    support::{Bench, Hand, ok, uid},
+    support::{Bench, Hand, START, ok, uid},
 };
 use std::{fs, path::PathBuf, sync::Arc};
 use yebisu_recall::model::{Event, Moment, PaintReason};
@@ -81,6 +81,49 @@ fn a_time_without_a_recorder_that_nobody_declares_is_found() {
     bench.pass(5_000);
     store.beat();
     problems(&bench, &["were not recorded"]);
+}
+
+/// The journal has the times of the clock, and the recording its own once that clock
+/// was set back: one gap says both, whether moments stood still or went on.
+#[test]
+fn a_gap_is_found_when_the_clock_was_ahead() {
+    for slower in [2, u64::MAX] {
+        let bench = Bench::new();
+        let store = bench.store();
+        let mut hand = Hand::new(&bench, &store, uid(1));
+        hand.begin();
+        hand.print("one\r\n");
+        bench.pass(40_000);
+        store.beat();
+        bench.set_clock(START + 61 * MINUTE);
+        hand.print("an hour too late\r\n");
+        bench.pass(25_000);
+        store.settle_all();
+        bench.set_clock(START + MINUTE + 25_010);
+        hand.ahead = 60 * MINUTE;
+        ok(hand.give(Event::Clock(bench.now())));
+        // Its time goes at a part of the pace.
+        let pass = |hand: &mut Hand<'_>, ms| {
+            bench.pass(ms);
+            hand.ahead -= ms - ms / slower;
+        };
+        pass(&mut hand, 4_000);
+        hand.print("two\r\n");
+        pass(&mut hand, 30_000);
+        store.settle_all();
+        let ahead = hand.ahead;
+        drop((hand, store));
+        bench.pass(MINUTE);
+        let store = bench.store();
+        let mut hand = Hand::new(&bench, &store, uid(1));
+        hand.ahead = ahead - MINUTE;
+        hand.begin();
+        pass(&mut hand, 5_000);
+        hand.print("three\r\n");
+        bench.pass(20_000);
+        store.beat();
+        problems(&bench, &[]);
+    }
 }
 
 #[test]

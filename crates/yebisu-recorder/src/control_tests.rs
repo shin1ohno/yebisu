@@ -123,3 +123,17 @@ fn forgetting_without_a_recorder_spares_the_others() {
     assert_eq!(left, [uid(2)]);
     assert!(!ok(is_going(&bench.reader(), uid(1))));
 }
+
+/// A recorder that was stopped by a signal, or stands still for its disk, takes the
+/// connection and says nothing. The owner hears which of the two is the matter.
+#[test]
+fn a_recorder_that_does_not_answer_is_said_to_run() {
+    let bench = Bench::new();
+    let _deaf = ok(UnixListener::bind(bench.path().join(SOCKET)));
+    let since = Instant::now();
+    let answer = ask_for(&bench.path(), &Request::Status, Duration::from_millis(300));
+    let error = answer.err().map(|error| error.to_string());
+    let error = error.unwrap_or_default();
+    assert!(error.contains("runs, but has not answered"), "{error}");
+    assert!(since.elapsed() < LITTLE);
+}

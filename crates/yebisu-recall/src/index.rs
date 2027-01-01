@@ -1,6 +1,6 @@
 //! Substring search over a year of lines, and the lines themselves.
 //!
-//! Lines go into immutable files of at most about 64 MB of text. New text is a
+//! Lines go into immutable files of at most about 128 MB of text. New text is a
 //! new small file; the host merges files and rewrites those that hold a
 //! forgotten terminal. Reading needs neither C, threads nor a file system: a
 //! [`Source`] gives bytes, [`IndexFile`] is one file, and [`Hunt`] says what to

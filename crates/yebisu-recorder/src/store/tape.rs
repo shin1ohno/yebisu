@@ -189,7 +189,7 @@ impl Tape {
         }
         self.meta_stale |= std::mem::take(&mut self.meta.lost);
         let last = self.cursor();
-        let at = self.heard.until(last.at);
+        let at = self.heard_since(last.at);
         if self.hold.is_none() {
             self.incur(at);
         }
@@ -235,6 +235,12 @@ impl Tape {
             self.heard.settle(self.unsafe_from(), safe);
         }
         self.heard.sure()
+    }
+
+    /// Where a gap begins after the last event: not before the terminal existed.
+    pub(super) fn heard_since(&self, last: Moment) -> Moment {
+        let made = self.meta.record.created.min(last);
+        self.heard.until(last).max(made)
     }
 
     pub fn heard_until(&self) -> Moment {
@@ -306,8 +312,14 @@ impl Tape {
         }
     }
 
+    /// [`Masker::read_up`].
+    pub fn read_up(&mut self, until: Moment) -> Option<Moment> {
+        self.masker.as_mut()?.read_up(until)
+    }
+
     /// Stores what the masker lets go of at `now`, by the steady clock.
     fn release(&mut self, cx: &Shared, now: Moment) -> Result<()> {
+        let now = cx.may_release(now);
         self.let_go(cx, |masker, out| {
             masker.poll(now, &mut |at, event| out(at, event));
         })
@@ -895,7 +907,7 @@ impl Tape {
 
     /// Says that nobody has seen the terminal since the recorder started.
     pub fn lost_sight(&mut self, cx: &Shared, now: Moment) -> Result<()> {
-        let from = self.heard.until(self.cursor().at);
+        let from = self.heard_since(self.cursor().at);
         let gap = Gap {
             cause: if cx.booted.is_some_and(|booted| booted > from) {
                 GapCause::HostDown

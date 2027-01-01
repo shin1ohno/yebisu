@@ -8,7 +8,7 @@
 
 use crate::{
     Error, Result,
-    model::{HostId, Moment, TerminalUid},
+    model::{HostId, Moment, Origin, TerminalUid},
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,9 @@ pub const MAX_FRAME: usize = 4 << 20;
 pub const MAX_GET: u32 = 256 << 10;
 /// Files one [`Tell::Changes`] names; the rest follow under the next cursor.
 pub const MAX_CHANGES: usize = 2_000;
+/// Bytes that its names may take, far less than a frame: those of some 10,000
+/// terminals. Of more the newest are told.
+pub const MAX_CALLED: usize = 2 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -79,6 +82,31 @@ pub enum Change {
     Gone(FileName),
     /// The owner forgot this terminal: must be deleted, key first.
     Forgotten(TerminalUid),
+}
+
+/// What a terminal or an imported session record is called. Text alone does not say
+/// it, and a session record has nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Called {
+    pub uid: TerminalUid,
+    #[serde(default)]
+    pub origin: Origin,
+    /// Empty when nobody named it.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub address: String,
+    /// The first word of its command line, or the agent of a session record.
+    #[serde(default)]
+    pub program: String,
+    /// The folder it was started in.
+    #[serde(default)]
+    pub cwd: String,
+    /// The first and the last moment of its text in the files of the answer.
+    #[serde(default)]
+    pub from: Moment,
+    #[serde(default)]
+    pub to: Moment,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +188,10 @@ pub enum Tell {
         /// The cursor asked for is unknown here (the recorder was set up
         /// anew): drop every file of this host not named from now on.
         reset: bool,
+        /// Whose text is in the index files among the changes. An older iPad does not
+        /// read it, and an older host does not say it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        named: Vec<Called>,
     },
     Controlled {
         uid: TerminalUid,

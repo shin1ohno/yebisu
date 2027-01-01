@@ -214,6 +214,11 @@ struct Walk {
     /// after it.
     around: Vec<(Option<(Moment, Kind)>, bool)>,
     last: Option<Kind>,
+    /// Where the clock was set back: what it showed then, and the moment of the
+    /// recording, which goes on at half the pace until the clock has caught up.
+    steps: Vec<(Moment, Moment)>,
+    /// The latest moment that the end of each outage can have.
+    ends: Vec<Moment>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +254,7 @@ fn check(
     };
     let mut walk = Walk {
         around: vec![(None, false); lives.outages.len()],
+        ends: lives.outages.iter().map(|outage| outage.to).collect(),
         ..Walk::default()
     };
     let mut before: Option<([u8; 32], Moment, u64)> = None;
@@ -343,6 +349,16 @@ fn check(
 }
 
 impl Walk {
+    /// The first and the last moment that a recording can have for what happened when
+    /// the clock showed `wall`. Older recorders stood still in place of going on.
+    fn recorded(&self, wall: Moment) -> (Moment, Moment) {
+        let steps = self.steps.iter().filter(|(shown, _)| *shown <= wall);
+        steps.fold((wall, wall), |(first, last), (shown, at)| {
+            let went_on = at.plus(wall.since(*shown) / 2);
+            (first.max(*at), last.max(went_on))
+        })
+    }
+
     fn segment(&mut self, segment: &Segment, index: u32, outages: &[Outage], found: &mut Checked) {
         for entry in segment.entries() {
             let entry = match entry {
@@ -364,13 +380,19 @@ impl Walk {
                 }
                 Some(Event::Ended { .. }) => Kind::Ended,
                 Some(Event::Paused) => Kind::Paused,
+                Some(Event::Clock(wall)) => {
+                    self.steps.push((wall, entry.at));
+                    let ends = outages.iter().map(|outage| self.recorded(outage.to).1);
+                    self.ends = ends.collect();
+                    Kind::Other
+                }
                 // The start of a segment says nothing new.
                 _ if entry.seq < segment.head().first.seq + 3 => continue,
                 Some(_) => Kind::Other,
             };
             self.last = Some(kind);
-            for (outage, (last, after)) in outages.iter().zip(&mut self.around) {
-                if entry.at < outage.to {
+            for (end, (last, after)) in self.ends.iter().zip(&mut self.around) {
+                if entry.at < *end {
                     *last = Some((entry.at, kind));
                 } else {
                     *after = true;
@@ -396,11 +418,13 @@ impl Walk {
             let proof = proofs
                 .get(&outage.to)
                 .and_then(|all| all.get(&terminal.uid));
-            let from = proof.copied().unwrap_or(outage.from).max(last).plus(SLACK);
+            let from = proof.copied().unwrap_or(outage.from);
+            let from = self.recorded(from).1.max(last).plus(SLACK);
+            let to = self.recorded(outage.to).0;
             let declared = self
                 .gaps
                 .iter()
-                .any(|gap| gap.from <= from && gap.to.plus(SLACK) >= outage.to);
+                .any(|gap| gap.from <= from && gap.to.plus(SLACK) >= to);
             let still_open = !after
                 && (meta.ended
                     || (meta.lost && self.last == Some(Kind::Gap))

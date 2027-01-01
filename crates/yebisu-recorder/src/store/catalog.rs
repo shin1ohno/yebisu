@@ -189,6 +189,7 @@ impl Listing {
             next,
             more,
             reset: cursor.is_some() && known.is_none(),
+            named: Vec::new(),
         }
     }
 }

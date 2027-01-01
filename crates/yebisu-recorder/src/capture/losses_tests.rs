@@ -344,6 +344,55 @@ fn a_stream_the_queue_had_no_room_for_is_an_interruption() {
     assert_eq!(events[0], gap(GapCause::FellBehind, 1100, 2300, None));
 }
 
+/// The worker has seconds of output to work off when the queue is full. The next stream
+/// is asked for before that, so that the loss ends when there is room again.
+#[test]
+fn a_stream_that_was_cut_off_is_joined_again_at_once() {
+    let mut play = Play::new(None);
+    play.begin();
+    play.asked();
+    let channel = Channel {
+        generation: 1,
+        number: 1,
+    };
+    let at = Moment(1200);
+    ok(play.worker.queue.push(Item::Dropped { at, channel }, 0));
+    play.worker.join_again();
+    assert!(play.asked().contains("terminal.attach"));
+    play.data(1100, 1, lines(0..200).as_bytes());
+    play.worker.work(Item::Dropped { at, channel });
+    play.attach(
+        1210,
+        Opening::Again,
+        &paint(&lines(900..1200), "of the flood"),
+    );
+    thread::sleep(Duration::from_millis(1100));
+    play.worker.join_again();
+    play.worker.tick();
+    // A comparison asks for no history.
+    let asked = play.asked();
+    let joins = |line: &&str| line.contains("terminal.attach") && !line.contains("\"history\":0");
+    assert_eq!(asked.lines().find(joins), None, "asked for twice");
+    let found = gaps(&play.events());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].from, found[0].to), (Moment(1100), Moment(1210)));
+}
+
+/// The worker reads the core's drawing seconds after it came, for it has worked off a
+/// flood until then. The loss ends with the drawing, and what follows is recorded.
+#[test]
+fn a_flood_costs_no_more_than_was_lost() {
+    let mut play = Play::with(None, |shared| shared.late = 1_000);
+    play.begin();
+    play.data(1100, 1, lines(0..200).as_bytes());
+    play.data(1200, 1, &paint("", "the end"));
+    play.data(1201, 1, b"later");
+    let events = play.events();
+    assert_eq!(events[1], gap(GapCause::FellBehind, 1100, 1200, None));
+    assert!(!play.asked().contains("terminal.attach"));
+    assert_eq!(events.last(), Some(&Event::Output(b"later".to_vec())));
+}
+
 #[test]
 fn a_forged_paint_hides_nothing() {
     // Printed by a program in one write: a drawing with its own text, then its

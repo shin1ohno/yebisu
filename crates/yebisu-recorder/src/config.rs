@@ -148,6 +148,7 @@ impl Exclude {
 
 /// Whether `path` is the directory of a rule, or in it.
 fn holds(rule: &str, path: &str) -> bool {
+    let is_rooted = path.starts_with('/');
     let home = root::home();
     let rule = match rule.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
@@ -155,7 +156,9 @@ fn holds(rule: &str, path: &str) -> bool {
         }
         _ => rule.to_owned(),
     };
-    let rule = rule.trim_end_matches('/');
+    // The same directory can be written in many ways. What a link leads to is not
+    // looked up: a record can be of a directory that is gone.
+    let (rule, path) = (&*clean(&rule), &*clean(path));
     let ends = path
         .match_indices('/')
         .map(|(at, _)| at)
@@ -163,7 +166,28 @@ fn holds(rule: &str, path: &str) -> bool {
         .chain([path.len()]);
     !path.is_empty() && ends.into_iter().any(|end| fits(rule, &path[..end]))
         // The rule for everything.
-        || (rule.is_empty() && path.starts_with('/'))
+        || (rule.is_empty() && is_rooted)
+}
+
+/// A path without `.`, `..`, empty parts and a slash at its end.
+fn clean(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let is_rooted = path.starts_with('/');
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => drop(parts.pop()),
+            // Above the root there is nothing.
+            ".." if is_rooted => {}
+            part => parts.push(part),
+        }
+    }
+    let root = if is_rooted && !parts.is_empty() {
+        "/"
+    } else {
+        ""
+    };
+    format!("{root}{}", parts.join("/"))
 }
 
 /// Whether `text` is `rule`, where `*` stands for any characters.

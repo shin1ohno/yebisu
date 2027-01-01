@@ -94,7 +94,10 @@ impl Worker {
         yield_to_programs();
         loop {
             match self.queue.pop(self.pause) {
-                Popped::Item(item) => self.work(item),
+                Popped::Item(item) => {
+                    self.join_again();
+                    self.work(item);
+                }
                 Popped::Idle => {}
                 Popped::Closed => break,
             }
@@ -117,6 +120,19 @@ impl Worker {
             if terminal.lost.is_some() {
                 terminal.declare(desk!(self, at));
             }
+        }
+    }
+
+    /// Asks for new streams in place of those that were cut off, before everything
+    /// that waits is worked off: what is printed until then is lost.
+    fn join_again(&mut self) {
+        for channel in self.queue.cut_off() {
+            let at = self.shared.now();
+            self.on(
+                channel,
+                |terminal, desk| terminal.join_again(desk, channel),
+                at,
+            );
         }
     }
 

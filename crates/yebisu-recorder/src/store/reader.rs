@@ -14,7 +14,7 @@ use crate::{
     journal::{self, Line},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File, Metadata},
     io::ErrorKind,
     os::unix::fs::MetadataExt,
@@ -340,7 +340,12 @@ impl Reader {
 
     /// The heads of all index files that read, the oldest first.
     pub fn texts(&self) -> Result<Vec<TextInfo>> {
-        text::list(&self.root)
+        let mut texts = text::list(&self.root)?;
+        // While files are put together the old ones are still there for a moment.
+        let replaced = texts.iter().flat_map(|info| info.replaces.iter().copied());
+        let replaced: HashSet<u64> = replaced.collect();
+        texts.retain(|info| !replaced.contains(&info.id));
+        Ok(texts)
     }
 
     /// Opens an index file.

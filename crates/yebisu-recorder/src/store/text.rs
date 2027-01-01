@@ -5,7 +5,7 @@
 //! A file is `head as JSON, content`, sealed as a whole with the recorder's key.
 //! The head names every terminal whose text is in the content.
 
-use super::{Shared, Store, disk, live, lock, meta, root::Root};
+use super::{Shared, Store, catalog::Listing, disk, live, lock, meta, root::Root};
 use crate::{Error, Result, journal::Fact};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -140,16 +140,35 @@ impl<'a> Texts<'a> {
         content: &[u8],
         replaces: Vec<u64>,
     ) -> Result<u64> {
+        self.put_for((from, to), covers, content, replaces, false)
+    }
+
+    /// The same. With `strays` a file that it replaces does not have to be in the
+    /// list: a crash can have kept it out.
+    fn put_for(
+        &self,
+        (from, to): (Moment, Moment),
+        covers: Vec<Cover>,
+        content: &[u8],
+        replaces: Vec<u64>,
+        strays: bool,
+    ) -> Result<u64> {
         // One at a time, so that no number is used twice. The list itself is free
         // while the disk works: whoever closes a segment waits for it.
         let _one = self.cx.putting();
+        // A stray one has a number that the list does not know.
+        let there = files(&self.cx.root.texts())?.into_iter();
+        let there = there.map(|(id, _)| id + 1).max().unwrap_or(0);
         let info = TextInfo {
-            id: self.cx.catalog().listing().next_number(),
+            id: self.cx.catalog().listing().next_number().max(there),
             from,
             to,
             covers,
             replaces,
         };
+        // Looked at again once the file is there: most of the time that it takes to
+        // write it is before that.
+        self.refuses(self.cx.catalog().listing(), &info, strays)?;
         let head = serde_json::to_vec(&info).map_err(|_| Damage::Invalid("index file"))?;
         if head.len() > MAX_HEAD || content.len() > MAX_CONTENT {
             return Err(Damage::Invalid("size of an index file").into());
@@ -177,16 +196,7 @@ impl<'a> Texts<'a> {
             to,
         });
         let mut catalog = self.cx.catalog();
-        let listing = catalog.listing();
-        let forgotten = |cover: &Cover| listing.is_forgotten(cover.uid);
-        let refusal = if info.covers.iter().any(forgotten) {
-            Some(Error::NoSuchTerminal)
-        } else {
-            // One that was rewritten or removed meanwhile: this one has its old text.
-            let is_there = |id: &u64| listing.has(&FileName::Index { id: *id });
-            (!info.replaces.iter().all(is_there)).then_some(Error::NotKept)
-        };
-        if let Some(refusal) = refusal {
+        if let Err(refusal) = self.refuses(catalog.listing(), &info, strays) {
             drop(catalog);
             disk::remove(&path).map_err(Error::io("an index file"))?;
             return Err(refusal);
@@ -198,6 +208,21 @@ impl<'a> Texts<'a> {
             let _ = self.remove_file(id);
         }
         Ok(info.id)
+    }
+
+    /// Why a file may not be stored, if so.
+    fn refuses(&self, listing: &Listing, info: &TextInfo, strays: bool) -> Result<()> {
+        let forgotten = |cover: &Cover| listing.is_forgotten(cover.uid);
+        if info.covers.iter().any(forgotten) {
+            return Err(Error::NoSuchTerminal);
+        }
+        // One that was rewritten or removed meanwhile: this one has its old text.
+        let is_there =
+            |id: &u64| listing.has(&FileName::Index { id: *id }) || (strays && self.has(*id));
+        match info.replaces.iter().all(is_there) {
+            true => Ok(()),
+            false => Err(Error::NotKept),
+        }
     }
 
     /// The head of every file that reads, the oldest first.
@@ -248,13 +273,31 @@ impl<'a> Texts<'a> {
     }
 }
 
+/// Whether a file was there when it was listed and is no more: its text is in
+/// another one now, which that list may not have.
+pub(crate) fn is_gone(error: &Error) -> bool {
+    matches!(error, Error::Io { source, .. } if source.kind() == ErrorKind::NotFound)
+}
+
+/// How often a list is read anew because a file in it is gone. Each time the
+/// recorder would have to finish another one just then.
+pub(crate) const TRIES: usize = 5;
+
 /// The head of every index file that reads, the oldest first.
 pub(crate) fn list(root: &Root) -> Result<Vec<TextInfo>> {
-    let mut found = Vec::new();
-    for (id, _) in files(&root.texts())? {
-        // One that does not read must not stop the others; `verify` says it.
-        found.extend(TextFile::open(root, id).map(|file| file.info).ok());
-    }
+    let mut tries = TRIES;
+    let mut found = loop {
+        let opened = files(&root.texts())?.into_iter();
+        let opened = opened.map(|(id, _)| TextFile::open(root, id));
+        let opened: Vec<Result<TextFile>> = opened.collect();
+        let is_gone = |file: &Result<TextFile>| file.as_ref().is_err_and(is_gone);
+        if tries == 0 || !opened.iter().any(is_gone) {
+            // One that does not read must not stop the others; `verify` says it.
+            let read = opened.into_iter().filter_map(Result::ok);
+            break read.map(|file| file.info).collect::<Vec<_>>();
+        }
+        tries -= 1;
+    };
     found.sort_by_key(|info| (info.to, info.id));
     Ok(found)
 }
@@ -576,6 +619,15 @@ impl Store {
         if !info.covers.iter().any(|cover| cover.uid == uid) {
             return Ok(false);
         }
+        // A crash can leave a file that was put in its place and not listed, for it
+        // has text of a forgotten terminal, and one whose text is in another one.
+        let is_stray = !self.cx.catalog().listing().has(&FileName::Index { id });
+        if is_stray
+            && let mut others = self.texts().list()?.into_iter()
+            && others.any(|other| other.replaces.contains(&id))
+        {
+            return self.texts().remove_file(id).map(|()| true);
+        }
         // All of them at once, for none may be in the new file.
         let forgotten = lock(&self.forgotten).clone();
         let mut going: Vec<TerminalUid> = info.covers.iter().map(|cover| cover.uid).collect();
@@ -593,8 +645,9 @@ impl Store {
         };
         match rest {
             Some(rest) => {
+                let times = (info.from, info.to);
                 self.texts()
-                    .put((info.from, info.to), info.covers, &rest, vec![id])?;
+                    .put_for(times, info.covers, &rest, vec![id], is_stray)?;
                 self.texts().remove_file(id)?;
             }
             None => {

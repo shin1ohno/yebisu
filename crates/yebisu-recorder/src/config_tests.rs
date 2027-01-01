@@ -53,6 +53,23 @@ fn a_directory_covers_what_is_in_it() {
 }
 
 #[test]
+fn a_directory_is_covered_however_it_is_written() {
+    for path in [
+        "/work/open/../hidden",
+        "/work//hidden/",
+        "/work/./hidden/x",
+        "//work/hidden/x/..",
+        "/../work/hidden",
+    ] {
+        assert!(excludes("/work/hidden", path), "{path}");
+        assert!(excludes("/work/hidden/", path) && excludes("/work/*/../hidden", path));
+        assert!(!excludes("/work/open", path), "{path}");
+    }
+    assert!(!excludes("/work/hidden", "/work/hidden/../open"));
+    assert!(excludes("/", "/work/..") && !excludes("/work", ".."));
+}
+
+#[test]
 fn stars_stand_for_anything() {
     for (rule, text, wanted) in [
         ("abc", "abc", true),

@@ -146,6 +146,8 @@ impl Play {
         // Not what the process 9 of this host happens to be.
         (shared.still, shared.made) = (|_, _, _| false, |_| None);
         shared.silent = |_| false;
+        // The clock stands at a later time than the items have.
+        shared.late = u64::MAX;
         change(&mut shared);
         let shared = Arc::new(shared);
         let queue = Arc::new(Queue::new(1 << 20));

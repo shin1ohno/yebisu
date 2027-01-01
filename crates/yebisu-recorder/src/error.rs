@@ -42,6 +42,9 @@ pub enum Error {
     /// Nobody recorded the terminal, or it was forgotten.
     #[error("no such terminal is recorded here")]
     NoSuchTerminal,
+    /// Whoever asked has gone.
+    #[error("nobody waits for the answer any more")]
+    Unwanted,
     /// Something a person has to know or do, in words made here.
     #[error("{0}")]
     Refused(Cow<'static, str>),

@@ -59,6 +59,25 @@ fn a_kill_after_minutes_of_nothing_costs_seconds() {
     );
 }
 
+/// A recorder that is killed right after a terminal was made knows of no moment in
+/// which that was heard. Nothing is missing from before it was made.
+#[test]
+fn a_gap_does_not_begin_before_the_terminal() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    bench.pass(200);
+    hand.print("hello\r\n");
+    bench.pass(300);
+    store.settle_all();
+    drop((hand, store));
+    bench.pass(3_000);
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    assert_eq!(some(hand.begin()).at, Moment(START));
+}
+
 fn journal_outages(store: &Store) -> Vec<crate::journal::Outage> {
     crate::journal::outages(&ok(store.journal()))
 }
@@ -175,10 +194,8 @@ fn a_recording_that_lost_its_end_is_not_believed() {
     ok(fs::write(&path, &bytes[..bytes.len() - 1]));
     let store = bench.store();
     let known = some(Hand::new(&bench, &store, uid(1)).begin());
-    assert!(
-        known.at < known.last.at && known.last.at.0 == START,
-        "{known:?}"
-    );
+    // What is left is from the moment in which the terminal was made.
+    assert_eq!((known.at, known.last.at), (Moment(START), Moment(START)));
 }
 
 #[test]

@@ -2,30 +2,28 @@
 //! stretch of any terminal, a few segments in memory at a time.
 
 mod tape;
+mod words;
 
 use crate::{
-    Result,
+    Error, Result,
     core::discover,
     journal::{self, Fact},
     store::{
         TextInfo,
         reader::{Reader, Recorded},
     },
-    text::Rest,
 };
 use std::{
     collections::{BTreeMap, HashMap},
-    ops::ControlFlow,
     sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicUsize, Ordering},
+        Arc,
+        atomic::{AtomicBool, Ordering},
     },
-    thread,
 };
 use tape::{Sight, Tape};
+use words::Words;
 use yebisu_recall::{
     extract::Line,
-    index::Cache,
     model::{Entry, Event, Gap, GapCause, Moment, Place, Record, TerminalUid},
     report::{self, Known, Report, Source, Standing},
     segment::Segment,
@@ -40,10 +38,11 @@ const SIGHTS: usize = 2;
 /// A terminal that was heard so lately goes on being recorded. What the masks and
 /// the disk hold back, and one that is only looked at now and then, take a minute.
 const LATELY: u64 = 120_000;
-/// Threads that read text.
-const THREADS: usize = 4;
-/// Unsealed blocks of index files.
-const CACHE: usize = 16 << 20;
+/// Who asks for a time that ends so shortly before now asks for everything until now.
+const JUST_NOW: u64 = 60_000;
+/// A clock that was set back by more made times that are wrong.
+const WRONG: u64 = 5_000;
+const DAY: u64 = 24 * 60 * 60 * 1000;
 
 /// The recordings of this host as they were when it was opened.
 pub struct Night {
@@ -59,13 +58,12 @@ pub struct Night {
     heard: HashMap<TerminalUid, Moment>,
     /// Segments by terminal, with their first and last moment.
     listed: HashMap<TerminalUid, Vec<Stretch>>,
-    texts: Vec<TextInfo>,
-    cache: Arc<Cache>,
+    words: Words,
+    /// Nobody waits for the answer any more.
+    gone: Arc<AtomicBool>,
     tapes: HashMap<TerminalUid, Tape>,
     segments: Vec<(TerminalUid, u32, Arc<Segment>)>,
     sights: Vec<Sight>,
-    /// Text of terminals that is in no index file yet.
-    rests: HashMap<TerminalUid, Vec<Line>>,
     /// `None` until somebody asks.
     later: Option<HashMap<TerminalUid, Vec<(Moment, Gap)>>>,
 }
@@ -78,7 +76,13 @@ struct Stretch {
 }
 
 impl Night {
-    pub fn open(mut reader: Reader, now: Moment) -> Result<Self> {
+    pub fn open(reader: Reader, now: Moment) -> Result<Self> {
+        Self::open_until(reader, now, Arc::default())
+    }
+
+    /// The same for somebody who may not wait: once `gone` is set, what is being made
+    /// ends soon, with an error.
+    pub fn open_until(mut reader: Reader, now: Moment, gone: Arc<AtomicBool>) -> Result<Self> {
         let mut listed: HashMap<TerminalUid, Vec<Stretch>> = HashMap::new();
         for file in reader.listing()?.files() {
             if let FileName::Segment { uid, index } = file.name {
@@ -88,8 +92,9 @@ impl Night {
             }
         }
         let (terminals, damaged) = reader.terminals()?;
-        let texts = reader.texts()?;
         Ok(Self {
+            words: Words::open(&reader, gone.clone())?,
+            gone,
             host: host_name(),
             now,
             asked: (Moment(0), now),
@@ -97,23 +102,34 @@ impl Night {
             damaged,
             heard: reader.heard(),
             listed,
-            texts,
-            cache: Cache::new(CACHE),
             tapes: HashMap::new(),
             segments: Vec::new(),
             sights: Vec::new(),
-            rests: HashMap::new(),
             later: None,
             reader,
         })
     }
 
+    fn goes_on(&self) -> Result<()> {
+        match self.gone.load(Ordering::Relaxed) {
+            true => Err(Error::Unwanted),
+            false => Ok(()),
+        }
+    }
+
     /// The report from `from` to `to`, and the terminals whose unfinished segment
     /// it points into: an iPad cannot open those places before it is closed.
     pub fn report(&mut self, from: Moment, to: Moment) -> Result<(Report, Vec<TerminalUid>)> {
+        let to = match to.plus(JUST_NOW) >= self.now {
+            true => to.max(self.newest()),
+            false => to,
+        };
         self.asked = (from, to);
-        self.read_rests();
+        let asked = self.terminals.values().filter(|one| self.is_asked(one));
+        let asked: Vec<&Recorded> = asked.collect();
+        self.words.read_ahead(&asked, &(from..=to), self.now);
         let report = report::night(self, from, to)?;
+        self.goes_on()?;
         let facts = report.rows.iter().flat_map(|row| &row.facts);
         let mut uids: Vec<TerminalUid> = facts
             .map(|statement| statement.evidence.place)
@@ -126,6 +142,21 @@ impl Night {
         uids.sort_unstable();
         uids.dedup();
         Ok((report, uids))
+    }
+
+    /// The last moment that anything is recorded under. It is after now when the
+    /// clock was ahead and has been set back.
+    fn newest(&mut self) -> Moment {
+        let open = self.terminals.values();
+        let open = open.filter(|one| !(one.meta.ended || one.meta.lost));
+        let open: Vec<TerminalUid> = open.map(|one| one.uid).collect();
+        // One that has ended can be from a clock that was wrong by years.
+        let ended = self.terminals.values().map(|one| one.meta.at);
+        let ended = ended.filter(|at| at.since(self.now) <= DAY).max();
+        // One that does not read says so in the report.
+        let spans = open.into_iter().filter_map(|uid| self.span(uid).ok()?);
+        let last = spans.map(|(_, last, _)| last).max();
+        last.max(ended).unwrap_or_default()
     }
 
     /// The rows of the screen at a place; without a number, after everything of
@@ -171,6 +202,7 @@ impl Night {
     }
 
     fn segment(&mut self, uid: TerminalUid, index: u32) -> Result<Arc<Segment>> {
+        self.goes_on()?;
         let is_it = |one: &(TerminalUid, u32, Arc<Segment>)| (one.0, one.1) == (uid, index);
         if let Some(at) = self.segments.iter().position(is_it) {
             let found = self.segments.remove(at);
@@ -179,7 +211,7 @@ impl Night {
             return Ok(segment);
         }
         let recorded = self.terminals.get(&uid);
-        let recorded = recorded.ok_or(crate::Error::NoSuchTerminal)?;
+        let recorded = recorded.ok_or(Error::NoSuchTerminal)?;
         let segment = match self.tapes.get(&uid).and_then(|tape| tape.unfinished(index)) {
             Some(plain) => Segment::decode(plain)?,
             None => recorded.decoded(index)?,
@@ -266,18 +298,43 @@ impl Night {
         to: Moment,
         each: &mut dyn FnMut(&Entry),
     ) -> Result<()> {
-        let mut last = 0;
+        let mut last = None;
         for stretch in self.stretches(uid, from, to)? {
             let segment = self.segment(uid, stretch.index)?;
-            tape::entries(&segment, from, to, each)?;
-            last = segment.head().last.seq;
+            tape::entries(&segment, from, to, &mut |entry| {
+                last = Some((entry.at, entry.seq));
+                each(entry);
+                // What happened in this time has later moments, and a question
+                // about it finds nothing.
+                if let Event::Clock(wall) = entry.event
+                    && entry.at.since(wall) > WRONG
+                {
+                    let gap = Gap {
+                        cause: GapCause::Unexplained,
+                        from: wall,
+                        to: entry.at,
+                        lines: None,
+                    };
+                    each(&Entry {
+                        event: Event::Gap(gap),
+                        ..*entry
+                    });
+                }
+            })?;
         }
         let open = self.open_gap(uid)?;
         if let Some((cause, since)) = open.filter(|(_, at)| *at <= to && self.now >= from) {
             let until = self.now.min(to).max(since);
+            // It is in no recording, and whoever looks for evidence at its place has
+            // to find the screen that stood there since.
+            let last = match last {
+                Some(last) => Some(last),
+                None => self.last_before(uid, from)?,
+            };
+            let (at, seq) = last.unwrap_or((from, 0));
             each(&Entry {
-                at: until,
-                seq: last,
+                at,
+                seq,
                 event: Event::Gap(Gap {
                     cause,
                     from: since,
@@ -287,6 +344,23 @@ impl Night {
             });
         }
         Ok(())
+    }
+
+    /// The last entry of a terminal before a moment.
+    fn last_before(&mut self, uid: TerminalUid, at: Moment) -> Result<Option<(Moment, u64)>> {
+        let Some(before) = at.0.checked_sub(1).map(Moment) else {
+            return Ok(None);
+        };
+        let Some(stretch) = self.stretches(uid, Moment(0), before)?.pop() else {
+            return Ok(None);
+        };
+        let segment = self.segment(uid, stretch.index)?;
+        let mut last = None;
+        // Its first entries are as old as what they say again.
+        tape::entries(&segment, stretch.from, before, &mut |entry| {
+            last = Some((entry.at, entry.seq));
+        })?;
+        Ok(last)
     }
 
     /// Why nothing is known of a terminal now, and since when: a gap is written
@@ -327,58 +401,7 @@ impl Night {
     }
 
     pub fn texts(&self) -> &[TextInfo] {
-        &self.texts
-    }
-
-    /// The text of a terminal that is in no file, made once.
-    fn rest(&mut self, uid: TerminalUid) -> Result<&[Line]> {
-        if !self.rests.contains_key(&uid) {
-            let lines = match self.terminals.get(&uid) {
-                Some(recorded) => self.rest_of(recorded)?,
-                None => Vec::new(),
-            };
-            self.rests.insert(uid, lines);
-        }
-        Ok(self.rests.get(&uid).map_or(&[], Vec::as_slice))
-    }
-
-    fn rest_of(&self, recorded: &Recorded) -> Result<Vec<Line>> {
-        let covers = self.texts.iter().flat_map(|info| &info.covers);
-        let covers = covers.filter(|cover| cover.uid == recorded.uid);
-        let covered = covers.filter_map(|cover| Some((cover.segments?.1, cover.until)));
-        let covered = covered.max_by_key(|(index, _)| *index);
-        let mut lines = Vec::new();
-        Rest::new(recorded, covered).lines(self.now, &mut |line| lines.push(line))?;
-        Ok(lines)
-    }
-
-    /// The same for all terminals that the report will ask about: of what the
-    /// report reads it takes the most time, and several can be read at once.
-    fn read_rests(&mut self) {
-        let wanted: Vec<&Recorded> = self
-            .terminals
-            .values()
-            .filter(|one| self.is_asked(one) && !self.rests.contains_key(&one.uid))
-            .collect();
-        let next = AtomicUsize::new(0);
-        let found = Mutex::new(HashMap::new());
-        let work = || {
-            while let Some(one) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) {
-                // One that does not read is asked again, and says so then.
-                if let Ok(lines) = self.rest_of(one) {
-                    let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-                    found.insert(one.uid, lines);
-                }
-            }
-        };
-        thread::scope(|scope| {
-            for _ in 1..THREADS.min(wanted.len()) {
-                scope.spawn(work);
-            }
-            work();
-        });
-        self.rests
-            .extend(found.into_inner().unwrap_or_else(PoisonError::into_inner));
+        self.words.texts()
     }
 
     /// Whether a terminal existed in the time that the report is about.
@@ -432,28 +455,22 @@ impl Source for Night {
         from: Moment,
         to: Moment,
     ) -> yebisu_recall::Result<Vec<Line>> {
-        let mut found = Vec::new();
-        let mut files: Vec<(u32, u64)> = Vec::new();
-        for info in &self.texts {
-            let own = info.covers.iter().find(|cover| cover.uid == uid);
-            let first = own.and_then(|cover| cover.segments).map(|(first, _)| first);
-            if info.from <= to && info.to >= from {
-                files.extend(first.map(|first| (first, info.id)));
-            }
-        }
-        files.sort_unstable();
-        for (_, id) in files {
-            let file = self.reader.text(id).map_err(damage)?;
-            let (_, index) = file.index(&self.cache).map_err(damage)?;
-            index.lines(uid, from, to, |line| {
-                found.push(line);
-                ControlFlow::Continue(())
-            })?;
-        }
-        let rest = self.rest(uid).map_err(damage)?.iter();
-        let is_wanted = |line: &&Line| line.place.at >= from && line.place.at <= to;
-        found.extend(rest.filter(is_wanted).cloned());
-        Ok(found)
+        let mut lines = Vec::new();
+        self.each_line(uid, from, to, &mut |line| lines.push(line))?;
+        Ok(lines)
+    }
+
+    fn each_line(
+        &mut self,
+        uid: TerminalUid,
+        from: Moment,
+        to: Moment,
+        each: &mut dyn FnMut(Line),
+    ) -> yebisu_recall::Result<()> {
+        let recorded = self.terminals.get(&uid);
+        self.words
+            .each(&self.reader, recorded, uid, &(from..=to), self.now, each)
+            .map_err(damage)
     }
 
     fn screen(&mut self, place: Place) -> Option<Vec<String>> {
@@ -514,10 +531,10 @@ fn unrecorded(cause: GapCause, from: Moment, to: Moment, slept: bool) -> Gap {
 }
 
 /// The report only wants to know that something does not read.
-fn damage(error: crate::Error) -> yebisu_recall::Error {
+fn damage(error: Error) -> yebisu_recall::Error {
     match error {
-        crate::Error::Recall(error) => error,
-        crate::Error::Io { source, .. } => source.into(),
+        Error::Recall(error) => error,
+        Error::Io { source, .. } => source.into(),
         _ => yebisu_recall::Error::Invalid("recording"),
     }
 }

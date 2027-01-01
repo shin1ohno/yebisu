@@ -1,9 +1,12 @@
 use super::Night;
-use crate::store::support::{Bench, Hand, ok, some, uid};
+use crate::{
+    store::support::{Bench, Hand, START, ok, record, some, uid},
+    text::{merge::merge_all, search::search},
+};
 use std::{fs, sync::Arc};
 use yebisu_recall::{
-    model::{Event, Foreground, Gap, GapCause, Moment, Status, TerminalUid},
-    report::{Known, Source},
+    model::{Event, Foreground, Gap, GapCause, Moment, PaintReason, Record, Status, TerminalUid},
+    report::{Known, Missing, Source},
 };
 
 const MINUTE: u64 = 60_000;
@@ -68,7 +71,7 @@ fn what_holds_is_known_with_its_beginning() {
         before.status.map(|status| status.state).as_deref(),
         Some("working")
     );
-    assert_eq!(before.since, Some(Moment(crate::store::support::START)));
+    assert_eq!(before.since, Some(Moment(START)));
     assert!(ok(night.standing(&known, Moment(5))).last.is_none());
 }
 
@@ -184,6 +187,109 @@ fn a_terminal_that_is_not_heard_any_more_has_a_gap_until_now() {
     assert_eq!(gaps().len(), 1, "it has ended");
 }
 
+/// Two programs that only run, and nobody has heard of them for three minutes:
+/// because the recorder is gone, or because the core is. Each keeps its row, which
+/// says so, whatever part of the night is asked for.
+#[test]
+fn a_terminal_that_is_not_heard_any_more_keeps_its_row() {
+    for has_recorder in [false, true] {
+        let bench = Bench::new();
+        let store = bench.store();
+        let mut hands = [1, 2].map(|of| Hand::new(&bench, &store, uid(of)));
+        for hand in &mut hands {
+            let record = Record {
+                argv: ["sleep", "3600"].map(str::to_owned).to_vec(),
+                cwd: "/work".to_owned(),
+                cols: 40,
+                rows: 5,
+                ..record(&format!("t{}", hand.uid.0[0]))
+            };
+            ok(hand.give(Event::Record(Box::new(record))));
+            ok(hand.give(Event::Size { cols: 40, rows: 5 }));
+            ok(hand.give(Event::Paint {
+                reason: PaintReason::Attached,
+                bytes: Vec::new(),
+            }));
+        }
+        hands[0].print("compiling the big thing\r\n");
+        hands[1].print("downloading the archive\r\n");
+        bench.pass(20_000);
+        for hand in &mut hands {
+            hand.sink.heard(hand.uid, bench.now());
+        }
+        bench.pass(1_000);
+        store.beat();
+        store.tick();
+        let recorder = has_recorder.then(|| store.clone());
+        drop((hands, store));
+        for minutes in [3, 30] {
+            bench.pass(minutes * MINUTE);
+            for since in [60, 1] {
+                let from = Moment(bench.now().0 - since * MINUTE);
+                let report = ok(night(&bench).report(from, bench.now())).0;
+                let rows = report.rows.iter();
+                let rows: Vec<_> = rows
+                    .map(|row| (row.uid, row.unknown_since.is_some()))
+                    .collect();
+                let what = format!("{has_recorder}, {minutes}, {since}: {:#?}", report.rows);
+                assert_eq!((rows.len(), report.dropped), (2, 0), "{what}");
+                assert!(rows.iter().all(|row| row.1), "{what}");
+                assert_eq!(report.counts.unknown, 2, "{what}");
+            }
+        }
+        drop(recorder);
+    }
+}
+
+/// The clock of the host was an hour ahead until it was set right: what was recorded
+/// since has moments that have not come yet. Whoever asks about everything until now
+/// hears of it, and in which time nothing can be found.
+#[test]
+fn what_was_recorded_by_a_clock_that_was_ahead_is_told() {
+    let hour = 60 * MINUTE;
+    let bench = Bench::new();
+    bench.set_clock(START + hour);
+    let store = bench.indexed();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    let ahead = bench.pass(12_000);
+    bench.set_clock(START + 12_000);
+    hand.ahead = hour;
+    ok(hand.give(Event::Clock(bench.now())));
+    bench.pass(MINUTE);
+    hand.print("test_lemon FAILED\r\n1 failed, 0 passed\r\n");
+    ok(hand.give(status("blocked")));
+    bench.pass(MINUTE);
+    hand.print("Drop the table orders_2019? [y/N] ");
+    bench.pass(12_000);
+    store.beat();
+    let now = bench.now();
+    let mut night = night(&bench);
+    let hole = Gap {
+        cause: GapCause::Unexplained,
+        from: Moment(START + 12_000),
+        to: ahead,
+        lines: None,
+    };
+    assert_eq!(ok(night.gaps(uid(1), Moment(0), Moment(u64::MAX))), [hole]);
+    for to in [now, Moment(now.0 - 5_000), now.plus(5_000)] {
+        let report = ok(night.report(Moment(START), to)).0;
+        assert_eq!((report.rows.len(), report.dropped), (1, 0), "{report:#?}");
+        let has_hole = |one: &&Missing| one.cause == hole.cause && one.ms >= hour / 2;
+        assert!(
+            report.missing.iter().any(|one| has_hole(&one)),
+            "{report:#?}"
+        );
+    }
+    for words in ["test_lemon", "orders_2019"] {
+        let found = some(ok(search(&mut bench.reader(), words, 9, now)));
+        assert_eq!(found.hits.len(), 1, "{words}");
+    }
+    // A day that is over has nothing of it.
+    let earlier = ok(night.report(Moment(0), Moment(START - MINUTE))).0;
+    assert_eq!(earlier.rows.len(), 0);
+}
+
 /// Text comes from index files and from what is in none, in one order.
 #[test]
 fn lines_are_those_of_the_time() {
@@ -211,6 +317,46 @@ fn lines_are_those_of_the_time() {
     wanted.retain(|line| !found.contains(line));
     assert!(wanted.is_empty(), "missing {wanted:?} in {texts:?}");
     assert!(!found.contains(&"line 14".to_owned()) && !found.contains(&"line 49".to_owned()));
+}
+
+/// The recorder puts files together and writes some anew while a report is made. It
+/// has the same text then.
+#[test]
+fn files_that_are_put_together_meanwhile_take_nothing_away() {
+    let bench = Bench::new();
+    let store = bench.indexed();
+    for of in 1..=3 {
+        let mut hand = Hand::new(&bench, &store, uid(of));
+        hand.begin();
+        for number in 10..30 {
+            hand.print(&format!("line {number} of {of}\r\n"));
+            bench.pass(MINUTE);
+            store.tick();
+            ok(store.feed_text(9));
+        }
+        bench.pass(12_000);
+        store.beat();
+    }
+    let all = |night: &mut Night, of| {
+        let lines = ok(night.lines(uid(of), Moment(0), bench.now())).into_iter();
+        lines
+            .map(|line| (line.place, line.text))
+            .collect::<Vec<_>>()
+    };
+    let before = [1, 2].map(|of| all(&mut night(&bench), of));
+    assert!(before[0].len() >= 20, "{before:?}");
+    let mut merged = night(&bench);
+    let files = merged.texts().len();
+    merge_all(&store);
+    assert!(files > ok(store.texts().list()).len());
+    let mut written_anew = night(&bench);
+    for of in [1, 2] {
+        assert_eq!(all(&mut merged, of), before[of as usize - 1]);
+    }
+    assert!(ok(store.forget(uid(3))));
+    for of in [1, 2] {
+        assert_eq!(all(&mut written_anew, of), before[of as usize - 1]);
+    }
 }
 
 /// The recorder's own absence is said for the whole host, also while it lasts.

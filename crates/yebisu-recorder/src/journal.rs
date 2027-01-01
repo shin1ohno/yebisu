@@ -63,6 +63,12 @@ pub enum Fact {
         from: Moment,
         to: Moment,
     },
+    /// The recorder itself stood still, held up by the host or by somebody. What was
+    /// printed then is recorded with the time at which it went on.
+    Stood {
+        from: Moment,
+        to: Moment,
+    },
     /// A recording says that something may be missing.
     Loss {
         uid: TerminalUid,

@@ -244,7 +244,10 @@ impl Tracked {
         };
         self.begun = true;
         match known {
-            Some(known) => self.resume(known, desk.shared.booted),
+            Some(known) => {
+                desk.shared.go_on_from(known.last.at);
+                self.resume(known, desk.shared.booted);
+            }
             None => {
                 self.fresh = true;
                 self.unseen();
@@ -567,8 +570,12 @@ impl Tracked {
         self.drop_second(desk);
         let mut drawn = Screen::new(self.size.0, self.size.1);
         drawn.feed(&paint);
-        // The core has no history for a full screen, and asking costs it time.
-        let asks = !drawn.is_full_screen() && self.again.is_none_or(|at| at.elapsed() > AGAIN);
+        // The core has no history for a full screen, and asking costs it time. Of a
+        // flood that keeps this worker busy for seconds history has next to nothing,
+        // and what came behind the drawing would be lost until the answer.
+        let is_late = desk.shared.now().since(desk.at) > desk.shared.late;
+        let asks =
+            !drawn.is_full_screen() && !is_late && self.again.is_none_or(|at| at.elapsed() > AGAIN);
         if asks && desk.core.is_some_and(|core| self.may_watch(core)) {
             self.again = Some(Instant::now());
             if let Some(lost) = &mut self.lost {
@@ -739,7 +746,25 @@ impl Tracked {
             self.lose(GapCause::FellBehind);
             self.drop_second(desk);
             self.again = Some(Instant::now());
-            self.reopen = Some(Instant::now() + AGAIN);
+            // Unless the next stream was asked for already.
+            self.reopen = (self.asked.is_none()).then(|| Instant::now() + AGAIN);
+        }
+    }
+
+    /// Nothing more of a stream will come but what is in the queue. Another one joins
+    /// it now; its answer comes behind all of that.
+    pub fn join_again(&mut self, desk: &mut Desk<'_>, channel: Channel) {
+        let is_main = self
+            .main
+            .as_ref()
+            .is_some_and(|main| main.channel == channel);
+        let Some(core) = desk.core.filter(|core| self.runs() && self.may_watch(core)) else {
+            return;
+        };
+        if is_main && self.asked.is_none() && self.refused.is_none() {
+            let history = HISTORY[self.history.min(HISTORY.len() - 1)];
+            let joins = core.attach(&self.address, history, Opening::Again, desk.at);
+            self.asked = joins.ok().map(|()| Instant::now());
         }
     }
 

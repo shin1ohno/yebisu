@@ -43,6 +43,7 @@ impl Pad {
                 next,
                 more,
                 reset,
+                ..
             } = listing.after(self.cursor)
             else {
                 panic!("another answer");
@@ -109,6 +110,7 @@ fn a_cursor_goes_on_after_any_restart() {
         next,
         more,
         reset,
+        ..
     } = listing.after(early.cursor)
     else {
         panic!("another answer");

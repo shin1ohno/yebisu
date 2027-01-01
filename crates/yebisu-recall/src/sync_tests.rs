@@ -85,6 +85,7 @@ fn answers_round_trip() {
             next: 44,
             more: true,
             reset: false,
+            named: Vec::new(),
         },
         Tell::Controlled {
             uid: uid(2),
@@ -102,6 +103,56 @@ fn answers_round_trip() {
         };
         assert_eq!(ok(read_tell(&payload)), message);
     }
+}
+
+/// The names came later than the messages: an iPad from before reads the list without
+/// them, and an older host's list has none.
+#[test]
+fn names_in_a_list_are_for_those_who_know_them() {
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Before {
+        Changes {
+            changes: Vec<Change>,
+            next: u64,
+            more: bool,
+            reset: bool,
+        },
+    }
+    let called = Called {
+        uid: uid(3),
+        origin: Origin::ClaudeRecord,
+        name: "夜の記録".to_owned(),
+        address: "a1b2".to_owned(),
+        program: "claude".to_owned(),
+        cwd: "/work".to_owned(),
+        from: Moment(5),
+        to: Moment(9),
+    };
+    let told = Tell::Changes {
+        changes: vec![Change::Forgotten(uid(1))],
+        next: 7,
+        more: false,
+        reset: false,
+        named: vec![called],
+    };
+    let json = serde_json::to_string(&told).unwrap_or_else(|e| panic!("{e}"));
+    let Before::Changes {
+        changes,
+        next,
+        more,
+        reset,
+    } = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((changes.len(), next, more, reset), (1, 7, false, false));
+    assert_eq!(ok(read_tell(json.as_bytes())), told);
+    let old = r#"{"changes":{"changes":[],"next":7,"more":false,"reset":false}}"#;
+    let Tell::Changes { named, .. } = ok(read_tell(old.as_bytes())) else {
+        panic!("another answer");
+    };
+    assert!(named.is_empty());
+    let short = format!(r#"{{"uid":{}}}"#, serde_json::json!(uid(3)));
+    let short: Called = serde_json::from_str(&short).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((short.uid, short.origin), (uid(3), Origin::Core));
 }
 
 #[test]

@@ -133,9 +133,12 @@ pub fn run(root: Root) -> Result<()> {
         capture.is_running() && old.is_none_or(herdr1::Watch::is_running)
     };
     while !stop.load(Ordering::Relaxed) && runs() {
+        let (rests, wall) = (Instant::now(), control::now());
         thread::sleep(TICK);
         if let Some((from, to)) = sleep.look() {
             store.slept(from, to);
+        } else if rests.elapsed() > TICK + HELD_UP {
+            store.stood(wall, control::now());
         }
         store.tick();
         if beat <= Instant::now() {
@@ -169,6 +172,9 @@ pub fn run(root: Root) -> Result<()> {
     // The service manager starts it again after an error.
     captured
 }
+
+/// How much longer than it asked for the recorder may be away before that is told.
+const HELD_UP: Duration = Duration::from_secs(2);
 
 /// Notices that the host slept: one of its clocks goes on then, another does not.
 struct Sleep {

@@ -16,6 +16,7 @@ mod ending;
 mod facts;
 mod heard;
 mod overlap;
+pub(crate) mod pace;
 mod screen;
 mod second;
 mod settle;
@@ -32,12 +33,13 @@ use crate::{
         tty,
     },
 };
+use pace::Pace;
 use std::{
     cell::Cell,
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc, Condvar, Mutex, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
@@ -59,6 +61,8 @@ const LAST: Duration = Duration::from_secs(3);
 /// How often a screen that changes is compared with the core's. One look costs
 /// the core about what one frame of a full-screen program does.
 const COMPARE: Duration = Duration::from_secs(60);
+/// A worker that reads a drawing so many milliseconds after it came is behind.
+const LATE: u64 = 1_000;
 
 /// Where the events of one core's terminals go, in order. Each core has a sink
 /// of its own, used by one thread.
@@ -214,11 +218,10 @@ pub(crate) struct Shared {
     pub made: fn(u32) -> Option<Moment>,
     /// Whether a program has not written anything at all.
     pub silent: fn(u32) -> bool,
+    /// How old a drawing of the core may be for history to be asked for.
+    pub late: u64,
     clock: Clock,
-    /// The latest moment given out, and the last one that was given out again
-    /// because the clock had been set back.
-    latest: AtomicU64,
-    held: AtomicU64,
+    pace: Mutex<Pace>,
     stop: Mutex<bool>,
     stopped: Condvar,
 }
@@ -234,9 +237,9 @@ impl Shared {
             still: tty::is_still,
             made: tty::made,
             silent: tty::is_silent,
+            late: LATE,
             clock: options.clock.clone(),
-            latest: AtomicU64::new(0),
-            held: AtomicU64::new(0),
+            pace: Mutex::default(),
             stop: Mutex::new(false),
             stopped: Condvar::new(),
         }
@@ -249,19 +252,24 @@ impl Shared {
 
     /// Now, but never before a moment already given out.
     pub fn now(&self) -> Moment {
-        let now = self.wall().0;
-        let latest = self.latest.fetch_max(now, Ordering::Relaxed);
-        if latest > now + 1 {
-            // A millisecond may lie between two threads that ask at once.
-            self.held.fetch_max(latest, Ordering::Relaxed);
-        }
-        Moment(latest.max(now))
+        let wall = self.wall();
+        self.pace().at(wall, Instant::now())
+    }
+
+    /// An earlier run recorded as far as `last`, perhaps by a clock that was ahead.
+    pub fn go_on_from(&self, last: Moment) {
+        let wall = self.wall();
+        self.pace().go_on_from(last, wall, Instant::now());
+    }
+
+    fn pace(&self) -> MutexGuard<'_, Pace> {
+        self.pace.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the clock was set back at `from` or later: then the times of
     /// files cannot be held against it.
     pub fn was_set_back_after(&self, from: Moment) -> bool {
-        self.held.load(Ordering::Relaxed) >= from.0
+        self.pace().held() >= from
     }
 
     pub fn stopping(&self) -> bool {

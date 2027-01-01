@@ -5,6 +5,7 @@
 //! It reads the files itself, so recordings can be fetched while the recorder is
 //! stopped. Only commands go to the recorder.
 
+mod names;
 mod pipe;
 
 pub use pipe::{IDLE, Pipe};
@@ -13,6 +14,13 @@ use crate::{
     Error, Result, control,
     night::{self, Night},
     store::{reader::Reader, root::Root},
+};
+use std::{
+    os::fd::AsFd,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use yebisu_recall::{
     model::Moment,
@@ -23,6 +31,8 @@ use yebisu_recall::{
 pub struct Server {
     reader: Reader,
     greeted: bool,
+    /// The other side has gone, and a report that is being made is for nobody.
+    gone: Arc<AtomicBool>,
 }
 
 /// What to do after an answer.
@@ -38,6 +48,7 @@ impl Server {
         Self {
             reader,
             greeted: false,
+            gone: Arc::default(),
         }
     }
 
@@ -85,7 +96,7 @@ impl Server {
     fn tell(&mut self, ask: Ask) -> Tell {
         let told = match ask {
             Ask::Hello { .. } => return self.hello_tell(),
-            Ask::List { after } => self.reader.listing().map(|listing| listing.after(after)),
+            Ask::List { after } => self.list(after),
             Ask::Control { action, uid } => Root::open(self.reader.root().path())
                 .and_then(|root| control::command(root, action, uid))
                 .map(|_| Tell::Controlled { uid, action }),
@@ -107,12 +118,21 @@ impl Server {
         })
     }
 
+    fn list(&mut self, after: Option<u64>) -> Result<Tell> {
+        let mut told = self.reader.listing()?.after(after);
+        if let Tell::Changes { changes, named, .. } = &mut told {
+            *named = names::called(&self.reader, changes)?;
+        }
+        Ok(told)
+    }
+
     /// The same report as the command line prints. The iPad opens the places in it
     /// from files, so segments that are not finished yet are closed when it
     /// points into them: the list it asks for next has them.
     fn report(&mut self, from: Moment, to: Moment) -> Result<Tell> {
         let path = self.reader.root().path().to_owned();
-        let mut night = Night::open(Reader::new(Root::open(&path)?), control::now())?;
+        let reader = Reader::new(Root::open(&path)?);
+        let mut night = Night::open_until(reader, control::now(), self.gone.clone())?;
         let (report, unfinished) = night.report(from, to)?;
         if !unfinished.is_empty() {
             // Without a recorder they stay as they are, and the report is right.
@@ -129,7 +149,7 @@ impl Server {
     }
 
     fn hello_tell(&mut self) -> Tell {
-        let health = control::ask_status(&mut self.reader).map(|status| status.health);
+        let health = control::ask_status_soon(&mut self.reader).map(|status| status.health);
         Tell::Hello {
             version: VERSION,
             host: self.reader.root().host(),
@@ -153,17 +173,27 @@ pub fn run(root: Root) -> Result<()> {
     serve(&mut server, &mut pipe)
 }
 
+fn is_report(payload: &[u8]) -> bool {
+    matches!(sync::read_ask(payload), Ok(Ask::Report { .. }))
+}
+
 /// Answers what comes out of `pipe` until it ends.
-pub fn serve(
-    server: &mut Server,
-    pipe: &mut Pipe<impl std::os::fd::AsFd, impl std::os::fd::AsFd>,
-) -> Result<()> {
+pub fn serve(server: &mut Server, pipe: &mut Pipe<impl AsFd + Sync, impl AsFd>) -> Result<()> {
     let mut frames = sync::Frames::default();
     while let Some(bytes) = pipe.read()? {
         frames.push(&bytes);
         loop {
             let next = match frames.next_frame() {
                 Ok(None) => break,
+                // Only a report takes longer than the other side waits.
+                Ok(Some((kind, payload))) if is_report(&payload) => {
+                    let gone = server.gone.clone();
+                    let answer = pipe.watch(&gone, || server.answer(kind, &payload))?;
+                    if gone.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    answer?
+                }
                 Ok(Some((kind, payload))) => server.answer(kind, &payload)?,
                 // There is no next frame to find.
                 Err(_) => Next::End(refuse(Refusal::Malformed)?),

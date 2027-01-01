@@ -80,7 +80,7 @@ pub(crate) enum Item {
     Away {
         from: Moment,
     },
-    /// The wall clock stepped back to `wall`; moments stay at the last value.
+    /// The wall clock stepped back to `wall`; moments go on from the last one.
     Clock {
         at: Moment,
         wall: Moment,
@@ -135,6 +135,8 @@ struct State {
     behind_facts: usize,
     bytes: usize,
     streams: HashMap<Channel, Waiting>,
+    /// Streams of which nothing is kept any more, as [`Queue::cut_off`] tells.
+    cut_off: Vec<Channel>,
     /// The worker sleeps and has to be woken.
     asleep: bool,
     closed: bool,
@@ -222,6 +224,9 @@ impl Queue {
         if !ending && state.bytes + cost > self.limit + self.limit / 4 {
             return Err(Error::Overloaded);
         }
+        if let Item::Dropped { channel, .. } = &item {
+            state.cut_off.push(*channel);
+        }
         state.bytes += cost;
         state.items.push_back((cost, item));
         state.behind_facts = state.taken + state.items.len();
@@ -260,6 +265,12 @@ impl Queue {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+
+    /// Streams that were cut off since the last call. Their [`Item::Dropped`] comes in
+    /// its turn, which may be seconds from now.
+    pub fn cut_off(&self) -> Vec<Channel> {
+        std::mem::take(&mut self.lock().cut_off)
     }
 
     /// Bytes waiting for the worker.

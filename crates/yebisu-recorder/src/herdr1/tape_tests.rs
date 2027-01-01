@@ -28,21 +28,17 @@ fn moments_never_step_back_and_a_step_is_counted_once() {
     assert_eq!(tape.now(), Moment(100_000));
     // The clock is corrected a little: nothing to tell.
     wall.store(99_500, Ordering::Relaxed);
-    assert_eq!((tape.now(), tape.steps().0), (Moment(100_000), 0));
+    assert!(tape.now() >= Moment(100_000) && tape.steps().0 == 0);
     wall.store(40_000, Ordering::Relaxed);
-    assert_eq!(
-        (tape.now(), tape.steps()),
-        (Moment(100_000), (1, Moment(40_000)))
-    );
+    assert!(tape.now() >= Moment(100_000));
+    assert_eq!(tape.steps(), (1, Moment(40_000)));
     wall.store(41_000, Ordering::Relaxed);
-    assert_eq!((tape.now(), tape.steps().0), (Moment(100_000), 1));
-    wall.store(100_100, Ordering::Relaxed);
-    assert_eq!(tape.now(), Moment(100_100));
+    assert!(tape.now() >= Moment(100_000) && tape.steps().0 == 1);
+    wall.store(900_100, Ordering::Relaxed);
+    assert_eq!(tape.now(), Moment(900_100));
     wall.store(20_000, Ordering::Relaxed);
-    assert_eq!(
-        (tape.now(), tape.steps()),
-        (Moment(100_100), (2, Moment(20_000)))
-    );
+    assert!(tape.now() >= Moment(900_100));
+    assert_eq!(tape.steps(), (2, Moment(20_000)));
 }
 
 #[test]

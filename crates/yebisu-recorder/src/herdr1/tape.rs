@@ -1,8 +1,11 @@
 //! Where the events go: the sink of one server, and the clock they are
 //! stamped with.
 
-use crate::capture::{Clock, Known, Sink};
-use std::cell::Cell;
+use crate::capture::{Clock, Known, Sink, pace::Pace};
+use std::{
+    cell::{Cell, RefCell},
+    time::Instant,
+};
 use yebisu_recall::model::{Event, Moment, TerminalUid};
 
 /// A clock that steps back by less is taken to be corrected, not wrong.
@@ -11,8 +14,8 @@ const STEP: u64 = 1000;
 pub struct Tape {
     sink: Box<dyn Sink>,
     clock: Clock,
-    /// The latest moment given out: moments never step back.
-    latest: Cell<Moment>,
+    /// The moments given out: they never step back.
+    pace: RefCell<Pace>,
     /// How often the wall clock stepped back, and to when.
     steps: Cell<(u64, Moment)>,
     /// Whether the clock is behind the latest moment already.
@@ -26,7 +29,7 @@ impl Tape {
         Self {
             sink,
             clock,
-            latest: Cell::default(),
+            pace: RefCell::default(),
             steps: Cell::default(),
             behind: Cell::default(),
             kept: 0,
@@ -36,13 +39,13 @@ impl Tape {
 
     pub fn now(&self) -> Moment {
         let wall = (self.clock)();
-        let behind = self.latest.get().since(wall) > STEP;
+        let at = self.pace.borrow_mut().at(wall, Instant::now());
+        let behind = at.since(wall) > STEP;
         if behind && !self.behind.get() {
             self.steps.set((self.steps.get().0 + 1, wall));
         }
         self.behind.set(behind);
-        self.latest.set(self.latest.get().max(wall));
-        self.latest.get()
+        at
     }
 
     /// The number of times the clock stepped back, and the moment it showed
@@ -58,7 +61,13 @@ impl Tape {
 
     /// `Err` when the sink cannot say.
     pub fn known(&mut self, uid: TerminalUid) -> crate::Result<Option<Known>> {
-        self.sink.known(uid)
+        let known = self.sink.known(uid)?;
+        if let Some(known) = &known {
+            let (wall, last) = ((self.clock)(), known.last.at);
+            let mut pace = self.pace.borrow_mut();
+            pace.go_on_from(last, wall, Instant::now());
+        }
+        Ok(known)
     }
 
     /// Whether the event was kept. If not, the rest of the pane's events have

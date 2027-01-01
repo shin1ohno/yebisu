@@ -104,7 +104,7 @@ impl Tape {
         let since = match self.owes.take() {
             Some(debt) => debt.from.max(self.named.created).min(now),
             None if self.seen => now,
-            None => self.heard.until(self.cursor().at),
+            None => self.heard_since(self.cursor().at),
         };
         if flushed.is_err() || self.put(cx, since, Event::Paused).is_err() {
             self.lose(cx);

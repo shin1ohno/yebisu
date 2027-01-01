@@ -6,10 +6,10 @@ use crate::{
         support::{Bench, Hand, Words, kill_after, merge, ok, some, uid},
     },
 };
-use std::{fs, sync::Arc};
+use std::{fs, path::PathBuf, sync::Arc};
 use yebisu_recall::{
     model::{Moment, TerminalUid},
-    sync::{Change, Tell},
+    sync::{Change, FileName, Tell},
 };
 
 const MINUTE: u64 = 60_000;
@@ -189,6 +189,68 @@ fn a_forgetting_that_is_killed_anywhere_is_finished_by_the_next_start() {
         }
     }
     assert!(begun > 15, "{begun}");
+}
+
+/// Files are put together while one of their terminals is forgotten, and the
+/// recorder is killed before it takes the new file away again. The next start finds
+/// that file, in no list and with everything in it, beside whatever else is left.
+#[test]
+fn a_file_that_was_put_together_meanwhile_is_cleaned_by_the_next_start() {
+    let bench = Bench::new();
+    let store = bench.store_with(Words::default());
+    for terminal in 1..=3 {
+        let mut hand = Hand::new(&bench, &store, uid(terminal));
+        hand.begin();
+        hand.print("words\r\n");
+        hand.end();
+    }
+    assert_eq!(ok(store.feed_text(10)), 3);
+    let cursor = cursor(&bench);
+    let whole = bench.picture();
+    let merged = merge(&store);
+    drop(store);
+    let is_it = |(path, _): &(PathBuf, Vec<u8>)| {
+        let name = path.to_string_lossy();
+        name.ends_with(&format!("-{merged}.idx"))
+    };
+    let stray = some(bench.picture().into_iter().find(is_it));
+    for steps in 0.. {
+        bench.restore(&whole);
+        let store = bench.store_with(Words::default());
+        let done = kill_after(steps, || drop(store.forget(uid(2))));
+        drop(store);
+        let known = ok(bench.reader().journal())
+            .iter()
+            .any(|line| matches!(&line.fact, Fact::Forgotten { uid: of } if *of == uid(2)));
+        ok(fs::write(&stray.0, &stray.1));
+        bench.pass(MINUTE);
+        if known {
+            let store = bench.stopped();
+            store.set_text_sink(Box::new(Words::default()));
+            ok(store.begin("test"));
+            ok(store.compare());
+            assert!(!has_text(&store, 2), "after {steps}");
+            assert!(has_text(&store, 1) && has_text(&store, 3), "after {steps}");
+            let texts = ok(store.texts().list());
+            let mut covers: Vec<u8> = texts
+                .iter()
+                .flat_map(|info| info.covers.iter().map(|cover| cover.uid.0[0]))
+                .collect();
+            covers.sort_unstable();
+            assert_eq!(covers, [1, 3], "after {steps}");
+            let listed: Vec<u64> = store.listed(|file| match file.name {
+                FileName::Index { id } => Some(id),
+                FileName::Segment { .. } => None,
+            });
+            assert!(texts.iter().all(|info| listed.contains(&info.id)));
+            assert_eq!(listed.len(), texts.len(), "after {steps}");
+            assert!(news(&bench, cursor).contains(&Change::Forgotten(uid(2))));
+            assert_eq!(bench.problems(), [""; 0], "after {steps}");
+        }
+        if done {
+            break;
+        }
+    }
 }
 
 #[test]

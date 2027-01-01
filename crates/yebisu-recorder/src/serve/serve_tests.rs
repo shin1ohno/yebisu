@@ -1,12 +1,14 @@
 use super::*;
-use crate::store::support::{Bench, Hand, ok, some, uid};
+use crate::store::support::{Bench, Hand, START, ok, record, some, uid};
 use std::{
     io::{Read, Write},
+    net::Shutdown,
     os::unix::net::UnixStream,
     thread,
     time::{Duration, Instant},
 };
 use yebisu_recall::{
+    model::Event,
     segment::{Segment, digest},
     sync::{Change, FileInfo, FileName, Frames},
 };
@@ -61,7 +63,7 @@ impl Pad {
     }
 }
 
-fn recorded(bench: &Bench) -> std::sync::Arc<crate::store::Store> {
+fn recorded(bench: &Bench) -> Arc<crate::store::Store> {
     let store = bench.store();
     for terminal in 1..=2 {
         let mut hand = Hand::new(bench, &store, uid(terminal));
@@ -86,6 +88,7 @@ fn an_ipad_gets_every_file() {
         next,
         more,
         reset,
+        ..
     } = pad.tell(&Ask::List { after: None })
     else {
         panic!("no changes");
@@ -169,6 +172,44 @@ fn an_ipad_gets_the_report() {
     assert_eq!(report.dropped, 0);
 }
 
+/// What a list says of index files has the names of everybody whose text is in them,
+/// for a session record has no segment that could tell.
+#[test]
+fn the_list_names_whose_text_it_is() {
+    let bench = Bench::new();
+    let store = bench.indexed();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    let mut record = record("t1");
+    record.name = Some(format!("deploy {}\u{7}", "é".repeat(300)));
+    record.argv = vec!["/usr/bin/claude".to_owned(), "--resume".to_owned()];
+    ok(hand.give(Event::Record(Box::new(record))));
+    hand.print("words\r\n");
+    let last = bench.now();
+    hand.end();
+    bench.pass(30_000);
+    store.tick();
+    assert_eq!(ok(store.feed_text(9)), 1);
+    let (mut pad, _server) = Pad::connect(&bench, PATIENT);
+    pad.tell(&Ask::Hello { version: VERSION });
+    let Tell::Changes { named, next, .. } = pad.tell(&Ask::List { after: None }) else {
+        panic!("no list");
+    };
+    let [called] = &named[..] else {
+        panic!("{named:?}");
+    };
+    assert_eq!((called.uid, called.to), (uid(1), last));
+    assert!(called.from >= Moment(START) && called.from <= last);
+    assert_eq!(called.cwd, "/home/somebody/project");
+    assert_eq!(called.program, "/usr/bin/claude");
+    assert!(called.name.starts_with("deploy éé") && called.name.len() <= 200);
+    let after = Some(next);
+    let Tell::Changes { named, .. } = pad.tell(&Ask::List { after }) else {
+        panic!("no list");
+    };
+    assert!(named.is_empty());
+}
+
 #[test]
 fn nothing_is_said_before_the_greeting() {
     let bench = Bench::new();
@@ -208,6 +249,46 @@ fn a_connection_that_does_nothing_ends() {
     let _ = pad.stream.write_all(&ask.concat());
     ok(ok(server.join().map_err(|_| "a panic")));
     assert!(since.elapsed() < Duration::from_secs(20));
+}
+
+/// A report can take a minute. It is given up when nobody is there to take it, and
+/// what is asked meanwhile is answered behind it.
+#[test]
+fn a_report_ends_with_its_connection() {
+    let (ours, theirs) = ok(UnixStream::pair());
+    let mut pipe = Pipe::new(&theirs, &theirs, PATIENT);
+    let gone = AtomicBool::new(false);
+    let work = || {
+        ok((&ours).write_all(b"more"));
+        thread::sleep(Duration::from_millis(50));
+        gone.load(Ordering::Relaxed)
+    };
+    assert!(!ok(pipe.watch(&gone, work)));
+    assert_eq!(ok(pipe.read()).as_deref(), Some(&b"more"[..]));
+    let work = || {
+        ok(ours.shutdown(Shutdown::Write));
+        let since = Instant::now();
+        while !gone.load(Ordering::Relaxed) && since.elapsed() < PATIENT {
+            thread::sleep(Duration::from_millis(5));
+        }
+        since.elapsed()
+    };
+    assert!(ok(pipe.watch(&gone, work)) < PATIENT / 4);
+    assert_eq!(ok(pipe.read()), None);
+
+    let bench = Bench::new();
+    let _store = recorded(&bench);
+    let now = bench.now();
+    let mut night = ok(Night::open_until(bench.reader(), now, Arc::new(gone)));
+    let given_up = night.report(Moment(0), now);
+    assert!(matches!(given_up, Err(Error::Unwanted)), "{given_up:?}");
+    let (mut pad, server) = Pad::connect(&bench, PATIENT);
+    pad.tell(&Ask::Hello { version: VERSION });
+    let (from, to) = (Moment(0), now);
+    let ask = ok(sync::ask(&Ask::Report { from, to }));
+    ok(pad.stream.write_all(&ask.repeat(200)));
+    ok(pad.stream.shutdown(Shutdown::Both));
+    ok(ok(server.join().map_err(|_| "a panic")));
 }
 
 /// The owner wants a terminal forgotten. "Not found" would tell him that it is.

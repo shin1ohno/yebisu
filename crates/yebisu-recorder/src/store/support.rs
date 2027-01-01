@@ -360,6 +360,8 @@ pub struct Hand<'a> {
     pub bench: &'a Bench,
     pub sink: Box<dyn Sink>,
     pub uid: TerminalUid,
+    /// How far its moments are ahead of the clock, which was set back.
+    pub ahead: u64,
 }
 
 impl<'a> Hand<'a> {
@@ -369,11 +371,16 @@ impl<'a> Hand<'a> {
             bench,
             sink: ok(sinks("default")),
             uid,
+            ahead: 0,
         }
     }
 
+    fn now(&self) -> Moment {
+        self.bench.now().plus(self.ahead)
+    }
+
     pub fn give(&mut self, event: Event) -> crate::Result<()> {
-        self.sink.append(self.uid, self.bench.now(), event)
+        self.sink.append(self.uid, self.now(), event)
     }
 
     /// As the capture does with a terminal it has not followed yet. Returns what
@@ -384,7 +391,7 @@ impl<'a> Hand<'a> {
         let (cols, rows) = (record.cols, record.rows);
         ok(self.give(Event::Record(Box::new(record))));
         ok(self.give(Event::Size { cols, rows }));
-        let now = self.bench.now();
+        let now = self.now();
         let (reason, gap) = match &known {
             None => (PaintReason::Attached, None),
             Some(known) => {

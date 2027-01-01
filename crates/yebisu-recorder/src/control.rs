@@ -46,6 +46,8 @@ const MAX_REQUEST: u64 = 64 << 10;
 const MAX_REPLY: u64 = 64 << 20;
 /// How long the other side may take for one line.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// The same for an answer that somebody can do without who waits for more than it.
+const LITTLE: Duration = Duration::from_secs(5);
 const LOOK: Timespec = Timespec {
     tv_sec: 0,
     tv_nsec: 250_000_000,
@@ -419,7 +421,7 @@ fn answer(
     mut stream: UnixStream,
 ) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
-    let reply = match hear::<Request>(&stream, MAX_REQUEST) {
+    let reply = match hear::<Request>(&stream, MAX_REQUEST, PATIENCE) {
         Ok(Request::Status) => status().map(|status| Reply::Status(Box::new(status))),
         Ok(Request::Act { action, uid }) => {
             act_soon(store, action, uid).map(|changed| Reply::Done { changed })
@@ -448,19 +450,27 @@ fn answer(
         Error::NoSuchTerminal => Reply::NoSuchTerminal,
         error => Reply::Refused(error.to_string()),
     });
-    say(&mut stream, &reply)
+    say(&mut stream, &reply, PATIENCE)
 }
 
-fn say(stream: &mut UnixStream, message: &impl Serialize) -> std::io::Result<()> {
+fn say(
+    stream: &mut UnixStream,
+    message: &impl Serialize,
+    patience: Duration,
+) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(message)?;
     line.push(b'\n');
-    limits::write(stream, PATIENCE)?;
+    limits::write(stream, patience)?;
     stream.write_all(&line)
 }
 
-fn hear<T: for<'de> Deserialize<'de>>(stream: &UnixStream, limit: u64) -> Result<T> {
+fn hear<T: for<'de> Deserialize<'de>>(
+    stream: &UnixStream,
+    limit: u64,
+    patience: Duration,
+) -> Result<T> {
     const WHAT: &str = "the recorder's control socket";
-    limits::read(stream, PATIENCE).map_err(Error::io(WHAT))?;
+    limits::read(stream, patience).map_err(Error::io(WHAT))?;
     let mut line = Vec::new();
     BufReader::new(stream.take(limit))
         .read_until(b'\n', &mut line)
@@ -471,6 +481,10 @@ fn hear<T: for<'de> Deserialize<'de>>(stream: &UnixStream, limit: u64) -> Result
 
 /// Asks the running recorder; `None` when there is none.
 fn ask(root: &Path, request: &Request) -> Result<Option<Reply>> {
+    ask_for(root, request, PATIENCE)
+}
+
+fn ask_for(root: &Path, request: &Request, patience: Duration) -> Result<Option<Reply>> {
     const WHAT: &str = "the recorder's control socket";
     let mut stream = match UnixStream::connect(root.join(SOCKET)) {
         Ok(stream) => stream,
@@ -484,8 +498,18 @@ fn ask(root: &Path, request: &Request) -> Result<Option<Reply>> {
         }
         Err(error) => return Err(Error::io(WHAT)(error)),
     };
-    say(&mut stream, request).map_err(Error::io(WHAT))?;
-    hear(&stream, MAX_REPLY).map(Some)
+    let reply = say(&mut stream, request, patience).map_err(Error::io(WHAT));
+    match reply.and_then(|()| hear(&stream, MAX_REPLY, patience)) {
+        Err(Error::Io { source, .. })
+            if matches!(source.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+        {
+            Err(Error::refused(format!(
+                "the recorder runs, but has not answered for {} seconds",
+                patience.as_secs()
+            )))
+        }
+        reply => reply.map(Some),
+    }
 }
 
 /// Pauses, resumes or forgets a terminal. Returns whether that changed anything.
@@ -541,7 +565,7 @@ pub fn is_going(reader: &Reader, uid: TerminalUid) -> Result<bool> {
 /// Asks the running recorder to close the unfinished segments of these terminals.
 /// False when none answers, or one could not be closed.
 pub fn ask_to_close(root: &Path, uids: Vec<TerminalUid>) -> Result<bool> {
-    let reply = ask(root, &Request::Close { uids })?;
+    let reply = ask_for(root, &Request::Close { uids }, LITTLE)?;
     Ok(matches!(reply, Some(Reply::Done { changed: true })))
 }
 
@@ -557,7 +581,16 @@ pub fn ask_to_stop(root: &Path) -> Result<bool> {
 
 /// The status from the running recorder, or from its files.
 pub fn ask_status(reader: &mut Reader) -> Result<Status> {
-    match ask(reader.root().path(), &Request::Status)? {
+    ask_status_for(reader, PATIENCE)
+}
+
+/// The same for somebody who waits for more than this.
+pub fn ask_status_soon(reader: &mut Reader) -> Result<Status> {
+    ask_status_for(reader, LITTLE)
+}
+
+fn ask_status_for(reader: &mut Reader, patience: Duration) -> Result<Status> {
+    match ask_for(reader.root().path(), &Request::Status, patience)? {
         Some(Reply::Status(status)) => Ok(*status),
         Some(Reply::Refused(why)) => Err(Error::refused(why)),
         Some(_) => Err(Error::Protocol("control answer")),
