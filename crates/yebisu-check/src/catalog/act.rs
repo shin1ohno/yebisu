@@ -59,6 +59,10 @@ pub enum Act {
     Drop { host: String },
     /// New connections succeed again.
     Restore { host: String },
+    /// What the host holds back, a dial or an answer, goes on now, and nothing is held
+    /// back any more: for a cue on something the hand does. With it a host may hold
+    /// back for longer than silence is waited for.
+    LetGo { host: String },
     /// The host's daemon restarts with a new boot id.
     Restart { host: String },
     /// The host speaks an incompatible version from now on.
@@ -105,9 +109,6 @@ pub enum Act {
     /// The host answers in an order, or after a delay, that a correct app
     /// survives. Recorded as `fault KIND` when it takes effect.
     Fault { host: String, kind: FaultKind },
-    /// A dial that `slow_dial` holds back, and the answer to an upload that
-    /// `hold_upload` holds back, go on now.
-    LetGo { host: String },
     /// The app runs one of its own commands, or opens one of its own sheets, by
     /// itself: recorded as `synthetic`, so it never proves a hand.
     Run {
@@ -138,6 +139,18 @@ pub enum Act {
 }
 
 impl Act {
+    /// The host that holds something back with this.
+    pub(super) fn holder(&self) -> Option<&str> {
+        match self {
+            Self::Delay { host, .. }
+            | Self::Fault {
+                host,
+                kind: FaultKind::SlowDial(_) | FaultKind::HoldUpload(_),
+            } => Some(host),
+            _ => None,
+        }
+    }
+
     /// How long a host holds its answer back.
     pub(super) fn holds_back(&self) -> u64 {
         match self {

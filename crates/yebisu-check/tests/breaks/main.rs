@@ -72,6 +72,7 @@ fn name(check: &Check) -> (&'static str, bool) {
         Check::Faster { .. } => ("faster", false),
         Check::PanesResized { .. } => ("panes_resized", false),
         Check::OnCells { .. } => ("on_cells", false),
+        Check::Aims { .. } => ("aims", false),
         Check::ImageOfTheScreen => ("image_of_the_screen", false),
         Check::JoinedEmoji { .. } => ("joined_emoji", true),
         Check::Arrives { .. } => ("arrives", false),
@@ -79,7 +80,7 @@ fn name(check: &Check) -> (&'static str, bool) {
         Check::InRound { .. } => ("in_round", false),
     }
 }
-const CHECKS: usize = 45;
+const CHECKS: usize = 46;
 
 fn tables() -> Vec<Table> {
     [
@@ -180,6 +181,7 @@ fn only(table: &Table) -> Catalog {
         say: "x".into(),
         source: yebisu_check::catalog::Source::Hand,
         devices: Vec::new(),
+        instead_of: None,
         only_if: Vec::new(),
         checks: vec![check.clone()],
     });

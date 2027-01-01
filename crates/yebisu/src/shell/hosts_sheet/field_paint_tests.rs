@@ -232,6 +232,7 @@ fn a_session_misses_a_silent_tap_in_the_sheet(cx: &mut TestAppContext) {
         let mut rig = Rig::in_turn(cx, &h1());
         rig.ui(|this, _, cx| this.hosts_open_add(SheetMode::Add, "", cx));
         rig.events();
+        recorder::afresh();
         // The session asks for this text, so a form may be recorded with it.
         recorder::shows("kyouhanihongowo");
         tap(rig.cx, HOST);

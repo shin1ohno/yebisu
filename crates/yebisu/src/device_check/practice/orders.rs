@@ -84,7 +84,7 @@ impl<C> Orders<C> {
     /// come later.
     pub(super) fn let_go(&mut self) {
         self.did("let_go");
-        self.slow_dial = Duration::ZERO;
+        (self.slow_dial, self.delay) = (Duration::ZERO, Duration::ZERO);
         self.gate = Gate::default();
         self.upload = Upload::Answer;
         let now = Instant::now();

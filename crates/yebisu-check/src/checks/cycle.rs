@@ -5,9 +5,12 @@
 //! is judged in every round, so a fault of yebisu's is never asked away.
 use super::{Check, LOST_MS, Lack, Seen, Verdict, facts, keys, printed, selects, stream};
 use crate::{
-    catalog::cycle::{Copies, Cycle, Gives, KEY_REPORTS, Key, Place, Round, State, Target, holds},
+    catalog::cycle::{
+        Ask, Copies, Cycle, Gives, KEY_REPORTS, Key, Place, Round, State, Target, holds,
+    },
     event::{
-        Button, Cell, Event, KeyPhase, Origin, Outcome, Spot, Stamped, TouchPhase, base, chord,
+        Button, Cell, Event, KeyPhase, Origin, Outcome, Received, Spot, Stamped, TouchPhase, base,
+        chord,
     },
 };
 use serde_json::{Value, json};
@@ -159,6 +162,7 @@ pub(crate) fn windows(seen: &Seen<'_>, cycle: &Cycle) -> Vec<Window> {
                     (standing, through, through)
                 }
                 Round::Select(target) => selected(&part, seen.now, target),
+                Round::Do(ask) => asked_for(&part, seen.now, ask),
             };
             Some(Window {
                 step: *step,
@@ -227,9 +231,20 @@ fn presses<'a>(seen: &Seen<'a>, cycle: &Cycle, rounds: &[Round<'_>]) -> Vec<Pres
                     }
                 }
             }
-            Event::Received { .. } => {
-                if let Some(last) = all.last_mut() {
-                    last.received.push(stamped);
+            Event::Received { what, .. } => {
+                // A release that comes right before the next press is not that one's.
+                let released = match what {
+                    Received::Key {
+                        chord: name,
+                        phase: KeyPhase::Up,
+                    } => all.iter().rposition(|press| {
+                        press.up.is_some() && base(&press.chord) == base(&chord(name))
+                    }),
+                    _ => None,
+                };
+                let last = released.or(all.len().checked_sub(1));
+                if let Some(press) = last.and_then(|last| all.get_mut(last)) {
+                    press.received.push(stamped);
                 }
             }
             Event::Commit { accepted: true, .. } => {
@@ -329,7 +344,7 @@ fn gave(now: u64, press: &Press<'_>, key: &Key, gives: &Gives) -> Standing {
     let events: Vec<Stamped> = press.received.iter().map(|one| (*one).clone()).collect();
     let late = events.iter().find(|event| {
         let release = matches!(&event.event, Event::Received { what, .. } if !event.event.is_input()
-            && matches!(what, crate::event::Received::Key { .. }));
+            && matches!(what, Received::Key { .. }));
         key.repeats > 0 && !release && event.ms > up + IN_FLIGHT_MS
     });
     if let Some(late) = late {
@@ -418,6 +433,20 @@ fn beside(part: &Seen<'_>, press: &Press<'_>, gives: &Gives, now: u64) -> Option
             vec![press.down.seq],
         ),
         _ => None,
+    }
+}
+
+/// The same for a motion that the card names.
+fn asked_for(part: &Seen<'_>, now: u64, ask: &Ask) -> (Standing, bool, bool) {
+    let Some(hand) = part.first(&ask.hand) else {
+        return (Standing::Open, false, false);
+    };
+    let done = part.hits(&ask.done).into_iter().find(|done| *done >= hand);
+    let done = done.and_then(|done| part.events.get(done));
+    if done.is_some_and(|done| now >= done.ms + ask.rest_ms) {
+        (Standing::Clean, true, true)
+    } else {
+        (Standing::Open, false, true)
     }
 }
 
@@ -599,8 +628,9 @@ pub(super) fn keys(seen: &Seen<'_>, press: Option<&str>, within: &State) -> Verd
     }
 }
 
-/// The part of the gesture in which the hand did the round `name` as it was asked.
-fn done<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
+/// The part of the gesture in which the hand did the round `name` as it was asked, and
+/// whether that is over: then what is missing in it will not come any more.
+fn done<'a>(seen: &Seen<'a>, name: &str) -> Option<(Seen<'a>, bool)> {
     let cycle = seen.cycle()?;
     let rounds = cycle.rounds();
     let windows = windows(seen, cycle);
@@ -608,25 +638,27 @@ fn done<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
         let round = rounds.get(window.step);
         round.is_some_and(|round| round.name() == name) && window.standing == Standing::Clean
     });
-    mine.next().map(|window| seen.part(window.from, window.to))
+    let window = mine.next()?;
+    Some((seen.part(window.from, window.to), window.to.is_some()))
 }
 
 /// The same for what is written down about it.
 pub(super) fn part<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
-    done(seen, name)
+    done(seen, name).map(|(part, _)| part)
 }
 
 pub(super) fn in_round(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Verdict {
-    let Some(part) = done(seen, name) else {
-        return Verdict::Pending;
-    };
-    super::during::closed(&part.closed(), checks)
+    match done(seen, name) {
+        None => Verdict::Pending,
+        Some((part, true)) => super::during::closed(&part, checks),
+        Some((part, false)) => Verdict::all(checks.iter().map(|check| check.judge(&part))),
+    }
 }
 
 /// What is missing. The hand that went from mark to mark and finds no Copy to press
 /// did its part.
 pub(super) fn lack(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Lack {
-    let (part, ended) = match done(seen, name) {
+    let (part, ended) = match part(seen, name) {
         Some(part) => (part, true),
         None => match reached(seen, name) {
             Some(part) => (part, false),
@@ -660,7 +692,7 @@ fn reached<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
 /// The part of the gesture that `in_round` looks at, with the position of `index` in
 /// it.
 pub(super) fn inside<'a>(seen: &Seen<'a>, name: &str, index: usize) -> Option<(Seen<'a>, usize)> {
-    let part = done(seen, name)?;
+    let part = part(seen, name)?;
     let from = part.before.len().checked_sub(seen.before.len())?;
     let inside = (from..from + part.events.len()).contains(&index);
     inside.then(|| (part, index - from))

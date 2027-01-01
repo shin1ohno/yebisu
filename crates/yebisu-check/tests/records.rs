@@ -101,6 +101,7 @@ fn result(gesture: &str, attempt: u32, item: &str, status: Status) -> ClaimResul
     ClaimResult {
         items: vec![item.into()],
         gesture: gesture.into(),
+        instead_of: None,
         attempt,
         say: String::new(),
         source: Source::Hand,

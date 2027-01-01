@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "device_check"))
 import inventory  # noqa: E402
+import scopes  # noqa: E402
 import status  # noqa: E402
 
 DOCUMENT = "# Checks\n\nBackground.\n\n1. Type `abc`. Exactly one\n   line appears.\n2. Press Escape.\n"
@@ -131,6 +132,29 @@ class State(unittest.TestCase):
         both = status.latest([hour, visit, session("3", "mac", "fail", "mac")], parts)["a"]
         self.assertEqual({platform: one["status"] for platform, one in both.items()}, {"ipad": "pass", "mac": "fail"})
         self.assertIn("visit", status.latest([hour], parts)["a"]["ipad"]["why"])
+
+
+class Joined(unittest.TestCase):
+    def test_an_item_of_others_passes_with_all_of_them(self):
+        def joined(**states):
+            merged = [{"id": "sum", "state": "planned", "why": "", "result": None}, {"id": "more", "state": "planned", "why": "", "result": None}]
+            merged += [{"id": f"x/{name}", "state": state, "why": "", "result": {"date": name} if state in ("passed", "failed") else None}
+                       for name, state in states.items()]
+            found = status.join_others(merged, {"more": ["sum", "x/a"], "sum": ["x/"]})
+            return [(item["state"], item["result"] and item["result"]["date"]) for item in found[:2]]
+        self.assertEqual(joined(a="passed", b="passed", c="proven", d="retired"), [("passed", "b"), ("passed", "b")])
+        self.assertEqual(joined(a="passed", b="failed"), [("failed", "b"), ("failed", "b")])
+        self.assertEqual(joined(a="passed", b="session"), [("planned", None), ("planned", None)])
+        self.assertEqual(joined(a="to_prove", b="passed"), [("planned", None), ("planned", None)])
+        with self.assertRaises(status.StatusError):
+            status.join_others([{"id": "sum", "state": "planned"}], {"sum": ["nothing/"]})
+
+    def test_the_items_of_the_inventory_are_about_something(self):
+        known = inventory.items(inventory.load())
+        for name, of in scopes.JOINED.items():
+            self.assertIn(name, known)
+            for one in of:
+                self.assertTrue(any(status.named(one, other) for other in known), f"{name}: {one}")
 
 
 class SessionCatalog(unittest.TestCase):

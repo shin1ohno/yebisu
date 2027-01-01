@@ -7,7 +7,7 @@ use super::{
     facts::{before, is_withheld, may_be, now},
     painted, panes, placed, scrolls, selects, shape, words,
 };
-use crate::event::{Event, KeyPhase, Origin};
+use crate::event::{Event, KeyPhase, Origin, TouchPhase};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +121,21 @@ impl Check {
                 Some(_) => Lack::effect(format!("{part} was not painted")),
             },
             Self::ImageOfTheScreen => Lack::effect("no image arrived"),
+            Self::Aims { on, method } => {
+                let lifted = Pattern::Touched {
+                    pointer: None,
+                    phase: Some(TouchPhase::Ended),
+                    on: Some(on.clone()),
+                    ended_on: None,
+                    ended_off: None,
+                    within: None,
+                    button: None,
+                };
+                match seen.first(&lifted) {
+                    Some(_) => Lack::effect(format!("{method} was not asked for")),
+                    None => Lack::Hand,
+                }
+            }
             Self::JoinedEmoji { fact, given } => shape::lack(seen, fact, given),
             Self::InRound { round, checks } => cycle::lack(seen, round, checks),
             Self::Moved { fact, across, .. } => unmoved(seen, fact, seen.first(across), across),
@@ -297,10 +312,10 @@ impl Check {
         }
     }
 
-    /// Whether it is about a round of the cycle, which only the hand can do: then
-    /// silence after that is yebisu's.
+    /// Whether it waits by itself for a motion of the hand, such as a round of the
+    /// cycle: silence after that is yebisu's.
     pub(crate) fn is_a_round(&self) -> bool {
-        matches!(self, Self::InRound { .. })
+        matches!(self, Self::InRound { .. } | Self::Aims { .. })
     }
 
     /// Whether it fails by itself when what the hand did gave nothing, also when

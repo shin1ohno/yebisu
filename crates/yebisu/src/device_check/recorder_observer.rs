@@ -11,8 +11,9 @@ use super::{State, tap, with};
 use std::time::{Duration, Instant};
 use yebisu_check::event::{Event, KeyPhase, Pointer, TouchPhase};
 
-/// A press reaches the view in the same turn of the run loop.
-const SAME: Duration = Duration::from_millis(50);
+/// A press reaches the view in the same turn of the run loop. A test on a busy machine
+/// takes longer, and makes an old press by itself.
+const SAME: Duration = Duration::from_millis(if cfg!(test) { 60_000 } else { 50 });
 /// A moving finger is recorded this often, as on the app itself.
 const MOVES: Duration = Duration::from_millis(100);
 

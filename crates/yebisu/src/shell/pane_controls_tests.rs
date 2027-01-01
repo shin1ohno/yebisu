@@ -562,6 +562,14 @@ fn a_session_misses_a_silent_tap_on_the_menu(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
+        // The lines between the panes, in Resize mode.
+        view.update(cx, |this, cx| {
+            this.shell.panes.close = None;
+            let resized = this.run_action(Command::ResizeMode);
+            resized.unwrap_or_else(|e| panic!("resize: {e}"));
+            cx.notify();
+        });
+        cx.run_until_parked();
         // The layout's own facts come whenever its worker publishes them.
         let mut events = leave(cx, &tape);
         events.retain(|event| {
@@ -569,7 +577,9 @@ fn a_session_misses_a_silent_tap_on_the_menu(cx: &mut TestAppContext) {
             match event {
                 Event::Menu { .. } => true,
                 Event::Drawn { part, .. } => {
-                    part.starts_with("menu:") || part.starts_with("dialog:")
+                    part.starts_with("menu:")
+                        || part.starts_with("dialog:")
+                        || part.starts_with("resize_line:")
                 }
                 _ => false,
             }

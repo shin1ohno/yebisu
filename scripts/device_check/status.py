@@ -327,6 +327,38 @@ def complete(merged, about):
     return merged
 
 
+def join_others(merged, joined):
+    """An item that is the sum of others: passed when each of them was proven or has passed,
+    failed with the first that failed, and waiting while one is open. One that the owner
+    retired is no part of it."""
+    by_name = {item["id"]: item for item in merged}
+    left = dict(joined)
+    while left:
+        # One may be about another of them.
+        ready = [name for name, of in left.items() if not any(named(one, other) for one in of for other in left if other != name)]
+        if not ready:
+            raise StatusError(f"{', '.join(left)} wait for each other")
+        for name in ready:
+            of = left.pop(name)
+            parts = [item for other, item in by_name.items() if other != name and any(named(one, other) for one in of)]
+            parts = [item for item in parts if item["state"] != "retired"]
+            if not parts or name not in by_name:
+                raise StatusError(f"{name} is about nothing")
+            failed = [item for item in parts if item["state"] == "failed"]
+            waiting = [item["id"] for item in parts if item["state"] not in ("passed", "proven", "failed")]
+            item = by_name[name]
+            if failed:
+                item.update(state="failed", why=f"{failed[0]['id']} failed", result=failed[0]["result"])
+            elif waiting:
+                more = f" and {len(waiting) - 3} more" if len(waiting) > 3 else ""
+                item["why"] = f"no result yet for {', '.join(waiting[:3])}{more}"
+            else:
+                results = [part["result"] for part in parts if part["result"]]
+                last = max(results, key=lambda one: one["date"], default=None)
+                item.update(state="passed" if last else "proven", why=f"all {len(parts)} passed", result=last)
+    return merged
+
+
 def section(merged, prefix):
     """The rows of one section with their result, for a comment or a document."""
     rows = ["| Item | Result | Date | Where |", "|---|---|---|---|"]
@@ -371,7 +403,7 @@ def merge(catalog=CATALOG):
                 "decide": record.get("decide", ""), "result": result})
     import scopes  # It reads the proofs through this module.
     about = {name: about for name, (about, _) in scopes.ABOUT.items()}
-    return complete(merged, {**sections(gestures_of(catalog), known), **about})
+    return join_others(complete(merged, {**sections(gestures_of(catalog), known), **about}), scopes.JOINED)
 
 
 def recorded(result):

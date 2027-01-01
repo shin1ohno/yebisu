@@ -15,7 +15,7 @@ mod plain;
 mod touched;
 
 pub(crate) use needs::Need;
-pub(super) use touched::named;
+pub(super) use touched::{named, under};
 
 /// Which side of the window is the longer one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +115,14 @@ pub enum Pattern {
         #[serde(default)]
         link: Option<u64>,
     },
+    /// A practice host has received all of `text` by now, in one piece or letter by
+    /// letter: the moment when the last of it came.
+    Typed {
+        text: String,
+        /// In this pane (`h1/p2`).
+        #[serde(default)]
+        at: Option<String>,
+    },
     /// A practice host received a key event.
     KeyReceived {
         #[serde(default)]
@@ -174,6 +182,9 @@ pub enum Pattern {
         /// And at most this far.
         #[serde(default)]
         raised_up_to: Option<f32>,
+        /// It is at least this high.
+        #[serde(default)]
+        high: Option<f32>,
     },
     /// The window changed between portrait and landscape.
     Rotated,
@@ -243,6 +254,11 @@ pub enum Pattern {
         /// It ended beside this part.
         #[serde(default)]
         ended_off: Option<String>,
+        /// It lay at most this many points beside the middle of the part, and not in an
+        /// outer quarter of it, where a button that took the finger of another would
+        /// look right too.
+        #[serde(default)]
+        within: Option<f32>,
         #[serde(default)]
         button: Option<Button>,
     },
@@ -380,6 +396,7 @@ impl Pattern {
             | Self::Lasted { .. }
             | Self::Nth { .. }
             | Self::Twice { .. }
+            | Self::Typed { .. }
             | Self::Dragged { .. } => true,
             Self::Touched {
                 ended_on,
@@ -446,12 +463,37 @@ fn hits_after(seen: &Seen<'_>, pattern: &Pattern, from: Option<usize>) -> Vec<us
                 } => elapsed::hits(seen, from, to, *at_least, *at_most),
                 Pattern::Frame { current, .. } => plain::frames(seen, pattern, *current),
                 Pattern::Keyboard { .. } => keyboard::hits(seen, pattern),
+                Pattern::Typed { text, at } => typed(seen, text, at.as_deref(), from),
                 _ => matches(seen, pattern),
             };
             found.retain(|hit| from.is_none_or(|from| *hit > from));
             found
         }
     }
+}
+
+/// The events with which `text` was complete, behind the one at `from`.
+fn typed(seen: &Seen<'_>, text: &str, at: Option<&str>, from: Option<usize>) -> Vec<usize> {
+    let mut line = String::new();
+    let mut found = Vec::new();
+    let behind = seen.events.iter().enumerate();
+    for (index, event) in behind.skip(from.map_or(0, |from| from + 1)) {
+        let Event::Received {
+            at: place, what, ..
+        } = &event.event
+        else {
+            continue;
+        };
+        if at.is_some_and(|at| place.to_string() != at) {
+            continue;
+        }
+        line.push_str(&super::stream::units(what, false).concat());
+        if !text.is_empty() && line.ends_with(text) {
+            found.push(index);
+            line.clear();
+        }
+    }
+    found
 }
 
 fn matches(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {

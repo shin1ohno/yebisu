@@ -38,6 +38,10 @@ pub struct Cycle {
     /// Texts to be selected, in this order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<Target>,
+    /// Anything else that the card names in one word, such as the controls of the
+    /// Settings sheet, in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<Ask>,
     /// What the app arranges before a round whose state holds `when`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub before: Vec<Before>,
@@ -127,12 +131,33 @@ pub struct Target {
     pub to: Place,
     /// The round is over with this, such as Copy in the edit bar.
     pub ends: Pattern,
-    /// And this much later, for what must not come.
-    #[serde(default)]
+    /// And this much later, for what comes of it and for what must not.
+    #[serde(default = "rest")]
     pub rest_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub before: Vec<Act>,
     /// Done while the range still stands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<Act>,
+}
+
+/// One motion that the card names large.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    /// `in_round` names it.
+    pub name: String,
+    /// The word on the card: a control (`Compact`), or what to do (`ロック`).
+    pub say: String,
+    /// What the hand does: a touch on the control. After that the rest is yebisu's.
+    pub hand: Pattern,
+    /// The round is over with this, such as the control drawn as chosen.
+    pub done: Pattern,
+    /// As for a text.
+    #[serde(default = "rest")]
+    pub rest_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<Act>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<Act>,
 }
@@ -152,11 +177,17 @@ pub struct Place {
     pub near: u16,
 }
 
-/// One round: a key in a state, or a target.
+/// What a tap does is in the record within a few frames.
+fn rest() -> u64 {
+    300
+}
+
+/// One round: a key in a state, a text or a word.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Round<'a> {
     Press(&'a Key, State),
     Select(&'a Target),
+    Do(&'a Ask),
 }
 
 /// Whether `state` has every value of `part`.
@@ -195,14 +226,18 @@ impl Cycle {
         });
         presses
             .chain(self.targets.iter().map(Round::Select))
+            .chain(self.asks.iter().map(Round::Do))
             .collect()
     }
 
     /// Every act that it may do.
     pub fn acts(&self) -> impl Iterator<Item = &Act> {
         let targets = self.targets.iter();
+        let asks = self.asks.iter();
         let before = self.before.iter().flat_map(|before| &before.acts);
-        before.chain(targets.flat_map(|target| target.before.iter().chain(&target.after)))
+        before
+            .chain(targets.flat_map(|target| target.before.iter().chain(&target.after)))
+            .chain(asks.flat_map(|ask| ask.before.iter().chain(&ask.after)))
     }
 
     /// The options it changes, by name.
@@ -228,6 +263,16 @@ impl Round<'_> {
         match self {
             Self::Press(key, _) => &key.press,
             Self::Select(target) => &target.name,
+            Self::Do(ask) => &ask.name,
+        }
+    }
+
+    /// What the app arranges for this round alone, and what it does behind it.
+    pub(crate) fn own_acts(&self) -> (&[Act], &[Act]) {
+        match self {
+            Self::Press(..) => (&[], &[]),
+            Self::Select(target) => (&target.before, &target.after),
+            Self::Do(ask) => (&ask.before, &ask.after),
         }
     }
 }

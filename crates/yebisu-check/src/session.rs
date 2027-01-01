@@ -1,7 +1,7 @@
 //! How a session advances. It holds no clock: every call brings the time.
 use crate::{
     Error, Result,
-    catalog::{Act, Catalog, Claim, Gesture, Question, Source},
+    catalog::{Act, Catalog, Claim, Gesture, Hint, Question, Source},
     checks::{Check, Moment, Note, Seen, Verdict, is_asked, stream},
     event::{Event, Received, Stamped},
     result::{ClaimResult, Status, not_reached},
@@ -95,6 +95,8 @@ pub struct Session {
     catalog: Catalog,
     index: usize,
     attempt: u32,
+    /// The running gesture with the word of this attempt, when it has words.
+    said: Option<Gesture>,
     record: Vec<Stamped>,
     /// Where the running gesture begins in `record`.
     start: usize,
@@ -125,6 +127,7 @@ impl Session {
             catalog,
             index: 0,
             attempt: 1,
+            said: None,
             record: Vec::new(),
             start: 0,
             next_seq: 1,
@@ -155,7 +158,9 @@ impl Session {
         let Some(index) = catalog.gestures.iter().position(|g| g.id == saved.gesture) else {
             return Err(Error::Catalog(format!("no gesture {}", saved.gesture)));
         };
+        let gesture = catalog.gestures.get(index);
         Ok(Self {
+            said: gesture.and_then(|gesture| gesture.in_attempt(saved.attempt)),
             catalog,
             index,
             attempt: saved.attempt,
@@ -202,7 +207,8 @@ impl Session {
         &self.catalog
     }
     pub fn gesture(&self) -> Option<&Gesture> {
-        self.catalog.gestures.get(self.index)
+        let said = self.said.as_ref();
+        said.or_else(|| self.catalog.gestures.get(self.index))
     }
     pub fn attempt(&self) -> u32 {
         self.attempt
@@ -281,10 +287,11 @@ impl Session {
     /// What the practice hosts have to do now. Each cue fires once an attempt.
     pub fn due(&mut self, ms: u64) -> Vec<Act> {
         self.ms = self.ms.max(ms);
-        let Some(gesture) = self.catalog.gestures.get(self.index) else {
+        let Some(gesture) = self.gesture() else {
             return Vec::new();
         };
         let seen = Seen::new(&self.record, self.start);
+        let mut fired = Vec::new();
         let mut acts = Vec::new();
         for (index, cue) in gesture.cues.iter().enumerate() {
             if self.cued.contains(&index) {
@@ -293,10 +300,11 @@ impl Session {
             if let Some(hit) = seen.first(&cue.when)
                 && self.ms >= seen.events[hit].ms + cue.after_ms
             {
-                self.cued.insert(index);
+                fired.push(index);
                 acts.push(cue.act.clone());
             }
         }
+        self.cued.extend(fired);
         acts
     }
 
@@ -345,6 +353,34 @@ impl Session {
             .of(&gesture.questions, gesture.quiet())
             .after(&self.kept)
             .in_cycle(gesture.cycle.as_ref())
+    }
+
+    /// Whether what the running stage waits for is so by now.
+    pub fn is_ready(&self) -> bool {
+        let stage = self.gesture().map(|gesture| gesture.stage.as_str());
+        let stage = stage.and_then(|id| self.catalog.stage(id));
+        let Some(ready) = stage.and_then(|stage| stage.ready_when.as_ref()) else {
+            return false;
+        };
+        let seen = Seen::new(&self.record, self.start).at(self.ms);
+        ready.judge(&seen) == Verdict::Pass
+    }
+
+    /// The hints of the running gesture that stand now.
+    pub fn hints(&self) -> Vec<&Hint> {
+        let Some(gesture) = self.gesture() else {
+            return Vec::new();
+        };
+        let seen = self.seen(gesture);
+        let stands = |hint: &&Hint| {
+            let began = match &hint.when {
+                Some(when) => seen.hits(when).last().copied(),
+                None => Some(0),
+            };
+            let ends = hint.until.as_ref().map(|until| seen.hits(until));
+            began.is_some_and(|began| !ends.iter().flatten().any(|end| *end > began))
+        };
+        gesture.hints.iter().filter(stands).collect()
     }
 
     /// The step of the running gesture that comes next: the first that the record does
@@ -569,7 +605,7 @@ impl Session {
     fn settle(&mut self, open: (Status, &str)) {
         let progress = self.progress();
         self.keep(&progress, open.0 != Status::NotPossible);
-        let Some(gesture) = self.catalog.gestures.get(self.index) else {
+        let Some(gesture) = self.gesture() else {
             return;
         };
         // Silence after the app did all of it is a failure, unless it could not.
@@ -586,6 +622,7 @@ impl Session {
             events.last().map_or(0, |event| event.seq),
         );
         let mut passed = Vec::new();
+        let mut results = Vec::new();
         let claims = gesture.claims.iter().zip(progress);
         for ((claim, progress), owed) in claims.zip(owed) {
             let (status, why, at) = match progress.verdict {
@@ -602,6 +639,7 @@ impl Session {
             let result = ClaimResult {
                 items: claim.items.clone(),
                 gesture: gesture.id.clone(),
+                instead_of: claim.instead_of.clone(),
                 attempt: self.attempt,
                 say: claim.say.clone(),
                 source: claim.source,
@@ -615,12 +653,11 @@ impl Session {
             if status == Status::Pass && claim.checks.iter().any(Check::reads_input) {
                 passed.push(result.clone());
             }
-            self.results.push(result);
+            results.push(result);
         }
-        self.closed = Some(Closed {
-            passed,
-            texts: texts_of(events),
-        });
+        let texts = texts_of(events);
+        self.results.extend(results);
+        self.closed = Some(Closed { passed, texts });
     }
 
     fn begin(&mut self) {
@@ -646,7 +683,9 @@ impl Session {
         if self.gesture().is_some() {
             self.pace.arrive(self.ms);
         }
-        if let Some(gesture) = self.catalog.gestures.get(self.index) {
+        let gesture = self.catalog.gestures.get(self.index);
+        self.said = gesture.and_then(|gesture| gesture.in_attempt(self.attempt));
+        if let Some(gesture) = gesture {
             let event = Event::Gesture {
                 id: gesture.id.clone(),
                 attempt: self.attempt,

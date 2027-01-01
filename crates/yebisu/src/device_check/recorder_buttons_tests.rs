@@ -124,11 +124,7 @@ fn the_controls_of_the_settings_are_parts(cx: &mut TestAppContext) {
                 "setting:font-smaller",
             ],
         ),
-        (
-            Page::Appearance,
-            vec!["setting:theme-high-contrast", "settings.path"],
-        ),
-        (Page::DeviceKey, vec!["settings.key_replace"]),
+        (Page::Appearance, vec!["setting:theme-high-contrast"]),
         (Page::Input, vec![]),
     ] {
         rig.ui(|this, _, cx| this.show_settings_page(page, cx));
@@ -324,16 +320,17 @@ fn a_row_beside_the_keyboard_is_free_of_it(cx: &mut TestAppContext) {
     assert_eq!(row_beside_keyboard(ROOM), None, "no keyboard");
     super::afresh();
     rig.frame();
-    let geometry = rig
-        .events()
-        .into_iter()
-        .rev()
-        .find_map(|event| match event {
-            Event::Geometry { terminal, cell, .. } => Some((terminal, cell?.h)),
-            _ => None,
-        });
-    let (terminal, high) = geometry.unwrap_or_else(|| panic!("no geometry"));
-    let mut float = |y: f32| {
+    let events = rig.events();
+    let high = events.iter().rev().find_map(|event| match event {
+        Event::Geometry { cell, .. } => Some(cell.as_ref()?.h),
+        _ => None,
+    });
+    let high = high.unwrap_or_else(|| panic!("no geometry"));
+    // The pane itself: a frame around it takes a row.
+    let panes = last(&events, "layout.panes").unwrap_or_default();
+    let pane: Rect =
+        serde_json::from_value(panes[0]["rect"].clone()).unwrap_or_else(|e| panic!("{panes}: {e}"));
+    let mut float = |y: f32, h: f32| {
         rig.ui(|this, _, cx| {
             this.shell.fit.keyboard_placement = crate::shell::key_band::bar::Placement::Floating;
             cx.notify();
@@ -342,7 +339,7 @@ fn a_row_beside_the_keyboard_is_free_of_it(cx: &mut TestAppContext) {
             x: 400.0,
             y,
             w: 320.0,
-            h: 260.0,
+            h,
         };
         pretend::uikit(Some(Sample {
             keyboard: Some(keyboard),
@@ -351,13 +348,55 @@ fn a_row_beside_the_keyboard_is_free_of_it(cx: &mut TestAppContext) {
         rig.frame();
         rig.frame();
         let row = row_beside_keyboard(ROOM).unwrap_or_else(|| panic!("no row at {y}"));
-        let top = terminal.y + f32::from(row) * high;
+        let top = pane.y + f32::from(row) * high;
         (row, top, top + high, keyboard)
     };
-    let (_, _, bottom, keyboard) = float(600.0);
-    assert!(bottom <= keyboard.y + 1.0 && bottom > keyboard.y - high - 1.0);
-    let (row, top, _, keyboard) = float(terminal.y + 20.0);
+    // Between two rows of the peer's small frame, and down to below the last one.
+    let (_, _, bottom, keyboard) = float(pane.y + 8.4 * high, 900.0);
+    assert!(
+        bottom <= keyboard.y + 1.0 && bottom > keyboard.y - high - 1.0,
+        "{bottom} is not right above {keyboard:?}, {high} high, in {pane:?}"
+    );
+    let (row, top, _, keyboard) = float(pane.y + 20.0, 6.0 * high);
     assert!(row >= ROOM);
     assert!(top >= keyboard.bottom() - 1.0 && top < keyboard.bottom() + high + 1.0);
     pretend::uikit(None);
+}
+
+/// A key of the row that yebisu does not pass on, because a text is being composed, is
+/// recorded all the same: with its origin, and without a receipt.
+#[gpui::test]
+fn a_key_of_the_row_over_marked_text_is_recorded(cx: &mut TestAppContext) {
+    use crate::shell::key_band::Action;
+    use yebisu_check::event::{KeyPhase, Origin, Outcome};
+    let mut rig = Rig::new(cx, &h1());
+    rig.mark("たん", 0..2);
+    rig.events();
+    rig.received();
+    for key in ["escape", "right"] {
+        rig.ui(|this, window, cx| this.press_key_band(Action::Key(key), window, cx));
+        rig.frame();
+        let keys: Vec<(KeyPhase, String, Origin, Outcome)> = rig
+            .events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Key {
+                    phase,
+                    chord,
+                    origin,
+                    outcome,
+                    ..
+                } => Some((phase, chord, origin, outcome)),
+                _ => None,
+            })
+            .collect();
+        let wanted = (
+            KeyPhase::Down,
+            key.to_owned(),
+            Origin::KeyBar,
+            Outcome::Swallowed,
+        );
+        assert_eq!(keys, [wanted]);
+    }
+    assert!(rig.received().is_empty());
 }

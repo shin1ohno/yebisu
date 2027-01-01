@@ -4,8 +4,8 @@ use super::{fields, keys, parts, state, tap, with};
 use crate::{app::Smoke, front_layer::FrontLayers};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Hitbox, LongPressEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
-    TouchDragEvent, TouchPhase as GpuiPhase, Window, canvas, div, prelude::*,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, TouchDragEvent, TouchPhase as GpuiPhase, Window, canvas, div, prelude::*,
 };
 use std::time::{Duration, Instant};
 use yebisu_check::event::{Button, Event, Over, Pointer, TouchPhase};
@@ -282,9 +282,20 @@ fn contact(phase: GpuiPhase, at: Point<Pixels>, window: &Window) {
 /// scroll has no contact to begin with.
 fn scrolled(event: &ScrollEvent, window: &Window) {
     let pointer = pointer(window);
-    let open = with(|state| state.contact.pointer.is_some()).unwrap_or(false);
-    if open {
-        contact(event.touch_phase, event.position, window);
+    let open = with(|state| state.contact.pointer.map(|_| state.contact.at)).flatten();
+    if let Some(at) = open {
+        // GPUI delivers all of a pan at the place where it began, for the element there
+        // to keep it. Its distances add up to the finger's, along the pan's axis.
+        let by = match event.delta {
+            ScrollDelta::Pixels(by) => by,
+            ScrollDelta::Lines(_) => Point::default(),
+        };
+        // Its first step carries the distance that made it one.
+        let phase = match event.touch_phase {
+            GpuiPhase::Started => GpuiPhase::Moved,
+            phase => phase,
+        };
+        contact(phase, at + by, window);
     } else if !window.last_input_was_touch() && !on_the_card(event.position) {
         let free = free(event.position, window);
         with(|state| {

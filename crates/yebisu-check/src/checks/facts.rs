@@ -53,6 +53,8 @@ pub enum Fact {
     Orientation,
     /// The window is as large as the screen.
     FullScreen,
+    /// `full`, `beside` (as high as the screen, next to another app) or `free`.
+    WindowKind,
     /// The size of a terminal cell.
     Cell,
     /// The height of the terminal's area, in points.
@@ -101,6 +103,7 @@ impl Fact {
             | Self::Window
             | Self::Orientation
             | Self::FullScreen
+            | Self::WindowKind
             | Self::Modifiers
             | Self::Reopened
             // The gesture that kept it says itself what was wrong then; whether it
@@ -231,6 +234,19 @@ pub(super) fn carried(fact: &Fact, event: &Event) -> Option<Value> {
                 ..
             },
         ) => Some(json!(width >= &screen.w && height >= &screen.h)),
+        (
+            Fact::WindowKind,
+            Event::Geometry {
+                width,
+                height,
+                screen: Some(screen),
+                ..
+            },
+        ) => Some(json!(match (width >= &screen.w, height >= &screen.h) {
+            (true, true) => "full",
+            (false, true) => "beside",
+            _ => "free",
+        })),
         (
             Fact::Cell,
             Event::Geometry {

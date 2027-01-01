@@ -273,6 +273,7 @@ fn place() -> Vec<Table> {
     let low = json!({"is":"keyboard","wide":true,"raised_up_to":120.0});
     let high = json!({"is":"keyboard","wide":true,"raised_over":120.0});
     let small = json!({"is":"keyboard","wide":false});
+    let tall = json!({"is":"keyboard","high":330.0});
     // A cell is 20 points high and the terminal begins at 50.
     let painted = |tape: Tape, rows: u16| {
         tape.add(Event::Frame {
@@ -341,6 +342,22 @@ fn place() -> Vec<Table> {
             vec![
                 ("small", Pass, keyboard(mini(), 40.0, 320.0, 50.0)),
                 ("whole", Pending, keyboard(mini(), 0.0, 744.0, 50.0)),
+            ],
+        ),
+        table(
+            seen(tall),
+            vec![
+                ("with its letters", Pass, keyboard(mini(), 0.0, 744.0, 50.0)),
+                (
+                    "only its bar",
+                    Pending,
+                    mini().add(Event::Keyboard {
+                        placement: Placement::Docked,
+                        frame: rect(0.0, 1078.0, 744.0, 55.0),
+                        hardware: true,
+                        language: None,
+                    }),
+                ),
             ],
         ),
         table(
@@ -550,9 +567,168 @@ fn pictures() -> Vec<Table> {
     )]
 }
 
+/// Rows of the sidebar, 40 points high, and a finger on them.
+fn rows() -> Vec<Table> {
+    let board = || {
+        ["h1/w1", "h1/w2", "h1/agent/p3"]
+            .iter()
+            .zip(0_u8..)
+            .fold(tape(), |tape, (row, at)| {
+                let top = 100.0 + 40.0 * f32::from(at);
+                tape.part(&format!("row:{row}"), "", rect(0.0, top, 200.0, 40.0))
+            })
+            .begin()
+            .wait(300)
+    };
+    let taps_at = |tape: Tape, y: f32| path(tape, 60, &[(100.0, y), (100.0, y)]);
+    let asks = |tape: Tape, method: &str, target: &str| {
+        tape.wait(20).add(Event::Request {
+            host: "h1".into(),
+            method: method.into(),
+            target: Some(target.into()),
+            args: serde_json::Map::new(),
+        })
+    };
+    let space = json!({"check":"aims","on":"row:h1/w*","method":"space.focus"});
+    let agent = json!({"check":"aims","on":"row:h1/agent/*","method":"pane.focus"});
+    let middle = json!({"is":"touched","on":"row:h1/w2","within":15.0,"phase":"began"});
+    let at = |x: f32, y: f32| path(board(), 60, &[(x, y), (x, y)]);
+    vec![
+        table(
+            space,
+            vec![
+                (
+                    "the row under the finger",
+                    Pass,
+                    asks(taps_at(board(), 160.0), "space.focus", "w2"),
+                ),
+                (
+                    "the one above it",
+                    Fail,
+                    asks(taps_at(board(), 160.0), "space.focus", "w1"),
+                ),
+                (
+                    "twice",
+                    Fail,
+                    asks(
+                        asks(taps_at(board(), 160.0), "space.focus", "w2"),
+                        "space.focus",
+                        "w2",
+                    ),
+                ),
+                (
+                    "each of two",
+                    Pass,
+                    asks(
+                        taps_at(asks(taps_at(board(), 110.0), "space.focus", "w1"), 160.0),
+                        "space.focus",
+                        "w2",
+                    ),
+                ),
+                (
+                    "the second gives nothing",
+                    Pending,
+                    taps_at(asks(taps_at(board(), 110.0), "space.focus", "w1"), 160.0),
+                ),
+                ("no finger", Pending, asks(board(), "space.focus", "w2")),
+                (
+                    "beside the rows",
+                    Pending,
+                    asks(taps_at(board(), 500.0), "space.focus", "w2"),
+                ),
+            ],
+        ),
+        table(
+            agent,
+            vec![
+                (
+                    "the pane of the agent",
+                    Pass,
+                    asks(taps_at(board(), 190.0), "pane.focus", "p3"),
+                ),
+                (
+                    "another pane",
+                    Fail,
+                    asks(taps_at(board(), 190.0), "pane.focus", "p1"),
+                ),
+            ],
+        ),
+        table(
+            seen(middle),
+            vec![
+                ("in the middle", Pass, at(110.0, 165.0)),
+                ("at the edge", Pending, at(110.0, 178.0)),
+                ("in the outer quarter", Pending, at(20.0, 160.0)),
+                ("on another row", Pending, at(110.0, 120.0)),
+                (
+                    "twice",
+                    Fail,
+                    path(at(110.0, 165.0), 60, &[(100.0, 160.0), (100.0, 160.0)]),
+                ),
+            ],
+        ),
+    ]
+}
+
+/// The window against the screen of the iPad.
+fn windows() -> Vec<Table> {
+    let window = |tape: Tape, width: f32, height: f32| {
+        tape.wait(200).add(Event::Geometry {
+            width,
+            height,
+            columns: 60,
+            rows: 30,
+            terminal: rect(0.0, 0.0, width, height),
+            screen: Some(Size {
+                w: 1376.0,
+                h: 1032.0,
+            }),
+            cell: None,
+        })
+    };
+    let kind = |kind: &str| json!({"check":"is","fact":"window_kind","value":kind,"given":{"is":"resized"}});
+    let from = || window(tape(), 1376.0, 1032.0).begin();
+    vec![
+        table(
+            kind("free"),
+            vec![
+                ("smaller both ways", Pass, window(from(), 600.0, 700.0)),
+                ("beside another app", Pending, window(from(), 600.0, 1032.0)),
+                ("nobody changed it", Pending, from()),
+            ],
+        ),
+        table(
+            kind("beside"),
+            vec![
+                ("as high as the screen", Pass, window(from(), 600.0, 1032.0)),
+                ("free", Pending, window(from(), 600.0, 700.0)),
+            ],
+        ),
+        table(
+            kind("full"),
+            vec![
+                (
+                    "full again",
+                    Pass,
+                    window(window(from(), 600.0, 700.0), 1376.0, 1032.0),
+                ),
+                ("free", Pending, window(from(), 600.0, 700.0)),
+            ],
+        ),
+    ]
+}
+
 pub fn tables() -> Vec<Table> {
-    [touches(), modifiers(), place(), borders(), pictures()]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        touches(),
+        modifiers(),
+        place(),
+        borders(),
+        pictures(),
+        rows(),
+        windows(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }

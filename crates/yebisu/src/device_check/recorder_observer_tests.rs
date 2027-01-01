@@ -151,7 +151,11 @@ fn a_key_has_the_usage_of_its_own_press(cx: &mut TestAppContext) {
     );
     // The same key again, long after its press.
     press(KeyPhase::Down, 0x06, "c", "c");
-    std::thread::sleep(SAME + Duration::from_millis(5));
+    with(|state| {
+        if let Some((_, at)) = &mut state.observer.press {
+            *at = at.checked_sub(SAME).unwrap_or(*at);
+        }
+    });
     rig.down("c", false);
     assert_eq!(keys_of(rig.events()), [(down, None, none)]);
     keys::pretend::ipad(None);

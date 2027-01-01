@@ -2,10 +2,11 @@
 use super::{
     Fact, Pattern, Seen, Times, Verdict,
     facts::{alike, before, course, is_withheld, now},
+    pattern::under,
 };
 use crate::{
     catalog::Question,
-    event::{Event, Stamped},
+    event::{Event, Stamped, TouchPhase},
 };
 use serde_json::Value;
 
@@ -103,6 +104,61 @@ pub(super) fn follows(
         next += 1;
     }
     Verdict::Pass
+}
+
+/// Each finger that went up on a part, and the request that came before the next one.
+pub(super) fn aims(seen: &Seen<'_>, on: &str, method: &str) -> Verdict {
+    let lifts: Vec<(usize, &str)> = seen
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| {
+            matches!(
+                event.event,
+                Event::Touch {
+                    phase: TouchPhase::Ended,
+                    ..
+                }
+            )
+        })
+        .filter_map(|(index, _)| Some((index, *under(seen, on, index).first()?)))
+        .collect();
+    let mut open = lifts.is_empty();
+    for (number, (lift, part)) in lifts.iter().enumerate() {
+        let end = lifts
+            .get(number + 1)
+            .map_or(seen.events.len(), |(next, _)| *next);
+        let asked: Vec<(u64, Option<&str>)> = seen.events[*lift..end]
+            .iter()
+            .filter_map(|event| match &event.event {
+                Event::Request {
+                    method: called,
+                    target,
+                    ..
+                } if called == method => Some((event.seq, target.as_deref())),
+                _ => None,
+            })
+            .collect();
+        // `row:h1/w2` is the space `w2`, `row:h1/agent/p3` the pane `p3`.
+        let name = part.rsplit('/').next();
+        match asked.as_slice() {
+            [] => open = true,
+            [(_, target)] if *target == name => {}
+            [(seq, target)] => {
+                let why = format!("the finger was on {part}, and {method} asked for {target:?}");
+                return Verdict::fail(why, [seen.seq(*lift), *seq]);
+            }
+            all => {
+                let why = format!("one finger on {part} gave {} requests", all.len());
+                return Verdict::fail(why, all.iter().map(|(seq, _)| *seq));
+            }
+        }
+    }
+    if open {
+        Verdict::Pending
+    } else {
+        Verdict::Pass
+    }
 }
 
 pub(super) fn kept(

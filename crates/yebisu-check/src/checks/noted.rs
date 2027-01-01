@@ -27,6 +27,8 @@ pub enum What {
     Presses(Vec<Fact>),
     /// Every value the fact had from `given` on, in order.
     Values(Fact),
+    /// The longest frame after `given`, in milliseconds.
+    LongestStall,
     /// By the key that the card asked for in the gesture's cycle: the chords that came.
     Rounds,
 }
@@ -84,6 +86,13 @@ pub(super) fn value(seen: &Seen<'_>, what: &What, given: &Pattern) -> Value {
             let mut values: Vec<Value> = all.into_iter().map(|(_, value)| value).collect();
             values.dedup();
             (!values.is_empty()).then(|| values.into())
+        }
+        What::LongestStall => {
+            let stalls = after.iter().filter_map(|event| match event.event {
+                Event::Stall { ms } => Some(ms),
+                _ => None,
+            });
+            stalls.max().map(|ms| json!(ms))
         }
         What::Rounds => cycle::notes(seen),
     };

@@ -17,7 +17,8 @@ use std::{
 };
 use yebisu_check::{
     catalog::{Act, Catalog, Gesture},
-    event::{Event, Placement, Rect, Stamped},
+    checks::cells_of,
+    event::{Cells, Event, Placement, Rect, Size, Spot, Stamped},
     result::Build,
     session::{Session, Standing},
 };
@@ -157,6 +158,13 @@ pub(super) struct Run {
     /// that the running gesture is about.
     painted: BTreeMap<String, Rect>,
     about: BTreeSet<String>,
+    /// The text that a practice host printed last, and the terminal's place with the
+    /// size of its cells.
+    printed: Option<Spot>,
+    cells: Option<(Rect, Size)>,
+    /// Where each part that a later drawing shows was painted last, also when it is
+    /// gone by now.
+    drawn_once: BTreeMap<String, Rect>,
     /// Where the attempt stands in the files, once a check asks.
     place: Option<Arc<auto::Place>>,
     /// The conditions of the attempt are still to be written down.
@@ -302,6 +310,9 @@ impl Run {
             floating: None,
             painted: BTreeMap::new(),
             about: BTreeSet::new(),
+            printed: None,
+            cells: None,
+            drawn_once: BTreeMap::new(),
             standing: Standing::Open,
             judged: 0,
             events: 0,
@@ -394,6 +405,14 @@ impl Run {
             Event::Candidate { offered, .. } => self.composing = Some(*offered),
             Event::Commit { .. } | Event::Discard { .. } => self.composing = None,
             Event::Mark { text, .. } if text.is_empty() => self.composing = None,
+            Event::Geometry {
+                terminal,
+                cell: Some(cell),
+                ..
+            } => self.cells = Some((*terminal, *cell)),
+            Event::Host {
+                spot: Some(spot), ..
+            } => self.printed = Some(spot.clone()),
             Event::Host { host, did, .. } => {
                 if let Some(what) = did.strip_prefix("failed ") {
                     let mut told = self.told.iter().rev();
@@ -412,7 +431,12 @@ impl Run {
                 // One that is scrolled out of its list has no size.
                 let seen = rect.filter(|rect| rect.w > 0. && rect.h > 0.);
                 match seen {
-                    Some(rect) => self.painted.insert(part.clone(), rect),
+                    Some(rect) => {
+                        if self.session.catalog().draws(part) {
+                            self.drawn_once.insert(part.clone(), rect);
+                        }
+                        self.painted.insert(part.clone(), rect)
+                    }
                     None => self.painted.remove(part),
                 };
             }
@@ -454,6 +478,8 @@ impl Run {
             // Nobody stands by to press a button; the results say that it was
             // not observed.
             Phase::Broken(_) if self.is_alone() => self.close(store, None, now),
+            // What the page asks for is there: nobody has to say so.
+            Phase::Setup if self.session.is_ready() => self.ready(store, now),
             Phase::Setup | Phase::Broken(_) => {}
             Phase::Preparing => {
                 if self.arrange(app, store, owner_safe, now, cx) == Some(true) && self.at_rest(now)
@@ -673,10 +699,11 @@ impl Run {
         Ok(())
     }
 
-    /// Where the parts that the running gesture is about are painted.
+    /// Where the parts that the running gesture is about are painted, and the texts it
+    /// wants touched or selected.
     pub(super) fn looked_at(&self) -> Vec<Rect> {
         let painted = self.painted.iter();
-        painted
+        let parts = painted
             .filter(|(part, _)| {
                 let named = |name: &String| match name.strip_suffix('*') {
                     Some(beginning) => part.starts_with(beginning),
@@ -684,8 +711,36 @@ impl Run {
                 };
                 self.about.iter().any(named)
             })
-            .map(|(_, rect)| *rect)
+            .map(|(_, rect)| *rect);
+        let texts = self
+            .about
+            .iter()
+            .filter_map(|one| one.strip_prefix("text:"));
+        parts
+            .chain(texts.flat_map(|text| self.place_of(text)))
             .collect()
+    }
+
+    /// The rows of a printed text, with the one above it and below it for the marks.
+    fn place_of(&self, text: &str) -> Vec<Rect> {
+        let (Some(spot), Some((area, cell))) = (&self.printed, &self.cells) else {
+            return Vec::new();
+        };
+        let found = cells_of(spot, text.trim_end_matches('\n')).into_iter();
+        found
+            .flatten()
+            .map(|Cells(row, first, last)| Rect {
+                x: area.x + f32::from(first) * cell.w,
+                y: area.y + (f32::from(row) - 1.) * cell.h,
+                w: f32::from(last - first + 1) * cell.w,
+                h: 3. * cell.h,
+            })
+            .collect()
+    }
+
+    /// Where a part was painted last, for a drawing of it.
+    pub(super) fn painted(&self, part: &str) -> Option<Rect> {
+        self.drawn_once.get(part).copied()
     }
 
     /// The build that the results name.

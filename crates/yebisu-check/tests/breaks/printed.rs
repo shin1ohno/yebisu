@@ -175,6 +175,33 @@ fn arrivals() -> Vec<Table> {
     ]
 }
 
+/// A word comes letter by letter, or all at once.
+fn words() -> Vec<Table> {
+    let typed = json!({"is":"typed","text":"mikan","at":"h1/p1"});
+    let letters =
+        |tape: Tape, text: &str| text.chars().fold(tape, |t, c| t.got_text(&c.to_string()));
+    let start = || tape().wait(300);
+    vec![table(
+        json!({"check":"seen","what":typed,"times":{"exactly":1}}),
+        vec![
+            ("letter by letter", Pass, letters(start(), "mikan")),
+            ("in one piece", Pass, start().got_text("mikan")),
+            ("behind something else", Pass, letters(start(), "a mikan")),
+            ("a letter is missing", Pending, letters(start(), "mkan")),
+            (
+                "in another pane",
+                Pending,
+                letters(start().into_pane("h1/p2"), "mikan"),
+            ),
+            ("twice", Fail, letters(start(), "mikanmikan")),
+            ("nothing", Pending, start()),
+        ],
+    )]
+}
+
 pub fn tables() -> Vec<Table> {
-    [addresses(), arrivals()].into_iter().flatten().collect()
+    [addresses(), arrivals(), words()]
+        .into_iter()
+        .flatten()
+        .collect()
 }

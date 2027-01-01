@@ -65,6 +65,9 @@ pub enum Status {
 pub struct ClaimResult {
     pub items: Vec<String>,
     pub gesture: String,
+    /// The gesture whose place it takes where that one decided nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<String>,
     pub attempt: u32,
     pub say: String,
     pub source: Source,
@@ -129,6 +132,7 @@ pub fn not_reached(catalog: &Catalog, claims: &[ClaimResult], ms: u64) -> Vec<Cl
             gesture.claims.iter().map(|claim| ClaimResult {
                 items: claim.items.clone(),
                 gesture: gesture.id.clone(),
+                instead_of: claim.instead_of.clone(),
                 // No attempt was made.
                 attempt: 0,
                 say: claim.say.clone(),
@@ -193,7 +197,32 @@ pub fn items(claims: &[ClaimResult]) -> Vec<ItemResult> {
         .collect()
 }
 
+/// Without the claims that another gesture took the place of: of two that stand for each
+/// other the first choice counts if it decided, and otherwise the other one.
+fn that_count<'a>(claims: &[&'a ClaimResult]) -> Vec<&'a ClaimResult> {
+    let decided = |gesture: &str| {
+        claims.iter().any(|claim| {
+            claim.gesture == gesture && matches!(claim.status, Status::Pass | Status::Fail)
+        })
+    };
+    let replaced = |claim: &ClaimResult| {
+        let mut others = claims.iter().filter(|one| decided(&one.gesture));
+        others.any(|one| one.instead_of.as_ref() == Some(&claim.gesture))
+            && !decided(&claim.gesture)
+    };
+    let claims = claims.iter().copied();
+    let counts = claims.filter(|claim| match &claim.instead_of {
+        Some(first) => {
+            let there = decided(first);
+            !there && decided(&claim.gesture)
+        }
+        None => !replaced(claim),
+    });
+    counts.collect()
+}
+
 fn standing(item: &str, claims: &[&ClaimResult]) -> ItemResult {
+    let claims = &that_count(claims);
     let mut result = ItemResult {
         item: item.to_owned(),
         status: Status::Pass,

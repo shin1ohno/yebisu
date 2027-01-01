@@ -375,11 +375,10 @@ fn focus_pane(app: &mut Smoke, number: usize) -> Result<()> {
     app.try_core_command(crate::core::Command::Focus(index))
 }
 
-/// Gives the terminal the focus that a gesture took from it, as a switch to its
-/// host does. Text input that stayed paused, because the gesture before threw a
-/// composition away or closed a field under the hand, goes on as after a tap on the
-/// terminal.
-pub(super) fn refocus(cx: &mut Context<Smoke>) {
+/// Text input that stayed paused, because the gesture before threw a composition away or
+/// closed a field under the hand, goes on as after a tap on the terminal. Only for the
+/// beginning of a gesture: whether yebisu itself lets it go on is what others look at.
+pub(super) fn resume(cx: &mut Context<Smoke>) {
     cx.defer(|cx| {
         let Some(window) = window(cx) else {
             return;
@@ -391,6 +390,18 @@ pub(super) fn refocus(cx: &mut Context<Smoke>) {
                 window.request_virtual_keyboard();
                 cx.notify();
             }
+        });
+    });
+}
+
+/// Gives the terminal the focus that a gesture took from it, as a switch to its
+/// host does.
+pub(super) fn refocus(cx: &mut Context<Smoke>) {
+    cx.defer(|cx| {
+        let Some(window) = window(cx) else {
+            return;
+        };
+        let _ = window.update(cx, |app, window, cx| {
             if app.terminal.open && !app.terminal_focus.is_focused(window) {
                 app.terminal.needs_focus = true;
                 app.terminal.restore_keys = true;

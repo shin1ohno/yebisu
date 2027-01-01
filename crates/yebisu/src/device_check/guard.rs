@@ -44,6 +44,12 @@ pub(super) fn lift() {
     }
 }
 
+/// The app starts. A call that the process before it left with iPadOS, because the
+/// owner closed the app meanwhile, would come in another gesture.
+pub(super) fn forget_call() {
+    system::withdraw(CALL);
+}
+
 /// yebisu went to the background, or is on the screen again.
 pub(super) fn lifecycle(away: bool) {
     let Some(after) = *calls() else {

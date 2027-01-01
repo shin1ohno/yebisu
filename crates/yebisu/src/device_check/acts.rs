@@ -122,7 +122,10 @@ pub(super) fn perform(
         return Err(error);
     }
     match act {
-        Act::Open { host, .. } => open(app, host, turn, cx)?,
+        Act::Open { host, .. } => {
+            open(app, host, turn, cx)?;
+            acts_run::resume(cx);
+        }
         Act::Set { option, value } => {
             let mut values = app.settings_values();
             set(&mut values, option, value)?;
@@ -192,7 +195,8 @@ pub(super) fn name(act: &Act) -> String {
 }
 
 /// Shows the host the way a tap on its row and Reconnect do, but dials it
-/// alone: Reconnect would also dial the owner's own hosts.
+/// alone: Reconnect would also dial the owner's own hosts. What the host's view then
+/// asks of the owner, such as a tap before he types, stays.
 pub(super) fn open(
     app: &mut Smoke,
     host: &str,

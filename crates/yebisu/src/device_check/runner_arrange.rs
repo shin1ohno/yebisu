@@ -181,4 +181,17 @@ impl Run {
             Phase::Preparing
         };
     }
+
+    /// A text that the owner takes to another app before the stage.
+    pub(in super::super) fn copy_for_the_owner(
+        &mut self,
+        app: &mut Smoke,
+        copy: &Act,
+        cx: &mut Context<Smoke>,
+    ) -> Result<()> {
+        let turn = self.turn();
+        acts::perform(app, copy, &turn, cx)?;
+        recorder::put_on_the_pasteboard();
+        Ok(())
+    }
 }

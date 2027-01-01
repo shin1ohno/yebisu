@@ -297,6 +297,11 @@ fn holds() -> Vec<Table> {
                     Pass,
                     released(held(on(first()), 8, 8, KeyPhase::Repeat)),
                 ),
+                ("the next press comes right behind the release", Pass, {
+                    // The host notes the release a moment before the hand is down again.
+                    let tape = released(held(on(first()), 8, 8, KeyPhase::Repeat));
+                    tape.round(1, "right", true).down("right")
+                }),
                 ("only without reports", Pending, first()),
                 (
                     "a repeat is lost",
@@ -662,11 +667,11 @@ fn targets() -> Vec<Table> {
                 let pad = Pointer::Trackpad;
                 let dragged = || lift(drag(begin().round(0, "all", false), pad, 10, 18), pad, 18);
                 vec![
-                    ("nothing is copied", Pass, click(dragged())),
+                    ("nothing is copied", Pass, click(dragged()).wait(300)),
                     (
                         "the lift copies",
                         Fail,
-                        click(dragged().clipboard(2, BLOCK)),
+                        click(dragged().clipboard(2, BLOCK)).wait(300),
                     ),
                     ("no click", Pending, dragged()),
                     (
@@ -680,8 +685,113 @@ fn targets() -> Vec<Table> {
     ]
 }
 
+/// The controls of a sheet by name: the finger, and the control drawn as chosen.
+fn words() -> Vec<Table> {
+    let on = |part: &str| json!({"is":"drawn","part":part,"on":true});
+    let finger = |part: &str| json!({"is":"touched","pointer":"finger","on":part,"phase":"ended"});
+    let cycle = json!({"host":"h1","asks":[
+        {"name":"compact","say":"Compact","hand":finger("setting:compact"),"done":on("setting:compact")},
+        {"name":"large","say":"Larger","hand":finger("setting:large"),"done":on("setting:large"),"rest_ms":200}]});
+    let control = |tape: Tape, part: &str, x: f32, on: bool| {
+        tape.add(Event::Drawn {
+            part: part.into(),
+            field: None,
+            text: None,
+            on: Some(on),
+            rect: Some(rect(x, 100.0, 90.0, 44.0)),
+            whole: true,
+            covered: false,
+            cells: Vec::new(),
+        })
+    };
+    let begin = || {
+        let tape = control(tape(), "setting:compact", 100.0, false);
+        control(tape, "setting:large", 300.0, false).begin()
+    };
+    let taps = |tape: Tape, x: f32| {
+        tape.wait(300)
+            .touch(Pointer::Finger, TouchPhase::Began, x, 120.0)
+            .touch(Pointer::Finger, TouchPhase::Ended, x, 120.0)
+    };
+    let first = |tape: Tape| {
+        control(
+            taps(tape.round(0, "compact", false), 120.0),
+            "setting:compact",
+            100.0,
+            true,
+        )
+        .wait(300)
+    };
+    let check = |name: &str, key: &str| {
+        json!({"check":"in_round","round":name,"checks":[
+            {"check":"is","fact":{"screen":"mode.options.compact"},"value":key == "compact",
+                "given":{"is":"touched","phase":"ended"}},
+            {"check":"receives_nothing","given":{"is":"touched","phase":"ended"}}]})
+    };
+    let compact = |tape: Tape, on: bool| tape.screen("mode.options.compact", json!(on));
+    vec![
+        table_in(
+            &cycle,
+            check("compact", "compact"),
+            vec![
+                ("chosen and in force", Pass, compact(first(begin()), true)),
+                (
+                    "drawn as chosen and not in force",
+                    Pending,
+                    compact(first(begin()), false),
+                ),
+                (
+                    "and the next round begins",
+                    Fail,
+                    compact(first(begin()), false)
+                        .round(0, "compact", true)
+                        .round(1, "large", false),
+                ),
+                (
+                    "the finger goes on to the terminal",
+                    Fail,
+                    compact(first(begin()), true).got_text("x"),
+                ),
+                (
+                    "nobody touched it",
+                    Pending,
+                    compact(begin().round(0, "compact", false), true),
+                ),
+                (
+                    "another control",
+                    Pending,
+                    compact(taps(begin().round(0, "compact", false), 320.0), true),
+                ),
+            ],
+        ),
+        table_in(
+            &cycle,
+            check("large", "large"),
+            vec![
+                (
+                    "after its rest",
+                    Pass,
+                    control(
+                        taps(
+                            compact(first(begin()), false)
+                                .round(0, "compact", true)
+                                .round(1, "large", false),
+                            320.0,
+                        ),
+                        "setting:large",
+                        300.0,
+                        true,
+                    )
+                    .wait(300),
+                ),
+                ("not asked for", Pending, compact(first(begin()), false)),
+            ],
+        ),
+    ]
+}
+
 pub fn tables() -> Vec<Table> {
-    [presses(), holds(), clipboard(), targets()]
+    [presses(), holds(), clipboard(), targets(), words()]
         .into_iter()
         .flatten()
         .collect()

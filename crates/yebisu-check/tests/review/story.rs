@@ -135,6 +135,7 @@ impl Story {
         let claims = vec![ClaimResult {
             items: self.named("one"),
             gesture: "one".into(),
+            instead_of: None,
             attempt: 1,
             say: "x".into(),
             source: yebisu_check::catalog::Source::Auto,

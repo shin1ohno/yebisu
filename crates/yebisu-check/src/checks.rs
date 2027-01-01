@@ -41,6 +41,7 @@ pub(crate) use lack::Lack;
 pub use noted::{Note, What};
 pub use pattern::Pattern;
 pub(crate) use pattern::{Need, words};
+pub use printed::cells_of;
 pub use seen::Seen;
 pub use state::OWNER_SAW;
 pub(crate) use state::{answered, is_asked, is_over};
@@ -213,6 +214,10 @@ pub enum Check {
         text: String,
         given: Pattern,
     },
+    /// Every finger that went up on a part like `on` (`row:*`, `tab:*`) was followed by
+    /// one request `method` whose target is what the part is named after: the row under
+    /// the finger, not its neighbour.
+    Aims { on: String, method: String },
     /// Every image that a host received has the shape of the iPad's screen, whole or
     /// scaled down, and there was one.
     ImageOfTheScreen,

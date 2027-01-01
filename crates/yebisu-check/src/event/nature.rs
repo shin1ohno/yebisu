@@ -39,7 +39,7 @@ impl Event {
 
     /// Where a painted part can be seen, when it can: inside its clip and under
     /// no other layer.
-    pub(crate) fn visible(&self) -> Option<Rect> {
+    pub fn visible(&self) -> Option<Rect> {
         match self {
             Self::Drawn {
                 rect,

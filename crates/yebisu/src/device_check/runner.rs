@@ -51,6 +51,8 @@ pub(super) enum Press {
     Page,
     /// The stage's setup is done.
     Ready,
+    /// The setup page's text for another app goes onto the pasteboard.
+    Copy(String),
     SkipStage(&'static str),
     Again,
     Cannot(&'static str),
@@ -399,6 +401,11 @@ impl DeviceCheck {
             return Ok(());
         }
         match press {
+            Press::Copy(text) => {
+                // The page stays as it is.
+                let copy = yebisu_check::catalog::Act::CopyText { text };
+                return run.copy_for_the_owner(app, &copy, cx);
+            }
             Press::Ready => run.ready(store, now),
             Press::Again => run.again(store, now),
             Press::Cannot(reason) => run.close(store, Some(reason), now),
@@ -567,6 +574,7 @@ impl Smoke {
             }
         };
         let device = auto::this_device();
+        super::guard::forget_call();
         self.device_check = DeviceCheck {
             mode: if store.is_some() {
                 Mode::Loading { launch: true }
@@ -653,6 +661,9 @@ mod alone_tests;
 #[cfg(test)]
 #[path = "runner_back_tests.rs"]
 mod back_tests;
+#[cfg(test)]
+#[path = "runner_chain_tests.rs"]
+mod chain_tests;
 #[cfg(test)]
 #[path = "runner_hour_tests.rs"]
 mod hour_tests;

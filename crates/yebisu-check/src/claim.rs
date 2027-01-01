@@ -5,6 +5,7 @@ use crate::{
     checks::{Check, Lack, Note, Seen, Verdict, words},
     event::{Event, Phase},
 };
+use std::collections::BTreeSet;
 
 impl Claim {
     /// The claim as the record stands. `settle_ms` is how long yebisu has for
@@ -109,7 +110,7 @@ impl Claim {
 
 /// The moments when nothing had happened for `settle_ms`, or when the owner said
 /// that nothing did: how many events there were, and the time. While yebisu is
-/// not on the screen it owes nothing.
+/// not on the screen it owes nothing, nor while a practice host keeps its dial waiting.
 fn pauses(seen: &Seen<'_>, settle_ms: u64) -> Vec<(usize, u64)> {
     let phase = |event: &Event| match event {
         Event::Lifecycle { phase, .. } => Some(*phase),
@@ -122,8 +123,9 @@ fn pauses(seen: &Seen<'_>, settle_ms: u64) -> Vec<(usize, u64)> {
     let mut now = before.find_map(|event| phase(&event.event));
     let mut last = seen.events.first().map_or(seen.now, |event| event.ms);
     let mut found = Vec::new();
-    let mut note = |end: usize, ms: u64, last: u64, now: Option<Phase>| {
-        let there = now.is_none_or(|now| matches!(now, Phase::Active | Phase::Foreground));
+    let mut held: BTreeSet<&str> = BTreeSet::new();
+    let mut note = |end: usize, ms: u64, last: u64, now: Option<Phase>, held: bool| {
+        let there = now.is_none_or(|now| matches!(now, Phase::Active | Phase::Foreground)) && !held;
         // What comes in the very last moment came in time.
         if there && ms.saturating_sub(last) > settle_ms {
             let over = last + settle_ms;
@@ -135,16 +137,30 @@ fn pauses(seen: &Seen<'_>, settle_ms: u64) -> Vec<(usize, u64)> {
     for (index, event) in seen.events.iter().enumerate() {
         if event.event == Event::NothingHappened {
             // At once: no time has to pass.
-            note(index + 1, last + settle_ms + 1, last, now);
+            note(index + 1, last + settle_ms + 1, last, now, false);
             continue;
         }
         if event.event.is_passive() {
             continue;
         }
-        note(index, event.ms, last, now);
+        note(index, event.ms, last, now, !held.is_empty());
         last = event.ms;
         now = phase(&event.event).or(now);
+        match &event.event {
+            Event::Host { host, did, .. } if did == "fault slow_dial" => {
+                held.insert(host);
+            }
+            Event::Host { host, did, .. }
+                if ["drop", "let_go", "open", "restart"].contains(&did.as_str()) =>
+            {
+                held.remove(host.as_str());
+            }
+            Event::Request { host, method, .. } if method == "attach" => {
+                held.remove(host.as_str());
+            }
+            _ => {}
+        }
     }
-    note(seen.events.len(), seen.now, last, now);
+    note(seen.events.len(), seen.now, last, now, !held.is_empty());
     found
 }

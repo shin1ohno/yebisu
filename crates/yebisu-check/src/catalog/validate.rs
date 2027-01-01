@@ -18,6 +18,14 @@ impl Catalog {
             if !stages.insert(&stage.id) {
                 return refuse(format!("stage {} appears twice", stage.id));
             }
+            // What yebisu decides is nothing that the owner gets ready.
+            let needs = stage.ready_when.as_ref().map(Check::needs);
+            if needs.is_some_and(|needs| needs.is_none_or(|needs| !needs.is_empty())) {
+                return refuse(format!(
+                    "stage {} waits for something that the owner does not do",
+                    stage.id
+                ));
+            }
         }
         let mut ids = BTreeSet::new();
         let mut last_stage = 0;
@@ -40,14 +48,10 @@ impl Catalog {
                 gesture.validate_alone()?;
             }
             // A right app would look dead while it waits for the host.
-            // One that a cue lets go after the hand did its part holds nobody up.
-            let let_go = |act: &&Act| {
-                let mut cues = gesture.cues.iter();
-                cues.any(|cue| matches!(&cue.act, Act::LetGo { host } if Some(host.as_str()) == act.host()))
-            };
+            let holds = |act: &&Act| !act.holder().is_some_and(|host| gesture.lets_go(host));
             let held = gesture
                 .acts()
-                .filter(|act| !let_go(act))
+                .filter(holds)
                 .map(Act::holds_back)
                 .max()
                 .unwrap_or_default();
@@ -109,6 +113,12 @@ impl Catalog {
 const ALONE_LIMIT: u32 = 90;
 
 impl Gesture {
+    /// Whether a cue has the host go on with what it holds back.
+    fn lets_go(&self, holder: &str) -> bool {
+        let mut cued = self.cues.iter().map(|cue| &cue.act);
+        cued.any(|act| matches!(act, Act::LetGo { host } if host == holder))
+    }
+
     /// Whether the claim at `index` still asks something of yebisu when its notes
     /// are taken away.
     fn judges_besides_notes(&self, index: usize) -> bool {

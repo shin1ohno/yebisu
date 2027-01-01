@@ -269,6 +269,10 @@ fn the_catalog_knows_the_commands_of_one_herdr_only(cx: &mut TestAppContext) {
                     .map(|name| (*name, other)),
             );
         }
+        let turn = r#"{"do":"run","command":"toggle_split_direction"}"#;
+        if stage.try_act(&view, cx, turn).is_err() {
+            found.push(("toggle_split_direction", other));
+        }
     }
     found.sort_by_key(|(name, _)| *name);
     assert_eq!(found, crate::device_check::catalog_tests::ONLY_ON);

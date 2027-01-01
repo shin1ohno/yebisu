@@ -90,8 +90,8 @@ impl Session {
                 }
                 let rounds = cycle.rounds();
                 let name = rounds.get(step).map(|round| round.name().to_owned());
-                if let Some(Round::Select(target)) = rounds.get(step) {
-                    turned.acts.extend(target.after.iter().cloned());
+                if let Some(round) = rounds.get(step) {
+                    turned.acts.extend(round.own_acts().1.iter().cloned());
                 }
                 let left = self.left(cycle);
                 let over = self.push_round(step, name.unwrap_or_default(), left, true);
@@ -147,7 +147,7 @@ impl Session {
         let Some(last) = last else {
             return undone.first().copied();
         };
-        let again = last >= cycle.rounds().len() - cycle.targets.len();
+        let again = cycle.keys.is_empty();
         let from = if again { last } else { last + 1 };
         let ahead = undone.iter().copied().find(|step| *step >= from);
         ahead.or_else(|| undone.first().copied())
@@ -183,9 +183,7 @@ impl Session {
         let before = cycle.before.iter();
         let before = before.filter(|before| holds(&state, &before.when));
         acts.extend(before.flat_map(|before| before.acts.iter().cloned()));
-        if let Round::Select(target) = round {
-            acts.extend(target.before.iter().cloned());
-        }
+        acts.extend(round.own_acts().0.iter().cloned());
         acts
     }
 
@@ -216,6 +214,13 @@ impl Session {
         Some(match rounds.get(step)? {
             Round::Press(key, _) => Asked {
                 sign: key.label.clone().unwrap_or_else(|| signs(&key.press)),
+                by: None,
+                marks: None,
+                left,
+                ready,
+            },
+            Round::Do(ask) => Asked {
+                sign: ask.say.clone(),
                 by: None,
                 marks: None,
                 left,
@@ -260,7 +265,7 @@ impl Session {
 fn state_of(round: &Round<'_>) -> State {
     match round {
         Round::Press(_, state) => state.clone(),
-        Round::Select(_) => State::new(),
+        Round::Select(_) | Round::Do(_) => State::new(),
     }
 }
 
