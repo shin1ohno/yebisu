@@ -450,12 +450,14 @@ pub enum Event {
         part: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         field: Option<Field>,
+        /// [`WITHHELD`] when it could name a saved host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
         /// Selected, latched or checked.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
-        /// The part of it inside its clip.
+        /// The part of it inside its clip; without a size when it was
+        /// scrolled out of its list. A caret is at least a point wide.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rect: Option<Rect>,
         /// Nothing of it was cut off.
@@ -527,6 +529,10 @@ pub enum Event {
         parts: Vec<String>,
     },
 }
+
+/// What stands for a text that could name a saved host (rule 5 of
+/// docs/device-session.md).
+pub const WITHHELD: &str = "withheld";
 
 /// Why yebisu threw a composition away when the owner asked for it by an
 /// explicit Paste or by Select off. Whether a confirmation that UIKit delivers

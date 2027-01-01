@@ -1,6 +1,6 @@
 //! What kind of event one is for the session: a cause, an effect, or a fact
 //! that lasts.
-use super::{By, Event, KeyPhase, Over, Received, TouchPhase};
+use super::{By, Event, KeyPhase, Over, Received, Rect, TouchPhase};
 
 impl Event {
     /// It cannot change what a hand did, so a gesture may close although it
@@ -32,6 +32,19 @@ impl Event {
                 ..
             }
         )
+    }
+
+    /// Where a painted part can be seen, when it can: inside its clip and under
+    /// no other layer.
+    pub(crate) fn visible(&self) -> Option<Rect> {
+        match self {
+            Self::Drawn {
+                rect,
+                covered: false,
+                ..
+            } => rect.filter(|rect| !rect.is_empty()),
+            _ => None,
+        }
     }
 
     /// What input has to come from: a host receives nothing by itself.

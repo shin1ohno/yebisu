@@ -1,7 +1,7 @@
 //! Whether what is painted of a composition is what is marked. yebisu may hold
 //! a marked text and paint none, or paint one that is long gone.
 use super::{Lack, Pattern, Seen, Verdict, composition::slice};
-use crate::event::{Event, Field, Stamped};
+use crate::event::{Event, Field, Stamped, WITHHELD};
 
 /// The paint follows the mark within a few frames.
 const PAINT_MS: u64 = 100;
@@ -59,8 +59,8 @@ impl<'a> Picture<'a> {
                 ..
             } if field.unwrap_or(Field::Terminal) == wanted => {
                 let painted = Painted {
-                    text: text.as_deref(),
-                    there: rect.is_some(),
+                    text: text.as_deref().filter(|text| *text != WITHHELD),
+                    there: rect.is_some_and(|rect| !rect.is_empty()),
                     covered: *covered,
                 };
                 match part.as_str() {
@@ -68,7 +68,7 @@ impl<'a> Picture<'a> {
                     "clause" => self.clause = painted,
                     _ => return,
                 }
-                self.unknown |= painted.there && text.is_none();
+                self.unknown |= painted.there && painted.text.is_none();
             }
             _ => {}
         }
@@ -90,6 +90,9 @@ impl<'a> Picture<'a> {
         }
         if self.composition.covered {
             return Some(format!("{text:?} is painted under something else"));
+        }
+        if self.unknown {
+            return None;
         }
         if self.composition.text != Some(text) {
             return Some(format!(

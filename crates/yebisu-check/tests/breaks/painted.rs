@@ -87,6 +87,25 @@ fn composition() -> Vec<Table> {
                 ),
                 ("still marked", Pending, whole()),
                 (
+                    "the painted text was withheld",
+                    Pending,
+                    start()
+                        .mark("きょう", (3, 3))
+                        .part("composition", "withheld", drawn(0, 3))
+                        .wait(300)
+                        .commit("きょう", true, true)
+                        .clears()
+                        .wait(300),
+                ),
+                (
+                    "scrolled out of its field",
+                    Fail,
+                    start()
+                        .mark("きょう", (3, 3))
+                        .part("composition", "きょう", rect(240.0, 100.0, 0.0, 20.0))
+                        .wait(300),
+                ),
+                (
                     "the frame is on its way",
                     Pending,
                     start().mark("きょう", (3, 3)).wait(50),

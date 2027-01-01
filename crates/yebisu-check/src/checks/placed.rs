@@ -48,7 +48,7 @@ impl<'a> Ground<'a> {
                 let place = match rect {
                     None => Err("is not painted"),
                     Some(_) if *covered => Err("is covered"),
-                    Some(_) if !whole => Err("is cut off"),
+                    Some(rect) if !whole || rect.is_empty() => Err("is cut off"),
                     Some(rect) => Ok(*rect),
                 };
                 self.parts.insert(part, place);

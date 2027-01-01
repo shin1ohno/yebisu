@@ -310,14 +310,11 @@ pub(super) fn is(pattern: &Pattern, event: &Event) -> bool {
                 field: at,
                 text: now,
                 on: lit,
-                rect,
-                covered,
                 ..
             },
         ) => {
-            let visible = rect.is_some() && !covered;
             named(part, name)
-                && visible != *gone
+                && event.visible().is_none() == *gone
                 && known(field.as_ref(), at.as_ref())
                 && known(text.as_ref(), now.as_ref())
                 && contains.as_ref().is_none_or(|part| {

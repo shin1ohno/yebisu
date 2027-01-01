@@ -38,13 +38,8 @@ struct Ground<'a> {
 impl<'a> Ground<'a> {
     fn take(&mut self, event: &'a Event) {
         match event {
-            Event::Drawn {
-                part,
-                rect,
-                covered,
-                ..
-            } => {
-                match rect.filter(|_| !covered) {
+            Event::Drawn { part, .. } => {
+                match event.visible() {
                     Some(rect) => self.parts.insert(part, rect),
                     None => self.parts.remove(part.as_str()),
                 };
