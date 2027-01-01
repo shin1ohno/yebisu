@@ -146,6 +146,12 @@ impl DeviceCheck {
         )
     }
 
+    /// Everything that was handed to the worker is on the disk.
+    #[cfg(test)]
+    pub(super) fn files_written(&self) -> bool {
+        self.store.as_ref().is_none_or(Store::idle)
+    }
+
     #[cfg(test)]
     pub(super) fn run(&self) -> Option<&Run> {
         match &self.mode {

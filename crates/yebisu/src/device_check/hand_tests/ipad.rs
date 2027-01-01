@@ -86,7 +86,12 @@ pub(super) struct Ipad<'a> {
     /// Something may be on its way, and what was given up as lost before.
     pub(super) busy: bool,
     lost: usize,
+    /// So many moves of the hand from now it breaks off ([`Stopped`]).
+    pub(super) stops_in: Option<usize>,
 }
+
+/// What a hand that breaks off in the middle of its play unwinds with.
+pub(super) struct Stopped;
 
 impl<'a> Ipad<'a> {
     pub(super) fn new(view: Entity<Smoke>, cx: &'a mut VisualTestContext, bends: Bends) -> Self {
@@ -106,6 +111,20 @@ impl<'a> Ipad<'a> {
             deaf: false,
             busy: false,
             lost: 0,
+            stops_in: None,
+        }
+    }
+
+    /// One move of the hand, unless it breaks off here.
+    pub(super) fn moves(&mut self) {
+        match &mut self.stops_in {
+            None => {}
+            Some(0) => {
+                self.stops_in = None;
+                // Not a failure, so no panic hook hears of it.
+                std::panic::resume_unwind(Box::new(Stopped));
+            }
+            Some(left) => *left -= 1,
         }
     }
 
@@ -134,6 +153,7 @@ impl<'a> Ipad<'a> {
 
     /// The hand rests for `ms` on every clock.
     pub(super) fn wait(&mut self, ms: u64) {
+        self.moves();
         for _ in 0..ms.div_ceil(33) {
             self.arrive();
             self.repeat_key();
@@ -263,6 +283,7 @@ impl<'a> Ipad<'a> {
 
     /// A finger comes down and goes up at one place.
     pub(super) fn touch(&mut self, at: Point<Pixels>) {
+        self.moves();
         self.contact(TouchPhase::Started, at);
         self.contact(TouchPhase::Ended, at);
     }

@@ -13,16 +13,21 @@ use crate::{
         store::{EVENTS, RESULTS},
         view_model::Card,
     },
-    settings::SettingsHost,
+    settings::{SettingsHost, Values},
 };
-use gpui::{TestAppContext, TouchPhase, point, px};
-use std::{path::PathBuf, time::Duration};
+use gpui::{Entity, TestAppContext, TouchPhase, VisualTestContext, point, px};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use yebisu_check::{
     catalog::{Catalog, Gesture},
     result::{Build, ClaimResult},
     session::Standing,
 };
 
+/// The owner's only saved host.
+pub(super) const OWNERS: &str = "owner@own-host";
 /// A finger that lies still for longer than this does not flick.
 const RESTS: Duration = Duration::from_millis(120);
 
@@ -43,7 +48,44 @@ pub(super) struct Player {
 
 pub(super) struct Hand<'a> {
     pub(super) ipad: Ipad<'a>,
-    root: PathBuf,
+    pub(super) root: PathBuf,
+    catalog: Catalog,
+    player: Player,
+}
+
+/// The app as the build with the session starts it, on the files under `root`.
+fn open<'a>(
+    root: &Path,
+    view: Entity<Smoke>,
+    cx: &'a mut VisualTestContext,
+    catalog: &Catalog,
+    player: Player,
+) -> Ipad<'a> {
+    cx.update(|window, _| window.activate_window());
+    let mut ipad = Ipad::new(view, cx, player.bends);
+    ipad.keyboard.synthetic = player.synthetic;
+    ipad.keyboard.confirms = player.confirms;
+    ipad.ledger();
+    ipad.keyboard.yen = player.own_ways;
+    ipad.screen = player.screen.unwrap_or(ipad.screen);
+    if player.own_ways {
+        let zoom = changed().text_scale.window_factor();
+        ipad.screen = (ipad.screen.0 / zoom, ipad.screen.1 / zoom);
+        ipad.app(|this, _, _| this.text_scale.platform = zoom);
+    }
+    ipad.upright();
+    let settings =
+        SettingsHost::open(root.join("state")).unwrap_or_else(|error| panic!("settings: {error}"));
+    let sessions = root.join("sessions");
+    let catalog = catalog.clone();
+    ipad.app(|this, _, cx| {
+        this.follow_lifecycle(cx);
+        this.settings = Some(settings);
+        this.setup.hosts = vec![OWNERS.into()];
+        this.setup.loaded = true;
+        this.start_device_check_in(sessions, Some(catalog), None, cx);
+    });
+    ipad
 }
 
 /// What a session left in its `results.json`.
@@ -66,40 +108,46 @@ impl<'a> Hand<'a> {
     /// and begins the session with a finger.
     pub(super) fn begin(catalog: Catalog, player: Player, cx: &'a mut TestAppContext) -> Self {
         let root = scratch("hand");
-        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-        cx.update(|window, _| window.activate_window());
-        let mut ipad = Ipad::new(view, cx, player.bends);
-        ipad.keyboard.synthetic = player.synthetic;
-        ipad.keyboard.confirms = player.confirms;
-        ipad.ledger();
-        ipad.keyboard.yen = player.own_ways;
-        ipad.screen = player.screen.unwrap_or(ipad.screen);
         if player.own_ways {
-            let values = changed();
-            let zoom = values.text_scale.window_factor();
-            ipad.screen = (ipad.screen.0 / zoom, ipad.screen.1 / zoom);
-            ipad.app(|this, _, _| this.text_scale.platform = zoom);
-            crate::settings::save_copy(&root.join("state"), &values)
+            crate::settings::save_copy(&root.join("state"), &changed())
                 .unwrap_or_else(|error| panic!("settings: {error}"));
         }
-        ipad.upright();
-        let settings = SettingsHost::open(root.join("state"))
-            .unwrap_or_else(|error| panic!("settings: {error}"));
-        let sessions = root.join("sessions");
-        ipad.app(|this, _, cx| {
-            this.follow_lifecycle(cx);
-            this.settings = Some(settings);
-            this.setup.hosts = vec!["owner@own-host".into()];
-            this.setup.loaded = true;
-            this.start_device_check_in(sessions, Some(catalog), None, cx);
-        });
-        let mut hand = Self { ipad, root };
-        hand.ipad.must(
-            "the start page",
-            |ipad| matches!(card(ipad), Some(Card::Start(start)) if start.ready),
-        );
+        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+        let ipad = open(&root, view, cx, &catalog, player);
+        let mut hand = Self {
+            ipad,
+            root,
+            catalog,
+            player,
+        };
+        hand.page_ready();
         hand.finger_on("device-check-begin");
         hand
+    }
+
+    /// The start page, or the last one, takes touches.
+    pub(super) fn page_ready(&mut self) {
+        self.ipad.must("a page", |ipad| match card(ipad) {
+            Some(Card::Start(start)) => start.ready,
+            Some(Card::Summary(summary)) => summary.ready,
+            _ => false,
+        });
+    }
+
+    /// The process ends, and the owner opens the app again. A window that is
+    /// closed keeps nothing of the old one.
+    pub(super) fn open_again(&mut self) {
+        let old = &mut self.ipad;
+        old.app(|this, _, _| this.device_check = Default::default());
+        old.cx.update(|window, _| window.remove_window());
+        let app = old.cx.cx.clone();
+        let window = app.clone().add_window(|_, cx| Smoke::new(cx));
+        let view = window
+            .root(&mut app.clone())
+            .unwrap_or_else(|error| panic!("the window: {error}"));
+        let cx = VisualTestContext::from_window(window.into(), &app).into_mut();
+        cx.run_until_parked();
+        self.ipad = open(&self.root, view, cx, &self.catalog, self.player);
     }
 
     /// Goes on to the next turn of the hand and returns its gesture; `None`
@@ -144,17 +192,27 @@ impl<'a> Hand<'a> {
         panic!("the card does not ask {question}");
     }
 
-    /// A finger on a control of the card. It scrolls to one out of sight.
+    /// Whether the card has this control now.
+    pub(super) fn offers(&mut self, control: &'static str) -> bool {
+        self.ipad.cx.debug_bounds(control).is_some()
+    }
+
+    /// The card is read before a finger comes down on it.
     #[track_caller]
-    pub(super) fn finger_on(&mut self, control: &str) {
-        let control: &'static str = Box::leak(control.to_owned().into_boxed_str());
-        // The card is read before a finger comes down on it.
+    pub(super) fn reads_card(&mut self) {
         self.ipad.settles("a card that is read", |ipad| {
             ipad.app(|this, _, cx| {
                 let now = cx.background_executor().now();
                 this.device_check.look.is_read(now)
             })
         });
+    }
+
+    /// A finger on a control of the card. It scrolls to one out of sight.
+    #[track_caller]
+    pub(super) fn finger_on(&mut self, control: &str) {
+        let control: &'static str = Box::leak(control.to_owned().into_boxed_str());
+        self.reads_card();
         for _ in 0..40 {
             let at = self.ipad.cx.debug_bounds(control);
             let at = at.unwrap_or_else(|| panic!("{control} is not on the card"));
@@ -226,6 +284,25 @@ impl<'a> Hand<'a> {
         })
     }
 
+    /// What the owner had set before the session.
+    pub(super) fn owners_settings(&self) -> Values {
+        if self.player.own_ways {
+            changed()
+        } else {
+            Values::default()
+        }
+    }
+
+    /// The session's worker and the settings have written everything.
+    pub(super) fn files_written(&mut self) {
+        self.ipad.must("the files", |ipad| {
+            ipad.app(|this, _, _| {
+                this.device_check.files_written()
+                    && this.settings.as_ref().is_some_and(SettingsHost::ready)
+            })
+        });
+    }
+
     /// Reads what the finished session wrote.
     pub(super) fn results(mut self) -> Results {
         let sessions = self.root.join("sessions");
@@ -259,7 +336,7 @@ impl Results {
     }
 }
 
-fn card(ipad: &mut Ipad<'_>) -> Option<Card> {
+pub(super) fn card(ipad: &mut Ipad<'_>) -> Option<Card> {
     ipad.app(|this, _, _| this.device_check.card.clone())
 }
 

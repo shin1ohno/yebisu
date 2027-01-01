@@ -60,7 +60,7 @@ pub(super) fn pair(item: &str, status: &str) -> (String, String) {
 
 pub(super) fn files_written(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     wait(view, cx, "the files", |this| {
-        this.device_check.store.as_ref().is_none_or(Store::idle)
+        this.device_check.files_written()
     });
 }
 

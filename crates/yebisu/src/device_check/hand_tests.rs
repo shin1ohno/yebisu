@@ -16,6 +16,7 @@
 //! | `session` | the card, and the results the session writes |
 //! | `keys`, `ime` | the plays, one function a gesture |
 //! | `faults` | what goes wrong on purpose, one row a fault |
+//! | `interrupted` | an hour in which the owner keeps breaking off |
 //! | `alone` | a process for each test |
 //!
 //! # A new gesture
@@ -43,6 +44,7 @@ mod alone;
 mod eyes;
 mod faults;
 mod ime;
+mod interrupted;
 mod ipad;
 mod keyboard;
 mod keys;
