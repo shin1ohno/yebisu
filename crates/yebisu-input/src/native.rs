@@ -101,11 +101,12 @@ impl<T: Clone + PartialEq> Core<T> {
         if !text.is_empty() {
             self.leave_accent(&mut out);
         } else if !self.awaits_delete()
-            && !self.front_composing()
+            && !self.is_marked()
             && self.latch.is_empty()
             && self.deletes_accent()
         {
-            // UIKit does not know of it and selected the character before it.
+            // UIKit does not know of it and selected the character before it,
+            // also of a Korean word that waits.
             self.unselect(range.as_ref());
             self.stale = true;
             self.ask(&mut out);
@@ -192,6 +193,8 @@ impl<T: Clone + PartialEq> Core<T> {
             let typed = self.typed;
             self.pop_text();
             self.typed |= typed;
+            // It has the text marked now, and would take the next key for that.
+            self.stale |= !text.is_empty();
             self.can_come_again(text);
             self.refuse_late(text, &mut out);
             return out;

@@ -77,6 +77,18 @@ impl<T: Clone + PartialEq> Core<T> {
         let owed = owed.filter(|place| stroke.mods.has(Mods::CONTROL) && *place != self.place);
         let asked = !repeat && may_pass && self.is_asked();
         let pressed = std::mem::take(&mut self.pressed) || asked;
+        let mac = self.world.options.arrival == Arrival::NextTurn;
+        let left = self.deaf || self.front != self.place;
+        if left && mac && may_pass && !pressed && !repeat && stroke.key == "backspace" {
+            // UIKit gives a Delete back that found nothing, and its place was
+            // left. One that was not counted is a repeat, and for nobody.
+            if self.awaits_delete() {
+                self.press_at_front(stroke, keys, &mut out);
+                self.outbox.flush(&self.world, &mut out);
+                self.ask(&mut out);
+            }
+            return (Answer::Taken, out);
+        }
         // Without a press UIKit made it of one it was given: Return on the
         // software keyboard, or a Delete that found nothing before the caret.
         let uikits = may_pass

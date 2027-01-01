@@ -309,3 +309,48 @@ fn an_accent_does_not_overtake_what_waits() {
     pad.quiet();
     assert_eq!(pad.line, ["k", "enter", "^", "left"]);
 }
+
+/// Types ㄱ, as the Korean input source does. The word waits at the terminal.
+fn korean(pad: &mut Pad) {
+    let down = |keys_down| Native {
+        responder: true,
+        keys_down,
+    };
+    pad.core.observe::<()>(down(0));
+    assert!(pad.core.ime_press(false, &mut NoKeys).0);
+    pad.core.observe::<()>(down(1));
+    let effects = pad.core.insert(None, "ㄱ", &mut NoKeys);
+    pad.take(effects);
+    pad.core.key_up::<()>("r");
+    pad.core.observe::<()>(down(0));
+    assert_eq!(pad.line, NOTHING);
+}
+
+const NOTHING: [&str; 0] = [];
+
+/// The input source was changed in between, and nobody told the app.
+#[test]
+fn an_accent_does_not_pass_a_korean_word_that_waits() {
+    let mut pad = Pad::new();
+    korean(&mut pad);
+    pad.dead();
+    // Return on the software keyboard, which is no press.
+    let enter = Stroke::new("enter", Mods::NONE);
+    let (_, effects) = pad.core.key_down(&enter, false, &mut NoKeys);
+    pad.take(effects);
+    pad.quiet();
+    assert_eq!(pad.line, ["ㄱ", "^", "enter"]);
+}
+
+#[test]
+fn a_delete_on_glass_takes_the_accent_and_not_the_korean_word_before_it() {
+    let mut pad = Pad::new();
+    korean(&mut pad);
+    pad.dead();
+    // UIKit selects the character before the accent, which it does not know.
+    let effects = pad.core.insert(Some(0..1), "", &mut NoKeys);
+    pad.take(effects);
+    pad.press("enter", None);
+    pad.quiet();
+    assert_eq!(pad.line, ["ㄱ", "enter"]);
+}

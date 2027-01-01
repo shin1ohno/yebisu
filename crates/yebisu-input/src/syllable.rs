@@ -225,7 +225,11 @@ impl<T: Clone + PartialEq> Core<T> {
             .pop_front_if(|one| *one == Coming::Hidden)
             .is_some()
         {}
-        let did = self.coming.pop_front_if(|one| *one == Coming::Delete);
+        // On a Mac a dead key goes on waiting for its letter.
+        let dead = |one: &Coming<T>| matches!(one, Coming::Dead(..));
+        let next = self.coming.iter().position(|one| !dead(one));
+        let next = next.filter(|at| self.coming[*at] == Coming::Delete);
+        let did = next.and_then(|at| self.coming.remove(at));
         // In Korean it can be the letter itself that takes text back.
         let early = did.is_none() && self.coming.front() == Some(&Coming::Text);
         self.recount |= early && !self.syllable;
