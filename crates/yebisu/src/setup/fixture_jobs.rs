@@ -22,6 +22,8 @@ pub(crate) struct Fixture {
     pub(crate) root: Root,
     /// The key every scanned address offers, in base64.
     pub(crate) offers: RefCell<&'static str>,
+    /// The hosts that run Herdr 2 alone; every other one runs Herdr 1.
+    pub(crate) herdr2: RefCell<Vec<String>>,
 }
 
 /// Serves this thread's jobs until it is dropped.
@@ -32,6 +34,7 @@ impl Served {
         let fixture = Rc::new(Fixture {
             root,
             offers: RefCell::new(offers),
+            herdr2: RefCell::default(),
         });
         HOSTS.with(|hosts| *hosts.borrow_mut() = Some(fixture.clone()));
         Self(fixture)
@@ -79,8 +82,10 @@ impl Fixture {
                     Pending::Saved => None,
                 };
                 let hosts = store.save_host(&target, name.as_deref(), options, Some(&baseline))?;
+                let herdr2 = self.herdr2.borrow().contains(&target);
                 let probe = Probe {
-                    herdr1: true,
+                    herdr1: !herdr2,
+                    herdr2,
                     ..Probe::default()
                 };
                 Ok(Reply::SignedIn(hosts, "SSH authenticated".into(), probe))

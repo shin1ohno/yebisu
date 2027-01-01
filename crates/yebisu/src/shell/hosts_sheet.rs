@@ -256,10 +256,9 @@ impl Smoke {
             self.setup_input.set_text(host);
         }
         self.shell.hosts_sheet.close();
-        match kind {
-            HerdrKind::Herdr1 => self.connect_terminal(cx),
-            HerdrKind::Herdr2 => self.connect_core(cx),
-        }
+        // The chosen host, never the one under the sheet.
+        let host = self.setup_input.text.trim().to_owned();
+        self.open_host(host, kind, cx);
     }
 }
 

@@ -20,6 +20,9 @@ mod job_focus;
 #[cfg(not(target_os = "ios"))]
 #[path = "hosts_sheet_tests/known_host.rs"]
 mod known_host;
+#[cfg(not(target_os = "ios"))]
+#[path = "hosts_sheet_tests/open_other.rs"]
+mod open_other;
 #[path = "hosts_sheet_tests/scan.rs"]
 mod scan;
 #[path = "hosts_sheet_tests/ssh_options.rs"]

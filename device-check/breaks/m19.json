@@ -157,8 +157,8 @@
  {
   "id": "m19-new-route-waits-for-the-next-reconnect",
   "file": "crates/yebisu/src/shell/hosts_sheet.rs",
-  "old": "            HerdrKind::Herdr1 => self.connect_terminal(cx),\n",
-  "new": "            HerdrKind::Herdr1 => {}\n",
+  "old": "        self.open_host(host, kind, cx);\n",
+  "new": "        if kind == HerdrKind::Herdr2 {\n            self.open_host(host, kind, cx);\n        }\n",
   "tests": [
    "shell::hosts_sheet::tests::known_host::connect_after_a_new_route_dials_once_over_it"
   ],

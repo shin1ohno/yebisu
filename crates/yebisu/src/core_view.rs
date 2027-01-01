@@ -41,8 +41,12 @@ impl Smoke {
     }
 
     pub(crate) fn connect_core(&mut self, cx: &mut Context<Self>) {
+        self.connect_core_of(self.core_host(), cx);
+    }
+
+    /// Shows the Herdr 2 of `host` and dials the space it had selected.
+    pub(crate) fn connect_core_of(&mut self, host: String, cx: &mut Context<Self>) {
         self.remember_connected_core();
-        let host = self.core_host();
         let session = self.shell.herdr2.selected_session(&host).to_owned();
         let _ = self.connect_named_core(host, session, None, cx);
     }

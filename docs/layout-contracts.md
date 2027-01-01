@@ -453,6 +453,9 @@ it (so the stream does not need to edit them).
 - **Already called from integrator files:** `app.rs` layers
   `render_hosts_sheet` over the screen and asks `render_first_run` before
   today's setup page.
+- **Open and Connect:** the chosen host comes on the screen and is the one that
+  is dialed (`Smoke::open_host`), also while the sheet lies over another host's
+  terminal. That host stays connected behind it.
 - **Calls:** L2b's footer calls `open_hosts`; the existing setup and keys
   code (owned).
 - **Tests:** `hosts_footer_opens_host_list`,
