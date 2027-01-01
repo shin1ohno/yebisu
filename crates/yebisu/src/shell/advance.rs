@@ -589,6 +589,23 @@ impl Smoke {
         }
     }
 
+    /// `keep_keyboard_down` for a terminal that gets its focus back now. The
+    /// keyboard comes with the focus, which the platform learns of at the end
+    /// of the next frame: told before, it would forget to stay away.
+    pub(crate) fn keep_keyboard_down_after_focus(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |this, window, _| {
+                if this.opens_quietly() {
+                    this.keep_keyboard_down(window);
+                }
+            });
+        });
+    }
+
     /// Says something in the status line until the next key.
     pub(crate) fn say(&mut self, text: String) {
         self.actions.key_status = Some(crate::actions::KeyStatus::new(
