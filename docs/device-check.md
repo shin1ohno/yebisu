@@ -951,6 +951,12 @@ the window; they prove none of the rows below (docs/remote-scene.md).
 | RW7 | Switch the network off and on; leave for an hour and return | The last picture dimmed, then live again without a tap |
 | RW8 | Stage Manager: change the window's size; split and float the keyboard | The picture follows once the size stands still; a floating keyboard covers it |
 | RW9 | Leave a spinner and a terminal with output running for ten minutes | No stutter; memory and temperature stay as with a terminal |
+| RW10 | Let a mod ask for a file, for several and for a new file's place; search in Japanese; a name with both directions of writing | The sheet follows the finger, 44-point rows; only the button answers; Cancel at any time |
+| RW11 | `open` a text, a photo and a PDF on the host; Share each | The question first; text and photo are shown; the share sheet offers the file under its name, and Save to Files keeps it |
+| RW12 | Copy a picture in a mod, paste it in Notes | The picture |
+| RW13 | Let a mod play a WAV and an MP3, with music of another app on, then in silent mode | Once each, the music goes on; nothing in silent mode |
+| RW14 | Settings, Notifications, system; switch to another app and let the host notify within half a minute, then after ten | The first comes from iPadOS, and a tap on it opens yebisu and what it is about; the second only after the return |
+| RW15 | Let a mod set the badge to 3, clear it, close the window | The icon shows 3, then nothing |
 
 ### The gallery (`just ipad-gallery`)
 

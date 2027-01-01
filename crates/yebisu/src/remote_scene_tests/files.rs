@@ -305,3 +305,31 @@ fn a_host_that_does_not_answer_is_said_to() -> Outcome {
     assert!(!stage.act(|this, _, cx| this.files_are_slow(cx)));
     Ok(())
 }
+
+/// It may carry words of the host about the button under it.
+#[test]
+fn nothing_is_chosen_under_a_note() -> Outcome {
+    let mut app = app();
+    let mut stage = Stage::new(&mut app)?;
+    let folders = Pick {
+        folders: true,
+        ..Pick::default()
+    };
+    ask(&mut stage, 8, folders, &["sub/"])?;
+    let around = |is_noted| crate::remote_scene::Around {
+        hardware_keyboard: true,
+        is_noted,
+        ..Default::default()
+    };
+    stage.act(|this, window, cx| this.set_around(around(true), window, cx));
+    stage.act(|_, _, cx| cx.notify());
+    stage.wait(CALM * 2);
+    press(&mut stage, "remote-files-choose")?;
+    assert!(is_up(&mut stage));
+    stage.act(|this, window, cx| this.set_around(around(false), window, cx));
+    stage.act(|_, _, cx| cx.notify());
+    stage.wait(CALM * 2);
+    press(&mut stage, "remote-files-choose")?;
+    assert_eq!(stage.said()?, picked(8, &["/home"]));
+    Ok(())
+}
