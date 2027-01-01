@@ -235,6 +235,7 @@ enum QAIds {
     static let composePhoto = "qa.compose.photo"
     static let composeScreenshot = "qa.compose.screenshot"
     static let composeDictate = "qa.compose.dictate"
+    static let composeLanguage = "qa.compose.language"
     static let composePaste = "qa.compose.paste"
     static let composeRemove = "qa.compose.remove"
     static let composeReturn = "qa.compose.return"

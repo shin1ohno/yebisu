@@ -725,6 +725,7 @@ pub(crate) const COMPOSE_FIELD: &str = "qa.compose.field";
 pub(crate) const COMPOSE_PHOTO: &str = "qa.compose.photo";
 pub(crate) const COMPOSE_SCREENSHOT: &str = "qa.compose.screenshot";
 pub(crate) const COMPOSE_DICTATE: &str = "qa.compose.dictate";
+pub(crate) const COMPOSE_LANGUAGE: &str = "qa.compose.language";
 pub(crate) const COMPOSE_PASTE: &str = "qa.compose.paste";
 pub(crate) const COMPOSE_REMOVE: &str = "qa.compose.remove";
 pub(crate) const COMPOSE_RETURN: &str = "qa.compose.return";

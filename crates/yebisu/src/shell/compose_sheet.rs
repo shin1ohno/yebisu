@@ -53,6 +53,7 @@ pub(crate) struct ComposeState {
     pickings: BTreeMap<services::PickerId, media::Picking>,
     /// The dictation whose words the sheet takes.
     dictating: Option<DictationId>,
+    hears: media::Hears,
     /// The picker closed: the next frame gives the field the keyboard.
     refocus: bool,
     /// How a photo gets to a Herdr 1 host; `None` is over SSH.

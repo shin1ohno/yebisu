@@ -241,6 +241,61 @@ pub fn choose_locale(
         .map(|(_, name)| (*name).clone())
 }
 
+/// What is known about the person's languages when dictation begins.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Spoken {
+    /// What the person chose for this keyboard with a tap.
+    pub chosen: Option<String>,
+    /// The language of the keyboard in use.
+    pub keyboard: Option<String>,
+    /// The languages of all keyboards.
+    pub keyboards: Vec<String>,
+}
+
+/// The language that dictation hears, and the ones to change to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Languages {
+    now: usize,
+    all: Vec<String>,
+}
+
+impl Languages {
+    /// The choice of the person, then the keyboard in use, then the iPad's
+    /// order. Every name is one of `supported`, as it is written there.
+    pub fn choose(spoken: &Spoken, preferred: &[String], supported: &[String]) -> Option<Self> {
+        let named = |name: &String| choose_locale(std::slice::from_ref(name), supported, None);
+        let now = choose_locale(&[], supported, spoken.chosen.as_deref())
+            .or_else(|| spoken.keyboard.as_ref().and_then(named))
+            .or_else(|| choose_locale(preferred, supported, None))?;
+        let mut all: Vec<String> = Vec::new();
+        for name in spoken.keyboards.iter().chain(preferred).take(MAX_PREFERRED) {
+            all.extend(named(name).filter(|name| !all.contains(name)));
+        }
+        let place = all.iter().position(|name| *name == now);
+        if place.is_none() {
+            all.insert(0, now);
+        }
+        Some(Self {
+            now: place.unwrap_or_default(),
+            all,
+        })
+    }
+
+    /// The one that is heard.
+    pub fn now(&self) -> &str {
+        self.all.get(self.now).map_or("", String::as_str)
+    }
+
+    /// The one after it, if there is another.
+    pub fn next(&self) -> Option<&str> {
+        let next = (self.now + 1) % self.all.len().max(1);
+        (next != self.now)
+            .then(|| self.all.get(next))
+            .flatten()
+            .map(String::as_str)
+    }
+}
+
 /// The parts of a language tag, in lower case.
 struct Tag {
     language: String,

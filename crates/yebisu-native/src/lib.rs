@@ -1,4 +1,5 @@
-//! The photo picker and dictation of the compose sheet, and copied files.
+//! The photo picker, dictation and keyboards of the compose sheet, and copied
+//! files.
 //!
 //! This crate has no GPUI and decides nothing: it shows Apple's picker and
 //! runs Apple's recognizer, and hands bytes and words over through bounded
@@ -10,6 +11,8 @@ mod bindings;
 #[cfg(target_os = "ios")]
 pub mod copied;
 mod error;
+#[cfg(target_os = "ios")]
+pub mod keyboard;
 #[cfg(target_os = "ios")]
 pub mod photos;
 #[cfg(target_os = "ios")]

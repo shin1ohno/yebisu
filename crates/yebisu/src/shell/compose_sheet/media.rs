@@ -1,9 +1,9 @@
 //! The photo picker and the microphone of the sheet. Their events come from
 //! bounded mailboxes that the app timer reads, never from a UIKit callback.
-use super::services::{Heard, Picked, PickerId};
+use super::services::{Heard, Hearing, Picked, PickerId};
 use crate::app::Smoke;
 use gpui::{Context, Window};
-use yebisu_parity::compose::{AttachmentId, DictationId, Effect, Msg};
+use yebisu_parity::compose::{AttachmentId, DictationId, Effect, Msg, Spoken};
 
 /// The photos of the picker, once it closed; `None` for one without room.
 #[derive(Default)]
@@ -11,6 +11,16 @@ pub(super) struct Picking {
     photos: Option<Vec<Option<AttachmentId>>>,
     /// How many photos did not come yet.
     left: usize,
+}
+
+/// The language that dictation hears.
+#[derive(Default)]
+pub(super) struct Hears {
+    pub(super) now: Option<Hearing>,
+    /// The keyboard of the last dictation, and what a tap chose with it. The
+    /// next dictation with that keyboard begins in the same language.
+    keyboard: Option<String>,
+    chosen: Option<String>,
 }
 
 impl Smoke {
@@ -38,8 +48,9 @@ impl Smoke {
                 }
             }
             Effect::StartDictation(session) => {
+                let spoken = self.spoken_languages(window);
                 self.shell.compose.dictating = Some(session);
-                if let Err(failure) = self.shell.compose.services.speech.start() {
+                if let Err(failure) = self.shell.compose.services.speech.start(spoken) {
                     self.shell.compose.dictating = None;
                     self.hear(Msg::DictateFailed { session, failure }, cx);
                 }
@@ -52,6 +63,38 @@ impl Smoke {
             Effect::Send | Effect::Close => {}
         }
         cx.notify();
+    }
+
+    fn spoken_languages(&mut self, window: &Window) -> Spoken {
+        let compose = &mut self.shell.compose;
+        let keyboards = compose.services.speech.keyboards(window);
+        let hears = &mut compose.hears;
+        hears.now = None;
+        if hears.keyboard != keyboards.current {
+            hears.keyboard.clone_from(&keyboards.current);
+            hears.chosen = None;
+        }
+        Spoken {
+            chosen: hears.chosen.clone(),
+            keyboard: keyboards.current,
+            keyboards: keyboards.all,
+        }
+    }
+
+    /// Goes on in the next language. What was heard stays.
+    pub(super) fn change_dictation_language(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hears = &mut self.shell.compose.hears;
+        let now = hears.now.as_ref();
+        let Some(next) = now.and_then(|hearing| hearing.languages.next()) else {
+            return;
+        };
+        hears.chosen = Some(next.to_owned());
+        self.tell_compose(Msg::DictateStop, window, cx);
+        self.tell_compose(Msg::DictateToggle, window, cx);
     }
 
     /// Runs on the app timer.
@@ -118,6 +161,10 @@ impl Smoke {
 
     fn heard(&mut self, session: DictationId, heard: Heard, cx: &mut Context<Self>) {
         let msg = match heard {
+            Heard::In(hearing) => {
+                self.shell.compose.hears.now = Some(hearing);
+                return cx.notify();
+            }
             Heard::Words { text, end } => Msg::DictatePartial {
                 session,
                 text,

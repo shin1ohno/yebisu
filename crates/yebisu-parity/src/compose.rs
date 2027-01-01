@@ -23,7 +23,9 @@ pub use attach::{
 };
 pub use clean::{clean, trim_end_newlines};
 pub use desk::{Desk, Outgoing, ReturnMemory};
-pub use dictation::{DictateFailure, Dictating, DictationId, Transcript, choose_locale, joiner};
+pub use dictation::{
+    DictateFailure, Dictating, DictationId, Languages, Spoken, Transcript, choose_locale, joiner,
+};
 pub use drafts::{Draft, DraftKey, Drafts, MAX_DRAFTS};
 pub use editor::{EditKey, Editor};
 pub use history::MAX_UNDO_STEPS;

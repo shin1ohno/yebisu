@@ -1,7 +1,7 @@
 //! Dictation: how the words join, how results add up, and the language.
 use yebisu_parity::{
     Error, Result,
-    compose::{MAX_TEXT_BYTES, Transcript, choose_locale, joiner},
+    compose::{Languages, MAX_TEXT_BYTES, Spoken, Transcript, choose_locale, joiner},
 };
 
 #[test]
@@ -178,4 +178,49 @@ fn all_segments_share_one_limit() -> Result<()> {
     assert!(words.finish(&format!("y{part}xx")).is_err());
     assert_eq!(words, before);
     Ok(())
+}
+
+/// English first on the iPad, and a Japanese keyboard: it hears Japanese.
+#[test]
+fn dictation_hears_the_language_of_the_keyboard_in_use() {
+    let supported = tags(&["en-US", "fr-FR", "ja-JP"]);
+    let preferred = tags(&["en-JP", "ja-JP"]);
+    for (chosen, keyboard, now, next) in [
+        (None, Some("ja-JP"), "ja-JP", "en-US"),
+        (None, Some("en-US"), "en-US", "ja-JP"),
+        // What a tap chose is before the keyboard.
+        (Some("en-US"), Some("ja-JP"), "en-US", "ja-JP"),
+        (Some("tlh"), Some("ja-JP"), "ja-JP", "en-US"),
+        // These keyboards have no language, and here is none at all.
+        (None, Some("emoji"), "en-US", "ja-JP"),
+        (None, Some("dictation"), "en-US", "ja-JP"),
+        (None, None, "en-US", "ja-JP"),
+        // One that is in no list can still be left.
+        (None, Some("fr-FR"), "fr-FR", "ja-JP"),
+    ] {
+        let spoken = Spoken {
+            chosen: chosen.map(Into::into),
+            keyboard: keyboard.map(Into::into),
+            keyboards: tags(&["ja-JP", "emoji", "en-US"]),
+        };
+        let languages = Languages::choose(&spoken, &preferred, &supported);
+        let languages = languages.unwrap_or_else(|| panic!("{spoken:?}"));
+        assert_eq!(
+            (languages.now(), languages.next()),
+            (now, Some(next)),
+            "{spoken:?}"
+        );
+    }
+}
+
+#[test]
+fn one_language_has_no_other_to_change_to() {
+    let spoken = Spoken {
+        keyboard: Some("ja-JP".into()),
+        ..Default::default()
+    };
+    let languages = Languages::choose(&spoken, &tags(&["ja"]), &tags(&["en-US", "ja-JP"]));
+    assert_eq!(languages.as_ref().map(Languages::now), Some("ja-JP"));
+    assert_eq!(languages.as_ref().and_then(Languages::next), None);
+    assert_eq!(Languages::choose(&spoken, &[], &tags(&["en-US"])), None);
 }

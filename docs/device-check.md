@@ -856,6 +856,10 @@ UIKit, a Japanese IME, the photo library or a microphone. Use a disposable termi
 - [ ] **Dictation.** Tap Dictate and allow both questions. Speak Japanese, wait two seconds, speak again: the first
   words stay. Edit a word by keyboard: the microphone stops (the orange dot goes). A notification sound still plays
   after dictation. Repeat after refusing in Settings: the sheet says what to allow.
+- [ ] **Dictation language.** With English first in the iPad's languages and a Japanese and an English keyboard: change
+  to the Japanese keyboard, tap Dictate and speak Japanese. Japanese is written, and `Japanese (Japan)` is beside Stop.
+  Tap it: `English (United States)`, and English is heard; the words before stay. Repeat with the English keyboard, with
+  the emoji keyboard up (the iPad's first language), and with only a hardware keyboard, after Control-Space.
 - [ ] **Keyboard dictation.** The microphone key of the software keyboard writes into the sheet, too.
 - [ ] **Quote (#1110, #691).** Copy a word in Notes. Drag over two lines of an agent's answer with a finger, then with
   the trackpad, and tap Quote: the sheet opens with the keyboard up and the caret below the quote, and Japanese typed
