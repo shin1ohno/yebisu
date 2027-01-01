@@ -338,6 +338,7 @@ impl Failures {
     }
 
     /// All of them, as the page lists them.
+    #[cfg(test)]
     pub(super) fn every(&self) -> impl Iterator<Item = &Failure> {
         self.all.iter().chain(&self.open).chain(&self.last)
     }
