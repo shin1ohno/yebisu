@@ -44,6 +44,21 @@ fn restarted(play: &mut Play, paint: &[u8]) -> Vec<Event> {
 }
 
 #[test]
+fn a_restart_that_waits_in_the_queue_of_a_stopping_recorder_is_one() {
+    let mut play = Play::new(None);
+    play.begin();
+    play.data(1100, 1, lines(0..200).as_bytes());
+    play.worker.shared.halt();
+    let after = paint(&lines(0..250), &lines(250..300));
+    let events = restarted(&mut play, &after);
+    assert_eq!(events[0], gap(GapCause::CoreRestarted, 1100, 1401, None));
+    // The last connection ends because it stops: that is no loss.
+    play.worker.work(Item::Down { at: Moment(1500) });
+    play.worker.tick();
+    assert_eq!(gaps(&play.events()), []);
+}
+
+#[test]
 fn an_overlap_is_no_proof_when_the_terminal_was_written_to() {
     // Kept whole, with a hole behind it, and drawn over and back.
     let after = [

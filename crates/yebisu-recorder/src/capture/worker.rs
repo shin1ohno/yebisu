@@ -40,6 +40,8 @@ pub(super) struct Worker {
     core: Option<Arc<Core>>,
     /// The last core there was: its id, process and start.
     before: Option<(String, u32, Moment)>,
+    /// When a connection ended, perhaps because this recorder stops.
+    left: Option<Moment>,
     generation: u32,
     /// By address, until their end is recorded.
     terminals: BTreeMap<String, Tracked>,
@@ -77,6 +79,7 @@ impl Worker {
             sink,
             core: None,
             before: None,
+            left: None,
             generation: 0,
             terminals: BTreeMap::new(),
             streams: HashMap::new(),
@@ -249,15 +252,19 @@ impl Worker {
             }
             // The recorder hung up itself. What comes from now on is missing
             // because it is not running, and the next one will say so.
-            Item::Down { .. } if self.shared.stopping() => {}
-            Item::Down { at } => {
-                self.core = None;
-                self.streams.clear();
-                self.reads.open = 0;
-                for terminal in self.terminals.values_mut() {
-                    terminal.down(desk!(self, at));
-                }
-            }
+            // It ends the last one itself, and misses nothing by that. When another
+            // one follows, which was waiting in the queue, this was not the last.
+            Item::Down { at } if self.shared.stopping() => self.left = Some(at),
+            Item::Down { at } => self.down(at),
+        }
+    }
+
+    fn down(&mut self, at: Moment) {
+        self.core = None;
+        self.streams.clear();
+        self.reads.open = 0;
+        for terminal in self.terminals.values_mut() {
+            terminal.down(desk!(self, at));
         }
     }
 
@@ -324,6 +331,9 @@ impl Worker {
             .counters
             .connections
             .fetch_add(1, Ordering::Relaxed);
+        if let Some(at) = self.left.take() {
+            self.down(at);
+        }
         self.generation = core.link.generation;
         self.reads.open = 0;
         if let Some((id, pid, started)) = &self.before {
