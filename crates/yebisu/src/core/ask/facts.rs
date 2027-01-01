@@ -9,7 +9,7 @@
 //! in one of the parts, so that nothing goes without a word.
 use super::{
     dialog::{self, Layout},
-    parse::{Ask, squashed},
+    parse::{Ask, plain, squashed},
 };
 
 /// What an agent asks to be allowed.
@@ -387,8 +387,16 @@ impl Ask {
                     Some(Layout::Titled) => title.contains(" run "),
                     None => true,
                 };
-                let known = runs && self.asks_to_be_allowed();
-                known.then(|| super::risk::of_rows(self.question()))?
+                // `[y/N]`: a yes and a no by themselves.
+                let line = |choice: &super::Choice| choice.press == super::Press::Line;
+                let line = !self.choices.is_empty() && self.choices.iter().all(line);
+                let known = runs && (line || self.asks_to_be_allowed());
+                let rows = self.question().iter().map(|row| match self.layout {
+                    Some(_) => row.clone(),
+                    // The mark of a message is no word of a command.
+                    None => plain(row).to_owned(),
+                });
+                known.then(|| super::risk::of_rows(&rows.collect::<Vec<_>>()))?
             }
         }
     }

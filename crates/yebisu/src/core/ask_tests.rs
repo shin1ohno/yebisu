@@ -209,6 +209,19 @@ fn the_same_question_is_known_at_any_width() {
 }
 
 #[test]
+fn a_space_more_is_another_command() {
+    let ask = |command: &str, columns: usize| {
+        let screen = format!("● Bash({command})\n  Do you want to proceed?\n❯ 1. Yes\n  2. No");
+        parse(&rows(&screen), columns)
+    };
+    let one = ask("rm -rf ./build", 80);
+    assert!(one.same(&ask("rm -rf ./build", 80)));
+    assert!(!one.same(&ask("rm -rf ./ build", 80)));
+    // At another width a row may end anywhere, and only the words are left.
+    assert!(one.same(&ask("rm -rf\n  ./build", 40)));
+}
+
+#[test]
 fn where_a_question_may_begin_above_its_mark_nothing_is_left_out() {
     // A command printed at the left edge can hold every mark itself.
     let menu = "\n❯ 1. Yes\n  2. No";

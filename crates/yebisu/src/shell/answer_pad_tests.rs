@@ -129,8 +129,8 @@ fn questions_that_end_alike_are_two() {
     assert!(!screen(first).same(&screen(&second)));
     // At another width it is the same question.
     let narrow = first.replace("command, which", "command,\n │ which");
-    assert_ne!(screen(first), screen(&narrow));
-    assert!(screen(first).same(&screen(&narrow)));
+    let rows: Vec<String> = narrow.lines().map(str::to_owned).collect();
+    assert!(screen(first).same(&of(&rows, 50)));
 }
 
 #[test]

@@ -92,6 +92,8 @@ pub(crate) struct Ask {
     pub(super) input: Option<usize>,
     /// What its command may do that cannot be taken back.
     pub(crate) risk: Option<super::Risk>,
+    /// The width of its terminal.
+    pub(crate) columns: usize,
 }
 
 /// What a card of some height shows of a question.
@@ -120,13 +122,24 @@ pub(super) fn squashed<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
         .collect()
 }
 
+/// Whether two texts say the same. In terminals of one width they have the
+/// same rows, and a space more makes another command of `rm -rf ./build`;
+/// another width breaks the rows elsewhere, and only the words are left.
+pub(crate) fn same_words((one, width): (&[String], usize), other: (&[String], usize)) -> bool {
+    let words = |lines: &[String]| squashed(lines.iter().map(String::as_str));
+    match width == other.1 {
+        true => one == other.0,
+        false => words(one) == words(other.0),
+    }
+}
+
 /// The marks that begin a message in the terminals of known agents.
 fn bullet(c: char) -> bool {
     matches!(c, '●' | '⏺' | '•' | '◦' | '✻' | '✳' | '◆' | '■' | '⚠')
 }
 
 /// A line without the mark that begins it.
-fn plain(line: &str) -> &str {
+pub(super) fn plain(line: &str) -> &str {
     let words = line.trim_start_matches(bullet).trim_start();
     if words.is_empty() { line } else { words }
 }
@@ -199,12 +212,15 @@ impl Ask {
     /// Whether `now` asks the same thing, wrapped at any width. The text
     /// above a question may have moved on when it is certain where it begins.
     pub(crate) fn same(&self, now: &Self) -> bool {
-        let words = |ask: &Self| squashed(ask.question().iter().map(String::as_str));
         let keys = |ask: &Self| -> Vec<_> {
             let of = |c: &Choice| (c.key.clone(), c.press, squashed([&*c.label, &*c.detail]));
             ask.choices.iter().map(of).collect()
         };
-        keys(self) == keys(now) && words(self) == words(now)
+        keys(self) == keys(now)
+            && same_words(
+                (self.question(), self.columns),
+                (now.question(), now.columns),
+            )
     }
 
     /// The part of the question a card of `room` lines shows; 0 is as much as
@@ -239,6 +255,17 @@ impl Ask {
             left: 0,
             above: !self.sure && self.more,
         }
+    }
+
+    /// Whether the terminal itself may not show all of the question: nobody
+    /// can read it whole from here.
+    pub(crate) fn is_partial(&self) -> bool {
+        self.hidden || self.all().above
+    }
+
+    /// Whether it asks for a tap and its terminal is too low for it.
+    pub(crate) fn outgrows(&self) -> bool {
+        self.hidden || !self.choices.is_empty() && self.is_partial()
     }
 
     /// The lines from `from` on, without the program's own words around them
@@ -710,13 +737,13 @@ pub(crate) fn parse(screen: &[String], columns: usize) -> Ask {
         }
         let line = last.and_then(|row| yes_no(&row.text));
         let choices = line.or_else(|| press_enter(&rows)).unwrap_or_default();
-        return Ask {
-            choices,
-            ..above(&rows, screen, rows.len(), false)
-        };
+        let mut ask = above(&rows, screen, rows.len(), false);
+        (ask.choices, ask.columns) = (choices, columns);
+        ask.risk = ask.find_risk();
+        return ask;
     };
     let mut ask = above(&rows, screen, end, true);
-    ask.choices = choices;
+    (ask.choices, ask.columns) = (choices, columns);
     ask.hidden |= rows[end..].iter().any(hides);
     ask.risk = ask.find_risk();
     ask

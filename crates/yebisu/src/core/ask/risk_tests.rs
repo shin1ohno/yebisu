@@ -94,6 +94,15 @@ fn what_cannot_be_taken_back_is_marked() {
         ("cp /dev/null data.db", Deletes),
         ("kubectl -n ${NS} delete pod api", Deletes),
         ("git push $(git remote) --force", Rewrites),
+        ("(cd app && rm -rf dist)", Deletes),
+        ("{ rm -rf dist; }", Deletes),
+        ("\\rm -rf dist", Deletes),
+        ("'rm' -rf dist", Deletes),
+        ("/bin/rm -rf dist", Deletes),
+        ("for f in *.orig; do rm \"$f\"; done", Deletes),
+        ("if [ -d dist ]; then rm -rf dist; fi", Deletes),
+        ("find . -name '*.orig' -exec rm {} +", Deletes),
+        ("FORCE=1 rm -rf dist", Deletes),
     ] {
         assert_eq!(of(command, 0), Some(risk), "{command}");
     }

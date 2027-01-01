@@ -398,7 +398,8 @@ fn the_question_begins_where_its_dialog_begins() {
 
 #[test]
 fn a_mark_is_for_commands_alone() {
-    let risk = |screen| read(screen).risk.map(super::super::Risk::words);
+    use super::super::Risk;
+    let risk = |screen| read(screen).risk.map(Risk::words);
     assert_eq!(risk(include_str!("prompts/claude-rm.txt")), Some("DELETES"));
     assert_eq!(
         risk(include_str!("prompts/claude-long.txt")),
@@ -425,6 +426,13 @@ fn a_mark_is_for_commands_alone() {
     // Of a question that is shown whole, too.
     let unknown = " Bash command\n   rm -rf dist\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
     assert_eq!(risk(unknown), Some("DELETES"));
+    // Whatever it is answered with.
+    for asks in ["Run this? [y/N]", "Proceed?\n❯ 1. Yes\n  2. No"] {
+        for command in ["rm -rf dist", "Bash(rm -rf dist)"] {
+            let screen = format!("● {command}\n  {asks}");
+            assert_eq!(read(&screen).risk, Some(Risk::Deletes), "{screen}");
+        }
+    }
     // And of one that has no answers here, since its terminal hides a part.
     assert_eq!(
         risk(include_str!("prompts/claude-low.txt")),

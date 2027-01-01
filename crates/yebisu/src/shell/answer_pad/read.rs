@@ -29,6 +29,8 @@ pub(crate) struct Question {
     /// What decides it, when it is a permission prompt of a known program.
     pub(crate) facts: Option<Facts>,
     pub(crate) risk: Option<Risk>,
+    /// The width of its terminal.
+    columns: usize,
 }
 
 impl Question {
@@ -40,15 +42,15 @@ impl Question {
         }
     }
 
+    fn words(&self) -> (&[String], usize) {
+        (&self.lines, self.columns)
+    }
+
     /// Whether an answer to the one is an answer to the other, at any width.
     /// While nothing can be answered only the text goes on.
     pub(super) fn same(&self, other: &Self) -> bool {
-        let words = |lines: &[String]| {
-            let all = lines.iter().flat_map(|line| line.chars());
-            all.filter(|c| !c.is_whitespace()).collect::<String>()
-        };
         self.choices == other.choices
-            && (self.choices.is_empty() || words(&self.lines) == words(&other.lines))
+            && (self.choices.is_empty() || ask::same_words(self.words(), other.words()))
     }
 }
 
@@ -129,5 +131,6 @@ pub(super) fn of(rows: &[String], columns: usize) -> Question {
         risk: ask.risk,
         lines: ask.nearest().to_vec(),
         choices: ask.choices,
+        columns,
     }
 }
