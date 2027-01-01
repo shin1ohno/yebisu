@@ -93,3 +93,24 @@ fn zoom_works_where_no_terminal_has_the_keys(cx: &mut TestAppContext) {
     desk.press("cmd-=");
     assert_ne!(shown(&mut desk), before, "no way to zoom");
 }
+
+/// The chord that opened the palette closes it again, whatever was typed into
+/// it meanwhile, and the next key is the terminal's.
+#[gpui::test]
+fn the_palettes_own_chord_closes_it(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    let open = |desk: &mut Desk<'_>| desk.update(|this, _, _| this.actions.palette.is_open());
+    for herdr_prefix in [false, true] {
+        desk.update(|this, _, _| this.actions.herdr_prefix = herdr_prefix);
+        for chord in ["cmd-shift-p", "cmd-/"] {
+            desk.press(chord);
+            assert!(open(&mut desk), "{chord} did not open it");
+            desk.press("k");
+            desk.press(chord);
+            assert!(!open(&mut desk), "{chord} did not close it");
+            desk.press("a");
+            assert_eq!(desk.received(), ["w1:p1:a"], "behind {chord}");
+        }
+    }
+    assert_eq!(desk.notice(), None);
+}

@@ -202,3 +202,60 @@ fn a_frame_inside_a_press_leaves_its_question_open(cx: &mut TestAppContext) {
         });
     });
 }
+
+/// As above, with every frame that can come in between: the modifier that goes
+/// down with the key asks for one of its own. What a frame counted was no news
+/// any more as the key came, and the core took it for a key that UIKit has:
+/// Return did not reach the input source, and a letter that has its accent
+/// from the key translation got a second one.
+#[gpui::test]
+fn a_press_that_frames_counted_is_still_the_next_key(cx: &mut TestAppContext) {
+    for frames in 1..=3 {
+        let mut desk = terminal(cx);
+        desk.update(|this, _, _| this.shell.fit.hardware_keyboard_attached = true);
+        assert_eq!(keys_down(&mut desk, 0), 0);
+        let press = |desk: &mut Desk<'_>, key: &str, text: Option<&str>| {
+            let keystroke = gpui::Keystroke {
+                key: key.into(),
+                key_char: text.map(str::to_owned),
+                ..gpui::Keystroke::default()
+            };
+            let set = |desk: &mut Desk<'_>, keyed| {
+                desk.view.update(desk.cx, |this, _| {
+                    this.input_port.view = Some(View {
+                        responder: true,
+                        keyed,
+                        complete: true,
+                    });
+                });
+            };
+            set(desk, 1);
+            for _ in 0..frames {
+                desk.update(|_, window, _| window.refresh());
+            }
+            let uikits = desk.cx.update(|window, cx| {
+                let event = gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx)
+            });
+            set(desk, 0);
+            desk.cx.update(|window, cx| {
+                let event = gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke });
+                window.dispatch_event(event, cx);
+            });
+            desk.cx.run_until_parked();
+            uikits.propagate
+        };
+        desk.mark("か");
+        assert!(press(&mut desk, "enter", None), "Return, {frames} frames");
+        desk.insert("蚊"); // the input source ends it with that Return
+        desk.dead_key("´");
+        assert!(!press(&mut desk, "e", Some("é")));
+        assert_eq!(desk.received(), ["w1:p1:蚊", "w1:p1:é"], "{frames} frames");
+        desk.view
+            .update(desk.cx, |this, _| this.terminal.link.pause());
+    }
+}

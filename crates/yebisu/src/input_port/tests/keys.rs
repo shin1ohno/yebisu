@@ -1,6 +1,10 @@
 //! What each key becomes on the wire.
-use super::support::{Desk, describe, terminal};
-use gpui::{ClipboardItem, TestAppContext};
+use super::{
+    fields::add_host,
+    support::{Desk, describe, repeat_counts, terminal},
+};
+use crate::{edit_menu::EditAction, input_port::native::View, settings_pages::Page};
+use gpui::{ClipboardItem, KeyDownEvent, Keystroke, PlatformInput, TestAppContext};
 use yebisu_input::{Mods, Phase, Stroke};
 
 fn w1(events: &[&str]) -> Vec<String> {
@@ -230,4 +234,148 @@ fn a_held_prefix_waits_for_one_chord(cx: &mut TestAppContext) {
     desk.up("ctrl-a");
     desk.press("ctrl-a"); // the pair is one Control-A
     assert_eq!(desk.received(), w1(&["x", "ctrl-a"]));
+}
+
+/// Whether UIKit gets this press, and then a repeat of it, once the app had
+/// each (`DispatchEventResult::propagate`, as herdr-uikit reads it).
+fn uikit_gets(desk: &mut Desk<'_>, key: &'static str) -> [bool; 2] {
+    let gets = [false, true].map(|is_held| {
+        let keystroke = Keystroke::parse(key)
+            .unwrap_or_else(|e| panic!("{key}: {e}"))
+            .with_simulated_ime();
+        let event = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke,
+            is_held,
+            prefer_character_input: false,
+        });
+        let gets = desk
+            .cx
+            .update(|window, cx| window.dispatch_event(event, cx).propagate);
+        repeat_counts(desk.cx);
+        gets
+    });
+    desk.up(key);
+    gets
+}
+
+/// UIKit types a letter, deletes or breaks the line for each key it is given,
+/// so it gets none that the app took: the person would have it twice.
+#[gpui::test]
+fn uikit_gets_no_key_the_app_has_taken(cx: &mut TestAppContext) {
+    const KEYS: [&str; 7] = ["a", "space", "backspace", "left", "enter", "tab", "ctrl-a"];
+    let mut desk = add_host(cx);
+    for key in KEYS {
+        assert_eq!(uikit_gets(&mut desk, key), [false; 2], "{key} in a field");
+    }
+    desk.update(|this, _, cx| this.hosts_close(cx));
+    assert_eq!(desk.received(), [""; 0]);
+    for key in KEYS.into_iter().chain(["escape", "alt-enter", "ctrl-c"]) {
+        assert_eq!(
+            uikit_gets(&mut desk, key),
+            [false; 2],
+            "{key} at the terminal"
+        );
+        assert_eq!(desk.received().len(), 2, "{key} and its repeat");
+    }
+    // A shortcut, a key for nobody, and the key that closes the sheet.
+    desk.update(|this, _, _| this.settings_page = Page::General);
+    for key in ["cmd-,", "a", "enter", "escape"] {
+        assert_eq!(
+            uikit_gets(&mut desk, key),
+            [false; 2],
+            "{key} with Settings"
+        );
+    }
+    assert!(desk.update(|this, _, _| this.terminal_has_keys()));
+    // The input source has the keys of its composition, but for their repeats:
+    // those come from the app's side.
+    desk.mark("か");
+    for key in ["enter", "left", "backspace"] {
+        assert_eq!(
+            uikit_gets(&mut desk, key),
+            [true, false],
+            "{key} while composing"
+        );
+    }
+    assert_eq!(desk.received(), [""; 0]);
+}
+
+/// Paste in UIKit's menu comes as a key press as well, and UIKit pastes the
+/// text itself unless the app took that (herdr-uikit `actions.rs`).
+#[gpui::test]
+fn uikit_does_not_repeat_the_paste_of_its_menu(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.cx
+        .write_to_clipboard(ClipboardItem::new_string("clip".into()));
+    let view = desk.view.clone();
+    let result = desk.cx.update(|window, cx| {
+        // `native_edit` does this on an iPad, with what herdr-uikit says of it.
+        let menu = cx.intercept_keystrokes(move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.native_menu_action(EditAction::Paste, None, window, cx);
+            });
+        });
+        let keystroke = Keystroke::parse("cmd-v").unwrap_or_else(|e| panic!("{e}"));
+        let event = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        let result = window.dispatch_event(event, cx);
+        drop(menu);
+        result
+    });
+    assert!(!result.propagate, "UIKit pastes it again");
+    desk.until("the paste", |this| this.input_port.pastes.running == 0);
+    assert_eq!(desk.received(), w1(&["[clip]"]));
+}
+
+/// On a Mac UIKit puts the accents on letters, and a dead key that it cannot
+/// be given has no text of its own. It types its sign all the same, once for
+/// the press and once for each repeat, and nothing as it is released.
+#[gpui::test]
+fn a_dead_key_without_uikit_types_its_sign(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    let keyed = |desk: &mut Desk<'_>, keyed| {
+        desk.update(|this, _, _| {
+            this.on_mac = true;
+            this.shell.fit.hardware_keyboard_attached = true;
+            this.input_port.view = Some(View {
+                responder: false,
+                keyed,
+                complete: true,
+            });
+        });
+    };
+    keyed(&mut desk, 0);
+    desk.frames();
+    let dead = Keystroke {
+        key: "´".into(),
+        ..Keystroke::default()
+    };
+    for report in [false, true] {
+        reports(&mut desk, report);
+        keyed(&mut desk, 1);
+        for is_held in [false, true] {
+            let event = KeyDownEvent {
+                keystroke: dead.clone(),
+                is_held,
+                prefer_character_input: false,
+            };
+            desk.cx.update(|window, cx| {
+                let result = window.dispatch_event(PlatformInput::KeyDown(event), cx);
+                assert!(!result.propagate, "UIKit has no text view to type it");
+            });
+            repeat_counts(desk.cx);
+        }
+        keyed(&mut desk, 0);
+        desk.cx.update(|window, cx| {
+            let event = gpui::KeyUpEvent {
+                keystroke: dead.clone(),
+            };
+            window.dispatch_event(PlatformInput::KeyUp(event), cx);
+        });
+        desk.press("a");
+        assert_eq!(desk.received(), w1(&["´", "´", "a"]), "report={report}");
+    }
 }
