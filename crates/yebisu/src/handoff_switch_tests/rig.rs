@@ -27,6 +27,9 @@ use std::{
 /// The picture of a paste that a test gives up, and of one it finishes.
 pub(crate) const OLD: (u32, u32) = (40, 30);
 pub(crate) const NEW: (u32, u32) = (24, 32);
+/// No state is waited for longer, however busy the machine is: a debug build
+/// needs half a minute for a large picture beside other tests.
+const LONGEST: Duration = Duration::from_secs(120);
 /// The path a Herdr 2 host gives the old picture, if it was sent.
 pub(crate) const OLD_PATH: &str = "/stale/old.png";
 
@@ -194,6 +197,8 @@ pub(crate) struct Rig<'a> {
     /// The case that runs and the items it is about, in every failure.
     pub(crate) row: String,
     pub(crate) items: String,
+    /// A Herdr 2 host whose space was clicked, and what it had drawn then.
+    clicked: Option<(&'static str, u64)>,
 }
 
 /// Shown, drawn at the size it asked for, and ready for a paste. Typing may
@@ -229,6 +234,7 @@ impl<'a> Rig<'a> {
             connections: Vec::new(),
             row: String::new(),
             items: String::new(),
+            clicked: None,
         };
         for (host, core) in hosts {
             rig.core = *core;
@@ -260,6 +266,15 @@ impl<'a> Rig<'a> {
                 this.terminal.core = Some(session.unwrap_or_else(|e| panic!("{host}: {e}")));
             });
             self.attached(host, Wire::Two(probe));
+            // A document that comes late is drawn anew, as after a click.
+            self.wait("the document is not drawn", |this| {
+                let tabs = this.core_tabs();
+                let panes: Vec<_> = tabs.iter().map(|tab| tab.panes.as_slice()).collect();
+                let [one, two] = panes[..] else {
+                    return false;
+                };
+                ready(this) && one == ["t1", "t2"] && two == ["t3"]
+            });
         } else {
             let (client, wire) =
                 mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
@@ -298,7 +313,7 @@ impl<'a> Rig<'a> {
     /// Polls as the app's timer does until `done`.
     #[track_caller]
     pub(crate) fn wait(&mut self, what: &str, mut done: impl FnMut(&mut Smoke) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + LONGEST;
         loop {
             crate::core::paste_test_support::pump();
             self.cx.run_until_parked();
@@ -336,16 +351,30 @@ impl<'a> Rig<'a> {
     /// Waits until the terminal shown is `terminal` of `host` and takes input.
     #[track_caller]
     pub(crate) fn shows(&mut self, host: &str, terminal: &str) {
+        let before = self.clicked.filter(|(clicked, _)| *clicked == host);
         self.wait(&format!("{host} {terminal} is not shown"), |this| {
             this.terminal.reconnect.target == host
                 && ready(this)
                 && this.shown_terminal().as_deref() == Some(terminal)
+                && before.is_none_or(|(_, epoch)| this.terminal.live.input_epoch > epoch)
         });
+        self.clicked = None;
     }
 
     #[track_caller]
     pub(crate) fn click(&mut self, selector: &'static str) {
         self.cx.run_until_parked();
+        // The row of a Herdr 2 space draws that space anew, also when it is
+        // the one the host shows already. Input for the frame before that is
+        // dropped, so `shows` waits for the new one.
+        let row = selector.strip_prefix("sidebar-core-space-");
+        if let Some((host, _)) = row.and_then(|row| row.split_once("-default")) {
+            let epoch = self.view.read_with(self.cx, |this, _| {
+                let view = this.terminal_for(host, HerdrKind::Herdr2)?;
+                Some(view.link.inbox.lock().ok()?.input_epoch)
+            });
+            self.clicked = epoch.map(|epoch| (host, epoch));
+        }
         click(self.cx, selector);
     }
 
@@ -434,7 +463,7 @@ impl<'a> Rig<'a> {
     /// Waits until `connection` received `line`.
     #[track_caller]
     pub(crate) fn arrives(&mut self, connection: usize, line: &str) {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + LONGEST;
         loop {
             self.wait("", |_| true);
             let got = self.connections[connection].received();
@@ -487,6 +516,16 @@ impl<'a> Rig<'a> {
         }
         lines.push(end);
         lines
+    }
+
+    /// Ends the app's connections. The test window outlives its case, and
+    /// every session of a table would go on polling beside the next ones.
+    pub(crate) fn end(self) {
+        self.view.update(self.cx, |this, _| {
+            this.board.hidden.clear();
+            this.board.hidden_core.clear();
+            this.terminal = Default::default();
+        });
     }
 
     /// The host connected last goes away.

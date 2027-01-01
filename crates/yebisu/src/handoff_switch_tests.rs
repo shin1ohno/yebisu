@@ -360,6 +360,7 @@ fn leave(
         fresh(&mut rig, step.1.unwrap_or_else(|| panic!("no terminal")));
     }
     compare(&mut rig, way, &expected, report);
+    rig.end();
 }
 
 #[gpui::test]
@@ -406,6 +407,7 @@ fn a_fresh_text_is_pasted_after_a_reconnect(cx: &mut TestAppContext) {
         let lines = rig.fresh(new, &terminal, "text");
         expected.push(lines);
         compare(&mut rig, &way, &expected, &mut report);
+        rig.end();
     }
     report.done();
 }
@@ -443,5 +445,6 @@ fn letters_typed_behind_a_large_image_follow_it_in_order(cx: &mut TestAppContext
             last,
         ]);
         assert_eq!(rig.connections[0].received(), expected, "{}", rig.row);
+        rig.end();
     }
 }
