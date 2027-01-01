@@ -308,7 +308,8 @@ fn a_finger_that_did_not_rest_is_no_fault() {
     assert_eq!(verdicts(&session), ["fail", "open"]);
 }
 
-/// One character with the trackpad: a click marks it until the button is up.
+/// One character with the trackpad: a click only marks it, as yebisu should, and Select
+/// text makes a selection of it.
 #[test]
 fn a_click_on_the_mark_is_no_selection() {
     let pad = Pointer::Trackpad;
@@ -326,11 +327,11 @@ fn a_click_on_the_mark_is_no_selection() {
     let click = tape()
         .on_cell(pad, TouchPhase::Began, 4, 10)
         .add(marks(Some("a")))
-        .on_cell(pad, TouchPhase::Ended, 4, 10)
-        .add(marks(None));
+        .on_cell(pad, TouchPhase::Ended, 4, 10);
     feed(&mut session, click);
     polls(&mut session, 9000);
     assert_eq!(verdicts(&session), ["open", "open"]);
+    feed(&mut session, tape().screen("mode.select_mode", json!(true)));
     feed(&mut session, drag(tape(), 0, true));
     feed(&mut session, copies(tape(), "a"));
     polls(&mut session, 600);

@@ -71,42 +71,48 @@ fn drag<'a>(seen: &Seen<'a>, wanted: Pointer) -> Option<Drag<'a>> {
 /// A finger that moves sooner than this scrolls, and one that lifts sooner taps.
 const HOLD_MS: u64 = 500;
 
-/// Whether the contact at `began` was none that selects, and nothing was selected: a
-/// finger that did not rest before it moved, or a click. That is the hand's slip.
+/// Whether the contact at `began` was none that selects, and no range was selected: a
+/// finger that did not rest before it moved, or a click, which leaves one cell marked.
+/// That is the hand's slip, unless Select text is on.
 pub(super) fn is_a_slip(seen: &Seen<'_>, began: usize, by: Pointer) -> bool {
     let Some(first) = seen.events.get(began) else {
         return false;
     };
     let mut moved = None;
     let mut ended = None;
-    let mut selected = false;
+    let mut ranged = false;
     for event in &seen.events[began + 1..] {
         match &event.event {
-            Event::Touch { phase, pointer, .. } if *pointer == by => match phase {
+            Event::Touch {
+                phase,
+                pointer,
+                cell,
+                ..
+            } if *pointer == by => match phase {
                 TouchPhase::Began => break,
                 TouchPhase::Moved => moved = moved.or(Some(event.ms)),
-                TouchPhase::Ended | TouchPhase::Cancelled => ended = ended.or(Some(event.ms)),
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    ended = ended.or(Some((event.ms, cell)));
+                }
                 TouchPhase::Hover => {}
             },
-            // A click marks a cell until it is over.
-            Event::Selection { text, .. } => match (text, ended) {
-                (Some(_), _) => selected = true,
-                (None, None) => selected = false,
-                (None, Some(ended)) if event.ms <= ended + JUST_NOW_MS => selected = false,
-                (None, Some(_)) => {}
-            },
+            Event::Selection { text, range } => ranged |= text.is_some() && *range,
             _ => {}
         }
     }
     let at_once = Fact::Screen("mode.select_mode".into());
-    !selected
-        && match by {
-            Pointer::Trackpad | Pointer::Synthetic => moved.is_none(),
-            Pointer::Finger | Pointer::Pencil => {
-                before(seen, &at_once, began) != Some(json!(true))
-                    && moved.or(ended).is_some_and(|ms| ms < first.ms + HOLD_MS)
-            }
+    if ranged || before(seen, &at_once, began) == Some(json!(true)) {
+        return false;
+    }
+    let Some((ended, last)) = ended else {
+        return false;
+    };
+    match by {
+        Pointer::Trackpad | Pointer::Synthetic => {
+            matches!(&first.event, Event::Touch { cell, .. } if cell == last)
         }
+        Pointer::Finger | Pointer::Pencil => moved.unwrap_or(ended) < first.ms + HOLD_MS,
+    }
 }
 
 /// What has to be selected: the columns of each row, and its text.
