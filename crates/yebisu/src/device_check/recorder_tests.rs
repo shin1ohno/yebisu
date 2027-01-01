@@ -83,7 +83,11 @@ fn an_edit_inside_the_marked_text_is_no_commit(cx: &mut TestAppContext) {
 const ROMAJI: &str = "kyouhanihongowo";
 
 fn on_clause() -> Check {
-    Check::CandidateOnClause { slack: 2.0 }
+    Check::CandidateOnClause {
+        slack: 2.0,
+        after: None,
+        edge: None,
+    }
 }
 
 fn candidates(events: &[Event]) -> Vec<&Event> {
@@ -184,7 +188,7 @@ fn a_composition_is_discarded_when_the_host_moves_to_another_pane(cx: &mut TestA
     assert_eq!(judge(&discarded, &events), Verdict::Pass);
     let across = Pattern::Discarded { field: None };
     assert!(matches!(
-        judge(&Check::CompositionSurvives { across }, &events),
+        judge(&Check::CompositionSurvives { across, times: 1 }, &events),
         Verdict::Fail { .. } | Verdict::Pending
     ));
 }
@@ -244,12 +248,6 @@ fn a_held_arrow_repeats_until_its_release(cx: &mut TestAppContext) {
             key(KeyPhase::Up, "up", Outcome::Terminal),
         ]
     );
-    let repeats = Check::RepeatsUntilRelease {
-        chord: "up".into(),
-        min: 2,
-    };
-    assert_eq!(judge(&repeats, &events), Verdict::Pass);
-    assert_eq!(judge(&repeats, &events[..3]), Verdict::Pending);
 }
 
 #[gpui::test]

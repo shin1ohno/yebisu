@@ -83,6 +83,9 @@ struct Terminal {
     ended: Option<&'static str>,
 }
 
+/// The terminals a host starts with.
+const FIRST: [&str; 2] = ["p1", "p2"];
+
 /// A refusal's kind.
 type Refusal = &'static str;
 
@@ -142,8 +145,8 @@ impl Herdr2 {
             orders: Orders::new(host),
             seats: Vec::new(),
             terminals: Vec::new(),
-            docs: Docs::new(&["p1", "p2"]),
-            front: "p1".to_owned(),
+            docs: Docs::new(&FIRST),
+            front: FIRST[0].to_owned(),
             events: 0,
         };
         core.open_terminal(&json!({}));
@@ -494,6 +497,36 @@ impl Herdr2 {
         }
     }
 
+    /// The gesture's start: nothing is left of the one before. The connection
+    /// stays, unless the app changed which terminals there are: then the core
+    /// starts again, and the app finds the first ones.
+    fn anew(&mut self) {
+        self.orders.did("open");
+        (self.orders.up, self.orders.incompatible) = (true, false);
+        self.orders.set_delay(0);
+        self.orders.refuses();
+        let alive = self.terminals.iter().filter(|one| one.ended.is_none());
+        if alive.count() != FIRST.len() || self.terminals.len() != FIRST.len() {
+            return self.restart();
+        }
+        let host = self.orders.host;
+        for address in FIRST {
+            if let Ok(terminal) = self.live(address) {
+                let printed = terminal.pane.anew(&format!("{host}/{address}"));
+                self.output(address, &printed);
+            }
+        }
+    }
+
+    fn restart(&mut self) {
+        self.hang_up();
+        let (up, incompatible) = (self.orders.up, self.orders.incompatible);
+        let seats = std::mem::take(&mut self.seats);
+        *self = Self::new(self.orders.host);
+        (self.orders.up, self.orders.incompatible) = (up, incompatible);
+        self.seats = seats;
+    }
+
     /// Breaks every connection, with the commands that wait on them.
     fn hang_up(&mut self) {
         self.seats.iter_mut().for_each(Seat::hang_up);
@@ -673,6 +706,10 @@ impl Daemon for Herdr2 {
             Act::Print { text, .. } => {
                 self.on_front("print", |pane| pane.print(text));
             }
+            Act::Indent { left, .. } => {
+                self.on_front(&format!("indent {left}"), |pane| pane.indent(*left));
+            }
+            Act::Open { .. } => self.anew(),
             Act::ReportKeys { on, .. } => {
                 self.on_front(&super::switched("report_keys", *on), |pane| {
                     pane.set_mode(if *on { REPORT_KEYS } else { REPORT_NO_KEYS })
@@ -697,12 +734,7 @@ impl Daemon for Herdr2 {
             }
             Act::Restart { .. } => {
                 self.orders.did("restart");
-                self.hang_up();
-                let (up, incompatible) = (self.orders.up, self.orders.incompatible);
-                let seats = std::mem::take(&mut self.seats);
-                *self = Self::new(self.orders.host);
-                (self.orders.up, self.orders.incompatible) = (up, incompatible);
-                self.seats = seats;
+                self.restart();
             }
             Act::Incompatible { on, .. } => {
                 self.orders.did(&super::switched("incompatible", *on));
@@ -715,7 +747,6 @@ impl Daemon for Herdr2 {
             // `Practice::act` refuses the two a herdr-core cannot do.
             Act::FocusPane { .. }
             | Act::Popup { .. }
-            | Act::Open { .. }
             | Act::Set { .. }
             | Act::CopyText { .. }
             | Act::CopyImage { .. }

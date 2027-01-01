@@ -79,5 +79,13 @@ pub enum Error {
     Practice(#[from] crate::device_check::practice::Error),
     #[error("could not open the GPUI window: {0}")]
     Window(String),
+    /// The guided device session's catalog, record or state.
+    #[cfg(any(test, all(target_os = "ios", feature = "device-check")))]
+    #[error(transparent)]
+    Check(#[from] yebisu_check::Error),
+    /// What the guided device session could not arrange (`device_check`).
+    #[cfg(any(test, all(target_os = "ios", feature = "device-check")))]
+    #[error("device session: {0}")]
+    DeviceCheck(String),
 }
 pub type Result<T, E = Error> = std::result::Result<T, E>;

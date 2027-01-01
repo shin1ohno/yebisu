@@ -26,7 +26,8 @@
 //! Acts (`Event::Host`) as they take effect: `focus_pane p2`, `popup`,
 //! `popup off`, `delay 800`, `refuse` and later `refused pane.split`, `drop`,
 //! `restore`, `restart`, `incompatible`, `incompatible off`, `report_keys`,
-//! `report_keys off`, `shell cat`, `print`. One that could not be done, also
+//! `report_keys off`, `shell cat`, `print`, `indent 24`, and `open` at a
+//! gesture's start. One that could not be done, also
 //! for want of a program in front, is `failed focus_pane p9`.
 use std::{
     collections::BTreeMap,
@@ -59,7 +60,6 @@ pub(crate) fn name(address: &str) -> Option<&str> {
 }
 
 /// The address the app saves and shows for the practice host `name`.
-#[cfg_attr(not(test), expect(dead_code, reason = "the session's runner calls it"))]
 pub(crate) fn address(name: &str) -> String {
     format!("{name}{DOMAIN}")
 }
@@ -92,7 +92,6 @@ static RUNNING: Mutex<Weak<BTreeMap<&'static str, Host>>> = Mutex::new(Weak::new
 impl Practice {
     /// Starts the hosts and lets the app dial them. A host whose thread could
     /// not start is missing: dialing it fails.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the session's runner calls it"))]
     pub(crate) fn start() -> Self {
         let mut hosts = BTreeMap::new();
         for name in HERDR1 {
@@ -120,10 +119,11 @@ impl Practice {
     }
 
     /// Has a host do `act` and returns at once; the host records it as it
-    /// takes effect. `false` for an act that is the app's own.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the session's runner calls it"))]
+    /// takes effect. `false` for an act that is the app's own, or also its own.
     pub(crate) fn act(&self, act: &Act) -> crate::Result<bool> {
-        let (Act::Shell { host, .. }
+        let (Act::Open { host }
+        | Act::Shell { host, .. }
+        | Act::Indent { host, .. }
         | Act::Print { host, .. }
         | Act::FocusPane { host, .. }
         | Act::Popup { host, .. }
@@ -150,7 +150,8 @@ impl Practice {
         if !known.act(act.clone()) {
             return Err(Error::Busy(host.clone()).into());
         }
-        Ok(true)
+        // The host is at a gesture's start; showing it is the app's.
+        Ok(!matches!(act, Act::Open { .. }))
     }
 
     /// The app's end of a connection to `name`, if it is one of `kind`.

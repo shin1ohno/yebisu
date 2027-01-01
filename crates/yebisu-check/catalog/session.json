@@ -27,9 +27,8 @@
       "steps": ["何もせずに待ちます。"],
       "seconds": 5,
       "prepare": [
-        { "do": "auto", "name": "build_identity" },
-        { "do": "auto", "name": "device_model" },
-        { "do": "auto", "name": "os_version" }
+        { "do": "auto", "name": "build" },
+        { "do": "auto", "name": "device" }
       ],
       "claims": [
         {
@@ -39,7 +38,7 @@
             "pal/record.2", "s156/hw-5.3", "s156/mx-pre.4"
           ],
           "say": "機種名の記録", "source": "auto",
-          "checks": [{ "check": "auto", "name": "device_model" }]
+          "checks": [{ "check": "auto", "name": "device" }]
         },
         {
           "items": [
@@ -48,12 +47,12 @@
             "pal/record.3", "s156/hw-5.4", "s156/mx-pre.5"
           ],
           "say": "iPadOS の版の記録", "source": "auto",
-          "checks": [{ "check": "auto", "name": "os_version" }]
+          "checks": [{ "check": "auto", "name": "device" }]
         },
         {
           "items": ["dc-p4/1.4", "p15h/seq-1.1", "pal/record.1", "s156/hw-5.6", "s156/sdk-pre.1"],
           "say": "入れたビルドのコミットの記録", "source": "auto",
-          "checks": [{ "check": "auto", "name": "build_identity" }]
+          "checks": [{ "check": "auto", "name": "build" }]
         }
       ]
     },

@@ -135,7 +135,6 @@ impl State {
 }
 
 /// Texts of the session kept for [`shows`]; a session has about a hundred.
-#[cfg_attr(not(test), allow(dead_code, reason = "as `shows`"))]
 const SHOWN: usize = 512;
 /// Events one key may cause before its fate is known; two are usual.
 const WAITING: usize = 64;
@@ -162,7 +161,6 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 
 /// Tells the recorder a text the session puts on the screen or the pasteboard
 /// itself, so a copy or a typed address equal to it may be recorded.
-#[cfg_attr(not(test), allow(dead_code, reason = "the session's runner calls it"))]
 pub(crate) fn shows(text: &str) {
     with(|state| {
         if !state.shown.iter().any(|shown| shown == text) {
@@ -171,6 +169,15 @@ pub(crate) fn shows(text: &str) {
             }
             state.shown.push(text.to_owned());
         }
+    });
+}
+
+/// Forgets which facts of the screen are recorded, so the next frame records
+/// them all: a session begins, or some were lost.
+pub(crate) fn afresh() {
+    with(|state| {
+        state.last = state::Last::default();
+        state.last_place = None;
     });
 }
 

@@ -307,7 +307,8 @@ pub(crate) fn judge(check: &Check, events: &[Event]) -> Verdict {
             event: event.clone(),
         })
         .collect();
-    check.judge(&Seen::new(&record, 0))
+    // Long after the last event: nothing is given more time to come right.
+    check.judge(&Seen::new(&record, 0).at(60_000))
 }
 
 pub(crate) fn key(phase: KeyPhase, chord: &str, outcome: Outcome) -> Event {

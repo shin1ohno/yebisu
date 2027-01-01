@@ -603,6 +603,11 @@ impl Daemon for Herdr1 {
                     pane.print(text);
                 });
             }
+            Act::Indent { left, .. } => {
+                self.on_front(&format!("indent {left}"), |pane| {
+                    pane.indent(*left);
+                });
+            }
             Act::ReportKeys { on, .. } => {
                 self.on_front(&super::switched("report_keys", *on), |pane| {
                     pane.set_mode(if *on { REPORT_KEYS } else { REPORT_NO_KEYS });
@@ -665,11 +670,19 @@ impl Daemon for Herdr1 {
                     self.hang_up();
                 }
             }
-            Act::Open { .. }
-            | Act::Set { .. }
-            | Act::CopyText { .. }
-            | Act::CopyImage { .. }
-            | Act::Auto { .. } => {}
+            Act::Open { .. } => {
+                // The gesture's start: nothing is left of the one before, and
+                // the connection stays.
+                self.orders.did("open");
+                (self.orders.up, self.orders.incompatible) = (true, false);
+                self.orders.set_delay(0);
+                self.orders.refuses();
+                self.board = Board::new();
+                self.popup = None;
+                self.start_programs();
+                return self.publish();
+            }
+            Act::Set { .. } | Act::CopyText { .. } | Act::CopyImage { .. } | Act::Auto { .. } => {}
         }
         self.dirty = true;
     }

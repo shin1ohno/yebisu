@@ -24,10 +24,7 @@ fn shipped() -> Catalog {
 fn good(id: &str) -> Tape {
     let start = || tape().window(1032.0, 1376.0, 60).begin().wait(2000);
     match id {
-        "start.build" => start()
-            .auto("build_identity", true)
-            .auto("device_model", true)
-            .auto("os_version", true),
+        "start.build" => start().auto("build", true).auto("device", true),
         "keys.printf" => start()
             .tap()
             .types("printf 'M1-once\\n'z")

@@ -51,6 +51,8 @@ enum Program {
 
 pub(super) struct Shell {
     prompt: String,
+    /// How many spaces [`Shell::indent`] put behind the prompt.
+    indent: usize,
     line: Line,
     /// Lines run before, and the one Up shows.
     past: Vec<String>,
@@ -70,6 +72,7 @@ impl Shell {
     pub(super) fn new(pane: &str, cols: u16, rows: u16) -> Self {
         let mut shell = Self {
             prompt: format!("{pane} $ "),
+            indent: 0,
             line: Line::default(),
             past: Vec::new(),
             shown: 0,
@@ -152,6 +155,30 @@ impl Shell {
         self.line.set(line);
         self.draw_from(row);
         self.enter();
+    }
+
+    /// Moves what is typed next right until `left` columns remain before the
+    /// edge. The next prompt is an ordinary one again.
+    pub(super) fn indent(&mut self, left: u16) {
+        if !matches!(self.program, Program::Prompt) {
+            return;
+        }
+        let row = self.cursor_row();
+        self.flush();
+        let used: usize = self
+            .prompt
+            .chars()
+            .filter_map(UnicodeWidthChar::width)
+            .sum();
+        self.indent = usize::from(self.cols.saturating_sub(left)).saturating_sub(used);
+        self.prompt.push_str(&" ".repeat(self.indent));
+        self.draw_from(row);
+    }
+
+    /// Takes the indent away.
+    fn flush(&mut self) {
+        let end = self.prompt.len() - std::mem::take(&mut self.indent);
+        self.prompt.truncate(end);
     }
 
     /// Prints `text` as a job in the background would; a prompt moves below.
@@ -312,6 +339,7 @@ impl Shell {
             self.draw_from(row);
         }
         self.out.push_str("\r\n");
+        self.flush();
         let text = std::mem::take(&mut self.line).text();
         self.waiting.extend(text.split('\n').map(str::to_owned));
         self.run_waiting();

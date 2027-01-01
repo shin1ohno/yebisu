@@ -116,6 +116,17 @@ pub(crate) struct SettingsHost {
     // Input options and Return (settings_view.rs `sync_input_settings`).
     pub(crate) synced_target: Option<String>,
 }
+/// The device session keeps the owner's values beside its own files, in the
+/// settings file's format, while it changes options (`device_check/acts.rs`).
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn save_copy(root: &std::path::Path, values: &Values) -> Result<()> {
+    store::save(root, values)
+}
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn load_copy(root: &std::path::Path) -> Result<Values> {
+    store::load(root)
+}
+
 impl SettingsHost {
     pub fn open(root: PathBuf) -> Result<Self> {
         let (sender, receiver) = worker::start(root)?;

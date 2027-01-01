@@ -35,6 +35,19 @@ impl Pane {
         self.shell.run_from_host(line);
         self.read()
     }
+    pub(super) fn indent(&mut self, left: u16) -> Vec<u8> {
+        self.shell.indent(left);
+        self.read()
+    }
+    /// A new shell on an empty screen of the same size, and what its viewers
+    /// have to read to see it.
+    pub(super) fn anew(&mut self, name: &str) -> Vec<u8> {
+        self.shell = Shell::new(name, self.screen.cols(), self.screen.rows());
+        let mut printed = b"\x1bc".to_vec();
+        printed.extend(self.shell.take());
+        self.screen.feed(&printed);
+        printed
+    }
     pub(super) fn print(&mut self, text: &str) -> Vec<u8> {
         self.shell.print(text);
         self.read()
