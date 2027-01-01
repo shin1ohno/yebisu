@@ -461,12 +461,12 @@ pub(super) fn text_once(seen: &Seen<'_>, text: Option<&str>) -> Verdict {
                 what: Received::Text(text),
                 ..
             } => arrived.push_str(text),
+            // Text that yebisu refuses is lost too.
             Event::Commit {
                 field: Field::Terminal,
                 text,
-                accepted: true,
                 ..
-            } => {
+            } if !event.event.is_refused_leftover() => {
                 handed.push_str(text);
                 if !text.is_ascii() {
                     picked.push(text.as_str());

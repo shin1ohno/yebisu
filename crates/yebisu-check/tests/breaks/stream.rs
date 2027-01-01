@@ -517,6 +517,11 @@ pub fn tables() -> Vec<Table> {
                     Fail,
                     start().commit("👩‍🌾", false, true).got_text("👩").wait(2000),
                 ),
+                (
+                    "yebisu refuses it",
+                    Fail,
+                    start().commit("🍊", false, false).wait(2000),
+                ),
                 ("only letters", Pending, start().types("ab")),
             ],
         ),
