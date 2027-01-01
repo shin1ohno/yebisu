@@ -604,6 +604,13 @@ impl Smoke {
                             if !this.front_layers.covers(event.position, window)
                                 && this.url_card_outside_down(cx)
                             {
+                                this.handoff.foreign_press = true;
+                                return;
+                            }
+                            // The second tap of a double tap whose first one
+                            // closed a card or a menu here: taken as the
+                            // terminal's own, it selects a cell and typing stops.
+                            if event.click_count > 1 && this.handoff.foreign_press {
                                 return;
                             }
                             // iPadOS treats a Control-click as a secondary click.
