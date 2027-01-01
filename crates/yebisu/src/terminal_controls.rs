@@ -134,6 +134,29 @@ impl Smoke {
         window.notify_text_input_changed(&self.terminal_focus);
     }
 
+    /// What covered the terminal closed: whoever had the keys before gets
+    /// them back. That is an open Find bar, or the terminal, also while no
+    /// pane takes input (`restore_terminal_keys`), when its keyboard follows
+    /// with the destination.
+    pub(crate) fn give_keys_back(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        reason: &'static str,
+    ) {
+        if let Some(bar) = &self.find {
+            bar.focus_handle().focus(window, cx);
+            window.request_virtual_keyboard();
+        } else if self.terminal.open {
+            self.terminal.restore_keys = true;
+            self.restore_terminal_keys(window, cx, reason);
+        } else {
+            self.focus.focus(window, cx);
+        }
+        window.notify_text_input_changed(self.active_focus());
+        cx.notify();
+    }
+
     /// Runs a restore a switch or a finished navigation left pending
     /// (`TerminalView::restore_keys`) once nothing else owns the keys.
     pub(crate) fn restore_pending_terminal_keys(
@@ -356,7 +379,7 @@ impl Smoke {
             window.prevent_default();
             return;
         }
-        if self.find_handoff.paused {
+        if self.find_handoff.paused && !self.runs_without_host(&event.keystroke) {
             if self.terminal_focus.is_focused(window) {
                 cx.stop_propagation();
                 window.prevent_default();
@@ -570,8 +593,8 @@ impl Smoke {
         }
     }
     /// Command-Shift-P, Command-/ and Command-B while no terminal can take a
-    /// key. With the host away the palette's text client stays unretired until
-    /// the host is back, and these act on the app alone.
+    /// key. With the host away the text client of a closed palette or Find
+    /// stays unretired until the host is back, and these act on the app alone.
     fn runs_without_host(&self, key: &Keystroke) -> bool {
         self.terminal.input.destination.is_none()
             && (is_palette_key(key)

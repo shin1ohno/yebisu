@@ -97,26 +97,13 @@ impl Smoke {
         self.terminal.needs_focus = false;
     }
 
-    /// The Hosts sheet over a terminal closed: the terminal gets the focus
-    /// and the keyboard back, as after `end_settings_modal` (A6 item 3).
+    /// The Hosts sheet over a terminal closed: the terminal, or the Find bar
+    /// that was open under the sheet, gets the focus and the keyboard back, as
+    /// after `end_settings_modal` (A6 item 3; review 87cd S1).
     pub(crate) fn return_keys_to_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.key_owner() != KeyOwner::Terminal {
             return;
         }
-        self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.ready {
-            self.terminal_focus.focus(window, cx);
-            self.request_terminal_keyboard(window, "hosts-close");
-            self.request_text_retirement();
-        } else if let Some(bar) = &self.find {
-            // The find bar was open under the sheet: its field takes the keys
-            // again, as when the bar opened (find_view.rs; review 87cd S1).
-            bar.focus_handle().focus(window, cx);
-            window.request_virtual_keyboard();
-        } else {
-            self.focus.focus(window, cx);
-        }
-        window.notify_text_input_changed(self.active_focus());
-        cx.notify();
+        self.give_keys_back(window, cx, "hosts-close");
     }
 }
