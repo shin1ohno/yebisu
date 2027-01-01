@@ -5,7 +5,8 @@
 
 `just ipad-session-results` copies the folder. This checks that the results
 belong to a device, to a known commit and to the inventory, adds what only the
-Mac can settle (mac_checks.py, from mac.json beside them), and writes
+Mac can settle (mac_checks.py, from mac.json beside them) and what the prepared
+host saw (host_checks.py), and writes
 device-check/results/<start time>-<commit>.json without the event record, which
 stays in target/. A session that is not finished yet can be taken in too; its
 file is replaced when it comes again.
@@ -18,6 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_checks  # noqa: E402
 import inventory  # noqa: E402
 import mac_checks  # noqa: E402
 
@@ -58,14 +60,15 @@ def check(results, known, commit_exists):
             **{key: results[key] for key in keep}}
 
 
-def with_the_mac(results, events, mac):
-    """The results with the items that the Mac settles. The app settles none of
-    them: one that it names too would count twice. An iPad's session has an install
-    on record; from the owner's Mac come the runs of `just mac`, without a session."""
+def with_the_mac(results, events, mac, host=()):
+    """The results with the items that the Mac settles, and those of the prepared host
+    (`host`). The app settles none of them: one that it names too would count twice. An
+    iPad's session has an install on record; from the owner's Mac come the runs of
+    `just mac`, without a session."""
     if results["build"]["environment"] == "mac":
         settled = mac_checks.settle_mac(mac) if "runs" in mac else []
     else:
-        settled = mac_checks.settle(results, events, mac)
+        settled = [*mac_checks.settle(results, events, mac), *host]
     twice = sorted({one["item"] for one in settled} & {one["item"] for one in results["items"]})
     if twice:
         raise IngestError(f"the app and the Mac both settle {twice[0]}")
@@ -98,7 +101,8 @@ def main(arguments):
     try:
         if results["build"]["environment"] in ("device", "mac"):
             results = with_the_mac(results, read_events(options.session / "events.jsonl"),
-                                   read_mac(options.session / "mac.json"))
+                                   read_mac(options.session / "mac.json"),
+                                   host_checks.settle(options.session, read_mac))
         kept = check(results, inventory.items(inventory.load()), in_repository)
     except IngestError as error:
         print(f"error: {error}", file=sys.stderr)
