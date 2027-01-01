@@ -11,8 +11,11 @@ use crate::{
 };
 use gpui::Context;
 use std::{
+    collections::hash_map::RandomState,
+    hash::{BuildHasher as _, Hasher as _},
     net::IpAddr,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 use yebisu_check::event::Event;
 
@@ -43,7 +46,7 @@ pub(super) fn start(app: &Smoke, label: Label, cx: &mut Context<Smoke>) -> Resul
         "hosts_mark" => {
             let (root, place) = (state_dir()?, label.turn.place.clone());
             later(label, cx, move || {
-                found(saved(&root).map(|saved| told(&saved, place.as_deref())))
+                found(saved(&root).and_then(|saved| told(&saved, place.as_deref())))
             });
         }
         "hosts_same" => same_hosts(label, state_dir()?, cx),
@@ -70,12 +73,37 @@ fn saved(root: &Path) -> Result<Vec<String>> {
 
 /// What is told of the saved hosts: whether they are the same later in this session,
 /// and nothing anywhere else.
-fn told(saved: &[String], place: Option<&files::Place>) -> String {
-    let session = place.map(key::session_of).unwrap_or_default();
-    format!("{MARK}{}", key::mark(&session, saved.join("\n").as_bytes()))
+fn told(saved: &[String], place: Option<&files::Place>) -> Result<String> {
+    let secret = place.map(secret).transpose()?.unwrap_or_default();
+    Ok(format!(
+        "{MARK}{}",
+        key::mark(&secret, saved.join("\n").as_bytes())
+    ))
 }
 
 const MARK: &str = "mark ";
+/// Beside the session, and in no result.
+const SECRET: &str = "hosts.secret";
+
+/// What makes a mark one that nobody can try out. Results are in the repository, and the
+/// few addresses of a home network are soon guessed.
+fn secret(place: &files::Place) -> Result<String> {
+    /// Two checks of one gesture run at the same time.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let path = place.dir.join(SECRET);
+    if let Some(kept) = std::fs::read_to_string(&path)
+        .ok()
+        .filter(|kept| !kept.is_empty())
+    {
+        return Ok(kept);
+    }
+    // The keys of a new hasher come from the system's random numbers.
+    let word = || RandomState::new().build_hasher().finish();
+    let made = format!("{:016x}{:016x}", word(), word());
+    std::fs::write(&path, &made)?;
+    Ok(made)
+}
 
 /// The Hosts sheet paints a row for every saved host and for no other.
 fn listed(root: &Path, painted: Option<&[String]>, place: Option<&files::Place>) -> Result<String> {
@@ -87,7 +115,7 @@ fn listed(root: &Path, painted: Option<&[String]>, place: Option<&files::Place>)
     if !painted.eq(saved.iter()) {
         return refuse("the rows are not those of the saved hosts");
     }
-    Ok(told(&saved, place))
+    told(&saved, place)
 }
 
 /// Compares the saved hosts with what the first check of this session saw.
@@ -111,7 +139,7 @@ fn same_hosts(label: Label, root: PathBuf, cx: &mut Context<Smoke>) {
                     }
                     _ => None,
                 });
-                Ok((first, told(&saved(&root)?, Some(&place))))
+                Ok((first, told(&saved(&root)?, Some(&place))?))
             });
             label.record(match found {
                 Ok((None, _)) => Finding::Open("nothing read them before".into()),

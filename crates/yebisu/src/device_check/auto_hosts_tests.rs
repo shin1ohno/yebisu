@@ -1,5 +1,5 @@
 use super::*;
-use crate::device_check::bench_tests::scratch;
+use crate::device_check::bench_tests::{self, scratch};
 
 #[track_caller]
 fn bad(found: &Finding, says: &str) {
@@ -131,8 +131,35 @@ fn the_rows_of_the_sheet_are_the_saved_hosts() {
     }
     // Another list has another mark.
     let other = hosts_in("listed-other", &["me@one.example"]);
-    let other = saved(&other).map(|saved| told(&saved, None));
+    let other = saved(&other).and_then(|saved| told(&saved, None));
     assert_ne!(other.ok(), Some(good));
+}
+
+/// Results are in the repository. Whoever reads the mark there and guesses the one saved
+/// address of a home network cannot try whether he is right.
+#[test]
+fn a_mark_does_not_betray_an_address_that_is_guessed() {
+    let sessions = scratch("guessed");
+    let at = |name: &str| {
+        let catalog = bench_tests::catalog();
+        let gesture = catalog.gestures[0].clone();
+        let dir = sessions.join(name);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        files::Place::new(dir, std::sync::Arc::new(catalog), &gesture, 0, 0)
+    };
+    let place = at("20270101T000000Z");
+    let saved = vec!["me@192.168.1.20".to_owned()];
+    let told = |saved: &[String], place: &files::Place| {
+        told(saved, Some(place)).unwrap_or_else(|e| panic!("{e}"))
+    };
+    let here = told(&saved, &place);
+    let guess = key::mark("20270101T000000Z", saved.join("\n").as_bytes());
+    assert_ne!(here, format!("{MARK}{guess}"));
+    // The same list is known again, also by the next process.
+    assert_eq!(told(&saved, &at("20270101T000000Z")), here);
+    assert_ne!(told(&["me@192.168.1.21".to_owned()], &place), here);
+    assert_ne!(told(&saved, &at("20270102T000000Z")), here);
+    let _ = std::fs::remove_dir_all(sessions);
 }
 
 /// The sheet on the screen, and its rows as they are painted.

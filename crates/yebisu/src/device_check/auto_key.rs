@@ -193,7 +193,7 @@ fn again(label: Label, provider: Arc<dyn Provider>, cx: &mut Context<Smoke>) {
         .detach();
 }
 
-pub(super) fn session_of(place: &files::Place) -> String {
+fn session_of(place: &files::Place) -> String {
     let name = place.dir.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }
