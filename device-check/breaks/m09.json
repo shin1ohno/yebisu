@@ -405,5 +405,21 @@
   "items": [
    "s156/hw-7.30"
   ]
+ },
+ {
+  "id": "m09-core-input-is-kept-for-later",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "                Command::Input(destination, event) => {\n                    let Some(saved) = active_layout(&workspace) else {\n                        continue;\n                    };\n                    let current = screen::publish(\n                        &active.screens,\n                        saved,\n                        size,\n                        generation,\n                        revision,\n                        epoch,\n                        column.latest(),\n                    );\n                    if queued_epoch == input_epoch.load(Ordering::Acquire)\n                        && !active.screens[saved.active].ended\n                        && crate::terminal_input::destination(&current, generation).as_ref()\n                            == Some(&destination)\n                    {\n                        #[cfg(test)]\n                        if let Some(probe) = publication_probe.take() {\n                            // Intentionally AFTER the successful comparison. This only\n                            // observes the existing race; it adds no cancellation check.\n                            probe.hold(&destination, &event, queued_epoch)?;\n                        }\n                        active.terminals[saved.active].input(&event)?;\n                    }\n                }\n",
+  "new": "                Command::Input(destination, event) => {\n                    thread_local!(static LATE: std::cell::RefCell<Vec<sheprd_backend::ClientPaneInputEvent>> = const { std::cell::RefCell::new(Vec::new()) });\n                    let Some(saved) = active_layout(&workspace) else {\n                        continue;\n                    };\n                    let current = screen::publish(\n                        &active.screens,\n                        saved,\n                        size,\n                        generation,\n                        revision,\n                        epoch,\n                        column.latest(),\n                    );\n                    if queued_epoch == input_epoch.load(Ordering::Acquire)\n                        && !active.screens[saved.active].ended\n                        && crate::terminal_input::destination(&current, generation).as_ref()\n                            == Some(&destination)\n                    {\n                        #[cfg(test)]\n                        if let Some(probe) = publication_probe.take() {\n                            // Intentionally AFTER the successful comparison. This only\n                            // observes the existing race; it adds no cancellation check.\n                            probe.hold(&destination, &event, queued_epoch)?;\n                        }\n                        for late in LATE.take() {\n                            active.terminals[saved.active].input(&late)?;\n                        }\n                        active.terminals[saved.active].input(&event)?;\n                    } else {\n                        LATE.with_borrow_mut(|late| late.push(event));\n                    }\n                }\n",
+  "tests": [
+   "discard_connection_tests::sh1_156_a_core_paste_and_its_key_do_not_follow_a_switch",
+   "discard_connection_tests::sh1_156_input_behind_a_waiting_core_command_arrives_nowhere"
+  ],
+  "items": [
+   "s156/d1-3.1",
+   "s156/hw-5.1",
+   "s156/hw-10.4",
+   "s156/hw-10.5"
+  ]
  }
 ]

@@ -251,8 +251,26 @@ fn a_focus_change_by_another_client_right_after_the_tap_wins(cx: &mut TestAppCon
             refused: false,
         },
     ] {
+        // p2 is tapped in both of its rows: its space and its agent.
         follow(cx, &row, space_row, "workspace.focus");
+        follow(cx, &row, agent_row, "pane.focus");
     }
+    // The merged frame can also come before the answer. The board shows p3
+    // then too, but typing and another move wait for the host's next snapshot,
+    // so this order proves dc-r3r4/r4-2.2 alone.
+    let mut bench = bench(cx, &[]);
+    bench.click(space_row(P2));
+    bench.requested(1);
+    bench.say(&[Say::Snapshot(P3, 9), Say::Surface(P3, 9)]);
+    bench.poll();
+    bench.say(&[Say::Answer]);
+    bench.poll();
+    assert_eq!(
+        bench.painted(),
+        (marker(P3).to_owned(), P3.to_owned(), 9),
+        "dc-r3r4/r4-2.2 the frame before the answer"
+    );
+    assert_eq!(bench.current_spaces(), [space(P3)], "dc-r3r4/r4-2.2");
 }
 
 /// How a command is given: by its key or button, or by a tap on a tab.

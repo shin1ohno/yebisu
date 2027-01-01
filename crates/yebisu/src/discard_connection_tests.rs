@@ -8,7 +8,9 @@ use crate::{
     navigation_order_tests::peer::{Bench, HOST, P2, Say, bench, click},
     terminal::InputTarget,
 };
-use gpui::{ClipboardItem, Entity, EntityInputHandler, TestAppContext, VisualTestContext};
+use gpui::{
+    ClipboardItem, Context, Entity, EntityInputHandler, TestAppContext, VisualTestContext, Window,
+};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
 use std::{
     sync::{atomic::Ordering, mpsc},
@@ -230,7 +232,7 @@ fn assert_no_selection(view: &Entity<Smoke>, cx: &mut VisualTestContext, what: &
 /// software keyboard does, because a key press ends an old selection itself.
 #[gpui::test]
 fn sh1_156_an_old_selection_blocks_nothing_after_a_change(cx: &mut TestAppContext) {
-    for start in [Start::Range, Start::Drag] {
+    for start in [Start::Select, Start::Range, Start::Drag] {
         for by_tap in [true, false] {
             let what = format!("s156/hw-7.19 {start:?}, pane change by a tap: {by_tap}");
             let mut bench = bench(cx, &[]);
@@ -283,7 +285,7 @@ fn sh1_156_an_old_selection_blocks_nothing_after_a_change(cx: &mut TestAppContex
 /// s156/hw-7.22, on Herdr 2: Detach from the ... menu, then Reconnect.
 #[gpui::test]
 fn sh1_156_an_old_selection_blocks_nothing_after_a_detach(cx: &mut TestAppContext) {
-    for start in [Start::Range, Start::Drag] {
+    for start in [Start::Select, Start::Range, Start::Drag] {
         let what = format!("s156/hw-7.22 {start:?}");
         let host = Host::default();
         let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
@@ -322,7 +324,7 @@ fn sh1_156_an_old_selection_blocks_nothing_after_a_detach(cx: &mut TestAppContex
 }
 
 /// The bytes the Herdr 2 peer received on every channel, up to Ctrl-E.
-fn core_input(wire: &mpsc::Receiver<(u32, Vec<u8>)>) -> Vec<u8> {
+fn core_input(wire: &CoreWire) -> Vec<u8> {
     let mut bytes = Vec::new();
     while !bytes.ends_with(&[5]) {
         let (_, part) = wire
@@ -379,9 +381,12 @@ fn sh1_156_a_paste_and_its_held_key_do_not_follow_a_switch(cx: &mut TestAppConte
     }
 }
 
-/// The same on Herdr 2, where paste, key and switch wait in the worker's queue.
-#[gpui::test]
-fn sh1_156_a_core_paste_and_its_key_do_not_follow_a_switch(cx: &mut TestAppContext) {
+type CoreWire = mpsc::Receiver<(u32, Vec<u8>)>;
+
+/// A window on a Herdr 2 peer, the pane it shows and what the peer receives.
+fn core_window(
+    cx: &mut TestAppContext,
+) -> (Entity<Smoke>, &mut VisualTestContext, CoreWire, String) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.update(|window, _| window.activate_window());
     let (backend, wire) = Host::default()
@@ -392,18 +397,24 @@ fn sh1_156_a_core_paste_and_its_key_do_not_follow_a_switch(cx: &mut TestAppConte
         this.connect_core_using(cx, move |_| Ok(backend));
     });
     let first = typing_reaches(&view, cx, "");
-    view.update(cx, |this, _| this.core_command(Command::Split));
-    let second = typing_reaches(&view, cx, &first);
-    let commit = |cx: &mut VisualTestContext, text: &str| {
-        view.update_in(cx, |this, window, cx| {
-            this.terminal_focus.focus(window, cx);
-            this.replace_text_in_range(None, text, window, cx);
-        });
-    };
-    commit(cx, "before");
+    (view, cx, wire, first)
+}
+
+fn core_commit(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str) {
+    view.update_in(cx, |this, window, cx| {
+        this.terminal_focus.focus(window, cx);
+        this.replace_text_in_range(None, text, window, cx);
+    });
+}
+
+/// Does `act` while the worker answers nothing, as a slow host would.
+fn while_the_core_waits(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    act: impl FnOnce(&mut Smoke, &mut Window, &mut Context<Smoke>),
+) {
     let (entered, arrived) = mpsc::sync_channel(1);
     let (release, resume) = mpsc::sync_channel(1);
-    cx.write_to_clipboard(ClipboardItem::new_string("old paste".into()));
     view.update_in(cx, |this, window, cx| {
         let gate = crate::handoff::PublicationGate {
             entered,
@@ -416,13 +427,13 @@ fn sh1_156_a_core_paste_and_its_key_do_not_follow_a_switch(cx: &mut TestAppConte
         arrived
             .recv_timeout(Duration::from_secs(5))
             .unwrap_or_else(|e| panic!("pause: {e}"));
-        key(this, "cmd-v", false, window, cx);
-        key(this, "ctrl-a", false, window, cx);
-        this.core_command(Command::Focus(0));
+        act(this, window, cx);
     });
     release.send(()).unwrap_or_else(|e| panic!("release: {e}"));
-    assert_eq!(typing_reaches(&view, cx, &second), first);
-    commit(cx, "fresh");
+}
+
+/// What every pane of the Herdr 2 peer received up to the text `fresh`.
+fn until_fresh(wire: &CoreWire) -> Vec<Vec<u8>> {
     let mut received = std::collections::BTreeMap::<u32, Vec<u8>>::new();
     while !received.values().any(|bytes| bytes.ends_with(b"fresh")) {
         let (channel, part) = wire
@@ -432,14 +443,66 @@ fn sh1_156_a_core_paste_and_its_key_do_not_follow_a_switch(cx: &mut TestAppConte
     }
     let mut received = received.into_values().collect::<Vec<_>>();
     received.sort();
+    received
+}
+
+/// The same on Herdr 2, where paste, key and switch wait in the worker's queue.
+#[gpui::test]
+fn sh1_156_a_core_paste_and_its_key_do_not_follow_a_switch(cx: &mut TestAppContext) {
+    let (view, cx, wire, first) = core_window(cx);
+    view.update(cx, |this, _| this.core_command(Command::Split));
+    let second = typing_reaches(&view, cx, &first);
+    core_commit(&view, cx, "before");
+    cx.write_to_clipboard(ClipboardItem::new_string("old paste".into()));
+    while_the_core_waits(&view, cx, |this, window, cx| {
+        key(this, "cmd-v", false, window, cx);
+        key(this, "ctrl-a", false, window, cx);
+        this.core_command(Command::Focus(0));
+    });
+    assert_eq!(typing_reaches(&view, cx, &second), first);
+    core_commit(&view, cx, "fresh");
     assert_eq!(
-        received,
+        until_fresh(&wire),
         [b"before".to_vec(), b"fresh".to_vec()],
         "s156/hw-10.4 hw-10.5 on Herdr 2: old pane, new pane"
     );
     view.update(cx, |this, _| {
         this.terminal.core.take();
     });
+}
+
+/// s156/d1-3.1, s156/hw-5.1 on Herdr 2: text and a key typed while a tab or
+/// pane command waits in the worker reach neither the old nor the new pane.
+#[gpui::test]
+fn sh1_156_input_behind_a_waiting_core_command_arrives_nowhere(cx: &mut TestAppContext) {
+    for (name, command) in [
+        ("Split", Command::Split),
+        ("New tab", Command::NewTab),
+        ("Focus the first pane", Command::Focus(0)),
+    ] {
+        let (view, cx, wire, mut old) = core_window(cx);
+        if matches!(command, Command::Focus(_)) {
+            view.update(cx, |this, _| this.core_command(Command::Split));
+            old = typing_reaches(&view, cx, &old);
+        }
+        core_commit(&view, cx, "before");
+        while_the_core_waits(&view, cx, |this, window, cx| {
+            this.core_command(command);
+            this.terminal_focus.focus(window, cx);
+            this.replace_text_in_range(None, "early", window, cx);
+            key(this, "ctrl-b", false, window, cx);
+        });
+        typing_reaches(&view, cx, &old);
+        core_commit(&view, cx, "fresh");
+        assert_eq!(
+            until_fresh(&wire),
+            [b"before".to_vec(), b"fresh".to_vec()],
+            "s156/d1-3.1 s156/hw-5.1 {name} on Herdr 2: old pane, new pane"
+        );
+        view.update(cx, |this, _| {
+            this.terminal.core.take();
+        });
+    }
 }
 
 #[gpui::test]
