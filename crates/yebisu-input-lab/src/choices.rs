@@ -58,7 +58,8 @@ impl<M: Machine> Sim<M> {
             && self.uikit.renews
             && self.uikit.responder
             && !self.input.marked(&self.app).is_empty()
-            && (coming == 0 || coming == 1 && japanese && !self.uikit.renewed_early)
+            && (coming == 0
+                || coming == 1 && japanese && !self.uikit.renewed_early && !self.uikit.unsure)
         {
             // Once after each change (F16). In front of a letter that is on its
             // way that was not seen, but nothing forbids it (L23).
@@ -112,14 +113,6 @@ impl<M: Machine> Sim<M> {
                         | Step::Press(Key::Space | Key::Comma)
                 )
             });
-        }
-        let letter = self.uikit.queue.iter().find_map(|job| match job {
-            Job::Letter(char) => Some(*char),
-            _ => None,
-        });
-        if self.uikit.repeated && !self.uikit.down.iter().any(|down| Some(down.char) == letter) {
-            // The repeat's key is up, and its text comes first (L20).
-            steps.retain(|step| !matches!(step, Step::Press(key) if key.is_letter()));
         }
         if self.uikit.told_early {
             // What the host says comes over the main queue as well, behind

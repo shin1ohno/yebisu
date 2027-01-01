@@ -114,6 +114,9 @@ pub struct UiKit {
     /// A repeat was on its way when a key was pressed that edits or ends the
     /// composition. Until that is over, what such a key does is not judged.
     pub unsure: bool,
+    /// The text of a repeat came behind the press of the next letter, and the
+    /// core took it for that letter's: it counts one too few (L20).
+    pub short: bool,
     /// The text on its way is a repeat's.
     pub repeated: bool,
     /// The Korean syllable it inserted last and still works on.
@@ -189,6 +192,7 @@ impl UiKit {
             renewed_early: false,
             by_key: false,
             unsure: false,
+            short: false,
             repeated: false,
             open: String::new(),
             word: Vec::new(),

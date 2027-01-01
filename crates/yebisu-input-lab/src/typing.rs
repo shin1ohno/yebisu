@@ -446,8 +446,15 @@ impl<M: Machine> Sim<M> {
                 let shown = self.uikit.marked.clone();
                 // Of a repeat that is on its way nothing of the kind is recorded.
                 let letters = self.uikit.queue.iter();
-                let letters = letters.filter(|job| matches!(job, Job::Letter(_))).count();
-                let late = letters > usize::from(self.uikit.again);
+                let letters: String = letters
+                    .filter_map(|job| match job {
+                        Job::Letter(char) => Some(*char),
+                        _ => None,
+                    })
+                    .collect();
+                let count = letters.chars().count();
+                let late = count > usize::from(self.uikit.again);
+                let missed = std::mem::take(&mut self.uikit.short) && count == 1;
                 self.drain(events, faults);
                 self.ghost.tokens.extend(token);
                 if job == Job::Escape && late && self.app.tongue != Tongue::Zhuyin {
@@ -460,7 +467,11 @@ impl<M: Machine> Sim<M> {
                         return;
                     }
                     // It accepts what it showed before the letters came, and
-                    // they are lost (F74).
+                    // they are lost (F74). The one that the core cannot know
+                    // of is excused (L20).
+                    if missed {
+                        self.ghost.loosen(&letters);
+                    }
                     self.uikit.marked = shown;
                 }
                 self.run(job, events, faults);
@@ -544,6 +555,7 @@ impl<M: Machine> Sim<M> {
         let digits = matches!(typed_in, Some(Spot::Field(surface, _)) if surface.digits());
         let composing = !self.uikit.marked.is_empty();
         let repeated = matches!(job, Job::Letter(_)) && std::mem::take(&mut self.uikit.repeated);
+        self.uikit.short |= repeated && self.uikit.has_letters();
         if job == Job::Tapped {
             let control = std::mem::take(&mut self.latched);
             self.expect_delete(cursor, control);

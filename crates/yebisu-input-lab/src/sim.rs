@@ -267,6 +267,7 @@ impl<M: Machine> Sim<M> {
         }
         // The letters behind it are none.
         self.uikit.repeated &= self.uikit.types();
+        self.uikit.short &= self.uikit.has_letters();
         self.uikit.again &= self.uikit.repeated;
         if std::mem::take(&mut self.uikit.again) {
             if self.uikit.types() && stays(before) {
