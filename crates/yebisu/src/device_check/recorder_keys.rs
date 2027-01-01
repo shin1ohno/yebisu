@@ -633,6 +633,7 @@ pub(super) mod pretend {
         static PRESS: Cell<Option<Press>> = const { Cell::new(None) };
     }
 
+    #[cfg(not(target_os = "ios"))]
     pub(super) fn get() -> Option<Press> {
         PRESS.get()
     }

@@ -2,6 +2,7 @@
 /// `device-check` feature the event expression is not even compiled.
 /// `check_tap!(@name(..))` calls `device_check::recorder::name`, for what the
 /// recorder must first weigh: whose text it is, what became of a key.
+/// For the app's own thread; a practice host records from its thread itself.
 #[cfg(any(target_os = "ios", test))]
 macro_rules! check_tap {
     (@$tap:ident($($argument:expr),* $(,)?)) => {{
@@ -12,7 +13,9 @@ macro_rules! check_tap {
     }};
     ($event:expr) => {{
         #[cfg(any(test, feature = "device-check"))]
-        crate::device_check::tap::record(|| $event);
+        if crate::device_check::tap::running().is_some() {
+            crate::device_check::tap::record(|| $event);
+        }
     }};
 }
 #[cfg(any(test, all(target_os = "ios", feature = "device-check")))]

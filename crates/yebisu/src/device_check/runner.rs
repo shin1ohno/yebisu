@@ -642,7 +642,7 @@ fn start_hosts() -> Result<Box<dyn Hosts>> {
 impl Smoke {
     /// At launch in a session build: the start page, or right on inside a
     /// gesture that asked for the relaunch.
-    #[cfg(target_os = "ios")]
+    #[cfg(all(target_os = "ios", feature = "device-check"))]
     pub(crate) fn start_device_check(&mut self, cx: &mut Context<Self>) {
         let Some(home) = std::env::var_os("HOME") else {
             return;

@@ -1,5 +1,6 @@
 //! What the session told a host to be from now on, and the record of what
 //! the host did and received. Both Herdrs share it.
+use crate::device_check::tap;
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -64,7 +65,7 @@ impl<C> Orders<C> {
     }
 
     pub(super) fn received(&self, pane: &str, what: Received) {
-        check_tap!(Event::Received {
+        tap::record(|| Event::Received {
             at: At {
                 host: self.host.to_owned(),
                 pane: pane.to_owned(),
@@ -73,7 +74,7 @@ impl<C> Orders<C> {
         });
     }
     pub(super) fn requested(&self, method: &str, target: Option<String>) {
-        check_tap!(Event::Request {
+        tap::record(|| Event::Request {
             host: self.host.to_owned(),
             method: method.to_owned(),
             target,
@@ -82,7 +83,7 @@ impl<C> Orders<C> {
     /// Called right before the change goes out, so everything the app does
     /// about it comes later in the record.
     pub(super) fn did(&self, what: &str) {
-        check_tap!(Event::Host {
+        tap::record(|| Event::Host {
             host: self.host.to_owned(),
             did: what.to_owned(),
         });

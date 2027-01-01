@@ -33,6 +33,7 @@ pub(crate) fn wrote_pasteboard() {
 }
 
 /// The recorder's stand-in for `UIPasteboard.changeCount`.
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn pasteboard_count() -> Option<i64> {
     Some(PASTEBOARD.get())
 }

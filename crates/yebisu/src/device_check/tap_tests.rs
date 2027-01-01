@@ -49,3 +49,15 @@ fn a_new_tape_takes_over_and_the_old_ones_end_does_not_stop_it() {
     record(|| launch(7));
     assert_eq!(new.take().len(), 1);
 }
+
+/// Tests share the process, so each of them has an app on its own thread.
+#[test]
+fn the_app_of_another_test_does_not_tap_into_the_tape() {
+    let _turn = turn();
+    let tape = Tape::start();
+    let other = std::thread::spawn(|| check_tap!(launch(9)));
+    assert!(other.join().is_ok());
+    check_tap!(launch(1));
+    let events: Vec<Event> = tape.take().into_iter().map(|(_, event)| event).collect();
+    assert_eq!(events, [launch(1)]);
+}

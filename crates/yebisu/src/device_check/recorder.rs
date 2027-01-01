@@ -52,10 +52,7 @@ pub(crate) use keys::{
     menu_refused, native_edit, prefix_key, queued, refused, released, sending, typed_key,
 };
 pub(crate) use place::{Drawn, asked, asked_line, painted};
-#[cfg_attr(
-    not(test),
-    allow(unused_imports, reason = "the session's runner calls `snapshot`")
-)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) use state::snapshot;
 pub(crate) use state::{
     accepts, diagnostic, edit_menu, edits, gate, geometry, lifecycle, menu_row, pulse, whose,
@@ -72,7 +69,7 @@ struct State {
     /// The address the terminal on the screen is connected to; empty without one.
     target: String,
     /// Names of the saved hosts, which no event may carry; unknown until the
-    /// first [`snapshot`].
+    /// first `state::snapshot`.
     saved: Option<Vec<String>>,
     /// Texts the session itself put on the screen or the pasteboard.
     shown: Vec<String>,

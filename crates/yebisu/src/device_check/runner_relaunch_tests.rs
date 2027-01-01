@@ -344,5 +344,12 @@ fn leaving_the_screen_writes_the_state(cx: &mut TestAppContext) {
         this.device_check.lifecycle(AppLifecyclePhase::Inactive);
     });
     files_written(&view, cx);
-    assert_eq!(json(&state)["next_seq"].as_u64(), before.map(|seq| seq + 1));
+    // Other facts, such as the end of a save, may be recorded meanwhile.
+    let log = bench.log();
+    let typed = log
+        .iter()
+        .find(|event| matches!(event.event, Event::Received { .. }))
+        .map(|event| event.seq);
+    assert!(typed.is_some() && before <= typed, "{log:?}");
+    assert!(json(&state)["next_seq"].as_u64() > typed, "{log:?}");
 }
