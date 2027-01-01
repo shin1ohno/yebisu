@@ -362,6 +362,12 @@ def owner_said(name, wanted, why, moves=1):
     return checked
 
 
+def asked_once(runs):
+    if runs.answers.get("asked_first") is not True:
+        return unseen("macOS did not ask about Finder the first time, or the owner does not remember")
+    return owner_said("asked_again", False, "macOS asked about Finder again", moves=2)(runs)
+
+
 def alone_to_the_launch(runs):
     if not any(run["exit"] == 0 and run["installed"] for run in runs.moved):
         return unseen("no run that moved a wrapper came to the launch")
@@ -393,7 +399,7 @@ OWNERS_MAC = {
     "mac/owner-4.2": owner_said("asked_first", True, "macOS did not ask about Finder"),
     "mac/owner-4.20": installed_again,
     "mac/owner-4.3": control_allowed,
-    "mac/owner-4.4": owner_said("asked_again", False, "macOS asked about Finder again", moves=2),
+    "mac/owner-4.4": asked_once,
     "mac/owner-4.5": owner_said("authenticated", True, "a run moved a wrapper without asking"),
     "mac/owner-4.6": alone_to_the_launch,
     # keep-sorted end

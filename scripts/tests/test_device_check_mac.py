@@ -185,6 +185,10 @@ class OwnersMac(unittest.TestCase):
         }.items():
             self.assertEqual(on_the_mac(**change)[item]["status"], "not_observed", item)
 
+    def test_macos_cannot_ask_again_what_it_never_asked(self):
+        for first in (False, None):
+            self.assertEqual(on_the_mac(asked_first=first)["mac/owner-4.4"]["status"], "not_observed", first)
+
     def test_the_results_of_the_mac_are_taken_in(self):
         build = {"environment": "mac", "commit": SHA, "model": "Macmini9,1", "os": "26.1"}
         results = {**RESULTS, "build": build, "items": []}
