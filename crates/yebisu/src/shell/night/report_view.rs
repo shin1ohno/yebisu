@@ -253,7 +253,15 @@ impl Smoke {
         let count = group.rows.len();
         let mut part = div().flex().flex_col().gap(px(metric::INLINE_GAP)).child(
             parts::heading(
-                format!("{} · {count}", words::heading(group.outcome, group.unknown)),
+                format!(
+                    "{} · {count}{}",
+                    words::heading(group.outcome, group.unknown),
+                    if count > 1 {
+                        words::order(group.outcome)
+                    } else {
+                        ""
+                    },
+                ),
                 ink,
             )
             .id(("night-group", group.rows.start))

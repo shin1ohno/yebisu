@@ -96,6 +96,10 @@ fn facts() -> Vec<Fact> {
             id: "abc1234".into(),
             subject: "fix".into(),
         },
+        Fact::Commit {
+            id: "abc1234..def5678".into(),
+            subject: String::new(),
+        },
         Fact::PullRequest {
             url: "https://example.com/1".into(),
             merged: true,
@@ -105,7 +109,7 @@ fn facts() -> Vec<Fact> {
             merged: false,
         },
         Fact::Said {
-            text: "All done".into(),
+            text: "## **All** done with `make`".into(),
         },
         Fact::SaidNotDone {
             text: "One is left".into(),
@@ -186,9 +190,17 @@ fn every_fact_is_worded_as_in_the_plain_report() {
             fact: one.clone(),
             evidence: evidence("", By::Screen),
         }];
+        // Words from long before the end are told with their time, which the app
+        // shows with every fact.
+        task.until = fake::at(2);
         let plain = rendered(task);
-        let said = format!("    {} (", fact(&one, ZONE));
-        assert!(plain.contains(&said), "{said:?} is not in\n{plain}");
+        // A time or a quote follows only where it tells more than the words.
+        let said = format!("    {}", fact(&one, ZONE));
+        let whole = [format!("{said}\n"), format!("{said} (")];
+        assert!(
+            whole.iter().any(|said| plain.contains(said)),
+            "{said:?} is not in\n{plain}"
+        );
     }
 }
 
@@ -211,7 +223,7 @@ fn headings_and_times_are_those_of_the_plain_report() {
             let unknown = task.is_unknown();
             let time = when(&task, ZONE);
             let plain = rendered(task);
-            let heading = format!("\n{}\n", heading(outcome, unknown));
+            let heading = format!("\n{}{}\n", heading(outcome, unknown), order(outcome));
             assert!(plain.contains(&heading), "{heading:?}\n{plain}");
             assert!(plain.contains(&format!(", {time}")), "{time:?}\n{plain}");
         }

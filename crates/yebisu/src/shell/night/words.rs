@@ -149,6 +149,20 @@ pub(crate) fn heading(outcome: Outcome, unknown: bool) -> &'static str {
     }
 }
 
+/// An agent's words without the marks for bold letters and code.
+fn unmarked(text: &str) -> String {
+    let text = text.trim_start_matches(['#', ' ']);
+    text.replace("**", "").replace('`', "")
+}
+
+/// The order of the rows below a heading, where it says something.
+pub(crate) fn order(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Waits => ", the longest first",
+        _ => "",
+    }
+}
+
 /// What follows the number in the headline.
 pub(crate) fn counted(outcome: Outcome, unknown: bool, count: u32) -> &'static str {
     match outcome {
@@ -241,13 +255,15 @@ pub(crate) fn fact(fact: &Fact, zone: Zone) -> String {
         } => format!("{tool} failed with {}", many(*errors, "error")),
         Fact::Build { tool, .. } => format!("{tool} failed"),
         Fact::Commit { id, subject } if id.is_empty() => {
-            format!("commit (its id was not on the screen) {subject}")
+            format!("committed \"{subject}\" (its id was not on the screen)")
         }
-        Fact::Commit { id, subject } if subject.is_empty() => format!("commit {id}"),
-        Fact::Commit { id, subject } => format!("commit {id} {subject}"),
+        Fact::Commit { id, subject } => {
+            let id = id.replace("..", " to ");
+            format!("committed {id} {subject}").trim_end().to_owned()
+        }
         Fact::PullRequest { url, merged: true } => format!("merged {url}"),
         Fact::PullRequest { url, .. } => format!("pull request {url}"),
-        Fact::Said { text } => format!("said: {text}"),
+        Fact::Said { text } => format!("said: {}", unmarked(text)),
         Fact::SaidNotDone { text } => format!("said it is not done: {text}"),
         Fact::Done => "reported that it is done".into(),
         Fact::Idle => "went idle without a result".into(),
