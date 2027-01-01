@@ -633,6 +633,7 @@ impl<T: Clone + PartialEq> Core<T> {
         if pressed && mac {
             self.owed = Some(self.place.clone());
         }
+        let resigned = self.native.responder && !native.responder;
         self.native = native;
         if !native.responder {
             if self.has_open_word() {
@@ -642,8 +643,9 @@ impl<T: Clone + PartialEq> Core<T> {
             // It ended the composition as it resigned, and not for a key
             // before the one that waits.
             self.ended &= !self.keeps_a_key();
-            // UIKit's composition and its accent went with the responder.
-            self.syllable = false;
+            // UIKit's composition and its accent went with the responder. Text
+            // that comes even later begins a syllable.
+            self.syllable &= !resigned;
             self.over.clear();
         }
         if native.keys_down == 0 {

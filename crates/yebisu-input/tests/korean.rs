@@ -221,3 +221,37 @@ fn uikit_hears_of_a_field_that_closed_with_nothing_behind_it() {
     core.sync(world(false), &mut NoKeys);
     assert!(core.tells(), "or a Delete writes what is left of it");
 }
+
+/// On a Mac a letter can still come once the text view gave up first
+/// responder. UIKit begins a word with it, for nobody.
+#[test]
+fn a_syllable_that_came_after_the_view_resigned_is_not_forgotten() {
+    let (mut core, mut line) = (core(), String::new());
+    let world = |dest| World {
+        dest,
+        reach: vec!["a", "b"],
+        ..World::default()
+    };
+    let see = |core: &mut Core<&'static str>, responder, keys_down| {
+        core.observe::<()>(Native {
+            responder,
+            keys_down,
+        });
+    };
+    core.sync(world(Dest::Gone), &mut NoKeys);
+    see(&mut core, false, 0);
+    uikit(&mut core, &mut line, &["ㄱ"]);
+    // The next key is refused behind it, and then nothing is left to come.
+    see(&mut core, false, 1);
+    core.key_down(&Stroke::typing("x", "x"), false, &mut NoKeys);
+    core.key_up::<()>("x");
+    see(&mut core, false, 0);
+    core.drains();
+    core.quiet(&mut NoKeys);
+    core.tells();
+    see(&mut core, true, 0);
+    core.sync(world(Dest::Live("b")), &mut NoKeys);
+    core.drains();
+    core.quiet(&mut NoKeys);
+    assert!(core.tells(), "or it goes on with the letter at b");
+}
