@@ -28,6 +28,8 @@ pub(crate) struct Grip {
     at: Point<Pixels>,
     /// It moved far enough to be a drag; it stays one until it ends.
     pub(crate) moving: bool,
+    /// Which press of a double tap it was.
+    clicks: usize,
 }
 
 /// Where a held pane would go: a side of another pane, and that half.
@@ -84,7 +86,7 @@ impl Smoke {
     }
 
     /// Takes the pane whose grip is at `at`.
-    pub(crate) fn grip_press(&mut self, at: Point<Pixels>) -> bool {
+    pub(crate) fn grip_press(&mut self, at: Point<Pixels>, clicks: usize) -> bool {
         if self.shell.panes.resize.is_some() || self.input_modal() {
             return false;
         }
@@ -101,6 +103,7 @@ impl Smoke {
             from: at,
             at,
             moving: false,
+            clicks,
         });
         self.shell.panes.grip.is_some()
     }
@@ -139,16 +142,57 @@ impl Smoke {
     }
 
     /// The press on the grip ended at `at`. The terminal never saw it, so one
-    /// that did not move is a tap on the pane (`pane_tap.rs`).
-    fn grip_let_go(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+    /// that did not move is given to it now.
+    fn grip_let_go(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.grip_move(at);
         let grip = self.shell.panes.grip.as_ref();
-        let tapped = grip.filter(|grip| !grip.moving).map(|grip| grip.from);
+        let tapped = grip.filter(|grip| !grip.moving);
+        let tapped = tapped.map(|grip| (grip.from, grip.clicks));
         self.grip_release(at);
-        if let Some(at) = tapped {
-            self.input_transition(|this| this.focus_pane_at(at, window, cx));
+        if let Some((at, clicks)) = tapped {
+            self.grip_tap(at, clicks, window, cx);
         }
         cx.notify();
+    }
+
+    /// A tap on the grip is one on the edge of its pane: it does what it does
+    /// beside the grip, the keyboard, an open link card and all.
+    fn grip_tap(
+        &mut self,
+        position: Point<Pixels>,
+        click_count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.find.is_some() {
+            return;
+        }
+        if self.url_card_outside_down(cx) {
+            self.url_card_outside_up();
+            return;
+        }
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count,
+            ..MouseDownEvent::default()
+        };
+        // The terminal takes the keys when a press reaches it; none did.
+        self.terminal_focus.focus(window, cx);
+        self.terminal_press(&down, window, cx);
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count,
+            ..MouseUpEvent::default()
+        };
+        if !self.tap_up(&up, window, cx) {
+            self.selection_up(window, cx);
+            self.second_press_released();
+        }
+        if !self.handoff.blocks_input() {
+            window.request_virtual_keyboard();
+        }
     }
 
     /// Esc puts a held pane back; true when it did.
@@ -177,7 +221,9 @@ impl Smoke {
                     {
                         return;
                     }
-                    let held = press.update(cx, |this, _| this.grip_press(event.position));
+                    let held = press.update(cx, |this, _| {
+                        this.grip_press(event.position, event.click_count)
+                    });
                     if matches!(held, Ok(true)) {
                         cx.stop_propagation();
                     }
@@ -236,7 +282,7 @@ impl Smoke {
     pub(crate) fn grip_touch(&mut self, event: &TouchDragEvent, covered: bool) -> bool {
         match event.phase {
             TouchPhase::Started => {
-                if covered || !self.grip_press(event.start_position) {
+                if covered || !self.grip_press(event.start_position, 1) {
                     return false;
                 }
                 self.grip_move(event.position);

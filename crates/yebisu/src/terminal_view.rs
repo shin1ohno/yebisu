@@ -790,7 +790,6 @@ impl Smoke {
                     // Behind the wheel: it gets what the terminal leaves.
                     .child(crate::shell::swipe::coast_stop("terminal-coast"))
                     .child(self.terminal_wheel_canvas(cx))
-                    .child(self.pane_grip_layer(cx))
                     .children(self.render_other_panes())
                     .children(self.jump_to_bottom_buttons(cx))
                     .children(self.loading_notice(cx))
@@ -799,7 +798,9 @@ impl Smoke {
                     .children(crate::qa_ax::mark(
                         crate::qa_ax::ids::TERMINAL_INPUT,
                         TERMINAL_INPUT_LABEL,
-                    )),
+                    ))
+                    // It has no hitbox, and takes a press after the mark saw it.
+                    .child(self.pane_grip_layer(cx)),
             )
             .into_any_element();
         self.shell_frame(body, window, cx)

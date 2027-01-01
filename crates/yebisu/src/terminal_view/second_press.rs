@@ -121,7 +121,7 @@ impl Smoke {
     }
 
     /// The left button went up, after `selection_up`.
-    pub(super) fn second_press_released(&mut self) {
+    pub(crate) fn second_press_released(&mut self) {
         let selected = self.handoff.selection.is_some();
         if let Some(waiting) = &mut self.handoff.second_press.waiting {
             waiting.released |= waiting.held && selected;
