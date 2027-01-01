@@ -15,7 +15,7 @@ spec.loader.exec_module(module)
 # PINNED (`git merge-base --is-ancestor`). Look again before changing one.
 REVIEWED = {
     "gpui-pre": "fb53487295ce2034d42db1c8c4c52062c7d9d176",
-    "herdr-uikit": "70a6c3a1835be0871c73339eef5d2b647c1eface",
+    "herdr-uikit": "89756092721fc231a0ff7c98926d7172bcd65e45",
 }
 
 

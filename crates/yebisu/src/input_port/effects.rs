@@ -203,33 +203,50 @@ impl Smoke {
         self.sync_input(Some(window), cx);
     }
 
-    /// The block that `Effect::AskQuiet` asks for, in one task of the main
-    /// thread. UIKit is told that the text changed where the core says so.
-    /// The first time it delivers the text of every press it still has (F7
-    /// of docs/uikit-facts.md) and forgets its composition; the second time
-    /// it reads the document of the new place. Between two `update`s a
-    /// foreground task holds nothing of the app, so the callbacks can enter
-    /// it. The core may ask again at once; that ends.
+    /// Runs `quiet_block` outside every borrow: from the main queue, or at the
+    /// start of the next key or touch if that comes first. After a stall UIKit
+    /// delivers what waited back to back, and the key behind a shortcut belongs
+    /// to the new place only if UIKit was told of it before.
     fn ask_quiet(window: &Window, cx: &mut Context<Self>) {
+        #[cfg(all(target_os = "ios", not(test)))]
+        {
+            let this = cx.weak_entity();
+            let mut cx = window.to_async(cx);
+            herdr_uikit::run_before_next_input(move || {
+                let _gone = Self::quiet_block(&this, &mut cx);
+            });
+        }
+        #[cfg(not(all(target_os = "ios", not(test))))]
         cx.spawn_in(window, async move |this, cx| {
-            if this
-                .update(cx, |this, _| this.input_port.core.drains())
-                .ok()?
-            {
-                super::drain::tell_changed(cx);
-            }
-            cx.update(|window, cx| this.update(cx, |this, cx| this.input_quiet(window, cx)))
-                .ok()?
-                .ok()?;
-            if this
-                .update(cx, |this, _| this.input_port.core.tells())
-                .ok()?
-            {
-                super::drain::tell_changed(cx);
-            }
-            Some(()) // else the window is gone
+            let _gone = Self::quiet_block(&this, cx);
         })
         .detach();
+    }
+
+    /// The block that `Effect::AskQuiet` asks for. UIKit is told that the text
+    /// changed where the core says so. The first time it delivers the text of
+    /// every press it still has (F7 of docs/uikit-facts.md) and forgets its
+    /// composition; the second time it reads the document of the new place.
+    /// Between two `update`s nothing of the app is held, so the callbacks can
+    /// enter it. The core may ask again at once; that ends. `None`: the window
+    /// is gone.
+    fn quiet_block(this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncWindowContext) -> Option<()> {
+        if this
+            .update(cx, |this, _| this.input_port.core.drains())
+            .ok()?
+        {
+            super::drain::tell_changed(cx);
+        }
+        cx.update(|window, cx| this.update(cx, |this, cx| this.input_quiet(window, cx)))
+            .ok()?
+            .ok()?;
+        if this
+            .update(cx, |this, _| this.input_port.core.tells())
+            .ok()?
+        {
+            super::drain::tell_changed(cx);
+        }
+        Some(())
     }
 }
 
