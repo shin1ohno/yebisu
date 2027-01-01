@@ -271,12 +271,6 @@ fn the_settings_say_how_they_were_saved_on_each_return() {
                 done(plain().with(&[back()])),
             ),
             (
-                "still saving",
-                Want::Open,
-                "saving",
-                done(plain().with(&[status("saving"), back()])),
-            ),
-            (
                 "the new process did not say",
                 Want::Open,
                 "not read",
@@ -287,6 +281,12 @@ fn the_settings_say_how_they_were_saved_on_each_return() {
                 Want::Open,
                 "not read",
                 done(plain().with(&[back(), launch(), status("saved")])),
+            ),
+            (
+                "still saving",
+                Want::Open,
+                "saving",
+                done(plain().with(&[status("saving"), back()])),
             ),
             (
                 "never left",
@@ -365,39 +365,65 @@ fn the_app_follows_each_switch_of_the_key_reports() {
 
 #[test]
 fn a_large_picture_is_made_smaller() {
-    let read = |size: u64, kind: &str| json!({"k": "pasteboard_read", "by": "paste_image", "got": {"kind": kind, "size": size}});
+    let read = |size: u64, kind: &str| json!({"k": "pasteboard_read", "by": "paste_image", "got": {"kind": kind, "size": size, "own": true}});
     let image = |bytes: u64, width: u32, height: u32| {
         json!({"k": "received", "at": {"host": "h1", "pane": "p1"},
         "what": {"image": {"bytes": bytes, "width": width, "height": height}}})
+    };
+    // The gesture that asks puts a picture of this size on the pasteboard.
+    let put = |side: u32, mut story: Story| {
+        story.catalog["gestures"][1]["prepare"] =
+            json!([{"do": "copy_image", "width": side, "height": side, "noise": true}]);
+        story
     };
     table(
         "image_read:2600x2600",
         vec![
             (
+                "the session's own picture is of another size",
+                Want::Bad,
+                "9000 x 9000",
+                put(9000, running(&[read(20_000_000, "image")])),
+            ),
+            (
+                "another app's picture",
+                Want::Open,
+                "not the session's",
+                put(2600, running(&[read(20_000_000, "image")])).change(
+                    |e| matches!(e, Event::PasteboardRead { .. }),
+                    json!({"got": {"kind": "image", "size": 20_000_000, "own": false}}),
+                ),
+            ),
+            (
                 "large",
                 Want::Good,
                 "image of 20000000 bytes, 6760000 pixels",
-                running(&[read(20_000_000, "image")]),
+                put(2600, running(&[read(20_000_000, "image")])),
             ),
             (
                 "small",
                 Want::Bad,
                 "16777216 bytes",
-                running(&[read(16_777_216, "image")]),
+                put(2600, running(&[read(16_777_216, "image")])),
             ),
             (
                 "too large",
                 Want::Bad,
                 "bytes",
-                running(&[read(134_217_728, "image")]),
+                put(2600, running(&[read(134_217_728, "image")])),
             ),
             (
                 "a text",
                 Want::Bad,
                 "text of",
-                running(&[read(20_000_000, "text")]),
+                put(2600, running(&[read(20_000_000, "text")])),
             ),
-            ("nothing", Want::Open, "did not read", running(&[])),
+            (
+                "nothing",
+                Want::Open,
+                "did not read",
+                put(2600, running(&[])),
+            ),
         ],
     );
     table(
@@ -406,7 +432,7 @@ fn a_large_picture_is_made_smaller() {
             "too many pixels",
             Want::Bad,
             "too many",
-            running(&[read(20_000_000, "image")]),
+            put(9000, running(&[read(20_000_000, "image")])),
         )],
     );
     table(

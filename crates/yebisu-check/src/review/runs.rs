@@ -2,7 +2,10 @@
 //! reports that are switched, a large image that is pasted, sessions that are
 //! opened one after the other.
 use super::{Attempt, Files, Finding, Found, bad, open, rows};
-use crate::event::{Event, KeyPhase, LinkState, Received, Stamped};
+use crate::{
+    catalog::Act,
+    event::{Event, KeyPhase, LinkState, Received, Stamped},
+};
 
 /// The attempt that runs, or why there is none to look at.
 fn running<'a>(files: &Files<'a>) -> Result<Attempt<'a>, Finding> {
@@ -109,10 +112,22 @@ pub(super) fn is_size(of: &str) -> bool {
     size(of).is_some()
 }
 
-/// What yebisu read from the pasteboard was the large picture.
+/// What yebisu read from the pasteboard was the large picture that the gesture put
+/// there. yebisu reads its bytes only, so its sides are those the session gave it.
 pub(super) fn image_read(files: &Files<'_>, of: &str) -> Finding {
     Finding::of(running(files).and_then(|running| {
         let (width, height) = size(of).ok_or_else(|| Finding::Bad(format!("{of} is no size")))?;
+        let made = running.gesture.prepare.iter().find_map(|act| match act {
+            Act::CopyImage { width, height, .. } => Some((u64::from(*width), u64::from(*height))),
+            _ => None,
+        });
+        match made {
+            Some(made) if made == (width, height) => {}
+            Some((wide, high)) => {
+                return bad(format!("the picture has {wide} x {high} pixels, not {of}"));
+            }
+            None => return bad("the gesture makes no picture"),
+        }
         let read = running.turn.iter().find_map(|event| match &event.event {
             Event::PasteboardRead { got: Some(got), .. } => Some(got),
             _ => None,
@@ -128,6 +143,9 @@ pub(super) fn image_read(files: &Files<'_>, of: &str) -> Finding {
         );
         if read.kind != "image" || read.size <= LARGE || read.size >= LARGEST {
             return bad(said);
+        }
+        if !read.own {
+            return open("what yebisu read is not the session's picture");
         }
         if width * height >= PIXELS {
             return bad(format!("{said}, which are too many"));
