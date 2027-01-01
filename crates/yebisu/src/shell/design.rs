@@ -210,6 +210,9 @@ pub(crate) struct Design {
     pub(crate) question_form: QuestionForm,
     /// Size of the command or file in the facts form.
     pub(crate) subject_size: f32,
+    /// What the agent says of its command stands above everything else, and not
+    /// between the folder and the command.
+    pub(crate) reason_first: bool,
     /// A command that destroys or publishes says so in words and colour.
     pub(crate) risk_mark: bool,
     pub(crate) alert: Alert,
@@ -295,6 +298,7 @@ impl Default for Design {
             two_columns: false,
             question_form: QuestionForm::Whole,
             subject_size: 17.,
+            reason_first: false,
             risk_mark: false,
             alert: Alert::None,
             status_events: false,

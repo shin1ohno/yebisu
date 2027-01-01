@@ -98,8 +98,22 @@ pub(super) struct Form {
     /// others are counted on the card.
     lines: usize,
     notes: usize,
+    /// The agent's reasons stand above the folder. Long ones do not: what is
+    /// above the folder does not scroll.
+    above: bool,
     /// The card has room for two things in one line.
     wide: bool,
+}
+
+/// Rows of reasons that may stand above the folder.
+const REASON_ROWS: usize = 2;
+
+/// The notes that stand together on a card.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Above,
+    Before,
+    Change,
 }
 
 /// The size of what stands around a subject and on the answers of a question
@@ -161,9 +175,14 @@ impl Form {
             };
             fit(measure::rows(words, small(design), face, room))
         });
+        let reasons = facts.notes.iter().filter_map(|note| match note {
+            Note::Why(words) => Some(measure::rows(words, small(design), WORDS, room)),
+            _ => None,
+        });
         Self {
             lines,
             notes: notes.count(),
+            above: design.reason_first && reasons.sum::<usize>() <= REASON_ROWS,
             wide: room >= super::verbs::WIDE,
             risk,
             facts,
@@ -217,13 +236,20 @@ impl Form {
             .flex_none()
             .flex_col()
             .w_full()
+            .children(self.notes(design, Part::Above))
             .child(verb)
             .children(folder)
     }
 
     /// The reasons and warnings, or the rows of a change.
-    fn notes(&self, design: &Design, change: bool) -> Vec<AnyElement> {
-        let mine = move |note: &&Note| matches!(note, Note::Change(_)) == change;
+    fn notes(&self, design: &Design, part: Part) -> Vec<AnyElement> {
+        let mine = move |note: &&Note| {
+            part == match note {
+                Note::Change(_) => Part::Change,
+                Note::Why(_) if self.above => Part::Above,
+                Note::Why(_) | Note::Told(_) => Part::Before,
+            }
+        };
         let notes = self.facts.notes[..self.notes].iter().filter(mine);
         notes
             .map(|note| match note {
@@ -274,9 +300,9 @@ impl Form {
             .flex_none()
             .flex_col()
             .w_full()
-            .children(self.notes(design, false))
+            .children(self.notes(design, Part::Before))
             .child(subject)
-            .children(self.notes(design, true))
+            .children(self.notes(design, Part::Change))
     }
 }
 
