@@ -3,9 +3,9 @@
 use super::{keys, state, tap, with};
 use crate::app::Smoke;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, LongPressEvent, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollEvent, TouchDragEvent, TouchPhase as GpuiPhase, Window,
-    canvas, div, prelude::*,
+    AnyElement, AnyWindowHandle, App, Context, DispatchPhase, LongPressEvent, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, TouchDragEvent,
+    TouchPhase as GpuiPhase, Window, canvas, div, prelude::*,
 };
 use std::time::{Duration, Instant};
 use yebisu_check::event::{Event, Pointer, TouchPhase};
@@ -21,22 +21,32 @@ pub(super) struct Contact {
     moved: Option<Instant>,
 }
 
-/// Marks an app whose keys are watched; GPUI keeps the watchers for good.
-struct Watching;
+/// Marks an app whose keys are watched, and its windows whose size is; GPUI
+/// keeps the watchers for good.
+#[derive(Default)]
+struct Watching(Vec<AnyWindowHandle>);
 impl gpui::Global for Watching {}
 
 /// The app is about to draw: records what the last frame left on the screen.
-pub(crate) fn frame_begins(app: &Smoke, window: &Window, cx: &mut Context<Smoke>) {
+pub(crate) fn frame_begins(app: &Smoke, window: &mut Window, cx: &mut Context<Smoke>) {
     if tap::running().is_none() {
         return;
     }
     if !cx.has_global::<Watching>() {
-        cx.set_global(Watching);
+        cx.set_global(Watching::default());
         let app: &mut App = cx;
         app.intercept_keystrokes(|event, window, cx| keys::intercepted(event, window, cx))
             .detach();
         app.observe_keystrokes(|event, _, _| keys::resolved(event))
             .detach();
+    }
+    let handle = window.window_handle();
+    if !cx.global::<Watching>().0.contains(&handle) {
+        cx.global_mut::<Watching>().0.push(handle);
+        cx.observe_window_bounds(window, |_, _, _| {
+            with(|state| state.resized = true);
+        })
+        .detach();
     }
     state::snapshot(app, window);
     state::next_frame();
@@ -115,7 +125,10 @@ pub(super) fn pointer_of(uikit: bool, touch: bool) -> Pointer {
 }
 
 fn pointer(window: &Window) -> Pointer {
-    pointer_of(cfg!(target_os = "ios"), window.last_input_was_touch())
+    let uikit = cfg!(target_os = "ios");
+    #[cfg(test)]
+    let uikit = uikit || keys::pretend::has_ipad();
+    pointer_of(uikit, window.last_input_was_touch())
 }
 
 /// Every contact is offered as a drag once, when it begins. One still open
@@ -151,12 +164,12 @@ fn contact(phase: GpuiPhase, at: Point<Pixels>, window: &Window) {
         state.contact.at = at;
         match phase {
             TouchPhase::Moved => {
-                if moved.is_some_and(|last| last.elapsed() < MOVES) {
+                if moved.is_some_and(|last| tap::now().duration_since(last) < MOVES) {
                     return;
                 }
-                state.contact.moved = Some(Instant::now());
+                state.contact.moved = Some(tap::now());
             }
-            TouchPhase::Began => state.contact.moved = Some(Instant::now()),
+            TouchPhase::Began => state.contact.moved = Some(tap::now()),
             TouchPhase::Ended | TouchPhase::Cancelled => state.contact = Contact::default(),
         }
         state.touch(phase, pointer, at);
@@ -173,8 +186,8 @@ fn scrolled(event: &ScrollEvent, window: &Window) {
     } else if !window.last_input_was_touch() {
         with(|state| {
             let last = state.contact.moved;
-            if last.is_none_or(|last| last.elapsed() >= MOVES) {
-                state.contact.moved = Some(Instant::now());
+            if last.is_none_or(|last| tap::now().duration_since(last) >= MOVES) {
+                state.contact.moved = Some(tap::now());
                 state.touch(TouchPhase::Moved, pointer, event.position);
             }
         });

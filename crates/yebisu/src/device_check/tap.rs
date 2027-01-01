@@ -32,6 +32,15 @@ fn open() -> std::sync::MutexGuard<'static, Option<Open>> {
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The time on the record's clock. Only a scripted hand in a process of its own
+/// ever moves it on instead of waiting (`tests::skip`).
+pub(crate) fn now() -> Instant {
+    #[cfg(test)]
+    return Instant::now() + tests::skipped();
+    #[cfg(not(test))]
+    Instant::now()
+}
+
 /// The session's end of the queue. Dropping it stops the recording.
 pub(crate) struct Tape {
     events: Receiver<(Instant, Event)>,
@@ -59,7 +68,7 @@ impl Tape {
         let mut events: Vec<_> = self.events.try_iter().collect();
         let count = LOST.swap(0, Ordering::AcqRel);
         if count > 0 {
-            events.push((Instant::now(), Event::Lost { count }));
+            events.push((now(), Event::Lost { count }));
         }
         events
     }
@@ -99,7 +108,7 @@ pub(crate) fn record(event: impl FnOnce() -> Event) {
     let Some(open) = open.as_ref() else {
         return;
     };
-    match open.sender.try_send((Instant::now(), event())) {
+    match open.sender.try_send((now(), event())) {
         Ok(()) | Err(TrySendError::Disconnected(_)) => {}
         Err(TrySendError::Full(_)) => {
             LOST.fetch_add(1, Ordering::AcqRel);

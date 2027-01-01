@@ -12,7 +12,7 @@ use super::{
     recorder,
     runner_step::{Clock, Hosts, Kit, Phase, Run, expects_relaunch},
     store::{OwnersCopy, Reply, Store, Unfinished},
-    tap::Tape,
+    tap::{self, Tape},
     view_model::{Card, Left, Start, card},
 };
 use crate::{Result, app::Smoke, settings::Values, shell::HerdrKind};
@@ -699,7 +699,7 @@ impl Smoke {
 
     /// Called first in the 33 ms poll.
     pub(crate) fn poll_device_check(&mut self, cx: &mut Context<Self>) {
-        self.poll_device_check_at(Instant::now(), cx);
+        self.poll_device_check_at(tap::now(), cx);
     }
 
     pub(super) fn poll_device_check_at(&mut self, now: Instant, cx: &mut Context<Self>) {
@@ -716,7 +716,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         // What came before the tap was recorded before it.
-        let now = Instant::now();
+        let now = tap::now();
         let mut check = std::mem::take(&mut self.device_check);
         check.poll(self, now, cx);
         check.press(self, (drawn, press), now, cx);

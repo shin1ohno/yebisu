@@ -351,7 +351,7 @@ pub(crate) fn snapshot(app: &Smoke, window: &Window) {
         state.selection(selection);
         state.menu("agent", agent);
         state.menus();
-        let now = Instant::now();
+        let now = tap::now();
         state.pasteboard(now);
         state.settle_place(now);
     });
@@ -416,7 +416,10 @@ fn flat(facts: Vec<(&'static str, Value)>) -> Vec<(&'static str, String, Value)>
 
 /// The terminal is painted, in the size yebisu asked the host for.
 pub(crate) fn geometry(terminal: &TerminalView, window: &Window) {
-    with(|state| state.last.frame.terminal = true);
+    with(|state| {
+        state.last.frame.terminal = true;
+        state.resized = false;
+    });
     measure(terminal, window, true);
 }
 
@@ -501,7 +504,7 @@ fn link_state(terminal: &TerminalView) -> LinkState {
 /// the thread, so no frame was drawn either.
 pub(crate) fn pulse() {
     with(|state| {
-        let now = Instant::now();
+        let now = tap::now();
         let last = state.last.pulse.take();
         if !state.last.away {
             state.last.pulse = Some(now);

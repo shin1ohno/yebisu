@@ -47,6 +47,8 @@ mod text;
 #[path = "recorder_watch.rs"]
 mod watch;
 
+#[cfg(test)]
+pub(crate) use keys::pretend;
 pub(crate) use keys::{
     band_key, command, commit_became_key, declined, edit_key, key_command, latched, menu_command,
     menu_refused, native_edit, prefix_key, queued, refused, released, sending, typed_key,
@@ -90,6 +92,8 @@ struct State {
     /// yebisu put something on the pasteboard: the text, if it may be recorded.
     copying: Option<Option<String>>,
     ask: Option<place::Ask>,
+    /// The window has a size the terminal was not painted in yet.
+    resized: bool,
     last_place: Option<&'static str>,
     contact: watch::Contact,
     last: state::Last,
@@ -112,6 +116,7 @@ impl State {
             why: None,
             copying: None,
             ask: None,
+            resized: false,
             last_place: None,
             contact: watch::Contact::default(),
             last: state::Last::default(),

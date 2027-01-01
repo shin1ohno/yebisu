@@ -625,12 +625,13 @@ mod sdk {
 
 /// Host tests stand in for the SDK's ledger.
 #[cfg(test)]
-pub(super) mod pretend {
+pub(crate) mod pretend {
     use super::Press;
     use std::cell::Cell;
 
     thread_local! {
         static PRESS: Cell<Option<Press>> = const { Cell::new(None) };
+        static IPAD: Cell<bool> = const { Cell::new(false) };
     }
 
     #[cfg(not(target_os = "ios"))]
@@ -640,5 +641,21 @@ pub(super) mod pretend {
 
     pub(in super::super) fn set(press: Option<Press>) {
         PRESS.set(press);
+    }
+
+    /// A scripted hand on a made iPad: the ledger holds `keyed` presses, and
+    /// what touches the screen is a finger. `None` takes the iPad away: then
+    /// nothing says that the input is a hand's.
+    pub(crate) fn ipad(keyed: Option<u8>) {
+        PRESS.set(keyed.map(|keyed| Press {
+            keyed,
+            fresh: true,
+            ..Press::default()
+        }));
+        IPAD.set(keyed.is_some());
+    }
+
+    pub(in super::super) fn has_ipad() -> bool {
+        IPAD.get()
     }
 }

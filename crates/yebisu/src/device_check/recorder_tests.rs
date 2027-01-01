@@ -3,7 +3,7 @@ use super::{
     rig::{FIELD, Rig, commit, dropped_key, h1, judge, key, mark},
     *,
 };
-use gpui::{Bounds, EntityInputHandler, TestAppContext, px};
+use gpui::{Bounds, EntityInputHandler, TestAppContext, px, size};
 use sheprd_client::protocol::ClientPaneInputEvent;
 use yebisu_check::{
     checks::{Check, Pattern, Verdict},
@@ -399,6 +399,48 @@ fn a_place_that_moved_since_is_old_and_not_wrong(cx: &mut TestAppContext) {
     assert!(events.contains(&place(Some("current"))), "{events:?}");
     assert!(events.contains(&place(None)), "{events:?}");
     assert_eq!(judge(&on_clause(), &events), Verdict::Pending);
+}
+
+/// The prompt stands near the left top corner, so the clause has the same place
+/// in both orientations. UIKit's question after the turn must be in the record
+/// all the same, behind the turn, and the one from before it must not come back.
+#[gpui::test]
+fn a_question_after_a_rotation_is_recorded_though_the_answer_is_the_same(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.mark(ROMAJI, 4..6);
+    rig.ask(4..6);
+    rig.events();
+    for (width, height) in [(1000., 1200.), (1200., 1000.)] {
+        rig.cx.simulate_resize(size(px(width), px(height)));
+        rig.frame();
+        let turned = rig.events();
+        assert!(candidates(&turned).is_empty(), "nobody asked: {turned:?}");
+        rig.ask(4..6);
+        rig.ask(4..6);
+        assert_eq!(candidates(&rig.events()).len(), 1, "asked, and once again");
+    }
+}
+
+/// UIKit may ask as soon as the window has its new size, before yebisu painted
+/// in it: that question is one after the turn.
+#[gpui::test]
+fn a_question_between_a_rotation_and_its_paint_comes_after_the_turn(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.mark(ROMAJI, 4..6);
+    rig.ask(4..6);
+    rig.events();
+    let _asks = rig.ui(|_, window, cx| {
+        cx.observe_window_bounds(window, |this, window, cx| {
+            this.bounds_for_range(4..6, Bounds::default(), window, cx);
+        })
+    });
+    rig.cx.simulate_resize(size(px(1000.), px(1200.)));
+    rig.frame();
+    let events = rig.events();
+    let at = |is: fn(&Event) -> bool| events.iter().position(is);
+    let turn = at(|event| matches!(event, Event::Geometry { .. }));
+    let place = at(|event| matches!(event, Event::Candidate { .. }));
+    assert!(turn.is_some() && turn < place, "{events:?}");
 }
 
 /// The app zoom takes its keys before any element hears of them.

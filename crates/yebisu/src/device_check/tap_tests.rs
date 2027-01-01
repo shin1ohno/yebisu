@@ -1,10 +1,23 @@
 use super::*;
-use std::sync::MutexGuard;
+use std::{sync::MutexGuard, time::Duration};
 
 /// The queue is one per process: tests that record take turns.
 pub(crate) fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+static SKIPPED: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn skipped() -> Duration {
+    Duration::from_micros(SKIPPED.load(Ordering::Acquire))
+}
+
+/// Moves the record's clock on for the whole process, so only a test that has
+/// the process for itself may call it (`hand_tests`).
+pub(crate) fn skip(by: Duration) {
+    let by = u64::try_from(by.as_micros()).unwrap_or(u64::MAX);
+    SKIPPED.fetch_add(by, Ordering::AcqRel);
 }
 
 fn launch(pid: u32) -> Event {
