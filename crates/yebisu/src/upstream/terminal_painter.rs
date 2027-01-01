@@ -709,7 +709,7 @@ impl TerminalPainter {
                     };
                     let caret = Bounds::new(position + offset, dimensions);
                     window.paint_quad(fill(caret, rgba((self.theme.cursor << 8) | 0x80)));
-                    check_tap!(@caret(yebisu_check::event::Field::Terminal, caret, window));
+                    check_tap!(@caret(yebisu_check::event::Field::Terminal, "", caret, window));
                 }
                 // A scrollbar paints with the cells at its top, so one paint owns it.
                 for bar in panes

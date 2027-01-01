@@ -256,6 +256,9 @@ mod facts_tests;
 #[cfg(test)]
 #[path = "recorder_honesty_tests.rs"]
 mod honesty_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "recorder_review_tests.rs"]
+mod review_tests;
 #[cfg(test)]
 #[path = "recorder_rig_tests.rs"]
 pub(crate) mod rig;

@@ -296,7 +296,7 @@ impl Render for Field {
                                     window,
                                 );
                                 window.paint_quad(fill(caret, rgb(0xd8dee9)));
-                                check_tap!(@caret(yebisu_check::event::Field::Find, caret, window));
+                                check_tap!(@caret(yebisu_check::event::Field::Find, &this.input.text, caret, window));
                             }
                             let _ = cx;
                         });

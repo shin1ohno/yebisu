@@ -481,15 +481,18 @@ pub(super) fn composition(
     }
 }
 
-/// The caret of `field` is painted at `place`.
-pub(crate) fn caret(field: Field, place: Bounds<Pixels>, window: &Window) {
+/// The caret of `field`, which holds `content`, is painted at `place`. It is
+/// left out with a text that may not be recorded: it tells how long that is.
+pub(crate) fn caret(field: Field, content: &str, place: Bounds<Pixels>, window: &Window) {
     let clip = window.content_mask().bounds;
     let place = Bounds::new(
         place.origin,
         size(place.size.width.max(px(1.0)), place.size.height),
     );
     with(|state| {
-        state.add(("caret".into(), Some(field)), None, None, place, &clip);
+        if state.may(field, content) {
+            state.add(("caret".into(), Some(field)), None, None, place, &clip);
+        }
     });
 }
 

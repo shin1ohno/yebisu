@@ -91,21 +91,18 @@ impl State {
         text: Option<Text>,
         facts: &mut Vec<(String, Value)>,
     ) {
-        let may = |content: &str, all: &str| {
-            if self.may(field, all) {
-                json!(content)
-            } else {
-                json!(WITHHELD)
-            }
-        };
         let (query, marked, selection) = match &text {
-            Some(text) => (
-                may(&text.query, &text.query),
-                text.marked
-                    .as_ref()
-                    .map_or(Value::Null, |marked| may(marked, &text.query)),
-                json!(text.selection),
-            ),
+            Some(text) => {
+                let may = self.may(field, &text.query);
+                let told = |fact: Value| if may { fact } else { json!(WITHHELD) };
+                let marked = text.marked.as_ref();
+                (
+                    told(json!(text.query)),
+                    marked.map_or(Value::Null, |marked| told(json!(marked))),
+                    // Where the caret is tells how long the text is.
+                    told(json!(text.selection)),
+                )
+            }
             None => (Value::Null, Value::Null, Value::Null),
         };
         // `palette.query` is a fact of the app's own already.
@@ -129,12 +126,15 @@ impl State {
     /// A form's text only when the session named it; any other is `other`, which
     /// fails a claim about it instead of leaving it open.
     fn form_text(&self, text: &str) -> Value {
-        let asked = || self.shown.iter().any(|shown| shown.starts_with(text));
-        if text.is_empty() || asked() {
+        if self.asked_for(text) {
             json!(text)
         } else {
             json!("other")
         }
+    }
+
+    fn asked_for(&self, text: &str) -> bool {
+        text.is_empty() || self.shown.iter().any(|shown| shown.starts_with(text))
     }
 
     fn forms(&mut self) {
@@ -146,7 +146,13 @@ impl State {
             facts.push((named("query"), self.form_text(&form.query)));
             let marked = form.marked.as_deref().map(|marked| self.form_text(marked));
             facts.push((named("marked"), json!(marked)));
-            facts.push((named("selection"), json!(form.selection)));
+            // Where the caret is tells how long the text is.
+            let selection = if self.asked_for(&form.query) {
+                json!(form.selection)
+            } else {
+                json!(WITHHELD)
+            };
+            facts.push((named("selection"), selection));
         }
         for name in &self.fields.known {
             if !forms.contains_key(name) {
