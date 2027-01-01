@@ -359,6 +359,12 @@ async fn press(world: &World, plan: &Press) -> Result<()> {
         Ok(())
     };
     let Some(mut card) = card_for(world, &plan.device, &plan.question, plan.fooled).await else {
+        let is_reported = |skipped: &Skipped| {
+            skipped.press == crate::attack::FORGING && skipped.question == plan.question
+        };
+        if plan.fooled && world.book.with(|e| e.skipped.iter().any(is_reported)) {
+            return Ok(());
+        }
         return give_up("the device has no card of this question");
     };
     let effects = card.parts.iter().flat_map(|part| &part.choices);

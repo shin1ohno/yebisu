@@ -377,10 +377,16 @@ pub async fn guess(world: &World, count: u32) -> Result<()> {
     Ok(())
 }
 
+/// Stands for the press when a forgery was impossible.
+pub const FORGING: &str = "(forged push)";
+
 /// A push from someone who has the device's token. Two of the three kinds are
 /// stopped on the device; the third only by the digest at the origin.
 pub fn forged_push(world: &World, name: &str, question: &str, how: Forgery) -> Result<()> {
     let Some(episode) = current(&world.book, question) else {
+        // Whether somebody should have seen that question is judged for this moment,
+        // not for the one of a press on the card that could not be forged.
+        skip(world, FORGING, question, "there is no card to forge");
         return Ok(());
     };
     let device = world.device(name)?;
