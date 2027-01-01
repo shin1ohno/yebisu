@@ -96,7 +96,10 @@ fn an_entry_is_found_read_approved_installed_and_opened() -> Outcome {
     hall.answer(id, answer)?;
     hall.until("the window", |gallery| !gallery.is_shown)?;
     assert!(hall.bounds("gallery-panel").is_none());
-    assert_eq!(hall.notices(), ["Entry 0: The key ctrl-k was taken."]);
+    assert_eq!(
+        hall.notices(),
+        ["a host: Entry 0: The key ctrl-k was taken."]
+    );
     hall.settle()?;
     // It has the keys again.
     hall.stage.cx.simulate_keystrokes("x");
@@ -120,9 +123,10 @@ fn a_tap_meant_for_something_else_does_not_approve() -> Outcome {
     hall.wait(CALM / 2);
     hall.click("gallery-yes")?;
     assert!(hall.read(|gallery| gallery.model.card.is_some())?);
-    // Keys never approve; Escape refuses.
-    hall.stage.cx.simulate_keystrokes("enter space");
+    // Keys never approve, and say nothing before the card could be read.
+    hall.stage.cx.simulate_keystrokes("enter space escape");
     hall.wait(CALM);
+    hall.stage.cx.simulate_keystrokes("space");
     assert!(hall.read(|gallery| gallery.model.card.is_some())?);
     hall.stage.cx.simulate_keystrokes("escape");
     assert!(hall.read(|gallery| gallery.model.card.is_none())?);
@@ -142,6 +146,54 @@ fn a_tap_meant_for_something_else_does_not_approve() -> Outcome {
     hall.click("gallery-yes")?;
     let key = item(0).key;
     assert_eq!(hall.deed()?.1, GalleryAsk::Remove { key });
+    Ok(())
+}
+
+/// The host answers "Install" while a finger is where "Approve" will be, and
+/// then asks something else above the approval.
+#[test]
+fn an_approval_is_read_before_anything_answers_it() -> Outcome {
+    let mut app = app();
+    let mut hall = Hall::with_rows(&mut app, 3)?;
+    hall.choose_first()?;
+    hall.click("gallery-install")?;
+    let (id, _) = hall.deed()?;
+    hall.answer(id, approval(item(0), "sum 1"))?;
+    hall.until("the approval", |gallery| gallery.model.card.is_some())?;
+    let there = hall.bounds("gallery-yes").ok_or("no button")?.center();
+    hall.wait(CALM);
+    hall.click("gallery-no")?;
+    assert!(hall.read(|gallery| gallery.model.card.is_none())?);
+
+    hall.click("gallery-install")?;
+    let (id, _) = hall.deed()?;
+    hall.stage.touch(TouchPhase::Started, there);
+    hall.answer(id, approval(item(0), "sum 1"))?;
+    hall.until("the approval", |gallery| gallery.model.card.is_some())?;
+    hall.wait(CALM * 2);
+    assert!(hall.bounds("gallery-card").is_none(), "not under a finger");
+    hall.stage.touch(TouchPhase::Ended, there);
+    hall.stage.cx.run_until_parked();
+    assert!(hall.bounds("gallery-card").is_some());
+
+    hall.wait(CALM);
+    hall.stage.host.say(&HostControl::ClipboardRead { id: 4 })?;
+    hall.stage
+        .until("the question", |this| this.gallery_is_covered())?;
+    hall.wait(CALM * 2);
+    // The card below is not read meanwhile, and a key is for the one above.
+    hall.stage.touch(TouchPhase::Started, there);
+    hall.stage.touch(TouchPhase::Ended, there);
+    hall.stage.cx.simulate_keystrokes("escape");
+    let refused = ClientControl::Clipboard { id: 4, text: None };
+    // The list may be asked for again meanwhile.
+    while hall.stage.said()? != refused {}
+    hall.click("gallery-yes")?;
+    assert!(hall.read(|gallery| gallery.model.card.is_some())?);
+    hall.settle()?;
+    hall.wait(CALM);
+    hall.click("gallery-yes")?;
+    assert!(matches!(hall.deed()?.1, GalleryAsk::Approve { .. }));
     Ok(())
 }
 
@@ -440,6 +492,7 @@ fn a_question_of_the_window_is_seen() -> Outcome {
     // A key that was meant for the gallery is no answer.
     hall.stage.cx.simulate_keystrokes("enter");
     assert!(hall.bounds("remote-question").is_some());
+    hall.wait(CALM);
     hall.click("remote-answer-no")?;
     let no = ClientControl::Clipboard { id: 4, text: None };
     assert_eq!(hall.stage.said()?, no);

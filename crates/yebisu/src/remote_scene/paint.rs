@@ -4,9 +4,13 @@
 //! order of its own and sorts them by kind within it, so each group of the
 //! frame gets a layer as large as the picture: layers that overlap are drawn
 //! one after the other, and within a group GPUI's sorting is the host's.
+//!
+//! Nothing is painted here that is still to be made on a worker (`textures.rs`),
+//! and nothing above what one picture may cost (`spend.rs`).
 use super::{
     gradient,
-    textures::{Posed, Store},
+    spend::{overlap, seen},
+    textures::{Store, Turn, Turned},
 };
 use gpui::{
     BorderStyle, Bounds, BoxShadow, ColorSpace, ContentMask, Corners, Edges, Hsla, PaintQuad,
@@ -52,12 +56,14 @@ pub(super) fn paint(
     window: &mut Window,
 ) -> usize {
     let whole = bounds_of(place.bounds);
+    store.spend.begin_window(scene);
     let mut painter = Painter {
         store,
         scene,
         epoch,
         origin: whole.origin,
         unit: place.per_pixel(),
+        has_outlines: None,
         omitted: 0,
     };
     // Under a layer of its own, as everything of the host's window is on black.
@@ -67,7 +73,10 @@ pub(super) fn paint(
     let mut rest = scene.ops.as_slice();
     while !rest.is_empty() {
         let next = rest.iter().skip(1).position(|op| op.group);
+        // What is above the number of layers shares the last one.
+        let next = next.filter(|_| painter.store.spend.group());
         let (group, after) = rest.split_at(next.map_or(rest.len(), |at| at + 1));
+        painter.has_outlines = None;
         window.paint_layer(whole, |window| {
             for op in group {
                 painter.paint(op, window);
@@ -85,6 +94,8 @@ struct Painter<'a> {
     origin: Point<Pixels>,
     /// Points per device pixel of the picture.
     unit: f32,
+    /// Whether the group in hand may have outlines, once it has one.
+    has_outlines: Option<bool>,
     omitted: usize,
 }
 
@@ -121,6 +132,10 @@ impl Painter<'_> {
 
     fn paint(&mut self, op: &Op, window: &mut Window) {
         if op.clip.is_empty() {
+            return;
+        }
+        if !self.store.spend.pixels(seen(&op.paint, op.clip)) {
+            self.omitted += 1;
             return;
         }
         let mask = ContentMask {
@@ -180,19 +195,36 @@ impl Painter<'_> {
                 y,
                 background,
             } => {
-                let shape = self.scene.paths.get(&path)?.clone();
-                let built = self.store.outline(self.epoch, path, &shape, self.unit)?;
-                let mut built = Arc::unwrap_or_clone(built);
-                let by = self.at(x as f32, y as f32);
-                built.bounds.origin += by;
-                for vertex in &mut built.vertices {
-                    vertex.xy_position += by;
-                }
-                let [left, top, width, height] = shape.bounds();
+                let [left, top, width, height] = self.scene.paths.get(&path)?.bounds();
                 let whole = [left + x as f32, top + y as f32, width, height];
-                let painted = self.pixels(built.bounds.intersect(&window.content_mask().bounds));
+                let built = self.store.outline(self.epoch, path)?;
+                // It was built at the picture's own scale, which is not the one of
+                // a picture that is shown at another size for a moment.
+                let stretch = self.unit * self.scene.scale;
+                let by = self.at(x as f32, y as f32);
+                let mut bounds = built.bounds.map(|side| side * stretch);
+                bounds.origin += by;
+                let visible = bounds.intersect(&window.content_mask().bounds);
+                if visible.is_empty() {
+                    return Some(());
+                }
+                let painted = self.pixels(visible);
+                let [_, _, wide, high] = painted;
+                if !*self
+                    .has_outlines
+                    .get_or_insert_with(|| self.store.spend.outline_group())
+                    || !self.store.spend.pixels((wide * high).ceil() as u64)
+                    || !self.store.spend.vertices(built.vertices.len())
+                {
+                    return None;
+                }
+                let mut outline = Arc::unwrap_or_clone(built);
+                outline.bounds = bounds;
+                for vertex in &mut outline.vertices {
+                    vertex.xy_position = vertex.xy_position.map(|side| side * stretch) + by;
+                }
                 let background = self.background(background, Some((whole, painted)));
-                window.paint_path(built, background);
+                window.paint_path(outline, background);
             }
             Paint::Line {
                 x,
@@ -230,14 +262,21 @@ impl Painter<'_> {
                 matrix: Some(matrix),
             } => {
                 let pixels = self.scene.tiles.get(&tile)?;
-                let turned = (rect, &matrix, clip);
-                let Posed { image, part } =
-                    self.store.posed(self.epoch, tile, pixels, ink, turned)?;
+                let turn = Turn {
+                    rect,
+                    matrix,
+                    clip,
+                    color: ink,
+                };
+                let Turned { image, part } = self.store.turned(self.epoch, tile, pixels, turn)?;
                 let part = Rect {
                     x: part.x.saturating_add(rect.x),
                     y: part.y.saturating_add(rect.y),
                     ..part
                 };
+                if !self.store.spend.pixels(overlap(part, clip)) {
+                    return None;
+                }
                 let bounds = self.bounds(part, 0.0);
                 let square = Corners::default();
                 let painted = window.paint_image(bounds, bounds, square, image, 0, false);

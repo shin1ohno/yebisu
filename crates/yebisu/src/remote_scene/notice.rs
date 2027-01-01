@@ -1,14 +1,21 @@
 //! What the person has to know or decide: the state of a link that shows no live
 //! picture, and questions of the host. Texts of the host are shown as plain
-//! text, cut short, and named as the host's.
+//! text, cut short, and named as the host's. How a question is asked and when an
+//! answer counts is one rule for all of them (`question.rs`).
+#[cfg(feature = "gallery-list")]
+pub(crate) use super::address::is_unseen;
+pub(crate) use super::address::{Address, reorders};
 use super::{RemoteSurface, SurfaceEvent, sent};
-use crate::shell::{
-    style::{color, metric, radius, shadow, text, weight},
-    text_size::TextPoints as _,
+use crate::{
+    question::Asks,
+    shell::{
+        style::{color, metric, radius, shadow, text, weight},
+        text_size::TextPoints as _,
+    },
 };
 use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled as _,
-    Window, div, prelude::*, px, rgb,
+    AnyElement, ClipboardItem, Context, HighlightStyle, IntoElement, KeyDownEvent, ParentElement,
+    SharedString, Styled as _, StyledText, Window, div, prelude::*, px, rgb,
 };
 use std::collections::VecDeque;
 use yebisu_scene_client::{Event, Status, Uplink};
@@ -19,20 +26,16 @@ const MAX_QUESTIONS: usize = 4;
 /// Characters of one text of the host.
 const MAX_TEXT: usize = 400;
 const WIDTH: f32 = 420.0;
+/// A long address scrolls in this height.
+const ADDRESS: f32 = 132.0;
 const RETRY: &str = "Try Again";
 const CLOSE: &str = "Close";
 
 /// The host asks, the person answers.
 #[derive(Clone, Debug)]
 enum Question {
-    /// Only https; anything else is never offered.
-    OpenUrl {
-        url: String,
-    },
-    ReadClipboard {
-        id: u32,
-        from: Uplink,
-    },
+    OpenUrl(Address),
+    ReadClipboard { id: u32, from: Uplink },
 }
 
 #[derive(Debug, Default)]
@@ -40,22 +43,32 @@ pub(super) struct Notice {
     questions: VecDeque<Question>,
     /// The host's own words about why it ends, or shows nothing new.
     pub(super) said: Option<String>,
-    /// The picture that was in front when it said them.
+    /// The newest picture that had come when it said them.
     pub(super) said_over: Option<(u32, u32)>,
 }
 
 impl Notice {
-    /// Whether something waits for an answer: the picture then takes no input.
+    /// Whether something waits for an answer. It may still wait for a finger to
+    /// lift before it comes up.
     pub(super) fn asks(&self) -> bool {
         !self.questions.is_empty()
     }
 
-    /// Takes questions off the screen that nobody waits for any more.
-    pub(super) fn forget_closed(&mut self) {
-        self.questions.retain(|question| match question {
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> usize {
+        self.questions.len()
+    }
+
+    /// Forgets questions that nobody waits for any more. True when the first one
+    /// was among them.
+    fn forget_closed(&mut self) -> bool {
+        let waits = |question: &Question| match question {
             Question::ReadClipboard { from, .. } => from.is_open(),
-            Question::OpenUrl { .. } => true,
-        });
+            Question::OpenUrl(_) => true,
+        };
+        let is_gone = self.questions.front().is_some_and(|first| !waits(first));
+        self.questions.retain(waits);
+        is_gone
     }
 
     fn ask(&mut self, question: Question) -> Result<(), Question> {
@@ -65,16 +78,6 @@ impl Notice {
         self.questions.push_back(question);
         Ok(())
     }
-}
-
-/// Reorders the letters around it: an address could look like another one.
-pub(crate) fn reorders(c: char) -> bool {
-    matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
-/// Takes no place, so nobody sees that it is there.
-pub(crate) fn is_unseen(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
 }
 
 /// A text of the host for one line or a short paragraph.
@@ -93,12 +96,27 @@ pub(crate) fn shortened(text: &str) -> String {
     short.trim().to_owned()
 }
 
-/// Whether a link of the host may be offered at all: the person decides from
-/// what the card shows, so all of it has to be seen as it is.
-pub(crate) fn is_web(url: &str) -> bool {
-    let rest = url.strip_prefix("https://");
-    let odd = |c: char| c.is_control() || c.is_whitespace() || reorders(c) || is_unseen(c);
-    rest.is_some_and(|rest| !rest.is_empty()) && !url.chars().any(odd)
+/// A text of the host among yebisu's own notices. yebisu's name of the host comes
+/// first, where no text of the host can push it away.
+pub(crate) fn said_by(host: &str, words: &str) -> String {
+    format!("{host}: {}", shortened(words))
+}
+
+impl Asks for RemoteSurface {
+    fn gate(&mut self) -> &mut crate::question::Gate {
+        &mut self.gate
+    }
+
+    /// A sheet of yebisu above the surface has the focus.
+    fn is_on_top(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.focus.contains_focused(window, cx)
+            || self.focus.is_focused(window)
+            || self.gallery_has_focus(window, cx)
+    }
+
+    fn fingers_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_next(window, cx);
+    }
 }
 
 impl RemoteSurface {
@@ -114,7 +132,7 @@ impl RemoteSurface {
             }
             HostControl::Error { text } => {
                 self.notice.said = Some(shortened(&text)).filter(|text| !text.is_empty());
-                self.notice.said_over = self.picture();
+                self.notice.said_over = self.newest;
                 return;
             }
             HostControl::ClipboardWrite { text } => {
@@ -124,17 +142,20 @@ impl RemoteSurface {
             HostControl::Notify { title, body, .. } => {
                 let words = [shortened(&title), shortened(&body)];
                 let words: Vec<_> = words.into_iter().filter(|text| !text.is_empty()).collect();
-                cx.emit(SurfaceEvent::Notice(words.join(": ")));
+                let words = said_by(&self.host, &words.join(": "));
+                cx.emit(SurfaceEvent::Notice(words));
                 return;
             }
-            HostControl::OpenUrl { url } if is_web(&url) => {
-                self.notice.ask(Question::OpenUrl { url })
-            }
-            HostControl::OpenUrl { .. } => {
-                cx.emit(SurfaceEvent::Notice(
-                    "The host's window wanted to open a link that is not https.".into(),
-                ));
-                return;
+            HostControl::OpenUrl { url } => {
+                let Some(address) = Address::new(&url) else {
+                    cx.emit(SurfaceEvent::Notice(format!(
+                        "{} wanted to open a link. yebisu opens only https, without a user name \
+                         in the address, and only what is short enough to be read.",
+                        self.host
+                    )));
+                    return;
+                };
+                self.notice.ask(Question::OpenUrl(address))
             }
             HostControl::ClipboardRead { id } => self.notice.ask(Question::ReadClipboard {
                 id,
@@ -143,10 +164,10 @@ impl RemoteSurface {
             HostControl::Pick { id, .. } => {
                 // It would wait for ever otherwise.
                 sent(event.from.send(ClientControl::Picked { id, paths: None }));
-                cx.emit(SurfaceEvent::Notice(
-                    "The host's window asked for a file. yebisu cannot choose files there yet."
-                        .into(),
-                ));
+                cx.emit(SurfaceEvent::Notice(format!(
+                    "{} asked for a file. yebisu cannot choose files there yet.",
+                    self.host
+                )));
                 return;
             }
             // Nothing to show for them yet (docs/remote-scene.md).
@@ -155,25 +176,48 @@ impl RemoteSurface {
         if let Err(question) = asked {
             answer(&question, false, cx);
         }
-        self.let_go(cx);
+        self.ask_next(window, cx);
+    }
+
+    /// Brings the first question up once no finger is down, and takes one off the
+    /// screen that nobody waits for any more. While one is there the picture takes
+    /// no input.
+    pub(super) fn ask_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.notice.forget_closed() {
+            self.gate.close();
+        }
+        if self.notice.asks() && !self.gate.is_open() && self.gate.open() {
+            self.let_go(cx);
+        }
+        self.cover_gallery(self.gate.is_open(), cx);
         self.follow_keyboard(window);
     }
 
-    /// Yes or no to the first question.
-    pub(super) fn answer(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// The person pressed a button of the question, or a key.
+    fn answered(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.gate.close();
         if let Some(question) = self.notice.questions.pop_front() {
             answer(&question, yes, cx);
         }
-        self.follow_keyboard(window);
+        self.ask_next(window, cx);
         cx.notify();
     }
 
-    /// Return and Escape, while a question has the keyboard.
-    pub(super) fn notice_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match key {
-            "enter" => self.answer(true, window, cx),
-            "escape" => self.answer(false, window, cx),
-            _ => {}
+    fn press_answer(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gate.takes_press(cx.background_executor().now()) {
+            self.answered(yes, window, cx);
+        }
+    }
+
+    /// The keys while a question is there.
+    pub(super) fn notice_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.gate.is_refused_by(event, cx) {
+            self.answered(false, window, cx);
         }
     }
 
@@ -214,8 +258,9 @@ impl RemoteSurface {
     }
 
     pub(super) fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let card = if let Some(question) = self.notice.questions.front() {
-            question_card(question, cx)
+        let question = self.notice.questions.front();
+        let card = if let Some(question) = question.filter(|_| self.gate.is_open()) {
+            self.question_card(question, cx)
         } else if self.gallery_is_shown() {
             // The gallery says it in its own place.
             return None;
@@ -236,6 +281,39 @@ impl RemoteSurface {
                 .child(card)
                 .into_any_element(),
         )
+    }
+
+    fn question_card(&self, question: &Question, cx: &mut Context<Self>) -> AnyElement {
+        let host = &self.host;
+        let (words, detail, yes, no) = match question {
+            Question::OpenUrl(address) => (
+                format!("{host} wants to open a link."),
+                Some(address_lines(address)),
+                "Open",
+                "Cancel",
+            ),
+            Question::ReadClipboard { .. } => (
+                format!("A program on {host} wants to read this iPad's clipboard."),
+                None,
+                "Allow Once",
+                "Don't Allow",
+            ),
+        };
+        let is_on = self.gate.is_calm(cx.background_executor().now());
+        let button = |id, label, yes| {
+            crate::settings_sheet::button(id, label, is_on).on_click(
+                cx.listener(move |this, _, window, cx| this.press_answer(yes, window, cx)),
+            )
+        };
+        card("remote-question")
+            .child(div().font_weight(weight::SEMIBOLD).child(words))
+            .children(detail)
+            .child(
+                buttons()
+                    .child(button("remote-answer-no", no, false).font_weight(weight::SEMIBOLD))
+                    .child(button("remote-answer-yes", yes, true)),
+            )
+            .into_any_element()
     }
 
     fn trouble_card(&self, words: SharedString, again: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -266,8 +344,8 @@ impl RemoteSurface {
 
 fn answer(question: &Question, yes: bool, cx: &mut Context<RemoteSurface>) {
     match question {
-        Question::OpenUrl { url } if yes => cx.open_url(url),
-        Question::OpenUrl { .. } => {}
+        Question::OpenUrl(address) if yes => cx.open_url(address.whole()),
+        Question::OpenUrl(_) => {}
         Question::ReadClipboard { id, from } => {
             let text = yes.then(|| cx.read_from_clipboard()?.text());
             // Allowed but empty is an answer too: there is no text.
@@ -277,35 +355,35 @@ fn answer(question: &Question, yes: bool, cx: &mut Context<RemoteSurface>) {
     }
 }
 
-fn question_card(question: &Question, cx: &mut Context<RemoteSurface>) -> AnyElement {
-    let (words, detail, yes, no) = match question {
-        Question::OpenUrl { url } => (
-            "The host's window wants to open a link.",
-            Some(shortened(url)),
-            "Open",
-            "Cancel",
-        ),
-        Question::ReadClipboard { .. } => (
-            "A program on the host wants to read this iPad's clipboard.",
-            None,
-            "Allow Once",
-            "Don't Allow",
-        ),
+/// The site for itself, its registered end bright, and below it all that is
+/// opened.
+fn address_lines(address: &Address) -> AnyElement {
+    let bright = HighlightStyle {
+        color: Some(rgb(color::TEXT).into()),
+        font_weight: Some(weight::SEMIBOLD),
+        ..HighlightStyle::default()
     };
-    card("remote-question")
-        .child(div().font_weight(weight::SEMIBOLD).child(words))
-        .children(detail.map(|detail| div().text_color(rgb(color::MUTED)).child(detail)))
+    let site = StyledText::new(address.site().to_owned())
+        .with_highlights([(address.registered(), bright)]);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(metric::INLINE_GAP))
+        .text_color(rgb(color::MUTED))
         .child(
-            buttons()
-                .child(
-                    crate::settings_sheet::button("remote-answer-no", no, true).on_click(
-                        cx.listener(|this, _, window, cx| this.answer(false, window, cx)),
-                    ),
-                )
-                .child(
-                    crate::settings_sheet::button("remote-answer-yes", yes, true)
-                        .on_click(cx.listener(|this, _, window, cx| this.answer(true, window, cx))),
-                ),
+            div()
+                .id("remote-question-site")
+                .debug_selector(|| "remote-question-site".into())
+                .child(site),
+        )
+        .child(
+            div()
+                .id("remote-question-address")
+                .debug_selector(|| "remote-question-address".into())
+                .max_h(px(ADDRESS))
+                .overflow_y_scroll()
+                .text_points(text::SECONDARY)
+                .child(address.whole().to_owned()),
         )
         .into_any_element()
 }

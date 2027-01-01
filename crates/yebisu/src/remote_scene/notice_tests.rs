@@ -12,25 +12,12 @@ fn texts_of_the_host_are_cleaned_and_cut() {
     assert!(long.ends_with("あ…"));
 }
 
+/// Where the host's words begin, and that no others come before them.
 #[test]
-fn only_plain_https_links_are_offered() {
-    for url in ["https://example.com", "https://example.com/a?b=c#d"] {
-        assert!(is_web(url), "{url}");
-    }
-    for url in [
-        "",
-        "https://",
-        "http://example.com",
-        "HTTPS://example.com",
-        " https://example.com",
-        "https://example.com/\u{202e}moc.live",
-        "https://exam\u{200b}ple.com",
-        "https://example.com/a b",
-        "javascript:alert(1)//https://",
-        "herdr://open",
-    ] {
-        assert!(!is_web(url), "{url}");
-    }
+fn a_text_among_the_notices_begins_with_the_hosts_name() {
+    assert_eq!(said_by("a mini", "Build:\n done"), "a mini: Build:  done");
+    let long = said_by("a mini", &"b".repeat(MAX_TEXT * 2));
+    assert!(long.starts_with("a mini: b") && long.ends_with('…'));
 }
 
 #[test]
@@ -38,13 +25,14 @@ fn only_so_many_questions_wait() {
     let mut notice = Notice::default();
     assert!(!notice.asks());
     for number in 0..MAX_QUESTIONS {
-        let url = format!("https://example.com/{number}");
-        assert!(notice.ask(Question::OpenUrl { url }).is_ok());
+        let text = format!("https://example.com/{number}");
+        let address = Address::new(&text).map(Question::OpenUrl);
+        assert!(address.is_some_and(|question| notice.ask(question).is_ok()));
     }
-    let url = "https://example.com/one-more".to_owned();
-    assert!(notice.ask(Question::OpenUrl { url }).is_err());
+    let more = Address::new("https://example.com/one-more").map(Question::OpenUrl);
+    assert!(more.is_some_and(|question| notice.ask(question).is_err()));
     assert_eq!(notice.questions.len(), MAX_QUESTIONS);
     // A link can be opened after its connection has gone.
-    notice.forget_closed();
+    assert!(!notice.forget_closed());
     assert!(notice.asks());
 }

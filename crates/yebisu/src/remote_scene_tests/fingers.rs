@@ -141,8 +141,8 @@ fn a_finger_on_a_divider_drags_it() -> Outcome {
     assert_eq!(stage.said()?, release(950.0, 200.0, 1, NO_MODS));
     stage.silence()?;
 
-    // A finger that stays is a tap, also a double one, and one that is taken
-    // away in the middle of a drag lets go where it was.
+    // A finger that stays is a tap, also a double one, and one that iPadOS takes
+    // away in the middle of a drag drops nothing.
     stage.tap(403.0, 100.0);
     stage.wait(Duration::from_millis(100));
     stage.tap(403.0, 100.0);
@@ -159,7 +159,7 @@ fn a_finger_on_a_divider_drags_it() -> Outcome {
     let wanted = [
         press(403.0, 100.0, 1, NO_MODS),
         moved(420.0),
-        release(420.0, 200.0, 1, NO_MODS),
+        ClientControl::Leave { win: 1 },
     ];
     hears(&mut stage, &wanted)
 }

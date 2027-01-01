@@ -121,6 +121,19 @@ impl RemoteSurface {
         true
     }
 
+    pub(super) fn gallery_has_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
+        let open = self.gallery.open.as_ref().filter(|_| self.gallery.is_shown);
+        open.is_some_and(|open| open.gallery.read(cx).has_focus(window, cx))
+    }
+
+    /// A question of the host lies over it, or does no longer.
+    pub(super) fn cover_gallery(&self, is_covered: bool, cx: &mut Context<Self>) {
+        if let Some(open) = &self.gallery.open {
+            open.gallery
+                .update(cx, |gallery, cx| gallery.cover(is_covered, cx));
+        }
+    }
+
     pub(super) fn close_gallery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.gallery.is_shown = false;
         if let Some(open) = self.gallery.open.take() {
@@ -165,5 +178,9 @@ impl RemoteSurface {
 impl RemoteSurface {
     pub(crate) fn gallery(&self) -> Option<&Entity<Gallery>> {
         self.gallery.open.as_ref().map(|open| &open.gallery)
+    }
+
+    pub(crate) fn gallery_is_covered(&self) -> bool {
+        self.gallery.is_shown && self.gate.is_open()
     }
 }

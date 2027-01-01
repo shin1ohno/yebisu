@@ -5,6 +5,7 @@ use super::{
     support::{self, Outcome},
 };
 use crate::{
+    question::CALM,
     remote_scene::{Around, Dial, RemoteSurface, SurfaceEvent, dial::fault_of},
     shell::style::tint,
 };
@@ -42,6 +43,29 @@ fn dimmed(stage: &mut Stage) -> bool {
     quads
         .iter()
         .any(|quad| quad.background.as_solid() == Some(scrim))
+}
+
+/// The bar says whose window this is, whatever title the host gives it.
+#[test]
+fn no_title_pushes_the_name_of_the_host_out_of_the_bar() -> Outcome {
+    let mut app = app();
+    let mut stage = Stage::new(&mut app)?;
+    let name = stage.cx.debug_bounds("remote-host").ok_or("no name")?;
+    for title in ["", "Terminal", &"Terminal · another host ".repeat(40)] {
+        let title = title.to_owned();
+        let named = HostControl::Window {
+            win: 1,
+            title: title.clone(),
+            main: true,
+        };
+        stage.host.say(&named)?;
+        stage.until("the title", |this| this.screen.title() == Some(&title))?;
+        stage.cx.run_until_parked();
+        assert_eq!(stage.cx.debug_bounds("remote-host"), Some(name), "{title}");
+        let words = stage.cx.debug_bounds("remote-title").ok_or("no title")?;
+        assert!(words.left() > name.right());
+    }
+    Ok(())
 }
 
 #[test]
@@ -164,6 +188,27 @@ fn off_the_screen_the_host_knows_that_nobody_looks() -> Outcome {
     stage.act(|this, _, cx| this.return_to_screen(cx));
     stage.silence()?;
 
+    // Another window comes to the front meanwhile, and goes again. The host is
+    // told once about all of them.
+    stage.act(|this, _, cx| this.leave_screen(true, cx));
+    assert!(matches!(
+        stage.said()?,
+        ClientControl::Visible { on: false, .. }
+    ));
+    stage.host.open(2, true)?;
+    stage.show(2, 2, Notes::default())?;
+    stage.host.say(&HostControl::Closed { win: 1 })?;
+    stage.host.say(&HostControl::Closed { win: 2 })?;
+    stage.host.open(3, true)?;
+    stage.until("the last one", |this| {
+        !this.screen.is_live() && this.screen.windows().len() == 1
+    })?;
+    // It has no picture, and would get none if the host went on thinking so.
+    stage.act(|this, _, cx| this.return_to_screen(cx));
+    assert_eq!(stage.said()?, ClientControl::Visible { win: 3, on: true });
+    stage.silence()?;
+    stage.show(3, 4, Notes::default())?;
+
     // For longer: the link ends, and a new one starts on the return.
     stage.act(|this, _, cx| this.leave_screen(false, cx));
     stage.until("the pause", |this| this.status == Status::Paused)?;
@@ -175,9 +220,12 @@ fn off_the_screen_the_host_knows_that_nobody_looks() -> Outcome {
     stage.show(1, 5, Notes::default())
 }
 
+/// Asks, and gives the person the time to read it.
 fn ask(stage: &mut Stage, control: HostControl) -> Outcome {
     stage.host.say(&control)?;
-    stage.until("the question", |this| this.notice.asks())
+    stage.until("the question", |this| this.gate.is_open())?;
+    stage.wait(CALM);
+    Ok(())
 }
 
 fn click(stage: &mut Stage, name: &'static str) -> Outcome {
@@ -260,10 +308,10 @@ fn links_are_shown_first_and_only_https() -> Outcome {
     stage.cx.simulate_keystrokes("escape");
     assert!(stage.cx.cx.opened_url().is_none());
     ask(&mut stage, open("https://example.com/b"))?;
-    stage.cx.simulate_keystrokes("enter");
+    click(&mut stage, "remote-answer-yes")?;
     let opened = stage.cx.cx.opened_url();
     assert_eq!(opened.as_deref(), Some("https://example.com/b"));
-    // Neither key went to the host.
+    // The key did not go to the host.
     stage.silence()
 }
 
@@ -288,7 +336,7 @@ fn what_yebisu_cannot_do_yet_is_answered_and_said() -> Outcome {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(stage.said()?, ClientControl::Picked { id: 8, paths: None });
-    let notice = SurfaceEvent::Notice("Build: done".to_owned());
+    let notice = SurfaceEvent::Notice("a host: Build: done".to_owned());
     assert_eq!(events.borrow().last(), Some(&notice));
     Ok(())
 }

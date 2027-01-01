@@ -19,6 +19,12 @@ impl RemoteSurface {
         false
     }
 
+    pub(super) const fn gallery_has_focus(&self, _: &Window, _: &Context<Self>) -> bool {
+        false
+    }
+
+    pub(super) const fn cover_gallery(&self, _: bool, _: &Context<Self>) {}
+
     pub(super) const fn close_gallery(&self, _: &Window, _: &Context<Self>) {}
 
     pub(super) const fn gallery_button(&self, _: &Context<Self>) -> Option<AnyElement> {

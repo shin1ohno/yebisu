@@ -8,8 +8,10 @@ mod gallery;
 mod host;
 mod ime;
 mod keyboard;
+mod kitchen;
 mod link;
 mod pointer;
+mod questions;
 /// A surface in a window, and its host.
 pub(crate) mod stage;
 /// The stand-in host of the client's own tests, and recorded frames.

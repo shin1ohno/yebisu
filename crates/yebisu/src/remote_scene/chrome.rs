@@ -9,7 +9,7 @@ use crate::shell::{
 use gpui::{
     AnyElement, Context, DispatchPhase, Div, HitboxBehavior, IntoElement, MouseButton,
     ParentElement, Role, SharedString, Stateful, Styled as _, TouchDragEvent, TouchPhase, Window,
-    canvas, div, prelude::*, px, rgb,
+    canvas, div, prelude::*, px, relative, rgb,
 };
 use yebisu_scene_client::{Latch, Modifier, RowKey, Status};
 
@@ -126,12 +126,9 @@ impl RemoteSurface {
     pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let around = self.around;
         let (word, dot) = self.state_word();
-        // The host's words, so cut and cleaned.
+        // The host's words, so cut and cleaned, and after yebisu's own name of the
+        // host: that is the only sign of whose window this is.
         let title = self.screen.title().map(super::notice::shortened);
-        let title: SharedString = match title.filter(|title| !title.is_empty()) {
-            Some(title) => format!("{title} · {}", self.host).into(),
-            None => self.host.clone(),
-        };
         div()
             .id("remote-bar")
             .debug_selector(|| "remote-bar".into())
@@ -163,12 +160,23 @@ impl RemoteSurface {
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .debug_selector(|| "remote-host".into())
+                    .flex_shrink_0()
+                    .max_w(relative(0.5))
                     .truncate()
                     .text_points(text::NAME)
                     .font_weight(weight::SEMIBOLD)
-                    .child(title),
+                    .child(self.host.clone()),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "remote-title".into())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_points(text::SECONDARY)
+                    .text_color(rgb(color::MUTED))
+                    .children(title),
             )
             .child(
                 div()

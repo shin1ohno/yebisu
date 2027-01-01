@@ -272,6 +272,8 @@ UNRELATED = {
     "palette": "the hosted edit-menu checks do not open the palette; its Simulator checks are local gates in docs",
     "p11_observer": "outside the checks: P11 responder observer, called from app.rs and terminal_controls.rs callbacks",
     "p15_settings_view": "unreferenced",
+    "question": "when an answer to a question of a host counts, in a remote window (remote_scene/notice.rs) and its gallery; "
+                "no check opens one",
     "reconnect": "outside the checks: reconnect policy, called from terminal_view.rs",
     "remote_scene": "outside the checks: a host's window in place of the terminal (shell/remote_window.rs, which the pattern "
                     "matches); a Simulator launch opens one only with YEBISU_REMOTE_SCENE_QA, which no edit-menu check sets",

@@ -22,6 +22,7 @@ use yebisu_scene_client::{
 };
 use yebisu_scene_wire::{ClientControl, Viewport};
 
+mod address;
 mod chrome;
 pub(crate) mod command;
 #[cfg(any(target_os = "ios", test))]
@@ -31,6 +32,8 @@ mod gallery;
 mod gradient;
 mod ime;
 mod keys;
+mod kitchen;
+mod make;
 #[cfg(not(feature = "gallery-list"))]
 mod no_gallery;
 pub(crate) mod notice;
@@ -38,9 +41,13 @@ mod paint;
 mod pointer;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod replay;
+mod spend;
 mod textures;
 
-use crate::shell::style::{color, tint};
+use crate::{
+    question::{self, Gate},
+    shell::style::{color, tint},
+};
 
 /// How long a size must stay the same before the host is asked for it.
 const CALM: Duration = Duration::from_millis(150);
@@ -104,8 +111,10 @@ pub(crate) struct RemoteSurface {
     broken: bool,
     /// The app is off the screen: do not dial.
     paused: bool,
-    /// The host was told that nobody looks.
+    /// Nobody looks, though the connection stands.
     hidden: bool,
+    /// What the host was told about that last, and over which connection.
+    sight: (u64, bool),
 
     around: Around,
     fit: Option<Fit>,
@@ -117,6 +126,10 @@ pub(crate) struct RemoteSurface {
 
     status: Status,
     screen: Screen,
+    /// The newest picture that has come, by epoch and number; it may still be in
+    /// the kitchen.
+    newest: Option<(u32, u32)>,
+    kitchen: kitchen::Kitchen,
     cursor: CursorStyle,
     store: textures::Store,
     /// Operations of the last picture that could not be painted.
@@ -135,6 +148,8 @@ pub(crate) struct RemoteSurface {
     pointer: pointer::Pointer,
     ime: ime::Composition,
     notice: notice::Notice,
+    /// For the questions in `notice`.
+    gate: Gate,
     #[cfg(feature = "gallery-list")]
     gallery: gallery::Slot,
 }
@@ -164,6 +179,7 @@ impl RemoteSurface {
             broken: false,
             paused: false,
             hidden: false,
+            sight: (0, true),
             around: Around::default(),
             fit: None,
             fixed: None,
@@ -172,6 +188,8 @@ impl RemoteSurface {
             size_timer: None,
             status: Status::default(),
             screen: Screen::default(),
+            newest: None,
+            kitchen: kitchen::Kitchen::default(),
             cursor: CursorStyle::default(),
             store: textures::Store::default(),
             omitted: 0,
@@ -184,6 +202,7 @@ impl RemoteSurface {
             pointer: pointer::Pointer::default(),
             ime: ime::Composition::default(),
             notice: notice::Notice::default(),
+            gate: Gate::default(),
             #[cfg(feature = "gallery-list")]
             gallery: gallery::Slot::default(),
         }
@@ -307,22 +326,41 @@ impl RemoteSurface {
         let Some(link) = &self.link else {
             return;
         };
-        let news = link.take();
+        let mut news = link.take();
         if news.status.is_connected() && !self.status.is_connected() {
             // The host answers again; what it said at its last end is over.
             self.notice.said = None;
         }
         self.status = news.status;
         self.cursor = pointer::cursor(news.cursor.as_deref());
+        let pictures = std::mem::take(&mut news.frames);
+        let newest = pictures
+            .iter()
+            .map(|shown| (shown.epoch(), shown.frame().id));
+        self.newest = self.newest.max(newest.max());
         let events = self.screen.update(news);
-        if self.screen.is_live() && self.notice.said_over != self.picture() {
-            // The host goes on after its words.
-            self.notice.said = None;
-        }
+        self.serve(pictures, window, cx);
+        self.tell_sight();
+        self.forget_words();
         for event in events {
             self.hear(event, window, cx);
         }
-        self.notice.forget_closed();
+        self.look(window, cx);
+    }
+
+    /// The host goes on after its words: a picture is shown that came later.
+    fn forget_words(&mut self) {
+        let layers = self.screen.layers().iter();
+        let shown = layers.map(|shown| (shown.epoch(), shown.frame().id)).max();
+        if self.screen.is_live() && shown > self.notice.said_over {
+            self.notice.said = None;
+        }
+    }
+
+    /// Everything that depends on which pictures are on the screen.
+    fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_words();
+        self.ask_next(window, cx);
         self.follow_front(window, cx);
         self.gallery_follows(cx);
         cx.notify();
@@ -354,7 +392,7 @@ impl RemoteSurface {
 
     /// Whether typed text goes to the host now.
     fn takes_text(&self) -> bool {
-        self.keys.wants_keyboard() && !self.notice.asks() && !self.gallery_is_shown()
+        self.keys.wants_keyboard() && !self.gate.is_open() && !self.gallery_is_shown()
     }
 
     /// Asks for the software keyboard when it is wanted anew. It goes by itself
@@ -384,7 +422,7 @@ impl RemoteSurface {
         self.let_go(cx);
         if held {
             self.hidden = true;
-            self.show(false);
+            self.tell_sight();
             return;
         }
         self.paused = true;
@@ -398,27 +436,41 @@ impl RemoteSurface {
         if let Some(link) = &self.link {
             link.resume();
         }
-        if std::mem::take(&mut self.hidden) {
-            self.show(true);
-        }
+        self.hidden = false;
+        self.tell_sight();
+        // A card that was under something of the system has to be read anew, and
+        // no finger is left of those that were down.
+        self.gate.start_over();
+        self.gate.lose_press();
         cx.notify();
     }
 
-    fn show(&self, on: bool) {
-        for shown in self
-            .screen
-            .layers()
-            .iter()
-            .filter(|_| self.screen.is_live())
-        {
-            let win = shown.window();
-            sent(shown.uplink().send(ClientControl::Visible { win, on }));
+    /// Tells the host whether somebody looks, if it believes something else. That
+    /// is about the connection: the windows in front can be others by now, or
+    /// none may have a picture, and a host that still thinks that nobody looks
+    /// paints nothing.
+    fn tell_sight(&mut self) {
+        let Some(uplink) = self.link.as_ref().and_then(Link::uplink) else {
+            return;
+        };
+        let connection = uplink.connection();
+        // A new one begins with somebody who looks.
+        let told = self.sight.0 != connection || self.sight.1;
+        let on = !self.hidden;
+        // The message names a window, so it waits until there is one.
+        let windows = Some(self.screen.windows());
+        let windows = windows.filter(|_| self.screen.connection() == connection);
+        if let Some(front) = windows.and_then(<[_]>::last).filter(|_| told != on) {
+            let win = front.win;
+            sent(uplink.send(ClientControl::Visible { win, on }));
+            self.sight = (connection, on);
         }
     }
 
     /// Nothing stays pressed: another sheet has the keys, or the app is no
     /// longer in front and will not hear a finger lift.
     pub(crate) fn let_go(&mut self, cx: &mut Context<Self>) {
+        self.gate.start_over();
         self.release_pointer();
         self.release_keys();
         self.watch_repeat(cx);
@@ -431,15 +483,10 @@ impl RemoteSurface {
         self.let_go(cx);
         self.listening = None;
         self.link = None;
+        self.kitchen = kitchen::Kitchen::default();
         self.store.clear(window);
         self.close_gallery(window, cx);
         crate::qa_ax::report("remote", || serde_json::Value::Null);
-    }
-
-    /// Which picture is in front.
-    fn picture(&self) -> Option<(u32, u32)> {
-        let front = self.screen.layers().last()?;
-        Some((front.epoch(), front.frame().id))
     }
 
     /// The picture is a memory: the link is lost, or the host has said that it
@@ -591,6 +638,7 @@ impl Render for RemoteSurface {
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+            .child(question::ear(&cx.entity()))
             .child(behind)
             .child(self.render_bar(cx))
             .children(self.render_key_row(window, cx))

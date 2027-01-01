@@ -2,11 +2,14 @@
 //! by hand on the other. What the rules decide is tested beside them (`model`,
 //! `shelf`, `picture`).
 use super::*;
-use crate::remote_scene::{
-    SurfaceEvent,
-    tests::{
-        stage::{Stage, WINDOW, app, network, regions},
-        support::{self, Outcome},
+use crate::{
+    question::CALM,
+    remote_scene::{
+        SurfaceEvent,
+        tests::{
+            stage::{Stage, WINDOW, app, network, regions},
+            support::{self, Outcome},
+        },
     },
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -17,6 +20,7 @@ use std::{
     io::Cursor,
     rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 use yebisu_scene_client::{Fault, Insets};
 use yebisu_scene_wire::{GalleryAsk, GalleryFacts, GalleryItem, GalleryKind, GalleryTool, Notes};

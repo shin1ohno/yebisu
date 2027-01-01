@@ -43,6 +43,9 @@ yebisu-et = { path = "../yebisu-et" }
 # Remote windows (remote_scene.rs, docs/remote-scene.md): the link and the wire.
 yebisu-scene-client = { path = "../yebisu-scene-client" }
 yebisu-scene-wire = { path = "../yebisu-scene-wire" }
+# Reads the addresses that a host wants opened as a browser does
+# (remote_scene/address.rs). GPUI already builds this version.
+url = "2.5.8"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui.workspace = true

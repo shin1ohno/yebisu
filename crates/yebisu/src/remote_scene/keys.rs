@@ -53,7 +53,8 @@ impl RemoteSurface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.gallery_is_shown() {
+        let asks = self.gate.is_open();
+        if self.gallery_is_shown() && !asks {
             // It is for the gallery, or typed into its search field.
             return;
         }
@@ -64,8 +65,8 @@ impl RemoteSurface {
         // Not handled twice: UIKit would type it as well.
         cx.stop_propagation();
         window.prevent_default();
-        if self.notice.asks() {
-            self.notice_key(&key.key, window, cx);
+        if asks {
+            self.notice_key(event, window, cx);
             return;
         }
         let said = self.keys.set_hardware(mods(key.modifiers));

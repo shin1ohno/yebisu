@@ -1,6 +1,6 @@
 //! Real frames of herdr-app, and made ones, painted by GPUI and straight from
 //! the operations, must give the same pixels.
-use super::*;
+use super::{super::textures::cost, *};
 use crate::remote_scene::tests::{
     easel::{Atlas, Easel, Sheet},
     support::{Outcome, record, recorded},
@@ -10,9 +10,18 @@ use gpui::{
     PlatformHeadlessRenderer, Render, Styled as _, canvas,
 };
 use image::RgbaImage;
-use std::{collections::HashSet, time::Instant};
+use std::{
+    collections::HashSet,
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
+};
 use yebisu_scene_client::Fit;
 use yebisu_scene_wire::{Contour, Matrix, PathShape, Segment, Tile, TileFormat, Viewport};
+
+#[path = "paint_cost_tests.rs"]
+mod cost_of_all;
+#[path = "paint_real_tests.rs"]
+mod real;
 
 /// One picture on a window of its own.
 struct Picture {
@@ -21,6 +30,9 @@ struct Picture {
     store: Store,
     omitted: usize,
     scale: f32,
+    made: Duration,
+    took: Duration,
+    more: bool,
 }
 
 impl Render for Picture {
@@ -31,10 +43,17 @@ impl Render for Picture {
             move |_, (), window, cx| {
                 entity.update(cx, |this, _| {
                     let place = place(&this.scene, this.scale);
+                    // What the surface lets a worker do before it shows one.
+                    let start = Instant::now();
+                    let order = this.store.order([(this.scene.as_ref(), this.epoch)]);
+                    this.store.put(order.make(&AtomicBool::new(false)));
+                    this.made = start.elapsed();
+                    let start = Instant::now();
                     this.store.next_picture(vec![this.epoch]);
                     let store = &mut this.store;
                     this.omitted = paint(&this.scene, this.epoch, &place, store, window);
-                    let _more = store.end_picture(window);
+                    this.more = store.end_picture(window);
+                    this.took = start.elapsed();
                 });
             },
         )
@@ -88,6 +107,9 @@ impl Studio {
             store,
             omitted: 0,
             scale,
+            made: Duration::ZERO,
+            took: Duration::ZERO,
+            more: false,
         });
         let root = picture.clone();
         let window = cx
@@ -112,6 +134,20 @@ impl Studio {
         });
         let drawn = drawn.map_err(|error| error.to_string())?;
         Ok(drawn.map_err(|error| error.to_string())?)
+    }
+
+    /// Paints without looking at what comes of it.
+    fn time(&mut self) -> Outcome<(Duration, Duration)> {
+        let scale = self.cx.read_entity(&self.picture, |this, _| this.scale);
+        let drawn = self.cx.update_window(self.window, |_, window, cx| {
+            window.set_scale_factor(scale);
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        drawn.map_err(|error| error.to_string())?;
+        Ok(self
+            .cx
+            .read_entity(&self.picture, |this, _| (this.made, this.took)))
     }
 
     fn show(&mut self, scene: Scene) -> Outcome<RgbaImage> {
@@ -234,7 +270,7 @@ fn recorded_frames_need_few_textures() -> Outcome {
     for (name, frames) in recordings()? {
         let mut store = Store::default();
         let (mut most, mut tiles) = (0, HashSet::new());
-        let mut slowest = std::time::Duration::ZERO;
+        let mut slowest = Duration::ZERO;
         for scene in &frames {
             store.next_picture(vec![1]);
             let (start, mut here) = (Instant::now(), HashSet::new());
@@ -406,7 +442,11 @@ fn a_part_of_a_picture_is_the_part_that_was_meant() -> Outcome {
     let wanted = straight(&scene);
     let mut studio = Studio::new(scene, Store::default())?;
     assert_eq!(differs(&studio.draw()?, &wanted).0, 0);
-    assert_eq!(studio.textures(), (1, 64), "one texture for all parts");
+    assert_eq!(
+        studio.textures(),
+        (1, cost(16)),
+        "one texture for all parts"
+    );
     Ok(())
 }
 
@@ -517,7 +557,7 @@ fn a_small_budget_leaves_out_what_does_not_fit_and_forgets_the_oldest() -> Outco
         scene
     };
     // Room for ten textures, and two turned ones.
-    let store = Store::with_budget(8 * 8 * 4 * 12);
+    let store = Store::with_budget(cost(8 * 8) * 12);
     let mut studio = Studio::new(frame(1, 8), store)?;
     studio.draw()?;
     assert_eq!((studio.omitted(), studio.atlas.len()), (0, 8));

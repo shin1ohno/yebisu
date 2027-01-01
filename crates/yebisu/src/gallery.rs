@@ -10,7 +10,8 @@
 //! takes one client at a time. `model` decides what is asked and what an answer
 //! means; the rest draws it.
 use crate::{
-    remote_scene::{Around, notice::shortened},
+    question::{self, Asks, Gate},
+    remote_scene::{Around, notice::said_by},
     shell::{
         scroll_indicator::ScrollIndicator,
         style::{metric, radius, shadow, text, tint, weight},
@@ -18,14 +19,12 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, Pixels, RenderImage, Rgba, Role, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, div, point, prelude::*, px, rgb, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, MouseButton, Pixels, RenderImage, Rgba, Role, ScrollStrategy,
+    SharedString, Subscription, UniformListScrollHandle, Window, div, point, prelude::*, px, rgb,
+    size,
 };
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 use yebisu_scene_client::{Error, Uplink};
 use yebisu_scene_wire::{ClientControl, GalleryAnswer, HostControl};
 
@@ -98,8 +97,10 @@ pub(crate) struct Gallery {
     rows_thumb: ScrollIndicator,
     page_thumb: ScrollIndicator,
     card_thumb: ScrollIndicator,
-    /// When the card came up.
-    card_since: Option<Instant>,
+    /// For the card.
+    gate: Gate,
+    /// A question of the host's window lies over the gallery.
+    is_covered: bool,
     /// The picture of the entry on the screen, and the file it was made from.
     picture: Option<(String, Arc<RenderImage>)>,
 }
@@ -107,7 +108,7 @@ pub(crate) struct Gallery {
 impl EventEmitter<GalleryEvent> for Gallery {}
 
 impl Focusable for Gallery {
-    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
 }
@@ -176,7 +177,8 @@ impl Gallery {
             rows_thumb,
             page_thumb: ScrollIndicator::default(),
             card_thumb: ScrollIndicator::default(),
-            card_since: None,
+            gate: Gate::default(),
+            is_covered: false,
             picture: None,
         }
     }
@@ -193,6 +195,27 @@ impl Gallery {
     /// The host's window has the screen again; what was looked at is kept.
     pub(crate) fn hide(&mut self) {
         self.is_shown = false;
+        self.gate.start_over();
+        self.gate.lose_press();
+    }
+
+    pub(crate) fn cover(&mut self, is_covered: bool, cx: &mut Context<Self>) {
+        if self.is_covered != is_covered {
+            self.is_covered = is_covered;
+            self.gate.start_over();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.is_focused(window) || self.search.focus_handle(cx).is_focused(window)
+    }
+
+    /// The card of the model comes up once no finger is down.
+    fn show_card(&mut self, cx: &mut Context<Self>) {
+        if self.model.card.is_some() && !self.gate.is_open() && self.gate.open() {
+            cx.notify();
+        }
     }
 
     pub(crate) fn take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -256,9 +279,13 @@ impl Gallery {
             match effect {
                 Effect::Top => self.rows.scroll_to_item_strict(0, ScrollStrategy::Top),
                 Effect::Shown => cx.emit(GalleryEvent::Hide),
-                Effect::Say(words) => cx.emit(GalleryEvent::Notice(shortened(&words))),
+                Effect::Say(words) => {
+                    cx.emit(GalleryEvent::Notice(said_by(&self.host, &words)));
+                }
                 Effect::Asks => {
-                    self.card_since = Some(cx.background_executor().now());
+                    // Another card than the one before.
+                    self.gate.close();
+                    self.show_card(cx);
                     self.card_thumb = ScrollIndicator::default();
                     if !self.is_shown {
                         let words = "The gallery waits for your approval.";
@@ -340,8 +367,9 @@ impl Gallery {
         self.focus.focus(window, cx);
         let had_card = self.model.card.is_some();
         change(&mut self.model);
-        if !had_card && self.model.card.is_some() {
-            self.card_since = Some(cx.background_executor().now());
+        if !had_card || self.model.card.is_none() {
+            self.gate.close();
+            self.show_card(cx);
         }
         self.ask(cx);
         cx.notify();
@@ -349,6 +377,10 @@ impl Gallery {
 
     /// Escape goes back one step.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_covered {
+            // For the question above.
+            return;
+        }
         let search = self.search.read(cx);
         let is_typing = search.focus_handle(cx).is_focused(window);
         if is_typing && search.is_composing() {
@@ -358,13 +390,15 @@ impl Gallery {
         let platform = event.keystroke.modifiers.platform;
         match (platform, key) {
             _ if event.is_held && !is_typing => {}
-            (true, "f") if self.model.card.is_none() => {
+            _ if self.model.card.is_some() => {
+                if self.gate.is_refused_by(event, cx) {
+                    self.change(window, cx, |model| model.answer_card(false));
+                }
+            }
+            (true, "f") => {
                 self.search.focus_handle(cx).focus(window, cx);
                 window.request_virtual_keyboard();
                 cx.notify();
-            }
-            (false, "escape") if self.model.card.is_some() => {
-                self.change(window, cx, |model| model.answer_card(false));
             }
             (false, "escape") if self.model.entry.is_some() => {
                 self.change(window, cx, Model::leave_entry);
@@ -589,13 +623,25 @@ impl Render for Gallery {
             .on_key_up(|_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
+            .child(question::ear(&cx.entity()))
             .child(panel)
             .children(self.render_card(&place, &look, window, cx))
     }
 }
 
-/// A tap that was meant for what was there before must not answer a card.
-const CALM: Duration = Duration::from_millis(600);
+impl Asks for Gallery {
+    fn gate(&mut self) -> &mut Gate {
+        &mut self.gate
+    }
+
+    fn is_on_top(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.is_shown && !self.is_covered && self.has_focus(window, cx)
+    }
+
+    fn fingers_up(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.show_card(cx);
+    }
+}
 
 #[cfg(test)]
 mod tests;

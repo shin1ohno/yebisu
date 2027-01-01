@@ -1,7 +1,8 @@
 //! The questions that lie over the gallery: the approval of code that will run on
-//! the host with everything its user may do, and removing.
+//! the host with everything its user may do, and removing. When an answer counts
+//! is the rule for all questions of a host (`question.rs`).
 use super::{
-    CALM, Gallery, Place,
+    Gallery, Place,
     look::Look,
     model::{Approval, Card},
     parts::{self, Tone},
@@ -22,7 +23,7 @@ impl Gallery {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let card = self.model.card.as_ref()?;
+        let card = self.model.card.as_ref().filter(|_| self.gate.is_open())?;
         let (title, body, yes) = match card {
             Card::Approval(approval) => (
                 format!(
@@ -45,7 +46,8 @@ impl Gallery {
                 "Remove",
             ),
         };
-        let is_on = self.model.can_say_yes();
+        let is_calm = self.gate.is_calm(cx.background_executor().now());
+        let is_on = is_calm && self.model.can_say_yes();
         let is_approval = matches!(card, Card::Approval(_));
         let tone = if is_approval {
             Tone::Main
@@ -111,9 +113,9 @@ impl Gallery {
                     .border_t_1()
                     .border_color(rgb(look.line))
                     .child(
-                        parts::button("gallery-no", "Cancel", Tone::Usual, true, look)
+                        parts::button("gallery-no", "Cancel", Tone::Usual, is_calm, look)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.change(window, cx, |model| model.answer_card(false));
+                                this.press_answer(false, window, cx);
                             }))
                             .children(crate::qa_ax::mark(
                                 crate::qa_ax::ids::GALLERY_CANCEL,
@@ -124,9 +126,7 @@ impl Gallery {
                         parts::button("gallery-yes", yes, tone, is_on, look)
                             .when(is_on, |button| {
                                 button.on_click(cx.listener(|this, _, window, cx| {
-                                    if this.is_calm(cx) {
-                                        this.change(window, cx, |model| model.answer_card(true));
-                                    }
+                                    this.press_answer(true, window, cx);
                                 }))
                             })
                             .children(crate::qa_ax::mark(crate::qa_ax::ids::GALLERY_APPROVE, yes)),
@@ -159,12 +159,10 @@ impl Gallery {
         )
     }
 
-    /// The approval has been on the screen for long enough to be read as one: a
-    /// second tap of "Install" does not approve anything.
-    fn is_calm(&self, cx: &Context<Self>) -> bool {
-        let now = cx.background_executor().now();
-        self.card_since
-            .is_none_or(|since| now.saturating_duration_since(since) >= CALM)
+    fn press_answer(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.gate.takes_press(cx.background_executor().now()) {
+            self.change(window, cx, |model| model.answer_card(yes));
+        }
     }
 
     fn approval(&self, approval: &Approval, look: &Look) -> Vec<AnyElement> {

@@ -87,6 +87,37 @@ fn a_right_button_and_a_drag_are_what_they_are() -> Outcome {
     stage.silence()
 }
 
+/// A button that is down when something comes between has not been let go of by
+/// the person: what is under it must not act.
+#[test]
+fn an_interrupted_press_clicks_nothing() -> Outcome {
+    let mut app = app();
+    let mut stage = Stage::new(&mut app)?;
+    let (there, button, keys) = (at(50.0, 60.0), MouseButton::Left, no_keys());
+    for hides in [false, true] {
+        stage.cx.simulate_mouse_down(there, button, keys);
+        assert!(matches!(stage.said()?, ClientControl::Press { .. }));
+        stage.act(|this, _, cx| {
+            if hides {
+                this.leave_screen(true, cx);
+            } else {
+                // As when a sheet of yebisu takes the keys.
+                this.let_go(cx);
+            }
+        });
+        assert_eq!(stage.said()?, ClientControl::Leave { win: 1 });
+        if hides {
+            assert!(matches!(
+                stage.said()?,
+                ClientControl::Visible { on: false, .. }
+            ));
+        }
+        stage.cx.simulate_mouse_up(there, button, keys);
+        stage.silence()?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_wheel_and_a_trackpad_scroll_under_the_pointer() -> Outcome {
     let mut app = app();

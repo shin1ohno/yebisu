@@ -169,7 +169,7 @@ pub(super) fn listen(surface: &Entity<RemoteSurface>, hitbox: &Hitbox, window: &
 impl RemoteSurface {
     /// The window under a point of the glass, and the point as it counts.
     fn target(&self, at: Point) -> Option<(Target, Point)> {
-        let fit = self.fit.as_ref().filter(|_| !self.notice.asks())?;
+        let fit = self.fit.as_ref().filter(|_| !self.gate.is_open())?;
         let (shown, there) = self.screen.hit(fit, at)?;
         let target = Target {
             win: shown.window(),
@@ -230,6 +230,20 @@ impl RemoteSurface {
         self.say(used);
     }
 
+    /// Takes the button that is down away from the window: the person has not let
+    /// go of it, so nothing may be clicked or dropped. The host lets go of it
+    /// outside the window.
+    fn abandon(&mut self) {
+        let Some(held) = self.pointer.held.take() else {
+            return;
+        };
+        held.target.send(ClientControl::Leave {
+            win: held.target.win,
+        });
+        let used = self.keys.used();
+        self.say(used);
+    }
+
     fn drag_to(&mut self, at: Point) {
         let mods = self.keys.mods();
         let Some(held) = &mut self.pointer.held else {
@@ -251,7 +265,7 @@ impl RemoteSurface {
     /// Everything a gesture holds is let go of: the end of it will not be heard.
     pub(super) fn release_pointer(&mut self) {
         self.pointer.finger = None;
-        self.release(None);
+        self.abandon();
         if let Some(scroll) = self.pointer.scroll.take()
             && !scroll.lifted
         {
@@ -354,8 +368,7 @@ impl RemoteSurface {
         window.prevent_default();
         cx.stop_propagation();
         if phase == TouchPhase::Cancelled {
-            // As if it had never been a tap; a drag ends where it is.
-            self.release(None);
+            self.abandon();
             return;
         }
         if !finger.pressed && apart(finger.start, at) > SLOP {
@@ -441,7 +454,8 @@ impl RemoteSurface {
         self.focus.focus(window, cx);
         let clicks = u8::try_from(event.click_count.max(1)).unwrap_or(u8::MAX);
         let at = point(event.position);
-        self.release(None);
+        // Another button while one is down.
+        self.abandon();
         if window.last_input_was_touch() {
             self.tap_at(at, clicks, window);
             return;

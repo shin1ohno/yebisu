@@ -2,7 +2,7 @@
 //! 44 points high and says what it is.
 use super::{look::Look, words};
 use crate::{
-    remote_scene::notice::is_web,
+    remote_scene::notice::Address,
     shell::{
         style::{metric, radius, text, weight},
         text_size::TextPoints as _,
@@ -200,8 +200,8 @@ pub(super) fn facts(facts: &GalleryFacts, look: &Look) -> AnyElement {
             )
             .child(div().flex_1().min_w(px(150.0)).child(value))
     };
-    let source = facts.source.clone();
-    let open = is_web(&source).then(|| {
+    let source = Address::new(&facts.source);
+    let open = source.map(|source| {
         button(
             "gallery-source",
             "Read Its Files in Safari",
@@ -209,7 +209,7 @@ pub(super) fn facts(facts: &GalleryFacts, look: &Look) -> AnyElement {
             true,
             look,
         )
-        .on_click(move |_, _, cx| cx.open_url(&source))
+        .on_click(move |_, _, cx| cx.open_url(source.whole()))
     });
     div()
         .id("gallery-facts")
