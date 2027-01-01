@@ -363,8 +363,10 @@ impl RemoteSurface {
             return;
         };
         let mut news = link.take();
-        if news.status.is_connected() && !self.status.is_connected() {
-            // The host answers again; what it said at its last end is over.
+        let is_next = news.connection != self.screen.connection();
+        if news.status.is_connected() && (is_next || !self.status.is_connected()) {
+            // The host answers again; what it said at its last end is over. Nobody
+            // may have seen that end.
             self.notice.said = None;
         }
         self.status = news.status;

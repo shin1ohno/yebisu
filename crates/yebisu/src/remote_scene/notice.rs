@@ -217,6 +217,11 @@ impl RemoteSurface {
                 return;
             }
             HostControl::Error { text } => {
+                let is_of_now = event.from.connection() == self.screen.connection();
+                if self.status.is_connected() && !is_of_now {
+                    // Said over a link that has ended, and the next one stands.
+                    return;
+                }
                 self.notice.said = Some(shortened(&text)).filter(|text| !text.is_empty());
                 self.notice.said_over = self.newest;
                 return;

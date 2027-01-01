@@ -16,6 +16,8 @@ use std::{
     collections::VecDeque,
     rc::Rc,
     sync::{Arc, Mutex, PoisonError, mpsc},
+    thread::sleep,
+    time::Duration,
 };
 use yebisu_scene_client::{Fault, Halves, Status};
 use yebisu_scene_wire::{ClientControl, HostControl, Notes};
@@ -131,7 +133,7 @@ fn a_host_without_the_program_says_so_and_waits_for_the_person() -> Outcome {
     while surface.read_with(cx, |this, _| this.status) != Status::Failed(Fault::NotInstalled) {
         cx.run_until_parked();
         assert!(std::time::Instant::now() < end);
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        sleep(Duration::from_millis(1));
     }
     let trouble = surface.read_with(cx, |this, _| this.trouble());
     let (words, again) = trouble.ok_or("nothing is said")?;
@@ -328,7 +330,7 @@ fn a_notification_of_the_host_is_said_as_its_words() -> Outcome {
     let end = std::time::Instant::now() + support::PATIENCE;
     while events.borrow().is_empty() && std::time::Instant::now() < end {
         stage.cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        sleep(Duration::from_millis(1));
     }
     let notify = SurfaceEvent::Notify {
         words: "a host: Build: done".to_owned(),
@@ -441,13 +443,15 @@ fn a_window_that_was_closed_and_is_given_up_can_be_started_again() -> Outcome {
         stage.host.say(&HostControl::Error { text })?;
         stage.until("the words", |this| this.notice.said.is_some())?;
         assert!(!stage.read(|this| this.screen.is_live()));
-        assert_eq!(stage.read(|this| this.status), Status::Online);
+        assert!(stage.read(|this| this.status.is_connected()));
+        stage.cx.run_until_parked();
         assert!(stage.cx.debug_bounds("remote-retry").is_some(), "no button");
         let stopped = Some("The host's window has stopped.".to_owned());
         assert_eq!(words(stage), stopped);
         click(stage, "remote-retry")?;
         stage.host = support::arrival(&stage.hosts)?;
-        stage.host.greet()
+        stage.host.greet()?;
+        stage.until("the next link", |this| this.notice.said.is_none())
     };
     stage.host.say(&HostControl::Closed { win: 1 })?;
     stage.until("the end of the window", |this| !this.screen.is_live())?;
@@ -459,6 +463,32 @@ fn a_window_that_was_closed_and_is_given_up_can_be_started_again() -> Outcome {
     stage.show(1, 2, Notes::default())?;
     assert_eq!(words(&mut stage), None);
     assert!(!dimmed(&mut stage));
+    Ok(())
+}
+
+/// The iPad may see the end of a link and the next one at once.
+#[test]
+fn words_of_a_link_that_has_ended_are_not_shown_over_the_next() -> Outcome {
+    let mut app = app();
+    let mut stage = Stage::with(&mut app, Around::default(), support::quick())?;
+    for (next, is_heard) in [(2, false), (3, true)] {
+        let text = "The window starts again.".to_owned();
+        stage.host.say(&HostControl::Error { text })?;
+        if is_heard {
+            stage.until("the words", |this| this.notice.said.is_some())?;
+        }
+        // So it was not the last word, and the link dials by itself.
+        stage.host.open(1, true)?;
+        stage.host.stream.shutdown(std::net::Shutdown::Write)?;
+        stage.host = support::arrival(&stage.hosts)?;
+        stage.host.greet()?;
+        sleep(Duration::from_millis(100));
+        stage.until("the next link", |this| {
+            this.screen.connection() == next && this.status.is_connected()
+        })?;
+        let said = stage.read(|this| this.notice.said.clone());
+        assert_eq!(said, None, "{is_heard}");
+    }
     Ok(())
 }
 
