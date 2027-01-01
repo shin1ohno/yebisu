@@ -20,6 +20,7 @@
 //! | `app_alone` | nothing: the app does those gestures without a hand |
 //! | `faults` | what goes wrong on purpose, one row a fault |
 //! | `interrupted` | an hour in which the owner keeps breaking off |
+//! | `linked` | the same with chains, cycles, kept answers and words of an attempt |
 //! | `alone` | a process for each test |
 //!
 //! # A new gesture
@@ -52,6 +53,7 @@ mod interrupted;
 mod ipad;
 mod keyboard;
 mod keys;
+mod linked;
 mod moves;
 mod session;
 use alone::alone;

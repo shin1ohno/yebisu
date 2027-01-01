@@ -379,7 +379,7 @@ fn asked_round(ipad: &mut Ipad<'_>) -> Option<(Asked, Wanted)> {
         let asked = session.asked_round()?;
         let cycle = session.gesture()?.cycle.as_ref()?;
         let rounds = cycle.rounds();
-        let wanted = match rounds.get(rounds.len() - asked.left)? {
+        let wanted = match rounds.get(asked.step)? {
             Round::Press(key, _) => Wanted::Key(key.press.clone(), key.repeats),
             Round::Select(Target { name, .. }) => Wanted::Text(name.clone()),
             Round::Do(ask) => match &ask.hand {

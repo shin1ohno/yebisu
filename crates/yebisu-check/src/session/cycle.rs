@@ -21,6 +21,8 @@ const IN_FORCE_MS: u64 = 1000;
 /// What the card asks for in a cycle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
+    /// The round's place among those of the cycle.
+    pub step: usize,
     /// The key as the card draws it, or the characters to begin and to end at.
     pub sign: String,
     /// What a text is to be selected with.
@@ -139,7 +141,8 @@ impl Session {
         };
         let moved = seen.events.iter().rev().find(|e| !e.event.is_passive());
         let silent = moved.is_some_and(|moved| self.ms > moved.ms + gesture.settle_ms);
-        let about = |check: &Check| matches!(check, Check::InRound { round, .. } if round == name.name());
+        let about =
+            |check: &Check| matches!(check, Check::InRound { round, .. } if round == name.name());
         silent
             && gesture.claims.iter().any(|claim| {
                 claim.checks.iter().any(about)
@@ -161,8 +164,7 @@ impl Session {
                 || silent && window.to.is_some()
         };
         // The card asked, the owner said so, and the record agrees.
-        let nothing =
-            |window: &&Window| window.to.is_some() && window.gave_up && !window.reached;
+        let nothing = |window: &&Window| window.to.is_some() && window.gave_up && !window.reached;
         (0..cycle.rounds().len())
             .filter(|step| !of(*step).any(done))
             .map(|step| (step, of(step).filter(nothing).count()))
@@ -274,6 +276,7 @@ impl Session {
         let rounds = cycle.rounds();
         Some(match rounds.get(step)? {
             Round::Press(key, _) => Asked {
+                step,
                 sign: key.label.clone().unwrap_or_else(|| signs(&key.press)),
                 by: None,
                 marks: None,
@@ -281,6 +284,7 @@ impl Session {
                 ready,
             },
             Round::Do(ask) => Asked {
+                step,
                 sign: ask.say.clone(),
                 by: None,
                 marks: None,
@@ -295,6 +299,7 @@ impl Session {
                     spot.and_then(|spot| crate::checks::cycle::place_of(&target.block, spot, place))
                 };
                 Asked {
+                    step,
                     sign: if target.from == target.to {
                         from
                     } else {

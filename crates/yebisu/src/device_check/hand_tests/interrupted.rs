@@ -22,6 +22,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
 };
 use yebisu_check::{
+    catalog::{Catalog, Gesture},
     event::parse_record,
     result::{ClaimResult, Status, items},
 };
@@ -133,10 +134,13 @@ fn breaks_off(hand: &mut Hand<'_>, how: Break) {
             again(hand);
         }
         Break::Turned => {
-            // Without a host there is nothing that has to follow.
-            if hand.ipad.app(|this, _, _| this.terminal.open) {
-                hand.ipad.turn();
-                hand.ipad.turn();
+            for _ in 0..2 {
+                // Without a host, or under a sheet, no terminal follows. The gesture may
+                // have been the last one, and over with the first turn.
+                let follows = |this: &crate::app::Smoke| this.terminal.open && !this.input_modal();
+                if hand.ipad.app(|this, _, _| follows(this)) {
+                    hand.ipad.turn();
+                }
             }
             again(hand);
         }
@@ -219,17 +223,29 @@ fn offered(hand: &mut Hand<'_>) -> Vec<String> {
     };
     let failures = summary.failures;
     let again = failures.all.iter().chain(&failures.open);
+    let again = again.filter(|one| one.waits_for.is_none());
     again.map(|one| one.gesture.clone()).collect()
 }
 
-fn hour(seed: u64, cx: &mut TestAppContext) {
+/// What the hand does in a gesture.
+type Plays = fn(&mut Hand<'_>, &Gesture);
+
+/// The gestures of `catalog` with breaks at the places that `seed` chooses, each within
+/// so many moves of the hand.
+pub(super) fn hour(
+    seed: u64,
+    within: usize,
+    catalog: Catalog,
+    plays: Plays,
+    cx: &mut TestAppContext,
+) {
     let mut dice = Dice(seed);
     let player = Player {
         // Every other owner has changed all settings.
         own_ways: dice.below(2) == 0,
         ..Player::default()
     };
-    let mut hand = Hand::begin(hands(), player, cx);
+    let mut hand = Hand::begin(catalog, player, cx);
     let mut story: Vec<String> = Vec::new();
     let mut breaks = 30;
     // Gestures in which the app ended by itself.
@@ -251,6 +267,9 @@ fn hour(seed: u64, cx: &mut TestAppContext) {
                 .find(|id| id != "start.build");
             let Some(next) = next else { break };
             story.push(format!("back to {next}"));
+            // A gesture that nothing settles any more would be offered for ever.
+            let told = || format!("seed {seed}: {story:#?}");
+            assert!(story.len() < 200, "{}", told());
             let press = Press::Redo(next);
             hand.ipad
                 .app(|this, _, cx| this.press_device_check(None, press, cx));
@@ -266,10 +285,10 @@ fn hour(seed: u64, cx: &mut TestAppContext) {
         }
         if breaks > 0 && dice.below(3) > 0 {
             breaks -= 1;
-            hand.ipad.stops_in = Some(dice.below(120));
+            hand.ipad.stops_in = Some(dice.below(within));
         }
         let played = catch_unwind(AssertUnwindSafe(|| {
-            act(&mut hand, &gesture);
+            plays(&mut hand, &gesture);
             hand.close(&gesture);
         }));
         hand.ipad.stops_in = None;
@@ -395,14 +414,19 @@ fn a_hand_that_is_not_through_cannot_blame_the_app(cx: &mut TestAppContext) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The one that the caller names, or the test's own.
+pub(super) fn seed(own: u64) -> u64 {
+    let seed = std::env::var("YEBISU_HAND_SEED").ok();
+    seed.and_then(|seed| seed.parse().ok()).unwrap_or(own)
+}
+
 macro_rules! hours {
     ($($test:ident: $seed:literal,)*) => {
         $(
             #[gpui::test]
             fn $test(cx: &mut TestAppContext) {
                 if alone(concat!(module_path!(), "::", stringify!($test))) {
-                    let seed = std::env::var("YEBISU_HAND_SEED").ok();
-                    hour(seed.and_then(|seed| seed.parse().ok()).unwrap_or($seed), cx);
+                    hour(seed($seed), 120, hands(), act, cx);
                 }
             }
         )*
