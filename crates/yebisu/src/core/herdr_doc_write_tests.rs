@@ -284,13 +284,13 @@ fn an_unsent_intent_is_applied_once_on_the_next_connection() {
     // reader of the host applies it once more, and an intent that landed is
     // `Unchanged` then.
     let host = seeded("two-spaces");
-    unsent().insert("pro-dev-d7".into(), rename("Alpha"));
+    seed_unsent("pro-dev-d7", rename("Alpha"));
     let first = writing(host, "pro-dev-d7");
     wait_until("the unsent intent", || {
         first.latest().is_some_and(|s| s.stats.finished == 1)
     });
     assert_eq!(first.host.doc().sets().len(), 1);
-    assert!(!unsent().contains_key("pro-dev-d7"));
+    assert!(!has_unsent("pro-dev-d7"));
     drop(first);
     let host = Host::default();
     host.doc().set_silent(fixture("two-spaces"));
@@ -298,7 +298,7 @@ fn an_unsent_intent_is_applied_once_on_the_next_connection() {
     let mut renamed = landed;
     renamed["spaces"][0]["name"] = json!("Alpha");
     host.doc().set_silent(renamed);
-    unsent().insert("pro-dev-d7b".into(), rename("Alpha"));
+    seed_unsent("pro-dev-d7b", rename("Alpha"));
     let again = writing(host, "pro-dev-d7b");
     wait_until("the second reader's intent", || {
         again.latest().is_some_and(|s| s.stats.finished == 1)
@@ -306,6 +306,37 @@ fn an_unsent_intent_is_applied_once_on_the_next_connection() {
     let stats = again.latest().map(|s| s.stats).unwrap_or_default();
     assert_eq!(stats.last.as_deref(), Some("unchanged"));
     assert!(again.host.doc().sets().is_empty());
+}
+
+/// A host name can lead to another core later: a machine set up anew, or a
+/// name given to another one. Its document is not the one the intent was for.
+#[test]
+fn an_unsent_intent_waits_for_its_own_core() {
+    seed_unsent("pro-dev-d7c", rename("Alpha"));
+    let other = Host::own();
+    other.doc().set_silent(fixture("two-spaces"));
+    let other = writing(other, "pro-dev-d7c");
+    wait_until("a read", || other.latest().is_some());
+    // The intent of a user comes after what was left unsent.
+    other
+        .writer
+        .send(rename("Beta"))
+        .unwrap_or_else(|e| panic!("send: {e}"));
+    wait_until("the user's own", || !other.host.doc().sets().is_empty());
+    assert_eq!(
+        other.host.doc().sets()[0].0["spaces"][0]["name"],
+        json!("Beta")
+    );
+    assert!(has_unsent("pro-dev-d7c"), "it went to another core");
+    drop(other);
+
+    let same = writing(seeded("two-spaces"), "pro-dev-d7c");
+    wait_until("the unsent intent", || !same.host.doc().sets().is_empty());
+    assert_eq!(
+        same.host.doc().sets()[0].0["spaces"][0]["name"],
+        json!("Alpha")
+    );
+    assert!(!has_unsent("pro-dev-d7c"));
 }
 
 // The worker in a document space (#144 D4).

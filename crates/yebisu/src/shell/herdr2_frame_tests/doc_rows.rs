@@ -297,7 +297,7 @@ fn tab_labels(this: &Smoke) -> Vec<String> {
 #[gpui::test]
 fn document_space_rows_open_their_space(cx: &mut TestAppContext) {
     let root = std::env::temp_dir().join(format!("yebisu-doc-rows-{}", std::process::id()));
-    let host = Host::default();
+    let host = Host::own();
     // Every terminal the document names is live: a space whose terminals
     // ended would be taken out of it (`core/ended_spaces.rs`).
     host.set_live(&["t1", "t2", "t30"]);
@@ -382,7 +382,7 @@ fn a_document_change_elsewhere_keeps_the_input_epoch(cx: &mut TestAppContext) {
     // Input is aimed at the publication's epoch (terminal_input::destination):
     // a space added on the Mac must update the rows without making it stale.
     let root = std::env::temp_dir().join(format!("yebisu-doc-epoch-{}", std::process::id()));
-    let host = Host::default();
+    let host = Host::own();
     // Every terminal the document names is live, and the added space has a
     // tab with a live terminal (issue #269): the reader takes a space without
     // tabs, or whose terminals ended, out of the document one poll period
@@ -456,7 +456,9 @@ fn a_document_change_elsewhere_keeps_the_input_epoch(cx: &mut TestAppContext) {
 #[gpui::test]
 fn other_session_row_still_opens(cx: &mut TestAppContext) {
     let root = std::env::temp_dir().join(format!("yebisu-doc-other-{}", std::process::id()));
-    let host = Host::default();
+    let host = Host::own();
+    // Else the second space is taken out as ended after a while.
+    host.set_live(&["t1", "t2", "t30"]);
     host.doc().set_silent(
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))
             .unwrap_or_else(|e| panic!("fixture: {e}")),

@@ -449,7 +449,7 @@ pub(crate) fn document(
     crate::core_mock::Host,
 ) {
     use crate::core::herdr_doc_sync::{DocPlan, DocSource};
-    let host = crate::core_mock::Host::default();
+    let host = crate::core_mock::Host::own();
     host.set_live(&["t1", "t2", "t30"]);
     host.doc().set_silent(
         serde_json::from_str(include_str!("../../fixtures/herdr-app/two-spaces.json"))

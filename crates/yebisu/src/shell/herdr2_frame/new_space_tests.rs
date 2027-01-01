@@ -283,7 +283,7 @@ fn new_space_create_uses_the_default_session_and_remembers_only_ready_session(
 #[gpui::test]
 fn herdr2_new_space_writes_document_space(cx: &mut gpui::TestAppContext) {
     use crate::core::herdr_doc_sync::{DocPlan, DocSource};
-    let host = crate::core_mock::Host::default();
+    let host = crate::core_mock::Host::own();
     // Every terminal the document names is live: a space whose terminals
     // ended would be taken out of it (`core/ended_spaces.rs`).
     host.set_live(&["t1", "t2", "t30"]);
@@ -663,7 +663,7 @@ fn issue_1620_the_wide_layout_makes_a_space_after_the_last_one_closed(
         Command,
         herdr_doc_sync::{DocPlan, DocSource},
     };
-    let host = crate::core_mock::Host::default();
+    let host = crate::core_mock::Host::own();
     host.set_live(&["t1", "t2"]);
     let mut value: serde_json::Value =
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))

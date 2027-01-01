@@ -167,28 +167,31 @@ impl DocWriter {
     }
 }
 
-/// Intents whose send the connection lost, by host (D-7). The next reader
-/// of that host applies each once more after its first read: an intent
-/// that did land is then `Unchanged`, so nothing is sent twice.
-static UNSENT: Mutex<BTreeMap<String, Intent>> = Mutex::new(BTreeMap::new());
+/// Intents whose send the connection lost, by host and core id (D-7). The
+/// next reader of that core applies each once more after its first read: an
+/// intent that did land is then `Unchanged`, so nothing is sent twice. The
+/// document of another core behind the same name is not theirs.
+type Unsent = BTreeMap<(String, String), Intent>;
+static UNSENT: Mutex<Unsent> = Mutex::new(BTreeMap::new());
 
-fn unsent() -> std::sync::MutexGuard<'static, BTreeMap<String, Intent>> {
+fn unsent() -> std::sync::MutexGuard<'static, Unsent> {
     UNSENT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// For the core that the mocks are.
 #[cfg(test)]
 pub(super) fn seed_unsent(host: &str, intent: Intent) {
-    unsent().insert(host.to_owned(), intent);
+    unsent().insert((host.to_owned(), crate::core_mock::CORE_ID.into()), intent);
 }
 
 #[cfg(test)]
 pub(super) fn has_unsent(host: &str) -> bool {
-    unsent().contains_key(host)
+    unsent().keys().any(|(name, _)| name == host)
 }
 
 #[cfg(test)]
 pub(super) fn clear_unsent(host: &str) {
-    unsent().remove(host);
+    unsent().retain(|(name, _), _| name != host);
 }
 
 /// How one intent ended.
@@ -377,7 +380,7 @@ impl DocSync {
         };
         let mut unsent_taken = writes_ready.load(Ordering::Acquire);
         let mut unsent = if unsent_taken {
-            unsent().remove(host)
+            unsent().remove(&reader.core())
         } else {
             None
         };
@@ -433,7 +436,7 @@ impl DocSync {
                         }
                         if pace.has_read() {
                             if !unsent_taken {
-                                unsent = self::unsent().remove(&reader.host);
+                                unsent = self::unsent().remove(&reader.core());
                                 unsent_taken = true;
                             }
                             if let Some(intent) = unsent.take().or_else(|| writes.try_recv().ok()) {
@@ -515,6 +518,12 @@ struct Reader {
 }
 
 impl Reader {
+    /// The host and the core whose document this is.
+    fn core(&self) -> (String, String) {
+        let id = self.backend.core().hello().core.id.clone();
+        (self.host.clone(), id)
+    }
+
     /// Whether `notice` means the document may have changed.
     fn news(&self, notice: &Notice) -> bool {
         match notice {
@@ -743,7 +752,7 @@ impl Reader {
             self.stats.refused_space = Some((space_id.clone(), notice.to_owned()));
         }
         if let Outcome::Unknown = outcome {
-            unsent().insert(self.host.clone(), intent);
+            unsent().insert(self.core(), intent);
         }
         tracing::info!(last = %last, "Herdr 2 document write");
         self.stats.last = Some(last);
