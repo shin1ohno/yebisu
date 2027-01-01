@@ -416,6 +416,15 @@ fn the_row_lies_on_the_keyboard_with_the_bands_above() {
                 "pager was not painted",
                 keyboard(2).without(part("pager")),
             ),
+            (
+                "both hang above the keyboard",
+                Want::Bad,
+                "off the keyboard",
+                keyboard(2).change(part("key_row"), rect(633)).change(
+                    part("pager"),
+                    json!({"rect": {"x": 0, "y": 581, "w": 744, "h": 52}}),
+                ),
+            ),
         ],
     );
     table("key_row:no_gap", vec![
@@ -424,6 +433,9 @@ fn the_row_lies_on_the_keyboard_with_the_bands_above() {
         ("the pager stays", Want::Bad, "pager is there", keyboard(1).with(&[
             json!({"k": "drawn", "part": "pager", "rect": {"x": 0, "y": 681, "w": 744, "h": 52}})])),
         ("two panes", Want::Open, "2 panes, not 1", keyboard(2)),
+        ("the row still slides in", Want::Bad, "off the keyboard", keyboard(1)
+            .change(part("key_row"), json!({"rect": {"x": 0, "y": 1131, "w": 744, "h": 2}}))
+            .change(part("status_bar"), json!({"rect": {"x": 0, "y": 1107, "w": 744, "h": 24}}))),
     ]);
     table(
         "key_row:status",

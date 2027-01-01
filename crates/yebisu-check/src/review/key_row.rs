@@ -218,12 +218,16 @@ fn gap(row: &Row, name: &str, above: Option<Rect>) -> Result<f32, Finding> {
     Ok(gap)
 }
 
+// While the keyboard slides in, a band can touch the row in passing. So each of
+// these wants the row at its place too.
 fn pager(row: &Row) -> Found {
+    touches(row)?;
     let gap = gap(row, "pager", row.pager)?;
     Ok(format!("{gap:.1} pt between the pager and the keys"))
 }
 
 fn no_gap(row: &Row) -> Found {
+    touches(row)?;
     if row.pager.is_some() {
         return bad("the pager is there with one pane");
     }
