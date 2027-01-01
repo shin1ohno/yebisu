@@ -156,6 +156,9 @@ mod handoff_review_tests;
 #[cfg(test)]
 mod handoff_resume_tests;
 
+#[cfg(test)]
+mod handoff_switch_tests;
+
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod edit_menu_qa;
 #[cfg(all(target_os = "ios", target_abi = "sim", not(feature = "test-support")))]
