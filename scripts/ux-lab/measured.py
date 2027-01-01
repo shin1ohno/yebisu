@@ -49,6 +49,10 @@ FIELDS = {
     'tap': ('x', 'y', 'on', 'a?'), 'scroll': ('x', 'y', 'on', 'a?'), 'key': ('n', 'a?', 'until?'),
     'sent': ('a',), 'shows': ('a',), 'screen': ('now',), 'device': ('w', 'h', 'keyboard'), 'front': ('now',)}
 WORDS = {'screen': (NEW, BEFORE), 'kind': KINDS, 'keyboard': ('hardware', 'hidden', 'software')}
+#: What the names of controls begin with (`qa_ax_ids.rs`, `measure/places.rs`).
+AREAS = frozenset("""band compact dock edit edit-bar elsewhere footer forward host-menu hosts keyband keys menu native
+    notification p0 p11 p12 p14 pager palette pane rail rename resize settings sh1-152 sh1-156 sidebar status tab tabs
+    terminal title too-small url-card""".split())
 HANDS = ('tap', 'scroll', 'key')
 #: Fewer say nothing: an interval from two rounds is a guess.
 ROUNDS, ANSWERS = 3, 8
@@ -64,7 +68,7 @@ class NotMeasured(Exception):
 def fits(what, name, value):
     """Whether a line of this kind may hold this value: a number, or one of few words."""
     if name == 'on':
-        return isinstance(value, str) and re.fullmatch(r'qa\.[a-z0-9.-]{1,50}', value) is not None
+        return isinstance(value, str) and re.fullmatch(r'[a-z0-9._-]{1,50}', value) is not None and value.split('.')[0] in AREAS
     if name in ('front', 'gone') or (what, name) == ('front', 'now'):
         return isinstance(value, bool)
     if name in WORDS or name == 'now':
@@ -345,9 +349,9 @@ def report(rounds):
 # For fit.py: real work, as recording.py writes it.
 
 #: A control by the region whose touches `gaps.py` takes for the same act.
-REGIONS = (('qa.dock.answer', 'dock'), ('qa.sidebar', 'sidebar'), ('qa.rail', 'sidebar'), ('qa.title', 'sidebar'),
-           ('qa.dock.card', 'sidebar'), ('qa.dock.reply', 'sidebar'), ('qa.tabs', 'tabs'), ('qa.terminal', 'terminal'),
-           ('qa.status', 'status'))
+REGIONS = (('dock.answer', 'dock'), ('sidebar', 'sidebar'), ('rail', 'sidebar'), ('title', 'sidebar'),
+           ('dock.card', 'sidebar'), ('dock.reply', 'sidebar'), ('tabs', 'tabs'), ('terminal', 'terminal'),
+           ('status', 'status'))
 
 
 def at_work(path, lines):

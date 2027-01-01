@@ -125,13 +125,16 @@ fn every_name_of_a_control_is_one_and_hides_what_it_stands_for() {
         places::plain(ids::SIDEBAR_HOST_QA_ALPHA),
         places::SIDEBAR_HOST
     );
-    assert_eq!(places::plain(ids::SETTINGS_CLOSE), ids::SETTINGS_CLOSE);
+    assert_eq!(places::plain(ids::SETTINGS_CLOSE), "settings.close");
     let all = include_str!("../qa_ax_ids.rs");
     for id in all.split('"').filter(|word| word.starts_with("qa.")) {
         let id: &'static str = Box::leak(id.to_owned().into_boxed_str());
         let told = places::plain(id);
         for host in ["qa-alpha", "qa-beta", "forward-qa", "entry-", "ctrl"] {
-            assert!(!told.contains(host) || id.contains("qa.p"), "{id}: {told}");
+            assert!(
+                !told.contains(host) || id.starts_with("qa.p"),
+                "{id}: {told}"
+            );
         }
     }
 }

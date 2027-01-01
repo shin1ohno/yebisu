@@ -3,6 +3,7 @@ import json
 import math
 from pathlib import Path
 import random
+import re
 import sys
 import tempfile
 import unittest
@@ -19,7 +20,7 @@ def begin(screen='new', at=1_798_000_000_000, front=True):
             'keyboard': 'software'}
 
 
-def tap(at, on='qa.sidebar.agent', **more):
+def tap(at, on='sidebar.agent', **more):
     return {'t': at, 'e': 'tap', 'x': 10, 'y': 20, 'on': on, **more}
 
 
@@ -34,7 +35,7 @@ def stops(at, agent, gone=False, **more):
 
 def dock(at, agent, late=120):
     """An answer on the new screen: a tap, and the agent goes on."""
-    return [tap(at, 'qa.dock.answer', a=agent), {'t': at, 'e': 'sent', 'a': agent}, stops(at + late, agent)]
+    return [tap(at, 'dock.answer', a=agent), {'t': at, 'e': 'sent', 'a': agent}, stops(at + late, agent)]
 
 
 def keys(at, agent, late=900):
@@ -66,7 +67,7 @@ class Files(unittest.TestCase):
 
     def test_nothing_but_what_the_app_writes_is_taken(self):
         good = json.dumps(begin())
-        for bad in ('{"t":1,"e":"tap","x":1,"y":2,"on":"qa.dock","title":"deploy"}', '{"t":1,"e":"said"}', 'rm -rf',
+        for bad in ('{"t":1,"e":"tap","x":1,"y":2,"on":"dock","title":"deploy"}', '{"t":1,"e":"said"}', 'rm -rf',
                     '{"t":1,"e":"tap","x":1,"y":2,"on":"Allow deploy to production"}', '{"t":1,"e":"sent"}',
                     '{"t":1,"e":"question","a":1,"kind":"deploy","same":0}', '{"t":1,"e":"sent","a":"t7"}',
                     '{"t":1,"e":"sent","a":null}', '{"t":1.5,"e":"sent","a":1}', '[1]', '{"t":true,"e":"end"}'):
@@ -75,6 +76,14 @@ class Files(unittest.TestCase):
         for bad in ('', good.replace('"v": 1', '"v": 2'), '{"t":1,"e":"sent","a":1}'):
             with self.assertRaises(measured.NotMeasured, msg=bad):
                 measured.read(self.write(bad))
+
+    def test_every_control_of_the_app_is_known(self):
+        names = set()
+        for path in ('qa_ax_ids.rs', 'measure/places.rs'):
+            text = (HERE.parents[2] / 'crates/yebisu/src' / path).read_text(encoding='utf-8')
+            names |= set(re.findall(r'const \w+: &str =\s+"(?:qa\.)?([^"]+)"', text))
+        self.assertGreater(len(names), 150)
+        self.assertEqual({name for name in names if not measured.fits('tap', 'on', name)}, {'state'})
 
     def test_a_folder_is_all_its_files(self):
         path = self.write(json.dumps(begin()) + '\n')
@@ -90,7 +99,7 @@ class Answers(unittest.TestCase):
             self.assertEqual(found['went_on'], late / 1000)
 
     def test_an_answer_costs_the_time_since_the_one_before(self):
-        lines = file_of(asks(1000, 1), asks(1500, 2, 'choose'), dock(4000, 1), tap(5000, 'qa.terminal'), dock(6500, 2),
+        lines = file_of(asks(1000, 1), asks(1500, 2, 'choose'), dock(4000, 1), tap(5000, 'terminal'), dock(6500, 2),
                         asks(20_000, 3), dock(23_000, 3))
         found = answers(lines)
         self.assertEqual([one['asked'] for one in found], [3.0, 5.0, 3.0])
@@ -112,7 +121,7 @@ class Answers(unittest.TestCase):
         self.assertEqual((two['asked'], two['asked_within'], two['cost']), (None, None, 4.5))
 
     def test_who_was_answered_elsewhere_or_ended_is_no_answer(self):
-        lines = file_of(asks(1000, 1), asks(1000, 2), asks(1000, 3), stops(3000, 1), tap(3500, 'qa.dock.answer', a=2),
+        lines = file_of(asks(1000, 1), asks(1000, 2), asks(1000, 3), stops(3000, 1), tap(3500, 'dock.answer', a=2),
                         {'t': 3500, 'e': 'sent', 'a': 2}, stops(3600, 2, gone=True), dock(5000, 3))
         one, = measured.rounds_of('file', lines)
         self.assertEqual(([answer['agent'] for answer in one.answers], one.elsewhere), ([3], 1))
@@ -143,7 +152,7 @@ def session(rng, screen, mean, touches, answers=5, kinds=('allow',), at=0, sever
         end = now + round(1000 * mean * math.exp(rng.gauss(0, 0.3)))
         if several:
             lines += asks(now + 50, 100 + agent)
-        lines += [tap(now + 300 + 10 * extra, 'qa.terminal') for extra in range(touches - 1)]
+        lines += [tap(now + 300 + 10 * extra, 'terminal') for extra in range(touches - 1)]
         lines += dock(end, agent)
         if several:
             lines.append(stops(end + 200, 100 + agent))
@@ -209,7 +218,7 @@ class ForTheFit(unittest.TestCase):
         lines = file_of(asks(1000, 1), tap(3000, a=1), {'t': 3200, 'e': 'shows', 'a': 1},
                         {'t': 6000, 'e': 'key', 'n': 1, 'a': 1, 'until': 6000}, stops(6100, 1),
                         {'t': 8000, 'e': 'front', 'now': False}, tap(8100), {'t': 50_000, 'e': 'front', 'now': True},
-                        asks(51_000, 2), dock(54_000, 2), {'t': 56_000, 'e': 'scroll', 'x': 1, 'y': 1, 'on': 'qa.terminal'})
+                        asks(51_000, 2), dock(54_000, 2), {'t': 56_000, 'e': 'scroll', 'x': 1, 'y': 1, 'on': 'terminal'})
         whole = measured.together([measured.at_work('one', lines), measured.at_work('two', lines)])
         found = gaps.gaps_at_work(whole)
         kinds = [gap.kind for gap in found]

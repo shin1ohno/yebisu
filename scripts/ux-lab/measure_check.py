@@ -53,7 +53,7 @@ def truth(record, first):
         before, at = at <= 0, max(at, 0)
         if kind in measured.HANDS:
             last = at
-            lines.append({'t': at, 'e': kind, **({'n': 1} if kind == 'key' else {'x': x, 'y': y, 'on': 'qa.elsewhere'})})
+            lines.append({'t': at, 'e': kind, **({'n': 1} if kind == 'key' else {'x': x, 'y': y, 'on': 'elsewhere'})})
             continue
         agent = numbers.setdefault(name, len(numbers) + 1)
         if kind == 'asked':

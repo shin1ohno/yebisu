@@ -71,14 +71,20 @@ pub(crate) fn lines(folder: &Path) -> Vec<Value> {
     }
 }
 
+/// Whether the app's sources have this name of a control as a constant.
+fn is_control(word: &str) -> bool {
+    let mut names = include_str!("../qa_ax_ids.rs")
+        .split('"')
+        .chain(include_str!("places.rs").split('"'));
+    names.any(|name| name.strip_prefix("qa.").unwrap_or(name) == word)
+}
+
 /// Panics at a word that is not this program's own.
 pub(crate) fn only_own_words(line: &Value) {
     let fields = line.as_object().unwrap_or_else(|| panic!("{line}"));
     for (name, value) in fields {
         match value {
-            Value::String(word) if name == "on" => {
-                assert!(word.starts_with("qa.") && word.len() < 40, "{line}");
-            }
+            Value::String(word) if name == "on" => assert!(is_control(word), "{line}"),
             Value::String(word) => assert!(WORDS.contains(&word.as_str()), "{line}"),
             Value::Number(number) => assert!(number.is_i64() || number.is_u64(), "{line}"),
             Value::Bool(_) | Value::Null => {}

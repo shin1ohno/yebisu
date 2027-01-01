@@ -110,7 +110,7 @@ fn a_file_has_room_for_weeks() {
         touch: super::super::line::Touch::Scroll,
         x: 1376,
         y: 1032,
-        on: "qa.settings.start-selection.double-tap",
+        on: "settings.start-selection.double-tap",
         agent: Some(1234),
     };
     let long = line.json(0, 1_000_000_000).to_string().len() as u64;
