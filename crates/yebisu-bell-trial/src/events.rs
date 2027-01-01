@@ -271,8 +271,14 @@ pub async fn revoke(world: &World, name: &str, by_itself: bool) -> Result<()> {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
-        let status = tokio::time::timeout(Duration::from_secs(10), command.status()).await;
-        matches!(status, Ok(Ok(status)) if status.success())
+        // The command waits some seconds for linked hosts, and complains when one
+        // does not confirm the removal because its link is down at the moment. The
+        // hub has removed the device all the same, which it shows itself.
+        match tokio::time::timeout(Duration::from_secs(20), command.status()).await {
+            Ok(Ok(status)) if status.success() => true,
+            Ok(Ok(_)) => device.open_session(&device.everyday).await?.is_none(),
+            Ok(Err(_)) | Err(_) => false,
+        }
     };
     set(world.book.now());
     if let Some(poll) = poll
