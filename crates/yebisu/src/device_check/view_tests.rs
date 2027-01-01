@@ -564,6 +564,53 @@ fn the_start_page_covers_the_app_and_begins_by_touch(cx: &mut TestAppContext) {
     });
 }
 
+/// The hand still types when the last gesture closes, and the page that says so
+/// lies over the owner's own host, which is back on the screen.
+#[gpui::test]
+fn nothing_typed_under_the_last_page_reaches_the_owners_host(cx: &mut TestAppContext) {
+    const OWN: &str = "owner@own-host";
+    let bench = Bench::new("view-last");
+    let (view, cx) = bench.launch(option_catalog(), cx);
+    let (client, wire) =
+        crate::mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("peer: {error}"));
+    view.update(cx, |this, cx| {
+        let hidden = crate::terminal_view::TerminalView {
+            test_client: Some(client),
+            ..Default::default()
+        };
+        this.board.hidden.insert(OWN.into(), hidden);
+        this.select_host_kind(OWN, crate::shell::HerdrKind::Herdr1);
+        this.start_host_connection(OWN.into(), cx);
+    });
+    wait(&view, cx, "the host", |this| {
+        this.terminal.live.surface.is_some()
+    });
+    let type_x = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.terminal_focus.focus(window, cx);
+                this.terminal.size = None;
+                this.refresh_terminal_input();
+                this.replace_text_in_range(None, "x", window, cx);
+            });
+        });
+        cx.run_until_parked();
+        reached(&view, cx, &wire).len()
+    };
+    first_turn(&view, cx);
+    assert_eq!(type_x(cx), 1, "before, it is an app like any other");
+    received("abc");
+    poll_ahead(&view, cx, Duration::ZERO);
+    poll_ahead(&view, cx, Duration::from_secs(5));
+    draw(&view, cx);
+    bounds(cx, "device-check-close");
+    assert_eq!(type_x(cx), 0, "under the page");
+    finger(cx, "device-check-close");
+    draw(&view, cx);
+    finger(cx, "terminal-input");
+    assert_eq!(type_x(cx), 1, "after a tap");
+}
+
 #[gpui::test]
 fn no_touch_goes_through_the_start_page_to_an_open_terminal(cx: &mut TestAppContext) {
     let bench = Bench::new("view-page");

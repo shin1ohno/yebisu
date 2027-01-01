@@ -25,6 +25,9 @@ use std::{
 };
 use yebisu_check::catalog::Act;
 
+/// Why the owner's own host takes no keys after a session: the hand may still
+/// type, and a page lies over it.
+const HELD: &str = "Tap the terminal to type";
 /// The largest side of a generated image.
 const MAX_SIDE: u32 = 8192;
 
@@ -194,7 +197,8 @@ pub(super) fn owners_view(app: &Smoke) -> Option<(String, HerdrKind)> {
 }
 
 /// Takes the practice hosts out of the app again and shows the owner's host
-/// that was on the screen before, or the host list.
+/// that was on the screen before, or the host list. It takes no input before a
+/// tap.
 pub(super) fn leave(
     app: &mut Smoke,
     owners: Option<&(String, HerdrKind)>,
@@ -218,6 +222,9 @@ pub(super) fn leave(
             && app.terminal_for(host, *kind).is_some()
         {
             app.select_host_kind(host, *kind);
+        }
+        if app.terminal.open {
+            app.terminal.input.hold_until_tap(HELD);
         }
     });
     cx.notify();
