@@ -28,8 +28,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod dialog;
+mod facts;
 mod parse;
+mod risk;
+mod shell;
+mod short;
+pub(crate) use facts::{Facts, Note};
 pub(crate) use parse::{Ask, Choice, Press, Shown, names_a_tool, parse as parse_screen};
+pub(crate) use risk::Risk;
+pub(crate) use short::without_hint;
 
 /// The most characters read of one row, or of one wrapped line.
 const COLUMNS: usize = 1000;
@@ -360,8 +368,14 @@ fn whole(screen: &Screen) -> String {
     text.filter(|c| !c.is_whitespace()).collect()
 }
 
+/// What a card may answer. A question of which its terminal hides a part is
+/// answered there: nobody can read all of it from here.
 fn ask(frame: &FrameData) -> Ask {
-    parse::parse(&rows(frame), usize::from(frame.width))
+    let mut ask = parse::parse(&rows(frame), usize::from(frame.width));
+    if ask.hidden {
+        ask.choices.clear();
+    }
+    ask
 }
 
 /// The lines of a frame as text: rows the terminal wrapped are one line, and

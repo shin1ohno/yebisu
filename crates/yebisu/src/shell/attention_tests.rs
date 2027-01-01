@@ -1,5 +1,5 @@
 use super::{label, state::*, *};
-use crate::core::ask::{Choice, Press};
+use crate::core::ask::{Choice, Facts, Note, Press};
 use crate::shell::sidebar::{AgentRow, agent_icon::AgentIcon};
 
 fn agent(pane: &str) -> AgentIdentity {
@@ -184,6 +184,62 @@ fn short_words_never_hide_what_makes_an_answer_dangerous() {
     assert_eq!(words, ["Allow it. Use /tmp", "Allow it. Use /home"]);
     let whole = label::labels(&choices(&["Yes, proceed (y)", "No, stop (esc)"]), false);
     assert_eq!(whole, ["Yes, proceed", "No, stop"]);
+}
+
+#[test]
+fn one_word_stands_for_the_same_answer_everywhere() {
+    let claude = [
+        "Yes",
+        "Yes, and don’t ask again for: git push *",
+        "Yes, and switch to auto mode · auto mode handles these prompts for you",
+        "No",
+    ];
+    let words = label::verbs(&choices(&claude));
+    assert_eq!(words, ["Allow", "Always allow…", "Auto mode…", "Deny"]);
+    let codex = [
+        "Yes, proceed (y)",
+        "Yes, and don't ask again for these files (a)",
+        "No, and tell Codex what to do differently (esc)",
+    ];
+    assert_eq!(
+        label::verbs(&choices(&codex)),
+        ["Allow", "Always allow…", "Deny"]
+    );
+    // What is not known keeps its words.
+    assert_eq!(
+        label::verbs(&choices(&["SQLite", "Redis"])),
+        ["SQLite", "Redis"]
+    );
+}
+
+#[test]
+fn a_card_counts_what_it_leaves_out_and_shows_it_on_demand() {
+    let facts = |rows: &[String], notes: usize| Facts {
+        verb: "Run",
+        subject: rows.to_vec(),
+        place: None,
+        notes: vec![Note::Change("1 + a".into()); notes],
+    };
+    let design = design::Design {
+        question_lines: 4,
+        ..design::Design::default()
+    };
+    let left = |facts, expanded| {
+        let form = facts::Form::new((facts, None), &design, 600., expanded);
+        form.shown().left
+    };
+    let test = ["cargo test".to_owned()];
+    assert_eq!(left(facts(&test, 4), false), 0);
+    assert_eq!(left(facts(&test, 9), false), 5);
+    assert_eq!(left(facts(&test, 9), true), 0);
+    // Twelve rows of 58 characters, in one line or in many.
+    assert_eq!(left(facts(&["x".repeat(600)], 0), false), 0);
+    assert_eq!(left(facts(&["x".repeat(800)], 0), false), 1);
+    for rows in [13, 20, 60] {
+        let steps: Vec<String> = (0..rows).map(|n| format!("echo step {n}")).collect();
+        assert_eq!(left(facts(&steps, 0), false), rows - 12);
+        assert_eq!(left(facts(&steps, 9), true), 0);
+    }
 }
 
 #[test]

@@ -369,6 +369,7 @@ impl Agent {
             seconds: self.seconds(),
             folder: &self.folder,
             cols: usize::from(self.size.0),
+            rows: usize::from(self.size.1),
         }
         .block()
     }

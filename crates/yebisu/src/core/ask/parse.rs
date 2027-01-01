@@ -6,18 +6,21 @@
 //! shapes real prompts have, at the bottom of the screen, and only when
 //! nothing about it is ambiguous. Everything else has no choices, and the
 //! card opens the agent instead.
+use super::dialog::{self, Dialog, Layout, Lines};
 use std::ops::Range;
 
-/// Lines of the screen kept above the choices.
-const LINES: usize = 40;
+/// Lines of the screen kept above the choices: more than any terminal has.
+const LINES: usize = 200;
 /// The keys 1 to 9: with more options a digit may wait for a second one.
 const CHOICES: usize = 9;
 /// Rows a program may draw below its menu: key hints and a status line.
 const TAIL: usize = 3;
 /// Lines taken as the question when nothing marks where it begins.
 const UNMARKED: usize = 8;
-/// The most lines a card shows, whatever a terminal holds.
+/// The most lines a card shows before all of them are asked for.
 const SHOWN: usize = 12;
+/// Rows with words from the bottom in which a program has its input line.
+const INPUT: usize = 5;
 /// What a wrapped row may leave free at its right end inside a frame.
 const FRAME_SLACK: usize = 6;
 
@@ -68,9 +71,27 @@ impl Choice {
 pub(crate) struct Ask {
     /// The lines above the choices, without blank ones and frames.
     pub(crate) lines: Vec<String>,
-    /// Where in `lines` the question begins, when the screen marks it.
+    /// Where in `lines` the question seems to begin.
     pub(crate) start: Option<usize>,
+    /// Nothing above `start` can belong to the question.
+    pub(crate) sure: bool,
+    pub(super) layout: Option<Layout>,
+    /// The lines right under an edge around what the question is about.
+    pub(super) parts: Vec<usize>,
+    /// The lines right under an empty row.
+    pub(super) gaps: Vec<usize>,
     pub(crate) choices: Vec<Choice>,
+    /// The program says that some lines did not fit its terminal.
+    pub(crate) hidden: bool,
+    /// The program closed its empty rows, and may have left out others.
+    pub(super) closed: bool,
+    /// There may be lines above the first one kept here.
+    pub(super) more: bool,
+    /// The first line that is the program's input line or stands below it,
+    /// when it waits for words.
+    pub(super) input: Option<usize>,
+    /// What its command may do that cannot be taken back.
+    pub(crate) risk: Option<super::Risk>,
 }
 
 /// What a card of some height shows of a question.
@@ -79,19 +100,19 @@ pub(crate) struct Shown {
     pub(crate) lines: Vec<String>,
     /// Lines of the question that did not fit; 0 when all is shown.
     pub(crate) left: usize,
-    /// Nothing marks where the question begins, and there is more above.
+    /// Nothing tells where the question begins, and there is more above.
     pub(crate) above: bool,
 }
 
 impl Shown {
     /// Whether a line of the question may be missing.
     pub(crate) fn is_cut(&self) -> bool {
-        self.left > 0 || (self.above && self.lines.len() < UNMARKED / 2)
+        self.left > 0 || self.above
     }
 }
 
 /// Text without white space: the same words at any terminal width.
-fn squashed<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+pub(super) fn squashed<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
     parts
         .into_iter()
         .flat_map(str::chars)
@@ -99,9 +120,9 @@ fn squashed<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
         .collect()
 }
 
-/// The marks that begin a question in the terminals of known agents.
+/// The marks that begin a message in the terminals of known agents.
 fn bullet(c: char) -> bool {
-    matches!(c, '●' | '⏺' | '•' | '✻' | '✳' | '◆' | '■' | '⚠')
+    matches!(c, '●' | '⏺' | '•' | '◦' | '✻' | '✳' | '◆' | '■' | '⚠')
 }
 
 /// A line without the mark that begins it.
@@ -130,7 +151,7 @@ fn says_nothing(line: &str) -> bool {
 }
 
 /// "Do you want to make this edit to layout.rs?" under the file's own path.
-fn repeats(line: &str, above: &[&str]) -> bool {
+fn repeats(line: &str, above: &[String]) -> bool {
     let line = line.to_lowercase();
     let file = line
         .strip_prefix("do you want to make this edit to ")
@@ -153,19 +174,32 @@ pub(crate) fn names_a_tool(line: &str) -> bool {
         "web search",
         "write file",
     ];
-    TOOLS.contains(&line.trim().to_lowercase().as_str())
+    let line = line.trim().to_lowercase();
+    TOOLS.contains(&line.as_str()) || line.starts_with("ask · ")
 }
 
 impl Ask {
-    fn question(&self) -> Range<usize> {
+    /// The lines that can belong to the question: all, when nothing tells
+    /// for certain where it begins.
+    pub(crate) fn question(&self) -> &[String] {
+        &self.lines[self.range()]
+    }
+
+    /// The lines from where the question seems to begin: with the terminal in
+    /// front of them, nobody needs the ones above.
+    pub(crate) fn nearest(&self) -> &[String] {
         let last = self.lines.len();
-        self.start.unwrap_or(last.saturating_sub(UNMARKED))..last
+        &self.lines[self.start.unwrap_or(last.saturating_sub(UNMARKED))..]
+    }
+
+    pub(super) fn range(&self) -> Range<usize> {
+        self.start.filter(|_| self.sure).unwrap_or(0)..self.lines.len()
     }
 
     /// Whether `now` asks the same thing, wrapped at any width. The text
-    /// above a marked question may have moved on.
+    /// above a question may have moved on when it is certain where it begins.
     pub(crate) fn same(&self, now: &Self) -> bool {
-        let words = |ask: &Self| squashed(ask.lines[ask.question()].iter().map(String::as_str));
+        let words = |ask: &Self| squashed(ask.question().iter().map(String::as_str));
         let keys = |ask: &Self| -> Vec<_> {
             let of = |c: &Choice| (c.key.clone(), c.press, squashed([&*c.label, &*c.detail]));
             ask.choices.iter().map(of).collect()
@@ -173,39 +207,65 @@ impl Ask {
         keys(self) == keys(now) && words(self) == words(now)
     }
 
-    /// The part of the question a card of `room` lines shows; 0 is all of it.
-    /// What does not fit is counted, never dropped in silence; only a
-    /// "Do you want to proceed?" goes without a word, and where room is short
-    /// a title such as "Bash command".
+    /// The part of the question a card of `room` lines shows; 0 is as much as
+    /// a card shows at first. What does not fit is counted, never dropped in
+    /// silence; only a "Do you want to proceed?" goes without a word, and
+    /// where room is short a title such as "Bash command".
     pub(crate) fn shown(&self, room: usize) -> Shown {
-        let all = &self.lines[self.question()];
+        let from = self.lines.len() - self.nearest().len();
         let room = if room == 0 { SHOWN } else { room.min(SHOWN) };
-        let mut told: Vec<&str> = all.iter().map(|line| plain(line)).collect();
-        if told.iter().any(|line| !says_nothing(line)) {
-            told.retain(|line| !says_nothing(line));
-        }
-        if let Some((last, above)) = told.split_last()
-            && repeats(last, above)
-        {
-            told.pop();
-        }
-        if told.len() > room && names_a_tool(told[0]) {
+        let mut told = self.told(from);
+        if told.len() > room && self.start.is_some() && names_a_tool(&told[0]) {
             told.remove(0);
         }
         let left = told.len().saturating_sub(room);
         // A marked question begins with its subject; without a mark the last
         // lines are the nearest to what is asked.
         let marked = self.start.is_some();
-        let skip = if marked { 0 } else { left };
+        let above = !self.sure && (from > 0 || self.more || (left > 0 && !marked));
+        let lines = told.into_iter().skip(if marked { 0 } else { left });
         Shown {
-            lines: told[skip..]
-                .iter()
-                .take(room)
-                .map(|line| (*line).to_owned())
-                .collect(),
+            lines: lines.take(room).collect(),
             left: if marked { left } else { 0 },
-            above: !marked && (left > 0 || self.lines.len() > all.len()),
+            above,
         }
+    }
+
+    /// Every line that can belong to the question, for a card that was asked
+    /// for all of it.
+    pub(crate) fn all(&self) -> Shown {
+        Shown {
+            lines: self.told(self.range().start),
+            left: 0,
+            above: !self.sure && self.more,
+        }
+    }
+
+    /// The lines from `from` on, without the program's own words around them
+    /// that say no more than the answer buttons.
+    fn told(&self, from: usize) -> Vec<String> {
+        let mut told = self.lines[from..].to_vec();
+        // Codex asks first, the others last. Between there is what they ask
+        // about, and there a "continue" is a part of a command.
+        let asks = |line: &String| line.ends_with(['?', ':']) && says_nothing(line);
+        let first = matches!(self.layout, None | Some(Layout::Titled));
+        let last = self.layout != Some(Layout::Titled);
+        if last
+            && let Some((last, above)) = told.split_last()
+            && !above.is_empty()
+            && (repeats(last, above) || asks(last))
+        {
+            told.pop();
+        }
+        if first && told.len() > 1 && asks(&told[0]) {
+            told.remove(0);
+        }
+        if self.layout.is_none()
+            && let Some(first) = told.first_mut()
+        {
+            *first = plain(first).to_owned();
+        }
+        told
     }
 }
 
@@ -215,35 +275,53 @@ struct Row {
     text: String,
     /// Columns up to the end of its text.
     width: usize,
-    /// A solid line across the screen or the top of a frame.
-    rule: bool,
+    edge: Edge,
+}
+
+/// A row without words.
+#[derive(Clone, Copy, PartialEq)]
+enum Edge {
+    None,
+    /// A line across the screen, or the end of a frame.
+    Rule,
+    /// The top of a frame.
+    Top,
 }
 
 fn frame(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{2500}'..='\u{257f}' | '▌' | '▐')
+    c.is_whitespace() || matches!(c, '\u{2500}'..='\u{257f}' | '▌' | '▐' | '▔' | '▁')
+}
+
+fn edge(raw: &str) -> Edge {
+    let raw = raw.trim();
+    if raw.starts_with(['╭', '┌', '┏', '╔']) {
+        Edge::Top
+    } else if raw.contains(['─', '━', '═', '╭', '┌', '▔', '▁']) {
+        Edge::Rule
+    } else {
+        Edge::None
+    }
 }
 
 impl Row {
     fn new(raw: &str) -> Self {
         let ended = raw.trim_end_matches(frame);
         let text = ended.trim_start_matches(frame);
-        // Long gaps push the end of a command out of sight.
-        let mut words = String::with_capacity(text.len());
-        let mut gap = 0;
-        for c in text.chars() {
-            gap = if c.is_whitespace() { gap + 1 } else { 0 };
-            if gap <= 2 {
-                words.push(c);
-            }
-        }
-        let columns = |text: &str| text.chars().map(cells).sum::<usize>();
         Self {
             indent: columns(ended) - columns(text),
             width: columns(ended),
-            rule: text.is_empty() && raw.contains(['─', '━', '═', '╭', '┌']),
-            text: words,
+            edge: match text {
+                "" => edge(raw),
+                _ => Edge::None,
+            },
+            text: dialog::close(text),
         }
     }
+}
+
+/// The columns `text` takes in a terminal.
+pub(super) fn columns(text: &str) -> usize {
+    text.chars().map(cells).sum()
 }
 
 /// Columns of a character: East Asian wide and emoji take two.
@@ -305,6 +383,15 @@ fn entry(row: &Row, letters: bool) -> Option<Entry> {
 fn scrolled(row: &Row) -> bool {
     let words = row.text.strip_prefix(['↑', '↓', '⌄', '⌃']);
     words.is_some_and(|words| words.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+        && !hides(row)
+}
+
+/// `↑ 3 more lines`: what stands above the menu is not all of the question.
+fn hides(row: &Row) -> bool {
+    let words = row.text.strip_prefix('↑').unwrap_or_default().trim();
+    let count = words.strip_suffix(" more lines");
+    let count = count.or_else(|| words.strip_suffix(" more line"));
+    count.is_some_and(|count| !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The one menu of the screen: options in one column around the only
@@ -359,7 +446,7 @@ fn menu(rows: &[Row], columns: usize, letters: bool) -> Option<(usize, Vec<Choic
             let choice = choices.last_mut()?;
             // A word that did not fit went to the next row: one label.
             let word = row.text.split(' ').next().unwrap_or_default();
-            let needed = rows[last].width + 1 + word.chars().map(cells).sum::<usize>();
+            let needed = rows[last].width + 1 + self::columns(word);
             let wrapped = choice.detail.is_empty() && needed + FRAME_SLACK > columns;
             let to = if wrapped {
                 &mut choice.label
@@ -468,23 +555,153 @@ fn opens(line: &str) -> bool {
     .any(|words| line.starts_with(words))
 }
 
-/// The first line of the question at the end of `lines`: after a bullet,
-/// under a solid rule, or the words that open a prompt. `rules` are the lines
-/// right under one.
-fn start(lines: &[String], rules: &[usize]) -> Option<usize> {
-    let first = lines.len().saturating_sub(LINES);
-    (first..lines.len()).rev().find(|index| {
-        let more = lines.len() - index > 1;
-        lines[*index].starts_with(bullet)
-            || (more && (rules.contains(index) || opens(&lines[*index])))
+/// Where the rows above the choices are set apart, as places in the lines:
+/// each is the line right under it.
+#[derive(Default)]
+struct Edges {
+    rules: Vec<usize>,
+    /// The top of the frame that is still open at the choices.
+    open: Option<usize>,
+}
+
+/// Where the question at the end of `lines` seems to begin, on a screen that
+/// ends in no known dialog: in the frame around it, under the last rule,
+/// after a bullet, or with the words that open a prompt.
+fn start(lines: &[String], edges: &Edges) -> Option<usize> {
+    edges.open.filter(|top| *top < lines.len()).or_else(|| {
+        (0..lines.len()).rev().find(|index| {
+            let more = lines.len() - index > 1;
+            lines[*index].starts_with(bullet)
+                || (more && (edges.rules.contains(index) || opens(&lines[*index])))
+        })
     })
+}
+
+/// Whether the message that begins in row `at` is the last one of an agent's
+/// transcript. There a mark at the left edge begins each message, and all of
+/// it stands behind a margin; a command printed at the left edge could hold
+/// such a mark itself.
+fn is_last_message(screen: &[String], at: usize) -> bool {
+    let edge = |row: &String| row.chars().next().filter(|c| !c.is_whitespace());
+    let mark = |c: char| !c.is_alphanumeric();
+    at < screen.len()
+        && screen[at].starts_with(bullet)
+        && screen[at + 1..].iter().all(|row| edge(row).is_none())
+        && screen[..at].iter().filter_map(edge).all(mark)
+}
+
+/// The row in which a program without a menu waits for words: the last one
+/// with the mark of a prompt, when no message stands below it.
+fn input_line(rows: &[Row]) -> Option<usize> {
+    let filled = (0..rows.len())
+        .rev()
+        .filter(|row| !rows[*row].text.is_empty());
+    let mut near = filled
+        .take(INPUT)
+        .take_while(|row| !rows[*row].text.starts_with(bullet));
+    near.find(|row| rows[*row].text.starts_with(prompt))
+}
+
+/// The question above row `end` of a screen, without its choices.
+fn above(rows: &[Row], screen: &[String], end: usize, menu: bool) -> Ask {
+    let mut ask = Ask::default();
+    let mut edges = Edges::default();
+    // The row each line stands in.
+    let mut at = Vec::new();
+    let dialog = menu.then(|| dialog::find(&screen[..end])).flatten();
+    let top = dialog.as_ref().map_or(end, |dialog| dialog.top);
+    let input = input_line(rows).filter(|_| !menu);
+    let below_input = |row: usize| input.is_some_and(|input| row >= input);
+    for (index, (row, raw)) in rows[..top].iter().zip(screen).enumerate() {
+        match row.edge {
+            // The lines around an input line.
+            Edge::Top | Edge::Rule if input.is_some_and(|input| index + 1 >= input) => {}
+            Edge::Top => {
+                edges.rules.push(ask.lines.len());
+                edges.open = Some(ask.lines.len());
+            }
+            Edge::Rule => {
+                edges.rules.push(ask.lines.len());
+                edges.open = edges
+                    .open
+                    .filter(|_| !raw.trim().starts_with(['╰', '└', '┗', '╚']));
+            }
+            // An empty input line has no words, and in a command it is a row.
+            Edge::None if row.text.chars().all(prompt) && (row.text.is_empty() || !menu) => {}
+            Edge::None => {
+                if below_input(index) && ask.input.is_none() {
+                    ask.input = Some(ask.lines.len());
+                }
+                ask.lines.push(row.text.clone());
+                at.push(index);
+            }
+        }
+    }
+    let before = ask.lines.len();
+    if let Some(Dialog {
+        layout,
+        lines,
+        hidden,
+        ..
+    }) = dialog
+    {
+        let Lines {
+            words,
+            gaps,
+            parts,
+            closed,
+        } = lines;
+        let below = |at: usize| at + before;
+        ask.lines.extend(words);
+        ask.gaps = gaps.into_iter().map(below).collect();
+        ask.parts = parts.into_iter().map(below).collect();
+        (ask.start, ask.sure) = (Some(before), true);
+        (ask.layout, ask.hidden, ask.closed) = (Some(layout), hidden, closed);
+    } else {
+        // Nothing at or below the input line begins a question.
+        let last = ask.input.unwrap_or(ask.lines.len());
+        ask.start = start(&ask.lines[..last], &edges);
+        let begins = ask.start.and_then(|start| at.get(start));
+        // The line above an input line is a part of it.
+        let bottom = input.map_or(end, |input| {
+            let lines = (0..input)
+                .rev()
+                .take_while(|row| rows[*row].edge != Edge::None);
+            input - lines.count()
+        });
+        ask.sure = begins.is_some_and(|at| is_last_message(&screen[..bottom], *at));
+        // It may have begun before the screen moved on.
+        ask.more = !ask.sure && rows.first().is_some_and(|row| !row.text.is_empty());
+    }
+    ask.keep_last(LINES);
+    ask
+}
+
+impl Ask {
+    /// Forgets all but the last `most` lines.
+    fn keep_last(&mut self, most: usize) {
+        let Some(gone) = self.lines.len().checked_sub(most).filter(|gone| *gone > 0) else {
+            return;
+        };
+        self.lines.drain(..gone);
+        self.start = self.start.and_then(|start| start.checked_sub(gone));
+        self.sure &= self.start.is_some();
+        self.more = true;
+        self.input = self.input.map(|input| input.saturating_sub(gone));
+        for places in [&mut self.parts, &mut self.gaps] {
+            *places = places
+                .iter()
+                .filter_map(|at| at.checked_sub(gone))
+                .collect();
+        }
+    }
 }
 
 /// Reads a screen `columns` wide, given as its logical rows.
 pub(crate) fn parse(screen: &[String], columns: usize) -> Ask {
     let rows: Vec<Row> = screen.iter().map(|row| Row::new(row)).collect();
     let numbered = menu(&rows, columns, false).or_else(|| menu(&rows, columns, true));
-    let (end, choices) = numbered.unwrap_or_else(|| {
+    let Some((end, choices)) = numbered else {
         let mut filled = rows.iter().rev().filter(|row| !row.text.is_empty());
         let mut last = filled.next();
         // A text prompt that is still empty stands under its question.
@@ -492,24 +709,15 @@ pub(crate) fn parse(screen: &[String], columns: usize) -> Ask {
             last = filled.next();
         }
         let line = last.and_then(|row| yes_no(&row.text));
-        (
-            rows.len(),
-            line.or_else(|| press_enter(&rows)).unwrap_or_default(),
-        )
-    });
-    let mut lines = Vec::new();
-    let mut rules = Vec::new();
-    for row in &rows[..end] {
-        if row.rule {
-            rules.push(lines.len());
-        } else if !row.text.chars().all(prompt) {
-            lines.push(row.text.clone());
-        }
-    }
-    let skip = lines.len().saturating_sub(LINES);
-    Ask {
-        start: start(&lines, &rules).map(|index| index - skip),
-        lines: lines.split_off(skip),
-        choices,
-    }
+        let choices = line.or_else(|| press_enter(&rows)).unwrap_or_default();
+        return Ask {
+            choices,
+            ..above(&rows, screen, rows.len(), false)
+        };
+    };
+    let mut ask = above(&rows, screen, end, true);
+    ask.choices = choices;
+    ask.hidden |= rows[end..].iter().any(hides);
+    ask.risk = ask.find_risk();
+    ask
 }

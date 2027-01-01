@@ -186,6 +186,7 @@ impl Smoke {
                         this.poll_terminal(cx);
                         this.poll_forwards(cx);
                         this.collect_notifications(cx);
+                        this.alert_waiting(cx);
                         // After the polls, so it sees each host's latest status.
                         this.sync_keep_awake(cx);
                     })

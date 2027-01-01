@@ -589,7 +589,9 @@ impl Session {
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let period = poll.period;
-                    if crate::shell::design::current().reads_questions()
+                    let design = crate::shell::design::current();
+                    let news = design.status_events.then(|| mailbox.news());
+                    if design.reads_questions()
                         && let Err(error) = ask::start(
                             backend.clone(),
                             read_asks,
@@ -617,7 +619,7 @@ impl Session {
                     let use_doc = target.name == "default";
                     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
                     let use_doc = use_doc && crate::history_device::active().is_none();
-                    let doc_mailbox = use_doc.then(herdr_doc_sync::DocMailbox::default);
+                    let doc_mailbox = use_doc.then(|| herdr_doc_sync::DocMailbox::telling(news));
                     let reader = match &doc_mailbox {
                         Some(mailbox) => herdr_doc_sync::DocSync::start(
                             doc,

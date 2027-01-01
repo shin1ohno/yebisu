@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "The dock of facts-at-one-place, and what the other tasks need: whole tabs, the way back, the page of what happened when it is asked for, one search, lost hosts that stay in the lists.",
+ "design": {"inbox": "dock", "answer_on_card": true, "button_height": 56, "agents_first": true, "oldest_first": true, "question_form": "facts", "question_lines": 0, "question_size": 15, "labels": "whole", "risk_mark": true, "alert": "sound_and_flash", "status_events": true, "whole_tab": true, "agent_back": true, "digest": "asked", "digest_walk": true, "finder": true, "keep_lost": true, "stale_notice": true, "new_marks": true}
+}

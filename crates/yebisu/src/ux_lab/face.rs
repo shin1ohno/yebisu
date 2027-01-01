@@ -4,6 +4,10 @@
 //! Gemini. Text only; `agent.rs` puts it on a screen. Marks that no font of
 //! the lab has (the iPad takes them from Apple's symbol fonts) are drawn with
 //! near ones: `*` and `◆` for the stars of Claude Code and Gemini.
+//!
+//! The questions follow Claude Code 2.1.358 and Codex 0.180.0 (drawn by the
+//! programs themselves in terminals of 56 to 100 columns), and the sources and
+//! snapshots of Gemini CLI of December 2026.
 use super::fleet::{Phase, Question};
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
@@ -18,6 +22,7 @@ pub(crate) struct Face<'a> {
     pub(crate) seconds: u64,
     pub(crate) folder: &'a str,
     pub(crate) cols: usize,
+    pub(crate) rows: usize,
 }
 
 /// The rows a program draws again, and where its cursor stands in them.
@@ -27,6 +32,10 @@ pub(crate) struct Block {
     /// Row and column; `None` hides the cursor.
     pub(crate) cursor: Option<(usize, usize)>,
 }
+
+/// A line of a question that stands for the edge of what it is about: Claude
+/// Code draws a dashed line there, Gemini a box around what is between two.
+pub(crate) const EDGE: &str = "╌";
 
 const DIM: &str = "\x1b[2m";
 const BOLD: &str = "\x1b[1m";
@@ -110,6 +119,30 @@ pub(crate) fn wrap(text: &str, width: usize, hang: usize) -> Vec<String> {
         }
     }
     rows.push(row);
+    rows
+}
+
+/// The first `width` columns of `text`, with `…` for what was cut.
+fn cut(text: &str, width: usize) -> String {
+    if columns(text) <= width {
+        return text.to_owned();
+    }
+    let mut row = wrap(text, width.saturating_sub(1), 0);
+    format!("{}{OFF}…", row.swap_remove(0).trim_end())
+}
+
+/// A question in a terminal of `height` rows closes its empty rows. What is
+/// still too much stands above the edge, where a finger can move the page to.
+/// (Claude Code itself then leaves lines out, "Runs in" and the title first,
+/// and says `↑ 3 more lines`; to read them the keyboard has to go. That takes
+/// a person about as long as moving the page, and the lab's person knows the
+/// one and not the other. `core/ask/prompts/claude-low.txt` is such a screen.)
+fn fit(mut rows: Vec<String>, height: usize) -> Vec<String> {
+    while rows.len() > height
+        && let Some(empty) = rows.iter().rposition(String::is_empty)
+    {
+        rows.remove(empty);
+    }
     rows
 }
 
@@ -212,19 +245,41 @@ impl Face<'_> {
         let mut rows = Vec::new();
         if let Some(question) = self.question.filter(|q| !q.options.is_empty()) {
             rows.push(rule("\x1b[34m"));
+            let mut inside = false;
+            let command = |line: &String| plain(line) == "Bash command";
+            let command = question.screen.first().is_some_and(command);
+            let mut left = Vec::new();
             for line in &question.screen {
-                let lead = 1 + line.chars().take_while(|c| *c == ' ').count();
-                rows.extend(wrap(&format!(" {line}"), self.cols, lead));
+                if line == EDGE {
+                    // Several rows get a line at their left.
+                    let bar = if left.len() > 1 { "│ " } else { "" };
+                    rows.extend(left.drain(..).map(|row| format!(" {DIM}{bar}{OFF}{row}")));
+                    rows.push(format!("{DIM}{}{OFF}", EDGE.repeat(self.cols)));
+                    inside = !inside;
+                } else if inside && command {
+                    left.extend(wrap(line, self.cols.saturating_sub(4), 1));
+                } else {
+                    let lead = 1 + line.chars().take_while(|c| *c == ' ').count();
+                    rows.extend(wrap(&format!(" {line}"), self.cols, lead));
+                }
             }
-            self.options(&mut rows, "❯", 1, self.cols);
+            let asks = question.kind == "question";
+            self.options(&mut rows, "❯", 1 + usize::from(asks), self.cols);
             rows.push(String::new());
-            let foot = if question.kind == "permission" {
-                " Esc to cancel · Tab to amend"
+            let foot = if asks {
+                "  ↑/↓ to navigate · enter to select · esc to cancel"
             } else {
-                " Enter to select · ↑/↓ to navigate · Esc to cancel"
+                " tab to amend · esc to cancel"
             };
             rows.push(format!("{DIM}{foot}{OFF}"));
-            return Block { rows, cursor: None };
+            // `wrap` leaves the space it hangs by.
+            for row in rows.iter_mut().filter(|row| row.trim().is_empty()) {
+                row.clear();
+            }
+            return Block {
+                rows: fit(rows, self.rows),
+                cursor: None,
+            };
         }
         rows.push(String::new());
         if self.phase == Phase::Working {
@@ -254,11 +309,25 @@ impl Face<'_> {
                 rows.extend(wrap(&format!("  {line}"), self.cols, lead));
             }
             rows.push(String::new());
+            let menu = rows.len();
             self.options(&mut rows, "›", 0, self.cols);
             rows.push(String::new());
             rows.push(format!(
                 "{DIM}  Press enter to confirm or esc to cancel{OFF}"
             ));
+            // In a low terminal it closes the empty rows around its options.
+            // Then it cuts the question from below and says `[… 9 lines] ^a
+            // view all`; here the rest stands above the edge, for the reason
+            // told at `fit` (`core/ask/prompts/codex-low.txt` is such a screen).
+            let hint = rows.len() - 2;
+            for empty in [hint, menu - 1, menu - 2] {
+                if rows.len() > self.rows && rows[empty].trim().is_empty() {
+                    rows.remove(empty);
+                }
+            }
+            for row in rows.iter_mut().filter(|row| row.trim().is_empty()) {
+                row.clear();
+            }
             return Block { rows, cursor: None };
         }
         if self.phase == Phase::Working {
@@ -302,12 +371,35 @@ impl Face<'_> {
             framed
         };
         if let Some(question) = self.question.filter(|q| !q.options.is_empty()) {
+            // The first line is cut, never wrapped; a box of its own holds
+            // the command or the change.
             let mut rows = Vec::new();
-            for line in &question.screen {
-                let lead = line.chars().take_while(|c| *c == ' ').count();
-                rows.extend(wrap(line, inner, lead));
+            let mut inside = false;
+            for (index, line) in question.screen.iter().enumerate() {
+                let edge = "─".repeat(inner.saturating_sub(2));
+                if line == EDGE {
+                    let (left, right) = if inside {
+                        ('╰', '╯')
+                    } else {
+                        ('╭', '╮')
+                    };
+                    rows.push(format!("{DIM}{left}{edge}{right}{OFF}"));
+                    inside = !inside;
+                } else if inside {
+                    for row in wrap(line, inner.saturating_sub(4), 0) {
+                        let room = " ".repeat(inner.saturating_sub(4 + columns(&row)));
+                        rows.push(format!("{DIM}│{OFF} {row}{room} {DIM}│{OFF}"));
+                    }
+                } else if index == 0 {
+                    rows.push(cut(line, inner));
+                } else {
+                    rows.extend(wrap(line, inner, 0));
+                }
             }
             self.options(&mut rows, "●", 0, inner);
+            if rows.len() + 2 > self.rows {
+                rows.retain(|row| !row.trim().is_empty());
+            }
             return Block {
                 rows: boxed(rows),
                 cursor: None,

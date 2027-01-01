@@ -12,7 +12,8 @@ use crate::{
 };
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    rgb,
 };
 
 /// The bar above the status bar.
@@ -38,8 +39,10 @@ impl Smoke {
             .count()
     }
 
-    /// "3 waiting": opens the list of them.
+    /// "3 waiting": opens the list of them. Over the facts it is a badge, for
+    /// it is what the eye has to catch from the other side of the screen.
     pub(super) fn waiting_count(&self, count: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let badge = design::current().question_form == design::QuestionForm::Facts;
         div()
             .id("waiting-count")
             .debug_selector(|| "waiting-count".into())
@@ -52,7 +55,14 @@ impl Smoke {
             .px(px(metric::INSET))
             .text_points(text::BASE)
             .font_weight(weight::BOLD)
-            .text_color(rgb(color::YELLOW))
+            .map(|count| match badge {
+                true => count
+                    .justify_center()
+                    .rounded(px(radius::CONTROL))
+                    .bg(rgb(color::YELLOW))
+                    .text_color(rgb(color::BACKGROUND)),
+                false => count.text_color(rgb(color::YELLOW)),
+            })
             .child(format!("{count} waiting"))
             .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
@@ -80,7 +90,7 @@ impl Smoke {
         let next = waiting.iter().find(elsewhere)?.clone();
         let count = waiting.len();
         let name = next.line.shown.clone();
-        let subject = view::question(&next, 1).lines.join(" ");
+        let subject = view::subject(&next);
         let button = |id: &'static str, label: String| {
             div()
                 .id(id)

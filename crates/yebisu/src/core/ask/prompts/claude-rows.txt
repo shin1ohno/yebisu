@@ -1,0 +1,38 @@
+❯ Write notes
+
+● Writing notes
+  ⎿  $ cat > a.md <<'E'
+     >
+     >>
+     ───
+     │ x │…
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Write notes
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cat > a.md <<'E'
+ │ >
+ │ >>
+ │ ───
+ │ │ x │
+ │
+ │    indented
+ │ ? for shortcuts
+ │ E
+ │ continue
+ │ git clean -fdx
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for cat, continue, and git clean * commands in
+      /home/own
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

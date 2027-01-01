@@ -301,8 +301,9 @@ def build(arguments):
     ours = {'RUSTFLAGS': '--cfg ux_lab', 'CARGO_TARGET_DIR': str(base / 'build')}
     if arguments.lab_from:  # goes before every file that names a compiler
         ours['RUSTUP_TOOLCHAIN'] = tomllib.loads((files / 'rust-toolchain.toml').read_text())['toolchain']['channel']
-    action = ['check', '--tests'] if arguments.check else ['test', '--no-run']
-    command = ['cargo', *action, '-p', 'yebisu', '--bin', 'yebisu', '--profile', 'ux-lab']
+    # With `--bin`, a check would also take the program without its tests.
+    action = ['check', '--tests'] if arguments.check else ['test', '--no-run', '--bin', 'yebisu']
+    command = ['cargo', *action, '-p', 'yebisu', '--profile', 'ux-lab']
     if arguments.jail:
         command = jailed(command, base, tree, ours)
     with slot():

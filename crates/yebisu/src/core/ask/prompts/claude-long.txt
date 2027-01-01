@@ -1,0 +1,25 @@
+
+
+
+────────────────────────────────────────────────────────
+ Bash command
+ Build and publish in a container
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ docker run --rm -v $PWD:/work -w /work -e
+ │  NODE_ENV=production -e
+ │  API_URL=https://api.example.dev node:22 sh -c 'npm
+ │  ci && npm run build && npm publish --access public'
+ │ echo done
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ A variable in this command can't be checked before it
+ runs
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and switch to auto mode · auto mode handles
+      these prompts for you
+   3. No
+
+ tab to amend · esc to cancel

@@ -48,6 +48,36 @@ pub(crate) enum Labels {
     Whole,
     /// Its first clause, unless what is left out matters.
     Clause,
+    /// "Allow", "Always allow" with its scope, "Deny" for the answers of
+    /// known permission prompts, always at the same places; `Clause` for the
+    /// others.
+    Verb,
+}
+
+/// How a permission question of a known program is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(all(test, ux_lab), serde(rename_all = "snake_case"))]
+pub(crate) enum QuestionForm {
+    /// As the terminal writes it.
+    #[default]
+    Whole,
+    /// What the agent wants to do, the command or file, the folder and every
+    /// line that is not one of the known fixed ones (`core/ask/facts.rs`).
+    Facts,
+}
+
+/// What an agent of Herdr 2 that begins to wait does while the app is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(all(test, ux_lab), derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(all(test, ux_lab), serde(rename_all = "snake_case"))]
+pub(crate) enum Alert {
+    #[default]
+    None,
+    /// The request sound, under the settings for sounds.
+    Sound,
+    /// Also a short flash of the place where its question stands.
+    SoundAndFlash,
 }
 
 /// The card of the agent whose terminal is on the screen.
@@ -177,6 +207,18 @@ pub(crate) struct Design {
     pub(crate) cut_answers: bool,
     /// Two columns of cards over a wide terminal column.
     pub(crate) two_columns: bool,
+    pub(crate) question_form: QuestionForm,
+    /// Size of the command or file in the facts form.
+    pub(crate) subject_size: f32,
+    /// A command that destroys or publishes says so in words and colour.
+    pub(crate) risk_mark: bool,
+    pub(crate) alert: Alert,
+    /// The list of statuses is read as soon as a host tells of a change, not
+    /// only once a second.
+    pub(crate) status_events: bool,
+    /// An agent opened from a list shows its whole tab with its pane focused,
+    /// not that pane alone.
+    pub(crate) whole_tab: bool,
 
     // The sidebar, the rail and the compact window.
     /// Waiting, Failed, Finished, Working and Idle as sections with counts.
@@ -245,6 +287,12 @@ impl Default for Design {
             undo_ms: 0,
             cut_answers: false,
             two_columns: false,
+            question_form: QuestionForm::Whole,
+            subject_size: 17.,
+            risk_mark: false,
+            alert: Alert::None,
+            status_events: false,
+            whole_tab: false,
             by_need: false,
             host_list: HostList::Full,
             ask_on_row: false,
@@ -262,7 +310,11 @@ impl Design {
     /// Whether waiting terminals are read before they are opened.
     pub(crate) fn reads_questions(&self) -> bool {
         !self.hidden_waiting
-            && (self.inbox != Inbox::None || self.next_bar || self.ask_on_row || self.counts)
+            && (self.inbox != Inbox::None
+                || self.next_bar
+                || self.ask_on_row
+                || self.counts
+                || self.alert != Alert::None)
     }
 
     /// Strips that take a finger and do nothing, over all but the middle of a

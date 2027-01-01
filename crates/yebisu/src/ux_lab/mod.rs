@@ -9,6 +9,8 @@ mod agent;
 mod cards;
 mod catchup;
 mod face;
+#[cfg(not(ux_lab_plain))]
+mod facts;
 mod fleet;
 mod fonts;
 #[allow(dead_code)]
@@ -27,6 +29,8 @@ mod tasks;
 mod trace;
 #[cfg(ux_web)]
 pub(crate) mod web;
+#[cfg(not(ux_lab_plain))]
+mod whole;
 mod world;
 
 use sheprd_core_client::CoreBackend;

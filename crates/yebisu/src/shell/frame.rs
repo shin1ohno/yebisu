@@ -404,12 +404,19 @@ impl Smoke {
                     column.children(self.render_answer_pad(geometry.tab_row.width, room, cx))
                 }
                 ColumnSlot::QaStrip => column.children(self.render_qa_strip(cx)),
-                ColumnSlot::StatusBar => column
-                    .children(self.render_waiting_dock(geometry.tab_row.width, cx))
-                    .children(self.render_next_bar(cx))
-                    .children(self.render_digest_next(cx))
-                    .child(rule())
-                    .children(self.render_status_bar(window, cx)),
+                ColumnSlot::StatusBar => {
+                    let room = geometry.terminal.map_or(0., |rect| rect.height);
+                    column
+                        .children(self.render_waiting_dock(
+                            (geometry.tab_row.width, room),
+                            window,
+                            cx,
+                        ))
+                        .children(self.render_next_bar(cx))
+                        .children(self.render_digest_next(cx))
+                        .child(rule())
+                        .children(self.render_status_bar(window, cx))
+                }
             };
         }
         let column = column

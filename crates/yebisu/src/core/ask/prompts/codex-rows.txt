@@ -1,0 +1,32 @@
+› Write notes
+
+
+◦ Running cat > a.md <<'E'
+  │ >
+  │ >>
+  │ … +8 lines
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Write notes
+
+  $ cat > a.md <<'E'
+  >
+  >>
+  ───
+  │ x │
+
+     indented
+  ? for shortcuts
+  E
+  continue
+  git clean -fdx
+
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

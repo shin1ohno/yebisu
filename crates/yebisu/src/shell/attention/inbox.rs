@@ -6,9 +6,10 @@ use crate::{
     core::ask::Sent,
     layout::SIDEBAR_WIDTH,
     shell::{
-        design::{self, Inbox, OnScreen},
+        design::{self, Card, Design, Inbox, OnScreen, QuestionForm},
+        key_band::bar::Placement,
         style::{color, metric, text, weight},
-        text_size::TextPoints as _,
+        text_size::{TextPoints as _, drawn},
     },
 };
 use gpui::{
@@ -16,7 +17,10 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
     rgb,
 };
-use std::time::Instant;
+use std::{
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    time::Instant,
+};
 
 /// The widest card over the terminal column.
 const CARD_WIDTH: f32 = 720.;
@@ -24,6 +28,13 @@ const CARD_WIDTH: f32 = 720.;
 const COLUMN_WIDTH: f32 = 400.;
 /// Lines of the question the docked card keeps room for when it shows all.
 const DOCK_LINES: usize = 4;
+/// The room at each side of the docked card for the count and "Later", and
+/// the width of the column from which on there is such room.
+const SIDE: f32 = 104.;
+const DOCK_SIDES: f32 = 640.;
+/// The least of the terminal that a dock leaves above the keyboard: a line
+/// to write in, and what it answers.
+const TERMINAL: f32 = 160.;
 /// How far a longer question may make the docked card rise.
 const DOCK_RISE: f32 = 2.;
 
@@ -249,19 +260,65 @@ impl Smoke {
         )
     }
 
+    /// Whether the software keyboard leaves no room for the dock beside a
+    /// terminal that can be read. Then the question takes one line, and what
+    /// does not fit there puts the keyboard away.
+    fn dock_folds(&self, design: &Design, room: f32) -> bool {
+        let up = self.shell.fit.keyboard_placement != Placement::Hidden;
+        design.question_form == QuestionForm::Facts
+            && up
+            && room - dock_height(design, true) < TERMINAL
+    }
+
+    /// Whether this question was answered in the terminal above the dock: it
+    /// is gone from the screen, as the host's next list of agents will say.
+    fn is_answered_above(&mut self, card: &CardOf) -> bool {
+        let read = card.to.ask.as_ref();
+        read.is_some_and(|ask| !ask.choices.is_empty())
+            && self.shows_agent(card.id())
+            && self
+                .pad_shows(card.id())
+                .is_some_and(|above| above.question.choices.is_empty())
+    }
+
     /// One question at a time under the terminal, `width` points wide. Its
     /// height does not depend on the question, so the terminal keeps its size
     /// and the answers their place from one agent to the next.
     pub(crate) fn render_waiting_dock(
         &mut self,
-        width: f32,
+        (width, room): (f32, f32),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let design = design::current();
+        let mut design = design::current();
         if design.inbox != Inbox::Dock || self.inbox_covers_terminal() {
+            self.shell.attention.reads_nothing();
             return None;
         }
-        let cards = self.listed_cards();
+        let mut cards = self.listed_cards();
+        cards.retain(|card| !self.is_answered_above(card));
+        let count = open(&cards);
+        // One that wants words still waits, but its place is the terminal.
+        let above = cards
+            .iter()
+            .find(|card| wants_words(card) && self.shows_agent(card.id()));
+        let above = above.map(|card| card.id().clone());
+        cards.retain(|card| Some(card.id()) != above.as_ref());
+        let facts = design.question_form == QuestionForm::Facts;
+        let up = self.shell.fit.keyboard_placement != Placement::Hidden;
+        let written = std::mem::replace(&mut self.shell.attention.written_to, above.clone());
+        if facts && up && above.is_some() {
+            // Its owner writes there: the next question comes after it.
+            return None;
+        }
+        if facts
+            && up
+            && !cards.is_empty()
+            && written.is_some_and(|written| self.shows_agent(&written))
+        {
+            // It has its words, and the others wait for a tap.
+            window.dismiss_virtual_keyboard();
+        }
         let held = cards
             .iter()
             .rfind(|card| matches!(card.phase, Phase::Held(_)));
@@ -269,16 +326,52 @@ impl Smoke {
             Phase::Held(key) => Some(self.undo(card, key, &design, cx)),
             _ => None,
         });
-        let count = open(&cards);
-        let next = cards.iter().position(|card| card.phase == Phase::Open);
+        // The terminal above and the card below never ask two questions.
+        let asks = |card: &CardOf| card.phase == Phase::Open;
+        let shown = cards
+            .iter()
+            .position(|card| asks(card) && self.shows_agent(card.id()));
+        // First what takes a tap, then what takes the keyboard: it comes up
+        // once and not between two taps.
+        let quick = |card: &CardOf| asks(card) && !(facts && wants_words(card));
+        let next = shown
+            .or_else(|| cards.iter().position(quick))
+            .or_else(|| cards.iter().position(asks));
         let card = cards.get(next.unwrap_or(0))?;
         let gap = metric::INLINE_GAP;
         let id = card.id().clone();
-        let drawn = self.draw_cards(
-            std::slice::from_ref(card),
-            (width - 2. * gap).min(CARD_WIDTH),
-            cx,
-        );
+        let expanded = self.shell.attention.expanded.contains(&id);
+        let folds = self.dock_folds(&design, room) && !expanded;
+        if folds {
+            design.card = Card::OneLine;
+        }
+        // The count and "Later" stand beside the card where there is room.
+        let sides = design.question_form == QuestionForm::Facts && width >= DOCK_SIDES;
+        let height = match folds {
+            true => metric::TOUCH + 3. * gap,
+            false => dock_height(&design, sides),
+        };
+        // Whoever asked for all of a question gets the terminal's room for it.
+        let most = match expanded {
+            true => room,
+            false => (height * DOCK_RISE).min(room),
+        };
+        let most = most.max(height);
+        let beside = if sides { 2. * (SIDE + gap) } else { 0. };
+        let width = (width - 2. * gap - beside).min(CARD_WIDTH);
+        if folds || design.cut_answers || design.card != Card::Full && !expanded {
+            self.shell.attention.reads_nothing();
+        } else {
+            let mut print = DefaultHasher::new();
+            let sizes = [width, most, f32::from(drawn(1000.))].map(f32::to_bits);
+            (card.print(expanded), sizes).hash(&mut print);
+            let reading = self.shell.attention.reads(&id, print.finish());
+            if !reading.is_read && !reading.is_long {
+                // The next frame knows how much of it this one shows.
+                window.request_animation_frame();
+            }
+        }
+        let cards = self.draw_cards_as(&design, std::slice::from_ref(card), width, cx);
         let later = div()
             .id("attention-later")
             .debug_selector(|| "attention-later".into())
@@ -297,16 +390,32 @@ impl Smoke {
                 this.shell.attention.put_last(&id);
                 cx.notify();
             }));
-        let lines = match design.question_lines {
-            0 => DOCK_LINES,
-            lines => lines,
+        let row = div()
+            .flex()
+            .flex_none()
+            .justify_between()
+            .gap(px(gap))
+            .map(|row| match sides {
+                // They stand beside the card and take none of its height.
+                true => row.items_start().absolute().top_0().left_0().right_0(),
+                false => row.items_center(),
+            })
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .gap(px(gap))
+                    .when(sides, |side| {
+                        side.flex_col().w(px(SIDE)).pt(px(gap)).pl(px(gap))
+                    })
+                    .child(self.waiting_count(count, cx))
+                    .children(undo),
+            )
+            .when(count > 1, |row| row.child(later));
+        let (head, aside) = match sides {
+            true => (None, Some(row)),
+            false => (Some(row), None),
         };
-        let line = design.question_size * std::f32::consts::GOLDEN_RATIO;
-        let height = metric::TOUCH
-            + 2. * metric::ROW_GAP
-            + (lines as f32 + 2.) * (line + metric::TIGHT_GAP)
-            + design.button_height * if design.stacked_buttons { 3.4 } else { 1. }
-            + gap;
         // A longer question rises over the terminal; its answers keep their
         // place at the bottom.
         let panel = div()
@@ -319,36 +428,28 @@ impl Smoke {
             .flex_col()
             .w_full()
             .min_h(px(height))
-            .max_h(px(height * DOCK_RISE))
+            .max_h(px(most))
             .px(px(gap))
             .pb(px(gap))
             .bg(rgb(color::SURFACE))
             .border_t_1()
             .border_color(rgb(color::RAISED))
             .occlude()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(gap))
-                    .child(self.waiting_count(count, cx))
-                    .children(undo)
-                    .when(count > 1, |row| row.child(later)),
-            )
+            .children(self.shell.attention.flash(None))
+            .children(head)
             .child(
                 div()
                     .id("attention-dock-card")
+                    .when(sides, |card| card.pt(px(gap)))
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_end()
-                    .overflow_y_scroll()
-                    .children(drawn),
+                    .children(cards),
             )
+            .children(aside)
             .child(view::finger_layer(cx));
         Some(
             div()
@@ -360,6 +461,33 @@ impl Smoke {
                 .into_any_element(),
         )
     }
+}
+
+/// The height of the dock, the same for every question.
+fn dock_height(design: &Design, sides: bool) -> f32 {
+    let gap = metric::INLINE_GAP;
+    let lines = match design.question_lines {
+        0 => DOCK_LINES,
+        lines => lines,
+    };
+    let line = design.question_size * std::f32::consts::GOLDEN_RATIO;
+    let words = match design.question_form {
+        QuestionForm::Whole => (lines as f32 + 2.) * (line + metric::TIGHT_GAP),
+        QuestionForm::Facts => super::facts::height(design),
+    };
+    let buttons = match design.stacked_buttons {
+        _ if super::verbs::placed(design) => super::verbs::height(design),
+        true => 3.4 * design.button_height,
+        false => design.button_height,
+    };
+    let head = if sides { gap } else { metric::TOUCH };
+    head + 2. * metric::ROW_GAP + words + buttons + gap
+}
+
+/// Whether only its terminal takes the answer to this question.
+fn wants_words(card: &CardOf) -> bool {
+    let read = card.to.ask.as_ref();
+    read.is_some_and(|ask| ask.choices.is_empty())
 }
 
 /// How many cards still ask for an answer.

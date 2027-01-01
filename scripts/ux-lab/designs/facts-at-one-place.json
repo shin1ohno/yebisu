@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "One question at a time under the terminal, by what decides it: the command large, the folder, a mark when it destroys or publishes, the answers always at the same places. A sound when it comes.",
+ "design": {"inbox": "dock", "answer_on_card": true, "button_height": 56, "agents_first": true, "oldest_first": true, "question_form": "facts", "question_lines": 0, "question_size": 15, "labels": "whole", "risk_mark": true, "alert": "sound_and_flash", "status_events": true}
+}
