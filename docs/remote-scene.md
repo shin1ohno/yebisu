@@ -112,6 +112,8 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 - Input is first in, first out, and never dropped; moves and scroll deltas are merged before they are queued.
 - Marked text stays on the iPad. The host is told only that a composition is open, and receives the commit
   (option E, gate G4). The composition is painted at the caret of the frame on screen.
+- `error` means that there is no window, or none any more for this client. A message that is too long to be sent is never
+  an `error`: its texts are cut, or a `notify` says what was left out.
 - `open_url`, clipboard reads and `open_file` follow the rules decided for option E: shown to the person first,
   https only, reads asked every time.
 - `open_file` (path, reveal) is the one message for everything that opens a place in the host's files, whether the app or
@@ -189,17 +191,28 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   installed, parts from other repositories included, so an update asks again. Before that nothing of the entry is
   copied to where the app loads code from. An approved entry has the full power of the host's user; there is no
   sandbox, and the statement says so.
+- **The files of an entry** are listed once, and reading, hashing, comparing and installing go by that list. Links inside
+  a repository are followed, and the files they lead to stand in their place. Links that lead out of it, or nowhere, are
+  taken out when it is fetched. A repository may have 100,000 files and folders and 1 GiB, where an empty one counts as
+  4 KiB; one entry may look at 60,000 names and bring 1 GiB, however many ways its links make.
+- **Two entries** share a mod folder only if every file in it is the same and no other name had to be written into it. A
+  file beside the mods has one place for all entries: if something else is there, an entry that brings another one is
+  refused, except for pictures, sounds and fonts, where the first one stays.
 - **Placement** follows fixed rules, without an AI. `ways` of `done` are the ways to open the entry, the best first.
 - **`stop`** takes the entry's code out of the app and ends the window's processes, so nothing of it still runs;
   approval and files stay, and `start` brings it back without asking. Without a key it does this for all entries and
-  keeps new ones from starting. **`remove`** undoes everything the installation wrote, and forgets the approval. What
+  keeps new ones from starting. Then no mod runs but those that Herdr ships: all others, the person's own and what mods
+  wrote there, are put aside in `mods-stopped` and come back with `start`. **`remove`** undoes everything the installation wrote, and forgets the approval. What
   the entry's mods saved in the app home stays, and `notes` say where. Terminals they opened are Herdr's and stay too.
 - **Ending the window.** Herdr cannot unload code. So `stop`, `remove` and an update end the window and start it again;
   a first installation does not. The answer comes over the link that asked, before that link closes.
-- **At every start** `serve` compares the app home with what is approved, installed and not stopped, and takes out
-  everything else before the window starts.
-- `progress` may come any number of times before the last answer. One request works at a time, others wait, but `list`
-  never does; a request goes on when the link ends, and its outcome shows in the next `list`.
+- **At every start** `serve` compares what it installed in the app home with what is approved, installed and not
+  stopped, and takes out the rest before the window starts. It does not look whether a mod changed files since, its own or
+  others: an approved mod has the rights of the person, so it could leave code anywhere, and no start could tell that from
+  the person's own work. Removing and installing an entry writes its files anew.
+- `progress` may come any number of times before the last answer. One request works at a time and others wait. `list`,
+  `stop` and `remove` never do: nothing an entry does can hold them up. What was being installed meanwhile is then not
+  started. A request goes on when the link ends, and its outcome shows in the next `list`.
 - **New entries** are read, and their mods loaded once, by `yebisu-modhost refresh`; `tried` of a `list` item says what
   came of it. Nobody approved them, so their code runs only in an isolation without the person's files and without a
   network (bubblewrap, or a program the person names). Where there is none, they are read and not run.
@@ -216,7 +229,9 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   shows too has the size for the window that was opened, resized or typed in last. Painting one that nobody looks at
   does not change it.
 - `ping` every 5 s; a link without an answer for 15 s is closed and dialled again. Any byte counts as an answer: a
-  large picture on a slow link holds up the `pong`.
+  large picture on a slow link holds up the `pong`. It is the same the other way: `serve` hangs up on a client that said
+  nothing for 15 s only if it took nothing for as long either. The window program leaves this to `serve`.
+- With one picture at a time on their way, windows take turns: the one that waited longest goes first.
 
 ## The client's rules
 
