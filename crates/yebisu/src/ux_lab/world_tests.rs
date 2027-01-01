@@ -1,7 +1,6 @@
 //! What a machine answers, as the app's client depends on it.
 use super::*;
 use crate::ux_lab::fleet::{Question, SpaceSpec, Step};
-use base64::Engine as _;
 
 fn fleet() -> FleetSpec {
     let agent = |title: &str| AgentSpec {

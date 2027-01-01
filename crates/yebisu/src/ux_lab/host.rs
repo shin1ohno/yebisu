@@ -1,7 +1,7 @@
 //! A simulated machine on a wire: the pinned herdr-core framing and hello
 //! over a socket pair, so that the app's own client, worker, status poll and
 //! document reader run as they are. Its thread runs in simulated time.
-use super::world::{DOCUMENT, World, refusal};
+use super::world::{World, refusal};
 use serde_json::{Value, json};
 use sheprd_core_client::{
     Core, CoreBackend, Method,
