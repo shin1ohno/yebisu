@@ -451,6 +451,29 @@ struct QAAx {
         return element
     }
 
+    /// Waits until the control `id` has not moved for `quiet` seconds. A touch on a page that still
+    /// glides stops it, as in any list on an iPad, and presses nothing.
+    func rests(_ id: String, quiet: TimeInterval = 0.5, timeout: TimeInterval = 10) throws {
+        let element = try find(id, timeout: timeout)
+        let start = Date()
+        var reads = 0
+        var last = element.frame
+        var still = Date()
+        while Date().timeIntervalSince(still) < quiet {
+            usleep(QAAx.readInterval)
+            reads += 1
+            let frame = element.frame
+            if frame != last {
+                last = frame
+                still = Date()
+            }
+            if QAAx.since(start) >= timeout {
+                throw QAAxError.timeout(what: "\(id) rests", seconds: QAAx.since(start), reads: reads, last: "\(last)")
+            }
+        }
+        print(String(format: "QAAX %@ rests after %.3f s (%ld reads)", id, QAAx.since(start), reads) + " frame=\(last)")
+    }
+
     private func windowFrame(_ id: String) throws -> CGRect {
         let state = try waitState("active window frame for \(id)") { $0.active && $0.windowFrame(id) != nil }
         return try XCTUnwrap(state.windowFrame(id))

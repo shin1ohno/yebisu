@@ -307,11 +307,17 @@ fn presses_count_only_when_gpui_hits_the_control(cx: &mut TestAppContext) {
     assert_eq!(again.presses.get(ID), Some(&2));
     assert_eq!(again.fields["clicks"], 2);
 
+    // A finger that another layer gave back as a tap: no mouse event tells it.
+    super::pressed(ID);
+    view.update(cx, |_, cx| cx.notify());
+    let (_, given_back) = state(cx);
+    assert_eq!(given_back.presses.get(ID), Some(&3));
+
     // A press outside the control counts nothing.
     cx.simulate_click(point(px(20.), px(20.)), Modifiers::none());
     let (_, outside) = state(cx);
-    assert_eq!(outside.presses.get(ID), Some(&2));
-    assert_eq!(outside.seq, again.seq);
+    assert_eq!(outside.presses.get(ID), Some(&3));
+    assert_eq!(outside.seq, given_back.seq);
 }
 
 #[gpui::test]

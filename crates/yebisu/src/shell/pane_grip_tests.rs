@@ -1,6 +1,6 @@
 use super::*;
 use crate::shell::shared_doc_rig::{Shared, block, redraw, tab};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext, TouchEvent, TouchId, VisualTestContext};
 use serde_json::{Value, json};
 
 /// `[ t1 | t2 | t3 ]`, drawn as a split.
@@ -143,7 +143,8 @@ fn issue_1648_a_shared_tab_moves_beside_the_open_pane(cx: &mut TestAppContext) {
 
 /// The grip lies over the padding of its pane. A tap there did before what a
 /// tap on the terminal does, also on the pane that has the focus already: the
-/// keys come back to the terminal, and with them the keyboard.
+/// keys come back to the terminal, and with them the keyboard. A finger is
+/// offered to the grip as a drag when it lands, so no mouse event comes of it.
 #[gpui::test]
 fn a_tap_on_the_grip_of_the_open_pane_gives_the_terminal_the_keys(cx: &mut TestAppContext) {
     let (shared, cx) = three(cx, "grip-keys");
@@ -151,21 +152,38 @@ fn a_tap_on_the_grip_of_the_open_pane_gives_the_terminal_the_keys(cx: &mut TestA
     let focused = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| shared.view.read(cx).terminal_focus.is_focused(window))
     };
-    for down in [0., 8.] {
+    for (down, finger) in [(0., false), (8., false), (0., true), (8., true)] {
         cx.update(|window, cx| window.blur(cx));
         redraw(cx);
         assert!(!focused(cx), "fixture");
         let at = point(outline.center().x, outline.top() + px(down));
-        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        let touch = |cx: &mut VisualTestContext, phase| {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(3),
+                phase,
+                position: at,
+                predicted_position: None,
+                force: None,
+            });
+        };
+        if finger {
+            touch(cx, TouchPhase::Started);
+        } else {
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        }
         assert!(
             shared
                 .view
                 .read_with(cx, |this, _| this.shell.panes.grip.is_some()),
-            "not the grip at {down}"
+            "not the grip at {down}, finger {finger}"
         );
-        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        if finger {
+            touch(cx, TouchPhase::Ended);
+        } else {
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        }
         redraw(cx);
-        assert!(focused(cx), "the keys stayed away, {down}");
+        assert!(focused(cx), "the keys stayed away, {down}, finger {finger}");
         shared.view.read_with(cx, |this, _| {
             assert!(this.shell.panes.grip.is_none());
             assert!(!this.handoff.blocks_input(), "typing waits, {down}");
