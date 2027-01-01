@@ -186,7 +186,7 @@ async fn bench(hub_wall: u64, wall: u64) -> Bench {
         status: stands,
         _folders: folders,
     };
-    bench.reachable(true).await;
+    bench.reachable().await;
     bench
 }
 
@@ -198,9 +198,27 @@ impl Bench {
         found.expect("it never happened").unwrap();
     }
 
-    async fn reachable(&self, reachable: bool) {
-        self.state(|state| state.hosts.iter().any(|host| host.reachable == reachable))
+    async fn reachable(&self) {
+        self.state(|state| state.hosts.iter().any(|host| host.reachable))
             .await;
+    }
+
+    /// The link has broken and stands for the `time`th time. Only the record keeps
+    /// every time: a link that is back at once was never seen without.
+    async fn stands_again(&self, time: usize) {
+        let ups = || {
+            let lines = self.record.0.lock().unwrap();
+            let ups = lines
+                .iter()
+                .filter(|event| matches!(event, Event::LinkUp { .. }));
+            ups.count()
+        };
+        let began = Instant::now();
+        while ups() < time {
+            assert!(began.elapsed() < Duration::from_secs(20), "{} links", ups());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        self.reachable().await;
     }
 }
 
@@ -249,8 +267,7 @@ async fn clocks_may_disagree_and_be_set() {
         );
         // An hour ahead looks like a sleep. The link starts again by itself.
         bench.clock.wall.fetch_add(3_600_000, Ordering::SeqCst);
-        bench.reachable(false).await;
-        bench.reachable(true).await;
+        bench.stands_again(2).await;
         // Setting it back changes nothing.
         bench.clock.wall.fetch_sub(3_000, Ordering::SeqCst);
         tokio::time::sleep(ALIVE + Duration::from_secs(1)).await;
@@ -299,8 +316,7 @@ async fn a_revoked_device_loses_its_right_everywhere() {
     // Without a hub nobody counts.
     assert!(roster.borrow_and_update().is_empty());
     bench.server.revoke(&second).await.unwrap();
-    bench.reachable(false).await;
-    bench.reachable(true).await;
+    bench.stands_again(2).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!roster.has_changed().unwrap(), "it never came back");
 }
