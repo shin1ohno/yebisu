@@ -1,6 +1,6 @@
 //! Where the card goes: along the top or the bottom edge, beside nothing it
-//! would push away, never over the row where text is composed, and clear of the
-//! parts that the gesture is about.
+//! would push away, clear of the row where text is composed and of the parts that
+//! the gesture is about. Over them it lies only when the owner opens it there.
 
 /// The least height at which the card is worth reading; under it, a pill.
 pub(super) const LEAST: f32 = 220.;
@@ -71,6 +71,8 @@ pub(super) struct Clear {
     pub(super) row: Option<Span>,
     /// The parts that the gesture is about.
     pub(super) parts: Vec<Area>,
+    /// A floating keyboard. It lies over the card, not under it.
+    pub(super) keyboard: Option<Area>,
 }
 
 /// How the owner left the card, or where it had to go.
@@ -129,6 +131,27 @@ pub(super) fn place(area: Area, clear: &Clear, wish: Wish, widths: Widths) -> Pl
     }
 }
 
+/// The card as the owner opened it from a pill for which there was no room. What
+/// the gesture looks at comes first even now, then the row; without a card the
+/// owner could neither read on nor end the gesture.
+pub(super) fn open(area: Area, clear: &Clear, wish: Wish, widths: Widths) -> Placed {
+    let wish = Wish {
+        pill: false,
+        ..wish
+    };
+    let row = Clear {
+        parts: Vec::new(),
+        ..clear.clone()
+    };
+    let none = Clear {
+        row: None,
+        ..row.clone()
+    };
+    let places = [clear, &row, &none].map(|clear| place(area, clear, wish, widths));
+    let open = places.into_iter().find(|placed| !placed.pill);
+    open.unwrap_or_else(|| at(area, area.span, wish, widths.card, wish.side))
+}
+
 /// The first place with room for `height`: at the same side first, and there at
 /// the same edge.
 fn find(area: Area, clear: &Clear, wish: Wish, width: f32, height: f32) -> Option<Placed> {
@@ -142,7 +165,8 @@ fn find(area: Area, clear: &Clear, wish: Wish, width: f32, height: f32) -> Optio
             top: row.top - ABOVE_ROW,
             bottom: row.bottom + BELOW_ROW,
         });
-        let parts = clear.parts.iter().filter(beside).map(|part| Span {
+        let parts = clear.parts.iter().chain(&clear.keyboard);
+        let parts = parts.filter(beside).map(|part| Span {
             top: part.span.top - BESIDE_PART,
             bottom: part.span.bottom + BESIDE_PART,
         });

@@ -259,3 +259,103 @@ fn a_second_tap_on_the_card_does_nothing_more(cx: &mut TestAppContext) {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// The cursor's row, as a program that prints moves it.
+fn cursor_to(view: &Entity<Smoke>, cx: &mut VisualTestContext, share: f32) {
+    view.update(cx, |this, _| {
+        let Some(mut surface) = this.terminal.live.surface.clone() else {
+            panic!("no surface");
+        };
+        let frame = &mut std::sync::Arc::make_mut(&mut surface).frame;
+        let row = (f32::from(frame.height - 1) * share) as u16;
+        let Some(cursor) = &mut frame.cursor else {
+            panic!("no cursor");
+        };
+        cursor.y = row;
+        this.terminal.live.surface = Some(surface);
+    });
+}
+
+/// Above a docked keyboard the row of the cursor often leaves no room on either
+/// side of it. The pill is the only way to the steps and the buttons then.
+#[gpui::test]
+fn the_pill_opens_the_card_wherever_the_cursor_is(cx: &mut TestAppContext) {
+    let bench = Bench::new("tired-pill");
+    let (view, cx, _wire) = composing(&bench, "type", cx);
+    let mut shut = Vec::new();
+    // An iPad mini and a 13-inch iPad on their side, and a third of a screen.
+    for of in [
+        (1133., 744., 390.),
+        (1376., 1032., 460.),
+        (375., 700., 290.),
+    ] {
+        for share in [0., 0.25, 0.5, 0.75, 1.] {
+            window(&view, cx, of);
+            cursor_to(&view, cx, share);
+            look(&view, cx, |look| look.wish.pill = true);
+            finger(cx, "device-check-pill");
+            draw(&view, cx);
+            let card = cx.debug_bounds("device-check-card");
+            let pause = cx.debug_bounds("device-check-pause");
+            let again = cx.debug_bounds("device-check-again");
+            let inside = card.is_some_and(|card| {
+                let all = [pause, again].into_iter().flatten();
+                let mut all =
+                    all.filter(|one| one.top() >= card.top() && one.bottom() <= card.bottom());
+                all.nth(1).is_some() && card.bottom() <= px(of.1 - of.2)
+            });
+            if !inside {
+                shut.push(format!("{of:?} at {share}: {card:?}"));
+            }
+        }
+    }
+    assert!(shut.is_empty(), "{shut:#?}");
+}
+
+/// A floating keyboard is a window of iPadOS over the app. Nobody reads or taps
+/// what lies under it.
+#[gpui::test]
+fn the_card_keeps_out_from_under_a_floating_keyboard(cx: &mut TestAppContext) {
+    let bench = Bench::new("tired-floating");
+    let (view, cx, _wire) = composing(&bench, "type", cx);
+    leave_the_terminal(&view, cx);
+    let mut under = Vec::new();
+    for (width, height) in [(1032., 1376.), (1376., 1032.)] {
+        window(&view, cx, (width, height, 0.));
+        for (x, y) in [
+            (40., 60.),
+            (width - 360., 60.),
+            (300., 400.),
+            (40., height - 320.),
+        ] {
+            let frame = Rect {
+                x,
+                y,
+                w: 320.,
+                h: 260.,
+            };
+            tap::record(move || Event::Keyboard {
+                placement: yebisu_check::event::Placement::Floating,
+                frame,
+                hardware: false,
+                language: None,
+            });
+            for edge in [Edge::Top, Edge::Bottom] {
+                look(&view, cx, |look| {
+                    look.wish = Wish {
+                        edge,
+                        ..Wish::default()
+                    };
+                });
+                let card = bounds(cx, "device-check-card");
+                let keyboard = Bounds::new(point(px(x), px(y)), size(px(320.), px(260.)));
+                if card.intersects(&keyboard) {
+                    under.push(format!(
+                        "{width} x {height}, {edge:?}: {card:?} under {keyboard:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(under.is_empty(), "{under:#?}");
+}

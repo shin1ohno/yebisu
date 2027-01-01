@@ -170,6 +170,14 @@ impl DeviceCheck {
         }
     }
 
+    /// Where a keyboard floats over the app.
+    pub(super) fn floating(&self) -> Option<yebisu_check::event::Rect> {
+        match &self.mode {
+            Mode::Running(run) => run.floating,
+            _ => None,
+        }
+    }
+
     /// Where the parts that the gesture looks at are painted.
     pub(super) fn looked_at(&self) -> Vec<yebisu_check::event::Rect> {
         match &self.mode {

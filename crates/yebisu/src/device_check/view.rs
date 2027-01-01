@@ -57,8 +57,9 @@ pub(crate) struct Look {
     pub(super) reasons: bool,
     /// What the owner has to confirm, because it cannot be taken back.
     confirm: Option<Press>,
-    /// The owner opened the card although it lies over a part of the gesture.
-    over_parts: bool,
+    /// The owner opened the card although it has no room beside the row and the
+    /// parts of the gesture.
+    opened: bool,
     scroll: ScrollHandle,
     read: Read,
 }
@@ -83,7 +84,7 @@ impl Look {
         };
         self.reasons = false;
         self.confirm = None;
-        self.over_parts = false;
+        self.opened = false;
         self.scroll.set_offset(Default::default());
     }
 }
@@ -183,7 +184,7 @@ pub(crate) fn over(
                 pill: true,
                 ..app.device_check.look.wish
             };
-            let placed = placed(app, wish, window);
+            let placed = placed(app, wish, false, window);
             read::drawn(app, Some(placed), cx);
             let content = pill(line, false).on_click(back).into_any_element();
             layer(app, placed, content, window)
@@ -303,8 +304,8 @@ fn asks_now(step: &Step) -> bool {
             .any(|question| question.passes && !question.answered)
 }
 
-/// The place for the card, or for its pill.
-fn placed(app: &Smoke, wish: Wish, window: &Window) -> Placed {
+/// The place for the card, or for its pill. `opened`: also where there is no room.
+fn placed(app: &Smoke, wish: Wish, opened: bool, window: &Window) -> Placed {
     let area = free_area(app, window);
     let room = area.right - area.left;
     let widths = Widths {
@@ -313,23 +314,25 @@ fn placed(app: &Smoke, wish: Wish, window: &Window) -> Placed {
     };
     // The record counts in the iPad's points, this view in the app's.
     let scale = app.text_scale.in_force;
-    let parts = app.device_check.looked_at().into_iter().map(|rect| Area {
+    let area_of = |rect: yebisu_check::event::Rect| Area {
         left: rect.x / scale,
         right: (rect.x + rect.w) / scale,
         span: Span {
             top: rect.y / scale,
             bottom: rect.bottom() / scale,
         },
-    });
+    };
+    let parts = app.device_check.looked_at().into_iter();
     let clear = Clear {
         row: composed_row(app),
-        parts: if app.device_check.look.over_parts {
-            Vec::new()
-        } else {
-            parts.collect()
-        },
+        parts: parts.map(area_of).collect(),
+        keyboard: app.device_check.floating().map(area_of),
     };
-    place(area, &clear, wish, widths)
+    if opened && !wish.pill {
+        place::open(area, &clear, wish, widths)
+    } else {
+        place(area, &clear, wish, widths)
+    }
 }
 
 /// The card or its pill where it covers no composed row and no part that the
@@ -346,8 +349,8 @@ fn card_layer(
     window: &mut Window,
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
-    let wish = app.device_check.look.wish;
-    let placed = placed(app, wish, window);
+    let Look { wish, opened, .. } = app.device_check.look;
+    let placed = placed(app, wish, opened, window);
     // Where it had to go it stays: a card that jumps back is in the way.
     app.device_check.look.wish = Wish {
         edge: placed.edge,
@@ -356,15 +359,15 @@ fn card_layer(
     };
     read::drawn(app, Some(placed), cx);
     let content = if placed.pill {
-        // Where it has no room beside the parts, it opens over them.
+        // Where it has no room beside them, it opens over the parts or the row.
         let open = Wish {
             pill: false,
             ..wish
         };
-        let no_room = self::placed(app, open, window).pill;
+        let no_room = self::placed(app, open, false, window).pill;
         let open = cx.listener(move |this, _: &ClickEvent, _, cx| {
             let look = &mut this.device_check.look;
-            look.over_parts = no_room;
+            look.opened = no_room;
             look.wish.pill = false;
             cx.notify();
         });
@@ -517,7 +520,7 @@ fn full_card(
                 .on_click(cx.listener(|this, _, _, cx| {
                     let look = &mut this.device_check.look;
                     look.wish.pill = true;
-                    look.over_parts = false;
+                    look.opened = false;
                     cx.notify();
                 }))
                 .children(qa_ax::mark(ids::CHECK_SHRINK, SHRINK)),

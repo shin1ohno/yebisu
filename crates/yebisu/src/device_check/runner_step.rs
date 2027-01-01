@@ -16,7 +16,7 @@ use std::{
 };
 use yebisu_check::{
     catalog::{Act, Gesture},
-    event::{Event, Rect, Stamped},
+    event::{Event, Placement, Rect, Stamped},
     result::Build,
     session::{Session, Standing},
 };
@@ -172,6 +172,8 @@ pub(super) struct Run {
     about: BTreeSet<String>,
     /// Where marked text was last drawn, while it is open.
     pub(super) composing: Option<Rect>,
+    /// Where a keyboard that is not docked lies over the app.
+    pub(super) floating: Option<Rect>,
     /// The claims' standing when they were last judged, and when that was on
     /// the session's clock.
     standing: Standing,
@@ -289,6 +291,7 @@ impl Run {
             since: SystemTime::now(),
             alive: Arc::new(()),
             composing: None,
+            floating: None,
             painted: BTreeMap::new(),
             about: BTreeSet::new(),
             standing: Standing::Open,
@@ -367,6 +370,12 @@ impl Run {
             Event::Candidate { offered, .. } => self.composing = Some(*offered),
             Event::Commit { .. } | Event::Discard { .. } => self.composing = None,
             Event::Mark { text, .. } if text.is_empty() => self.composing = None,
+            Event::Keyboard {
+                placement, frame, ..
+            } => {
+                let apart = matches!(placement, Placement::Floating | Placement::Split);
+                self.floating = Some(*frame).filter(|frame| apart && frame.h > 0.);
+            }
             Event::Drawn { part, rect, .. } => {
                 // One that is scrolled out of its list has no size.
                 let seen = rect.filter(|rect| rect.w > 0. && rect.h > 0.);

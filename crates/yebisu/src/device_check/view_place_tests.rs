@@ -20,7 +20,7 @@ fn row(top: f32) -> Clear {
             top,
             bottom: top + 20.,
         }),
-        parts: Vec::new(),
+        ..Clear::default()
     }
 }
 
@@ -34,8 +34,8 @@ fn part(left: f32, top: f32, right: f32, bottom: f32) -> Area {
 
 fn parts(parts: &[Area]) -> Clear {
     Clear {
-        row: None,
         parts: parts.to_vec(),
+        ..Clear::default()
     }
 }
 
@@ -198,4 +198,22 @@ fn a_narrow_window_leaves_room_to_read() {
     };
     let placed = place(small, &row(28.), wish(Edge::Bottom, false), widths);
     assert!(!placed.pill && placed.max_height >= 290., "{placed:?}");
+}
+
+/// The owner opens the card where it has no room: the row is the last it covers.
+#[test]
+fn an_opened_card_covers_the_parts_before_the_row() {
+    let whole = part(0., 0., 1032., 1000.);
+    let over = Clear {
+        parts: vec![whole],
+        ..row(500.)
+    };
+    let placed = open(AREA, &over, wish(Edge::Bottom, true), WIDTHS);
+    assert!(!placed.pill && taken(placed).span.top >= 520., "{placed:?}");
+    // Between a bar and a docked keyboard.
+    for (area, row) in [(area(24., 340.), row(180.)), (area(24., 140.), row(60.))] {
+        assert!(place(area, &row, wish(Edge::Bottom, false), WIDTHS).pill);
+        let placed = open(area, &row, wish(Edge::Bottom, false), WIDTHS);
+        assert!(!placed.pill && placed.max_height > 100., "{placed:?}");
+    }
 }

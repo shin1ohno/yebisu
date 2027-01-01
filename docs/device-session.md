@@ -389,8 +389,10 @@ On the card:
   would skip a stage or answer a question that nobody read.
 - ↑ and ↓ move the card to the other edge, － makes it a pill. It leaves the row
   where text is being composed and the parts the gesture is about by itself, and
-  becomes a pill when there is no room. A tap on the pill opens it over the parts
-  all the same, never over the row.
+  becomes a pill when there is no room. A tap on the pill opens it all the same,
+  over the parts, or over the row where nothing else has room: above a docked
+  keyboard the pill is often the only way to the steps and the buttons. It never
+  lies under a floating keyboard while there is a place beside it.
 - 「中断」 pauses at once: the owner's hosts and settings come back, and the start
   page opens. 「いったん端末を使う」 leaves it for the terminal; a pill at the edge
   leads back. 「続きから」 begins at the setup page of the same gesture. An attempt
