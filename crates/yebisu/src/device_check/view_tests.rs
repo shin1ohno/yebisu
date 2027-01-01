@@ -113,8 +113,11 @@ fn touch(cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>)
     });
 }
 
-/// A finger on the control, down and up.
+/// A finger on the control, down and up; on one of the card's once that was read.
 fn finger(cx: &mut VisualTestContext, selector: &'static str) {
+    if selector.starts_with("device-check-") {
+        cx.executor().advance_clock(read::READING);
+    }
     let at = bounds(cx, selector).center();
     touch(cx, TouchPhase::Started, at);
     touch(cx, TouchPhase::Ended, at);
@@ -213,11 +216,9 @@ fn an_answer_while_composing_leaves_the_composition_open(cx: &mut TestAppContext
     assert_eq!(untouched(&view, cx), before);
     assert_eq!(reached(&view, cx, &wire), Vec::<String>::new());
     view.update(cx, |this, _| {
-        let answers = this.device_check.run().map(|run| run.answers.clone());
-        assert_eq!(
-            answers.and_then(|answers| answers.get("where").cloned()),
-            Some("below".to_owned())
-        );
+        let run = this.device_check.run();
+        let answer = run.and_then(|run| run.session.answered("where"));
+        assert_eq!(answer, Some("below"));
     });
 }
 
@@ -314,13 +315,13 @@ fn the_card_moves_away_from_the_row_being_composed(cx: &mut TestAppContext) {
     let bench = Bench::new("view-row");
     let (view, cx, _wire) = composing(&bench, "type", cx);
     for edge in [Edge::Top, Edge::Bottom] {
-        view.update(cx, |this, _| this.device_check.look.edge = edge);
+        view.update(cx, |this, _| this.device_check.look.wish.edge = edge);
         let (card, row) = card_and_row(&view, cx);
         assert!(clear(card, row), "{edge:?}: {card:?} over {row:?}");
     }
     // The cursor on the last row: whatever the edge, the card is above it.
     view.update(cx, |this, _| {
-        this.device_check.look.edge = Edge::Bottom;
+        this.device_check.look.wish.edge = Edge::Bottom;
         let surface = this.terminal.live.surface.clone();
         let Some(mut surface) = surface else {
             panic!("no surface");
@@ -414,7 +415,7 @@ fn the_card_leaves_marked_text_that_moved_since_uikit_asked(cx: &mut TestAppCont
         };
         cursor.y = last;
         this.terminal.live.surface = Some(surface);
-        this.device_check.look.edge = Edge::Bottom;
+        this.device_check.look.wish.edge = Edge::Bottom;
     });
     let (card, row) = card_and_row(&view, cx);
     assert!(clear(card, row), "{card:?} over {row:?}");
@@ -429,7 +430,7 @@ fn the_card_leaves_the_composed_place_also_under_the_app_zoom(cx: &mut TestAppCo
     leave_the_terminal(&view, cx);
     view.update(cx, |this, _| {
         this.text_scale.platform = 2.;
-        this.device_check.look.edge = Edge::Top;
+        this.device_check.look.wish.edge = Edge::Top;
     });
     // Where a card at the top edge lies, as the app draws it.
     let row = Bounds::new(point(px(400.), px(150.)), size(px(40.), px(20.)));
@@ -487,6 +488,7 @@ fn every_button_fits_a_window_of_320_points(cx: &mut TestAppContext) {
         &[
             "device-check-ready",
             "device-check-skip-stage",
+            "device-check-pause",
             "device-check-move",
             "device-check-shrink",
         ],
@@ -512,7 +514,6 @@ fn every_button_fits_a_window_of_320_points(cx: &mut TestAppContext) {
         &[
             "device-check-reason-0",
             "device-check-reason-3",
-            "device-check-pause",
             "device-check-back",
         ],
     );
@@ -552,117 +553,9 @@ fn the_card_stays_above_a_docked_keyboard_and_the_settings_sheet(cx: &mut TestAp
     assert!(cx.debug_bounds("settings-panel").is_some());
     finger(cx, "device-check-shrink");
     view.update(cx, |this, _| {
-        assert!(this.device_check.look.pill, "the tap reached the card");
+        assert!(this.device_check.look.wish.pill, "the tap reached the card");
         assert!(this.settings_modal, "and not the sheet's backdrop");
     });
-}
-
-#[gpui::test]
-fn the_start_page_covers_the_app_and_begins_by_touch(cx: &mut TestAppContext) {
-    let bench = Bench::new("view-start");
-    let (view, cx) = bench.launch(catalog(), cx);
-    draw(&view, cx);
-    assert!(cx.debug_bounds("device-check-continue").is_none());
-    // The app under the page takes no touch.
-    cx.simulate_click(point(px(5.), px(995.)), Modifiers::none());
-    finger(cx, "device-check-begin");
-    draw(&view, cx);
-    bounds(cx, "device-check-ready");
-    view.update(cx, |this, _| {
-        assert_eq!(
-            this.device_check.run().map(|run| run.phase.clone()),
-            Some(Phase::Setup)
-        );
-    });
-}
-
-/// The hand still types when the last gesture closes, and the page that says so
-/// lies over the owner's own host, which is back on the screen.
-#[gpui::test]
-fn nothing_typed_under_the_last_page_reaches_the_owners_host(cx: &mut TestAppContext) {
-    const OWN: &str = "owner@own-host";
-    let bench = Bench::new("view-last");
-    let (view, cx) = bench.launch(option_catalog(), cx);
-    let (client, wire) =
-        crate::mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("peer: {error}"));
-    view.update(cx, |this, cx| {
-        let hidden = crate::terminal_view::TerminalView {
-            test_client: Some(client),
-            ..Default::default()
-        };
-        this.board.hidden.insert(OWN.into(), hidden);
-        this.select_host_kind(OWN, crate::shell::HerdrKind::Herdr1);
-        this.start_host_connection(OWN.into(), cx);
-    });
-    wait(&view, cx, "the host", |this| {
-        this.terminal.live.surface.is_some()
-    });
-    let type_x = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
-                this.terminal_focus.focus(window, cx);
-                this.terminal.size = None;
-                this.refresh_terminal_input();
-                this.replace_text_in_range(None, "x", window, cx);
-            });
-        });
-        cx.run_until_parked();
-        reached(&view, cx, &wire).len()
-    };
-    first_turn(&view, cx);
-    assert_eq!(type_x(cx), 1, "before, it is an app like any other");
-    received("abc");
-    poll_ahead(&view, cx, Duration::ZERO);
-    poll_ahead(&view, cx, Duration::from_secs(5));
-    draw(&view, cx);
-    bounds(cx, "device-check-close");
-    assert_eq!(type_x(cx), 0, "under the page");
-    finger(cx, "device-check-close");
-    draw(&view, cx);
-    finger(cx, "terminal-input");
-    assert_eq!(type_x(cx), 1, "after a tap");
-}
-
-#[gpui::test]
-fn no_touch_goes_through_the_start_page_to_an_open_terminal(cx: &mut TestAppContext) {
-    let bench = Bench::new("view-page");
-    let (view, cx) = bench.launch(catalog(), cx);
-    let wire = answer_dials(&view, cx);
-    view.update(cx, |this, cx| {
-        let address = practice::address("h1");
-        this.select_host_kind(&address, crate::shell::HerdrKind::Herdr1);
-        this.start_host_connection(address, cx);
-    });
-    wait(&view, cx, "the host", |this| {
-        this.terminal.live.surface.is_some()
-    });
-    draw(&view, cx);
-    bounds(cx, "device-check-sheet");
-    let before = untouched(&view, cx);
-    reached(&view, cx, &wire);
-    let beside = point(px(600.), px(920.));
-    assert!(before.grid.contains(&beside));
-    assert!(!bounds(cx, "device-check-sheet").contains(&beside));
-    touch(cx, TouchPhase::Started, beside);
-    cx.executor().advance_clock(Duration::from_secs(1));
-    touch(cx, TouchPhase::Moved, beside + point(px(0.), px(-200.)));
-    touch(cx, TouchPhase::Ended, beside + point(px(0.), px(-200.)));
-    cx.simulate_click(beside, Modifiers::none());
-    let sidebar = bounds(cx, "shell-sidebar-toggle").center();
-    let mode = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
-        view.update(cx, |this, _| this.sidebar_user_mode())
-    };
-    let full = mode(&view, cx);
-    cx.simulate_click(sidebar, Modifiers::none());
-    draw(&view, cx);
-    assert_eq!(mode(&view, cx), full);
-    assert_eq!(untouched(&view, cx), before);
-    assert_eq!(reached(&view, cx, &wire), Vec::<String>::new());
-    // The same tap reaches the sidebar once the page is gone.
-    press(&view, cx, Press::Normal);
-    draw(&view, cx);
-    cx.simulate_click(sidebar, Modifiers::none());
-    assert_ne!(mode(&view, cx), full);
 }
 
 /// A claim may want a tap on the terminal; one on the card must not do for it.
@@ -707,7 +600,12 @@ fn a_finger_on_the_card_is_not_recorded_as_one_on_the_app(cx: &mut TestAppContex
 /// The view asks for no focus and no keyboard, so nothing in it can close one.
 #[test]
 fn the_card_has_no_way_to_move_the_focus_or_the_keyboard() {
-    let source = include_str!("view.rs");
+    let source = [
+        include_str!("view.rs"),
+        include_str!("view_pages.rs"),
+        include_str!("view_step.rs"),
+    ]
+    .concat();
     for call in [
         "track_focus",
         "focus_handle",
@@ -717,6 +615,13 @@ fn the_card_has_no_way_to_move_the_focus_or_the_keyboard() {
         "handle_input",
         "notify_text_input_changed",
     ] {
-        assert!(!source.contains(call), "view.rs uses {call}");
+        assert!(!source.contains(call), "the card uses {call}");
     }
 }
+
+#[path = "view_hour_tests.rs"]
+mod hour;
+#[path = "view_page_tests.rs"]
+mod page;
+#[path = "view_tired_tests.rs"]
+mod tired;

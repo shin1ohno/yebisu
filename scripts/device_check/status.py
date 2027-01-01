@@ -156,11 +156,12 @@ def notes(check):
 
 
 def only_records(gestures, known):
-    """What `noted` settles is an item of the kind `record`: a value that was
-    written down says nothing about whether it is right."""
+    """What `noted` alone settles is an item of the kind `record`: a value that was
+    written down says nothing about whether it is right. Whether the checks beside a
+    note judge anything is for the crate's own test (tests/rules.rs)."""
     for gesture in gestures:
         for claim in gesture["claims"]:
-            if any(notes(check) for check in claim["checks"]):
+            if claim["checks"] and all(notes(check) for check in claim["checks"]):
                 for item in claim["items"]:
                     if known.get(item, {}).get("kind") != "record":
                         raise StatusError(f"{gesture['id']}: {item} asks for more than a record")

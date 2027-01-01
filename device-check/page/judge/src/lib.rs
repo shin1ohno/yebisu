@@ -9,7 +9,7 @@ use yebisu_check::{
     catalog::{Act, Catalog},
     event::Event,
     result::items,
-    session::{Session, Standing},
+    session::{Session, Standing, Unsettled},
 };
 
 static REQUEST: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -83,6 +83,9 @@ fn run(request: &Value) -> Result<Value, String> {
                 .answer(text("question"), text("choice"), ms)
                 .map_err(|error| error.to_string())?;
         }
+        "nothing" => {
+            session.nothing_happened(ms);
+        }
         "close" => {
             session.close(request["reason"].as_str());
             fresh = true;
@@ -109,7 +112,16 @@ fn arrange(session: &mut Session, _ms: u64) -> Vec<Act> {
 
 fn describe(session: &Session, acts: Vec<Act>) -> Value {
     let (at, of) = session.position();
-    let standing = match session.standing() {
+    let standing = session.standing();
+    let unsettled = session.unsettled(&standing).map(|why| match why {
+        Unsettled::Left => "left",
+        Unsettled::Unseen => "unseen",
+        Unsettled::Missed => "missed",
+        Unsettled::Nothing => "nothing",
+        Unsettled::Unanswered => "unanswered",
+    });
+    let asked: Vec<&str> = session.asked().iter().map(|one| one.id.as_str()).collect();
+    let standing = match standing {
         Standing::Open => "open",
         Standing::Settled => "settled",
         Standing::Failed => "failed",
@@ -127,6 +139,8 @@ fn describe(session: &Session, acts: Vec<Act>) -> Value {
         "attempt": session.attempt(),
         "claims": claims,
         "standing": standing,
+        "unsettled": unsettled,
+        "asked": asked,
         "at": at,
         "of": of,
         "gestures": session.catalog().gestures.iter()

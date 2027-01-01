@@ -10,6 +10,32 @@ use std::{
 pub(super) static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const MAX_STATE_BYTES: usize = 65_536;
 
+#[cfg(test)]
+thread_local! {
+    /// The layout directory of a test that is about it; the others save none.
+    pub(crate) static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn workspace_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    return TEST_ROOT.with(|root| root.borrow().clone());
+    #[cfg(not(test))]
+    None
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn workspace_root() -> Option<PathBuf> {
+    let root = sheprd_client::local_path::state_dir()?.join("herdr2");
+    #[cfg(target_abi = "sim")]
+    if std::env::var_os("YEBISU_CORE_QA").is_some() {
+        // Keep a mock namespace across reconnects in the same process.
+        return Some(root.join(format!("qa-{}", std::process::id())));
+    }
+    Some(root)
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Saved {
     /// The panes in tree order (`pane_tree`'s depth-first leaf order).

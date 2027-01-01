@@ -15,10 +15,22 @@ pub enum Act {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prefix: Option<String>,
     },
-    /// Types a line into the practice shell from the host's side.
-    Shell { host: String, line: String },
-    /// Prints text on a pane without a shell.
-    Print { host: String, text: String },
+    /// Types a line into the practice shell from the host's side, in front or in
+    /// `pane`.
+    Shell {
+        host: String,
+        line: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
+    /// Prints text on a pane without a shell, in front or on `pane`. Text
+    /// without control sequences can be selected: `block` says where it lies.
+    Print {
+        host: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
     /// Moves the prompt right until `left` columns remain before the edge of
     /// the pane, so a short text reaches the edge on every iPad.
     Indent { host: String, left: u16 },
@@ -61,8 +73,11 @@ pub enum Act {
     /// Runs a named check on the device.
     Auto { name: String },
     /// The host starts the gesture with this many of each, with fixed ids and
-    /// names, a marker word of its own in every tab and pane, and `lines`
-    /// numbered lines above the prompt. Recorded as `arrange`.
+    /// names, a marker word of its own in every tab and pane (`h1/t2`,
+    /// `h1/p3`), and `lines` numbered lines above each prompt of the first tab.
+    /// The first space has the tabs, and its first tab the panes; every other
+    /// one has a single pane. `p1` has the focus, and the agents run in the
+    /// first panes. Comes after `open`. Recorded as `arrange`.
     Arrange {
         host: String,
         #[serde(default = "one")]

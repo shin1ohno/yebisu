@@ -6,6 +6,7 @@ use crate::device_check::{
     tap,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use std::time::Duration;
 use yebisu_check::{catalog::Act, event::Field, result::Environment, session::Standing};
 
 pub(super) const QUIET: Duration = Duration::from_secs(5);
@@ -59,7 +60,7 @@ pub(super) fn pair(item: &str, status: &str) -> (String, String) {
 
 pub(super) fn files_written(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     wait(view, cx, "the files", |this| {
-        this.device_check.store.as_ref().is_none_or(Store::idle)
+        this.device_check.files_written()
     });
 }
 
@@ -114,6 +115,7 @@ fn only_what_happens_in_the_owners_turn_is_evidence(cx: &mut TestAppContext) {
     assert_eq!(
         host_acts(),
         [Act::Shell {
+            pane: None,
             host: "h1".into(),
             line: "clear".into()
         }]
@@ -449,7 +451,7 @@ fn cued(when: &str, after_ms: u64) -> Catalog {
     catalog
 }
 
-fn marked(text: &str) {
+pub(super) fn marked(text: &str) {
     tap::record(|| Event::Mark {
         field: Field::Terminal,
         text: text.into(),
@@ -558,6 +560,25 @@ fn a_gap_in_the_record_is_said_and_the_facts_are_recorded_again(cx: &mut TestApp
         "after the gap every fact is recorded again"
     );
     assert!(view.update(cx, |this, _| this.device_check.warning().is_none()));
+}
+
+/// The disk refused for so long that events are gone. What the session saw then
+/// cannot be judged again, so the attempt passes nothing.
+#[gpui::test]
+fn no_attempt_passes_over_what_the_disk_lost(cx: &mut TestAppContext) {
+    let bench = Bench::new("lost");
+    let (view, cx) = bench.launch(option_catalog(), cx);
+    first_turn(&view, cx);
+    view.update(cx, |this, _| {
+        this.device_check.store = Some(crate::device_check::store::tests::saying(Reply::Lost));
+    });
+    received("abc");
+    poll_ahead(&view, cx, Duration::ZERO);
+    poll_ahead(&view, cx, QUIET);
+    assert_eq!(gesture(&view, cx), ("type".into(), 1), "it does not close");
+    assert_eq!(standing(&view, cx), Standing::Open);
+    let warning = view.update(cx, |this, _| this.device_check.warning());
+    assert!(warning.is_some_and(|line| line.contains("もう一度")));
 }
 
 #[gpui::test]
@@ -796,7 +817,11 @@ fn a_host_test_can_never_claim_a_device() {
 #[test]
 fn only_a_gesture_about_a_relaunch_goes_on_by_itself() {
     let expected = [false, false, true, false];
-    let found: Vec<bool> = catalog().gestures.iter().map(expects_relaunch).collect();
+    let found: Vec<bool> = catalog()
+        .gestures
+        .iter()
+        .map(crate::device_check::runner_catalog::expects_relaunch)
+        .collect();
     assert_eq!(found, expected);
 }
 
@@ -813,7 +838,7 @@ fn the_marker_lines_of_a_gesture_are_gathered_from_what_it_asks() {
     }]))
     .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
-        crate::device_check::runner_step::marks(&asks),
+        crate::device_check::runner_catalog::marks(&asks),
         ["TAB-SIX", "TAB-TWO"]
     );
 }

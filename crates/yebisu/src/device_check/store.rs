@@ -8,7 +8,8 @@
 //!
 //! One worker thread owns all file work behind a bounded queue, so the UI
 //! thread never waits for the disk. A queue that stays full, or a disk that
-//! refuses, is an error on the card, never a silent gap.
+//! refuses, is an error on the card, never a silent gap: an event that found no
+//! room is a `lost` at its place in the log.
 use crate::{Error, Result, settings::Values};
 use serde_json::{Value, json};
 use std::{
@@ -41,9 +42,12 @@ const QUEUE: usize = 1024;
 const BACKLOG: usize = 16_384;
 /// Lines kept while the disk refuses them.
 const UNWRITTEN: usize = 1024 * 1024;
+/// Lost events that are written in one piece.
+const PIECE: u64 = 1024;
 
 /// Where the process stood when it last wrote, for the next one to tell what
-/// its end was.
+/// its end was. It is in the file of the state: the process can end between two
+/// files, and would seem to have crashed then.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct At {
     /// The owner's turn in the running gesture had begun.
@@ -84,6 +88,27 @@ pub(super) enum Reply {
     OwnerKept,
     /// The disk refused; the reason, for the card.
     Failed(String),
+    /// It refused for so long that an event of the running attempt is lost.
+    Lost,
+}
+
+/// Events by their numbers that have no line of their own, and when the first of
+/// them was recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Gap {
+    from: u64,
+    to: u64,
+    ms: u64,
+}
+
+impl Gap {
+    fn of(event: &Stamped) -> Self {
+        Self {
+            from: event.seq,
+            to: event.seq,
+            ms: event.ms,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -94,7 +119,8 @@ enum Job {
     Owner(Box<Values>),
     OwnerRestored(PathBuf),
     Event(Box<Stamped>),
-    State(Box<Saved>),
+    Lost(Gap),
+    State(Box<Saved>, At),
     Results(Box<Value>),
     /// The last results: the session is no longer unfinished.
     Finish(Box<Value>),
@@ -106,7 +132,7 @@ pub(super) struct Store {
     backlog: VecDeque<Job>,
     sent: u64,
     done: Arc<AtomicU64>,
-    /// Jobs dropped because the worker stood still; the session reports them.
+    /// Events dropped because the worker stood still; the session reports them.
     lost: u64,
 }
 
@@ -177,23 +203,49 @@ impl Store {
         self.send(Job::OwnerRestored(dir));
     }
     pub(super) fn event(&mut self, event: Stamped) {
-        self.send(Job::Event(Box::new(event)));
+        if self.backlog.len() < BACKLOG {
+            self.send(Job::Event(Box::new(event)));
+            return;
+        }
+        self.lost += 1;
+        match self.backlog.back_mut() {
+            Some(Job::Lost(gap)) => gap.to = event.seq,
+            _ => self.send(Job::Lost(Gap::of(&event))),
+        }
     }
-    pub(super) fn state(&mut self, saved: Saved) {
-        self.send(Job::State(Box::new(saved)));
+    pub(super) fn state(&mut self, saved: Saved, at: At) {
+        self.outdate(|job| matches!(job, Job::State(..)));
+        self.send(Job::State(Box::new(saved), at));
     }
     pub(super) fn results(&mut self, results: Value) {
+        self.outdate(|job| matches!(job, Job::Results(_)));
         self.send(Job::Results(Box::new(results)));
     }
     pub(super) fn finish(&mut self, results: Value) {
         self.send(Job::Finish(Box::new(results)));
     }
 
-    fn send(&mut self, job: Job) {
-        if self.backlog.len() >= BACKLOG {
-            self.lost += 1;
+    /// While the worker stands still, a newer state or newer results take the
+    /// place of those of the same session that still wait: only events are counted
+    /// and may be lost.
+    fn outdate(&mut self, old: fn(&Job) -> bool) {
+        if self.backlog.len() < BACKLOG {
             return;
         }
+        let waiting = self.backlog.iter().enumerate().rev();
+        let mut mine = waiting.take_while(|(_, job)| {
+            matches!(
+                job,
+                Job::Event(_) | Job::Lost(_) | Job::State(..) | Job::Results(_)
+            )
+        });
+        if let Some((index, _)) = mine.find(|(_, job)| old(job)) {
+            self.backlog.remove(index);
+            self.sent -= 1;
+        }
+    }
+
+    fn send(&mut self, job: Job) {
         self.backlog.push_back(job);
         self.sent += 1;
         self.flush();
@@ -217,7 +269,7 @@ impl Store {
         self.backlog.is_empty() && self.done.load(Ordering::Acquire) >= self.sent
     }
 
-    /// Jobs dropped since the last call.
+    /// Events dropped since the last call.
     pub(super) fn take_lost(&mut self) -> u64 {
         std::mem::take(&mut self.lost)
     }
@@ -229,7 +281,6 @@ pub(super) fn results(
     session: &str,
     catalog: &Catalog,
     finished: bool,
-    at: At,
     claims: &[ClaimResult],
 ) -> Value {
     json!({
@@ -237,9 +288,6 @@ pub(super) fn results(
         "session": session,
         "catalog": catalog.id,
         "finished": finished,
-        "hands": at.hands,
-        "left": at.left,
-        "failed": at.failed,
         "claims": claims,
         "items": items_so_far(catalog, claims),
     })
@@ -254,6 +302,8 @@ struct Disk {
     length: u64,
     /// Lines the disk refused so far, tried again with the next one.
     unwritten: Vec<u8>,
+    /// What had no room there any more, and comes behind it.
+    lost: Option<Gap>,
 }
 
 impl Disk {
@@ -264,6 +314,7 @@ impl Disk {
             log: None,
             length: 0,
             unwritten: Vec::new(),
+            lost: None,
         }
     }
 
@@ -323,15 +374,18 @@ impl Disk {
                 }
                 _ => {}
             },
-            Job::Event(event) => {
-                let mut line = serde_json::to_vec(&event).map_err(yebisu_check::Error::from)?;
-                line.push(b'\n');
-                self.append(&line)?;
+            Job::Event(event) => return self.append(&event),
+            Job::Lost(gap) => {
+                self.lose(gap);
+                self.write()?;
             }
-            Job::State(saved) => {
+            Job::State(saved, at) => {
                 self.sync()?;
-                let bytes = serde_json::to_vec(&saved).map_err(yebisu_check::Error::from)?;
-                self.replace(STATE, &bytes)?;
+                let mut state = serde_json::to_value(&saved).map_err(yebisu_check::Error::from)?;
+                state["hands"] = at.hands.into();
+                state["left"] = at.left.into();
+                state["failed"] = at.failed.into();
+                self.replace(STATE, state.to_string().as_bytes())?;
             }
             Job::Results(results) => self.replace(RESULTS, results.to_string().as_bytes())?,
             Job::Finish(results) => {
@@ -355,6 +409,7 @@ impl Disk {
         self.log = None;
         self.length = 0;
         self.unwritten.clear();
+        self.lost = None;
     }
 
     fn begin(&mut self, name: &str) -> Result<()> {
@@ -379,21 +434,63 @@ impl Disk {
             .ok_or_else(|| Error::Storage(std::io::Error::other("no session directory")))
     }
 
-    /// Appends whole lines only: what a failed write left behind is written
-    /// over by the next one.
-    fn append(&mut self, line: &[u8]) -> Result<()> {
+    /// Adds the event to the log. While the disk refuses, its line waits for the
+    /// next one, and when too many wait, only its number does.
+    fn append(&mut self, event: &Stamped) -> Result<Option<Reply>> {
+        if self.log.is_none() {
+            return Err(std::io::Error::other("no event log").into());
+        }
+        let line = line(event)?;
+        // The disk may have room again.
+        let full = self.lost.is_some() || self.unwritten.len() + line.len() > UNWRITTEN;
+        if full && self.write().is_err() {
+            // Once for each attempt that it falls into.
+            let first = self.lost.is_none() || matches!(event.event, Event::Gesture { .. });
+            self.lose(Gap::of(event));
+            return if first {
+                Ok(Some(Reply::Lost))
+            } else {
+                Err(std::io::Error::other("the event log is behind").into())
+            };
+        }
+        self.unwritten.extend_from_slice(&line);
+        self.write()?;
+        Ok(None)
+    }
+
+    fn lose(&mut self, gap: Gap) {
+        match &mut self.lost {
+            Some(lost) => lost.to = gap.to,
+            None => self.lost = Some(gap),
+        }
+    }
+
+    /// Writes what waits, whole lines only: what a failed write left behind is
+    /// written over by the next one.
+    fn write(&mut self) -> Result<()> {
         let Some(log) = &mut self.log else {
             return Err(std::io::Error::other("no event log").into());
         };
-        if self.unwritten.len() + line.len() > UNWRITTEN {
-            return Err(std::io::Error::other("the event log is behind").into());
+        loop {
+            log.seek(SeekFrom::Start(self.length))?;
+            log.write_all(&self.unwritten)?;
+            self.length += self.unwritten.len() as u64;
+            self.unwritten.clear();
+            let Some(Gap { from, to, ms }) = self.lost else {
+                return Ok(());
+            };
+            let end = to.min(from + PIECE - 1);
+            for seq in from..=end {
+                let event = Event::Lost { count: 1 };
+                let lost = line(&Stamped { ms, seq, event })?;
+                self.unwritten.extend_from_slice(&lost);
+            }
+            self.lost = (end < to).then_some(Gap {
+                from: end + 1,
+                to,
+                ms,
+            });
         }
-        self.unwritten.extend_from_slice(line);
-        log.seek(SeekFrom::Start(self.length))?;
-        log.write_all(&self.unwritten)?;
-        self.length += self.unwritten.len() as u64;
-        self.unwritten.clear();
-        Ok(())
     }
 
     fn sync(&mut self) -> Result<()> {
@@ -416,13 +513,33 @@ impl Disk {
     }
 }
 
+fn line(event: &Stamped) -> Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(event).map_err(yebisu_check::Error::from)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
 fn unfinished(dir: PathBuf) -> Result<Option<Unfinished>> {
     let bytes = match fs::read(dir.join(STATE)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let saved: Saved = serde_json::from_slice(&bytes).map_err(yebisu_check::Error::from)?;
+    let mut results: Value = fs::read(dir.join(RESULTS))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    if results["finished"] == true {
+        // The process ended before the state was gone. Everything is in there.
+        return Ok(None);
+    }
+    let state: Value = serde_json::from_slice(&bytes).map_err(yebisu_check::Error::from)?;
+    let at = At {
+        hands: state["hands"] == true,
+        left: state["left"] == true,
+        failed: state["failed"] == true,
+    };
+    let saved: Saved = serde_json::from_value(state).map_err(yebisu_check::Error::from)?;
     let log = dir.join(EVENTS);
     let (tail, length) = tail(&log, saved.next_seq)?;
     let idle = fs::metadata(&log)?
@@ -430,15 +547,6 @@ fn unfinished(dir: PathBuf) -> Result<Option<Unfinished>> {
         .ok()
         .and_then(|at| SystemTime::now().duration_since(at).ok())
         .unwrap_or_default();
-    let mut results: Value = fs::read(dir.join(RESULTS))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let at = At {
-        hands: results["hands"] == true,
-        left: results["left"] == true,
-        failed: results["failed"] == true,
-    };
     let build = serde_json::from_value(results["build"].take()).ok();
     Ok(Some(Unfinished {
         dir,
@@ -511,4 +619,4 @@ fn lines(bytes: &[u8], next: u64, whole: bool) -> Option<(Vec<Stamped>, usize)> 
 
 #[cfg(test)]
 #[path = "store_tests.rs"]
-mod tests;
+pub(super) mod tests;

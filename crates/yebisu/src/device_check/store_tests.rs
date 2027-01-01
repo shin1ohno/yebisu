@@ -56,17 +56,18 @@ fn session(root: &Path, name: &str, known: u64, logged: u64) -> PathBuf {
     for seq in 1..=known {
         store.event(launch(seq));
     }
-    store.state(Saved {
-        next_seq: known + 1,
-        ms: known,
-        ..saved()
-    });
     let at = At {
         hands: true,
         left: true,
         failed: false,
     };
-    store.results(results(&build(), name, &catalog(), false, at, &[]));
+    let saved = Saved {
+        next_seq: known + 1,
+        ms: known,
+        ..saved()
+    };
+    store.state(saved, at);
+    store.results(results(&build(), name, &catalog(), false, &[]));
     for seq in known + 1..=logged {
         store.event(launch(seq));
     }
@@ -144,7 +145,7 @@ fn only_the_newest_session_goes_on_and_a_finished_one_does_not() {
     let found = unfinished_of(replies).unwrap_or_else(|| panic!("nothing found"));
     assert_eq!(found.dir, second);
     store.go_on(found.dir, found.length);
-    store.finish(results(&build(), "2", &catalog(), true, At::default(), &[]));
+    store.finish(results(&build(), "2", &catalog(), true, &[]));
     wait(&mut store);
     assert_eq!(json(&second.join(RESULTS))["finished"], true);
     assert!(
@@ -223,21 +224,22 @@ fn a_disk_that_refuses_is_reported_and_lines_wait_for_it() {
     let root = scratch("store-refused");
     fs::create_dir_all(&root).unwrap_or_else(|error| panic!("{error}"));
     let mut disk = Disk::new(root.clone());
-    assert!(disk.append(b"{}\n").is_err(), "no session yet");
+    assert!(disk.append(&launch(1)).is_err(), "no session yet");
     // A log opened for reading only refuses every write.
     let log = root.join("log");
     fs::write(&log, "").unwrap_or_else(|error| panic!("{error}"));
     let readable = File::open(&log).unwrap_or_else(|error| panic!("{error}"));
     disk.open(root.clone(), readable, 0);
-    assert!(disk.append(b"one\n").is_err());
+    assert!(disk.append(&launch(1)).is_err());
     let writable = OpenOptions::new()
         .write(true)
         .open(&log)
         .unwrap_or_else(|error| panic!("{error}"));
     disk.log = Some(writable);
-    disk.append(b"two\n")
+    disk.append(&launch(2))
         .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(read(&log), "one\ntwo\n");
+    let found = parse_record(&read(&log)).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(found, [launch(1), launch(2)]);
     let _ = fs::remove_dir_all(root);
 }
 
@@ -257,9 +259,9 @@ fn a_session_that_cannot_begin_leaves_the_one_before_alone() {
             store.go_on(root.join("gone"), 0);
         }
         store.event(launch(3));
-        store.state(saved());
+        store.state(saved(), At::default());
         store.keep_owner(Values::default());
-        store.finish(results(&build(), "x", &catalog(), true, At::default(), &[]));
+        store.finish(results(&build(), "x", &catalog(), true, &[]));
         let refused = wait(&mut store)
             .iter()
             .filter(|reply| matches!(reply, Reply::Failed(_)))
@@ -271,12 +273,11 @@ fn a_session_that_cannot_begin_leaves_the_one_before_alone() {
     let _ = fs::remove_dir_all(root);
 }
 
-#[test]
-fn a_worker_that_stands_still_costs_a_count_and_no_wait() {
-    // The receiver lives and never reads.
-    let (sender, _jobs) = sync_channel(QUEUE);
-    let (_reply, replies) = sync_channel(1);
-    let mut store = Store {
+/// A store whose worker never takes a job.
+fn stalled() -> (Store, Receiver<Job>) {
+    let (sender, jobs) = sync_channel(QUEUE);
+    let (_, replies) = sync_channel(1);
+    let store = Store {
         sender,
         replies,
         backlog: VecDeque::new(),
@@ -284,10 +285,121 @@ fn a_worker_that_stands_still_costs_a_count_and_no_wait() {
         done: Arc::new(AtomicU64::new(0)),
         lost: 0,
     };
+    (store, jobs)
+}
+
+/// A store whose worker says `reply` and nothing more.
+pub(in super::super) fn saying(reply: Reply) -> Store {
+    let (sender, replies) = sync_channel(1);
+    assert!(sender.try_send(reply).is_ok());
+    Store {
+        replies,
+        ..stalled().0
+    }
+}
+
+#[test]
+fn a_worker_that_stands_still_costs_a_count_and_no_wait() {
+    let (mut store, _jobs) = stalled();
     for seq in 0..(QUEUE + BACKLOG + 5) as u64 {
         store.event(launch(seq));
     }
     assert_eq!(store.take_lost(), 5);
     assert_eq!(store.take_lost(), 0);
     assert!(!store.idle());
+}
+
+/// The disk stood still for more than a minute. What was lost has its place in
+/// the log, so a relaunch goes on behind it.
+#[test]
+fn a_stall_leaves_no_hole_in_the_numbers() {
+    let root = scratch("store-stall");
+    let dir = session(&root, "1", 2, 2);
+    let (mut store, jobs) = stalled();
+    store.go_on(dir.clone(), read(&dir.join(EVENTS)).len() as u64);
+    let held = (QUEUE + BACKLOG - 1) as u64;
+    let after = 3 + held + 5;
+    for seq in 3..after {
+        store.event(launch(seq));
+    }
+    // The results at the end of a gesture are no part of what may be lost.
+    let behind = Saved {
+        next_seq: after,
+        ms: after - 1,
+        ..saved()
+    };
+    store.state(behind, At::default());
+    assert_eq!(store.take_lost(), 5);
+    // The disk is back, and the session goes on meanwhile.
+    let mut disk = Disk::new(root.clone());
+    let mut later = after;
+    let mut work = |store: &mut Store| {
+        store.flush();
+        for job in jobs.try_iter() {
+            disk.run(job).unwrap_or_else(|error| panic!("{error}"));
+        }
+        store.flush();
+        store.backlog.is_empty()
+    };
+    while !work(&mut store) {
+        store.event(launch(later));
+        later += 1;
+    }
+    work(&mut store);
+    let text = read(&dir.join(EVENTS));
+    let log = parse_record(&text).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(log.last().map(|event| event.seq), Some(later - 1));
+    let lost = log
+        .iter()
+        .filter(|event| matches!(event.event, Event::Lost { .. }))
+        .map(|event| event.seq);
+    assert_eq!(
+        lost.collect::<Vec<_>>(),
+        (after - 5..after).collect::<Vec<_>>()
+    );
+    let (_, replies) = start(&root);
+    let Some(found) = unfinished_of(replies) else {
+        panic!("the session is gone")
+    };
+    assert_eq!(found.length, text.len() as u64, "nothing is cut");
+    assert_eq!(found.saved.next_seq, after);
+    assert_eq!(found.tail.len() as u64, later - after);
+    let _ = fs::remove_dir_all(root);
+}
+
+/// A disk that refuses for long is asked again, and then the log goes on.
+#[test]
+fn a_full_disk_that_is_free_again_gets_an_unbroken_log() {
+    let root = scratch("store-full");
+    fs::create_dir_all(&root).unwrap_or_else(|error| panic!("{error}"));
+    let log = root.join("log");
+    fs::write(&log, "").unwrap_or_else(|error| panic!("{error}"));
+    let mut disk = Disk::new(root.clone());
+    let readable = File::open(&log).unwrap_or_else(|error| panic!("{error}"));
+    disk.open(root.clone(), readable, 0);
+    let mut seq = 0;
+    let mut event = |disk: &mut Disk| {
+        seq += 1;
+        disk.run(Job::Event(Box::new(launch(seq))))
+    };
+    let line = serde_json::to_vec(&launch(1)).map_or(0, |line| line.len());
+    let refused: Vec<_> = (0..UNWRITTEN / line + 10)
+        .map(|_| event(&mut disk))
+        .collect();
+    let told = |result: &&Result<Option<Reply>>| matches!(result, Ok(Some(Reply::Lost)));
+    assert_eq!(refused.iter().filter(told).count(), 1, "said once");
+    assert!(refused.iter().all(|result| !matches!(result, Ok(None))));
+    let writable = OpenOptions::new()
+        .write(true)
+        .open(&log)
+        .unwrap_or_else(|error| panic!("{error}"));
+    disk.log = Some(writable);
+    for _ in 0..2 {
+        assert!(matches!(event(&mut disk), Ok(None)), "it is tried again");
+    }
+    let found = parse_record(&read(&log)).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(found.last().map(|event| event.seq), Some(seq));
+    let lost = |event: &&Stamped| matches!(event.event, Event::Lost { .. });
+    assert!(found.iter().filter(lost).count() > 0);
+    let _ = fs::remove_dir_all(root);
 }

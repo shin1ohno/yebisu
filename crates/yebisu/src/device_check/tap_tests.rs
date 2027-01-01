@@ -1,5 +1,8 @@
 use super::*;
-use std::{sync::MutexGuard, time::Duration};
+use std::{
+    sync::{MutexGuard, OnceLock},
+    time::Duration,
+};
 
 /// The queue is one per process: tests that record take turns.
 pub(crate) fn turn() -> MutexGuard<'static, ()> {
@@ -7,15 +10,25 @@ pub(crate) fn turn() -> MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// When the record's clock stopped, and how far it was moved on since.
+static STOPPED: OnceLock<Instant> = OnceLock::new();
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn skipped() -> Duration {
-    Duration::from_micros(SKIPPED.load(Ordering::Acquire))
+pub(crate) fn clock() -> Instant {
+    let from = STOPPED.get().copied().unwrap_or_else(Instant::now);
+    from + Duration::from_micros(SKIPPED.load(Ordering::Acquire))
 }
 
-/// Moves the record's clock on for the whole process, so only a test that has
-/// the process for itself may call it (`hand_tests`).
+/// From now on only [`skip`] moves the record's clock, so how long a busy machine
+/// takes is in no record. For the whole process: only a test that has the
+/// process for itself may call it (`hand_tests`).
+pub(crate) fn stop() {
+    STOPPED.get_or_init(Instant::now);
+}
+
+/// Moves the stopped clock on.
 pub(crate) fn skip(by: Duration) {
+    assert!(STOPPED.get().is_some(), "the clock runs by itself");
     let by = u64::try_from(by.as_micros()).unwrap_or(u64::MAX);
     SKIPPED.fetch_add(by, Ordering::AcqRel);
 }

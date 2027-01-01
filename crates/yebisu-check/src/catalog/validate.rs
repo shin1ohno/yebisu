@@ -69,13 +69,18 @@ impl Catalog {
         Ok(())
     }
 
-    /// Only items of the kind `record` may be settled by writing a value down.
+    /// Only items of the kind `record` may be settled by writing a value down. A
+    /// claim about another item may write one down beside what it judges: then
+    /// it has to be a claim without the note as well.
     /// `is_record` knows the inventory, which this crate does not carry.
     pub fn records_only_records(&self, is_record: impl Fn(&str) -> bool) -> Result<()> {
-        let notes = |claim: &&Claim| claim.checks.iter().any(Check::is_noted);
         for gesture in &self.gestures {
-            for item in gesture.claims.iter().filter(notes).flat_map(|c| &c.items) {
-                if !is_record(item) {
+            for (index, claim) in gesture.claims.iter().enumerate() {
+                if !claim.checks.iter().any(Check::is_noted) || gesture.judges_besides_notes(index)
+                {
+                    continue;
+                }
+                if let Some(item) = claim.items.iter().find(|item| !is_record(item)) {
                     return Err(Error::Catalog(format!(
                         "{}: {item} asks for more than a record, so `noted` cannot settle it",
                         gesture.id
@@ -88,6 +93,21 @@ impl Catalog {
 }
 
 impl Gesture {
+    /// Whether the claim at `index` still asks something of yebisu when its notes
+    /// are taken away.
+    fn judges_besides_notes(&self, index: usize) -> bool {
+        let mut without = self.clone();
+        let Some(claim) = without.claims.get_mut(index) else {
+            return false;
+        };
+        claim.checks.retain(|check| !check.is_noted());
+        let asks = !claim.checks.iter().all(Check::is_about_the_hand);
+        asks && without
+            .claims
+            .get(index)
+            .is_some_and(|claim| without.validate_claim(claim).is_ok())
+    }
+
     fn validate_questions(&self) -> Result<()> {
         let mut ids = BTreeSet::new();
         for question in &self.questions {
@@ -301,6 +321,18 @@ impl Claim {
 }
 
 impl Check {
+    /// Whether it only says what the hand or iPadOS did.
+    fn is_about_the_hand(&self) -> bool {
+        match self {
+            Self::Seen { what, .. } => what.is_start() || what.is_outside(),
+            Self::Follows { then, .. } => then.is_outside(),
+            Self::HardwareTyping { .. }
+            | Self::ModifierFirst { .. }
+            | Self::MiddleClause { .. } => true,
+            _ => false,
+        }
+    }
+
     fn is_noted(&self) -> bool {
         self.all()
             .iter()

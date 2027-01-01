@@ -250,14 +250,12 @@ faults! {
             }
         },],
         fails ["dc-r1r2/r2-3.1", "dc-r1r2/r2-3.2", "dc-r1r2/r2-3.4"], open [];
-    // The late Return is refused, so `dc-p4/7.2` fails for the old text alone.
     the_old_text_is_replayed_into_the_new_pane: "ime.pane_switch",
         [Moment::Dropped => |ipad| {
             new_pane(ipad);
             ipad.app(|this, _, _| this.terminal.input.fresh_gesture());
             ipad.insert_text("古い記録");
             ipad.arrive();
-            refuse(ipad);
         },],
         fails ["dc-p4/7.1", "dc-r1r2/r2-4.1", "dc-p4/7.2", "dc-p4/7.3"], open [];
     the_candidates_are_beside_a_clause_at_the_edge: "ime.right_edge",

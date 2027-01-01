@@ -47,6 +47,51 @@ impl Screen {
         -count(self.history())..count(self.term.screen_lines())
     }
 
+    /// Where the lines of `text` stand one below the other in the view, each
+    /// from the first column on, and wrapped where the pane ends. The lowest
+    /// place counts: it was printed last.
+    pub(in super::super) fn find(&self, text: &str) -> Option<(u16, u16)> {
+        let wanted: Vec<&str> = text.trim_end_matches('\n').split('\n').collect();
+        let top = -i32::try_from(self.offset()).unwrap_or(0);
+        let end = top + i32::from(self.rows());
+        (top..end).rev().find_map(|first| {
+            // A line that goes on from the row before does not begin here.
+            if first > self.lines().start && self.wraps(first - 1) {
+                return None;
+            }
+            let mut line = first;
+            for wanted in &wanted {
+                let mut found = String::new();
+                loop {
+                    if line >= end {
+                        return None;
+                    }
+                    self.row_text(line, &mut found);
+                    line += 1;
+                    if !self.wraps(line - 1) {
+                        break;
+                    }
+                }
+                if found.trim_end() != wanted.trim_end() {
+                    return None;
+                }
+            }
+            Some((u16::try_from(first - top).ok()?, 0))
+        })
+    }
+
+    /// Adds the characters of a row, with what belongs to them.
+    fn row_text(&self, line: i32, text: &mut String) {
+        let row = &self.term.grid()[Line(line)];
+        let spacers = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+        for column in 0..self.term.columns() {
+            let cell = &row[Column(column)];
+            if !cell.flags.intersects(spacers) {
+                super::push(text, cell);
+            }
+        }
+    }
+
     /// The text of every line, the history first, without trailing blanks.
     #[cfg(test)]
     pub(in super::super) fn text(&self) -> Vec<String> {

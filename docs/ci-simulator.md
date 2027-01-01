@@ -748,6 +748,7 @@ checks changes its state because of it.** It says whether the session itself wor
 - **The card in `qa.state`.** `check` (`device_check/view_qa.rs`) has the page, the gesture, its
   attempt and turn, the claims' states, the questions, the card's place, the rows of the practice
   host drawn beside it, and `seq`, the last event of the record. So every step has a place in the record.
+  The card takes no tap in the half second after it changed; the hand waits for `read` before each press.
 - **What the hand does.** Taps, one key at a time, rotation, Home, and a relaunch in the middle of
   `keys.ctrl_held`. The time of `keys.emoji` goes to rotation and Home. It says "cannot do this now"
   where XCUITest has no way: a held key, the emoji picker, and every question about the candidate

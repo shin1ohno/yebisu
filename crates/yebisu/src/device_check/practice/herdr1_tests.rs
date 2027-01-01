@@ -2,7 +2,7 @@
 use super::super::tests::{
     Rig, Viewer, commit, hosts_acts, inputs, key, phase, png, press, requests, rows, text,
 };
-use super::*;
+use super::{super::shell, *};
 use crate::{
     device_check::tap::{Tape, tests::turn},
     terminal_input::destination,
@@ -28,16 +28,6 @@ fn wheel(kind: ClientMouseKind, lines: u16) -> ClientPaneInputEvent {
         modifiers: 0,
         lines,
     }
-}
-
-fn resize(viewer: &Viewer, cols: u16, rows: u16) {
-    let options = sheprd_client::ConnectOptions {
-        surface_size: ClientSurfaceSize { cols, rows },
-        cell_width_px: 8,
-        cell_height_px: 16,
-    };
-    let sent = viewer.client.handle.resize(&viewer.boot, options);
-    sent.unwrap_or_else(|e| panic!("resize: {e}"));
 }
 
 fn focused(viewer: &Viewer) -> Option<String> {
@@ -94,7 +84,7 @@ fn a_wide_character_is_spelled_as_the_daemon_does_in_frames_and_patches() {
         (second(&app).symbol.as_str(), second(&app).skip),
         ("", false)
     );
-    resize(&app, 60, 20);
+    app.resize(60, 20);
     app.wait("the new size", |live| {
         live.surface.as_ref().is_some_and(|s| s.frame.width == 60)
     });
@@ -118,7 +108,7 @@ fn a_resize_is_answered_at_that_size_with_the_cursor_on_it() {
     app.request(Method::PaneSplit, split);
     rig.act(r#"{"do":"popup","host":"h1","show":true}"#);
     for (cols, height) in [(132, 50), (54, 13), (4, 2), (1, 1), (90, 30)] {
-        resize(&app, cols, height);
+        app.resize(cols, height);
         app.wait("that size", |live| {
             let surface = live.surface.as_ref();
             surface.is_some_and(|s| (s.frame.width, s.frame.height) == (cols, height))
@@ -329,6 +319,7 @@ fn a_dropped_host_is_away_until_it_is_restored_and_replays_nothing() {
 fn a_host_dropped_during_the_dial_is_a_plain_loss() {
     let rig = Rig::start();
     let stream = rig.practice.dial("h1", super::super::HERDR1);
+    let stream = stream.map(super::super::Dialed::wait);
     let stream = stream.unwrap_or_else(|e| panic!("{e}"));
     rig.act(r#"{"do":"drop","host":"h1"}"#);
     rig.wait_did("h1", "drop");
@@ -571,7 +562,7 @@ fn the_history_scrolls_by_wheel_and_request_and_is_searched() {
 }
 
 #[test]
-fn a_wrapped_address_is_resolved_over_both_rows() {
+fn a_wrapped_address_is_resolved_over_every_row() {
     let rig = Rig::start();
     let mut app = Viewer::dial("h1");
     rig.act(r#"{"do":"shell","host":"h1","line":"links"}"#);
@@ -583,12 +574,15 @@ fn a_wrapped_address_is_resolved_over_both_rows() {
     let row = app
         .lines()
         .iter()
-        .position(|row| row.starts_with("https://"));
+        .position(|row| row.starts_with("http://"));
     let row = row.unwrap_or_else(|| panic!("no address"));
     let params = json!({"pane_id": "p1", "viewport_row": row + 1, "col": 0});
     let answer = app.request(Method::PaneLinkResolve, params);
     let regions = answer["result"]["regions"].as_array().map(Vec::len);
-    assert_eq!(regions, Some(2), "{answer}");
+    // The long one, which starts its line, over every row it takes.
+    let long = shell::print::link("long").unwrap_or_default();
+    let width = usize::from(app.panes()[0].inner_rect.width);
+    assert_eq!(regions, Some(long.len().div_ceil(width)), "{answer}");
 }
 
 #[test]
@@ -644,12 +638,12 @@ fn a_program_that_exits_closes_its_pane() {
 fn what_a_broken_link_still_brings_is_recorded_and_not_done() {
     let _turn = turn();
     let tape = Tape::start();
-    let mut daemon = Herdr1::new("h1");
+    let mut daemon = Herdr1::new("h1", Shared::default());
     let (mut app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
     // The app reads on until the link ends; macOS has no room for a frame.
     let _reader = std::thread::spawn(move || io::copy(&mut app, &mut io::sink()));
     let link = Link::new(1, end).unwrap_or_else(|e| panic!("{e}"));
-    assert!(daemon.dialed(link));
+    assert!(daemon.dialed(link).is_some());
     let hello = json!({"generation": ENDPOINT_PROTOCOL_GENERATION,
         "cell_width_px": 8, "cell_height_px": 16,
         "surface_size": {"cols": 80, "rows": 24}, "pixel_mouse": false,
@@ -701,6 +695,7 @@ fn nothing_that_arrives_is_left_unrecorded() {
     let rig = Rig::start();
     let dial = || {
         let stream = rig.practice.dial("h1", super::super::HERDR1);
+        let stream = stream.map(super::super::Dialed::wait);
         stream.unwrap_or_else(|e| panic!("{e}"))
     };
     let size = ClientSurfaceSize { cols: 80, rows: 24 };

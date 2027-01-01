@@ -7,11 +7,16 @@ use crate::device_check::{
     store::{OWNER, STATE},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use std::time::Duration;
 use yebisu_check::{catalog::Act, session::Standing};
 
 /// The process ends without a word: the state is older than the log. `phase`
 /// is the last the app heard before that; a crash has none.
-fn quit(view: &Entity<Smoke>, cx: &mut VisualTestContext, phase: Option<AppLifecyclePhase>) {
+pub(super) fn quit(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    phase: Option<AppLifecyclePhase>,
+) {
     view.update(cx, |this, _| {
         if let Some(phase) = phase {
             this.device_check.lifecycle(phase);
@@ -124,13 +129,14 @@ fn a_relaunch_before_the_owners_turn_is_no_evidence(cx: &mut TestAppContext) {
     on_the_start_page(&view, cx);
 }
 
-fn on_the_start_page(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
+pub(super) fn on_the_start_page(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
     view.update(cx, |this, _| {
         assert!(this.device_check.run().is_none());
         let Some(Card::Start(start)) = &this.device_check.card else {
             panic!("no start page: {:?}", this.device_check.card);
         };
-        start.unfinished.clone().unwrap_or_default()
+        let rest = start.unfinished.as_ref();
+        rest.map(|rest| rest.line.clone()).unwrap_or_default()
     })
 }
 
@@ -204,15 +210,18 @@ fn a_window_opened_again_in_the_same_process_is_no_relaunch(cx: &mut TestAppCont
         pid = view.update(cx, |this, _| this.device_check.pid);
         quit(&view, cx, Some(AppLifecyclePhase::Disconnected));
     }
+    assert!(!host_acts().is_empty(), "they took their part once");
     let (view, cx) = second.add_window_view(|_, cx| Smoke::new(cx));
     view.update(cx, |this, cx| {
         let root = bench.root.join("sessions");
-        this.start_device_check_in(root, Some(catalog_from("restart")), Some(hosts), cx);
+        this.start_device_check_in(root, Some(catalog_from("restart")), Some(kept_hosts), cx);
         this.device_check.pid = pid;
     });
     wait(&view, cx, "the session", |this| {
         this.device_check.run().is_some()
     });
+    // The hosts are the same, with what was typed into them.
+    assert_eq!(host_acts(), []);
     received("now");
     poll_ahead(&view, cx, Duration::ZERO);
     assert_eq!(
@@ -322,6 +331,31 @@ fn another_build_begins_its_own_record_at_the_same_gesture(cx: &mut TestAppConte
         "no result of the old build"
     );
     assert_eq!(bench.log().first().map(|event| event.seq), Some(1));
+    // The old record ends under the build that made it, and says what it did not
+    // come to.
+    let old = json(&renamed.join("results.json"));
+    assert_eq!(
+        (&old["build"]["commit"], &old["finished"]),
+        (&"another".into(), &true.into())
+    );
+    let claims = old["claims"].as_array().into_iter().flatten();
+    let why = claims.map(|claim| {
+        let text = |field: &str| claim[field].as_str().unwrap_or_default().to_owned();
+        (text("gesture"), text("why"))
+    });
+    assert_eq!(
+        why.collect::<Vec<_>>(),
+        [
+            pair("type", "今日は時間がない"),
+            pair("look", "not reached"),
+            pair("restart", "not reached"),
+            pair("restart", "not reached"),
+            pair("alone", "not reached"),
+        ]
+    );
+    assert!(!renamed.join(STATE).exists(), "nobody goes on with it");
+    let log = read(&renamed.join(crate::device_check::store::EVENTS));
+    assert!(yebisu_check::event::parse_record(&log).is_ok());
 }
 
 #[gpui::test]
@@ -355,7 +389,7 @@ fn leaving_the_screen_writes_the_state(cx: &mut TestAppContext) {
 }
 
 /// Goes on with the session on the start page, to the owner's turn.
-fn go_on(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn go_on(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     wait(
         view,
         cx,
@@ -504,6 +538,54 @@ fn a_late_double_is_known_after_a_crash(cx: &mut TestAppContext) {
     files_written(&view, cx);
     assert_eq!(statuses(&bench.results())[0], pair("t/1", "fail"));
     assert_eq!(gesture(&view, cx).0, "next");
+}
+
+/// What failed before an act of the app did is known, also when the owner closes
+/// the app at the card that says so, and nothing of the attempt passes.
+#[gpui::test]
+fn a_failure_before_the_app_gave_up_outlives_the_process(cx: &mut TestAppContext) {
+    let bench = Bench::new("broken-failed");
+    let mut second = cx.clone();
+    let mut refusing = catalog_from("look");
+    refusing.gestures.truncate(1);
+    for gesture in &mut refusing.gestures {
+        for cue in &mut gesture.cues {
+            cue.act = Act::Refuse { host: "h1".into() };
+        }
+        let mut seen = gesture.claims[0].clone();
+        seen.items = vec!["t/seen".into()];
+        seen.checks.truncate(1);
+        seen.source = yebisu_check::catalog::Source::Hand;
+        gesture.claims.push(seen);
+    }
+    let failed = [pair("t/2", "fail"), pair("t/seen", "not_observed")];
+    {
+        let (view, cx) = bench.launch(refusing.clone(), cx);
+        first_turn(&view, cx);
+        looked();
+        press(
+            &view,
+            cx,
+            Press::Answer {
+                question: "where".into(),
+                choice: "corner".into(),
+            },
+        );
+        assert_eq!(standing(&view, cx), Standing::Failed);
+        marked("に");
+        poll_ahead(&view, cx, Duration::ZERO);
+        assert!(matches!(phase(&view, cx), Phase::Broken(_)));
+        files_written(&view, cx);
+        assert_eq!(statuses(&bench.results()), failed, "while it is shown");
+        quit(&view, cx, Some(AppLifecyclePhase::Inactive));
+    }
+    assert_eq!(statuses(&bench.results()), failed);
+    let (view, cx) = bench.launch(refusing, &mut second);
+    go_on(&view, cx);
+    assert_eq!(gesture(&view, cx), ("look".into(), 2));
+    files_written(&view, cx);
+    assert_eq!(statuses(&bench.results()), failed, "and once only");
+    bench.log();
 }
 
 /// The app could not arrange the gesture, which is no fault of the hand, and

@@ -23,10 +23,17 @@ pub(crate) enum KeyOwner {
     NewSpaceSheet,
     SettingsSheet,
     ForwardSheet,
+    /// A page of the guided device session, in its builds only.
+    #[cfg(any(test, feature = "device-check"))]
+    SessionPage,
 }
 
 impl Smoke {
     pub(crate) fn key_owner(&self) -> KeyOwner {
+        #[cfg(any(test, feature = "device-check"))]
+        if self.device_check.covers() {
+            return KeyOwner::SessionPage;
+        }
         if self.settings_modal {
             KeyOwner::SettingsSheet
         } else if self.hosts_sheet_modal() {
@@ -49,6 +56,10 @@ impl Smoke {
     /// terminal is open and neither Hosts, the forward sheet nor New space
     /// covers it.
     pub(crate) fn terminal_owns_text_input(&self) -> bool {
+        #[cfg(any(test, feature = "device-check"))]
+        if self.device_check.covers() {
+            return false;
+        }
         self.terminal.open
             && !self.hosts_sheet_modal()
             && !self.forward_sheet_open()

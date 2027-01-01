@@ -2,15 +2,17 @@
 //! app draws the terminals and keeps tabs, panes and focus itself, so this
 //! host has no shared focus and no popup.
 use super::{
+    Shared,
+    arrange::{Agent, Greeting, State},
     chord,
-    decode::Decoder,
-    host::{Daemon, Link, LinkId},
-    orders::{Orders, image},
+    decode::{Decoder, Input},
+    host::{Daemon, Link, LinkId, Slow},
+    orders::{Orders, image, size},
     pane::Pane,
-    shell::{IMAGE_PATH, REPORT_KEYS, REPORT_NO_KEYS},
+    shell::IMAGE_PATH,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sheprd_core_client::{
     Method,
     frame::{HEADER, Kind, MAX_PAYLOAD, encode},
@@ -22,8 +24,9 @@ use std::{
     os::unix::net::UnixStream,
     time::Instant,
 };
-use yebisu_check::catalog::Act;
+use yebisu_check::{catalog::Act, event::Spot};
 
+mod acts;
 mod docs;
 use docs::Docs;
 
@@ -33,6 +36,9 @@ const CREDIT: usize = 256 << 10;
 const PIECE: usize = 16 << 10;
 /// A program waits while a viewer is this far behind.
 const BEHIND: usize = 256 << 10;
+/// What an act prints or a typed line brings at once has no such rest, so a
+/// viewer that reads nothing of it loses its link here. An attach brings less.
+const TOO_FAR: usize = 8 << 20;
 /// The longest hello line.
 const MAX_HELLO: u64 = 64 << 10;
 
@@ -79,6 +85,8 @@ struct Terminal {
     pane: Pane,
     labels: Value,
     pid: u32,
+    /// The agent that runs in it, and what it last reported.
+    agent: Option<(Agent, State)>,
     /// Why it ended.
     ended: Option<&'static str>,
 }
@@ -97,6 +105,7 @@ pub(super) struct Herdr2 {
     /// The terminal the app last focused or typed into.
     front: String,
     events: u64,
+    shared: Shared,
 }
 
 impl Seat {
@@ -140,33 +149,36 @@ impl Seat {
 }
 
 impl Herdr2 {
-    pub(super) fn new(host: &'static str) -> Self {
+    pub(super) fn new(host: &'static str, shared: Shared) -> Self {
+        shared.set_changed(false);
         let mut core = Self {
             orders: Orders::new(host),
             seats: Vec::new(),
             terminals: Vec::new(),
-            docs: Docs::new(&FIRST),
+            docs: Docs::new(&FIRST, 1),
             front: FIRST[0].to_owned(),
             events: 0,
+            shared,
         };
-        core.open_terminal(&json!({}));
-        core.open_terminal(&json!({}));
+        core.open_terminal(&json!({}), &Greeting::default());
+        core.open_terminal(&json!({}), &Greeting::default());
         core
     }
 
-    fn open_terminal(&mut self, labels: &Value) -> String {
+    fn open_terminal(&mut self, labels: &Value, greeting: &Greeting) -> String {
         let number = self.terminals.len() + 1;
         let address = format!("p{number}");
         let name = format!("{}/{address}", self.orders.host);
         self.terminals.push(Terminal {
             address: address.clone(),
-            pane: Pane::new(&name, 80, 24),
+            pane: Pane::new(&name, 80, 24, greeting),
             labels: if labels.is_object() {
                 labels.clone()
             } else {
                 json!({})
             },
             pid: 100 + 10 * number as u32,
+            agent: None,
             ended: None,
         });
         address
@@ -193,6 +205,13 @@ impl Herdr2 {
                 }
             }
             seat.pump();
+            let mut channels = seat.channels.values();
+            if channels.any(|channel| channel.queued.len() > TOO_FAR) {
+                self.orders.did("gave a viewer up");
+                seat.hang_up();
+                let link = seat.link.id;
+                self.orders.forget(|command| command.link != link);
+            }
         }
     }
 
@@ -202,6 +221,7 @@ impl Herdr2 {
             return;
         };
         terminal.ended = Some(reason);
+        self.shared.set_changed(true);
         let close = json!({"reason": reason, "exit_code": 0}).to_string();
         for seat in &mut self.seats {
             let mut last = Vec::new();
@@ -270,7 +290,7 @@ impl Herdr2 {
                 Ok(json!({"channel": channel, "seq": seq, "terminals": live}))
             }
             "terminal.run" => {
-                let address = self.open_terminal(&params["labels"]);
+                let address = self.open_terminal(&params["labels"], &Greeting::default());
                 let created = record(self.live(&address)?);
                 self.tell("created", Some(&address), &created);
                 Ok(created)
@@ -335,11 +355,13 @@ impl Herdr2 {
         // A refused attach would end the whole session, which is no answer
         // to a command.
         let refusable = command && method != "terminal.attach";
-        let result = if refusable && self.orders.refuses() {
+        let refused = (refusable && self.orders.refuses()).then_some("refused");
+        if refused.is_some() {
             self.orders.did(&format!("refused {method}"));
-            Err("refused")
-        } else {
-            self.call(link, method, &request["params"])
+        }
+        let result = match refused {
+            Some(refused) => Err(refused),
+            None => self.call(link, method, &request["params"]),
         };
         let mut reply = json!({"jsonrpc": "2.0", "id": request["id"]});
         match result {
@@ -353,6 +375,15 @@ impl Herdr2 {
                 reply["error"] =
                     json!({"code": -32000, "message": message, "data": {"kind": kind}});
             }
+        }
+        // What the app reads or stores by itself is no command.
+        if refused.is_none() && command && method != Method::TerminalPut.as_str() {
+            let did = if reply["error"].is_null() {
+                "answered"
+            } else {
+                "refused"
+            };
+            self.orders.did(&format!("{did} {method}"));
         }
         if let Some(seat) = self.seat(link) {
             seat.write(0, Kind::Data, reply.to_string().as_bytes());
@@ -390,19 +421,26 @@ impl Herdr2 {
             let data = params["data"].as_str().unwrap_or_default();
             let bytes = STANDARD.decode(data).unwrap_or_default();
             let pane = terminal.unwrap_or_default();
-            self.orders.received(&pane, image(&bytes));
+            self.orders.received(link, &pane, image(&bytes), None);
         } else {
             let target = terminal.or_else(|| params["name"].as_str().map(str::to_owned));
-            self.orders.requested(method, target);
+            self.orders.asked(method, target, arguments(params));
         }
         if self.connected(link) {
+            // Noted before its turn comes: it may wait longer than its gesture
+            // lasts, and the next one must not find what it does.
+            const CHANGES: [Method; 3] =
+                [Method::DocSet, Method::TerminalKill, Method::TerminalRun];
+            if CHANGES.iter().any(|change| change.as_str() == method) {
+                self.shared.set_changed(true);
+            }
             self.orders.queue(Command { link, request });
         }
     }
 
     /// herdr-core hangs up on what it cannot read.
     fn unreadable(&mut self, link: LinkId, bytes: &[u8]) {
-        self.orders.received("wire", chord::raw(bytes));
+        self.orders.received(link, "wire", chord::raw(bytes), None);
         if let Some(seat) = self.seat(link) {
             seat.hang_up();
         }
@@ -418,8 +456,9 @@ impl Herdr2 {
             // No such terminal: recorded under the channel's number.
             let mut decoder = Decoder::default();
             let found = decoder.feed(bytes, false);
-            for what in found.into_iter().chain(decoder.finish()) {
-                self.orders.received(&format!("channel-{number}"), what);
+            for (what, bytes) in found.into_iter().chain(decoder.finish()) {
+                let pane = format!("channel-{number}");
+                self.orders.received(link, &pane, what, Some(&bytes));
             }
             return;
         };
@@ -428,10 +467,11 @@ impl Herdr2 {
         let terminal = terminals.iter().find(|t| t.address == address);
         let now = Instant::now();
         let reports = terminal.is_some_and(|t| t.pane.screen.reads_reports(now));
-        for what in channel.decoder.feed(bytes, reports) {
-            self.orders.received(&address, what.clone());
+        for (what, bytes) in channel.decoder.feed(bytes, reports) {
+            self.orders
+                .received(link, &address, what.clone(), Some(&bytes));
             if runs && let Ok(terminal) = self.live(&address) {
-                let printed = terminal.pane.input(&what);
+                let printed = terminal.pane.input(&what, Some(&bytes));
                 self.output(&address, &printed);
             }
         }
@@ -441,14 +481,15 @@ impl Herdr2 {
     }
 
     /// A paste that lost its end is recorded when its terminal goes.
-    fn finish_input(&self, channel: &mut Channel) {
-        if let Some(rest) = channel.decoder.finish() {
-            self.orders.received(&channel.terminal, rest);
+    fn finish_input(&self, link: LinkId, terminal: &str, rest: Option<Input>) {
+        if let Some((what, bytes)) = rest {
+            self.orders.received(link, terminal, what, Some(&bytes));
         }
     }
 
     fn hello(&mut self, link: LinkId, line: &[u8]) {
-        self.orders.requested("attach", None);
+        let args = Map::from_iter([("link".to_owned(), link.into())]);
+        self.orders.asked("attach", None, args);
         let incompatible = self.orders.incompatible;
         let methods: Vec<&str> = Method::ALL.iter().map(|method| method.as_str()).collect();
         let id = serde_json::from_slice::<Value>(line).map(|hello| hello["id"].clone());
@@ -471,66 +512,38 @@ impl Herdr2 {
         }
     }
 
-    /// Where the host's own typing goes: the terminal the app last used while
-    /// it still shows it, else the first one it shows.
-    fn shown(&self) -> String {
-        let mut open = (self.seats.iter())
-            .flat_map(|seat| seat.channels.values())
-            .filter(|channel| channel.open)
-            .map(|channel| &channel.terminal);
-        if open.clone().any(|terminal| *terminal == self.front) {
-            return self.front.clone();
-        }
-        open.next().unwrap_or(&self.front).clone()
+    /// Whether the app shows `address`, as far as the core knows.
+    fn is_shown(&self, address: &str) -> bool {
+        let mut channels = self.seats.iter().flat_map(|seat| seat.channels.values());
+        channels.any(|channel| channel.open && channel.terminal == address)
     }
 
-    /// Does `act` to the terminal in front, or records that it has ended.
-    fn on_front(&mut self, did: &str, act: impl FnOnce(&mut Pane) -> Vec<u8>) {
-        let front = self.shown();
-        if self.live(&front).is_err() {
-            return self.orders.did(&format!("failed {did}"));
-        }
-        self.orders.did(did);
-        if let Ok(terminal) = self.live(&front) {
-            let printed = act(&mut terminal.pane);
-            self.output(&front, &printed);
-        }
-    }
-
-    /// The gesture's start: nothing is left of the one before. The connection
-    /// stays, unless the app changed which terminals there are: then the core
-    /// starts again, and the app finds the first ones.
-    fn anew(&mut self) {
-        self.orders.did("open");
-        (self.orders.up, self.orders.incompatible) = (true, false);
-        self.orders.set_delay(0);
-        self.orders.refuses();
-        let alive = self.terminals.iter().filter(|one| one.ended.is_none());
-        if alive.count() != FIRST.len() || self.terminals.len() != FIRST.len() {
-            return self.restart();
-        }
-        let host = self.orders.host;
-        for address in FIRST {
-            if let Ok(terminal) = self.live(address) {
-                let printed = terminal.pane.anew(&format!("{host}/{address}"));
-                self.output(address, &printed);
+    /// Says where the texts to be selected lie on the painted grid. The app
+    /// itself lays the panes of a tab out, by the document and with a line
+    /// between two of them, so the place is right while they share the screen.
+    fn tell_blocks(&mut self) {
+        for index in 0..self.terminals.len() {
+            let address = self.terminals[index].address.clone();
+            if !self.is_shown(&address) {
+                continue;
             }
+            let Some((row, column, columns)) = self.terminals[index].pane.moved_block() else {
+                continue;
+            };
+            let sizes = |address: &str| {
+                let shown = self.is_shown(address);
+                let found = self.terminals.iter().find(|t| t.address == address);
+                let screen = &found.filter(|_| shown)?.pane.screen;
+                Some((screen.cols(), screen.rows()))
+            };
+            let (x, y) = self.docs.place(&address, &sizes).unwrap_or_default();
+            self.orders.block(Spot {
+                pane: address,
+                row: y + row,
+                column: x + column,
+                columns,
+            });
         }
-    }
-
-    fn restart(&mut self) {
-        self.hang_up();
-        let (up, incompatible) = (self.orders.up, self.orders.incompatible);
-        let seats = std::mem::take(&mut self.seats);
-        *self = Self::new(self.orders.host);
-        (self.orders.up, self.orders.incompatible) = (up, incompatible);
-        self.seats = seats;
-    }
-
-    /// Breaks every connection, with the commands that wait on them.
-    fn hang_up(&mut self) {
-        self.seats.iter_mut().for_each(Seat::hang_up);
-        self.orders.forget(|_| false);
     }
 
     /// Whether a viewer of `address` is too far behind for more output.
@@ -563,9 +576,37 @@ fn record(terminal: &Terminal) -> Value {
             let pid = terminal.pid + u32::from(program != "zsh");
             record["foreground"] =
                 json!({"argv": [program], "cwd": "/practice", "name": program, "pid": pid});
+            if let Some((agent, state)) = &terminal.agent {
+                record["status"] = status(agent, *state);
+            }
         }
     }
     record
+}
+
+/// What an agent reports about itself (OSC 7501).
+fn status(agent: &Agent, state: State) -> Value {
+    let mut status = json!({"app": agent.kind, "state": state.name(), "title": agent.name});
+    if state == State::Blocked {
+        status["kind"] = json!("question");
+    }
+    status
+}
+
+/// What the record keeps of a command besides its target.
+fn arguments(params: &Value) -> Map<String, Value> {
+    let names = [
+        ("cols", "columns"),
+        ("history", "history"),
+        ("rows", "rows"),
+    ];
+    names
+        .into_iter()
+        .filter_map(|(key, name)| {
+            let value = params.get(key).filter(|value| !value.is_null())?;
+            Some((name.to_owned(), value.clone()))
+        })
+        .collect()
 }
 
 impl Daemon for Herdr2 {
@@ -596,8 +637,9 @@ impl Daemon for Herdr2 {
         })
     }
 
-    fn dialed(&mut self, link: Link) -> bool {
-        if self.orders.up {
+    fn dialed(&mut self, link: Link) -> Option<Slow> {
+        let taken = self.orders.dialed();
+        if taken.is_some() {
             self.seats.push(Seat {
                 link,
                 channels: BTreeMap::new(),
@@ -607,7 +649,7 @@ impl Daemon for Herdr2 {
                 dropped: false,
             });
         }
-        self.orders.up
+        taken
     }
 
     fn message(&mut self, link: LinkId, message: Mail) {
@@ -651,15 +693,14 @@ impl Daemon for Herdr2 {
                 channel.open = false;
                 let rest = channel.decoder.finish();
                 seat.write(number, Kind::Close, &[]);
-                if let Some(rest) = rest {
-                    self.orders.received(&address, rest);
-                }
+                self.finish_input(link, &address, rest);
                 self.orders.requested("terminal.detach", Some(address));
             }
             (Kind::Resize, [a, b, c, d]) => {
                 let (cols, rows) = (u16::from_le_bytes([*a, *b]), u16::from_le_bytes([*c, *d]));
                 let target = format!("{address} {cols}x{rows}");
-                self.orders.requested("terminal.resize", Some(target));
+                self.orders
+                    .asked("terminal.resize", Some(target), size(cols, rows));
                 if open
                     && !observe
                     && let Ok(terminal) = self.live(&address)
@@ -689,7 +730,8 @@ impl Daemon for Herdr2 {
         if let Some(index) = index {
             let mut seat = self.seats.remove(index);
             for channel in seat.channels.values_mut() {
-                self.finish_input(channel);
+                let rest = channel.decoder.finish();
+                self.finish_input(link, &channel.terminal, rest);
             }
             if !seat.dropped {
                 self.orders.requested("detach", None);
@@ -699,63 +741,7 @@ impl Daemon for Herdr2 {
     }
 
     fn act(&mut self, act: &Act) {
-        match act {
-            Act::Shell { line, .. } => {
-                self.on_front(&format!("shell {line}"), |pane| pane.run_from_host(line));
-            }
-            Act::Print { text, .. } => {
-                self.on_front("print", |pane| pane.print(text));
-            }
-            Act::Indent { left, .. } => {
-                self.on_front(&format!("indent {left}"), |pane| pane.indent(*left));
-            }
-            Act::Open { .. } => self.anew(),
-            Act::ReportKeys { on, .. } => {
-                self.on_front(&super::switched("report_keys", *on), |pane| {
-                    pane.set_mode(if *on { REPORT_KEYS } else { REPORT_NO_KEYS })
-                });
-            }
-            Act::Delay { ms, .. } => {
-                self.orders.did(&format!("delay {ms}"));
-                self.orders.set_delay(*ms);
-            }
-            Act::Refuse { .. } => {
-                self.orders.did("refuse");
-                self.orders.refuse_next();
-            }
-            Act::Drop { .. } => {
-                self.orders.did("drop");
-                self.orders.up = false;
-                self.hang_up();
-            }
-            Act::Restore { .. } => {
-                self.orders.did("restore");
-                self.orders.up = true;
-            }
-            Act::Restart { .. } => {
-                self.orders.did("restart");
-                self.restart();
-            }
-            Act::Incompatible { on, .. } => {
-                self.orders.did(&super::switched("incompatible", *on));
-                self.orders.incompatible = *on;
-                if *on {
-                    // A core changes its version by starting again.
-                    self.hang_up();
-                }
-            }
-            // `practice::unable` refuses what a herdr-core cannot do.
-            Act::FocusPane { .. }
-            | Act::Popup { .. }
-            | Act::Arrange { .. }
-            | Act::Fault { .. }
-            | Act::Agent { .. }
-            | Act::Run { .. }
-            | Act::Set { .. }
-            | Act::CopyText { .. }
-            | Act::CopyImage { .. }
-            | Act::Auto { .. } => {}
-        }
+        self.perform(act);
     }
 
     fn due(&self) -> Option<Instant> {
@@ -782,6 +768,7 @@ impl Daemon for Herdr2 {
                 self.end(&address, "exited");
             }
         }
+        self.tell_blocks();
     }
 }
 

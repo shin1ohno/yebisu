@@ -124,6 +124,14 @@ function showCandidates() {
 // ---- the card
 const WORD = { pending: "まだ", undecided: "まだ", pass: "確認できた", fail: "違う" };
 const SOURCE = { hand: "", eye: "（目で確かめる）", auto: "（アプリだけで確かめる）" };
+// Why an attempt can no longer be settled, in the words of the app's card.
+const STUCK = {
+  left: "途中でほかの画面に移り、変換中の文が消えました。もう一度やってください。",
+  unseen: "見ていなかったので、まだ決まりません。もう一度やると答えられます。",
+  missed: "質問に答える前に画面が変わりました。もう一度やると答えられます。",
+  unanswered: "操作は記録できています。あとは下の質問に答えてください。",
+  nothing: "この操作はまだ記録にありません。手順を見て、もう一度操作してください。",
+};
 function paint() {
   const card = $("card");
   const gesture = state.gesture;
@@ -142,15 +150,17 @@ function paint() {
   const claims = make("ul", { className: "claims" }, ...state.claims.map(({ say, source, verdict }) =>
     make("li", { className: verdict.verdict }, make("em", { textContent: WORD[verdict.verdict] }),
       make("span", {}, say + SOURCE[source], verdict.verdict === "fail" ? make("small", { textContent: verdict.why }) : null))));
-  const asks = (gesture.questions ?? []).map(question =>
+  const asks = (gesture.questions ?? []).filter(({ id }) => state.asked.includes(id)).map(question =>
     make("div", { className: "ask" }, make("p", { textContent: question.ask }),
       make("div", { className: "btns" }, ...question.choices.map(choice => make("button", {
         textContent: choice.label, className: answers[question.id] === choice.id ? "on" : "",
         onclick: () => { answers[question.id] = choice.id; step({ op: "answer", question: question.id, choice: choice.id }); paint(); },
       })))));
   const failed = state.standing === "failed";
+  const stuck = STUCK[state.unsettled];
   const turn = /回転|横向き|縦向き|回し/.test(gesture.steps.join(""));
   const buttons = make("div", { className: "btns" },
+    !failed && !stuck && make("button", { textContent: "操作したのに反応がない", onclick: () => { playing++; ipad.demo = null; step({ op: "nothing" }); paint(); focusInput(); } }),
     make("button", { textContent: "もう一度", onclick: () => { playing++; ipad.demo = null; step({ op: "again" }); focusInput(); } }),
     turn && make("button", { textContent: "iPadを回す", onclick: () => { ipad.rotate(); focusInput(); } }),
     failed
@@ -159,7 +169,7 @@ function paint() {
   card.replaceChildren(
     make("header", {}, make("span", { textContent: `${state.stage?.title ?? ""} · ${first + state.at + 1} / ${order.length}` }), make("span", { textContent: `残り 約${minutes}分` })),
     make("div", {}, make("h3", { textContent: gesture.title }), list, gesture.text ? make("div", { className: "type", textContent: gesture.text }) : null),
-    claims, ...asks, make("footer", {}, buttons));
+    claims, ...asks, ...(stuck ? [make("p", { textContent: stuck })] : []), make("footer", {}, buttons));
 }
 const focusInput = () => kana.focus({ preventScroll: true });
 

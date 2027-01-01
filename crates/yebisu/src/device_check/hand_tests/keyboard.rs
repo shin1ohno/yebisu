@@ -133,6 +133,7 @@ impl Ipad<'_> {
 
     /// A key goes down and stays down.
     pub(super) fn press(&mut self, name: &str) -> Route {
+        self.moves();
         self.bend(Moment::Pressing(name));
         self.keyboard.down.push(name.to_owned());
         self.ledger();
@@ -214,6 +215,14 @@ impl Ipad<'_> {
             }
             self.wait(30);
         }
+    }
+
+    /// The hand leaves the keyboard: no key stays down.
+    pub(super) fn let_go(&mut self) {
+        for name in self.keyboard.down.clone() {
+            self.lift(&name);
+        }
+        self.keyboard.repeat = None;
     }
 
     fn modifiers_changed(&mut self) {

@@ -214,8 +214,9 @@ fn selects() -> Vec<Table> {
                     "an emoji of several characters is one",
                     Pass,
                     copied(
-                        // a at 20, the emoji at 21, b at 23, the flag at 24.
-                        selected(drag(printed(), (5, 22), (5, 24)), "👩‍💻b🇯🇵", &[(5, 21, 25)]),
+                        // a at 20, the emoji at 21 with two columns for each
+                        // part, b at 25, the flag at 26.
+                        selected(drag(printed(), (5, 22), (5, 26)), "👩‍💻b🇯🇵", &[(5, 21, 27)]),
                         Some("👩‍💻b🇯🇵"),
                         true,
                     ),
@@ -223,7 +224,7 @@ fn selects() -> Vec<Table> {
                 (
                     "the emoji is cut",
                     Fail,
-                    selected(drag(printed(), (5, 22), (5, 24)), "💻b🇯🇵", &[(5, 21, 25)]),
+                    selected(drag(printed(), (5, 22), (5, 26)), "💻b🇯🇵", &[(5, 21, 27)]),
                 ),
                 ("no drag", Pending, printed()),
             ],
