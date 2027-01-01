@@ -146,6 +146,18 @@
   ]
  },
  {
+  "id": "m03-low-list-takes-the-footer",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "{ 108. } else { 64. };",
+  "new": "{ 108. } else { 80. };",
+  "tests": [
+   "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations"
+  ],
+  "items": [
+   "pal/7.8"
+  ]
+ },
+ {
   "id": "m03-close-control-does-nothing",
   "file": "crates/yebisu/src/palette/view.rs",
   "old": "                                this.close_palette_for(window, cx, \"close-button\")",
@@ -338,6 +350,17 @@
   "new": "",
   "tests": [
    "actions::availability_tests::covers::a_closing_key_delivered_anew_stays_with_the_app"
+  ],
+  "items": []
+ },
+ {
+  "id": "m03-release-of-the-closing-key-asks-nobody",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            && !(closing && self.find_handoff.paused)\n",
+  "new": "            && !closing\n",
+  "tests": [
+   "palette::tests::leaks::the_release_of_a_closing_key_asks_for_the_text_view_again",
+   "actions::availability_tests::covers::the_release_of_a_closing_key_asks_for_the_text_view_again"
   ],
   "items": []
  }

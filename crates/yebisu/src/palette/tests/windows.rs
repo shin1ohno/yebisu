@@ -336,8 +336,9 @@ fn selection_stays_whole(rig: &mut Rig, place: &Place, scale: f32) -> Result<(),
     let floor = place.floor(scale);
     let whole = |rig: &mut Rig, step: String| {
         let row = selected_row_is_whole(rig).map_err(|problem| format!("{step}: {problem}"))?;
-        ensure(row.bottom() <= floor, || {
-            format!("{step}: {row:?} is under the keyboard at {floor}")
+        let panel = painted(rig, "action-palette")?;
+        ensure(row.bottom() <= floor && inside(row, panel), || {
+            format!("{step}: {row:?} leaves the panel {panel:?} above {floor}")
         })
     };
     let count = rows(rig).len();
@@ -570,6 +571,65 @@ fn a_long_reason_ends_inside_its_row_in_every_window(cx: &mut TestAppContext) {
     in_every_window(cx, items, reasons_can_be_read);
 }
 
+/// Both lines of the footer, and every text in them, lie whole inside the
+/// panel, below the list and above the keyboard. `spare`: so much of the
+/// link's tap area, which is empty below its text, may need a scroll.
+fn footer_is_whole(rig: &mut Rig, place: &Place, scale: f32, spare: Pixels) -> Result<(), String> {
+    let floor = place.floor(scale);
+    let panel = painted(rig, "action-palette")?;
+    let (width, settings) = rig.cx.update(|window, cx| {
+        let this = rig.view.read(cx);
+        let mut texts = vec![this.shortcuts_settings_line()];
+        if this.actions.herdr_prefix {
+            let server = this.actions.use_server_keybindings;
+            let notice = this
+                .actions
+                .host_keys
+                .shortcut_notice(&this.terminal, server);
+            texts.extend(notice.map(str::to_owned));
+        }
+        (window.viewport_size().width, texts)
+    });
+    ensure(
+        inside(panel, Bounds::new(Default::default(), size(width, floor))),
+        || format!("the panel {panel:?} leaves the window above {floor}"),
+    )?;
+    let counts = rig.view.read_with(rig.cx, |this, _| {
+        let (ready, all) = super::super::model::counts(&this.palette_catalog());
+        let kind = if this.terminal.core_mode { 2 } else { 1 };
+        format!("palette-counts-{ready} / {all} commands available on Herdr {kind}")
+    });
+    let notice = "palette-notice-↑ ↓ move · Return runs · Esc closes";
+    let keys = [notice, &counts, "palette-touch-hint"].map(str::to_owned);
+    let mut link: Vec<_> = settings
+        .iter()
+        .map(|text| format!("palette-footer-{text}"))
+        .collect();
+    link.push("palette-settings".into());
+    let mut above = list_viewport(rig).bottom();
+    for (line, parts) in [
+        ("palette-footer-keys", keys.as_slice()),
+        ("palette-footer-settings", &link),
+    ] {
+        let at = painted(rig, line)?;
+        let end = Bounds::new(panel.origin, panel.size + size(px(0.), spare));
+        ensure(inside(at, end), || {
+            format!("{line} {at:?} is cut off by the panel {panel:?}")
+        })?;
+        ensure(at.top() >= above - px(0.1), || {
+            format!("{line} {at:?} is covered: what is above it ends at {above}")
+        })?;
+        above = at.bottom();
+        for part in parts {
+            let text = painted(rig, part)?;
+            ensure(inside(text, at), || {
+                format!("{part} {text:?} runs out of {line} {at:?}")
+            })?;
+        }
+    }
+    Ok(())
+}
+
 #[gpui::test]
 fn footer_and_close_are_whole_and_work_in_both_orientations(cx: &mut TestAppContext) {
     let footer: Items = |group| match group {
@@ -578,50 +638,18 @@ fn footer_and_close_are_whole_and_work_in_both_orientations(cx: &mut TestAppCont
         _ => None,
     };
     in_every_window(cx, footer, |rig, place, scale| {
-        let floor = place.floor(scale);
-        let panel = painted(rig, "action-palette")?;
-        let (width, settings) = rig.cx.update(|window, cx| {
-            let line = rig.view.read(cx).shortcuts_settings_line();
-            (window.viewport_size().width, line)
-        });
-        ensure(
-            inside(panel, Bounds::new(Default::default(), size(width, floor))),
-            || format!("the panel {panel:?} leaves the window above {floor}"),
-        )?;
-        let mut above = list_viewport(rig).bottom();
-        let notice = "palette-notice-↑ ↓ move · Return runs · Esc closes";
-        let (kind, counts) = rig.view.read_with(rig.cx, |this, _| {
-            let (ready, all) = super::super::model::counts(&this.palette_catalog());
-            let kind = if this.terminal.core_mode { 2 } else { 1 };
-            (kind, format!("{ready} / {all}"))
-        });
-        let counts = format!("palette-counts-{counts} commands available on Herdr {kind}");
-        let settings = format!("palette-footer-{settings}");
-        for (line, parts) in [
-            (
-                "palette-footer-keys",
-                [notice, &counts, "palette-touch-hint"].as_slice(),
-            ),
-            (
-                "palette-footer-settings",
-                &[settings.as_str(), "palette-settings"],
-            ),
-        ] {
-            let at = painted(rig, line)?;
-            ensure(inside(at, panel), || {
-                format!("{line} {at:?} is cut off by the panel {panel:?}")
-            })?;
-            ensure(at.top() >= above - px(0.1), || {
-                format!("{line} {at:?} is covered: what is above it ends at {above}")
-            })?;
-            above = at.bottom();
-            for part in parts {
-                let text = painted(rig, part)?;
-                ensure(inside(text, at), || {
-                    format!("{part} {text:?} runs out of {line} {at:?}")
-                })?;
-            }
-        }
+        footer_is_whole(rig, place, scale, px(0.))?;
+        // The other style's line is the longest: it also says which keys hold.
+        let prefix = |rig: &mut Rig, on: bool| {
+            rig.view
+                .update(rig.cx, |this, _| this.actions.herdr_prefix = on);
+            rig.draw();
+        };
+        prefix(rig, true);
+        let spare = px(if scale > 1. { metric::TOUCH - 24. } else { 0. });
+        let other = footer_is_whole(rig, place, scale, spare);
+        prefix(rig, false);
+        other.map_err(|problem| format!("style Herdr prefix: {problem}"))?;
         rig.click_on("palette-settings");
         let opened = rig.view.read_with(rig.cx, |this, _| this.settings_modal);
         rig.press_keys("escape");
@@ -704,6 +732,10 @@ fn the_terminal_stays(rig: &mut Rig, case: &str) -> Result<(), String> {
     let mut host = Ledger::default();
     host.until(rig, "1");
     let before = terminal(rig);
+    ensure(
+        before.at.size.height > px(0.) && before.cells.is_some(),
+        || format!("no terminal is drawn: {before:?}"),
+    )?;
     let same = |rig: &mut Rig, step: &str| {
         let now = terminal(rig);
         ensure(now == before, || {

@@ -58,8 +58,9 @@ impl Smoke {
         let width = (usable_width - 32.).min(680.);
         let max_height = (usable_height - 32.).min(780.);
         // The lowest the list gets: one whole row. In a narrow panel its
-        // reason takes three lines. The lines below the list give way.
-        let least_list = if width < 480. { 108. } else { 80. };
+        // reason takes three lines, in a wide one a single line. The lines
+        // below the list give way, so no more than that.
+        let least_list = if width < 480. { 108. } else { 64. };
         let rows = self.palette_catalog();
         let query = session.field.read(cx).query().map(str::to_owned);
         let selection = session.selected;
