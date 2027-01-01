@@ -614,4 +614,4 @@ fn lines(bytes: &[u8], next: u64, whole: bool) -> Option<(Vec<Stamped>, usize)> 
 
 #[cfg(test)]
 #[path = "store_tests.rs"]
-mod tests;
+pub(super) mod tests;

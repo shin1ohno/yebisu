@@ -561,6 +561,25 @@ fn a_gap_in_the_record_is_said_and_the_facts_are_recorded_again(cx: &mut TestApp
     assert!(view.update(cx, |this, _| this.device_check.warning().is_none()));
 }
 
+/// The disk refused for so long that events are gone. What the session saw then
+/// cannot be judged again, so the attempt passes nothing.
+#[gpui::test]
+fn no_attempt_passes_over_what_the_disk_lost(cx: &mut TestAppContext) {
+    let bench = Bench::new("lost");
+    let (view, cx) = bench.launch(option_catalog(), cx);
+    first_turn(&view, cx);
+    view.update(cx, |this, _| {
+        this.device_check.store = Some(crate::device_check::store::tests::saying(Reply::Lost));
+    });
+    received("abc");
+    poll_ahead(&view, cx, Duration::ZERO);
+    poll_ahead(&view, cx, QUIET);
+    assert_eq!(gesture(&view, cx), ("type".into(), 1), "it does not close");
+    assert_eq!(standing(&view, cx), Standing::Open);
+    let warning = view.update(cx, |this, _| this.device_check.warning());
+    assert!(warning.is_some_and(|line| line.contains("もう一度")));
+}
+
 #[gpui::test]
 fn the_owners_turn_does_not_close_the_list_of_reasons(cx: &mut TestAppContext) {
     let bench = Bench::new("reasons");

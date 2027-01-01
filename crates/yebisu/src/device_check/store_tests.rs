@@ -287,6 +287,16 @@ fn stalled() -> (Store, Receiver<Job>) {
     (store, jobs)
 }
 
+/// A store whose worker says `reply` and nothing more.
+pub(in super::super) fn saying(reply: Reply) -> Store {
+    let (sender, replies) = sync_channel(1);
+    assert!(sender.try_send(reply).is_ok());
+    Store {
+        replies,
+        ..stalled().0
+    }
+}
+
 #[test]
 fn a_worker_that_stands_still_costs_a_count_and_no_wait() {
     let (mut store, _jobs) = stalled();
