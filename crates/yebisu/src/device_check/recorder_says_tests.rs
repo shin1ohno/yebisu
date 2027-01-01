@@ -1,7 +1,8 @@
 //! What iPadOS and UIKit say by themselves, for the scripted hand (`hand_tests`): no
 //! Linux test hears it from them.
+#[cfg(not(target_os = "ios"))]
+use super::native::{NativeKey, Sample, pretend};
 use super::{
-    native::{NativeKey, Sample, pretend},
     observer::{self, On},
     system,
 };
@@ -24,6 +25,7 @@ pub(crate) fn touches_with(pointer: Pointer) {
 
 /// UIKit's row above its keyboard, with these keys from left to right; `None` takes it
 /// away.
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn key_row(row: Option<(Rect, &[&str])>) {
     pretend::uikit(row.map(|(row, names)| {
         let wide = row.w / names.len().max(1) as f32;
@@ -42,6 +44,10 @@ pub(crate) fn key_row(row: Option<(Rect, &[&str])>) {
         }
     }));
 }
+
+/// On iPadOS the row is UIKit's own. These tests only compile there.
+#[cfg(target_os = "ios")]
+pub(crate) const fn key_row(_: Option<(Rect, &[&str])>) {}
 
 /// A contact on that row, which GPUI never hears of.
 pub(crate) fn on_the_row(phase: TouchPhase, at: (f32, f32)) {

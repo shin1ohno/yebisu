@@ -289,7 +289,7 @@ mod review_tests;
 #[cfg(test)]
 #[path = "recorder_rig_tests.rs"]
 pub(crate) mod rig;
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(test)]
 #[path = "recorder_says_tests.rs"]
 pub(crate) mod says;
 #[cfg(all(test, not(target_os = "ios")))]
