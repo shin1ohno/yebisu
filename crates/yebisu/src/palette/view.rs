@@ -14,11 +14,17 @@ pub(crate) const TOUCH_LINK_HINT: &str = "Touch and hold a link to open it";
 impl Smoke {
     pub(crate) fn shortcuts_settings_line(&self) -> String {
         if self.actions.herdr_prefix {
+            // With default keys in use, `shortcut_notice` beside it says so.
             let host = self.setup.host_name(&self.terminal.reconnect.target);
-            return if host.display().is_empty() {
-                "Shortcut style: Herdr prefix".into()
-            } else {
+            let server = self.actions.use_server_keybindings;
+            let from_host = self
+                .actions
+                .host_keys
+                .uses_host_config(&self.terminal, server);
+            return if from_host && !host.display().is_empty() {
                 format!("Shortcut style: Herdr prefix · keys from {host}'s Herdr config")
+            } else {
+                "Shortcut style: Herdr prefix".into()
             };
         }
         let command = if self.terminal.input.options.command_control {
@@ -92,9 +98,12 @@ impl Smoke {
                                 let is_selected = selection == Some(Selection::MissingTabs(number));
                                 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
                                 let paint = session.qa.clone();
+                                let text = format!("Only {count} tabs here");
+                                let selector = format!("palette-missing-tabs-{text}");
                                 list = list.child(
                                     div()
                                         .id("palette-missing-tabs")
+                                        .debug_selector(move || selector)
                                         .relative()
                                         .px_4()
                                         .min_h(px(metric::TOUCH))
@@ -127,10 +136,10 @@ impl Smoke {
                                                 None::<AnyElement>
                                             }
                                         })
-                                        .child(format!("Only {count} tabs here"))
+                                        .child(text.clone())
                                         .children(crate::qa_ax::mark(
                                             crate::qa_ax::ids::PALETTE_MISSING_TABS,
-                                            format!("Only {count} tabs here"),
+                                            text.clone(),
                                         ))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(session) =
@@ -138,8 +147,7 @@ impl Smoke {
                                             {
                                                 session.selected =
                                                     Some(Selection::MissingTabs(number));
-                                                session.notice =
-                                                    Some(format!("Only {count} tabs here"));
+                                                session.notice = Some(text.clone());
                                             }
                                             cx.notify();
                                         })),
@@ -242,7 +250,7 @@ impl Smoke {
                     .items_center()
                     .justify_between()
                     .child("Command Palette")
-                    .child(host_kind)
+                    .child(drawn_text("palette-host", host_kind.to_owned()))
                     .child(
                         div()
                             .id("palette-close")
@@ -267,7 +275,7 @@ impl Smoke {
                     .px_4()
                     .min_h(px(metric::TOUCH))
                     .text_color(rgb(color::MUTED))
-                    .child(notice)
+                    .child(drawn_text("palette-notice", notice))
                     .child(
                         div()
                             .flex()
@@ -292,8 +300,8 @@ impl Smoke {
                     .flex()
                     .flex_wrap()
                     .justify_between()
-                    .child(settings_line)
-                    .children(key_notice)
+                    .child(drawn_text("palette-footer", settings_line))
+                    .children(key_notice.map(|text| drawn_text("palette-footer", text.to_owned())))
                     .child(
                         div()
                             .id("palette-settings")
@@ -374,11 +382,7 @@ impl Smoke {
             .justify_between()
             .gap_2()
             .when(selected, |row| row.bg(Rgba::from(tint::SELECTED)))
-            .text_color(rgb(if row.available {
-                color::TEXT
-            } else {
-                color::MUTED
-            }))
+            .text_color(rgb(row_color(row.available)))
             .children({
                 #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
                 {
@@ -403,15 +407,21 @@ impl Smoke {
                 div()
                     .flex()
                     .flex_col()
-                    .child(if row.available {
-                        row.label.clone()
-                    } else {
-                        format!("⊘ {}", row.label)
-                    })
+                    .child(drawn_text(
+                        "palette-label",
+                        if row.available {
+                            row.label.clone()
+                        } else {
+                            format!("⊘ {}", row.label)
+                        },
+                    ))
                     .children(row.reason.as_ref().map(|reason| {
                         div()
                             .debug_selector(move || format!("palette-reason-{name}"))
-                            .child(reason.clone())
+                            .child(drawn_text(
+                                &format!("palette-reason-{name}"),
+                                reason.clone(),
+                            ))
                     })),
             )
             .child(
@@ -430,6 +440,17 @@ impl Smoke {
             }))
             .into_any_element()
     }
+}
+
+/// A text whose debug selector (tests only) is made from the text it draws.
+fn drawn_text(place: &str, text: String) -> Div {
+    let selector = format!("{place}-{text}");
+    div().debug_selector(move || selector).child(text)
+}
+
+/// A row that cannot run is grey, its name, reason and struck-out keys alike.
+fn row_color(available: bool) -> u32 {
+    if available { color::TEXT } else { color::MUTED }
 }
 
 fn command_mark(command: Command, label: String) -> Option<AnyElement> {
@@ -475,3 +496,7 @@ fn command_mark(command: Command, label: String) -> Option<AnyElement> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "view_tests.rs"]
+mod tests;

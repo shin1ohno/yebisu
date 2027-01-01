@@ -132,6 +132,16 @@ impl HostKeys {
         (key, detail)
     }
 
+    /// Whether the prefix or a chord in use comes from the host's config.
+    pub(crate) fn uses_host_config(&self, terminal: &TerminalView, server: bool) -> bool {
+        self.current(terminal)
+            && self
+                .result
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .is_some_and(|profile| profile.fallback.is_none() || server && profile.own_chords)
+    }
+
     pub(crate) fn shortcut_notice(
         &self,
         terminal: &TerminalView,
@@ -143,6 +153,7 @@ impl HostKeys {
         match self.result.as_ref().filter(|_| self.current(terminal)) {
             None => Some("Reading host keybindings · Using default keys"),
             Some(Err(_)) => Some("Host keybindings unavailable · Using default keys"),
+            Some(Ok(_)) if !self.uses_host_config(terminal, server) => Some("Using default keys"),
             Some(Ok(profile)) if profile.fallback.is_some() => Some("Using default prefix ctrl+b"),
             Some(Ok(_)) if !server => Some("Using default chords"),
             Some(Ok(_)) => None,
@@ -151,11 +162,20 @@ impl HostKeys {
 
     #[cfg(test)]
     pub(crate) fn set_test_config(&mut self, terminal: &TerminalView, config: &str) {
+        self.set_test_read(terminal, Some(Some(config)));
+    }
+
+    /// The host's config while it is read (`None`), when it cannot be read
+    /// (`Some(None)`) or with this text.
+    #[cfg(test)]
+    pub(crate) fn set_test_read(&mut self, terminal: &TerminalView, read: Option<Option<&str>>) {
         self.connection = Some(Connection {
             inbox: Arc::downgrade(&terminal.link.inbox),
             target: terminal.reconnect.target.clone(),
         });
-        self.result = Some(Profile::from_file(Ok(config.as_bytes())));
+        self.result = read.map(|config| {
+            Profile::from_file(config.map(str::as_bytes).ok_or(Fallback::ReadFailed))
+        });
     }
 
     pub(crate) fn labels(
