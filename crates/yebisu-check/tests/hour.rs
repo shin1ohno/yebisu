@@ -307,3 +307,24 @@ fn an_owner_who_did_it_hears_that_the_record_has_nothing_of_it() {
     session.push(touch(None), 200);
     assert_eq!(unsettled(&session), None);
 }
+
+/// A tired owner takes the button for the answer: the card must not say that the
+/// record has nothing.
+#[test]
+fn an_owner_who_did_it_all_hears_which_answer_is_missing() {
+    let mut session = asked();
+    session.push(got("x"), 100);
+    session.nothing_happened(200);
+    assert_eq!(
+        unsettled(&session),
+        Some(Unsettled::Nothing),
+        "the moment of the other question did not come"
+    );
+    turns(&mut session, Phase::Inactive, 300);
+    session.nothing_happened(400);
+    assert_eq!(unsettled(&session), Some(Unsettled::Unanswered));
+    answers(&mut session, "moment", "yes", 500);
+    assert_eq!(unsettled(&session), None);
+    answers(&mut session, "plain", "yes", 600);
+    assert_eq!(session.standing(), Standing::Settled);
+}

@@ -372,6 +372,7 @@ On the card:
 - 「操作したのに反応がない」 is for an act that had no effect. It is judged at once:
   what the hand did counts, and what is missing fails. When the record has
   nothing of the hand either, nothing fails, and the card asks to do it again.
+  When it has all of it and only an answer is missing, the card asks for that.
 - An attempt that nothing can settle any more says so: the owner was not looking,
   a question's moment passed without an answer, or the record has nothing of what
   the hand did. 「見られなかったと記録して次へ」 goes on, and the claim ends as

@@ -3,7 +3,7 @@
 use super::{Session, Standing};
 use crate::{
     catalog::{Claim, Question},
-    checks::{Check, What, is_over},
+    checks::{Check, Verdict, What, is_asked, is_over},
     event::Event,
 };
 
@@ -16,6 +16,8 @@ pub enum Unsettled {
     Missed,
     /// The owner did it all, and the record has nothing of it.
     Nothing,
+    /// The owner did it all, and so the record says. Only an answer is missing.
+    Unanswered,
 }
 
 impl Session {
@@ -44,8 +46,23 @@ impl Session {
         let last = self.record[self.start..].iter().rev();
         last.map(|event| &event.event)
             .find(|event| !event.is_passive() || **event == Event::NothingHappened)
-            .is_some_and(|event| *event == Event::NothingHappened)
-            .then_some(Unsettled::Nothing)
+            .filter(|event| **event == Event::NothingHappened)?;
+        // An owner who is sent back although it is all there does it in vain.
+        let only_answers = gesture.claims.iter().all(|claim| {
+            let mut open = claim.every_check();
+            open.all(|check| {
+                check.judge(&seen) == Verdict::Pass
+                    || unsure(check).is_some_and(|(id, _)| {
+                        let question = gesture.questions.iter().find(|one| one.id == id);
+                        question.is_some_and(|question| is_asked(&seen, question))
+                    })
+            })
+        });
+        Some(if only_answers {
+            Unsettled::Unanswered
+        } else {
+            Unsettled::Nothing
+        })
     }
 
     /// The answer of the owner that counts for this question now.

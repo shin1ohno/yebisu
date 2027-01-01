@@ -1,9 +1,10 @@
 //! The ways back of an owner who stopped, or whose finger slipped: each leads to
 //! the gesture once, and the page says where the session stands.
 use super::{hour_tests::*, relaunch_tests::quit, tests::*, *};
-use crate::device_check::bench_tests::*;
-use gpui::TestAppContext;
+use crate::device_check::{bench_tests::*, view_model::Turn};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::time::Duration;
+use yebisu_check::session::Unsettled;
 
 /// The failed gesture that the card shows is on the page of the pause as well.
 #[gpui::test]
@@ -86,4 +87,33 @@ fn of_another_build(bench: &Bench) {
         .unwrap_or_else(|error| panic!("{error}"));
     std::fs::rename(&dir, dir.with_file_name("20200101T000000Z"))
         .unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// 「操作したのに反応がない」 with a question still open: the record has it all, so
+/// the card must not send the owner back to do it again.
+#[gpui::test]
+fn only_an_answer_is_missing_when_the_hand_did_it_all(cx: &mut TestAppContext) {
+    let bench = Bench::new("back-answer");
+    let mut plain = moments();
+    for gesture in plain.gestures.iter_mut().take(1) {
+        gesture.questions.remove(0);
+        gesture.claims.remove(0);
+    }
+    let (view, cx) = bench.launch(plain, cx);
+    first_turn(&view, cx);
+    press(&view, cx, Press::Nothing);
+    let turn = |view: &Entity<Smoke>, cx: &mut VisualTestContext| step(view, cx).turn;
+    assert_eq!(
+        turn(&view, cx),
+        Turn::Unsettled(Unsettled::Nothing),
+        "nobody typed anything"
+    );
+    received("x");
+    press(&view, cx, Press::Nothing);
+    assert_eq!(turn(&view, cx), Turn::Unsettled(Unsettled::Unanswered));
+    press(&view, cx, answer("plain", "yes"));
+    assert_eq!(turn(&view, cx), Turn::Settled);
+    poll_ahead(&view, cx, QUIET);
+    files_written(&view, cx);
+    assert_eq!(statuses(&bench.results()), [pair("i/plain", "pass")]);
 }
