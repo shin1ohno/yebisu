@@ -867,7 +867,16 @@ fn return_or_a_tap_on_a_disabled_row_sends_nothing(cx: &mut TestAppContext) {
                 rig.received();
                 rig.press_keys(if masked { "ctrl-b ?" } else { "cmd-shift-p" });
                 rig.assert_palette(true, &case);
+                let refusals = |rig: &mut Rig| {
+                    let palette = |this: &Smoke, _: &gpui::App| this.actions.palette.refusals;
+                    rig.view.read_with(rig.cx, palette)
+                };
+                let count = refusals(rig);
                 let reason = try_disabled(rig, name, way, &case);
+                // What the Simulator's test reads, where no notice is seen.
+                if *name != MISSING_TABS || matches!(way, Way::Return) {
+                    assert_eq!(refusals(rig), count + 1, "{case}: not counted");
+                }
                 let open = rig.painted("action-palette").is_some();
                 let told = rig.painted(&format!("palette-notice-{reason}")).is_some();
                 if open {

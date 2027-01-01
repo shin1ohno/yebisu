@@ -85,6 +85,8 @@ pub(crate) struct PaletteState {
     pub last_close: Option<&'static str>,
     pub last_activation: Option<&'static str>,
     pub activations: u64,
+    /// The times a row that cannot run was chosen.
+    pub refusals: u64,
     /// Tests give the row of this command this reason: one that the host
     /// could send and no reason of today is as long as.
     #[cfg(test)]
