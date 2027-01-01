@@ -252,8 +252,9 @@ fn paste_started_while_open_sends_nothing(cx: &mut TestAppContext) {
 fn paste_sent_before_open_once(cx: &mut TestAppContext) {
     let (view, receipts, cx) = terminal(cx);
     start_paste(&view, cx, "sent-before-open");
-    wait(&view, cx, "the Paste worker did not finish", |this| {
-        this.input_port.pastes.running == 0
+    // It waits in the core while the terminal is drawn at a new size.
+    wait(&view, cx, "the Paste did not go out", |this| {
+        this.input_port.core.is_idle() && this.input_port.pastes.running == 0
     });
     let before = sent(&view, &receipts, cx);
     assert_eq!(

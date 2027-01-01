@@ -83,8 +83,11 @@ pub(crate) fn connect(view: &Entity<Smoke>, cx: &mut VisualTestContext, host: &s
     receipts
 }
 
+/// The pane that `sent` writes to last. No peer has it.
+const FENCE: &str = "fence";
+
 /// The pane input the terminal sent since the last call, as
-/// `pane: event` strings.
+/// `pane: event` strings. The peer has read all of it once the fence is there.
 pub(crate) fn sent(
     view: &Entity<Smoke>,
     receipts: &Receipts,
@@ -94,13 +97,24 @@ pub(crate) fn sent(
         view.update(cx, |this, cx| this.poll_terminal(cx));
         cx.run_until_parked();
     }
+    let fenced = view.read_with(cx, |this, _| {
+        let handle = this.terminal.link.handle.as_ref();
+        handle.is_some_and(|handle| {
+            let boot = this.terminal.live.boot.as_deref().unwrap_or_default();
+            handle.send_input(boot, FENCE, []).is_ok()
+        })
+    });
+    let patience = Duration::from_millis(if fenced { 5000 } else { 50 });
     let mut events = Vec::new();
-    while let Ok(message) = receipts.recv_timeout(Duration::from_millis(50)) {
+    while let Ok(message) = receipts.recv_timeout(patience) {
         if let ClientMessage::ClientShellPaneInput {
             pane_id,
             events: input,
         } = message
         {
+            if pane_id == FENCE {
+                break;
+            }
             events.extend(
                 input
                     .iter()
