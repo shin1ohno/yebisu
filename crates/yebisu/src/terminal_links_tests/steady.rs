@@ -219,7 +219,8 @@ fn it_goes_with_its_pane_its_place_and_its_host(cx: &mut TestAppContext) {
 /// What the app itself does to the card ends a steady one too.
 #[gpui::test]
 fn it_goes_with_the_connection_and_the_host_shown(cx: &mut TestAppContext) {
-    let changes: [(&str, fn(&mut Smoke)); 6] = [
+    type Act = fn(&mut Smoke);
+    let changes: [(&str, Act); 6] = [
         ("board", |this| this.board.selection += 1),
         ("generation", |this| this.terminal.link.generation += 1),
         ("epoch", |this| this.terminal.live.input_epoch += 1),
