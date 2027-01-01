@@ -127,6 +127,8 @@ fn the_parts_of_the_sidebar_and_its_menus_are_missed(cx: &mut TestAppContext) {
         rig.settle();
         rig.cx.run_until_parked();
         rig.frame();
+        rig.click("rail-menu-open");
+        rig.settle();
         rig.leave()
     });
 }
@@ -176,8 +178,16 @@ fn the_parts_around_the_terminal_are_missed(cx: &mut TestAppContext) {
             core: false,
             at: point(px(400.), px(60.)),
         });
-        rig.change(|this| this.shell.rename.tab_menu = Some(tab));
+        rig.change(|this| this.shell.rename.tab_menu = Some(tab.clone()));
         rig.change(|this| this.shell.rename.tab_menu = None);
+        // Both entries of a menu from before a reconnect are refused at once.
+        for entry in ["shell-tab-menu-rename", "shell-tab-menu-close"] {
+            let mut old = tab.clone();
+            old.generation += 1;
+            rig.change(|this| this.shell.rename.tab_menu = Some(old));
+            rig.click(entry);
+        }
+        rig.change(|this| this.terminal.live.status.clear());
         // The edit menu of UIKit, and the bar of yebisu's own.
         rig.ui(|this, window, cx| {
             this.edit_menu.presenter = Box::new(super::tours::EditMenu);

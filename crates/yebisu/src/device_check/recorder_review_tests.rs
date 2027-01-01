@@ -7,9 +7,9 @@ use super::{
 };
 use crate::{
     device_check::practice,
-    shell::add_host::SheetMode,
+    shell::{add_host::SheetMode, tab_row::menu::TabMenu},
 };
-use gpui::{Bounds, EntityInputHandler, TestAppContext, point, px, size};
+use gpui::{Bounds, EntityInputHandler, Modifiers, TestAppContext, point, px, size};
 use serde_json::Value;
 use std::{
     path::Path,
@@ -328,4 +328,52 @@ fn a_native_view_beyond_the_window_is_not_to_be_seen(cx: &mut TestAppContext) {
         "{parts:?}"
     );
     pretend::uikit(None);
+}
+
+/// A tab's menu is one of yebisu's own, like a row's.
+#[gpui::test]
+fn the_menu_of_a_tab_has_its_entries_and_an_end(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.events();
+    let tab = rig.view.read_with(rig.cx, |this, _| TabMenu {
+        host: h1(),
+        id: "w1:t1".into(),
+        boot: this.terminal.live.boot.clone().unwrap_or_default(),
+        generation: this.terminal.link.generation,
+        core: false,
+        at: point(px(400.), px(60.)),
+    });
+    rig.ui(|this, _, cx| {
+        this.shell.rename.tab_menu = Some(tab);
+        cx.notify();
+    });
+    rig.frame();
+    let list = rig.cx.debug_bounds("shell-tab-menu");
+    let list = list.unwrap_or_else(|| panic!("no menu"));
+    let second = point(list.center().x, list.bottom() - px(20.));
+    rig.cx.simulate_click(second, Modifiers::none());
+    rig.cx.run_until_parked();
+    rig.frame();
+    let menus: Vec<_> = rig
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Menu {
+                name,
+                items,
+                picked,
+                ended,
+                ..
+            } if name == "tab" => Some((items, picked, ended)),
+            _ => None,
+        })
+        .collect();
+    let some = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        menus,
+        [
+            (vec!["rename".to_owned(), "close".into()], None, None),
+            (vec![], some("close"), some("picked")),
+        ]
+    );
 }
