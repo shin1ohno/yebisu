@@ -10,7 +10,7 @@ use super::{
     acts, auto,
     practice::{self, Practice},
     recorder,
-    runner_step::{Clock, Hosts, Kit, Phase, Run, expects_relaunch},
+    runner_step::{Clock, End, Hosts, Kit, Phase, Run, expects_relaunch},
     store::{OwnersCopy, Reply, Store, Unfinished},
     tap::{self, Tape},
     view_model::{Card, Left, Start, card},
@@ -391,13 +391,17 @@ impl DeviceCheck {
     ) -> Result<()> {
         let mut base = 0;
         let mut go_on = None;
-        let mut ended = false;
+        let mut end = End::Apart;
         let session = match found {
             None => Session::new(self.catalog()?.clone(), 0),
             Some(found) if found.build.as_ref() == Some(&auto::build()) => {
                 let session = self.session_of(&found)?;
                 base = base_after(&session, &found);
-                ended = crashed(&found);
+                end = match (found.at.hands, crashed(&found)) {
+                    (_, true) => End::Crashed,
+                    (true, false) => End::Closed,
+                    (false, false) => End::Apart,
+                };
                 go_on = Some((found.dir, found.length));
                 session
             }
@@ -449,7 +453,7 @@ impl DeviceCheck {
             safe: false,
         };
         self.owners_view = acts::owners_view(app);
-        self.mode = Mode::Running(Box::new(Run::new(session, written, kit, ended, store)));
+        self.mode = Mode::Running(Box::new(Run::new(session, written, kit, end, store)));
         self.fresh();
         cx.notify();
         Ok(())
@@ -521,7 +525,7 @@ impl DeviceCheck {
                 return run.answer(store, &question, &choice, now);
             }
             Press::Pause => {
-                run.pause(store);
+                run.pause(store, now);
                 store.find();
                 self.mode = Mode::Loading { launch: false };
                 self.leave(app, cx);

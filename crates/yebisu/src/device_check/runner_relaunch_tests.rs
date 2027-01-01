@@ -353,3 +353,141 @@ fn leaving_the_screen_writes_the_state(cx: &mut TestAppContext) {
     assert!(typed.is_some() && before <= typed, "{log:?}");
     assert!(json(&state)["next_seq"].as_u64() > typed, "{log:?}");
 }
+
+/// Goes on with the session on the start page, to the owner's turn.
+fn go_on(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    wait(
+        view,
+        cx,
+        "the start page",
+        |this| matches!(&this.device_check.card, Some(Card::Start(start)) if start.ready && start.unfinished.is_some()),
+    );
+    press(view, cx, Press::GoOn);
+    press(view, cx, Press::Ready);
+    owners_turn(view, cx);
+}
+
+/// A doubled letter is seen once in a while. The owner who then stops for today
+/// has seen it all the same.
+#[gpui::test]
+fn a_failure_stays_when_the_owner_stops_at_it(cx: &mut TestAppContext) {
+    let bench = Bench::new("failed-pause");
+    let mut second = cx.clone();
+    {
+        let (view, cx) = bench.launch(option_catalog(), cx);
+        first_turn(&view, cx);
+        received("aabc");
+        poll_ahead(&view, cx, Duration::ZERO);
+        assert_eq!(standing(&view, cx), Standing::Failed);
+        press(&view, cx, Press::Pause);
+        go_on(&view, cx);
+        assert_eq!(gesture(&view, cx), ("type".into(), 2));
+        received("abbc");
+        poll_ahead(&view, cx, Duration::ZERO);
+        assert_eq!(standing(&view, cx), Standing::Failed);
+        // Now the app is closed without a word to the session.
+        quit(&view, cx, Some(AppLifecyclePhase::Inactive));
+    }
+    let (view, cx) = bench.launch(option_catalog(), &mut second);
+    go_on(&view, cx);
+    assert_eq!(gesture(&view, cx), ("type".into(), 3));
+    received("abc");
+    poll_ahead(&view, cx, Duration::ZERO);
+    poll_ahead(&view, cx, QUIET);
+    files_written(&view, cx);
+    let results = bench.results();
+    assert_eq!(statuses(&results), [pair("t/1", "pass")]);
+    assert_eq!(results["items"][0]["earlier_failures"], 2, "{results}");
+    bench.log();
+}
+
+/// The results can be copied at any time, and another build begins its own.
+#[gpui::test]
+fn a_failure_is_in_the_results_while_its_gesture_still_runs(cx: &mut TestAppContext) {
+    let bench = Bench::new("failed-open");
+    let (view, cx) = bench.launch(option_catalog(), cx);
+    first_turn(&view, cx);
+    let leave = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        for phase in [AppLifecyclePhase::Inactive, AppLifecyclePhase::Active] {
+            view.update(cx, |this, _| this.device_check.lifecycle(phase));
+        }
+        files_written(view, cx);
+        statuses(&bench.results())
+    };
+    assert!(leave(&view, cx).is_empty());
+    received("x");
+    poll_ahead(&view, cx, Duration::ZERO);
+    for _ in 0..2 {
+        assert_eq!(leave(&view, cx), [pair("t/1", "fail")]);
+    }
+    press(&view, cx, Press::Again);
+    owners_turn(&view, cx);
+    received("abc");
+    poll_ahead(&view, cx, Duration::ZERO);
+    poll_ahead(&view, cx, QUIET);
+    files_written(&view, cx);
+    let results = bench.results();
+    assert_eq!(statuses(&results), [pair("t/1", "pass")]);
+    assert_eq!(results["items"][0]["earlier_failures"], 1, "once");
+}
+
+/// A text comes twice, the second time when its gesture is over, and then the
+/// app ends.
+#[gpui::test]
+fn a_late_double_is_known_after_a_crash(cx: &mut TestAppContext) {
+    let bench = Bench::new("late-crash");
+    let mut second = cx.clone();
+    let mut both = option_catalog();
+    let mut next = both.gestures[0].clone();
+    next.id = "next".into();
+    next.claims[0].items = vec!["t/2".into()];
+    both.gestures.push(next);
+    {
+        let (view, cx) = bench.launch(both.clone(), cx);
+        first_turn(&view, cx);
+        received("abc");
+        poll_ahead(&view, cx, Duration::ZERO);
+        poll_ahead(&view, cx, QUIET);
+        assert_eq!(gesture(&view, cx).0, "next");
+        files_written(&view, cx);
+        assert_eq!(statuses(&bench.results()), [pair("t/1", "pass")]);
+        received("abc");
+        poll_ahead(&view, cx, Duration::ZERO);
+        assert_eq!(phase(&view, cx), Phase::Preparing, "its turn did not come");
+        quit(&view, cx, None);
+    }
+    assert_eq!(statuses(&bench.results())[0], pair("t/1", "fail"));
+    let (view, cx) = bench.launch(both, &mut second);
+    go_on(&view, cx);
+    files_written(&view, cx);
+    assert_eq!(statuses(&bench.results())[0], pair("t/1", "fail"));
+    assert_eq!(gesture(&view, cx).0, "next");
+}
+
+/// The app could not arrange the gesture, which is no fault of the hand, and
+/// then ended while the card said so.
+#[gpui::test]
+fn an_end_after_the_app_gave_up_fails_nothing(cx: &mut TestAppContext) {
+    let bench = Bench::new("broken-crash");
+    let mut second = cx.clone();
+    let mut refusing = catalog_from("look");
+    for cue in refusing.gestures.iter_mut().flat_map(|g| &mut g.cues) {
+        cue.act = Act::Refuse { host: "h1".into() };
+    }
+    {
+        let (view, cx) = bench.launch(refusing.clone(), cx);
+        first_turn(&view, cx);
+        tap::record(|| Event::Mark {
+            field: yebisu_check::event::Field::Terminal,
+            text: "に".into(),
+            selected: None,
+            accepted: true,
+        });
+        poll_ahead(&view, cx, Duration::ZERO);
+        assert!(matches!(phase(&view, cx), Phase::Broken(_)));
+        quit(&view, cx, None);
+    }
+    let (view, cx) = bench.launch(refusing, &mut second);
+    let line = on_the_start_page(&view, cx);
+    assert!(!line.contains("自分で終了しました"), "{line}");
+}

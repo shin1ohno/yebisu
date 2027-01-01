@@ -685,6 +685,101 @@ fn a_long_record_is_judged_less_often_and_still_closes(cx: &mut TestAppContext) 
     });
 }
 
+/// The option gesture, whose claim is that a press arrives.
+fn press_catalog() -> Catalog {
+    let mut catalog = option_catalog();
+    for claim in catalog.gestures.iter_mut().flat_map(|g| &mut g.claims) {
+        claim.checks = serde_json::from_str(r#"[{"check": "each_press_once", "min": 1}]"#)
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+    catalog
+}
+
+/// yebisu took the last key of a gesture and it never arrived: nothing more is
+/// recorded, so only the time tells.
+#[gpui::test]
+fn a_last_key_that_never_arrives_is_a_failure(cx: &mut TestAppContext) {
+    use yebisu_check::event::{KeyPhase, Origin, Outcome};
+    let bench = Bench::new("lost-key");
+    let (view, cx) = bench.launch(press_catalog(), cx);
+    first_turn(&view, cx);
+    let press_key = || {
+        for phase in [KeyPhase::Down, KeyPhase::Up] {
+            tap::record(|| Event::Key {
+                phase,
+                chord: "a".into(),
+                origin: Origin::Hardware,
+                outcome: Outcome::Terminal,
+            });
+        }
+    };
+    press_key();
+    poll_ahead(&view, cx, Duration::ZERO);
+    assert_eq!(standing(&view, cx), Standing::Open, "it may still come");
+    for ahead in 1..=4 {
+        poll_ahead(&view, cx, Duration::from_secs(ahead));
+    }
+    assert_eq!(standing(&view, cx), Standing::Failed, "the card says it");
+
+    press(&view, cx, Press::Again);
+    owners_turn(&view, cx);
+    press_key();
+    poll_ahead(&view, cx, Duration::ZERO);
+    // The owner gives up before the card had the time to say it.
+    view.update(cx, |this, cx| {
+        let mut check = std::mem::take(&mut this.device_check);
+        let drawn = check.run().and_then(Run::drawn);
+        let press = Press::Cannot("やり方がわからない");
+        check.press(this, (drawn, press), Instant::now() + QUIET * 2, cx);
+        this.device_check = check;
+    });
+    files_written(&view, cx);
+    let claims = bench.results()["claims"].clone();
+    for attempt in [0, 1] {
+        assert_eq!(claims[attempt]["status"], "fail", "{claims}");
+    }
+}
+
+/// A text the session itself asks for may be recorded also where a gesture
+/// needs nothing arranged: an address typed into a form is withheld otherwise.
+#[gpui::test]
+fn a_prompt_is_known_without_anything_to_arrange(cx: &mut TestAppContext) {
+    let bench = Bench::new("prompt");
+    let mut both = option_catalog();
+    for gesture in &mut both.gestures {
+        gesture.prepare.clear();
+        gesture.text = Some("user@10.0.0.5".into());
+    }
+    let mut next = both.gestures[0].clone();
+    next.id = "next".into();
+    next.text = Some("user@10.0.0.6".into());
+    both.gestures.push(next);
+    let (view, cx) = bench.launch(both, cx);
+    first_turn(&view, cx);
+    let typed = |text: &str| {
+        let mut input = crate::input::Input::default();
+        recorder::typing(Field::HostForm, text, &input);
+        input.replace(None, text, false, None);
+        recorder::typed(&input);
+    };
+    let commits = |cx: &mut VisualTestContext| {
+        poll_ahead(&view, cx, Duration::ZERO);
+        files_written(&view, cx);
+        let log = bench.log().into_iter();
+        log.filter_map(|event| match event.event {
+            Event::Commit { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    typed("user@10.0.0.5");
+    assert_eq!(commits(cx), ["user@10.0.0.5"]);
+    press(&view, cx, Press::Keep);
+    assert_eq!(gesture(&view, cx).0, "next");
+    typed("user@10.0.0.6");
+    assert_eq!(commits(cx), ["user@10.0.0.5", "user@10.0.0.6"]);
+}
+
 #[test]
 fn a_host_test_can_never_claim_a_device() {
     assert_eq!(auto::build().environment, Environment::HostTest);
