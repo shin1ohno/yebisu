@@ -43,18 +43,31 @@ pub(crate) fn png((width, height): (u32, u32)) -> Vec<u8> {
 
 /// A picture that does not compress: the bytes are a fixed pseudo-random run.
 pub(crate) fn noise(width: u32, height: u32) -> Vec<u8> {
+    large(width, height, height)
+}
+
+/// A PNG without compression, so as many bytes as its pixels have, with noise
+/// in the first `rows` only. What the app makes of it is as large as that
+/// noise, and a debug build needs seconds less for it than for noise all over.
+pub(crate) fn large(width: u32, height: u32, rows: u32) -> Vec<u8> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     let mut seed = 0x9e37_79b9_u32;
-    let pixels = image::RgbaImage::from_fn(width, height, |_, _| {
+    let pixels = image::RgbaImage::from_fn(width, height, |_, row| {
+        if row >= rows {
+            return image::Rgba([7, 9, 11, 255]);
+        }
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
         image::Rgba(seed.to_le_bytes())
     });
-    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut bytes = Vec::new();
+    let (stored, plain) = (CompressionType::Uncompressed, FilterType::NoFilter);
+    let encoder = PngEncoder::new_with_quality(&mut bytes, stored, plain);
     image::DynamicImage::ImageRgba8(pixels)
-        .write_to(&mut bytes, image::ImageFormat::Png)
+        .write_with_encoder(encoder)
         .unwrap_or_else(|e| panic!("noise: {e}"));
-    bytes.into_inner()
+    bytes
 }
 
 pub(crate) fn image(bytes: Vec<u8>) -> ClipboardEntry {

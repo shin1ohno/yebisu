@@ -206,12 +206,13 @@ fn image_clipboard_uses_put_then_one_path_and_text_has_priority(cx: &mut TestApp
 /// gets the picture: what is stored there are these bytes.
 #[gpui::test]
 fn a_downscaled_image_arrives_as_a_png_within_the_limit(cx: &mut TestAppContext) {
-    use crate::handoff_switch_tests::rig::noise;
+    use crate::handoff_switch_tests::rig::large;
     use image::ImageFormat::{Jpeg, Png};
 
-    for (width, height, format) in [(2732, 2048, Png), (1300, 1000, Jpeg)] {
+    // Noise in the first `rows`: at full size too much for the limit.
+    for (width, height, rows, format) in [(2732, 2048, 400, Png), (1300, 1000, 1000, Jpeg)] {
         let row = format!("{width} x {height} {format:?}");
-        let mut bytes = noise(width, height);
+        let mut bytes = large(width, height, rows);
         if format == Jpeg {
             let picture = image::load_from_memory(&bytes).unwrap_or_else(|e| panic!("{e}"));
             let mut jpeg = std::io::Cursor::new(Vec::new());

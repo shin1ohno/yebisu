@@ -7,7 +7,7 @@
 pub(crate) mod rig;
 
 use gpui::{EntityInputHandler, TestAppContext};
-use rig::{OLD, OLD_PATH, Rig, image, noise, path, png};
+use rig::{OLD, OLD_PATH, Rig, image, large, path, png};
 use serde_json::json;
 use sheprd_commands::Command;
 use std::sync::atomic::Ordering;
@@ -416,7 +416,7 @@ fn a_fresh_text_is_pasted_after_a_reconnect(cx: &mut TestAppContext) {
 /// the app had any time to work on it.
 #[gpui::test]
 fn letters_typed_behind_a_large_image_follow_it_in_order(cx: &mut TestAppContext) {
-    let large = noise(2200, 2200);
+    let large = large(2200, 2200, 200);
     assert!(large.len() > 16 * 1024 * 1024, "{} bytes", large.len());
     for core in [false, true] {
         let mut rig = Rig::new(cx, core, &["a"]);
@@ -436,7 +436,8 @@ fn letters_typed_behind_a_large_image_follow_it_in_order(cx: &mut TestAppContext
         rig.worker_ends();
         let last = format!("{terminal} text c");
         rig.arrives(0, &last);
-        let picture = if core { "550x550" } else { "1100x1100" };
+        // Herdr 2 takes at most 2 MiB.
+        let picture = if core { "1100x1100" } else { "2200x2200" };
         let mut expected = vec![format!("{terminal} picture Ok(Png) {picture}")];
         expected.extend(core.then(|| format!("{terminal} paste {}", path(0))));
         expected.extend([
