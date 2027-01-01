@@ -278,7 +278,7 @@ fn a_first_connection_takes_text_at_once(cx: &mut TestAppContext) {
 fn a_composition_of_the_host_field_never_reaches_the_terminal(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
-    let mut desk = Desk { view, cx, wire };
+    let mut desk = Desk::new(view, cx, wire);
     desk.update(|this, _, cx| {
         this.setup.busy = false;
         this.hosts_open_add(crate::shell::add_host::SheetMode::Add, "", cx);
@@ -298,6 +298,7 @@ fn a_composition_of_the_host_field_never_reaches_the_terminal(cx: &mut TestAppCo
     });
     desk.install(client);
     desk.fit();
+    desk.wait_for_sizes(1, 2);
     desk.press("ctrl-a");
     assert_eq!(desk.received(), w1(&["ctrl-a"]));
 }

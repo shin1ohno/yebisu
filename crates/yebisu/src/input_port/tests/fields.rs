@@ -122,7 +122,7 @@ fn a_composition_stays_in_its_field_when_the_sheet_loses_the_cursor(cx: &mut Tes
 fn a_host_that_loads_late_changes_only_its_own_field(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let (_, wire) = std::sync::mpsc::channel();
-    let mut desk = Desk { view, cx, wire };
+    let mut desk = Desk::new(view, cx, wire);
     let loaded = |host: &str| Ok(Reply::Loaded(host.into(), "pin".into()));
     desk.update(|this, _, cx| {
         this.apply_setup_result(loaded("user@saved"), cx);

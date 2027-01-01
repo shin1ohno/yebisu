@@ -19,6 +19,11 @@ pub(crate) struct Desk<'a> {
     pub(crate) view: Entity<Smoke>,
     pub(crate) cx: &'a mut VisualTestContext,
     pub(crate) wire: Receiver<ClientMessage>,
+    /// What came over the wire while this waited for a size.
+    early: Vec<String>,
+    /// How many sizes the peer was asked for, and what its frames count.
+    sizes: u64,
+    answers: Option<(u64, u64)>,
 }
 
 /// A window with the peer's terminal in it, drawn at its size.
@@ -38,7 +43,7 @@ pub(crate) fn terminal_on(
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(1000.)));
     cx.update(|window, _| window.activate_window());
-    let mut desk = Desk { view, cx, wire };
+    let mut desk = Desk::new(view, cx, wire);
     desk.view.update(desk.cx, |this, _| {
         this.select_host("sandbox");
         this.terminal.open = true;
@@ -61,7 +66,7 @@ pub(crate) fn herdr_2(cx: &mut TestAppContext) -> (Desk<'_>, core_mock::Host, Ty
     cx.simulate_resize(size(px(1200.), px(1000.)));
     cx.update(|window, _| window.activate_window());
     let (_, wire) = std::sync::mpsc::channel();
-    let mut desk = Desk { view, cx, wire };
+    let mut desk = Desk::new(view, cx, wire);
     desk.update(|this, _, cx| {
         this.select_host("private-core");
         this.connect_core_using(cx, move |_| Ok(backend));
@@ -106,7 +111,21 @@ pub(crate) fn fit(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     panic!("no window of {window:?} fits the peer's terminal");
 }
 
-impl Desk<'_> {
+impl<'a> Desk<'a> {
+    pub(crate) fn new(
+        view: Entity<Smoke>,
+        cx: &'a mut VisualTestContext,
+        wire: Receiver<ClientMessage>,
+    ) -> Self {
+        Self {
+            view,
+            cx,
+            wire,
+            early: Vec::new(),
+            sizes: 0,
+            answers: None,
+        }
+    }
     /// Gives the shown view this connection and waits for its first frame.
     pub(crate) fn install(&mut self, client: Client) {
         self.view.update(self.cx, |this, _| {
@@ -119,13 +138,20 @@ impl Desk<'_> {
     }
     pub(crate) fn fit(&mut self) {
         fit(&self.view, self.cx);
+        // The frame of a size before it comes late, and what is typed then
+        // waits in the core.
+        if let Some((first, step)) = self.answers {
+            self.wait_for_sizes(first, step);
+        }
     }
     /// The peer answers every size it is asked for with a frame. One that
     /// comes late would undo what a test does to the state (`both`), so this
     /// waits for the last. `first`: the revision of the peer's first frame, and
     /// `step`: what it adds for each size.
     pub(crate) fn wait_for_sizes(&mut self, first: u64, step: u64) {
-        let (_, sizes) = self.read_wire();
+        self.answers = Some((first, step));
+        self.read_wire();
+        let sizes = self.sizes;
         self.until("a frame for every size", |this| {
             let surface = this.terminal.live.surface.as_ref();
             surface.is_some_and(|surface| surface.surface_revision >= first + step * sizes)
@@ -138,6 +164,8 @@ impl Desk<'_> {
     /// As `next_peer`, with the wire that was read before.
     pub(crate) fn next_peer_keeping_the_old(&mut self) -> (Client, Receiver<ClientMessage>) {
         let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+        self.early.clear();
+        (self.sizes, self.answers) = (0, None);
         (client, std::mem::replace(&mut self.wire, wire))
     }
     /// A sheet comes and goes: the place of a composition is gone meanwhile.
@@ -392,11 +420,12 @@ impl Desk<'_> {
 
     /// Everything the peer got since the last call, as `pane:what`.
     pub(crate) fn received(&mut self) -> Vec<String> {
-        self.read_wire().0
+        self.read_wire();
+        std::mem::take(&mut self.early)
     }
 
-    /// What `received` says, and how many sizes the peer was asked for.
-    fn read_wire(&mut self) -> (Vec<String>, u64) {
+    /// Takes what the peer got so far, and the sizes it was asked for.
+    fn read_wire(&mut self) {
         const END: &str = "input-port-end";
         self.view.update(self.cx, |this, _| {
             let snapshot = this
@@ -417,13 +446,13 @@ impl Desk<'_> {
                 )
                 .unwrap_or_else(|e| panic!("end marker: {e}"));
         });
-        let (mut all, mut sizes) = (Vec::new(), 0);
+        let all = &mut self.early;
         loop {
             match self.wire.recv_timeout(Duration::from_secs(5)) {
                 Ok(ClientMessage::ClientShellPaneInput { pane_id, events }) => {
                     for event in events {
                         if event == ClientPaneInputEvent::TextCommit(END.into()) {
-                            return (all, sizes);
+                            return;
                         }
                         all.push(format!("{pane_id}:{}", describe(&event)));
                     }
@@ -436,7 +465,7 @@ impl Desk<'_> {
                         .iter()
                         .map(|event| format!("{terminal_id}:{}", describe(event))),
                 ),
-                Ok(ClientMessage::ClientShellResize { .. }) => sizes += 1,
+                Ok(ClientMessage::ClientShellResize { .. }) => self.sizes += 1,
                 Ok(_) => {}
                 Err(error) => panic!("the peer stopped at {all:?}: {error}"),
             }

@@ -161,7 +161,7 @@ fn a_notice_is_drawn_wherever_something_was_refused(cx: &mut TestAppContext) {
 
     let (view, cx) = desk.cx.add_window_view(|_, cx| Smoke::new(cx));
     let (_, wire) = std::sync::mpsc::channel();
-    let mut desk = Desk { view, cx, wire };
+    let mut desk = Desk::new(view, cx, wire);
     desk.update(|this, _, cx| {
         this.setup.busy = false;
         this.hosts_open_add(crate::shell::add_host::SheetMode::Add, "", cx);
