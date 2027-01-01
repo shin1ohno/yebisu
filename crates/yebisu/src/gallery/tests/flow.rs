@@ -59,6 +59,9 @@ fn an_entry_is_found_read_approved_installed_and_opened() -> Outcome {
         "gallery-needs",
         "gallery-facts",
         "gallery-obstacles",
+        "gallery-steps",
+        "gallery-yours",
+        "gallery-left-out",
     ] {
         assert!(hall.bounds(name).is_some(), "{name}");
     }
@@ -71,6 +74,8 @@ fn an_entry_is_found_read_approved_installed_and_opened() -> Outcome {
     hall.answer(id, approval(item(0), "sum 1"))?;
     hall.until("the approval", |gallery| gallery.model.card.is_some())?;
     assert!(hall.bounds("gallery-statement").is_some());
+    let steps = hall.bounds("gallery-card-steps");
+    assert!(steps.is_some(), "the answer is for what it sets up too");
     hall.wait(CALM);
     hall.click("gallery-yes")?;
     let (id, ask) = hall.deed()?;

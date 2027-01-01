@@ -1,4 +1,5 @@
 //! Texts of the host, made safe to show, and the gallery's own sentences.
+use super::setup;
 use crate::remote_scene::notice::{is_unseen, reorders};
 use yebisu_scene_wire::{GalleryFacts, GalleryItem, GalleryKind};
 
@@ -11,20 +12,73 @@ pub(super) fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut before = ' ';
     for letter in text.chars() {
-        // Emoji are joined by it.
-        let joins = letter == '\u{200d}' && !before.is_ascii();
         let shown = match letter {
             '\n' => '\n',
             '\t' => ' ',
             '\r' => continue,
-            _ if letter.is_control() || reorders(letter) => ODD,
-            _ if is_unseen(letter) && !joins => ODD,
-            _ => letter,
+            _ => seen(letter, before),
         };
         out.push(shown);
         before = letter;
     }
     out.trim().to_owned()
+}
+
+/// A letter, or what stands for it.
+fn seen(letter: char, before: char) -> char {
+    // Emoji are joined by it.
+    let joins = letter == '\u{200d}' && !before.is_ascii();
+    let is_odd = letter.is_control() || reorders(letter) || (is_unseen(letter) && !joins);
+    if is_odd { ODD } else { letter }
+}
+
+/// A text that is run, or what came of it: every line of it, with spaces at their
+/// place. Room that the rest could be hidden behind is said instead of left.
+pub(super) fn exact(text: &str) -> String {
+    /// Empty lines one below the other.
+    const MOST: usize = 4;
+    fn add_empty(out: &mut Vec<String>, count: usize) {
+        if count > MOST {
+            out.push(format!("({count} empty lines)"));
+        } else {
+            out.extend(std::iter::repeat_n(String::new(), count));
+        }
+    }
+    let (mut out, mut empty) = (Vec::new(), 0);
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.trim().is_empty() {
+            empty += 1;
+            continue;
+        }
+        add_empty(&mut out, std::mem::take(&mut empty));
+        out.push(exact_line(line));
+    }
+    add_empty(&mut out, empty);
+    out.join("\n")
+}
+
+fn exact_line(line: &str) -> String {
+    /// Spaces one after the other.
+    const MOST: usize = 24;
+    let mut out = String::with_capacity(line.len());
+    let (mut spaces, mut before) = (0, ' ');
+    for letter in line.chars() {
+        if letter.is_whitespace() {
+            spaces += 1;
+            before = letter;
+            continue;
+        }
+        if spaces > MOST {
+            out.push_str(&format!("({spaces} spaces)"));
+        } else {
+            out.extend(std::iter::repeat_n(' ', spaces));
+        }
+        spaces = 0;
+        out.push(seen(letter, before));
+        before = letter;
+    }
+    out
 }
 
 /// The same on one line.
@@ -59,6 +113,9 @@ pub(super) fn facts(facts: GalleryFacts) -> GalleryFacts {
         hosts: all(facts.hosts),
         others: all(facts.others),
         notes: all(facts.notes),
+        yours: all(facts.yours),
+        left_out: all(facts.left_out),
+        steps: facts.steps.into_iter().map(setup::clean).collect(),
         ..facts
     };
     for tool in &mut facts.tools {
@@ -131,7 +188,7 @@ pub(super) fn obstacles(item: &GalleryItem, facts: &GalleryFacts, host: &str) ->
             let command = &tool.command;
             match (tool.name.is_empty(), command.is_empty()) {
                 (false, false) => format!(
-                    "It wants {}, which is not on {host}. Its documents say: {command}",
+                    "It wants {}, which is not on {host}. This installs it there: {command}",
                     tool.name
                 ),
                 (false, true) => format!("It wants {}, which is not on {host}.", tool.name),
@@ -139,6 +196,7 @@ pub(super) fn obstacles(item: &GalleryItem, facts: &GalleryFacts, host: &str) ->
             }
         })
         .collect();
+    out.extend(setup::obstacles(&facts.steps, host));
     if is_failure(&item.tried) {
         out.push(format!("{host} tried it: {}", item.tried));
     }

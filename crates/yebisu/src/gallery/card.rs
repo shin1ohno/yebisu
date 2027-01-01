@@ -6,6 +6,7 @@ use super::{
     look::Look,
     model::{Approval, Card},
     parts::{self, Tone},
+    setup,
 };
 use crate::shell::{
     style::{metric, radius, shadow, text, tint, weight},
@@ -196,6 +197,9 @@ impl Gallery {
                 .child(statement)
                 .into_any_element(),
         );
+        // The answer is for these too.
+        let place = setup::Place::Card;
+        body.extend(setup::sections(&approval.facts, &self.host, place, look));
         body.push(parts::heading("WHAT READING ITS FILES TELLS", look));
         body.push(parts::sentences("gallery-card-needs", &approval.needs));
         body.push(parts::facts(&approval.facts, look));

@@ -26,7 +26,9 @@ use std::{
     time::{Duration, Instant},
 };
 use yebisu_scene_client::{Fault, Insets};
-use yebisu_scene_wire::{GalleryAsk, GalleryFacts, GalleryItem, GalleryKind, GalleryTool, Notes};
+use yebisu_scene_wire::{
+    GalleryAsk, GalleryFacts, GalleryItem, GalleryKind, GalleryStep, GalleryTool, Notes,
+};
 
 mod flow;
 mod sizes;
@@ -93,8 +95,16 @@ pub(super) fn facts(picture: &str) -> Box<GalleryFacts> {
         }],
         others: vec!["other/mods at 0123".into()],
         notes: vec!["It runs shell scripts.".into()],
-        approved: false,
         picture: picture.into(),
+        steps: vec![GalleryStep {
+            title: "Build it".into(),
+            command: "cargo install --path .".into(),
+            folder: "its own folder".into(),
+            ..GalleryStep::default()
+        }],
+        yours: vec!["Log in with `gh auth login`.".into()],
+        left_out: vec!["sudo apt install x: it wants an administrator.".into()],
+        ..GalleryFacts::default()
     })
 }
 

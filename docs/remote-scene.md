@@ -409,6 +409,12 @@ nothing else is different. What it decides:
   about it, uncut, and the sum of the files. Only its button sends `approve`, with that very `hash`, and not within
   0.6 s after the card came up, so a second tap on "Install" approves nothing. No key does it. Other content than
   approved comes back as a new card that says so.
+- **Setting up.** What the host does once before an entry first opens (`steps`) stands on the approval card, because the
+  answer is for it too, and on the page with what came of it: all of a command, the folder, the file it makes, and how a file
+  of the person changes, line by line. A letter that hides is a mark there, and room that the rest could be hidden behind,
+  more than four empty lines or 24 spaces, is said in words. Below it stands what only the person can do (`yours`) and what
+  the host leaves out (`left_out`). A missing program, a step that failed and one that waits for an approval are named at
+  the top of the page, and "Set Up Again…" sends `install`, which tries only these again. A host that sends none of this shows none.
 - **Reasons.** What the entry wants and the host has not, and a try of the host that failed, stand above everything else on
   its page, with the command from its documents. A refusal is shown in the host's words.
 - **Stop All** is always on the screen. It waits for nothing but a connection, also while something is installed.

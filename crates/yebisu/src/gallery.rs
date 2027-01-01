@@ -33,6 +33,7 @@ mod model;
 mod page;
 mod parts;
 mod picture;
+mod setup;
 mod shelf;
 mod words;
 
@@ -468,7 +469,7 @@ impl Gallery {
             (None, None, Some(work)) => (format!("{}: {}…", work.name, work.words), look.muted),
             _ if !model.is_online() => (format!("Not connected to {host}."), look.yellow),
             _ if is_stopped => (
-                format!("Stopped. Nothing of the gallery runs on {host}."),
+                format!("Stopped. No mod of the gallery runs on {host}."),
                 look.yellow,
             ),
             _ => (

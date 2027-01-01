@@ -81,7 +81,7 @@ fn what_is_missing_on_the_host_is_a_reason_and_what_is_there_is_none() {
     assert_eq!(
         obstacles(&item, &facts, "studio"),
         [
-            "It wants jq, which is not on studio. Its documents say: brew install jq",
+            "It wants jq, which is not on studio. This installs it there: brew install jq",
             "Its documents ask you to run this on studio: brew install",
         ]
     );

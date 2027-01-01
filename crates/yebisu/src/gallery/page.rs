@@ -4,14 +4,14 @@ use super::{
     look::Look,
     model::{About, Deed, Entry, Known, Model},
     parts::{self, Tone},
-    picture, words,
+    picture, setup, words,
 };
 use crate::shell::{
     style::{metric, radius, text, weight},
     text_size::TextPoints as _,
 };
 use gpui::{AnyElement, Context, ObjectFit, Role, StyledImage as _, div, img, prelude::*, px, rgb};
-use yebisu_scene_wire::GalleryItem;
+use yebisu_scene_wire::{GalleryItem, GalleryStep};
 
 /// The place of a picture, so that nothing jumps when it comes.
 const PICTURE: f32 = 260.0;
@@ -26,6 +26,8 @@ enum Act {
     Stop,
     Start,
     Remove,
+    /// Steps of its setup failed, or wait for an approval.
+    SetUp,
 }
 
 impl Act {
@@ -38,6 +40,7 @@ impl Act {
             Self::Stop => "Stop",
             Self::Start => "Start",
             Self::Remove => "Remove…",
+            Self::SetUp => "Set Up Again…",
         }
     }
 
@@ -50,13 +53,14 @@ impl Act {
             Self::Stop => "gallery-stop",
             Self::Start => "gallery-start",
             Self::Remove => "gallery-remove",
+            Self::SetUp => "gallery-set-up",
         }
     }
 
     fn of(self, model: &mut Model) {
         match self {
             // The host asks for the approval of anything that is new.
-            Self::Install | Self::Update => model.begin(Deed::Install),
+            Self::Install | Self::Update | Self::SetUp => model.begin(Deed::Install),
             Self::Open => model.begin(Deed::Open { way: 0 }),
             Self::Close => model.begin(Deed::Close),
             Self::Stop => model.begin(Deed::Stop),
@@ -67,7 +71,7 @@ impl Act {
 }
 
 /// What can be done with an entry now, the likeliest first.
-fn acts(item: &GalleryItem, all_stopped: bool) -> Vec<Act> {
+fn acts(item: &GalleryItem, steps: &[GalleryStep], all_stopped: bool) -> Vec<Act> {
     if !item.installed {
         return vec![Act::Install];
     }
@@ -82,6 +86,8 @@ fn acts(item: &GalleryItem, all_stopped: bool) -> Vec<Act> {
     }
     if item.update {
         acts.push(Act::Update);
+    } else if !setup::obstacles(steps, "").is_empty() {
+        acts.push(Act::SetUp);
     }
     if !item.stopped && !all_stopped {
         acts.push(Act::Stop);
@@ -156,7 +162,11 @@ impl Gallery {
     fn render_acts(&self, entry: &Entry, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let is_free = self.model.is_free();
         let all_stopped = self.model.shelf.stopped;
-        let acts = acts(&entry.item, all_stopped);
+        let steps = match &entry.about {
+            About::Known(known) => known.facts.steps.as_slice(),
+            About::Reading(_) | About::Failed(_) => &[],
+        };
+        let acts = acts(&entry.item, steps, all_stopped);
         let first = acts.first().copied();
         let buttons = acts.into_iter().map(|act| {
             let tone = match act {
@@ -253,7 +263,7 @@ impl Gallery {
             news.push(parts::notes("gallery-said", title, words, look.yellow).into_any_element());
         }
         if entry.item.installed && self.model.shelf.stopped {
-            let title = format!("Everything of the gallery is stopped on {host}.");
+            let title = format!("The mods of the gallery are stopped on {host}.");
             let words = ["“Start Again” below brings it back as it was.".to_owned()];
             news.push(parts::notes("gallery-off", title, words, look.yellow).into_any_element());
         }
@@ -327,6 +337,8 @@ impl Gallery {
             parts::heading(format!("WHAT IT DOES ON {}", self.host), look),
             parts::sentences("gallery-needs", needs),
         ));
+        let place = setup::Place::Page;
+        about.extend(setup::sections(facts, &self.host, place, look));
         about.push(section(
             parts::heading("READ FROM ITS FILES", look),
             parts::facts(facts, look),
