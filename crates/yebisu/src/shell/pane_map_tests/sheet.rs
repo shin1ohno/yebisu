@@ -122,16 +122,30 @@ pub(super) fn herdr2<'a>(
     (view, spawned, cx)
 }
 
+/// The attaches and resizes of the terminals that `of` names. The hidden tab
+/// is given its width once the window rested (`core/worker/view.rs`), which on
+/// a busy machine is while a test looks at another tab.
+fn given(host: &Host, of: impl Fn(&str) -> bool) -> (usize, usize) {
+    let attaches = host.viewers().attaches();
+    let theirs: Vec<u32> = attaches
+        .iter()
+        .filter(|viewer| of(&viewer.terminal))
+        .map(|viewer| viewer.channel)
+        .collect();
+    let resizes = host.viewers().resizes();
+    let resized = resizes.iter().filter(|(to, _)| theirs.contains(to)).count();
+    (theirs.len(), resized)
+}
+
 /// (a) of the design. The map of the tab on the screen shows both panes live
 /// without an attach or a resize, and a tap on the second one goes there.
 #[gpui::test]
 fn a_tap_on_the_tabs_map_shows_its_panes_and_a_tap_on_one_goes_there(cx: &mut TestAppContext) {
     let host = Host::default();
     let (view, second, cx) = herdr2(cx, &host, 1200.);
-    let before = (
-        host.viewers().attaches().len(),
-        host.viewers().resizes().len(),
-    );
+    let first = view.read_with(cx, |this, _| focused(this));
+    let drawn = [first.unwrap_or_else(|| panic!("the first pane")), second];
+    let before = given(&host, |terminal| drawn.iter().any(|id| id == terminal));
     tap(cx, MAP);
     assert!(view.read_with(cx, |this, _| this.pane_map_open()));
     draw(&view, cx);
@@ -150,17 +164,14 @@ fn a_tap_on_the_tabs_map_shows_its_panes_and_a_tap_on_one_goes_there(cx: &mut Te
     assert!(left.right() < right.left(), "side by side as on the screen");
     assert!(left.size.height > px(200.), "drawn large: {left:?}");
     assert_eq!(
-        (
-            host.viewers().attaches().len(),
-            host.viewers().resizes().len()
-        ),
+        given(&host, |terminal| drawn.iter().any(|id| id == terminal)),
         before,
         "the map of the drawn tab attaches and resizes nothing"
     );
     tap(cx, "pane-map-pane-2");
     assert!(!view.read_with(cx, |this, _| this.pane_map_open()));
     wait(&view, cx, "the second pane", |this| {
-        focused(this).as_deref() == Some(second.as_str())
+        focused(this).as_deref() == Some(drawn[1].as_str())
     });
 }
 
@@ -170,7 +181,6 @@ fn another_tabs_panes_are_watched_without_a_resize(cx: &mut TestAppContext) {
     let host = Host::default();
     let (view, _, cx) = herdr2(cx, &host, 1200.);
     let before = host.viewers().attaches().len();
-    let resizes = host.viewers().resizes().len();
     tap(cx, MAP);
     tap(cx, "pane-map-tab-1");
     draw(&view, cx);
@@ -180,10 +190,14 @@ fn another_tabs_panes_are_watched_without_a_resize(cx: &mut TestAppContext) {
             .as_ref()
             .is_some_and(|core| !core.previews().latest().screens.is_empty())
     });
-    let attaches = host.viewers().attaches().split_off(before);
+    // The hidden tab may get its width meanwhile (see `given`), by an attach
+    // that ends at once; what watches is an observer and sends no size.
+    let mut attaches = host.viewers().attaches().split_off(before);
+    attaches.retain(|viewer| viewer.observe);
     assert!(!attaches.is_empty());
-    assert!(attaches.iter().all(|viewer| viewer.observe), "{attaches:?}");
-    assert_eq!(host.viewers().resizes().len(), resizes);
+    let resizes = host.viewers().resizes();
+    let watches = |to: &u32| attaches.iter().any(|viewer| viewer.channel == *to);
+    assert!(!resizes.iter().any(|(to, _)| watches(to)), "{resizes:?}");
     // Its pane opens the tab.
     tap(cx, "pane-map-pane-1");
     wait(&view, cx, "the second tab", |this| {

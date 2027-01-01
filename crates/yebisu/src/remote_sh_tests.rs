@@ -107,6 +107,15 @@ fn scripts() -> Vec<(&'static str, String)> {
         "EternalTerminal start",
         yebisu_et::bootstrap::COMMAND.to_owned(),
     ));
+    let fixed = [
+        (
+            "New space folders",
+            crate::shell::herdr2_frame::folder_script(),
+        ),
+        ("+ menu programs", crate::shell::host_programs::script()),
+        ("worktree", crate::shell::worktree::script()),
+    ];
+    all.extend(fixed);
     let hosts = crate::host_files::HostPath::resolve("/etc/hosts", None)
         .unwrap_or_else(|e| panic!("{e:?}"));
     all.push(("file read", crate::host_files::script::read(&hosts)));

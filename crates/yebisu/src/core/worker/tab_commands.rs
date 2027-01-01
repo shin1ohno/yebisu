@@ -1,8 +1,8 @@
 //! Existing tab commands kept separate from the worker loop.
 use super::{Active, DocTabs, ListedTerminal, Workspace, failure, label, new_tab, spawn_tab};
 use crate::core::{
-    Command, Observations, SessionInfo, TabInfo, folder, herdr_doc::Intent,
-    herdr_doc_sync::DocWriter, sort_sessions, store, tab_program::TabProgram,
+    Command, Observations, SessionInfo, TabInfo, herdr_doc::Intent, herdr_doc_sync::DocWriter,
+    sort_sessions, start::Start, status::StatusMailbox, store,
 };
 use crate::shell::single_pane::ColumnMetrics;
 use sheprd_backend::Size;
@@ -10,29 +10,30 @@ use sheprd_core_client::CoreBackend;
 use sheprd_core_client::wire::TerminalState;
 use std::path::Path;
 
-/// What the new tab of `command` runs.
-pub(super) fn program(command: &Command) -> TabProgram {
-    match command {
-        Command::RunTab(program) => program.clone(),
-        _ => TabProgram::default(),
-    }
-}
-
 /// New space, Rename Space, Close Space or Rename Tab: a change of the
-/// `herdr-app` document, drawn once a read after the write has it.
+/// `herdr-app` document, drawn once a read after the write has it. `listing`
+/// keeps why a New space was refused, for the sheet that asked.
 pub(super) fn in_document(
     command: Command,
     backend: &CoreBackend,
     (doc, writer): (&mut DocTabs, Option<&DocWriter>),
+    listing: &StatusMailbox,
     workspace: &mut Workspace,
 ) -> crate::Result<()> {
-    match command {
-        Command::NewDocSpace(ticket) => doc.new_space(ticket, backend, writer, workspace),
-        Command::RenameSpace { id, name } => doc.rename(writer, Intent::RenameSpace { id, name }),
-        Command::CloseDocSpace(id) => doc.close_space(backend, writer, &id),
-        Command::RenameTab { id, name } => doc.rename(writer, Intent::RenameTab { id, name }),
-        _ => Ok(()),
-    }
+    let (ticket, folder) = match command {
+        Command::NewDocSpace(ticket) => (ticket, None),
+        Command::NewDocSpaceIn(ticket, folder) => (ticket, Some(folder)),
+        Command::RenameSpace { id, name } => {
+            return doc.rename(writer, Intent::RenameSpace { id, name });
+        }
+        Command::CloseDocSpace(id) => return doc.close_space(backend, writer, &id),
+        Command::RenameTab { id, name } => {
+            return doc.rename(writer, Intent::RenameTab { id, name });
+        }
+        _ => return Ok(()),
+    };
+    doc.new_space(ticket, backend, writer, workspace, folder.as_deref())
+        .inspect_err(|error| listing.refuse_space(doc.asks, &error.to_string()))
 }
 
 /// Starts the terminal of a new tab, which is the active one then, without
@@ -41,14 +42,18 @@ pub(super) fn start(
     backend: &CoreBackend,
     workspace: &mut Workspace,
     doc: &mut DocTabs,
-    program: &TabProgram,
+    start: &Start,
 ) -> crate::Result<Result<String, String>> {
-    let folder = folder::in_use(backend, workspace, None);
-    let tab = match spawn_tab(backend, folder.as_deref(), program) {
+    let folder = doc.folder(backend, workspace);
+    let tab = match spawn_tab(backend, folder.as_deref(), start, &doc.variables()) {
         Ok(tab) => tab,
         Err(error) if failure::one_request(&error) => return Ok(Err(failure::said(&error))),
         Err(error) => return Err(error),
     };
+    // Beside a terminal in no space, a new tab is one of the iPad's own.
+    if doc.drawing_space() {
+        doc.select(None, workspace);
+    }
     let id = tab.id.clone();
     doc.opened(&id, workspace);
     workspace.tabs.push(tab);
@@ -63,9 +68,10 @@ pub(super) fn create(
     workspace: &mut Workspace,
     doc: &mut DocTabs,
     (size, column): (Size, Option<ColumnMetrics>),
-    program: &TabProgram,
+    with: &Start,
 ) -> crate::Result<Result<Active, String>> {
-    let id = match start(backend, workspace, doc, program)? {
+    let unplaced = doc.drawing_space();
+    let id = match start(backend, workspace, doc, with)? {
         Ok(id) => id,
         Err(said) => return Ok(Err(said)),
     };
@@ -77,6 +83,9 @@ pub(super) fn create(
     // It ended before it was drawn: back to the tab it was opened from.
     drop(active);
     doc.closed(&id, place, workspace);
+    if unplaced {
+        doc.select(Some(crate::core::UNPLACED.into()), workspace);
+    }
     Active::attach(backend, workspace, size, column).map(Ok)
 }
 
@@ -104,14 +113,15 @@ pub(super) fn select(
 pub(super) fn focus_address(
     backend: &CoreBackend,
     workspace: &mut Workspace,
-    doc: &mut DocTabs,
+    (doc, writer): (&mut DocTabs, Option<&DocWriter>),
     active: &mut Active,
     address: &str,
     size: Size,
     column: Option<ColumnMetrics>,
 ) -> crate::Result<bool> {
     // Asked before anything moves: what is drawn stays attached otherwise.
-    let available = if locate(workspace, address).is_some() || doc.holds(address) {
+    let placed = !doc.is_unplaced(address);
+    let available = if placed && (locate(workspace, address).is_some() || doc.holds(address)) {
         Vec::new()
     } else {
         let listed = backend.core().list(false)?.terminals;
@@ -120,6 +130,11 @@ pub(super) fn focus_address(
         }
         listed
     };
+    // In no tab: one beside the terminal that started it, when that has one.
+    if !available.is_empty() && doc.adopt(writer, address, &available, workspace) {
+        *active = Active::attach(backend, workspace, size, column)?;
+        return Ok(true);
+    }
     let switched = doc.focus(address, workspace);
     if let Some((tab, pane)) = locate(workspace, address) {
         if switched || tab != workspace.active {
@@ -139,6 +154,27 @@ pub(super) fn focus_address(
     }
     doc.note_tab(workspace);
     Ok(true)
+}
+
+/// `focus_address` for a session that starts on `address`, before anything
+/// is attached.
+pub(super) fn focus_first(
+    workspace: &mut Workspace,
+    (doc, writer): (&mut DocTabs, Option<&DocWriter>),
+    address: &str,
+    available: &[ListedTerminal],
+) -> crate::Result<()> {
+    if (doc.is_unplaced(address) || locate(workspace, address).is_none() && !doc.holds(address))
+        && available.iter().any(|info| runs(info, address))
+        && doc.adopt(writer, address, available, workspace)
+    {
+        return Ok(());
+    }
+    doc.focus(address, workspace);
+    if !focus_existing_or_create(workspace, address, available) {
+        return Err(crate::Error::Ssh(super::TERMINAL_GONE.into()));
+    }
+    Ok(())
 }
 
 fn runs(info: &ListedTerminal, address: &str) -> bool {
@@ -200,6 +236,25 @@ pub(super) fn reconcile_live(workspace: &mut Workspace, available: &[ListedTermi
             seen.insert(info.address.clone());
             workspace.tabs.push(tab);
         }
+    }
+}
+
+/// `reconcile_live` for a session that starts. While the document could not
+/// be read (`unread`), nothing says which terminals are in no space on
+/// purpose: the tabs made here are a guess the first answer settles.
+pub(super) fn reconcile_first(
+    workspace: &mut Workspace,
+    doc: &mut DocTabs,
+    available: &[ListedTerminal],
+    unread: bool,
+) {
+    reconcile(workspace, available);
+    let known = workspace.tabs.len();
+    reconcile_live(workspace, available);
+    if unread {
+        let new = workspace.tabs.iter().skip(known);
+        let new = new.flat_map(|tab| tab.layout.ids.iter().map(|id| id.as_str().to_owned()));
+        doc.guess(new.collect());
     }
 }
 
@@ -306,6 +361,7 @@ pub(super) fn session_info(
                 tree: tab.layout.tree.clone(),
                 zoomed: tab.layout.zoomed,
                 protected: tab.layout.protected,
+                blocks: Default::default(),
             })
             .collect(),
     }

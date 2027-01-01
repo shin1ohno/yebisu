@@ -340,6 +340,7 @@ impl NativeMenus {
         if !catalog_rows_in_context(terminal, actions, focused, sidebar_forced)
             .iter()
             .any(|row| row.info.command == command && row.available)
+            && !actions::moves::follows_pane_change(terminal, actions, command)
         {
             return Err(crate::Error::NativeMenu("command unavailable"));
         }

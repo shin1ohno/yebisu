@@ -10,23 +10,31 @@ use super::{
     DocCatalog, DocRows, SessionInfo,
     doc_recent::Recent,
     folder,
-    herdr_doc::{Axis, Drawable, Intent, SpaceView, View, new_id},
+    herdr_doc::{Axis, Drawable, Intent, SpaceView, TabView, View, new_id},
     herdr_doc_sync::{DocSnapshot, DocWriter, Read, WriteStats},
     herdr_doc_twins,
     openers::Openers,
+    seen::Seen,
+    start::Start,
     status::StatusMailbox,
-    store::{Tab, Workspace},
-    tab_program::TabProgram,
+    store::{DocView, Saved, Tab, Workspace},
 };
-mod drawing;
-mod migrate;
-mod rows;
-pub(super) use drawing::{arranged, drawn};
-use rows::doc_space;
+use crate::host_env::Variables;
 use serde_json::{Value, json};
 use sheprd_backend::{Spawn, TerminalId};
 use sheprd_core_client::{CoreBackend, wire::Run};
 use std::collections::{BTreeMap, HashSet};
+
+mod adopt;
+mod arrange;
+mod drawing;
+mod migrate;
+mod names;
+mod reopen;
+mod rows;
+mod unplaced;
+pub(super) use drawing::{arranged, drawn};
+pub(crate) use unplaced::UNPLACED;
 
 /// Why New space is refused: the document cannot be written (Q6).
 const NO_DOCUMENT: &str = "Can't read the herdr-app layout; New space needs it";
@@ -34,6 +42,8 @@ const NO_DOCUMENT: &str = "Can't read the herdr-app layout; New space needs it";
 pub(crate) const NO_RENAME_DOCUMENT: &str = "Can't read the herdr-app layout; Rename needs it";
 /// Why Close Space is refused: the document cannot be written (#231).
 pub(crate) const NO_CLOSE_DOCUMENT: &str = "Can't read the herdr-app layout; Close needs it";
+/// Why Reopen is refused: the document cannot be written (#1243).
+const NO_DOCUMENT_TO_REOPEN: &str = "Can't read the herdr-app layout; Reopen needs it";
 /// Why a rename of something the document no longer holds is refused.
 pub(crate) const NOT_IN_DOCUMENT: &str = "It is no longer in the herdr-app layout";
 /// Why a split is refused: the tree is not one yebisu draws (Design F).
@@ -80,7 +90,29 @@ pub(super) struct DocTabs {
     tried: bool,
     /// The spaces used before, for when the drawn one goes (#467).
     recent: Recent,
+    /// The saved host, whose variables every new terminal gets (#1309).
+    pub(super) host: String,
+    /// The core's session, `default` for the one with the document.
+    pub(super) session: String,
+    /// They could not be read for a terminal started since the last notice.
+    unread: bool,
+    /// The last terminal given a tab beside its parent, and that tab.
+    adopted: Option<(String, String)>,
+    /// New spaces asked for so far, and the last one's id with its number.
+    pub(super) asks: u64,
+    asked: Option<(String, u64)>,
+    /// Terminals given a tab here only because the document was not read.
+    guessed: HashSet<String>,
+    /// The terminals in no space, as one (`unplaced.rs`).
+    unplaced: Option<SpaceView>,
+    /// What the terminals of the last read say, with newer titles.
+    seen: Seen,
+    /// The status poll's own titles, and its count when they were taken.
+    polled: (u64, Seen),
 }
+
+/// Why a terminal started without its host's variables.
+const NO_VARIABLES: &str = "Started without this host's variables; they could not be read";
 
 impl DocTabs {
     /// Takes a read. True when it changed what the session shows; the
@@ -99,8 +131,17 @@ impl DocTabs {
         };
         self.version = snapshot.version;
         self.stats = snapshot.stats;
+        self.seen = snapshot.seen;
+        self.seen.take_titles(&self.polled.1);
+        let drawn = self.drop_guesses(workspace);
         self.prune(workspace);
         self.settle_migration(workspace);
+        self.recover(&snapshot.stranded, workspace);
+        self.set_unplaced(snapshot.unlabelled, workspace);
+        self.follow_placed(drawn, workspace);
+        // Its tab is in the document: asked again later, it is a new tab.
+        let blocks = self.blocks();
+        self.adopted.take_if(|(known, _)| blocks.contains(known));
         let pending = self.pending.take();
         let space = match pending.clone().filter(|id| self.space(id).is_some()) {
             Some(created) => Some(created),
@@ -115,51 +156,89 @@ impl DocTabs {
         };
         if let Some(Taken::Readable { view, .. }) = &self.taken {
             self.recent.see(view);
+            let tabs = view.spaces.iter().flat_map(|space| &space.tabs);
+            let known: HashSet<&str> = tabs.map(|tab| tab.id.as_str()).collect();
+            workspace.doc_panes.retain(|tab| known.contains(tab));
         }
         self.draw(space, workspace);
         true
     }
 
+    /// The host's variables and its shell for a new terminal. Unread ones stop nothing:
+    /// the terminal starts without them, and `unread_variables` says so.
+    pub(super) fn variables(&mut self) -> Variables {
+        let variables = crate::host_env::load(&self.host).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Herdr 2 host variables");
+            self.unread = true;
+            Variables::default()
+        });
+        let shell = crate::host_shell::of(&self.host).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Herdr 2 host shell");
+            String::new()
+        });
+        variables.with_shell(shell)
+    }
+
+    pub(super) fn unread_variables(&mut self) -> Option<String> {
+        std::mem::take(&mut self.unread).then(|| NO_VARIABLES.to_owned())
+    }
+
     /// The notice of an intent that was not saved, once per intent.
-    pub(super) fn notice(&mut self) -> Option<String> {
+    /// The New space sheet hears of its own.
+    pub(super) fn notice(&mut self, statuses: &StatusMailbox) -> Option<String> {
         if self.stats.finished == self.told {
             return None;
         }
         self.told = self.stats.finished;
+        if let Some((space, reason)) = &self.stats.refused_space
+            && let Some((_, ask)) = self.asked.take_if(|(asked, _)| asked == space)
+        {
+            self.pending.take_if(|pending| pending == space);
+            statuses.refuse_space(ask, reason);
+        }
         self.stats.notice.clone()
     }
 
-    /// New tab in the drawn document space (Design C, `NewTab`): a
-    /// terminal with the official app's labels, then the intent. The tab is
-    /// drawn when the document read after the write has it.
+    /// New tab in the drawn document space (Design C, `NewTab`), or in the
+    /// one `start` names: a terminal with the official app's labels, then
+    /// the intent. The tab is drawn when the document read after the write
+    /// has it; in a space that is not drawn, nothing the user sees moves
+    /// (herdr-app #1513).
     pub(super) fn new_tab(
         &mut self,
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
-        program: &TabProgram,
+        start: &Start,
     ) -> crate::Result<()> {
-        let space = workspace
-            .doc_view
-            .space
-            .clone()
-            .filter(|_| self.local.is_some())
-            .ok_or(crate::Error::CoreState)?;
+        let drawn = workspace.doc_view.space.clone();
+        let drawn = drawn.filter(|_| self.local.is_some());
+        let space = start.space.clone().or_else(|| drawn.clone());
+        let space = space.ok_or(crate::Error::CoreState)?;
         let writer = writer.ok_or(crate::Error::CoreQueue)?;
         let (tab, pane) = (id("tb")?, id("p")?);
-        let folder = self.folder(backend, workspace);
-        // A machine this core added has folders of its own.
-        let folder = folder.filter(|_| program.on.is_none());
-        let terminal = run(backend, (&space, &tab), folder.as_deref(), program)?;
+        let here = drawn.as_ref() == Some(&space);
+        let folder = if here {
+            self.folder(backend, workspace)
+        } else {
+            let known = self.space(&space);
+            let known = known.ok_or_else(|| crate::Error::Ssh(NOT_IN_DOCUMENT.into()))?;
+            Some(known.folder.clone()).filter(|folder| !folder.is_empty())
+        };
+        let env = self.variables();
+        let terminal = run(backend, (&space, &tab), start.run(&env, folder.as_deref()))?;
         workspace.keep.started(&terminal.address);
-        writer.send(Intent::NewTab {
+        let intent = Intent::NewTab {
             space: space.clone(),
             tab_id: tab.clone(),
             pane_id: pane,
-            terminal: terminal.address,
-        })?;
-        self.opened(&tab, workspace);
-        workspace.doc_view.tabs.insert(space, tab);
+            terminal: terminal.address.clone(),
+        };
+        adopt::place(backend, writer, &terminal.address, intent)?;
+        if here {
+            self.opened(&tab, workspace);
+            workspace.doc_view.tabs.insert(space, tab);
+        }
         Ok(())
     }
 
@@ -185,25 +264,6 @@ impl DocTabs {
         }
     }
 
-    /// The folder a terminal opened from the drawn tab starts in.
-    pub(super) fn folder(&self, backend: &CoreBackend, workspace: &Workspace) -> Option<String> {
-        let space = workspace.doc_view.space.as_deref();
-        let space = space.filter(|_| self.local.is_some());
-        let folder = space
-            .and_then(|id| self.space(id))
-            .map(|space| space.folder.as_str());
-        folder::in_use(backend, workspace, folder)
-    }
-
-    /// Names the iPad-only tabs as `statuses` last listed their terminals;
-    /// true when a name changed.
-    pub(super) fn label(&mut self, statuses: &StatusMailbox, workspace: &mut Workspace) -> bool {
-        match &mut self.local {
-            Some((tabs, _)) => statuses.label(tabs),
-            None => statuses.label(&mut workspace.tabs),
-        }
-    }
-
     /// Whether a tab of a document space, or an iPad-only one, holds
     /// `address`, and it ran when the document was last read.
     pub(super) fn holds(&self, address: &str) -> bool {
@@ -221,22 +281,30 @@ impl DocTabs {
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         workspace: &mut Workspace,
+        folder: Option<&str>,
     ) -> crate::Result<()> {
+        self.asks += 1;
         let writer = writer
             .filter(|_| self.view().is_some())
             .ok_or_else(|| crate::Error::Ssh(NO_DOCUMENT.into()))?;
         let (space, tab, pane) = (id("sp")?, id("tb")?, id("p")?);
-        let terminal = run(backend, (&space, &tab), None, &TabProgram::default())?;
+        let (start, env) = (Start::default(), self.variables());
+        // Without a choice it starts where the user is (herdr-app #1604).
+        let here = folder.is_none().then(|| self.folder(backend, workspace));
+        let folder = folder.or(here.as_ref().and_then(|here| here.as_deref()));
+        let terminal = run(backend, (&space, &tab), start.run(&env, folder))?;
         workspace.keep.started(&terminal.address);
-        writer.send(Intent::NewSpace {
+        let intent = Intent::NewSpace {
             space_id: space.clone(),
             folder: terminal.cwd,
             tab_id: tab.clone(),
             pane_id: pane,
-            terminal: terminal.address,
-        })?;
+            terminal: terminal.address.clone(),
+        };
+        adopt::place(backend, writer, &terminal.address, intent)?;
         workspace.doc_view.tabs.insert(space.clone(), tab);
         self.made = Some((ticket, space.clone()));
+        self.asked = Some((space.clone(), self.asks));
         self.pending = Some(space);
         Ok(())
     }
@@ -421,14 +489,20 @@ impl DocTabs {
         let Some(DocCatalog {
             state: DocRows::Readable(spaces),
             selected: Some(selected),
+            unplaced,
             ..
         }) = &info.doc
         else {
             return;
         };
-        if let Some(space) = spaces.iter().find(|space| space.id == *selected) {
-            for tab in &mut info.tabs {
-                tab.auto_name = space.tabs.iter().any(|t| t.id == tab.id && t.auto_name);
+        let mut spaces = spaces.iter().chain(unplaced);
+        if let Some(space) = spaces.find(|space| space.id == *selected) {
+            for (tab, own) in info.tabs.iter_mut().zip(&workspace.tabs) {
+                if let Some(doc) = space.tabs.iter().find(|doc| doc.id == tab.id) {
+                    tab.auto_name = doc.auto_name;
+                    tab.blocks.clone_from(&doc.blocks);
+                    tab.blocks.undrawn = self.undrawn(own);
+                }
             }
         }
     }
@@ -450,13 +524,14 @@ impl DocTabs {
         match found {
             Some((space, tab)) => {
                 workspace.doc_view.tabs.insert(space.clone(), tab.clone());
-                let hidden = workspace
-                    .tabs
-                    .iter()
-                    .find(|t| t.id == tab)
-                    .is_none_or(|t| !t.layout.ids.iter().any(|id| id.as_str() == address));
-                self.shown = hidden.then(|| (tab, address.to_owned()));
-                self.draw(Some(space), workspace);
+                self.shown = self.shown.take().filter(|(_, shown)| shown == address);
+                self.draw(Some(space.clone()), workspace);
+                let drawn = workspace.tabs.iter().find(|t| t.id == tab);
+                // A terminal its tab hides is drawn alone.
+                if drawn.is_none_or(|t| !t.layout.ids.iter().any(|id| id.as_str() == address)) {
+                    self.shown = Some((tab, address.to_owned()));
+                    self.draw(Some(space), workspace);
+                }
             }
             None if self.local.is_some() && self.is_local(address) => {
                 self.select(None, workspace);
@@ -489,11 +564,17 @@ impl DocTabs {
             Some((tabs, active)) => (tabs.clone(), *active),
             None => (workspace.tabs.clone(), workspace.active),
         };
+        let tabs = self.without_guesses(tabs);
+        let mut doc_panes = workspace.doc_panes.clone();
+        if self.local.is_some() {
+            doc_panes.note(&workspace.tabs);
+        }
         Workspace {
             created: workspace.created,
             tabs,
             active,
-            doc_view: workspace.doc_view.clone(),
+            doc_panes,
+            doc_view: Self::saved_view(workspace),
             migrated: workspace.migrated,
             ..Workspace::default()
         }
@@ -528,7 +609,10 @@ impl DocTabs {
                 view.spaces
                     .iter()
                     .filter(|space| !space.id.is_empty())
-                    .map(|space| doc_space(space, names, busy))
+                    .map(|space| {
+                        let said = (names, busy, &self.seen);
+                        rows::doc_space(space, said, |tab| self.lead(tab, workspace))
+                    })
                     .collect(),
             ),
         };
@@ -539,6 +623,10 @@ impl DocTabs {
                 .space
                 .clone()
                 .filter(|_| self.local.is_some()),
+            unplaced: self.unplaced.as_ref().map(|space| {
+                let said = (&BTreeMap::new(), &self.busy(), &self.seen);
+                rows::doc_space(space, said, |tab| self.lead(tab, workspace))
+            }),
             local: self
                 .local(workspace)
                 .iter()
@@ -591,7 +679,9 @@ impl DocTabs {
     }
 
     fn space(&self, id: &str) -> Option<&SpaceView> {
-        self.view()?.spaces.iter().find(|space| space.id == id)
+        let own = self.unplaced.as_ref().filter(|space| space.id == id);
+        let mut spaces = self.view()?.spaces.iter();
+        spaces.find(|space| space.id == id).or(own)
     }
 
     /// Whether `address` is in a tab the iPad may not change, of any space.
@@ -669,19 +759,11 @@ fn labels<'a>(space: &'a str, tab: &'a str) -> BTreeMap<&'static str, &'a str> {
     ])
 }
 
-fn run(
+fn run<'a>(
     backend: &CoreBackend,
-    (space, tab): (&str, &str),
-    folder: Option<&str>,
-    program: &TabProgram,
+    (space, tab): (&'a str, &'a str),
+    run: Run<'a>,
 ) -> crate::Result<sheprd_core_client::wire::Terminal> {
-    let run = Run {
-        cwd: folder,
-        keep: true,
-        argv: &program.argv,
-        on: program.on.as_deref(),
-        labels: labels(space, tab),
-        ..Run::default()
-    };
-    folder::run(backend, &run)
+    let labels = labels(space, tab);
+    folder::run(backend, &Run { labels, ..run })
 }

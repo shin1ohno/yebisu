@@ -13,6 +13,7 @@
 //!
 //! Only a plain tab is changed: blocks of terminals in rows and columns. A
 //! tab with a stack, a floating block, a mod or an agent is kept whole.
+use super::herdr_doc::locate;
 use serde_json::{Map, Number, Value, json};
 use std::collections::BTreeSet;
 
@@ -186,4 +187,42 @@ fn block_terminal(node: &Value) -> Option<&str> {
         return None;
     }
     node.get("content")?.get("terminal")?.as_str()
+}
+
+/// The space without its ended panes, or `None` when no tab is left.
+pub(super) fn pruned(space: &Value, ended: &[String]) -> Option<Value> {
+    let ended = ended.iter().cloned().collect();
+    let next = prune_space(space, &ended);
+    let left = next
+        .get("tabs")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    (left > 0).then_some(next)
+}
+
+/// Undoes a prune of the original's space `i`: the candidate must hold
+/// exactly that space pruned (or no space there when none was left), and
+/// it is put back as it was.
+pub(super) fn unprune(original: &Value, undone: &mut Value, i: usize, ended: &[String]) -> bool {
+    let Some(space) = locate(original, &["spaces".into(), i.into()]).cloned() else {
+        return false;
+    };
+    let expected = pruned(&space, ended);
+    let Some(Value::Array(spaces)) = undone.get_mut("spaces") else {
+        return false;
+    };
+    match expected {
+        Some(expected) => match spaces.get_mut(i) {
+            Some(slot) if *slot == expected => {
+                *slot = space;
+                true
+            }
+            _ => false,
+        },
+        None if i <= spaces.len() => {
+            spaces.insert(i, space);
+            true
+        }
+        None => false,
+    }
 }

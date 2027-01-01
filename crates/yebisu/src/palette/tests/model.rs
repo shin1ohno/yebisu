@@ -131,6 +131,11 @@ fn browse_groups_and_missing_tabs() {
             (0, Command::NextTab),
             (0, Command::PreviousTab),
             (0, Command::RenameTab),
+            (0, Command::MoveTabPrevious),
+            (0, Command::MoveTabNext),
+            (0, Command::ReopenClosedTab),
+            (0, Command::Back),
+            (0, Command::Forward),
         ];
         expected.extend((1..=9).map(|number| (0, Command::TabNumber(number))));
         expected.extend([
@@ -151,6 +156,7 @@ fn browse_groups_and_missing_tabs() {
             (1, Command::ResizeUp),
             (1, Command::ResizeDown),
             (2, Command::Workspace),
+            (2, Command::NewWorktree),
             (2, Command::RenameWorkspace),
             (2, Command::Find),
             (2, Command::CopyMode),

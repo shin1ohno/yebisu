@@ -167,7 +167,9 @@ impl Smoke {
     /// OK: disconnect, move the selection, then delete in the background.
     pub(crate) fn hosts_confirm_delete(&mut self, cx: &mut Context<Self>) {
         // A jump of another host is refused before anything disconnects.
+        // So does a write of its variables, which must not land after it.
         if self.setup.busy
+            || self.shell.hosts_sheet.env.busy()
             || self
                 .shell
                 .hosts_sheet

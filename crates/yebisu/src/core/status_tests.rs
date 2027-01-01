@@ -295,4 +295,30 @@ fn issue_747_the_list_keeps_the_names_given_and_tells_a_rename() {
     let names = mailbox.names().into_iter().collect::<Vec<_>>();
     assert_eq!(names, [("t1".to_owned(), "review".to_owned())]);
     assert!(read(None) && mailbox.names().is_empty());
+    // So is a pane without a name once another program runs in it.
+    let runs = |program: &str| {
+        let mut terminals = list(None);
+        terminals[0].argv = vec![program.to_owned()];
+        let statuses = mailbox.note(Instant::now(), &terminals, ("", ""));
+        mailbox.publish(statuses)
+    };
+    assert!(runs("vim"));
+    assert!(!runs("vim"));
+    assert!(runs("top"));
+}
+
+/// Two New spaces in a row: the refusal of the first says nothing about the
+/// second, whose sheet waits for its own.
+#[test]
+fn issue_981_a_refusal_belongs_to_the_space_it_is_about() {
+    let mailbox = StatusMailbox::default();
+    mailbox.ask_space();
+    mailbox.ask_space();
+    let last = mailbox.asked_space();
+    mailbox.refuse_space(1, "the first");
+    assert_eq!(mailbox.take_space_refusal(last), None);
+    mailbox.refuse_space(2, "the second");
+    let told = mailbox.take_space_refusal(last);
+    assert_eq!(told.as_deref(), Some("the second"));
+    assert_eq!(mailbox.take_space_refusal(last), None, "told once");
 }

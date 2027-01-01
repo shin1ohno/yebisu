@@ -1,15 +1,18 @@
-//! Resume an agent that a host restart ended (issue 288, `core/resume.rs`).
+//! Resume an agent that a host restart ended (issues 288 and 1568,
+//! `core/resume.rs`).
 //!
 //! The offer is the first row of the … menu while the focused pane has one,
-//! and one line in the status bar says so once per pane. Nothing is typed
-//! until the row is tapped, and then only at an empty prompt (`prompt`). The
-//! agent keeps a row in AGENTS while it has an offer; a tap there opens its
-//! pane.
+//! with the whole line it types below it, and one line in the status bar says
+//! so once per pane. Nothing is typed until the row is tapped, and then only
+//! at an empty prompt (`prompt`), and only the line that was shown. The agent
+//! keeps a row in AGENTS while it has an offer; a tap there opens its pane. An
+//! agent that yebisu cannot start again is named there and in the status bar
+//! alone.
 mod prompt;
 
 use crate::{
     app::Smoke,
-    core::resume::{Agent, Offers},
+    core::resume::{Offer, Offers},
     live::Live,
     shell::herdr2_frame::{CoreStatus, session::one_line},
     terminal::InputTarget,
@@ -32,6 +35,8 @@ pub(crate) struct ResumeOfferState {
     prompts: Prompts,
     /// The pane the drawn row is for.
     pub(crate) row: Option<String>,
+    /// The line drawn with it.
+    shown: Option<&'static str>,
 }
 
 impl ResumeOfferState {
@@ -92,9 +97,13 @@ fn interrupts(code: &ClientKeyCode, modifiers: u8) -> bool {
     matches!(code, ClientKeyCode::Char(c) if c.eq_ignore_ascii_case(&'c')) && modifiers == CONTROL
 }
 
-fn announcement(agent: Agent) -> String {
-    let name = agent.name();
-    format!("{name} ended when the host restarted · Resume is in the … menu")
+fn announcement(offer: &Offer) -> String {
+    let ended = format!("{} ended when the host restarted", offer.app);
+    match (offer.command(), one_line(&offer.folder).as_str()) {
+        (Some(_), _) => format!("{ended} · Resume is in the … menu"),
+        (None, "") => ended,
+        (None, folder) => format!("{ended} · it ran in {folder}"),
+    }
 }
 
 /// The cursor's line in `pane`, from a frame of the terminal `at` names.
@@ -114,30 +123,33 @@ pub(crate) fn with_ended(mut statuses: Vec<CoreStatus>, offers: &Offers) -> Vec<
         return statuses;
     }
     for entry in statuses.iter_mut().filter(|entry| entry.status.is_none()) {
-        entry.status = ended.get(&entry.address).map(|agent| Status {
-            app: agent.name().to_owned(),
+        entry.status = ended.get(&entry.address).map(|offer| Status {
+            app: offer.app.clone(),
             kind: None,
             msg: String::new(),
             progress: None,
             state: StatusState::Other,
-            title: format!("{} ended, open to resume", agent.name()),
+            title: match offer.command() {
+                Some(_) => format!("{} ended, open to resume", offer.app),
+                None => format!("{} ended when the host restarted", offer.app),
+            },
         });
     }
     statuses
 }
 
 impl Smoke {
-    /// The focused pane of the drawn Herdr 2 tab and the agent it can
-    /// continue.
-    pub(crate) fn resume_offer(&self) -> Option<(String, Agent)> {
+    /// The focused pane of the drawn Herdr 2 tab and the agent that ran in it
+    /// until the host restarted.
+    pub(crate) fn resume_offer(&self) -> Option<(String, Offer)> {
         let core = self.terminal.core.as_ref()?;
         if !self.terminal.live.connected || core.resume_offers().is_empty() {
             return None;
         }
         let pane = self.terminal.live.snapshot.as_ref()?;
         let pane = pane.focused_pane_id.clone()?;
-        let agent = core.resume_offers().get(&pane)?;
-        Some((pane, agent))
+        let offer = core.resume_offers().get(&pane)?;
+        Some((pane, offer))
     }
 
     /// `input` left for its terminal.
@@ -196,23 +208,26 @@ impl Smoke {
     /// Says once per pane that it has an offer.
     pub(crate) fn poll_resume_offer(&mut self, cx: &mut Context<Self>) {
         self.observe_resume_prompt();
-        let Some((pane, agent)) = self.resume_offer() else {
+        let Some((pane, offer)) = self.resume_offer() else {
             return;
         };
         let state = self.shell.resume_offer.of(self.terminal.link.generation);
         if state.announced.insert(pane) {
-            self.notifications.set_status(announcement(agent));
+            self.notifications.set_status(announcement(&offer));
             cx.notify();
         }
     }
 
-    /// The offer the menu draws now. A tap accepts this pane's and no other's.
-    pub(crate) fn resume_row(&mut self) -> Option<Agent> {
+    /// The offer the menu draws now: the row's label and the line it types. A
+    /// tap accepts this pane's and no other's.
+    pub(crate) fn resume_row(&mut self) -> Option<(&'static str, &'static str)> {
         let offer = self.resume_offer();
+        let offer = offer.and_then(|(pane, o)| Some((pane, (o.label()?, o.command()?))));
         let state = self.shell.resume_offer.of(self.terminal.link.generation);
-        let (pane, agent) = offer.unzip();
+        let (pane, row) = offer.unzip();
         state.row = pane;
-        agent
+        state.shown = row.map(|(_, command)| command);
+        row
     }
 
     /// The menu's row: types the agent's command into the pane it was
@@ -220,7 +235,7 @@ impl Smoke {
     /// takes typing now and waits at an empty prompt, so a refused tap can be
     /// repeated. Text typed elsewhere after the newest frame is not seen.
     pub(crate) fn accept_resume_offer(&mut self) {
-        let Some((pane, _)) = self.resume_offer() else {
+        let Some((pane, offer)) = self.resume_offer() else {
             return;
         };
         self.handoff.resume_typing();
@@ -230,6 +245,11 @@ impl Smoke {
         if state.row.as_ref() != Some(&pane) {
             // The focus moved after the row was drawn.
             self.terminal.live.status = "Not resumed: another pane has the focus".into();
+            return;
+        }
+        if state.shown.is_none() || state.shown != offer.command() {
+            // Another agent ended there after the row was drawn.
+            self.terminal.live.status = "Not resumed: open the menu again".into();
             return;
         }
         if state.lines.contains(&pane) || self.handoff.preparing {
@@ -265,10 +285,11 @@ impl Smoke {
             return;
         }
         let core = self.terminal.core.as_ref();
-        let Some(agent) = core.and_then(|core| core.resume_offers().take(&pane)) else {
+        let taken = core.and_then(|core| core.resume_offers().take(&pane));
+        let Some(command) = taken.and_then(|offer| offer.command()) else {
             return;
         };
-        if let Some(command) = self.terminal.input.commit(agent.command()) {
+        if let Some(command) = self.terminal.input.commit(command) {
             self.send_terminal(command);
         }
         let enter = KeyDownEvent {

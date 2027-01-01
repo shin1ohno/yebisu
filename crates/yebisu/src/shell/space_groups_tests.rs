@@ -313,6 +313,7 @@ fn session(name: &str, core: Option<&str>, doc: Option<DocRows>) -> SessionInfo 
             state,
             selected: None,
             local: Vec::new(),
+            unplaced: None,
             version: 1,
             made: None,
         }),
@@ -326,6 +327,7 @@ fn document(ids: &[&str]) -> Option<DocRows> {
         auto_name: false,
         busy: Default::default(),
         folder: Default::default(),
+        unconfirmed: false,
         tabs: Vec::new(),
     };
     Some(DocRows::Readable(ids.iter().map(space).collect()))

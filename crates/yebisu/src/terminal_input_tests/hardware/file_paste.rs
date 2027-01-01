@@ -110,7 +110,7 @@ fn issue_47_one_copied_tiff_goes_over_herdr_1s_own_bridge(cx: &mut TestAppContex
     copy(cx, &[file]);
     paste(&view, cx, "cmd-v");
     let image = loop {
-        match receipts.recv_timeout(std::time::Duration::from_secs(5)) {
+        match receipts.recv_timeout(Duration::from_secs(5)) {
             Ok(ClientMessage::ClipboardImage {
                 extension, data, ..
             }) => break (extension, data),
@@ -248,9 +248,9 @@ fn files_hold_no_place_in_the_line_while_they_are_sent(cx: &mut TestAppContext) 
             place
                 .complete_input(text("between"))
                 .unwrap_or_else(|e| panic!("{e}"));
-            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !done.is_finished() && std::time::Instant::now() < end {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            let end = Instant::now() + Duration::from_secs(5);
+            while !done.is_finished() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
             }
             let _ = seen.send(done.is_finished());
         }

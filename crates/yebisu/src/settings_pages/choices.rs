@@ -21,6 +21,7 @@ pub(crate) enum Choice {
     PrefixRepeat,
     VimMoves,
     ControlJ,
+    PaneShadow,
     CursorBlink,
     TerminalText,
     PageKeys,
@@ -67,6 +68,8 @@ pub(crate) const CLOSING: [Choice; 1] = [Choice::IdleShell];
 
 /// The Display page's row for pictures, its last.
 pub(crate) const TERMINAL: [Choice; 1] = [Choice::Pictures];
+/// The Display page's rows about the panes of a split.
+pub(crate) const PANES: [Choice; 1] = [Choice::PaneShadow];
 /// The Display page's rows, after the font's.
 pub(crate) const DISPLAY: [Choice; 2] = [Choice::CursorBlink, Choice::TerminalText];
 
@@ -89,6 +92,7 @@ impl Choice {
             Self::PrefixRepeat => "prefix-repeat",
             Self::VimMoves => "vim-moves",
             Self::ControlJ => "control-j",
+            Self::PaneShadow => "pane-shadow",
             Self::CursorBlink => "cursor-blink",
             Self::TerminalText => "terminal-text",
             Self::PageKeys => "page-keys",
@@ -116,6 +120,7 @@ impl Choice {
             Self::PrefixRepeat => "After the Herdr prefix",
             Self::VimMoves => "Pane keys in Vim",
             Self::ControlJ => "Control-J",
+            Self::PaneShadow => "Pane shadow",
             Self::CursorBlink => "Cursor blinking",
             Self::TerminalText => "Terminal text",
             Self::PageKeys => "Page Up and Page Down",
@@ -151,6 +156,7 @@ impl Choice {
                 "Who gets the pane keys your Herdr config binds without the prefix while Vim runs. Herdr 2 only."
             }
             Self::ControlJ => "Some Japanese input methods switch to kana with it.",
+            Self::PaneShadow => "A flat edge under each pane of a split.",
             Self::CursorBlink => "A program that asks for a steady cursor still gets one.",
             Self::TerminalText => {
                 "Hidden keeps colors and the cursor, for sharing the screen while agents work."
@@ -186,6 +192,7 @@ impl Choice {
             Self::PrefixRepeat => ["One key", "Repeat"],
             Self::VimMoves => ["Herdr", "Vim"],
             Self::ControlJ => ["Terminal", "Input method"],
+            Self::PaneShadow => ["Off", "On"],
             Self::CursorBlink => ["Off", "On"],
             Self::TerminalText => ["Shown", "Hidden"],
             Self::OpenSidebar => ["Beside terminals", "Over terminals"],
@@ -221,6 +228,7 @@ impl Choice {
             Self::PrefixRepeat => values.prefix_repeat,
             Self::VimMoves => values.vim_moves,
             Self::ControlJ => values.control_j_ime,
+            Self::PaneShadow => values.pane_shadow,
             Self::CursorBlink => values.terminal_look.cursor_blink,
             Self::TerminalText => values.terminal_look.text_hidden,
             Self::PageKeys => values.feel.page_keys_scroll,
@@ -250,6 +258,7 @@ impl Choice {
             Self::PrefixRepeat => values.prefix_repeat = value,
             Self::VimMoves => values.vim_moves = value,
             Self::ControlJ => values.control_j_ime = value,
+            Self::PaneShadow => values.pane_shadow = value,
             Self::CursorBlink => values.terminal_look.cursor_blink = value,
             Self::TerminalText => values.terminal_look.text_hidden = value,
             Self::PageKeys => values.feel.page_keys_scroll = value,

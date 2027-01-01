@@ -10,7 +10,7 @@ use yebisu_parity::key_rows::KeyRows;
 pub(super) enum Request {
     Save {
         revision: u64,
-        values: Values,
+        values: Box<Values>,
     },
     SaveKeyRows {
         revision: u64,

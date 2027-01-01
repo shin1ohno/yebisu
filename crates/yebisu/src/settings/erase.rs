@@ -18,7 +18,7 @@ use std::{
 /// with it. Deleting one host takes its entries out of those that can be
 /// read; with no host left they say nothing, and go whole. The approvals of a
 /// host's settings file have a guard of their own: `Store::delete` takes them.
-const NAMES_HOSTS: [&str; 8] = [
+const NAMES_HOSTS: [&str; 9] = [
     // keep-sorted start
     "yebisu-agent-pins",
     "yebisu-connections",
@@ -26,6 +26,7 @@ const NAMES_HOSTS: [&str; 8] = [
     "yebisu-hidden-spaces",
     "yebisu-inbox-read",
     "yebisu-running-only",
+    "yebisu-shells",
     "yebisu-space-groups",
     "yebisu-terminals",
     // keep-sorted end
@@ -117,6 +118,9 @@ pub(crate) fn erase(
             match store.delete_everywhere(&host, layouts) {
                 Ok(left) => {
                     saved = left;
+                    // Kept in memory and in the Keychain, not only in files.
+                    crate::host_shell::forget(&host);
+                    crate::host_env::forget(&host);
                     erased.push(host);
                 }
                 Err(error) => kept.push((host, error.to_string())),

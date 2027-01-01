@@ -234,6 +234,9 @@ fn space_entry(item: SpaceMenuItem, state: &ChromeState, has_space: bool) -> Men
     }
     match (item, state.kind) {
         (SpaceMenuItem::NewTab, HerdrKind::Herdr1) => entry(id, state.connected, NOT_CONNECTED),
+        (SpaceMenuItem::NewTab, HerdrKind::Herdr2) if state.herdr2_document => {
+            entry(id, state.connected, NOT_CONNECTED)
+        }
         (SpaceMenuItem::NewTab, HerdrKind::Herdr2) => entry(id, false, HERDR2_NO_NEW_TAB),
         (SpaceMenuItem::Detach, HerdrKind::Herdr1) => entry(id, false, HERDR1_NO_DETACH),
         (SpaceMenuItem::Detach, HerdrKind::Herdr2) => entry(id, state.connected, NOT_CONNECTED),
@@ -358,20 +361,21 @@ pub(crate) fn space_long_press_for(
         return elsewhere(entries, OTHER_HOST);
     }
     if row.space.is_none() || row.space != current.space {
-        // Rename and Close need no open space (`workspace.rename` and
-        // `workspace.close` name any space of the host), and Changes only
-        // reads the row's folder, so they stay usable on another space's row.
-        let (own, others): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| {
-            matches!(
-                e.item,
-                MenuItemId::Space(
-                    SpaceMenuItem::Changes | SpaceMenuItem::Rename | SpaceMenuItem::Close
-                )
-            )
-        });
-        return elsewhere(others, OTHER_SPACE)
+        // New tab, Rename and Close need no open space (the host's requests
+        // name any space of it), and Changes only reads the row's folder, so
+        // they stay usable on another space's row; New tab leaves the open
+        // space open (herdr-app #1513).
+        return entries
             .into_iter()
-            .chain(own)
+            .map(|e| match e.item {
+                MenuItemId::Space(
+                    SpaceMenuItem::Changes
+                    | SpaceMenuItem::NewTab
+                    | SpaceMenuItem::Rename
+                    | SpaceMenuItem::Close,
+                ) => e,
+                item => entry(item, false, OTHER_SPACE),
+            })
             .collect();
     }
     entries
@@ -388,6 +392,9 @@ pub(crate) fn refuse_document_items(
 ) {
     for e in entries.iter_mut() {
         match e.item {
+            MenuItemId::Space(SpaceMenuItem::NewTab) => {
+                *e = entry(e.item, false, OTHER_SPACE);
+            }
             MenuItemId::Space(SpaceMenuItem::Rename) => {
                 *e = entry(e.item, false, super::rename::herdr2::NOT_IN_DOCUMENT);
             }
@@ -526,6 +533,7 @@ impl Smoke {
                 || self.forward_sheet_open()
                 || self.compose_open()
                 || self.changes_open()
+                || self.prompt_open()
                 || self.files_sheet_open(),
             host_selected: !self.terminal.reconnect.target.is_empty(),
             ..ChromeState::default()
@@ -578,6 +586,10 @@ impl Smoke {
             }
         }
         let current = self.current_menu_scope();
+        // A row's New tab opens in that row's space, wherever the user is.
+        if item == MenuItemId::Space(SpaceMenuItem::NewTab) && *shown != current {
+            return self.start_tab_in(shown, Vec::new());
+        }
         let target = match item {
             MenuItemId::Host(_) => MenuScope {
                 host: shown.host.clone(),

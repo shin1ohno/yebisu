@@ -47,6 +47,8 @@ const CONFIRM_WIDTH: f32 = 280.;
 pub(crate) const NO_CLOSE_METHOD: &str = "This host can't close spaces";
 /// Why a close shown for a space that is gone or moved is refused.
 pub(crate) const CLOSE_TARGET_CHANGED: &str = "This space changed; open its menu again";
+/// Why the row of the terminals in no space cannot close.
+pub(crate) const NOT_A_SPACE: &str = "These terminals are in no space; close their tabs";
 /// Why a connected `space-<ms>` row's close waits: no list answered yet.
 pub(crate) const NO_LIST_YET: &str = "Waiting for this space's terminals; try again";
 
@@ -142,6 +144,7 @@ pub(crate) fn named_close_gate(
     connected: Option<&str>,
 ) -> Result<NamedRow, &'static str> {
     match split_space_identity(row) {
+        (_, Some(crate::core::UNPLACED)) => Err(NOT_A_SPACE),
         (_, Some(_)) => Err(CLOSE_TARGET_CHANGED),
         (session, None) if session == super::herdr2_frame::HERDR2_SESSION => {
             Err(crate::core::NAMED_CLOSE_PROTECTED)

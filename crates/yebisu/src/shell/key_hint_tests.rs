@@ -97,11 +97,16 @@ fn issue_1833_a_tap_on_a_tab_shows_its_key(cx: &mut TestAppContext) {
         assert_eq!(hint(&view, cx), None, "core {core}: gone after a while");
 
         // The key itself needs no hint.
-        let key = if core { "ctrl-shift-3" } else { "ctrl-shift-1" };
-        view.read_with(cx, |this, _| {
-            let key = gpui::Keystroke::parse(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+        let key = match (cfg!(target_os = "macos"), core) {
+            (true, true) => "cmd-3",
+            (true, false) => "cmd-1",
+            (false, true) => "ctrl-shift-3",
+            (false, false) => "ctrl-shift-1",
+        };
+        let pressed = gpui::Keystroke::parse(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+        view.read_with(cx, move |this, _| {
             assert_eq!(
-                crate::actions::shortcut(&this.terminal, &this.actions, &key),
+                crate::actions::shortcut(&this.terminal, &this.actions, &pressed),
                 Some(Command::TabNumber(number)),
                 "this machine's key for the tab"
             );

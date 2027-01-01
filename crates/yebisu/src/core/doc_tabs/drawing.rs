@@ -6,8 +6,7 @@ use super::{
         pane_tree::Node,
         store::{Saved, Tab, Workspace},
     },
-    DocTabs, Taken,
-    rows::tab_name,
+    DocTabs, Taken, rows,
 };
 use sheprd_backend::TerminalId;
 use std::collections::HashSet;
@@ -16,11 +15,23 @@ impl DocTabs {
     pub(super) fn draw(&mut self, space: Option<String>, workspace: &mut Workspace) {
         let local = self.local_tabs(workspace) > 0;
         self.recent.drawn(space.as_ref(), local);
+        if self.local.is_some() {
+            workspace.doc_panes.note(&workspace.tabs);
+        }
         let built = space.as_deref().and_then(|id| self.space(id)).map(|view| {
             let tabs = self.space_tabs(view, workspace);
             let chosen = workspace.doc_view.tabs.get(&view.id);
+            // Nothing chosen yet: the drawn tab, wherever it moved to, or the
+            // first tab the iPad can draw.
+            let drawn = workspace.tabs.get(workspace.active).map(|tab| &tab.id);
+            let place = |known: &dyn Fn(&Tab) -> bool| tabs.iter().position(known);
+            let first = || {
+                place(&|tab| Some(&tab.id) == drawn)
+                    .or_else(|| place(&|tab| !tab.layout.ids.is_empty()))
+            };
             let active = chosen
                 .map(|id| self.shown_for(id, &tabs, &workspace.tabs))
+                .or_else(first)
                 .unwrap_or(0);
             // A drawn tab that is gone: the one shown for it is chosen now.
             // A tab not drawn yet (a new one) stays chosen.
@@ -64,7 +75,8 @@ impl DocTabs {
             .unwrap_or(0)
     }
 
-    /// A tab per document tab with a live terminal: all its live terminals
+    /// A tab per document tab with a live terminal, or with panes only the
+    /// computer shows (no terminal then, #1210): all its live terminals
     /// in depth-first order, as its own tree when that is terminals in rows
     /// and columns (N panes); any other tree is drawn one terminal at a time
     /// and protected from changes (Design F). The focus stays on its
@@ -78,27 +90,36 @@ impl DocTabs {
             .iter()
             .enumerate()
             .filter_map(|(index, doc)| {
-                let alive = doc
-                    .terminals
-                    .iter()
-                    .filter(|address| live.contains(*address))
-                    .filter(|address| !self.closed_here.contains(*address))
-                    .filter_map(|address| TerminalId::new(address.clone()).ok());
-                let ids = match &self.shown {
-                    Some((tab, address)) if *tab == doc.id => alive
-                        .filter(|id| id.as_str() == address)
-                        .take(1)
-                        .collect::<Vec<_>>(),
-                    _ => alive.collect(),
+                let alive = |terminals: Vec<&String>| {
+                    let ids = terminals.into_iter().cloned();
+                    ids.filter_map(|address| TerminalId::new(address).ok())
+                        .collect::<Vec<_>>()
                 };
-                if ids.is_empty() || doc.id.is_empty() {
+                let ids = match &self.shown {
+                    Some((tab, address))
+                        if *tab == doc.id
+                            && live.contains(address)
+                            && !self.closed_here.contains(address) =>
+                    {
+                        let mut own = doc.terminals.iter();
+                        alive(own.find(|own| *own == address).into_iter().collect())
+                    }
+                    _ => alive(self.shown_terminals(doc).collect()),
+                };
+                // A tab of panes only the computer shows is still a tab.
+                if doc.id.is_empty() || (ids.is_empty() && doc.blocks.others.is_empty()) {
                     return None;
                 }
-                let kept = workspace.tabs.iter().find(|tab| tab.id == doc.id);
+                let drawn = workspace.tabs.iter().find(|tab| tab.id == doc.id);
+                let left = workspace.doc_panes.kept(&doc.id);
+                let kept = drawn.map(|tab| &tab.layout).or(left.as_ref());
+                let layout = drawn_layout(doc, ids, kept, live);
+                let focused = layout.ids.get(layout.active).map(TerminalId::as_str);
+                let lead = self.named_after(doc, focused);
                 Some(Tab {
                     id: doc.id.clone(),
-                    label: tab_name(&doc.name, index),
-                    layout: drawn_layout(doc, ids, kept.map(|tab| &tab.layout), live),
+                    label: rows::tab_name(doc, index, lead, &self.seen).0,
+                    layout,
                 })
             })
             .collect()
@@ -131,7 +152,7 @@ fn drawn_layout(
         .and_then(|saved| saved.ids.get(saved.active))
         .and_then(|focused| ids.iter().position(|id| id == focused));
     // Its terminal left the tab: the pane now in its place.
-    let nearest = || kept.map_or(0, |saved| saved.active.min(ids.len() - 1));
+    let nearest = || kept.map_or(0, |saved| saved.active.min(ids.len().saturating_sub(1)));
     Saved {
         active: focused.unwrap_or_else(nearest),
         zoomed: kept.is_some_and(|saved| saved.zoomed) && focused.is_some() && ids.len() > 1,

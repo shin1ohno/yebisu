@@ -136,6 +136,7 @@ impl Smoke {
             look: self.look.clone(),
             typing_pulse,
             pictures: self.shell.single_pane.pictures().on(),
+            pane_shadow: self.shell.panes.shadow,
             terminal_look: self.terminal_look,
         }
     }
@@ -155,6 +156,7 @@ impl Smoke {
             vim_moves: values.vim_moves,
         };
         self.clipboard_reads.allowed = values.clipboard_reads;
+        self.shell.panes.shadow = values.pane_shadow;
     }
     /// The Input options and Return read by the key encoder, the toolbar
     /// and reconnect (SH1-157 L1) in the selected view: the same fields the

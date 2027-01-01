@@ -106,6 +106,8 @@ pub(crate) fn space_name(session: &SessionInfo, address: &str) -> Option<String>
     let place = terminals::places(session).remove(address);
     place.map(|place| place.space)
 }
+/// Added for a space named after a folder its program does not tell now.
+const UNCONFIRMED: &str = " · Folder not confirmed";
 
 /// The agents of each space row, by its id.
 type SpaceAgents<'a> = HashMap<&'a str, Vec<AgentRow>>;
@@ -223,7 +225,10 @@ pub(crate) fn content(
             AgentRow {
                 received: state.received(&identity),
                 identity,
-                name: agent_name(entry, *fact, named),
+                // The name given to its own pane is all of it, as on the pane.
+                name: session
+                    .pane_title(&entry.address)
+                    .map_or_else(|| agent_name(entry, *fact, named), str::to_owned),
                 tab: own.map_or(0, |place| place.tab as u64 + 1),
                 status: *status,
                 icon: AgentIcon::from_app(entry.status.as_ref().map(|s| s.app.as_str())),
@@ -315,27 +320,30 @@ fn doc_rows<'a>(
     let DocRows::Readable(spaces) = &doc.state else {
         return vec![local(entry.tabs.len(), UNREADABLE)];
     };
-    let mut rows = spaces
-        .iter()
-        .map(|space| {
-            let id = space_identity(&space.id);
-            let agents = agents_in(&id);
-            space_entry(
-                HerdrKind::Herdr2,
-                SpaceInput {
-                    id,
-                    name: space.name.clone(),
-                    tabs: space.tabs.len(),
-                    branch: None,
-                    current: current && doc.selected.as_deref() == Some(space.id.as_str()),
-                },
-                agents,
-            )
-        })
-        .collect::<Vec<_>>();
+    let space_row = |space: &crate::core::DocSpace| {
+        let id = space_identity(&space.id);
+        let agents = agents_in(&id);
+        let mut row = space_entry(
+            HerdrKind::Herdr2,
+            SpaceInput {
+                id,
+                name: space.name.clone(),
+                tabs: space.tabs.len(),
+                branch: None,
+                current: current && doc.selected.as_deref() == Some(space.id.as_str()),
+            },
+            agents,
+        );
+        if space.unconfirmed {
+            row.detail.push_str(UNCONFIRMED);
+        }
+        row
+    };
+    let mut rows = spaces.iter().map(space_row).collect::<Vec<_>>();
     if !doc.local.is_empty() {
         rows.push(local(doc.local.len(), IPAD_ONLY));
     }
+    rows.extend(doc.unplaced.iter().map(space_row));
     rows
 }
 
@@ -364,6 +372,7 @@ pub(super) fn bootstrap_catalog(name: &str, statuses: &[CoreStatus]) -> Vec<Sess
             tree: None,
             zoomed: false,
             protected: false,
+            blocks: Default::default(),
         }],
     }]
 }

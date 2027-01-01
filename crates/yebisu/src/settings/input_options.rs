@@ -165,6 +165,15 @@ pub(crate) const TERMINAL_MARGIN: Field = Field {
     },
 };
 
+const PANE_SHADOW: Field = Field {
+    key: "pane_shadow",
+    off: "none",
+    on: "flat",
+    default: false,
+    get: |v| v.pane_shadow,
+    set: |v, on| v.pane_shadow = on,
+};
+
 /// Every two-way choice the settings file stores, in edit-tracking order
 /// (`Edited::choices` has one flag per entry).
 pub(crate) const FIELDS: &[&Field] = &[
@@ -190,6 +199,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &VIM_MOVES,
     &CONTROL_J,
     &CLIPBOARD_READS,
+    &PANE_SHADOW,
     &super::terminal_look::CURSOR_BLINK,
     &super::terminal_look::TERMINAL_TEXT,
     &super::sidebar_look::OPEN_SIDEBAR,

@@ -123,10 +123,20 @@ fn issue_373_a_program_reads_the_clipboard_only_when_the_user_allowed_it(cx: &mu
     });
     peer.print("t3", ASK);
     answered(&view, cx, &peer, 1);
-    // A program that goes on asking does not get an answer for each.
+    // A program that goes on asking does not get an answer for each. The last
+    // answer is put later and then earlier than it was: on a busy machine the
+    // requests take longer than `APART` to come.
+    let answered_at = |view: &Entity<Smoke>, cx: &mut VisualTestContext, at| {
+        view.update(cx, |this, _| this.clipboard_reads.last = at);
+    };
+    answered_at(
+        &view,
+        cx,
+        Instant::now().checked_add(Duration::from_secs(60)),
+    );
     peer.print("t3", &format!("{ASK}{ASK}"));
     ask(&view, cx, &peer, "THIRD");
-    std::thread::sleep(super::APART);
+    answered_at(&view, cx, Instant::now().checked_sub(super::APART));
     view.update(cx, |this, cx| this.poll_terminal(cx));
     peer.print("t3", ASK);
     answered(&view, cx, &peer, 2);

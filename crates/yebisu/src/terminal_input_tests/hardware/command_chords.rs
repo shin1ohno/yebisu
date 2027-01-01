@@ -50,3 +50,61 @@ fn issue_1356_the_emoji_chord_passes_and_the_emoji_is_typed(cx: &mut TestAppCont
     }
     assert_eq!(committed(events(&view, cx, &receipts)), "😀😀");
 }
+
+/// The app's own chord `base`, as its keyboard reports it here: Linux, where
+/// these tests run too, has other defaults, and a shifted symbol comes as the
+/// character it makes, without Shift.
+fn app_chord(base: &'static str) -> Keystroke {
+    let mut chord = keystroke(sheprd_commands::platform_default(base), None);
+    let shifted = match chord.key.as_str() {
+        "[" => "{",
+        "]" => "}",
+        _ => return chord,
+    };
+    if chord.modifiers.shift {
+        chord.key = shifted.into();
+        chord.modifiers.shift = false;
+    }
+    chord
+}
+
+/// With Command as Control these chords are the program's, as they were
+/// before Back, Forward, New Worktree and Reopen had a key: ⌘[ is Escape,
+/// whoever comes first (#1653).
+#[gpui::test]
+fn issue_1653_command_as_control_keeps_escape_and_its_neighbours(cx: &mut TestAppContext) {
+    let (view, cx, receipts) = herdr2(cx, false);
+    for (herdr_prefix, terminal_priority) in
+        [(false, false), (false, true), (true, false), (true, true)]
+    {
+        view.update(cx, |this, _| {
+            this.terminal.input.options.command_control = true;
+            this.actions.herdr_prefix = herdr_prefix;
+            this.actions.terminal_priority = terminal_priority;
+        });
+        for chord in ["cmd-[", "cmd-]", "cmd-n", "cmd-shift-t"] {
+            press(&view, cx, keystroke(chord, None), false);
+            lift(cx, keystroke(chord, None));
+        }
+        let sent = bytes(&view, cx, &receipts);
+        let which = format!("prefix {herdr_prefix}, priority {terminal_priority}");
+        assert_eq!(sent, b"\x1b\x1d\x0e\x14", "{which}");
+        for chord in ["cmd-[", "cmd-]", "cmd-n", "cmd-shift-t"] {
+            press(&view, cx, app_chord(chord), false);
+            lift(cx, app_chord(chord));
+            let sent = bytes(&view, cx, &receipts);
+            assert_ne!(sent, b"", "{chord} stayed with the app, {which}");
+        }
+    }
+    // Command as Command: the app's.
+    view.update(cx, |this, _| {
+        this.terminal.input.options.command_control = false;
+        this.actions.herdr_prefix = false;
+        this.actions.terminal_priority = false;
+    });
+    for chord in ["cmd-[", "cmd-]", "cmd-n", "cmd-shift-t"] {
+        press(&view, cx, app_chord(chord), false);
+        lift(cx, app_chord(chord));
+        assert_eq!(bytes(&view, cx, &receipts), b"", "{chord}");
+    }
+}

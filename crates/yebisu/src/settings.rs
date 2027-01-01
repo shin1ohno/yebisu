@@ -74,6 +74,8 @@ pub(crate) struct Values {
     pub typing_pulse: bool,
     /// Whether terminals of Herdr 2 attach with pictures (pictures.rs).
     pub pictures: bool,
+    /// A flat shadow under each pane of a split (herdr-app #1517).
+    pub pane_shadow: bool,
     pub terminal_look: terminal_look::TerminalLook,
 }
 
@@ -114,6 +116,7 @@ impl Default for Values {
             look: Default::default(),
             typing_pulse: false,
             pictures: true,
+            pane_shadow: false,
             terminal_look: Default::default(),
         }
     }
@@ -440,7 +443,7 @@ impl SettingsHost {
         }
         match self.sender.try_send(Request::Save {
             revision: self.revision,
-            values: self.draft.clone(),
+            values: Box::new(self.draft.clone()),
         }) {
             Ok(()) => {
                 self.in_flight = Some(self.revision);

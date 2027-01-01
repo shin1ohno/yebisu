@@ -23,10 +23,13 @@ const MAX_BINDINGS_PER_ACTION: usize = 16;
 // divides the panes with a vertical border (the new pane is on the right).
 const BINDINGS: &[(&str, Command, &str)] = &[
     ("new_tab", Command::Tab, "prefix+c"),
+    ("new_worktree", Command::NewWorktree, "prefix+shift+g"),
     ("split_vertical", Command::SplitRight, "prefix+v"),
     ("split_horizontal", Command::SplitDown, "prefix+minus"),
     ("next_tab", Command::NextTab, "prefix+n"),
     ("previous_tab", Command::PreviousTab, "prefix+p"),
+    ("move_tab_previous", Command::MoveTabPrevious, ""),
+    ("move_tab_next", Command::MoveTabNext, ""),
     ("close_tab", Command::CloseTab, "prefix+shift+x"),
     ("help", Command::Keybinds, "prefix+?"),
     ("focus_pane_left", Command::FocusLeft, "prefix+h"),

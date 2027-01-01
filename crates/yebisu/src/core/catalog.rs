@@ -1,6 +1,6 @@
 //! The rows a Herdr 2 session gives the sidebar, the tab row and the search:
 //! its tabs, and the spaces of the `herdr-app` document.
-use super::pane_tree;
+use super::{herdr_doc_blocks, pane_tree};
 
 /// The terminal panes and title that C2's tab row can draw for one tab.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,6 +20,8 @@ pub(crate) struct TabInfo {
     pub(crate) zoomed: bool,
     /// A document layout yebisu cannot edit: no split, close or resize.
     pub(crate) protected: bool,
+    /// The names given to its panes, and its panes without a terminal.
+    pub(crate) blocks: herdr_doc_blocks::Blocks,
 }
 
 impl TabInfo {
@@ -46,6 +48,8 @@ pub(crate) struct DocCatalog {
     pub(crate) selected: Option<String>,
     /// The terminals of each iPad-only tab: they are in no document block.
     pub(crate) local: Vec<Vec<String>>,
+    /// The terminals in no space at all, one tab each (`UNPLACED`).
+    pub(crate) unplaced: Option<DocSpace>,
     /// The version of the document read: a rename's name counts as shown
     /// once a later version is read (#144 D3, the optimistic label).
     pub(crate) version: u64,
@@ -67,6 +71,8 @@ pub(crate) struct DocSpace {
     /// No name of its own: `name` is the folder's checkout (decision 9).
     pub(crate) auto_name: bool,
     pub(crate) folder: String,
+    /// The last list did not say where the terminal `name` comes from is.
+    pub(crate) unconfirmed: bool,
     /// Every tab of the space; `panes` are all its terminals in order.
     pub(crate) tabs: Vec<TabInfo>,
     /// Its live terminals that run a program or an agent: Close Space

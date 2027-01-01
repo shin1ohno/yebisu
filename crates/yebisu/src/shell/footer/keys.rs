@@ -28,6 +28,7 @@ pub(crate) enum KeyOwner {
     ComposeSheet,
     PaneMap,
     Changes,
+    Prompt,
     /// Files of the host (`files_sheet.rs`).
     FilesSheet,
 }
@@ -44,6 +45,8 @@ impl Smoke {
             KeyOwner::ComposeSheet
         } else if self.changes_open() {
             KeyOwner::Changes
+        } else if self.prompt_open() {
+            KeyOwner::Prompt
         } else if self.files_sheet_open() {
             KeyOwner::FilesSheet
         } else if self.new_space_open() {
@@ -87,6 +90,7 @@ impl Smoke {
             && !self.forward_sheet_open()
             && !self.compose_open()
             && !self.changes_open()
+            && !self.prompt_open()
             && !self.files_sheet_open()
             && !self.new_space_open()
             && !self.close_question_open()
@@ -175,6 +179,21 @@ impl Smoke {
         }
         self.take_terminal_input();
         view.focus(window, cx);
+        window.notify_text_input_changed(&self.terminal_focus);
+    }
+
+    /// A prompt opened: its first field takes the keys.
+    pub(crate) fn hand_keys_to_prompt(
+        &mut self,
+        field: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.key_owner() != KeyOwner::Prompt || self.terminal_owns_text_input() {
+            return;
+        }
+        self.take_terminal_input();
+        field.focus(window, cx);
         window.notify_text_input_changed(&self.terminal_focus);
     }
 

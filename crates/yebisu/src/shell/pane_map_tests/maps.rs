@@ -17,6 +17,7 @@ fn tab(panes: &[&str], tree: Option<Node>) -> TabInfo {
         tree,
         zoomed: false,
         protected: false,
+        blocks: Default::default(),
     }
 }
 

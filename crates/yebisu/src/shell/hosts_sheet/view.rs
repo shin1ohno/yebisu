@@ -738,6 +738,7 @@ impl Smoke {
         }
         check = check.children(self.et_block(cx));
         check = check.children(self.running_only_block(cx));
+        check = check.children(self.env_block(cx));
         if session.mode != SheetMode::Open {
             let name = self
                 .shell

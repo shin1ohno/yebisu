@@ -64,6 +64,10 @@ pub(crate) struct PaneControlsState {
     pub(crate) close: Option<CloseAsk>,
     pub(crate) resize: Option<Owner>,
     pub(crate) drag: Option<Drag>,
+    /// The pane held by the top edge of its frame.
+    pub(crate) grip: Option<super::pane_grip::Grip>,
+    /// Settings › Display: a flat shadow under each pane of a split.
+    pub(crate) shadow: bool,
 }
 
 impl Smoke {
@@ -84,6 +88,13 @@ impl Smoke {
         let Some((owner, tab)) = self.pane_owner() else {
             return;
         };
+        // The last drawn pane: the tab closes, with what it hides.
+        if let Some(tab) = self.hiding_tab_of(&pane) {
+            if let Err(error) = self.ask_close_tab(self.close_shown(), &tab, None) {
+                self.terminal.live.status = error.to_string();
+            }
+            return;
+        }
         let number = tab.panes.iter().position(|id| *id == pane).unwrap_or(0) + 1;
         self.shell.panes.resize = None;
         self.shell.panes.close = Some(CloseAsk {
@@ -129,6 +140,13 @@ impl Smoke {
     pub(crate) fn settle_pane_controls(&mut self) -> Option<TabInfo> {
         let current = self.pane_owner();
         let owner = current.as_ref().map(|(owner, _)| owner);
+        let held = self.shell.panes.grip.as_ref().map(|grip| &grip.pane);
+        if held.is_some_and(|held| {
+            let tab = current.as_ref().map(|(_, tab)| tab);
+            tab.is_none_or(|tab| !tab.panes.contains(held))
+        }) {
+            self.shell.panes.grip = None;
+        }
         if self
             .shell
             .panes
@@ -141,6 +159,7 @@ impl Smoke {
         let tab = current.as_ref().map(|(_, tab)| tab);
         if self.shell.panes.resize.as_ref().is_some_and(|mode| {
             Some(mode) != owner
+                || crate::actions::availability::one_pane_shown(&self.terminal)
                 || tab.is_none_or(|tab| tab.panes.len() < 2 || tab.protected || tab.zoomed)
         }) {
             self.shell.panes.resize = None;

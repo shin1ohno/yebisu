@@ -75,7 +75,7 @@ fn issue_781_the_host_receives_keys_for_the_popup(cx: &mut TestAppContext) {
         let mut received = Vec::new();
         while received.len() < 2 {
             let message = receipts
-                .recv_timeout(std::time::Duration::from_secs(5))
+                .recv_timeout(Duration::from_secs(5))
                 .unwrap_or_else(|e| panic!("wire: {e}, {received:?}"));
             let (to, events) = match message {
                 ClientMessage::ClientShellPopupInput {

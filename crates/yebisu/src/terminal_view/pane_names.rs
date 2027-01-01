@@ -47,10 +47,11 @@ fn name<'a>(snapshot: &'a ClientShellSnapshot, id: &str, index: usize) -> Cow<'a
 }
 
 impl TerminalView {
-    /// The names the terminals of the shown host were given.
+    /// The names the panes and terminals of the shown host were given.
     pub(super) fn given_names(&self) -> Given {
         let core = self.core.as_ref().filter(|_| self.core_mode);
-        core.map(crate::core::Session::names).unwrap_or_default()
+        core.map(|core| core.given_names(self.live.input_epoch))
+            .unwrap_or_default()
     }
 }
 

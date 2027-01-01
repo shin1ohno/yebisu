@@ -38,7 +38,74 @@ impl Smoke {
             .collect()
     }
 
+    /// Asks the connected Herdr 1 host for `method`. Its answer, or why it
+    /// refused, ends the navigation as every other command's does.
+    pub(crate) fn herdr1_request(
+        &mut self,
+        boot: &str,
+        method: sheprd_client::Method,
+        params: serde_json::Value,
+    ) -> crate::Result<()> {
+        self.input_transition(|this| {
+            let terminal = &mut this.terminal;
+            let mut live = terminal
+                .link
+                .inbox
+                .try_lock()
+                .map_err(|_| crate::Error::Ssh("Host busy".into()))?;
+            let shown = snapshot(&live).filter(|shown| shown.boot_id == boot);
+            let revision = shown
+                .map(|shown| shown.revision)
+                .filter(|_| {
+                    live.connected
+                        && live.version_mismatch.get().is_none()
+                        && terminal.navigating.is_none()
+                        && method.advertised_in(&live.methods)
+                })
+                .ok_or_else(|| crate::Error::Ssh(crate::shell::tab_row::HOST_UNAVAILABLE.into()))?;
+            let handle = terminal.link.handle.as_ref();
+            let handle = handle.ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
+            let request = handle
+                .request(boot, method, params)
+                .map_err(|error| crate::Error::Ssh(error.to_string()))?;
+            terminal.navigating = Some(crate::board::Navigation {
+                boot: boot.to_owned(),
+                revision,
+                target: crate::board::Target::Command,
+                request: request.clone(),
+            });
+            terminal.input.detach();
+            live.pending_request = Some(request);
+            live.completed_request = None;
+            live.failed_request = None;
+            Ok(())
+        })
+    }
+
     pub(crate) fn focus_tab(
+        &mut self,
+        host: &str,
+        id: &str,
+        boot: &str,
+        generation: u64,
+    ) -> crate::Result<()> {
+        if self.terminal.reconnect.target != host || self.terminal.link.generation != generation {
+            return Err(crate::Error::Ssh("Stale tab; tap again".into()));
+        }
+        let here = snapshot(&self.terminal.live).is_some_and(|shown| {
+            let mut tabs = shown.tabs.iter();
+            tabs.any(|tab| {
+                tab.tab_id == id && Some(&tab.workspace_id) == shown.focused_workspace_id.as_ref()
+            })
+        });
+        if !here {
+            return Err(crate::Error::Ssh("Tab unavailable".into()));
+        }
+        self.focus_any_tab(host, id, boot, generation)
+    }
+
+    /// `focus_tab` for a tab of any space of the host.
+    pub(crate) fn focus_any_tab(
         &mut self,
         host: &str,
         id: &str,
@@ -59,10 +126,7 @@ impl Smoke {
             || live.surface.as_ref().is_some_and(|s| s.popup.is_some())
             || terminal.navigating.is_some()
             || s.boot_id != boot
-            || !s
-                .tabs
-                .iter()
-                .any(|t| t.tab_id == id && Some(&t.workspace_id) == s.focused_workspace_id.as_ref())
+            || !s.tabs.iter().any(|t| t.tab_id == id)
         {
             return Err(crate::Error::Ssh("Tab unavailable".into()));
         }

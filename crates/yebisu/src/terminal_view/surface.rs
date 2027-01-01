@@ -205,12 +205,18 @@ impl TerminalView {
         // Issue #137 PR 4: a pane drawn between rows after a wheel scroll.
         let slide = self.presentation.slide(std::time::Instant::now());
         let given = self.given_names();
+        let inks = if panes.is_empty() {
+            Default::default()
+        } else {
+            self.pane_inks(snapshot)
+        };
         let painter = &mut self.painter;
         let names = &mut self.name_bounds;
         names.clear();
         let typing_pulse = &self.typing_pulse;
         let now = std::time::Instant::now();
         let mut pulsing = false;
+        painter.frames.inks = inks;
         painter.set_boot(&surface.boot_id);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if panes.is_empty()

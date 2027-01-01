@@ -98,6 +98,7 @@ fn click(cx: &mut gpui::VisualTestContext, name: &'static str) {
     cx.simulate_click(center, gpui::Modifiers::none());
 }
 
+#[track_caller]
 fn wait(
     view: &gpui::Entity<Smoke>,
     cx: &mut gpui::VisualTestContext,
@@ -246,7 +247,11 @@ fn new_space_create_uses_the_default_session_and_remembers_only_ready_session(
     view.update(cx, |this, _| this.terminal.core_test_backend = Some(mock));
     click(cx, "new-space-create-0");
     let name = view.read_with(cx, |this, _| {
-        assert!(!this.new_space_open());
+        // Create closes the sheet. This peer keeps no document, so its
+        // refusal, as soon as it is here, brings the sheet back (#981).
+        if let Some(sheet) = &this.shell.herdr2.new_space {
+            assert!(sheet.error.is_some(), "Create left the sheet open");
+        }
         this.terminal
             .core
             .as_ref()
@@ -256,6 +261,10 @@ fn new_space_create_uses_the_default_session_and_remembers_only_ready_session(
     });
     assert_eq!(name, "default", "no space-<ms> session");
     wait(&view, cx, |this| this.terminal.live.connected);
+    wait(&view, cx, |this| {
+        let sheet = this.shell.herdr2.new_space.as_ref();
+        sheet.is_some_and(|sheet| sheet.error.is_some())
+    });
     cx.run_until_parked();
     view.update(cx, |this, cx| {
         assert_eq!(this.shell.herdr2.selected_session(HOST), name);
@@ -810,6 +819,9 @@ fn issue_1899_the_new_tab_button_starts_a_space_when_none_is_open(cx: &mut gpui:
     assert_eq!(requested(&receipts), ["workspace.create"]);
 }
 
+/// Refusals of a space that come after the sheet closed.
+#[path = "new_space_tests/refused.rs"]
+mod refused;
 /// Opens New space and taps `host`.
 fn open_and_pick(view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext, host: &'static str) {
     view.update(cx, |this, cx| this.open_new_space(cx));

@@ -1,12 +1,8 @@
 //! Issues 2157 and 1031: what the tab bar and AGENTS call a document tab that
 //! nobody named, while the program in it changes its title.
-use super::*;
 use crate::{
     app::Smoke,
-    core::{
-        Session, herdr_doc_sync,
-        kin::{Fact, Facts},
-    },
+    core::{Session, herdr_doc_sync},
     core_mock::Host,
     shell::{herdr2_frame::sidebar::herdr2_hosts, rename::RenameObject, single_pane::Mailbox},
 };
@@ -75,23 +71,38 @@ fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, Ho
     (view, cx, host)
 }
 
+/// The host's next list, as the status poll takes one.
+fn listed(view: &Entity<Smoke>, cx: &mut VisualTestContext, list: serde_json::Value) {
+    let list: Vec<sheprd_core_client::wire::Terminal> =
+        serde_json::from_value(list).unwrap_or_else(|e| panic!("list: {e}"));
+    view.read_with(cx, |this, _| {
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("core"));
+        core.statuses_mailbox().publish_list(&list);
+    });
+}
+
 /// The host's list says `title` of the agent in every terminal.
 fn agents_say(view: &Entity<Smoke>, cx: &mut VisualTestContext, title: &str) {
-    view.update(cx, |this, _| {
-        let core = this
-            .terminal
-            .core
-            .as_ref()
-            .unwrap_or_else(|| panic!("core"));
-        let statuses = TERMINALS.map(|address| {
-            let mut status = raw(address, Some("working"));
-            if let Some(status) = &mut status.status {
-                status.title = title.into();
-            }
-            status
-        });
-        core.statuses_mailbox().publish(statuses.to_vec());
+    let list = TERMINALS.map(|address| {
+        serde_json::json!({"address": address, "state": "live",
+            "status": {"app": "omp", "state": "working", "title": title}})
     });
+    listed(view, cx, serde_json::json!(list));
+}
+
+/// Waits until the tab row reads `wanted`: the names come with the rows.
+fn rows_read(view: &Entity<Smoke>, cx: &mut VisualTestContext, wanted: &[String]) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        let now = row(view, cx);
+        if now == wanted {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{now:?}, not {wanted:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn row(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -126,15 +137,16 @@ fn issue_2157_a_generated_tab_name_follows_the_agents_title(cx: &mut TestAppCont
     );
     for title in ["π > testtest", "fix login"] {
         agents_say(&view, cx, title);
-        assert_eq!(
-            row(&view, cx),
-            [
+        rows_read(
+            &view,
+            cx,
+            &[
                 format!("1 · {title}"),
                 format!("2 · {title}"),
                 "3 · logs".to_owned(),
                 format!("4 · {title}"),
                 "5 · tab 5 fix".to_owned(),
-            ]
+            ],
         );
         assert_eq!(
             agents(&view, cx),
@@ -163,26 +175,23 @@ fn issue_2157_a_generated_tab_name_follows_the_agents_title(cx: &mut TestAppCont
 }
 
 /// Issue 1031: a plain program's title counts too; a shell's prompt does not.
+/// A name the terminal was given comes before both.
 #[gpui::test]
 fn issue_1031_an_unnamed_tab_follows_the_title_its_terminal_set(cx: &mut TestAppContext) {
     let (view, cx, _host) = window(cx);
-    let titled = |title: &str| Fact {
-        title: title.into(),
-        program: "zsh".into(),
-        ..Fact::default()
+    let list = |name: Option<&str>| {
+        let titles = ["make watch", "me@box: ~/src", "", "", ""];
+        let list = TERMINALS.iter().zip(titles).map(|(address, title)| {
+            serde_json::json!({"address": address, "state": "live", "title": title,
+                "name": name.filter(|_| *address == "t1"),
+                "foreground": {"pid": 7, "name": "zsh"}})
+        });
+        serde_json::Value::Array(list.collect())
     };
-    view.update(cx, |this, _| {
-        let core = this
-            .terminal
-            .core
-            .as_ref()
-            .unwrap_or_else(|| panic!("core"));
-        let mailbox = core.statuses_mailbox();
-        mailbox.publish_facts(Facts::from([
-            ("t1".to_owned(), titled("make watch")),
-            ("t2".to_owned(), titled("me@box: ~/src")),
-        ]));
-        mailbox.publish(TERMINALS.map(|address| raw(address, None)).to_vec());
-    });
-    assert_eq!(row(&view, cx)[..2], ["1 · make watch", "2"]);
+    for (name, first) in [(None, "1 · make watch"), (Some("api"), "1 · api")] {
+        listed(&view, cx, list(name));
+        let rest = ["2", "3 · logs", "4 · Tab 12", "5 · tab 5 fix"];
+        let wanted: Vec<_> = std::iter::once(first).chain(rest).map(Into::into).collect();
+        rows_read(&view, cx, &wanted);
+    }
 }

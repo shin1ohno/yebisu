@@ -100,6 +100,11 @@ pub(crate) mod tint {
         rgb: color::ACCENT,
         alpha: 0.22,
     };
+    /// Over a pane that is being moved.
+    pub(crate) const HELD_PANE: Tint = Tint {
+        rgb: color::BACKGROUND,
+        alpha: 0.6,
+    };
     /// The current space row: `rgba(136,192,208,0.15)` (Main.dc.html:49).
     pub(crate) const CURRENT_ROW: Tint = Tint {
         rgb: color::ACCENT,
@@ -315,6 +320,8 @@ pub(crate) mod metric {
     /// The pane name sits this far above the border's top and in from its
     /// left (Main.dc.html:161: `top: -10px; left: 10px`).
     pub(crate) const PANE_NAME_INSET: f32 = 10.;
+    /// How far the flat shadow of a split's pane lies to the right and down.
+    pub(crate) const PANE_SHADOW: f32 = 2.;
     /// The ... menu's width, item height and top and bottom padding
     /// (Herdr2.dc.html:123, :129).
     pub(crate) const MENU_WIDTH: f32 = 260.;
