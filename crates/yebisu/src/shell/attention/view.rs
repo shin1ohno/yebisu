@@ -1,6 +1,10 @@
 //! One waiting agent as a card: who, what it asks, and a button for every
 //! answer its terminal offers. `inbox` and `bar` place the cards.
-use super::{CardOf, Phase, Waiting, buttons::dense};
+use super::{
+    CardOf, Phase, Waiting,
+    buttons::dense,
+    fitting::{Hidden, Look, count_height},
+};
 use crate::{
     app::Smoke,
     core::ask::{Ask, Sent, Shown, names_a_tool},
@@ -110,7 +114,14 @@ impl CardOf {
     pub(super) fn print(&self, expanded: bool) -> u64 {
         let mut hasher = DefaultHasher::new();
         let open = self.phase == Phase::Open;
-        (open, expanded, &self.refused, &self.to.report).hash(&mut hasher);
+        (open, &self.refused, &self.to.report, self.words(expanded)).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Of its question and answers alone: what was read of it.
+    pub(super) fn words(&self, expanded: bool) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        expanded.hash(&mut hasher);
         if let Some(ask) = &self.to.ask {
             match super::facts::of(&self.to) {
                 Some(facts) => facts.hash(&mut hasher),
@@ -121,11 +132,23 @@ impl CardOf {
                 }
             }
             for choice in &ask.choices {
-                (&choice.key, &choice.label).hash(&mut hasher);
+                (&choice.key, &choice.label, &choice.detail).hash(&mut hasher);
             }
         }
         hasher.finish()
     }
+}
+
+/// How much of a docked question is out of sight, in lines `row` points high.
+fn place_in(hidden: Hidden, row: f32) -> String {
+    let told = |points: f32, place: &str| match ((points - 1.) / row).ceil() as usize {
+        0 => None,
+        1 => Some(format!("1 line {place}")),
+        lines => Some(format!("{lines} lines {place}")),
+    };
+    let (above, below) = (told(hidden.above, "above"), told(hidden.below, "below"));
+    let words: Vec<String> = above.into_iter().chain(below).collect();
+    words.join(" · ")
 }
 
 impl Smoke {
@@ -183,15 +206,16 @@ impl Smoke {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.draw_cards_as(&design::current(), cards, width, cx)
+        self.draw_cards_as(&design::current(), cards, (width, None), cx)
     }
 
-    /// The same in another form than the design's own.
+    /// The same in another form than the design's own, and the docked one as
+    /// it fits.
     pub(super) fn draw_cards_as(
         &mut self,
         design: &Design,
         cards: &[CardOf],
-        width: f32,
+        (width, look): (f32, Option<Look>),
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let now = Instant::now();
@@ -210,20 +234,24 @@ impl Smoke {
         }
         cards
             .iter()
-            .map(|card| self.card(card, design, width, cx))
+            .map(|card| {
+                let expanded = self.shell.attention.expanded.contains(card.id());
+                let look = look.unwrap_or_else(|| Look::of(expanded));
+                self.card(card, design, (width, look), cx)
+            })
             .collect()
     }
 
-    fn card(
+    pub(super) fn card(
         &self,
         card: &CardOf,
         design: &Design,
-        width: f32,
+        (width, look): (f32, Look),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (id, to) = (card.id(), &card.to);
         let shown_now = self.shows_agent(id);
-        let expanded = self.shell.attention.expanded.contains(id);
+        let expanded = look.expanded;
         let slim = shown_now && design.on_screen == OnScreen::Slim && !expanded;
         let form = if expanded { Card::Full } else { design.card };
         let place = to.line.place(&self.setup.host_name(&id.host));
@@ -333,7 +361,10 @@ impl Smoke {
             div()
                 .w_full()
                 .text_points(design.question_size)
-                .child(words)
+                .child(match words.is_empty() {
+                    true => "\u{a0}".to_owned(),
+                    false => words,
+                })
         };
         // The subject stands out: it is what most answers depend on.
         let lines = |words: Vec<String>| {
@@ -354,6 +385,7 @@ impl Smoke {
         // In the dock the words have what the name, the mark and the answers
         // leave: these stand still while a long question scrolls.
         let within = |words: gpui::Div| match reading {
+            Some(_) if look.is_bare() => div().into_any_element(),
             Some(reading) => div()
                 .id("attention-text")
                 .debug_selector(|| "attention-text".into())
@@ -369,15 +401,28 @@ impl Smoke {
         // The name stands at the top of the dock and the answers at its bottom,
         // whatever is between them.
         let fills = reading.is_some() && design.question_form == QuestionForm::Facts;
+        let frame = frame.when(docked, |frame| frame.overflow_hidden());
         let frame = frame.when(reading.is_some(), |frame| frame.min_h_0().flex_initial());
         let frame = frame.when(fills, |frame| frame.flex_grow_1());
-        let words = words.when(reading.is_some(), |words| words.min_h_0().flex_initial());
+        // Nothing of them lies over the answers, however little room there is.
+        let words = words.when(reading.is_some(), |words| {
+            words.min_h_0().flex_initial().overflow_hidden()
+        });
         let words = words.when(fills, |words| words.flex_grow_1());
+        let place_row = look.hidden.filter(|_| reading.is_some()).map(|hidden| {
+            div()
+                .debug_selector(|| "attention-hidden".into())
+                .flex_none()
+                .h(px(count_height()))
+                .text_points(text::SECONDARY)
+                .text_color(rgb(color::YELLOW))
+                .child(place_in(hidden, super::facts::row(to, design)))
+        });
         let wide = room >= super::verbs::WIDE;
         let known = (form == Card::Full).then_some(to);
         let known = known.and_then(|to| super::facts::Form::of(to, design, room, expanded));
         if let Some(form) = known {
-            let rest = self.rest(card, &form.shown(), cx);
+            let rest = self.rest(card, &form.shown(), look, cx);
             // The name comes first where both have no room.
             let (beside, below) = match wide {
                 true => (Some(place), None),
@@ -390,11 +435,12 @@ impl Smoke {
                         .child(head(beside).flex_none())
                         .children(below)
                         .child(form.head(design))
+                        .children(place_row)
                         .child(within(form.draw(design))),
                 )
                 .children(rest.map(|rest| div().flex().flex_none().justify_end().child(rest)))
                 .children(refused)
-                .children(self.answers(card, design, room, cx))
+                .children(self.answers(card, design, (room, look), cx))
                 .into_any_element();
         }
         let mark = super::facts::marked(to).map(|mark| div().flex().flex_none().child(mark));
@@ -404,7 +450,7 @@ impl Smoke {
                     true => whole(to),
                     false => question(to, design.question_lines),
                 };
-                let rest = self.rest(card, &shown, cx);
+                let rest = self.rest(card, &shown, look, cx);
                 let row = |place: Option<gpui::Div>| {
                     div()
                         .flex()
@@ -433,11 +479,12 @@ impl Smoke {
                             .child(head(beside).flex_none())
                             .children(above)
                             .children(mark)
+                            .children(place_row)
                             .child(within(lines(shown.lines).flex_none())),
                     )
                     .children(below)
                     .children(refused)
-                    .children(self.answers(card, design, room, cx))
+                    .children(self.answers(card, design, (room, look), cx))
                     .into_any_element()
             }
             Card::TwoLines => {
@@ -452,11 +499,11 @@ impl Smoke {
                         ),
                     )
                     .children(refused)
-                    .children(self.answers(card, design, room, cx))
+                    .children(self.answers(card, design, (room, look), cx))
                     .into_any_element()
             }
             Card::OneLine => {
-                let (beside, answers) = self.inline_answers(card, design, room, cx);
+                let (beside, answers) = self.inline_answers(card, design, (room, look), cx);
                 let (subject, cut) = dense(to, super::facts::small(design), beside);
                 let cut = cut || card.refused.is_some();
                 let below = card.refused.clone().unwrap_or(subject);

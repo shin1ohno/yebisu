@@ -1,6 +1,10 @@
 //! Where the cards stand: at the top of the sidebar, over the terminal, or
 //! one at a time under it.
-use super::{AgentIdentity, CardOf, Phase, Waiting, view};
+use super::{
+    AgentIdentity, CardOf, Phase, Waiting,
+    fitting::{Below, Room},
+    view,
+};
 use crate::{
     app::Smoke,
     core::ask::Sent,
@@ -9,7 +13,7 @@ use crate::{
         design::{self, Card, Design, Inbox, OnScreen, QuestionForm},
         key_band::bar::Placement,
         style::{color, metric, text, weight},
-        text_size::{TextPoints as _, drawn},
+        text_size::TextPoints as _,
     },
 };
 use gpui::{
@@ -17,10 +21,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
     rgb,
 };
-use std::{
-    hash::{DefaultHasher, Hash as _, Hasher as _},
-    time::Instant,
-};
+use std::time::Instant;
 
 /// The widest card over the terminal column.
 const CARD_WIDTH: f32 = 720.;
@@ -35,8 +36,6 @@ const DOCK_SIDES: f32 = 640.;
 /// The least of the terminal that a dock leaves above the keyboard: a line
 /// to write in, and what it answers.
 const TERMINAL: f32 = 160.;
-/// How far a longer question may make the docked card rise.
-const DOCK_RISE: f32 = 2.;
 
 impl Smoke {
     /// Opens and closes the inbox over the terminal before a frame is built.
@@ -280,13 +279,24 @@ impl Smoke {
 
     /// Whether this question was answered in the terminal above the dock: it
     /// is gone from the screen, as the host's next list of agents will say.
+    /// Scrolled back, the terminal shows old lines and tells nothing of it.
     fn is_answered_above(&mut self, card: &CardOf) -> bool {
         let read = card.to.ask.as_ref();
         read.is_some_and(|ask| !ask.choices.is_empty())
             && self.shows_agent(card.id())
             && self
-                .pad_shows(card.id())
-                .is_some_and(|above| above.question.choices.is_empty())
+                .pad_reads()
+                .is_some_and(|(_, above, scrolled)| !scrolled && !above.asks)
+    }
+
+    /// Whether a terminal on the screen shows lines above its last ones.
+    /// Another height would take it back to the bottom.
+    pub(crate) fn reads_back(&self) -> bool {
+        let surface = self.terminal.live.surface.as_ref();
+        surface.is_some_and(|surface| {
+            let mut panes = surface.panes.iter();
+            panes.any(|pane| pane.scroll.is_some_and(|at| at.offset_from_bottom > 0))
+        })
     }
 
     /// Whether the shown agent asks more than its terminal shows beside the
@@ -338,21 +348,49 @@ impl Smoke {
         fills
     }
 
-    /// One question at a time under the terminal, `width` points wide. Its
-    /// height does not depend on the question, so the terminal keeps its size
-    /// and the answers their place from one agent to the next.
+    /// The dock under the terminal in a column `size` points wide and high.
+    /// While somebody reads back in the terminal it keeps the room it had: what
+    /// comes lies over the terminal, and what goes leaves its place empty.
     pub(crate) fn render_waiting_dock(
+        &mut self,
+        size: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if design::current().inbox != Inbox::Dock || self.inbox_covers_terminal() {
+            self.shell.attention.reads_nothing();
+            self.shell.attention.dock_room = 0.;
+            return None;
+        }
+        let (height, panel) = self.dock(size, window, cx).unzip();
+        let room = match self.reads_back() {
+            true => self.shell.attention.dock_room,
+            false => height.unwrap_or_default(),
+        };
+        self.shell.attention.dock_room = room;
+        (room > 0. || panel.is_some()).then(|| {
+            div()
+                .relative()
+                .flex_none()
+                .w_full()
+                .h(px(room))
+                .bg(rgb(color::SURFACE))
+                .children(panel)
+                .into_any_element()
+        })
+    }
+
+    /// One question at a time, and the height it takes. That does not depend
+    /// on the question, so the terminal keeps its size and the answers their
+    /// place from one agent to the next.
+    fn dock(
         &mut self,
         (width, room): (f32, f32),
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(f32, AnyElement)> {
         let mut design = design::current();
         let room = room - self.title_height(room);
-        if design.inbox != Inbox::Dock || self.inbox_covers_terminal() {
-            self.shell.attention.reads_nothing();
-            return None;
-        }
         let mut cards = self.listed_cards();
         cards.retain(|card| !self.is_answered_above(card));
         let count = open(&cards);
@@ -419,33 +457,39 @@ impl Smoke {
         if folds {
             design.card = Card::OneLine;
         }
-        // Whoever asked for all of a question gets the terminal's room for it.
+        // A longer question gets as much of the terminal's room as it needs.
         // By itself it covers no line that somebody writes in.
         let writes = facts && (up || self.shell.attention.is_typing(Instant::now()));
-        let most = match expanded {
-            true => room,
-            false if writes => height,
-            false => (height * DOCK_RISE).min(room),
+        let most = match writes && !expanded {
+            true => height,
+            false => room.max(height),
         };
-        let most = most.max(height);
-        if writes && !up && self.shell.attention.reading.is_long {
+        // What is around the card, the row above it with its "Undo".
+        let row = match undo {
+            _ if sides => gap,
+            Some(_) => HEAD.max(design.button_height + 2. * metric::TIGHT_GAP),
+            None => HEAD,
+        };
+        let inside = |height: f32| height - row - gap - metric::LINE;
+        let space = Room {
+            width,
+            closed: inside(most),
+            open: inside(room),
+            up,
+        };
+        let look = self.look(card, &design, space, window, cx);
+        if look.below == Below::Terminal && facts && !up && self.shows_agent(&id) {
+            // It stands above, and is read and answered there.
+            self.shell.attention.too_long = Some(id);
+            self.shell.attention.reads_nothing();
+            return None;
+        }
+        if writes && !up && look.below == Below::Rest {
             // It rises again once nobody types.
             self.wake_attention(super::state::TYPING, cx);
         }
-        if folds || design.cut_answers || design.card != Card::Full && !expanded {
-            self.shell.attention.reads_nothing();
-        } else {
-            // Not of the height: what was read stays so when it changes.
-            let mut print = DefaultHasher::new();
-            let sizes = [width, f32::from(drawn(1000.))].map(f32::to_bits);
-            (card.print(expanded), sizes).hash(&mut print);
-            let reading = self.shell.attention.reads(&id, print.finish());
-            if !reading.is_read && !reading.is_long {
-                // The next frame knows how much of it this one shows.
-                window.request_animation_frame();
-            }
-        }
-        let cards = self.draw_cards_as(&design, std::slice::from_ref(card), width, cx);
+        let only = std::slice::from_ref(card);
+        let cards = self.draw_cards_as(&design, only, (width, Some(look)), cx);
         let later = div()
             .id("attention-later")
             .debug_selector(|| "attention-later".into())
@@ -512,6 +556,7 @@ impl Smoke {
             .bg(rgb(color::SURFACE))
             .border_t_1()
             .border_color(rgb(color::RAISED))
+            .overflow_hidden()
             .occlude()
             .children(self.shell.attention.flash(None))
             .children(head)
@@ -529,15 +574,7 @@ impl Smoke {
             )
             .children(aside)
             .child(view::finger_layer(cx));
-        Some(
-            div()
-                .relative()
-                .flex_none()
-                .w_full()
-                .h(px(height))
-                .child(panel)
-                .into_any_element(),
-        )
+        Some((height, panel.into_any_element()))
     }
 }
 

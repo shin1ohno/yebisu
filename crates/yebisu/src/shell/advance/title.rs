@@ -140,6 +140,10 @@ impl Smoke {
     /// software keyboard a dock and a few lines of the terminal come first.
     pub(crate) fn title_height(&self, room: f32) -> f32 {
         let design = design::current();
+        if design.inbox == Inbox::Dock && self.reads_back() {
+            // Another height would take the terminal back to its last row.
+            return self.shell.attention.title_room;
+        }
         let waiting = &self.shell.advance.everyone;
         let spares = || design.inbox != Inbox::Dock || self.dock_spares(room, HEIGHT, waiting);
         match design.has_title() && spares() {
@@ -156,7 +160,8 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let design = design::current();
-        if self.title_height(room) <= 0. {
+        self.shell.attention.title_room = self.title_height(room);
+        if self.shell.attention.title_room <= 0. {
             return None;
         }
         let words = self.title_words(Instant::now());

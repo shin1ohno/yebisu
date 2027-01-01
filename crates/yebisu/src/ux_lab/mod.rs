@@ -8,6 +8,8 @@ mod agent;
 #[cfg(not(ux_lab_plain))]
 mod cards;
 mod catchup;
+#[cfg(not(ux_lab_plain))]
+mod docked;
 mod face;
 #[cfg(not(ux_lab_plain))]
 mod facts;

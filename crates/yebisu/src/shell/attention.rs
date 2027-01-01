@@ -21,6 +21,7 @@ mod alert;
 mod bar;
 mod buttons;
 pub(in crate::shell) mod facts;
+mod fitting;
 mod inbox;
 mod label;
 mod state;
