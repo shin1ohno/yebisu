@@ -85,8 +85,8 @@ Any other terminal is not attached at all, until a `size` event comes or the siz
 who returns at the same size after the core restarted sends no event, so that terminal stays aside until its
 size changes or they leave. Meanwhile its screen is read with `terminal.read lines: 0`, which moves nothing:
 
-- Three to four times a second while it changes, less often when a look takes the core long (at least 100 times as long is
-  left between two looks at one terminal), and at most every 30 seconds while it stands still. `terminal.wait` with
+- Three to four times a second while it changes, less often when looks take the core long (at least 100 times as long is
+  left between two looks at one terminal; one late answer alone is this host's and changes little), and at most every 30 seconds while it stands still. `terminal.wait` with
   an empty `output` says at once when it prints again. Nobody notices that call, for it names no caller.
 - What it showed between two looks is not recorded. That is a `Gap` of its own cause, `ScreensOnly`, and never one
   of the restart that came before it. It is no proof of anything that two screens run into each other.

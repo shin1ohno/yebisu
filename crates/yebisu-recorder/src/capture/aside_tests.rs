@@ -124,16 +124,33 @@ fn it_is_looked_at_as_soon_as_it_prints() {
 }
 
 #[test]
-fn a_look_that_takes_long_is_followed_by_a_longer_rest() {
+fn looks_that_take_long_are_followed_by_longer_rests() {
     let mut play = found(2000);
     play.worker.tick();
     play.asked();
-    // By the clock of this test the look was asked for at 5000.
-    play.read(5009, Reading::Glance, "a screen");
-    assert_eq!(look(&mut play), "", "900 ms for 9 ms");
-    thread::sleep(Duration::from_millis(700));
+    // By the clock of this test each look was asked for at 5000.
+    for text in ["one", "two", "three"] {
+        play.read(5009, Reading::Glance, text);
+        thread::sleep(Duration::from_millis(200));
+        assert!(look(&mut play).contains("terminal.read"), "{text}");
+    }
+    play.read(5009, Reading::Glance, "four");
+    assert_eq!(look(&mut play), "", "800 ms for 8 of 9 ms");
+    thread::sleep(Duration::from_millis(600));
     play.worker.tick();
     assert!(play.asked().contains("terminal.read"));
+}
+
+/// The host may have been busy for that moment: a program that prints goes on.
+#[test]
+fn one_late_answer_does_not_put_the_next_look_off() {
+    let mut play = found(2000);
+    play.worker.tick();
+    play.asked();
+    play.read(5001, Reading::Glance, "one");
+    assert!(look(&mut play).contains("terminal.read"));
+    play.read(5400, Reading::Glance, "two");
+    assert!(look(&mut play).contains("terminal.read"));
 }
 
 #[test]

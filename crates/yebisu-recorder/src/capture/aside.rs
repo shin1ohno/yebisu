@@ -35,6 +35,10 @@ const APART: Duration = Duration::from_millis(50);
 /// This many times as long nobody looks at that terminal again, and at any.
 const REST: u32 = 100;
 const REST_ALL: u32 = 50;
+/// An answer also comes late because this host is busy for a moment. What a look costs
+/// is believed to have doubled at most since the last one, so that one late answer
+/// does not keep the recorder away for seconds, while many do.
+const CHEAP: Duration = Duration::from_millis(1);
 /// How long the core gets to answer.
 const ANSWER: Duration = Duration::from_secs(10);
 
@@ -61,6 +65,8 @@ pub(super) struct Aside {
     asked: Option<(Instant, Moment)>,
     /// When the last one was asked for that was answered.
     looked: Option<Moment>,
+    /// What one takes the core, as far as is known.
+    cost: Duration,
     /// The screen as it is recorded.
     text: Option<String>,
     /// The core will say when it prints something.
@@ -78,6 +84,7 @@ impl Tracked {
             pause: LEAST,
             asked: None,
             looked: None,
+            cost: Duration::ZERO,
             text: None,
             listens: false,
             still: false,
@@ -151,11 +158,12 @@ impl Tracked {
         let before = aside.looked.replace(asked);
         // By the reader's clock, for this thread may have been busy.
         let took = Duration::from_millis(desk.at.since(asked));
-        desk.reads.next = desk.reads.next.max(now + took * REST_ALL);
+        aside.cost = took.min((aside.cost * 2).max(CHEAP));
+        desk.reads.next = desk.reads.next.max(now + aside.cost * REST_ALL);
         aside.pause = if same {
             (aside.pause * 2).min(if aside.still { MOST } else { OPEN })
         } else {
-            LEAST.max(took * REST).min(MOST)
+            LEAST.max(aside.cost * REST).min(MOST)
         };
         aside.next = now + aside.pause;
         if same && !aside.listens {
