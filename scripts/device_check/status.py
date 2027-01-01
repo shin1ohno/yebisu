@@ -28,10 +28,12 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import breaks  # noqa: E402
 import inventory  # noqa: E402
 
 ROOT = inventory.ROOT
 PROOFS = ROOT / "device-check" / "proofs"
+EVIDENCE = ROOT / "device-check" / "evidence"
 RESULTS = ROOT / "device-check" / "results"
 CATALOG = ROOT / "crates" / "yebisu-check" / "catalog" / "session.json"
 STATES = ("proven", "passed", "failed", "session", "automatic", "host", "planned", "to_prove", "decision", "retired", "open")
@@ -39,6 +41,7 @@ STATES = ("proven", "passed", "failed", "session", "automatic", "host", "planned
 # from anywhere else is ignored, and a Mac says nothing about an iPad.
 DEVICE = {"device": "ipad", "mac": "mac"}
 HANDS = {"hand", "eye", "device_auto", "real_host"}
+MACHINE = ("machine_now", "machine_new")
 WAITING = {"hand": "session", "eye": "session", "device_auto": "automatic", "real_host": "host"}
 
 # Names that must not leave the repository's own documents, and what replaces them.
@@ -72,6 +75,39 @@ def redact(text):
     return text
 
 
+def evidence(folder=EVIDENCE, broken=breaks.BREAKS):
+    """The machine evidence by item. What a record claims is checked against the
+    list of breaks: each of them must be about the item and must be caught by a
+    test that the evidence names."""
+    known, found = {one["id"]: one for one in breaks.load(broken)}, {}
+    for path in sorted(folder.glob("*.json")):
+        for record in json.loads(path.read_text(encoding="utf-8"))["records"]:
+            item, names = record["item"], {one["name"] for one in record["evidence"]}
+            if item in found:
+                raise StatusError(f"{item} has evidence twice")
+            if not record.get("breaks"):
+                raise StatusError(f"{item} has evidence but no break")
+            for name in record["breaks"]:
+                if item not in known.get(name, {}).get("items", []):
+                    raise StatusError(f"break {name} does not exist or is not about {item}")
+                if not names & set(known[name]["tests"]):
+                    raise StatusError(f"no evidence of {item} is a test that break {name} must fail")
+            found[item] = {"evidence": record["evidence"], "break": ", ".join(record["breaks"]),
+                           "review": record.get("review", {}), "break_result": record.get("break_result", {})}
+    return found
+
+
+def join(proofs, machine):
+    """The proof records with their machine evidence. What needs a hand, an eye
+    or a real host gets none, however good the test is (rule 1)."""
+    for item, found in machine.items():
+        route = proofs.get(item, {}).get("route")
+        if route not in MACHINE:
+            raise StatusError(f"{item} has machine evidence, but its route is {route}")
+        proofs[item] = {**proofs[item], **found}
+    return proofs
+
+
 def records(folder=PROOFS):
     """Proof records by item."""
     found = {}
@@ -103,7 +139,7 @@ def asked(catalog=CATALOG):
 
 def proven(record):
     """Evidence, a break that failed it, and a reviewer's agreement."""
-    return (record["route"] in ("machine_now", "machine_new") and bool(record.get("evidence"))
+    return (record["route"] in MACHINE and bool(record.get("evidence"))
             and record.get("review", {}).get("agree") is True
             and record.get("break_result", {}).get("killed") is True)
 
@@ -146,7 +182,7 @@ def state(item, proofs, gestures, results, platforms=("ipad",)):
         return "proven", ids, latest
     if record["route"] in ("decision", "retired"):
         return record["route"], ids, latest
-    if record["route"] in ("machine_now", "machine_new"):
+    if record["route"] in MACHINE:
         return "to_prove", ids, latest
     if ids:
         return WAITING[record["route"]], ids, latest
@@ -156,7 +192,7 @@ def state(item, proofs, gestures, results, platforms=("ipad",)):
 def merge(catalog=CATALOG):
     parts = inventory.load()
     known = inventory.items(parts)
-    proofs, gestures = records(), asked(catalog)
+    proofs, gestures = join(records(), evidence()), asked(catalog)
     for name in [*proofs, *gestures]:
         if name not in known:
             raise StatusError(f"{name} is not in the inventory")
