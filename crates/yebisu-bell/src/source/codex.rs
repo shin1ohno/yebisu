@@ -151,7 +151,8 @@ pub async fn run(mut context: Context) {
                 && let Ok((reader, writer)) = frames::connect(&socket).await
             {
                 let messages = wire::read(reader);
-                let turns = Turns::new(birth.before());
+                let (look, kept) = (context.seats.clone(), context.kept.clone());
+                let turns = Turns::new(birth.before(), look, kept);
                 let connection = Connection::new(context.clone(), writer, turns);
                 // Why it ended does not matter: whatever still waits is sent
                 // again after the next connect.

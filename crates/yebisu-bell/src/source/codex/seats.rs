@@ -53,20 +53,16 @@ pub fn of_this_host() -> Look {
     Arc::new(|| Box::pin(all()))
 }
 
-/// The programs that most likely show a thread of `folder`, or else all. This is
-/// good enough to name a terminal, and no reason to answer anything.
+/// The programs that most likely show a thread of `folder`, if there are any.
+/// This is good enough to name a terminal, and no reason to answer anything.
 pub(super) fn likely<'a>(seats: &'a [Seat], thread: &str, folder: &Path) -> Vec<&'a Seat> {
     let named = |seat: &&Seat| seat.thread.as_deref() == Some(thread);
     let there = |seat: &&Seat| seat.folder.as_deref() == Some(folder);
-    for picked in [
-        seats.iter().filter(named).collect::<Vec<_>>(),
-        seats.iter().filter(there).collect(),
-    ] {
-        if !picked.is_empty() {
-            return picked;
-        }
+    let picked: Vec<&Seat> = seats.iter().filter(named).collect();
+    if picked.is_empty() {
+        return seats.iter().filter(there).collect();
     }
-    seats.iter().collect()
+    picked
 }
 
 /// Whether every one of `watched` is still in `now`. Nobody shows a question

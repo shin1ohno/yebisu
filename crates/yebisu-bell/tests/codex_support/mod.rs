@@ -187,6 +187,8 @@ impl Host {
         server
             .reply(&list, json!({ "data": [], "nextCursor": null }))
             .await;
+        // A terminal that is there begins the thread.
+        server.started(None).await;
         server
     }
 
@@ -397,6 +399,13 @@ impl Server {
     pub async fn idle(&mut self) {
         let params = json!({ "threadId": THREAD, "status": { "type": "idle" } });
         self.notice("thread/status/changed", params).await;
+    }
+
+    /// A new thread, which may be that of a subagent.
+    pub async fn started(&mut self, parent: Option<&str>) {
+        let thread = json!({ "id": THREAD, "parentThreadId": parent });
+        self.notice("thread/started", json!({ "thread": thread }))
+            .await;
     }
 
     /// What every client of a thread hears when one of them opens it.

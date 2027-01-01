@@ -1,11 +1,17 @@
 //! Which programs were there when each turn began. The server tells every
-//! client when a thread starts to work, long before it may ask something, and
-//! at that moment the terminal that started it is there.
+//! client when a thread starts to work, long before it may ask something. That
+//! alone proves no terminal: `codex queue --resume` begins a turn without one
+//! (measured with 0.180.0). So a turn counts only for a thread of which
+//! `openers` knows who shows it.
+
+mod openers;
 
 use super::{
+    kept::Kept,
     seats::{Look, Seat},
     shown::Before,
 };
+use openers::Openers;
 use std::{
     collections::{HashMap, HashSet},
     fs::Metadata,
@@ -24,6 +30,19 @@ const NEW: Duration = Duration::from_millis(2_500);
 pub(super) struct Began(watch::Receiver<Option<Before>>);
 
 impl Began {
+    fn known(before: Before) -> Self {
+        Self(watch::channel(Some(before)).1)
+    }
+
+    /// What `work` finds out.
+    fn by(work: impl Future<Output = Before> + Send + 'static) -> Self {
+        let (sender, began) = watch::channel(None);
+        tokio::spawn(async move {
+            let _ = sender.send(Some(work.await));
+        });
+        Self(began)
+    }
+
     pub(super) async fn get(mut self) -> Before {
         match self.0.wait_for(Option::is_some).await {
             Ok(before) => before.clone().unwrap_or_else(Before::unknown),
@@ -40,16 +59,37 @@ pub(super) struct Turns {
     /// Whether there can be others of them.
     more: bool,
     began: HashMap<String, Began>,
+    openers: Openers,
 }
 
 impl Turns {
-    pub(super) fn new(at_connect: Before) -> Self {
+    pub(super) fn new(at_connect: Before, look: Look, kept: Kept) -> Self {
         Self {
+            openers: Openers::new(at_connect.clone(), look, kept),
             at_connect,
             unread: HashSet::new(),
             more: true,
             began: HashMap::new(),
         }
+    }
+
+    /// A new thread. The one of a subagent is shown wherever its parent is.
+    pub(super) fn started(&mut self, thread: &str, parent: Option<&str>) {
+        match parent {
+            Some(parent) => self.openers.follow(thread, parent),
+            None => self.openers.started(thread),
+        }
+    }
+
+    /// Another client has opened the thread.
+    pub(super) fn opened(&mut self, thread: &str) {
+        self.openers.opened(thread);
+    }
+
+    /// The server has put the thread away, so no terminal shows it.
+    pub(super) fn closed(&mut self, thread: &str) {
+        self.began.remove(thread);
+        self.openers.closed(thread);
     }
 
     /// The server has listed these threads; `all` when there are no more.
@@ -76,24 +116,24 @@ impl Turns {
         } else if earlier {
             self.began_earlier(thread);
         } else if self.began.len() < MAX_TURNS {
-            let (sender, began) = watch::channel(None);
-            self.began.insert(thread.to_owned(), Began(began));
-            let look = look();
-            tokio::spawn(async move {
-                let before = look.await.map(Before::beginning);
-                let _ = sender.send(Some(before.unwrap_or_else(Before::unknown)));
+            let (look, opener) = (look(), self.openers.begins(thread));
+            let began = Began::by(async move {
+                match tokio::join!(look, opener.get()) {
+                    (Some(now), opener) => Before::beginning(now).after(opener),
+                    (None, _) => Before::unknown(),
+                }
             });
+            self.began.insert(thread.to_owned(), began);
         }
     }
 
     pub(super) fn began(&self, thread: &str) -> Began {
         let began = self.began.get(thread).cloned();
-        began.unwrap_or_else(|| Began(watch::channel(Some(Before::unknown())).1))
+        began.unwrap_or_else(|| Began::known(Before::unknown()))
     }
 
     fn began_earlier(&mut self, thread: &str) {
-        let before = Some(self.at_connect.clone());
-        let began = Began(watch::channel(before).1);
+        let began = Began::known(self.at_connect.clone());
         self.began.insert(thread.to_owned(), began);
     }
 }

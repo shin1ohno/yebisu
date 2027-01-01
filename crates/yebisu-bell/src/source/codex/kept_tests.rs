@@ -64,3 +64,26 @@ async fn what_cannot_be_written_is_not_left_as_it_was() {
     // Here the file could not even be removed, and this run still knows.
     assert_eq!(kept.seats("t", "1"), Some(seats(1..3)));
 }
+
+#[tokio::test]
+async fn a_restart_remembers_who_opened_a_thread() {
+    let folder = tempfile::tempdir().unwrap();
+    // As an older version wrote it.
+    state(&folder)
+        .write_private(FILE, br#"{"turns":[]}"#)
+        .unwrap();
+    let kept = Kept::open(state(&folder));
+    assert_eq!(kept.openers("t"), None);
+    for (thread, seats) in [
+        ("t", Some(seats(1..3))),
+        ("u", Some(seats(5..6))),
+        ("u", None),
+    ] {
+        kept.keep_openers(thread, seats.as_deref());
+    }
+    // Written beside this; the next one waits for its turn.
+    kept.keep("t", "1", &seats(1..2)).await;
+    let again = Kept::open(state(&folder));
+    assert_eq!(again.openers("t"), Some(seats(1..3)));
+    assert_eq!(again.openers("u"), None);
+}

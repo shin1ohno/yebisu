@@ -177,8 +177,10 @@ pub(super) async fn study(context: Context, request: Arc<Request>, about: About)
         }
         _ => None,
     };
+    // A person at a terminal that may show something else has to be called.
+    let names_it = |seat: &Seat| seat.thread.as_deref() == Some(thread);
     let attended = match likely.as_slice() {
-        [seat] => match Terminal::of(seat.pid).await {
+        [seat] if shown == Shown::Surely || names_it(seat) => match Terminal::of(seat.pid).await {
             Some(terminal) => terminal.is_attended().await,
             None => false,
         },

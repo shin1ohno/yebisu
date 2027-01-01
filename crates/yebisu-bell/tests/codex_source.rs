@@ -208,6 +208,7 @@ async fn without_the_terminal_that_shows_it_nothing_is_answered() {
     server.idle().await;
     server.call("thread/unsubscribe").await;
     host.sit(&[seat(5, &host.work())]);
+    server.goal().await;
     host.joined(&mut server).await;
     server.command(json!(2), "c").await;
     let mut asked = host.asked().await;
@@ -223,6 +224,7 @@ async fn without_the_terminal_that_shows_it_nothing_is_answered() {
     server.idle().await;
     server.call("thread/unsubscribe").await;
     host.sit(&[seat(6, &host.work())]);
+    server.goal().await;
     host.joined(&mut server).await;
     server.command(json!(3), "d").await;
     let mut asked = host.asked().await;
