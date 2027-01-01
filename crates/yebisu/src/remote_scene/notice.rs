@@ -427,13 +427,17 @@ impl RemoteSurface {
         if self.broken {
             return Some(("yebisu could not start the connection.".into(), false));
         }
-        if self.screen.is_live() {
-            // The link stands, but nothing new comes over it.
-            let stopped = self.notice.said.is_some();
-            return stopped.then(|| ("The host's window has stopped.".into(), true));
-        }
-        if self.fit.is_none() {
+        let is_live = self.screen.is_live();
+        if !is_live && self.fit.is_none() {
             return Some(("There is no room for the host's window here.".into(), false));
+        }
+        if self.notice.said.is_some() && (is_live || self.status.is_connected()) {
+            // The link stands, but nothing new comes over it, whether the host took
+            // the window away first or not. It does not dial by itself then.
+            return Some(("The host's window has stopped.".into(), true));
+        }
+        if is_live {
+            return None;
         }
         let again = matches!(self.status, Status::Waiting { .. } | Status::Failed(_));
         let is_memory = self.screen.windows().is_empty() && !self.screen.layers().is_empty();

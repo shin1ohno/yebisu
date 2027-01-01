@@ -387,7 +387,8 @@ What it decides:
   once the picture is acknowledged, and ends the link when the new window is there. An `error` is no word for it: where it
   is the last one before the link ends, yebisu waits for the person instead of dialling again.
 - **An `error` on a link that stays open** means that the window has stopped. The picture is dimmed and the host's words
-  are shown with it until a newer picture comes. "Try Again" dials anew, which makes the host start its window again.
+  are shown with it until a newer picture comes, also where the window was `closed` before, or never came. "Try Again"
+  dials anew, which makes the host start its window again.
 - **Choosing files.** A `pick` brings up a sheet of yebisu's own over the host's files, once no finger is down: folders
   first, 44-point rows, a search in the folder, the folders of earlier choices, a mark for each thing that may be chosen. A
   press on a name enters a folder or marks a file; only the button answers, once the sheet could be read, and Cancel
