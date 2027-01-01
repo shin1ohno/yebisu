@@ -450,6 +450,9 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         self.leave_accent(out);
         if self.front == self.place {
+            // herdr-uikit counts a key once until it hears of its release. So
+            // one that is pressed again after a lost release looks the same.
+            self.release(&stroke.key, out);
             let mut stroke = stroke.clone();
             let latched = self.take_latch(&mut stroke);
             self.press(stroke, latched, false, false, keys, out);

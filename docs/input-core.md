@@ -177,7 +177,7 @@ outside them has not been tried.
 | L7 | Typing on the software keyboard with a hardware key down, and on a Mac at all | A3; a Mac has none |
 | L8 | Option with a letter in a composition, or while text is late | What an input source makes of it is not recorded |
 | L9 | A plain quote or a dead key with an input source that composes, and the accent key behind the prefix key. On a Mac also, behind a dead key: a change of the source, a lost first responder, a detached keyboard, Space and comma | Not recorded |
-| L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched |
+| L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched. That a program gets the lost release as the key is pressed again is a test of the core (`lost_release.rs`) |
 | L12 | UIKit committing a composition when it is told, on an iPad | Never seen there (F7). Searched on a Mac |
 | L13 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
 | L14 | Two languages that compose in one search | Japanese, Pinyin and Zhuyin differ in what ends a word (F5, F18 to F20), and each has a group |
