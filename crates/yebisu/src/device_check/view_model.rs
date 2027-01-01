@@ -11,7 +11,7 @@ use yebisu_check::{
     catalog::{self, Act, Catalog, Gesture, Need, Planned, Source},
     checks::{Check, Note, OWNER_SAW, Verdict},
     event::{Pointer, Rect},
-    result::{ClaimResult, ItemResult, NOT_REACHED, Status, failures, items},
+    result::{ClaimResult, ItemResult, NOT_REACHED, Status, failures, items, left_open},
     session::{ClaimProgress, Session, Standing, Unsettled},
 };
 
@@ -403,12 +403,11 @@ impl Failures {
 /// or that it was not seen. Which claims these are stays unsaid, because their
 /// questions may still be asked.
 fn undone(results: &[ClaimResult], gesture: &str) -> Option<String> {
-    let mine = results.iter().filter(|claim| claim.gesture == gesture);
-    let mine: Vec<ClaimResult> = mine.filter(|claim| claim.attempt > 0).cloned().collect();
-    let items = items(&mine);
-    let open = items.iter().find(|item| item.status != Status::Pass)?;
+    let tried = results.iter().filter(|claim| claim.attempt > 0);
+    let tried: Vec<ClaimResult> = tried.cloned().collect();
+    let open = left_open(gesture, &tried).into_iter().next()?;
     Some(match open.status {
-        Status::NotPossible => open.why.clone(),
+        Status::NotPossible => open.why,
         _ => "見られなかった".to_owned(),
     })
 }

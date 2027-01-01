@@ -1,0 +1,271 @@
+//! Rounds of a cycle that do not end by themselves: a key that iPadOS keeps, a control
+//! that does nothing, a hand that takes its time. The rest of the cycle goes on.
+mod support;
+
+use serde_json::{Value, json};
+use support::{Tape, tape};
+use yebisu_check::{
+    catalog::Catalog,
+    checks::Verdict,
+    event::{Button, Cells, Event, KeyPhase, Pointer, TouchPhase},
+    session::{Session, Standing, Unsettled},
+};
+
+fn session(gesture: Value) -> Session {
+    let mut gesture = gesture;
+    gesture["id"] = json!("g");
+    gesture["stage"] = json!("s");
+    gesture["title"] = json!("g");
+    gesture["steps"] = json!(["."]);
+    gesture["seconds"] = json!(30);
+    let catalog = json!({"id": "c", "stages": [{"id": "s", "title": "s", "setup": []}],
+        "gestures": [gesture]});
+    let catalog = Catalog::parse(&catalog.to_string()).unwrap_or_else(|error| panic!("{error}"));
+    Session::new(catalog, 0)
+}
+
+fn feed(session: &mut Session, tape: Tape) {
+    let from = session.ms();
+    for event in tape.events {
+        if !matches!(event.event, Event::Gesture { .. }) {
+            session.push(event.event, from + event.ms);
+        }
+    }
+}
+
+/// The app's polls for so long.
+fn polls(session: &mut Session, ms: u64) {
+    let end = session.ms() + ms;
+    while session.ms() < end {
+        let now = session.ms() + 33;
+        let turned = session.turn_cycle(true, now);
+        assert!(turned.acts.is_empty(), "{turned:?}");
+    }
+}
+
+fn sign(session: &Session) -> Option<(String, usize)> {
+    let asked = session.asked_round().filter(|asked| asked.ready);
+    asked.map(|asked| (asked.sign, asked.left))
+}
+
+fn asks(sign: &str, left: usize) -> Option<(String, usize)> {
+    Some((sign.to_owned(), left))
+}
+
+fn verdicts(session: &Session) -> Vec<&'static str> {
+    let claims = session.progress().into_iter();
+    let verdict = claims.map(|claim| match claim.verdict {
+        Verdict::Pass => "pass",
+        Verdict::Fail { .. } => "fail",
+        Verdict::Pending | Verdict::Undecided { .. } => "open",
+    });
+    verdict.collect()
+}
+
+fn keys() -> Value {
+    let claim = |key: &str| {
+        json!({"items": [format!("i/{key}")], "say": "x", "source": "hand",
+            "checks": [{"check": "key_cycle", "press": key}]})
+    };
+    json!({"cycle": {"host": "h1", "keys": [
+            {"press": "up", "gives": [{"input": "<up>"}]},
+            {"press": "cmd-c", "gives": [{"copies": "abc"}]},
+            {"press": "down", "gives": [{"input": "<down>"}]}]},
+        "claims": [claim("up"), claim("cmd-c"), claim("down")]})
+}
+
+fn arrow(session: &mut Session, key: &str) {
+    feed(session, tape().presses(key));
+}
+
+/// A key that iPadOS keeps for itself leaves no trace. The owner says so, the card goes
+/// on with the others and asks for it once more; then the rest counts.
+#[test]
+fn a_key_that_ipados_keeps_costs_no_other_key() {
+    let mut session = session(keys());
+    polls(&mut session, 100);
+    arrow(&mut session, "up");
+    polls(&mut session, 100);
+    assert_eq!(sign(&session), asks("⌘C", 2));
+    polls(&mut session, 9000);
+    assert_eq!(sign(&session), asks("⌘C", 2), "nobody said anything");
+    session.nothing_happened(session.ms() + 10);
+    let standing = session.standing();
+    assert_eq!(session.unsettled(&standing), None, "the card asks on");
+    polls(&mut session, 100);
+    assert_eq!(sign(&session), asks("↓", 2));
+    arrow(&mut session, "down");
+    polls(&mut session, 100);
+    assert_eq!(sign(&session), asks("⌘C", 1), "it comes once more");
+    let mut pressed = Session::resume(
+        session.catalog().clone(),
+        session.saved().unwrap_or_else(|| panic!("running")),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    session.nothing_happened(session.ms() + 10);
+    polls(&mut session, 2000);
+    assert_eq!(session.asked_round(), None);
+    assert_eq!(verdicts(&session), ["pass", "open", "pass"]);
+    let standing = session.standing();
+    assert_eq!(standing, Standing::Open);
+    assert_eq!(session.unsettled(&standing), Some(Unsettled::Rounds));
+    // The second time it came through.
+    let copied = tape().wait(90).down("cmd-c").clipboard(2, "abc").up("cmd-c");
+    feed(&mut pressed, copied);
+    polls(&mut pressed, 100);
+    assert_eq!(verdicts(&pressed), ["pass", "pass", "pass"]);
+    assert_eq!(pressed.unsettled(&Standing::Open), None);
+}
+
+/// The press is in the record, and yebisu did nothing: it has failed, and is no key that
+/// iPadOS kept.
+#[test]
+fn a_key_that_gives_nothing_has_failed_and_the_rest_goes_on() {
+    let mut session = session(keys());
+    polls(&mut session, 100);
+    arrow(&mut session, "up");
+    polls(&mut session, 100);
+    feed(&mut session, tape().wait(90).down("cmd-c").up("cmd-c"));
+    session.nothing_happened(session.ms() + 300);
+    polls(&mut session, 2000);
+    assert_eq!(sign(&session), asks("↓", 1));
+    arrow(&mut session, "down");
+    polls(&mut session, 100);
+    assert_eq!(session.asked_round(), None);
+    assert_eq!(verdicts(&session), ["pass", "fail", "pass"]);
+}
+
+const TEXT: &str = "abc def";
+
+/// Two texts to be selected and copied.
+fn texts() -> Value {
+    let target = |name: &str, to: u16| {
+        json!({"name": name, "by": "trackpad", "block": TEXT, "from": {"column": 0},
+            "to": {"column": to}, "ends": {"is": "menu", "name": "edit_bar", "picked": "copy"}})
+    };
+    let claim = |name: &str| {
+        json!({"items": [format!("i/{name}")], "say": "x", "source": "hand", "checks": [
+            {"check": "in_round", "round": name, "checks": [
+                {"check": "selects", "pointer": "trackpad", "block": TEXT, "clipboard": "lines"}]}]})
+    };
+    json!({"cycle": {"host": "h1", "targets": [target("short", 2), target("long", 6)]},
+        "claims": [claim("short"), claim("long")]})
+}
+
+fn drag(tape: Tape, to: u16, selects: bool) -> Tape {
+    let pad = Pointer::Trackpad;
+    let tape = tape
+        .on_cell(pad, TouchPhase::Began, 4, 10)
+        .on_cell(pad, TouchPhase::Moved, 4, 10 + to);
+    let tape = if selects {
+        let text = TEXT.chars().take(usize::from(to) + 1).collect();
+        tape.add(Event::Selection {
+            text: Some(text),
+            range: true,
+        })
+        .add(Event::Drawn {
+            part: "highlight".into(),
+            field: None,
+            text: None,
+            on: None,
+            rect: Some(support::rect(280.0, 130.0, 80.0, 20.0)),
+            whole: true,
+            covered: false,
+            cells: vec![Cells(4, 10, 10 + to)],
+        })
+    } else {
+        tape
+    };
+    tape.on_cell(pad, TouchPhase::Ended, 4, 10 + to)
+}
+
+fn copies(tape: Tape, text: &str) -> Tape {
+    tape.add(Event::Menu {
+        name: "edit_bar".into(),
+        items: Vec::new(),
+        id: None,
+        picked: Some("copy".into()),
+        ended: Some("picked".into()),
+    })
+    .clipboard(2, text)
+}
+
+fn printed() -> Session {
+    let mut session = session(texts());
+    let block = tape().window(1376.0, 1032.0, 42).prints(TEXT, 4, 10);
+    feed(&mut session, block);
+    polls(&mut session, 100);
+    assert_eq!(sign(&session), asks("a → c", 2));
+    session
+}
+
+/// The owner looks for Copy for longer than yebisu has for its part.
+#[test]
+fn a_hand_that_looks_for_copy_is_no_fault() {
+    let mut session = printed();
+    feed(&mut session, drag(tape(), 2, true));
+    polls(&mut session, 7000);
+    assert_eq!(verdicts(&session), ["open", "open"]);
+    assert_eq!(sign(&session), asks("a → c", 2));
+    feed(&mut session, copies(tape(), "abc"));
+    polls(&mut session, 600);
+    assert_eq!(verdicts(&session), ["pass", "open"]);
+    assert_eq!(sign(&session), asks("a → f", 1));
+}
+
+/// Nothing is highlighted, so there is no Copy either: that has failed, and the card goes
+/// on with the next text.
+#[test]
+fn a_text_that_cannot_be_selected_does_not_hold_the_next_one_up() {
+    let mut session = printed();
+    feed(&mut session, drag(tape(), 2, false));
+    polls(&mut session, 3000);
+    assert_eq!(verdicts(&session), ["open", "open"]);
+    polls(&mut session, 2000);
+    assert_eq!(verdicts(&session), ["fail", "open"]);
+    assert_eq!(sign(&session), asks("a → f", 1));
+    feed(&mut session, drag(tape(), 6, true));
+    feed(&mut session, copies(tape(), TEXT));
+    polls(&mut session, 600);
+    assert_eq!(session.asked_round(), None);
+    assert_eq!(verdicts(&session), ["fail", "pass"]);
+}
+
+/// The text stands out and no Copy comes up: only the owner knows that.
+#[test]
+fn a_copy_that_never_comes_up_is_the_owners_to_say() {
+    let mut session = printed();
+    feed(&mut session, drag(tape(), 2, true));
+    polls(&mut session, 1000);
+    session.nothing_happened(session.ms() + 10);
+    assert_eq!(verdicts(&session), ["fail", "open"]);
+    polls(&mut session, 100);
+    assert_eq!(sign(&session), asks("a → f", 1));
+}
+
+/// The secondary button is no drag, and a hand that only clicked did nothing yet.
+#[test]
+fn a_click_beside_the_text_leaves_the_round_open() {
+    let mut session = printed();
+    let click = [TouchPhase::Began, TouchPhase::Ended];
+    let click = click.into_iter().fold(tape(), |tape, phase| {
+        tape.add(Event::Touch {
+            phase,
+            pointer: Pointer::Trackpad,
+            x: 900.0,
+            y: 500.0,
+            cell: None,
+            button: Some(Button::Secondary),
+            on: None,
+        })
+    });
+    feed(&mut session, click);
+    polls(&mut session, 9000);
+    assert_eq!(verdicts(&session), ["open", "open"]);
+    assert_eq!(sign(&session), asks("a → c", 2));
+    feed(
+        &mut session,
+        tape().wait(60).got_key("up", KeyPhase::Down).wait(10),
+    );
+    assert_eq!(session.standing(), Standing::Open, "nothing has passed yet");
+}

@@ -9,7 +9,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 /// Options by their names in the settings file, and [`KEY_REPORTS`].
 pub type State = BTreeMap<String, Value>;
@@ -185,7 +185,7 @@ fn rest() -> u64 {
 /// One round: a key in a state, a text or a word.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Round<'a> {
-    Press(&'a Key, State),
+    Press(&'a Key, Rc<State>),
     Select(&'a Target),
     Do(&'a Ask),
 }
@@ -219,10 +219,11 @@ impl Cycle {
     }
 
     pub fn rounds(&self) -> Vec<Round<'_>> {
-        let states = self.every_state();
+        // One for all the keys that come in it: every claim asks for the rounds.
+        let states: Vec<Rc<State>> = self.every_state().into_iter().map(Rc::new).collect();
         let presses = self.keys.iter().flat_map(|key| {
             let states = states.iter().filter(|state| holds(state, &key.within));
-            states.map(move |state| Round::Press(key, state.clone()))
+            states.map(move |state| Round::Press(key, Rc::clone(state)))
         });
         presses
             .chain(self.targets.iter().map(Round::Select))

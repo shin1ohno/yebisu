@@ -14,7 +14,7 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 /// A repeat that left before the release may still arrive this long after it.
 const IN_FLIGHT_MS: u64 = 250;
@@ -42,9 +42,28 @@ pub(crate) struct Window {
     pub(crate) to: Option<usize>,
     pub(crate) standing: Standing,
     /// The hand did its motion, whatever came of it.
-    reached: bool,
+    pub(crate) reached: bool,
+    /// The owner said that nothing came of what the hand did.
+    pub(crate) gave_up: bool,
     /// The app may go on to the next round.
     pub(crate) through: bool,
+}
+
+/// The windows of a record as it stood once. Every claim of a cycle asks for them, and
+/// a long one has hundreds.
+#[derive(Debug)]
+pub(crate) struct Told {
+    of: (usize, usize, u64),
+    windows: Vec<Window>,
+}
+
+impl Told {
+    pub(crate) fn new(seen: &Seen<'_>, cycle: &Cycle) -> Self {
+        Self {
+            of: seen.stands_at(),
+            windows: every(seen, cycle),
+        }
+    }
 }
 
 /// One press of a hardware key with what followed it.
@@ -131,7 +150,14 @@ pub(crate) fn missing(seen: &Seen<'_>, cycle: &Cycle, state: &State) -> State {
 }
 
 /// Every time the card asked, in order.
-pub(crate) fn windows(seen: &Seen<'_>, cycle: &Cycle) -> Vec<Window> {
+pub(crate) fn windows<'a>(seen: &Seen<'a>, cycle: &Cycle) -> Cow<'a, [Window]> {
+    match seen.told() {
+        Some(told) if told.of == seen.stands_at() => Cow::Borrowed(&told.windows),
+        _ => Cow::Owned(every(seen, cycle)),
+    }
+}
+
+fn every(seen: &Seen<'_>, cycle: &Cycle) -> Vec<Window> {
     let rounds = cycle.rounds();
     let asked: Vec<(usize, usize)> = seen
         .events
@@ -170,6 +196,7 @@ pub(crate) fn windows(seen: &Seen<'_>, cycle: &Cycle) -> Vec<Window> {
                 to,
                 standing,
                 reached,
+                gave_up: part.events.iter().any(|e| e.event == Event::NothingHappened),
                 through,
             })
         });
@@ -277,9 +304,9 @@ fn pressed(
         .filter(inside)
         .filter(|press| press.chord == wanted)
         .collect();
-    let Some(first) = mine.first() else {
+    if mine.is_empty() {
         return (Standing::Open, false);
-    };
+    }
     let Some(gives) = key.in_state(state) else {
         return (Standing::Spoiled("nobody says what it gives"), false);
     };
@@ -304,7 +331,7 @@ fn pressed(
         }
     }
     if standing == Standing::Clean
-        && let Some(wrong) = beside(part, first, gives, seen.now)
+        && let Some(wrong) = beside(part, &mine, presses, gives, seen.now)
     {
         standing = wrong;
     }
@@ -374,9 +401,22 @@ fn gave(now: u64, press: &Press<'_>, key: &Key, gives: &Gives) -> Standing {
     }
 }
 
-/// What the press did to the pasteboard, when that is not what it has to do.
-fn beside(part: &Seen<'_>, press: &Press<'_>, gives: &Gives, now: u64) -> Option<Standing> {
-    let after = part.events.iter().filter(|e| e.seq > press.down.seq);
+/// What the presses of the key did to the pasteboard, when that is not what each of
+/// them has to do. What another key did behind them is that one's.
+fn beside(
+    part: &Seen<'_>,
+    mine: &[&Press<'_>],
+    presses: &[Press<'_>],
+    gives: &Gives,
+    now: u64,
+) -> Option<Standing> {
+    let press = mine.last()?;
+    let times = mine.len();
+    let of_mine = |seq: u64| {
+        let by = presses.iter().rev().find(|press| press.down.seq < seq);
+        by.is_some_and(|by| mine.iter().any(|press| press.down.seq == by.down.seq))
+    };
+    let after = part.events.iter().filter(|event| of_mine(event.seq));
     let mut copied = Vec::new();
     let mut read = Vec::new();
     for event in after {
@@ -407,28 +447,32 @@ fn beside(part: &Seen<'_>, press: &Press<'_>, gives: &Gives, now: u64) -> Option
         (None, [(seq, text), ..]) => {
             return wrong(format!("{chord} copied {text:?}"), vec![*seq]);
         }
-        (Some(_), []) if waits => return Some(Standing::Open),
-        (Some(_), []) => {
-            return wrong(format!("{chord} copied nothing"), vec![press.down.seq]);
+        (Some(_), all) if all.len() < times && waits => return Some(Standing::Open),
+        (Some(_), all) if all.len() != times => {
+            let at = std::iter::once(press.down.seq).chain(all.iter().map(|(seq, _)| *seq));
+            return wrong(
+                match all.len() {
+                    0 => format!("{chord} copied nothing"),
+                    copies => format!("{chord} copied {copies} times, pressed {times} times"),
+                },
+                at.collect(),
+            );
         }
-        (Some(wanted), [(seq, text)]) => {
-            let same = text.is_some_and(|text| selects::trimmed(text) == selects::trimmed(wanted));
-            if !same {
+        (Some(wanted), all) => {
+            let same = |text: &str| selects::trimmed(text) == selects::trimmed(wanted);
+            let other = all.iter().find(|(_, text)| !text.is_some_and(same));
+            if let Some((seq, text)) = other {
                 return wrong(
                     format!("{chord} copied {text:?}, wanted {wanted:?}"),
                     vec![*seq],
                 );
             }
         }
-        (Some(_), all) => {
-            let at = all.iter().map(|(seq, _)| *seq).collect();
-            return wrong(format!("{chord} copied {} times", all.len()), at);
-        }
     }
     match (gives.reads, read.first()) {
         (Some(false), Some(_)) => wrong(format!("{chord} read the pasteboard"), read),
-        (Some(true), None) if waits => Some(Standing::Open),
-        (Some(true), None) => wrong(
+        (Some(true), _) if read.len() < times && waits => Some(Standing::Open),
+        (Some(true), _) if read.len() < times => wrong(
             format!("{chord} did not read the pasteboard"),
             vec![press.down.seq],
         ),
@@ -656,7 +700,7 @@ pub(super) fn in_round(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Verdict
 }
 
 /// What is missing. The hand that went from mark to mark and finds no Copy to press
-/// did its part.
+/// did its part, once the owner says so: until then it may still be on its way there.
 pub(super) fn lack(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Lack {
     let (part, ended) = match part(seen, name) {
         Some(part) => (part, true),
@@ -665,12 +709,22 @@ pub(super) fn lack(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Lack {
             None => return Lack::Hand,
         },
     };
+    let last = seen.events.last().map(|last| &last.event);
+    let on_its_way = !ended && last != Some(&Event::NothingHappened);
     let part = part.closed();
-    let pending = checks
-        .iter()
-        .filter(|check| check.judge(&part) == Verdict::Pending);
+    let checks = checks.iter().map(|check| match check {
+        Check::Selects { pointer, block, .. } if on_its_way => Cow::Owned(Check::Selects {
+            pointer: *pointer,
+            block: block.clone(),
+            clipboard: None,
+        }),
+        check => Cow::Borrowed(check),
+    });
+    let pending: Vec<Cow<'_, Check>> = checks
+        .filter(|check| check.judge(&part) == Verdict::Pending)
+        .collect();
     let mut found = Lack::Unknown;
-    for lack in pending.map(|check| check.lack(&part)) {
+    for lack in pending.iter().map(|check| check.lack(&part)) {
         match lack {
             Lack::Hand if ended => return Lack::Hand,
             Lack::Effect(_) if found == Lack::Unknown => found = lack,
@@ -684,7 +738,8 @@ pub(super) fn lack(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Lack {
 fn reached<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
     let cycle = seen.cycle()?;
     let rounds = cycle.rounds();
-    let last = windows(seen, cycle).pop()?;
+    let windows = windows(seen, cycle);
+    let last = windows.last()?;
     let named = rounds.get(last.step)?.name() == name;
     (named && last.reached).then(|| seen.part(last.from, last.to))
 }
@@ -732,7 +787,7 @@ pub(super) fn notes(seen: &Seen<'_>) -> Option<Value> {
     let rounds = cycle.rounds();
     let presses = presses(seen, cycle, &rounds);
     let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for window in windows(seen, cycle) {
+    for window in windows(seen, cycle).iter() {
         let Some(Round::Press(key, _)) = rounds.get(window.step) else {
             continue;
         };

@@ -2,12 +2,12 @@
 use crate::{
     Error, Result,
     catalog::{Act, Catalog, Claim, Gesture, Hint, Question, Source},
-    checks::{Check, Moment, Note, Seen, Verdict, is_asked, stream},
+    checks::{Check, Moment, Note, Seen, Verdict, cycle::Told, is_asked, stream},
     event::{Event, Received, Stamped},
     result::{ClaimResult, Status, not_reached},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{cell::OnceCell, collections::BTreeSet};
 
 mod away;
 mod back;
@@ -116,6 +116,8 @@ pub struct Session {
     /// The round of a cycle that the app sets up now, and since when. Not saved: after
     /// a relaunch it is set up anew.
     arranging: Option<(usize, u64)>,
+    /// The rounds of a cycle as the record stands, until that or the time changes.
+    told: OnceCell<Told>,
     /// Not saved: the practice hosts end with the process, and what they had
     /// under way with them.
     closed: Option<Closed>,
@@ -140,6 +142,7 @@ impl Session {
             results: Vec::new(),
             kept: Vec::new(),
             arranging: None,
+            told: OnceCell::new(),
             closed: None,
         };
         session.begin();
@@ -176,6 +179,7 @@ impl Session {
             results: saved.results,
             kept: saved.kept,
             arranging: None,
+            told: OnceCell::new(),
             closed: None,
         })
     }
@@ -236,7 +240,7 @@ impl Session {
     /// that just ended: it fails that one's claims, which adds results, and
     /// leaves the running gesture alone.
     pub fn push(&mut self, event: Event, ms: u64) -> Stamped {
-        self.ms = self.ms.max(ms);
+        self.clock(ms);
         self.pace.arrive(self.ms);
         let stamped = Stamped {
             ms: self.ms,
@@ -286,7 +290,7 @@ impl Session {
 
     /// What the practice hosts have to do now. Each cue fires once an attempt.
     pub fn due(&mut self, ms: u64) -> Vec<Act> {
-        self.ms = self.ms.max(ms);
+        self.clock(ms);
         let Some(gesture) = self.gesture() else {
             return Vec::new();
         };
@@ -348,11 +352,19 @@ impl Session {
 
     fn seen<'a>(&'a self, gesture: &'a Gesture) -> Seen<'a> {
         let end = self.void.unwrap_or(self.record.len());
-        Seen::new(&self.record[..end], self.start)
+        let seen = Seen::new(&self.record[..end], self.start)
             .at(self.ms)
             .of(&gesture.questions, gesture.quiet())
             .after(&self.kept)
-            .in_cycle(gesture.cycle.as_ref())
+            .in_cycle(gesture.cycle.as_ref());
+        let cycle = gesture.cycle.as_ref();
+        seen.with_rounds(cycle.map(|cycle| self.told.get_or_init(|| Told::new(&seen, cycle))))
+    }
+
+    /// The time it is by the caller's clock.
+    fn clock(&mut self, ms: u64) {
+        self.ms = self.ms.max(ms);
+        self.told.take();
     }
 
     /// Whether what the running stage waits for is so by now.
@@ -506,7 +518,7 @@ impl Session {
     /// Closes a settled gesture once nothing happened for its quiet time, and
     /// one that runs alone also when it did not pass.
     pub fn tick(&mut self, ms: u64) -> bool {
-        self.ms = self.ms.max(ms);
+        self.clock(ms);
         let quiet = self.gesture().map_or(0, Gesture::quiet);
         let over = self.standing() == Standing::Settled || self.is_over_alone();
         if !over || self.ms < self.touched + quiet {
@@ -598,6 +610,7 @@ impl Session {
     /// more; a claim that failed in the owner's turn (`turn`) before this
     /// stays failed.
     pub fn void(&mut self, turn: bool) {
+        self.told.take();
         self.void = Some(if turn { self.record.len() } else { self.start });
     }
 
@@ -668,6 +681,7 @@ impl Session {
     /// facts.
     fn begin_keeping(&mut self, keep: fn(&Event) -> bool) {
         self.cued.clear();
+        self.told.take();
         self.arranging = None;
         self.void = None;
         let kept: Vec<Stamped> = self.record[self.start..]

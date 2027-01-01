@@ -8,7 +8,7 @@ use yebisu_check::{
     catalog::{Act, Catalog},
     checks::Verdict,
     event::{Event, KeyPhase, LinkState, Placement},
-    result::{Status, items},
+    result::{Status, items, left_open},
     session::{Session, Standing, signs},
 };
 
@@ -733,6 +733,30 @@ fn a_gesture_can_stand_for_another() {
     ] {
         assert_eq!(play(second, first), status, "{second:?} {first:?}");
     }
+    // What the page of the session offers to do again.
+    let open = |second: &str, first: &str| {
+        let mut session = Session::new(catalog(gestures.clone()), 0);
+        for typed in [second, first] {
+            if !typed.is_empty() {
+                feed(&mut session, tape().wait(100).types(typed));
+            }
+            session.close(None);
+        }
+        let open = |id: &str| !left_open(id, session.results()).is_empty();
+        (open("second"), open("first"))
+    };
+    for (second, first, left) in [
+        ("a", "", (false, false)),
+        ("", "a", (false, false)),
+        ("", "", (false, true)),
+    ] {
+        assert_eq!(open(second, first), left, "{second:?} {first:?}");
+    }
+    // The one that stands in is over, and the session stopped before the other.
+    let mut half = Session::new(catalog(gestures.clone()), 0);
+    half.close(None);
+    assert_eq!(items(half.results())[0].status, Status::NotObserved);
+    assert!(left_open("second", half.results()).is_empty());
     let strange = json!([gesture("second", json!("other"))]);
     assert!(parse(strange).is_err());
 }
