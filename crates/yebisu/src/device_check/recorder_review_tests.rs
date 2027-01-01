@@ -291,7 +291,7 @@ fn a_native_view_beyond_the_window_is_not_to_be_seen(cx: &mut TestAppContext) {
             h: 48.0,
         };
         let key = NativeKey {
-            id: "ctrl".into(),
+            id: "key-bar-ctrl".into(),
             on: false,
             place: Rect { w: 60.0, ..row },
         };
@@ -376,4 +376,45 @@ fn the_menu_of_a_tab_has_its_entries_and_an_end(cx: &mut TestAppContext) {
             (vec![], some("close"), some("picked")),
         ]
     );
+}
+
+/// A key has one name, whoever draws it. The row names its keys for UI tests, and
+/// UIKit its own views inside them after the symbol they show.
+#[gpui::test]
+fn a_key_of_uikits_row_is_named_as_one_of_yebisus(cx: &mut TestAppContext) {
+    use crate::shell::key_band::{bar::bar_id, keys::ALL};
+    let mut rig = Rig::new(cx, &h1());
+    rig.events();
+    let place = Rect {
+        x: 0.0,
+        y: 640.0,
+        w: 1200.0,
+        h: 48.0,
+    };
+    let ids = ALL.iter().map(bar_id).chain(["chevron.down".to_owned()]);
+    let keys = ids.map(|id| NativeKey {
+        id,
+        on: false,
+        place,
+    });
+    pretend::uikit(Some(Sample {
+        key_row: Some((place, keys.collect())),
+        ..Sample::default()
+    }));
+    let window = rig.cx.update(|window, _| window.window_handle());
+    native::look(window, true);
+    with(|state| state.settle_parts(tap::now()));
+    pretend::uikit(None);
+    let mut named: Vec<String> = rig
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Drawn { part, .. } => part.strip_prefix("key_row:").map(str::to_owned),
+            _ => None,
+        })
+        .collect();
+    named.sort();
+    let mut wanted: Vec<String> = ALL.iter().map(|key| key.name.to_owned()).collect();
+    wanted.sort();
+    assert_eq!(named, wanted);
 }

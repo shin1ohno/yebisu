@@ -521,7 +521,7 @@ fn native_views_are_recorded_where_uikit_has_them(cx: &mut TestAppContext) {
         h,
     };
     let key = |on| NativeKey {
-        id: "ctrl".into(),
+        id: "key-bar-ctrl".into(),
         on,
         place: Rect {
             w: 60.0,

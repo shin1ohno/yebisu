@@ -52,9 +52,12 @@ pub(crate) struct Sample {
     pub(crate) pointer: Option<bool>,
     pub(crate) search: Option<NativeField>,
     pub(crate) inline: Option<NativeField>,
-    /// The key row, with its keys.
+    /// The key row, with its views that have an identifier.
     pub(crate) key_row: Option<(Rect, Vec<NativeKey>)>,
 }
+
+/// What the identifier of a key begins with (`key_band::bar::bar_id`).
+const KEYS: &str = "key-bar-";
 
 /// yebisu's name for the class of a view.
 pub(super) fn named(class: &str) -> &'static str {
@@ -120,7 +123,12 @@ impl State {
         }
         if let Some((row, keys)) = &sample.key_row {
             for key in keys {
-                let name = format!("key_row:{}", key.id);
+                // UIKit's own views inside a key have names too, such as the
+                // one of the symbol they show.
+                let Some(name) = key.id.strip_prefix(KEYS) else {
+                    continue;
+                };
+                let name = format!("key_row:{name}");
                 found.push((name, parts::words::none(), Some(key.on), key.place));
             }
             found.push(("key_row".to_owned(), parts::words::none(), None, *row));
