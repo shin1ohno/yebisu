@@ -9,8 +9,14 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod back;
 mod carry;
+mod pace;
+mod unsettled;
+pub use back::After;
 use carry::{early, state_of, stray, texts_of};
+pub use pace::Pace;
+pub use unsettled::Unsettled;
 
 /// A claim while its gesture runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +24,8 @@ pub struct ClaimProgress {
     pub say: String,
     pub source: Source,
     pub verdict: Verdict,
+    /// What a claim that passed wrote down.
+    pub notes: Vec<Note>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +56,14 @@ pub struct Saved {
     /// The cues that fired already; they do not fire again after a relaunch.
     #[serde(default)]
     pub cued: BTreeSet<usize>,
+    /// The app could not do its part: see [`Session::void`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub void: Option<usize>,
+    /// Where the session goes on after a gesture that it went back to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<After>,
+    #[serde(default)]
+    pub pace: Pace,
 }
 
 /// The attempt that ended last, for input that arrives after its end.
@@ -80,6 +96,8 @@ pub struct Session {
     /// Set by [`Session::void`]: only the record before it can still fail a
     /// claim, and nothing passes one.
     void: Option<usize>,
+    after: Option<After>,
+    pace: Pace,
     results: Vec<ClaimResult>,
     /// Not saved: the practice hosts end with the process, and what they had
     /// under way with them.
@@ -99,6 +117,8 @@ impl Session {
             touched: ms,
             cued: BTreeSet::new(),
             void: None,
+            after: None,
+            pace: Pace::default(),
             results: Vec::new(),
             closed: None,
         };
@@ -128,7 +148,9 @@ impl Session {
             ms: saved.ms,
             touched: saved.ms,
             cued: saved.cued,
-            void: None,
+            void: saved.void,
+            after: saved.after,
+            pace: saved.pace,
             results: saved.results,
             closed: None,
         })
@@ -145,6 +167,9 @@ impl Session {
             record: self.record.clone(),
             start: self.start,
             cued: self.cued.clone(),
+            void: self.void,
+            after: self.after.clone(),
+            pace: self.pace,
         })
     }
 
@@ -169,14 +194,6 @@ impl Session {
     pub fn results(&self) -> &[ClaimResult] {
         &self.results
     }
-    /// Planned seconds still ahead, the running gesture included.
-    pub fn seconds_left(&self) -> u32 {
-        self.catalog.gestures[self.index.min(self.catalog.gestures.len())..]
-            .iter()
-            .map(|gesture| gesture.seconds)
-            .sum()
-    }
-
     /// The event the running gesture began with. `new`, `again`, `close` and a
     /// `tick` that closed one record it themselves, so the caller writes it to
     /// the file after each of them: the file has no gaps (`parse_record`).
@@ -194,6 +211,7 @@ impl Session {
     /// leaves the running gesture alone.
     pub fn push(&mut self, event: Event, ms: u64) -> Stamped {
         self.ms = self.ms.max(ms);
+        self.pace.arrive(self.ms);
         let stamped = Stamped {
             ms: self.ms,
             seq: self.next_seq,
@@ -319,6 +337,7 @@ impl Session {
                 say: claim.say.clone(),
                 source: claim.source,
                 verdict: claim.judge(&seen, gesture.settle_ms),
+                notes: Vec::new(),
             })
             .collect();
         if let Some(stray) = stray(gesture, &seen) {
@@ -341,6 +360,12 @@ impl Session {
                 if claim.verdict == Verdict::Pass {
                     claim.verdict = Verdict::Pending;
                 }
+            }
+        }
+        // What was written down counts only with the claim.
+        for (progress, claim) in claims.iter_mut().zip(&gesture.claims) {
+            if progress.verdict == Verdict::Pass {
+                progress.notes = claim.notes(&seen);
             }
         }
         claims
@@ -384,8 +409,11 @@ impl Session {
         }
         let open = impossible.map_or((Status::NotObserved, ""), |why| (Status::NotPossible, why));
         self.settle(open);
-        self.index += 1;
-        self.attempt = 1;
+        match self.gesture().map(|gesture| gesture.seconds) {
+            Some(planned) if impossible.is_none() => self.pace.done(planned, self.ms),
+            _ => self.pace.leave(),
+        }
+        self.go_on();
         self.begin();
         if self.gesture().is_none() {
             self.note_the_rest();
@@ -399,6 +427,7 @@ impl Session {
             return;
         }
         self.settle((Status::NotObserved, ""));
+        self.after = None;
         self.index = self.catalog.gestures.len();
         self.attempt = 1;
         self.begin();
@@ -454,21 +483,13 @@ impl Session {
         let Some(gesture) = self.catalog.gestures.get(self.index) else {
             return;
         };
-        let notes: Vec<Vec<Note>> = {
-            let seen = self.seen(gesture);
-            gesture
-                .claims
-                .iter()
-                .map(|claim| claim.notes(&seen))
-                .collect()
-        };
         let events = &self.record[self.start..];
         let range = (
             events.first().map_or(0, |event| event.seq),
             events.last().map_or(0, |event| event.seq),
         );
         let mut passed = Vec::new();
-        for ((claim, progress), notes) in gesture.claims.iter().zip(progress).zip(notes) {
+        for (claim, progress) in gesture.claims.iter().zip(progress) {
             let (status, why, at) = match progress.verdict {
                 Verdict::Pass => (Status::Pass, String::new(), Vec::new()),
                 Verdict::Fail { why, at } => (Status::Fail, why, at),
@@ -488,12 +509,7 @@ impl Session {
                 at,
                 events: range,
                 ms: self.ms,
-                // What was written down counts only with the claim.
-                notes: if status == Status::Pass {
-                    notes
-                } else {
-                    Vec::new()
-                },
+                notes: progress.notes,
             };
             if status == Status::Pass && claim.checks.iter().any(Check::reads_input) {
                 passed.push(result.clone());
@@ -525,6 +541,9 @@ impl Session {
         self.record.sort_by_key(|stamped| stamped.seq);
         self.start = self.record.len();
         self.touched = self.ms;
+        if self.gesture().is_some() {
+            self.pace.arrive(self.ms);
+        }
         if let Some(gesture) = self.catalog.gestures.get(self.index) {
             let event = Event::Gesture {
                 id: gesture.id.clone(),

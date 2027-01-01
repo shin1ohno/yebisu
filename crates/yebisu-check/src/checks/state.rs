@@ -250,9 +250,14 @@ pub(crate) fn is_asked(seen: &Seen<'_>, question: &Question) -> bool {
     asked(seen, question).is_some_and(|(_, end)| end.is_none())
 }
 
+/// Whether its moment has passed.
+pub(crate) fn is_over(seen: &Seen<'_>, question: &Question) -> bool {
+    asked(seen, question).is_some_and(|(_, end)| end.is_some())
+}
+
 /// The owner's last answer that counts: given while the question was asked, for
 /// the last time it was.
-pub(super) fn answered<'a>(seen: &Seen<'a>, question: &str) -> Option<&'a Stamped> {
+pub(crate) fn answered<'a>(seen: &Seen<'a>, question: &str) -> Option<&'a Stamped> {
     let all = seen.whole_gesture();
     let (from, to) = match seen.question(question) {
         Some(question) => asked(&all, question)?,

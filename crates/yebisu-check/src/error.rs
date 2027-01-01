@@ -17,6 +17,8 @@ pub enum Error {
     NotAsked(String),
     #[error("question {question} has no choice {choice}")]
     UnknownChoice { question: String, choice: String },
+    #[error("gesture {0} was not done yet")]
+    NotBehind(String),
     #[error("the saved session belongs to catalog {found}, not {expected}")]
     OtherCatalog { expected: String, found: String },
 }
