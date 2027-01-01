@@ -112,6 +112,7 @@ KINDS = {
     'switch-source': '入力言語の切替',
     'terminal-tap': '端末をタップ',
     'text-changed-told': 'UIKit が変更を知る',
+    'word-again': '確定した単語がもう一度届く',
     # keep-sorted end
 }
 SYMPTOMS = {'dead': 'どこにも打てない', 'misrouted': '別の場所に届く', 'lost': '消える', 'doubled': '二重になる', 'wrong-key': '違うキーになる', 'other': 'その他'}
