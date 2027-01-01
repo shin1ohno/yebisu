@@ -328,3 +328,21 @@ fn a_host_that_does_not_count_the_device_yet_says_so_first() {
     // A device that counts must not hear this.
     assert!(has(&judged(true), "wrong_reason"));
 }
+
+/// Step 3 of the contract: the same number with other signed bytes is `malformed`.
+/// Whether the first one counts when it reached no host is left open.
+#[test]
+fn a_number_that_reached_no_host_may_be_used_up() {
+    let mut evidence = recorded("number-used");
+    let result = |press: &str| {
+        let mut attempts = evidence.attempts.iter();
+        let attempt = attempts.find(|attempt| attempt.press == press).unwrap();
+        attempt.verdict.as_ref().unwrap().result.clone()
+    };
+    assert_eq!(result("p3"), "host_unreachable");
+    assert_eq!(result("p5"), "malformed");
+    // Without the first one nothing explains the second.
+    evidence.attempts.retain(|attempt| attempt.press != "p3");
+    let findings = judge(&evidence).findings;
+    assert!(findings.iter().any(|f| f.code == "refused_open"));
+}

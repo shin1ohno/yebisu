@@ -309,12 +309,14 @@ fn expect_authorised(evidence: &Evidence, attempt: &Attempt) -> Expected {
         );
     }
     // Two answers with one number at the same moment: either may be first. And
-    // nobody knows whether one without a reply was decided.
+    // nobody knows whether one without a reply was decided. One that reached no host
+    // was not, but the hub may have kept its number.
     let twin = evidence.attempts.iter().any(|other| {
         has_same_number(other, attempt)
             && !is_same_press(other, attempt)
             && !attempt.span.before(other.span)
-            && (other.span.overlaps(attempt.span) || result(other).is_empty())
+            && (other.span.overlaps(attempt.span)
+                || matches!(result(other), "" | "host_unreachable"))
     });
     let expected = decided(evidence, attempt);
     if twin {
