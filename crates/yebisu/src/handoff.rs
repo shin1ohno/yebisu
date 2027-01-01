@@ -11,6 +11,7 @@ use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 #[path = "handoff_cells.rs"]
 pub(crate) mod cells;
+mod picture;
 
 pub(crate) const CORE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const TEXT_LIMIT: usize = 2 * 1024 * 1024;
@@ -315,6 +316,9 @@ pub(crate) fn prepare(payload: Payload, limit: usize) -> crate::Result<Prepared>
         Payload::Image(bytes) => {
             if bytes.len() > IMAGE_LIMIT {
                 return Err(fail("image exceeds 128 MiB"));
+            }
+            if image::guess_format(&bytes).is_ok_and(|kind| !picture::is_whole(&bytes, kind)) {
+                return Err(fail("image decode"));
             }
             let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
                 .with_guessed_format()
