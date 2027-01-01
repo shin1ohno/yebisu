@@ -13,6 +13,13 @@ ci_smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ci_smoke)
 
 
+def setUpModule():
+    """What a run keeps of itself is checked in scripts/tests/test_crash_reports.py."""
+    keep = patch.object(ci_smoke.crash_reports, 'keep')
+    keep.start()
+    unittest.addModuleCleanup(keep.stop)
+
+
 class CISmokeTests(unittest.TestCase):
     def devices(self):
         # Shape from simctl list --json devices available on Xcode 26.

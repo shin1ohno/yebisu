@@ -5,12 +5,18 @@ report in the host's ~/Library/Logs/DiagnosticReports (the report's header says
 "platform":7). The hosted runner discards that directory with the VM, so the
 suite copies every report newer than its own start into the uploaded evidence.
 A crash of the Mac's own unit tests (scripts/explain-mac-tests.py) leaves one too.
+
+A launch that leaves no process leaves no report either (issue #301: XCTest waited
+124 s for a process ID). What the Simulator said of the app then is in its own log,
+which goes with the Simulator, so a failed run keeps that as well.
 """
 import json
 from pathlib import Path
 import shutil
+import subprocess
 
 REPORTS = Path.home() / "Library" / "Logs" / "DiagnosticReports"
+BUNDLE_ID = "com.shin1ohno.yebisu"
 
 
 def copy_since(since, destination, source=REPORTS):
@@ -32,6 +38,34 @@ def copy_since(since, destination, source=REPORTS):
         except OSError as error:
             copied.append(f"{report.name} (skipped: {error.strerror or error})")
     return copied
+
+
+def keep_log(device, destination, minutes=10, limit=120):
+    """Write what the Simulator `device` logged about the app in the last `minutes` into
+    destination/simulator.log. Returns a line that says what was kept; never raises, so a
+    failed check keeps its own error."""
+    command = ["xcrun", "simctl", "spawn", device, "log", "show", "--last", f"{minutes}m", "--style", "compact",
+               "--predicate", f'eventMessage CONTAINS "{BUNDLE_ID}"']
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+        log = destination / "simulator.log"
+        with log.open("wb") as output:
+            result = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, timeout=limit, check=False)
+        return f"{log.name} {log.stat().st_size} bytes, exit {result.returncode}"
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"no simulator log: {type(error).__name__}: {error}"
+
+
+def keep(name, device, since, destination, failed, source=REPORTS):
+    """The evidence of one Simulator run: every crash report since its start, with the crashed
+    thread of the app's own in the job log, and after a failure the Simulator's log too."""
+    copied = copy_since(since, destination, source)
+    print(name, "crash reports", len(copied), *copied, flush=True)
+    for report in copied:
+        if report.startswith("yebisu") and report.endswith(".ips"):
+            print(f"{name} crash of the app, {report}:", *crashed_thread(destination / report), sep="\n", flush=True)
+    if failed:
+        print(name, keep_log(device, destination), flush=True)
 
 
 def crashed_thread(report):

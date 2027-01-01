@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE_ID = "com.shin1ohno.yebisu"
@@ -63,11 +64,14 @@ def main():
     target = ROOT / "target"
     temporary = target / "p12-tmp"
     temporary.mkdir(parents=True, exist_ok=True)
+    started, passed = time.time(), False
     try:
         subprocess.run([sys.executable, "scripts/ios/p12-check.py", "--output", str(target / "p12-evidence")],
                        env={**os.environ, "CARGO_TARGET_DIR": str(target), "TMPDIR": str(temporary),
                             "HERDR_IOS_SIMULATOR": device}, check=True)
+        passed = True
     finally:
+        smoke.crash_reports.keep("P12 CI", device, started, target / "p12-evidence" / "crash-reports", failed=not passed)
         subprocess.run(["xcrun", "simctl", "shutdown", device], check=False)
         subprocess.run(["xcrun", "simctl", "delete", device], check=True)
 

@@ -14,16 +14,23 @@ With --oldest it runs the same smoke check on the oldest installed runtime that
 the app supports (MinimumOSVersion of Info.plist), so a launch that only works
 on the newest iPadOS is seen before a release.
 """
+import importlib.util
 import json
 import os
 from pathlib import Path
 import plistlib
 import subprocess
 import sys
+import time
 
+crash_spec = importlib.util.spec_from_file_location('crash_reports', Path(__file__).with_name('crash_reports.py'))
+crash_reports = importlib.util.module_from_spec(crash_spec)
+crash_spec.loader.exec_module(crash_reports)
 ROOT = Path(__file__).resolve().parents[2]
 # The UDID that a passing `ci-smoke.py --p9` leaves for p12-ci.py in the same job.
 HANDOVER = ROOT / 'target' / 'ci-smoke-simulator.txt'
+# Inside the uploaded simulator-smoke-evidence; its own directory for each of the job's two runs.
+EVIDENCE = ROOT / 'target' / 'ios-smoke'
 
 
 def candidates_of(devices):
@@ -107,6 +114,7 @@ def main(p9=False, oldest=False):
     ).strip()
     print(f'CI SMOKE simulator={device} type={device_type} runtime={runtime}', flush=True)
     passed = False
+    started = time.time()
     try:
         # smoke-check.py builds, boots, installs, launches and calls smoke_oracle.
         # It uses ad-hoc simulator signing and the local P0 screen, with no peer.
@@ -121,6 +129,9 @@ def main(p9=False, oldest=False):
             )
         passed = True
     finally:
+        # Before the Simulator goes: a crash, or a launch that left no process, is explained only here.
+        kept = EVIDENCE / ('crash-reports-oldest' if oldest else 'crash-reports')
+        crash_reports.keep('CI SMOKE', device, started, kept, failed=not passed)
         if passed and hands_over(p9):
             HANDOVER.parent.mkdir(parents=True, exist_ok=True)
             HANDOVER.write_text(device + '\n')

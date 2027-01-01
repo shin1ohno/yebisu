@@ -39,7 +39,8 @@ class OldestRuntimeTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0)
 
         log = io.StringIO()
-        with patch.object(ci_smoke.subprocess, 'check_output', side_effect=check_output), \
+        with patch.object(ci_smoke.crash_reports, 'keep'), \
+                patch.object(ci_smoke.subprocess, 'check_output', side_effect=check_output), \
                 patch.object(ci_smoke.subprocess, 'run', side_effect=run), \
                 patch.object(ci_smoke, 'minimum_version', return_value='26.0'), \
                 contextlib.redirect_stdout(log):
