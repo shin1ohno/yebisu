@@ -255,8 +255,10 @@ impl State {
         place: Bounds<Pixels>,
         clip: &Bounds<Pixels>,
     ) {
-        if key.0.is_empty() {
-            return; // A part of a saved host.
+        // A part of a saved host, or its terminal: where its caret goes tells
+        // how much the owner types there.
+        if key.0.is_empty() || (key.1 == Some(Field::Terminal) && !self.practises()) {
+            return;
         }
         let part = Part {
             text,
@@ -269,9 +271,17 @@ impl State {
         self.parts.painting.push((key, part));
     }
 
+    /// Whether the terminal on the screen is a practice host's.
+    fn practises(&self) -> bool {
+        practice::name(&self.target).is_some()
+    }
+
     /// The coloured cells of the frame, one part for each colour.
     fn gather_fills(&mut self) {
         let mut fills = std::mem::take(&mut self.parts.fills);
+        if !self.practises() {
+            return;
+        }
         fills.sort_by_key(|fill| (fill.part, fill.cells.0, fill.cells.1));
         for fills in fills.chunk_by(|a, b| a.part == b.part) {
             let mut cells: Vec<Cells> = Vec::new();
@@ -456,7 +466,8 @@ pub(crate) fn ends(name: &'static str, content: AnyElement) -> AnyElement {
 }
 
 /// The composition of `field`: the marked part `text` of the glyphs it painted,
-/// which read `all`.
+/// which read `all`. One whose text may not be recorded is left out, as its mark
+/// is: its width would tell how long it is.
 pub(super) fn composition(
     state: &mut State,
     field: Field,
@@ -464,13 +475,10 @@ pub(super) fn composition(
     place: Bounds<Pixels>,
     clip: &Bounds<Pixels>,
 ) {
-    let text = if state.may(field, all) {
-        text
-    } else {
-        WITHHELD
-    };
-    let key = ("composition".into(), Some(field));
-    state.add(key, Some(text.to_owned()), None, place, clip);
+    if state.may(field, all) {
+        let key = ("composition".into(), Some(field));
+        state.add(key, Some(text.to_owned()), None, place, clip);
+    }
 }
 
 /// The caret of `field` is painted at `place`.

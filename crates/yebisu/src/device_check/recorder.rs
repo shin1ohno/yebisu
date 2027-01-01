@@ -25,6 +25,15 @@
 //! On a Mac a chord can wait its turn and arrive after its release; it is then
 //! recorded as software, which proves nothing, rather than as hardware.
 //!
+//! # What was painted
+//!
+//! A cause is recorded in its callback, the picture when its frame is whole:
+//! [`frame_begins`] starts a frame, the parts report while it is painted
+//! ([`part`] and the taps of the painters), and after the draw they are compared
+//! with the frame before (`watch::frame_done`). What UIKit draws itself is read
+//! from its views ([`native`]), and a poll in between records what moved
+//! without a frame ([`pulse`]).
+//!
 //! # Whose text
 //!
 //! [`privacy::may_record`] decides for every event that carries text (rule 5).

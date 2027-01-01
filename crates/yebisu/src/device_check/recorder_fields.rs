@@ -270,6 +270,14 @@ fn palette(app: &Smoke, cx: &App) -> Vec<(String, Value)> {
             "palette.closed_by".into(),
             json!(closed.filter(|_| session.is_none())),
         ));
+        // An error may name the host it is about.
+        let reason = reason.map(|reason| {
+            if state.names_saved(&reason) {
+                WITHHELD.to_owned()
+            } else {
+                reason
+            }
+        });
         facts.push(("palette.reason".into(), json!(reason)));
         facts.push(("palette.rows".into(), json!(rows)));
         facts

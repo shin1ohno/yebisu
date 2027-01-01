@@ -389,10 +389,17 @@ fn a_saved_hosts_parts_are_neither_named_nor_read(cx: &mut TestAppContext) {
         .update(rig.cx, |this, _| this.setup.hosts = vec![REAL.into(), h1()]);
     rig.tape = tap::Tape::start();
     rig.frame();
+    rig.mark("secret", 0..6);
     rig.frame();
+    rig.select_first_word();
     let events = rig.events();
+    for name in ["composition", "caret", "highlight"] {
+        assert!(part(&events, name).is_none(), "{name}: {events:?}");
+    }
     let record = format!("{events:?}");
-    assert!(!record.contains("harbor"), "{record}");
+    for word in ["harbor", "secret"] {
+        assert!(!record.contains(word), "{record}");
+    }
     assert_eq!(said(part(&events, "status_line")), Some(WITHHELD));
     let rows = events.iter().filter_map(|event| match event {
         Event::Drawn { part, .. } if part.starts_with("row:") => Some(part.as_str()),
