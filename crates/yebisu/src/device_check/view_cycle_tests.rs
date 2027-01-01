@@ -352,3 +352,121 @@ fn a_hint_has_a_line_and_a_ring(cx: &mut TestAppContext) {
     });
     assert!(matches!(says, Some(Next::Say(says)) if says.contains("元のメニュー")));
 }
+
+fn asked(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<(String, usize)> {
+    view.update(cx, |this, _| match &this.device_check.card {
+        Some(Card::Step(step)) => match next(step) {
+            Some(Next::Round(round)) => Some((round.sign, round.left)),
+            _ => None,
+        },
+        other => panic!("{other:?}"),
+    })
+}
+
+/// Two keys: what the first one gives is wrong. The card says so and goes on asking,
+/// also on the strip, and the way on that would lose the other key is not there yet.
+#[gpui::test]
+fn a_cycle_goes_on_behind_a_failure(cx: &mut TestAppContext) {
+    let bench = Bench::new("view-failed-round");
+    let mut gesture = cycle();
+    gesture["cycle"]["keys"] = json!([{"press": "up", "gives": [{"input": "<up>"}]},
+        {"press": "down", "gives": [{"input": "<down>"}]}]);
+    let (view, cx, _wire) = begun(&bench, gesture, cx);
+    let asks = |cx: &mut VisualTestContext, sign: &str| {
+        let wanted = Some((sign.to_owned(), if sign == "↑" { 2 } else { 1 }));
+        wait(&view, cx, sign, |this| {
+            matches!(&this.device_check.card, Some(Card::Step(step))
+                if step.round.as_ref().is_some_and(|round| round.ready && round.sign == sign))
+        });
+        draw(&view, cx);
+        assert_eq!(asked(&view, cx), wanted);
+    };
+    asks(cx, "↑");
+    let pressed = |chord: &str, came: &str| {
+        for phase in [KeyPhase::Down, KeyPhase::Up] {
+            let chord = chord.to_owned();
+            tap::record(|| Event::Key {
+                phase,
+                chord,
+                origin: Origin::Hardware,
+                outcome: Outcome::Terminal,
+                usage: None,
+                characters: None,
+            });
+        }
+        let chord = came.to_owned();
+        tap::record(|| Event::Received {
+            at: yebisu_check::event::At {
+                host: "h1".into(),
+                pane: "p1".into(),
+            },
+            what: yebisu_check::event::Received::Key {
+                chord,
+                phase: KeyPhase::Down,
+            },
+            bytes: None,
+            link: None,
+        });
+    };
+    pressed("up", "left");
+    asks(cx, "↓");
+    assert!(cx.debug_bounds("device-check-keep").is_none());
+    assert!(cx.debug_bounds("device-check-nothing").is_some());
+    finger(cx, "device-check-shrink");
+    draw(&view, cx);
+    assert_eq!(bounds(cx, "device-check-pill").size.width, px(STRIP_WIDTH));
+    finger(cx, "device-check-pill");
+    draw(&view, cx);
+    pressed("down", "down");
+    wait(&view, cx, "the end of the cycle", |this| {
+        matches!(&this.device_check.card, Some(Card::Step(step)) if step.round.is_none())
+    });
+    draw(&view, cx);
+    assert!(cx.debug_bounds("device-check-keep").is_some());
+}
+
+/// The controls of a sheet by name: the card lies over none of them, and over the one
+/// that it asks for least of all.
+#[gpui::test]
+fn the_card_leaves_the_control_of_a_round_free(cx: &mut TestAppContext) {
+    let bench = Bench::new("view-controls");
+    let word = |name: &str| {
+        json!({"name": name, "say": name, "hand": {"is": "touched", "on": format!("setting:{name}"), "phase": "ended"},
+            "done": {"is": "drawn", "part": format!("setting:{name}"), "on": true}})
+    };
+    let gesture = json!({"id": "g", "stage": "s", "title": "g", "seconds": 30,
+        "steps": ["カードに出る名前をタップします。"], "prepare": [{"do": "open", "host": "h1"}],
+        "cycle": {"host": "h1", "asks": [word("first"), word("second")]},
+        "claims": [{"items": ["i/1"], "say": "x", "source": "hand", "checks": [
+            {"check": "in_round", "round": "first", "checks": [
+                {"check": "seen", "what": {"is": "screen", "key": "chosen"}, "times": {"at_least": 1}}]}]}]});
+    let (view, cx, _wire) = begun(&bench, gesture, cx);
+    let card = bounds(cx, "device-check-card");
+    let rect = |bounds: Bounds<Pixels>| Rect {
+        x: bounds.left().into(),
+        y: bounds.top().into(),
+        w: bounds.size.width.into(),
+        h: bounds.size.height.into(),
+    };
+    // The first one lies where the card is.
+    drawn("setting:first", Some(rect(card)));
+    draw(&view, cx);
+    let place = |cx: &mut VisualTestContext| {
+        let card = cx.debug_bounds("device-check-card");
+        card.unwrap_or_else(|| bounds(cx, "device-check-pill"))
+    };
+    assert!(!place(cx).intersects(&card), "{:?} over {card:?}", place(cx));
+    // The second one leaves no room beside both. The word stays, off the first.
+    let window = cx.update(|window, _| window.viewport_size());
+    let all = Rect {
+        x: 0.,
+        y: 0.,
+        w: window.width.into(),
+        h: window.height.into(),
+    };
+    drawn("setting:second", Some(all));
+    draw(&view, cx);
+    let strip = bounds(cx, "device-check-pill");
+    assert_eq!(strip.size.width, px(STRIP_WIDTH));
+    assert!(!strip.intersects(&card), "{strip:?} over {card:?}");
+}

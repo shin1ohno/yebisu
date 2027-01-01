@@ -4,7 +4,7 @@ use super::Session;
 use crate::{
     catalog::{
         Act,
-        cycle::{Cycle, KEY_REPORTS, Round, State, holds},
+        cycle::{Ask, Cycle, KEY_REPORTS, Round, State, holds},
     },
     checks::{
         Check, Seen, Verdict,
@@ -237,25 +237,36 @@ impl Session {
         acts
     }
 
+    /// The word that the card asks for now, where the round is one.
+    pub fn asked_word(&self) -> Option<&Ask> {
+        let (step, _) = self.round_now()?;
+        let cycle = self.gesture()?.cycle.as_ref()?;
+        match cycle.rounds().get(step)? {
+            Round::Do(ask) => Some(*ask),
+            Round::Press(..) | Round::Select(_) => None,
+        }
+    }
+
+    /// The round that the card asks for, or that the app sets up, and whether it is
+    /// through with that.
+    fn round_now(&self) -> Option<(usize, bool)> {
+        if let Some((step, _)) = self.arranging {
+            return Some((step, false));
+        }
+        let mut events = self.record[self.start..].iter().rev();
+        let last = events.find_map(|event| match event.event {
+            Event::Round { step, over, .. } => Some((step, over)),
+            _ => None,
+        });
+        last.filter(|(_, over)| !over).map(|(step, _)| (step, true))
+    }
+
     /// What the card asks for now; `None` without a cycle, before it begins and after
     /// its last round.
     pub fn asked_round(&self) -> Option<Asked> {
         let gesture = self.gesture()?;
         let cycle = gesture.cycle.as_ref()?;
-        let last = self.record[self.start..]
-            .iter()
-            .rev()
-            .find_map(|event| match event.event {
-                Event::Round {
-                    step, over: false, ..
-                } => Some(step),
-                Event::Round { over: true, .. } => None,
-                _ => None,
-            });
-        let (step, ready) = match self.arranging {
-            Some((step, _)) => (step, false),
-            None => (last?, true),
-        };
+        let (step, ready) = self.round_now()?;
         let left = self.left(cycle);
         if left == 0 {
             return None;

@@ -158,7 +158,13 @@ pub(super) fn step_card(
             Unsettled::Nothing => {
                 "この操作はまだ記録にありません。手順を見て、もう一度操作してください。"
             }
+            Unsettled::Rounds => {
+                "反応がないと答えたものは、記録にも残っていません。ほかは記録できました。"
+            }
         })),
+        Turn::Failed if step.goes_on_failed() => Some(muted(
+            "違う結果がありました。残りも、下に出るとおりに続けてください。",
+        )),
         Turn::Failed => Some(muted(
             "操作や入力を間違えただけなら、「もう一度」を押します。そうでなければ記録して次へ進みます。あとで「中断」からもやり直せます。",
         )),
@@ -232,6 +238,7 @@ fn step_actions(step: &Step, cx: &mut Context<Smoke>) -> AnyElement {
     );
     if step.turn != Turn::Preparing {
         let look = match step.turn {
+            Turn::Failed if step.goes_on_failed() => Weight::Plain,
             Turn::Failed | Turn::Unsettled(_) | Turn::Broken(_) => Weight::Primary,
             _ => Weight::Plain,
         };
@@ -242,6 +249,8 @@ fn step_actions(step: &Step, cx: &mut Context<Smoke>) -> AnyElement {
         );
     }
     let onward = match step.turn {
+        // The rest would be lost with it.
+        Turn::Failed if step.goes_on_failed() => None,
         Turn::Failed => Some((KEEP, Press::Keep)),
         Turn::Unsettled(_) => Some((UNSEEN, Press::Keep)),
         Turn::Broken(_) => Some((NEXT, Press::Cannot(BROKEN))),
@@ -252,7 +261,8 @@ fn step_actions(step: &Step, cx: &mut Context<Smoke>) -> AnyElement {
             .on_click(pressed(&step.drawn, press, cx))
             .children(qa_ax::mark(ids::CHECK_KEEP, label))
     }));
-    let nothing = (step.turn == Turn::Open && step.hand).then(|| {
+    let open = step.turn == Turn::Open || step.goes_on_failed();
+    let nothing = (open && step.hand).then(|| {
         button("device-check-nothing", NOTHING, Weight::Plain)
             .on_click(pressed(&step.drawn, Press::Nothing, cx))
             .children(qa_ax::mark(ids::CHECK_NOTHING, NOTHING))

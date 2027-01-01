@@ -4,7 +4,7 @@
 use super::{
     acts::{self, Copying, Turn},
     acts_run, auto, recorder,
-    runner_catalog::{marks, opened_hosts, option, parts, set_options},
+    runner_catalog::{marks, opened_hosts, option, parts, set_options, touched},
     store::{self, At, Store},
 };
 use crate::{Error, Result, app::Smoke, settings::Values};
@@ -709,6 +709,18 @@ impl Run {
     /// Where the parts that the running gesture is about are painted, and the texts it
     /// wants touched or selected.
     pub(super) fn looked_at(&self) -> Vec<Rect> {
+        self.places_of(&self.about)
+    }
+
+    /// Of these only what the word of a cycle on the card has the hand touch now.
+    pub(super) fn asked_now(&self) -> Vec<Rect> {
+        match self.session.asked_word() {
+            Some(ask) => self.places_of(&touched(ask)),
+            None => Vec::new(),
+        }
+    }
+
+    fn places_of(&self, names: &BTreeSet<String>) -> Vec<Rect> {
         let painted = self.painted.iter();
         let parts = painted
             .filter(|(part, _)| {
@@ -716,13 +728,10 @@ impl Run {
                     Some(beginning) => part.starts_with(beginning),
                     None => name == *part,
                 };
-                self.about.iter().any(named)
+                names.iter().any(named)
             })
             .map(|(_, rect)| *rect);
-        let texts = self
-            .about
-            .iter()
-            .filter_map(|one| one.strip_prefix("text:"));
+        let texts = names.iter().filter_map(|one| one.strip_prefix("text:"));
         parts
             .chain(texts.flat_map(|text| self.place_of(text)))
             .collect()

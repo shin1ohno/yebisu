@@ -135,6 +135,13 @@ pub(crate) struct Step {
     pub(super) place: Place,
 }
 
+impl Step {
+    /// A round of a cycle has failed, and the card still asks for the others.
+    pub(super) fn goes_on_failed(&self) -> bool {
+        self.turn == Turn::Failed && self.round.is_some()
+    }
+}
+
 /// The next motion of a cycle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Round {
