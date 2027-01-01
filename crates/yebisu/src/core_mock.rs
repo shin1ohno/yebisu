@@ -2,6 +2,8 @@
 pub(crate) mod agent_menu;
 pub(crate) mod doc;
 pub(crate) mod history;
+#[cfg(test)]
+pub(crate) mod hold;
 pub(crate) mod paste;
 #[cfg(test)]
 mod qa_tick_tests;
@@ -26,6 +28,8 @@ pub(crate) struct Host {
     terminals: Arc<Mutex<Vec<String>>>,
     doc: doc::Store,
     history: history::Store,
+    #[cfg(test)]
+    runs: hold::RunHold,
 }
 impl Default for Host {
     fn default() -> Self {
@@ -43,6 +47,8 @@ impl Default for Host {
             terminals: Arc::new(Mutex::new(terminals)),
             doc,
             history: history::Store::default(),
+            #[cfg(test)]
+            runs: hold::RunHold::default(),
         }
     }
 }
@@ -138,6 +144,8 @@ impl Host {
         let namespace = self.terminals.clone();
         let doc = self.doc.clone();
         let history = self.history.connect();
+        #[cfg(test)]
+        let runs = self.runs.clone();
         let (client, mut server) = UnixStream::pair()?;
         client.set_read_timeout(Some(Duration::from_millis(10)))?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -177,11 +185,17 @@ impl Host {
                 let mut pending = std::collections::BTreeMap::<usize, Value>::new();
                 #[cfg(test)]
                 let mut pending_doc: Option<Value> = None;
+                #[cfg(test)]
+                let mut held_run: Option<Frame> = None;
                 let mut ticks = QaTicks::new(qa_statuses(), Duration::from_secs(2));
                 // Event subscriptions never echo input; `seen` counts doc events.
                 let (mut subscriptions, mut seen) = (std::collections::BTreeSet::new(), 0);
                 loop {
                     let frame: Frame = loop {
+                        #[cfg(test)]
+                        if let Some(frame) = runs.released(&mut held_run) {
+                            break frame;
+                        }
                         #[cfg(test)]
                         if pending_doc.is_some() && doc.deferred_doc_get_ready() {
                             let request = pending_doc.take().ok_or(crate::Error::CoreState)?;
@@ -363,6 +377,11 @@ impl Host {
                     #[cfg(test)]
                     if method == "doc.get" && doc.defer_doc_get() {
                         pending_doc = Some(request.clone());
+                        continue;
+                    }
+                    #[cfg(test)]
+                    if method == "terminal.run" && held_run.is_none() && runs.claim() {
+                        held_run = Some(frame);
                         continue;
                     }
                     let answer = if method == "terminal.get" {
@@ -616,6 +635,7 @@ pub(crate) fn named(
         terminals: Arc::new(Mutex::new(Vec::new())),
         doc: doc::Store::default(),
         history: history::Store::default(),
+        runs: hold::RunHold::default(),
     };
     host.with_paste(false, probe)
 }
@@ -624,6 +644,11 @@ impl Host {
     /// The opt-in server-history fixture (`core_mock/history.rs`).
     pub(crate) fn history(&self) -> &history::Store {
         &self.history
+    }
+
+    /// Holds this host's `terminal.run`s (`core_mock/hold.rs`).
+    pub(crate) fn runs(&self) -> &hold::RunHold {
+        &self.runs
     }
 
     /// The host's documents, for tests to change and read.

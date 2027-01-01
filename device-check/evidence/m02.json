@@ -1,0 +1,563 @@
+{
+ "package": "m02",
+ "records": [
+  {
+   "item": "pal/5.1",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state",
+     "shows": "On a Herdr 2 host with one tab, the open palette draws exactly the expected rows as unavailable, Next Tab and Previous Tab among them."
+    }
+   ],
+   "breaks": [
+    "m02-previous-tab-with-one-tab"
+   ]
+  },
+  {
+   "item": "pal/5.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state",
+     "shows": "With one pane, the four Focus rows, Next Pane, Previous Pane, Toggle Pane Zoom, Resize mode and the four Resize rows are drawn as unavailable, and no other pane row is."
+    }
+   ],
+   "breaks": [
+    "m02-zoom-with-one-pane"
+   ]
+  },
+  {
+   "item": "pal/5.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state",
+     "shows": "With two and three tabs, and the first, the middle or the last one current, Next Tab and Previous Tab are drawn as available."
+    }
+   ],
+   "breaks": [
+    "m02-tab-moves-need-nine-tabs"
+   ]
+  },
+  {
+   "item": "pal/5.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state",
+     "shows": "With two and three panes, whichever one is focused, Next Pane, Previous Pane and Toggle Pane Zoom are drawn as available."
+    }
+   ],
+   "breaks": [
+    "m02-pane-moves-never"
+   ]
+  },
+  {
+   "item": "pal/5.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state",
+     "shows": "With panes side by side, only Focus Right is available from the left pane, only Focus Left from the right one, and both from a middle one."
+    }
+   ],
+   "breaks": [
+    "m02-up-and-down-beside"
+   ]
+  },
+  {
+   "item": "pal/5.6",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state",
+     "shows": "With stacked panes, only Focus Down is available from the upper pane and only Focus Up from the lower one."
+    }
+   ],
+   "breaks": [
+    "m02-left-and-right-stacked"
+   ]
+  },
+  {
+   "item": "pal/5.7",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state",
+     "shows": "With three panes, the focus is moved between openings by the palette's Focus Right and by a tap on Pane 3 in the … menu, and the next opening draws the rows of the pane focused then."
+    }
+   ],
+   "breaks": [
+    "m02-judged-by-the-first-pane"
+   ]
+  },
+  {
+   "item": "pal/5.9",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state",
+     "shows": "Find and New Space are drawn as unavailable on Herdr 2 in every state, while New Tab, Split and Toggle Sidebar are available."
+    }
+   ],
+   "breaks": [
+    "m02-find-on-herdr2"
+   ]
+  },
+  {
+   "item": "pal/5.10",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state",
+     "shows": "Rename Pane is always unavailable; Rename Tab and Rename Space are unavailable without a herdr-app layout or with an unreadable one, and available with a readable one."
+    }
+   ],
+   "breaks": [
+    "m02-rename-without-a-layout"
+   ]
+  },
+  {
+   "item": "pal/5.11",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::every_disabled_row_states_its_true_reason",
+     "shows": "In 22 states of a Herdr 2 host (tabs, panes, zoom, a layout the iPad cannot change, no or unreadable layout, forced rail, Terminal priority, host lost, dialed and failed) every unavailable row draws the text that names its cause."
+    }
+   ],
+   "breaks": [
+    "m02-one-pane-names-tabs",
+    "m02-zoom-blames-the-host",
+    "m02-layout-blames-the-host"
+   ]
+  },
+  {
+   "item": "pal/5.8",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::the_missing_tabs_are_one_row_with_the_count",
+     "shows": "With one and with three tabs, no missing number has a row of its own, exactly one folded row is painted, and the arrows stop on it once per round."
+    }
+   ],
+   "breaks": [
+    "m02-missing-tabs-unfolded"
+   ]
+  },
+  {
+   "item": "pal/5.24",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::the_missing_tabs_are_one_row_with_the_count",
+     "shows": "The folded row paints \"Only 1 tabs here\" with one tab and \"Only 3 tabs here\" with three, and no other count."
+    }
+   ],
+   "breaks": [
+    "m02-missing-tabs-wrong-count"
+   ]
+  },
+  {
+   "item": "pal/5.12",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::every_keycap_runs_its_command",
+     "shows": "Every painted keycap of a row that can run is pressed as drawn, in the iPad and the Herdr prefix style, and changes the tabs, panes, zoom, sidebar, text size or Close Pane question as that command does and nothing else; a struck-out keycap runs nothing. Linux draws the Linux chords; the ⌘ chords need the macOS run of the same test."
+    }
+   ],
+   "breaks": [
+    "m02-option-drawn-as-shift",
+    "m02-prefix-left-out-of-the-keycap"
+   ]
+  },
+  {
+   "item": "pal/5.13",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::return_or_a_tap_on_a_disabled_row_sends_nothing",
+     "shows": "Return pressed and released on New Tab, Close Tab and Split Right under Terminal priority, and on Next Tab, Focus Right, Tab 9, Find, New Space, Rename Pane and the folded row: the host receives no request and no byte before a later typed text, tabs and panes stay, and the palette stays open with the reason."
+    }
+   ],
+   "breaks": [
+    "m02-disabled-row-runs"
+   ]
+  },
+  {
+   "item": "pal/5.14",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::herdr2_rows::return_or_a_tap_on_a_disabled_row_sends_nothing",
+     "shows": "The same rows and states with a tap on the painted row: no request, no byte, no change, and the reason is painted."
+    }
+   ],
+   "breaks": [
+    "m02-disabled-row-runs",
+    "m02-tap-skips-the-check"
+   ]
+  },
+  {
+   "item": "dc-p7/4.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::a_tapped_row_runs_its_command_and_a_grey_one_looks_grey",
+     "shows": "A tap on the painted Split Right, New Tab and Toggle Sidebar rows closes the palette and runs that command once: one pane.split, one tab.create, one drawn sidebar change, no terminal input."
+    }
+   ],
+   "breaks": [
+    "m02-tap-runs-nothing"
+   ]
+  },
+  {
+   "item": "dc-p7/4.6",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::a_tapped_row_runs_its_command_and_a_grey_one_looks_grey",
+     "shows": "On Herdr 1 the strike-through of Tab 9, Resize mode and Find, which takes the text colour of its row, is painted in the grey of rows that cannot run; New Tab has none and its row uses the normal text colour."
+    }
+   ],
+   "breaks": [
+    "m02-disabled-rows-look-ready"
+   ]
+  },
+  {
+   "item": "pal/4.9",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop",
+     "shows": "On Herdr 1, a tap over the other tab, over the other space's sidebar row and over a terminal cell closes the palette and changes no space, tab, pane, sidebar, menu, selection or link card; the host receives nothing. The same taps without the palette do change the tab and the space."
+    }
+   ],
+   "breaks": [
+    "m02-backdrop-below-the-tabs-herdr1"
+   ]
+  },
+  {
+   "item": "pal/4.22",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop",
+     "shows": "The same three taps on Herdr 2, with two tabs and two document spaces."
+    }
+   ],
+   "breaks": [
+    "m02-backdrop-below-the-tabs-herdr2"
+   ]
+  },
+  {
+   "item": "pal/8.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::the_footer_names_the_source_of_the_host_keys",
+     "shows": "In seven states of the host's config on both hosts, the painted footer names the host's config only when a prefix or chord of it is in use, and otherwise paints which default is used."
+    }
+   ],
+   "breaks": [
+    "m02-footer-hides-the-defaults",
+    "m02-footer-always-names-the-host"
+   ]
+  },
+  {
+   "item": "pal/1.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::native_menu_palette_names_its_host_and_draws_its_rows",
+     "shows": "After the OS menu command on Herdr 1, the chip painted in the panel reads Herdr 1 and not Herdr 2."
+    }
+   ],
+   "breaks": [
+    "m02-chip-says-herdr2"
+   ]
+  },
+  {
+   "item": "pal/1.8",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::native_menu_palette_names_its_host_and_draws_its_rows",
+     "shows": "After the OS menu command on Herdr 2, the chip painted in the panel reads Herdr 2 and not Herdr 1."
+    }
+   ],
+   "breaks": [
+    "m02-chip-says-herdr1"
+   ]
+  },
+  {
+   "item": "pal/1.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::native_menu_palette_names_its_host_and_draws_its_rows",
+     "shows": "After the OS menu command on Herdr 1, every command row the palette lists is painted, 44 pt or higher and in order, the first inside the visible list."
+    }
+   ],
+   "breaks": [
+    "m02-no-rows-on-herdr1"
+   ]
+  },
+  {
+   "item": "pal/1.9",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::view::tests::native_menu_palette_names_its_host_and_draws_its_rows",
+     "shows": "After the OS menu command on Herdr 2, every command row the palette lists is painted, 44 pt or higher and in order, the first inside the visible list."
+    }
+   ],
+   "breaks": [
+    "m02-no-rows-on-herdr2"
+   ]
+  },
+  {
+   "item": "pal/5.22",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::local_commands_work_while_a_request_is_held",
+     "shows": "While the host leaves a Split Right (Herdr 1) or New Tab (Herdr 2) unanswered, Toggle Sidebar by key, OS menu and palette each changes the drawn sidebar once; nothing else is sent, and the held request then completes."
+    }
+   ],
+   "breaks": [
+    "m02-held-request-blocks-herdr1",
+    "m02-local-needs-herdr1",
+    "m02-no-focus-without-a-host"
+   ]
+  },
+  {
+   "item": "pal/5.23",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::local_commands_work_while_a_request_is_held",
+     "shows": "While the same request is held, the palette opens from the … menu and by its key, painted, with a focused field that takes a query."
+    }
+   ],
+   "breaks": [
+    "m02-held-request-blocks-herdr1",
+    "m02-local-needs-herdr1",
+    "m02-palette-needs-the-host",
+    "m02-no-focus-without-a-host"
+   ]
+  },
+  {
+   "item": "pal/5.20",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::sidebar_and_palette_work_while_the_host_is_away",
+     "shows": "After the host is lost, while the app dials it again and after that dial failed, on both hosts, Toggle Sidebar by key, OS menu and palette each changes the drawn sidebar once."
+    }
+   ],
+   "breaks": [
+    "m02-session-before-local",
+    "m02-no-focus-without-a-host",
+    "m02-keys-lost-after-a-close"
+   ]
+  },
+  {
+   "item": "pal/5.21",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "actions::availability_tests::sidebar_and_palette_work_while_the_host_is_away",
+     "shows": "In the same three moments on both hosts, the palette opens from the … menu and by its key, also after an earlier close, with a focused field that takes a query."
+    }
+   ],
+   "breaks": [
+    "m02-session-before-local",
+    "m02-no-focus-without-a-host",
+    "m02-keys-lost-after-a-close"
+   ]
+  },
+  {
+   "item": "pal/4.1",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::entry_points::overflow_opens_visible_palette_on_both_hosts",
+     "shows": "On Herdr 1 a click on the painted … button and on its Command palette row paints the palette panel."
+    }
+   ],
+   "breaks": [
+    "m02-overflow-opens-nothing"
+   ]
+  },
+  {
+   "item": "pal/4.14",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::entry_points::overflow_opens_visible_palette_on_both_hosts",
+     "shows": "On Herdr 2 a click on the painted … button and on its Command palette row paints the palette panel."
+    }
+   ],
+   "breaks": [
+    "m02-overflow-opens-nothing",
+    "m02-overflow-without-the-row-herdr2"
+   ]
+  },
+  {
+   "item": "pal/4.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::entry_points::status_bar_path_opens_visible_palette_on_both_hosts",
+     "shows": "On Herdr 1 a click on the painted Shortcuts button of the status bar paints the palette panel."
+    }
+   ],
+   "breaks": [
+    "m02-status-opens-nothing"
+   ]
+  },
+  {
+   "item": "pal/4.15",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::entry_points::status_bar_path_opens_visible_palette_on_both_hosts",
+     "shows": "On Herdr 2 a click on the painted Shortcuts button of the status bar paints the palette panel."
+    }
+   ],
+   "breaks": [
+    "m02-status-opens-nothing",
+    "m02-status-opens-nothing-herdr2"
+   ]
+  },
+  {
+   "item": "pal/4.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::view::outside_and_close_button_retire_palette",
+     "shows": "On Herdr 1 a click on the painted × leaves no palette painted and no open session."
+    }
+   ],
+   "breaks": [
+    "m02-close-button-dead"
+   ]
+  },
+  {
+   "item": "pal/4.18",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::view::outside_and_close_button_retire_palette",
+     "shows": "On Herdr 2 a click on the painted × leaves no palette painted and no open session."
+    }
+   ],
+   "breaks": [
+    "m02-close-button-dead",
+    "m02-close-button-dead-herdr2"
+   ]
+  },
+  {
+   "item": "pal/4.6",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::view::outside_and_close_button_retire_palette",
+     "shows": "On Herdr 1 a click on a terminal point outside the panel leaves no palette painted and no open session."
+    }
+   ],
+   "breaks": [
+    "m02-outside-tap-dead"
+   ]
+  },
+  {
+   "item": "pal/4.19",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::view::outside_and_close_button_retire_palette",
+     "shows": "On Herdr 2 a click on a terminal point outside the panel leaves no palette painted and no open session."
+    }
+   ],
+   "breaks": [
+    "m02-outside-tap-dead",
+    "m02-outside-tap-dead-herdr2"
+   ]
+  },
+  {
+   "item": "pal/5.15",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::input::return_runs_local_command_once_and_closes",
+     "shows": "On Herdr 2 (and Herdr 1) Return on Toggle Sidebar changes the sidebar once and leaves no palette painted."
+    },
+    {
+     "kind": "host-test",
+     "name": "palette::tests::keyboard_requests::each_close_path_requests_the_keyboard_once_on_both_hosts",
+     "shows": "The palette closed by Toggle Sidebar records the close reason \"command\" and gives the terminal its focus back."
+    }
+   ],
+   "breaks": [
+    "m02-command-leaves-the-palette"
+   ]
+  },
+  {
+   "item": "dc-p9p10/p9r-1.1",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::entry_points::ipad_command_shift_p_opens_visible_palette_on_both_hosts",
+     "shows": "On Herdr 2 with App priority, Command-Shift-P paints the panel, and the text typed next is in its field and not at the host."
+    },
+    {
+     "kind": "host-test",
+     "name": "palette::tests::lifecycle::every_open_session_is_painted_or_retired",
+     "shows": "On Herdr 2 every open palette session is the painted one with the focused field, or it is retired."
+    },
+    {
+     "kind": "host-test",
+     "name": "palette::tests::entry_points::native_menu_opens_visible_palette_on_both_hosts",
+     "shows": "On Herdr 2 the OS menu's Command Palette paints the panel too."
+    }
+   ],
+   "breaks": [
+    "m02-hidden-palette-on-herdr2"
+   ]
+  }
+ ],
+ "left_out": [],
+ "defects": [
+  {
+   "id": "d10",
+   "real": true,
+   "what_the_user_saw": "About a second after a Herdr 2 host was lost, Command-B, Command-Shift-P and the … menu's Command palette were refused with \"Waiting for Herdr 2 session\", through every failed redial until the host was back.",
+   "fix": "fix(palette): keep local commands while a lost Herdr 2 host is dialed",
+   "test": "actions::availability_tests::sidebar_and_palette_work_while_the_host_is_away"
+  },
+  {
+   "id": "d11",
+   "real": true,
+   "what_the_user_saw": "With a zoomed pane, the Resize rows of the palette, and in a tab whose herdr-app layout the iPad cannot change also Split and Close Pane, said \"Command unavailable on this host\" although the zoom or the layout was the cause. Under Terminal priority with Command key: Ctrl every row said only \"Command unavailable in this context\".",
+   "fix": "fix(palette): name the zoom, layout or priority that blocks a row",
+   "test": "actions::availability_tests::herdr2_rows::every_disabled_row_states_its_true_reason"
+  },
+  {
+   "id": "d19",
+   "real": true,
+   "what_the_user_saw": "With the Herdr prefix style, the palette's footer said \"keys from <host>'s Herdr config\" while that config was still being read, could not be read, or set none of the keys in use.",
+   "fix": "fix(palette): credit the host's config only for keys it provides",
+   "test": "palette::view::tests::the_footer_names_the_source_of_the_host_keys"
+  },
+  {
+   "id": "m02-new-1",
+   "real": true,
+   "what_the_user_saw": "Not in the planners' list. While the host was away, or a Herdr 1 command was unanswered, the first closing of the palette left nothing focused: after that Command-B, Command-Shift-P and the OS menu's Sidebar and Command Palette did nothing until the host answered.",
+   "fix": "fix(palette): keep the app's keys after a close without a host",
+   "test": "actions::availability_tests::sidebar_and_palette_work_while_the_host_is_away"
+  }
+ ]
+}

@@ -12,6 +12,14 @@ pub(crate) fn is_settings_shortcut(key: &Keystroke) -> bool {
     key.key == "," && key.modifiers.platform && key.modifiers.number_of_modifiers() == 1
 }
 
+/// The palette's own keys, in either shortcut style.
+fn is_palette_key(key: &Keystroke) -> bool {
+    ["cmd-shift-p", "cmd-/"].iter().any(|shortcut| {
+        Keystroke::parse(shortcut)
+            .is_ok_and(|binding| binding.key == key.key && binding.modifiers == key.modifiers)
+    })
+}
+
 impl Smoke {
     pub(crate) fn publish_native_edits(&mut self, window: &Window) {
         let availability = self.native_edit_availability(window);
@@ -97,6 +105,11 @@ impl Smoke {
     /// terminal unfocused after a palette closed during a resize, so the
     /// first keys went nowhere (hosted CI, PR 307 at 2e23a73).
     ///
+    /// Without one (the host is away, or a command is on its way) the
+    /// terminal still gets the focus: Command-B, Command-Shift-P and the OS
+    /// menu act on the focused terminal, and local commands need no host. The
+    /// keyboard follows with the destination (`restore_keys`).
+    ///
     /// A restore that asked for the keyboard also settles one left pending
     /// (`restore_keys`): a palette close otherwise asked again from the next
     /// render as "switch-restore", two requests in one turn. One request is
@@ -109,8 +122,10 @@ impl Smoke {
         reason: &'static str,
     ) {
         self.refresh_terminal_input();
-        if self.terminal.open && self.terminal.input.destination.is_some() {
+        if self.terminal.open {
             self.terminal_focus.focus(window, cx);
+        }
+        if self.terminal.open && self.terminal.input.destination.is_some() {
             self.request_terminal_keyboard(window, reason);
             self.terminal.restore_keys = false;
             self.request_text_retirement();
@@ -361,6 +376,7 @@ impl Smoke {
         }
         if self.actions.palette.retiring.is_some()
             && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())
+            && !self.runs_without_host(&event.keystroke)
         {
             cx.stop_propagation();
             window.prevent_default();
@@ -412,11 +428,7 @@ impl Smoke {
             window.prevent_default();
             return;
         }
-        let app_palette_key = ["cmd-shift-p", "cmd-/"].iter().any(|shortcut| {
-            Keystroke::parse(shortcut).is_ok_and(|binding| {
-                binding.key == event.keystroke.key && binding.modifiers == event.keystroke.modifiers
-            })
-        });
+        let app_palette_key = is_palette_key(&event.keystroke);
         if app_palette_key
             && crate::actions::catalog_context_available(&self.terminal)
             && !crate::actions::command_priority_masked(&self.terminal, &self.actions)
@@ -534,6 +546,16 @@ impl Smoke {
             window.notify_text_input_changed(&self.terminal_focus);
             cx.notify();
         }
+    }
+    /// Command-Shift-P, Command-/ and Command-B while no terminal can take a
+    /// key. With the host away the palette's text client stays unretired until
+    /// the host is back, and these act on the app alone.
+    fn runs_without_host(&self, key: &Keystroke) -> bool {
+        self.terminal.input.destination.is_none()
+            && (is_palette_key(key)
+                || !self.actions.herdr_prefix
+                    && crate::actions::shortcut_candidate(&self.terminal, &self.actions, key)
+                        == Some(sheprd_commands::Command::ToggleSidebar))
     }
     fn herdr_prefix_context(&self) -> bool {
         self.actions.herdr_prefix

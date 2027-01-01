@@ -25,6 +25,7 @@ use std::{
 
 pub(super) mod active;
 mod panes;
+pub(crate) use panes::PROTECTED as PROTECTED_LAYOUT;
 #[cfg(test)]
 pub(super) mod pass_timing;
 mod poll;
