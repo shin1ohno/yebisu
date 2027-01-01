@@ -41,6 +41,8 @@ PORTS = {"x1": 4722, "x2": 4723}
 PROGRAMS = {"x1": ("herdr",), "x2": ("hc", "herdr-core")}
 KEY_KINDS = ("ecdsa-sha2-nistp256", "ssh-ed25519")
 WAIT = 10.0
+# For the sockets of a Herdr and for what is uploaded.
+OWN_DIRECTORIES = ("rt", "tmp")
 
 
 class Refused(Exception):
@@ -170,20 +172,24 @@ def sshd_config(port, home, keys, pid, wrapper):
 
 def wrapper(name, home):
     """What sshd runs for every command: in the throw-away home, with nothing of the
-    owner's Herdr in the environment. Each host answers only for its own Herdr, also where
-    the other one is installed for everybody."""
+    owner's Herdr in the environment. A herdr-core that is told no runtime directory takes
+    the user's, where the owner's own core listens, and an upload goes to TMPDIR, so both
+    are in the home too. Each host answers only for its own Herdr, also where the other one
+    is installed for everybody."""
     other = {
         "x1": '*herdr-core-available*|*" connect --session "*) exit 127;;',
         "x2": "*remote-client-bridge*|*herdr-probe:*) exit 127;;",
     }[name]
     return """#!/bin/sh
-for name in $(env | sed -n 's/^\\(HERDR_[A-Z_]*\\|XDG_[A-Z_]*\\|MISE_[A-Z_]*\\|ZDOTDIR\\|ENV\\|BASH_ENV\\)=.*/\\1/p'); do
+for name in $(env | sed -n 's/^\\(HERDR_[A-Z_]*\\|HC_[A-Z_]*\\|XDG_[A-Z_]*\\|MISE_[A-Z_]*\\|ZDOTDIR\\|ENV\\|BASH_ENV\\)=.*/\\1/p'); do
     unset "$name"
 done
 HOME={home}
 PATH={home}/bin:/usr/bin:/bin:/usr/sbin:/sbin
 YEBISU_HOST={name}
-export HOME PATH YEBISU_HOST
+XDG_RUNTIME_DIR={home}/rt
+TMPDIR={home}/tmp
+export HOME PATH YEBISU_HOST XDG_RUNTIME_DIR TMPDIR
 cd "$HOME" || exit 1
 case "$SSH_ORIGINAL_COMMAND" in
     "") exec /bin/sh -l;;
@@ -287,7 +293,8 @@ def build(options, root, lines, programs, address, sshd, ports):
         if program is None:
             continue
         home = root / name
-        (home / "bin").mkdir(parents=True, mode=0o700)
+        for directory in ("", "bin", *OWN_DIRECTORIES):
+            (home / directory).mkdir(mode=0o700)
         # A copy runs from our directory, so it is known as ours when it has to end.
         shutil.copy2(program, home / "bin" / PROGRAMS[name][0])
         shell_files(name, home, root)

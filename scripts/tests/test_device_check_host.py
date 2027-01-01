@@ -36,7 +36,9 @@ needs_ssh = unittest.skipUnless(REAL, "no sshd on this machine: only a stand-in 
 FAKE = """#!/bin/sh
 echo "program $0"
 echo "home $HOME"
-env | grep -c '^HERDR_' | sed 's/^/left /'
+echo "runtime ${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+echo "temporary ${TMPDIR:-/tmp}"
+env | grep -c '^H[A-Z]*_' | sed 's/^/left /'
 """
 
 
@@ -117,6 +119,22 @@ class SignIn(Prepared):
                 # The owner's own Herdr cannot be reached by its environment.
                 self.assertIn("left 0", said.stdout)
                 self.assertEqual(self.ssh(name, other).returncode, 127)
+
+    def test_neither_herdr_finds_the_sockets_of_the_owners_own(self):
+        """A herdr-core without XDG_RUNTIME_DIR takes /run/user/UID, where the owner's own
+        core listens, and attaches to his session; yebisu uploads into TMPDIR."""
+        self.prepare()
+        for name, program in (("x1", "herdr"), ("x2", "hc")):
+            with self.subTest(name):
+                said = dict(line.split(" ", 1) for line in
+                            self.ssh(name, program + " status").stdout.splitlines())
+                for place in ("runtime", "temporary"):
+                    found = Path(said[place])
+                    self.assertIn(self.root / name, found.parents, place)
+                    self.assertEqual(stat.S_IMODE(found.stat().st_mode), 0o700, place)
+                # The socket of a core has room for about 100 characters.
+                longest = host.ROOT / name / Path(said["runtime"]).name
+                self.assertLess(len(str(longest / "herdr-core/default.holder.sock")), 100)
 
     def test_only_the_keys_that_were_given_sign_in(self):
         self.prepare()
