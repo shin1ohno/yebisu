@@ -28,6 +28,7 @@ pub fn some<T>(value: Option<T>, what: &str) -> T {
 /// The real server, or `None` with a word on how to run the test.
 pub fn binary() -> Option<PathBuf> {
     let path = env::var_os("YEBISU_HERDR_CORE_TEST_BINARY").map(PathBuf::from);
+    let path = path.map(|path| ok(path.canonicalize()));
     if path.is_none() {
         eprintln!("skipped: set YEBISU_HERDR_CORE_TEST_BINARY to a herdr-core binary to run it");
     }
@@ -99,6 +100,8 @@ impl Host {
     pub fn command(&self, program: &Path) -> Command {
         let mut command = Command::new(program);
         command
+            // Not in this repository: a report counts what is committed there meanwhile.
+            .current_dir(self.folder.path())
             .env("XDG_RUNTIME_DIR", self.path("run"))
             .env("XDG_STATE_HOME", self.path("state"))
             .env("XDG_CONFIG_HOME", self.path("config"))
