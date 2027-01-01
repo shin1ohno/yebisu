@@ -187,3 +187,52 @@ fn a_disk_that_refuses_ends_it() {
     writer.run(&receiver);
     assert!(told.over.load(Ordering::Acquire) && told.failed.load(Ordering::Acquire));
 }
+
+/// A disk with room for so many bytes more.
+struct Full {
+    bytes: Vec<u8>,
+    room: usize,
+}
+
+impl io::Write for Full {
+    fn write(&mut self, given: &[u8]) -> io::Result<usize> {
+        let some = given.len().min(self.room - self.bytes.len());
+        if some == 0 {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        self.bytes.extend(&given[..some]);
+        Ok(some)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Out for Full {
+    fn cut(&mut self, bytes: u64) -> io::Result<()> {
+        self.bytes
+            .truncate(usize::try_from(bytes).unwrap_or(usize::MAX));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_disk_that_gets_full_keeps_whole_lines() {
+    let line = r#"{"t":1,"e":"sent","a":1}"#;
+    for room in 0..3 * line.len() {
+        let bytes = Vec::new();
+        let mut out = Full { bytes, room };
+        let mut long = 0;
+        let error = loop {
+            match add(&mut out, long, line) {
+                Ok(more) => long += more,
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+        let whole = format!("{line}\n").repeat(room / (line.len() + 1));
+        assert_eq!(out.bytes, whole.as_bytes(), "{room}");
+        assert_eq!(long, whole.len() as u64);
+    }
+}

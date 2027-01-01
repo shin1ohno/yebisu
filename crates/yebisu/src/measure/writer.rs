@@ -92,6 +92,31 @@ struct Open {
     bytes: u64,
 }
 
+/// A file, or what a test has in its place.
+trait Out: io::Write {
+    /// Leaves the first `bytes` of it.
+    fn cut(&mut self, bytes: u64) -> io::Result<()>;
+}
+
+impl Out for File {
+    fn cut(&mut self, bytes: u64) -> io::Result<()> {
+        self.set_len(bytes)
+    }
+}
+
+/// Adds a line to what has `bytes` so far, and says how many more it has.
+/// A disk without room takes a part of it: that part goes again, so that a
+/// file is whole lines.
+fn add(out: &mut impl Out, bytes: u64, line: &str) -> io::Result<u64> {
+    let line = format!("{line}\n");
+    // One call, so that a process that ends leaves whole lines too.
+    if let Err(error) = out.write_all(line.as_bytes()) {
+        let _ = out.cut(bytes);
+        return Err(error);
+    }
+    Ok(line.len() as u64)
+}
+
 struct Writer {
     folder: PathBuf,
     told: Arc<Told>,
@@ -218,9 +243,7 @@ impl Writer {
             return Ok(());
         };
         if let Some(out) = open.out.as_mut() {
-            // One call, so that a process that ends leaves whole lines.
-            out.write_all(format!("{line}\n").as_bytes())?;
-            open.bytes += line.len() as u64 + 1;
+            open.bytes += add(out, open.bytes, line)?;
         }
         Ok(())
     }
