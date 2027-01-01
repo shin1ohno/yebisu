@@ -239,7 +239,7 @@ const RENAME: (&str, &str) = ("pal/7.57", "pal/7.58");
 const SEARCH: (&str, &str) = ("pal/7.59", "pal/7.60");
 const HERDR2: (&str, &str) = ("dc-p9p10/p9r-1.4", "dc-p9p10/p9r-1.4");
 
-const ROWS: [Row; 18] = [
+const ROWS: [Row; 19] = [
     Row {
         behind: Some(HerdrKind::Herdr1),
         lives: true,
@@ -250,6 +250,23 @@ const ROWS: [Row; 18] = [
             |scene| {
                 scene.turn("another host", |this, _, _| {
                     this.select_host_kind(OTHER, HerdrKind::Herdr1);
+                });
+                scene.arrive();
+            },
+        )
+    },
+    Row {
+        behind: Some(HerdrKind::Herdr1),
+        lives: true,
+        ..row(
+            HOST,
+            "another host before the closed palette's next frame",
+            false,
+            |scene| {
+                scene.turn("another host", |this, window, cx| {
+                    this.close_palette(window, cx);
+                    this.select_host_kind(OTHER, HerdrKind::Herdr1);
+                    uikit_answers(this, window);
                 });
                 scene.arrive();
             },

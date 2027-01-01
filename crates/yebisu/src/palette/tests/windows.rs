@@ -404,55 +404,58 @@ fn the_selected_row_is_whole_in_a_narrow_window(cx: &mut TestAppContext) {
     );
 }
 
+/// Down once per row, from the first to the last.
+fn down_through_the_list(rig: &mut Rig) -> Result<(), String> {
+    let list = |rig: &mut Rig| {
+        rig.view.read_with(rig.cx, |this, _| {
+            let session = this.actions.palette.session.as_ref();
+            let session = session.unwrap_or_else(|| panic!("the palette is closed"));
+            let scroll = &session.scroll;
+            (session.selected, scroll.offset().y, scroll.max_offset().y)
+        })
+    };
+    ensure(list(rig).2 > px(0.), || "every row fits".into())?;
+    let rows = rig
+        .view
+        .read_with(rig.cx, |this, _| selections(&this.palette_catalog(), ""));
+    for (step, row) in rows.iter().enumerate() {
+        if step > 0 {
+            rig.press_keys("down");
+        }
+        let selected = list(rig).0;
+        ensure(selected == Some(*row), || {
+            format!("press {step} selects {selected:?}, not {row:?}")
+        })?;
+        selected_row_is_whole(rig)
+            .map_err(|problem| format!("press {step}, {row:?}: {problem}"))?;
+    }
+    ensure(list(rig).1 < px(0.), || "the list stood still".into())
+}
+
 #[gpui::test]
 fn down_keeps_the_selected_row_inside_the_list(cx: &mut TestAppContext) {
+    let mut wrong = Wrong::default();
     for (item, herdr2, prefix) in [
-        ("pal/3.3, Herdr 1, style iPad", false, false),
-        ("pal/3.8, Herdr 1, style Herdr prefix", false, true),
-        ("pal/3.13, Herdr 2, style iPad", true, false),
-        ("pal/3.18, Herdr 2, style Herdr prefix", true, true),
+        ("pal/3.3", false, false),
+        ("pal/3.8", false, true),
+        ("pal/3.13", true, false),
+        ("pal/3.18", true, true),
     ] {
+        let case = format!("Herdr 2: {herdr2}, style Herdr prefix: {prefix}");
         let mut rig = Rig::on(cx, herdr2);
         rig.view
             .update(rig.cx, |this, _| this.actions.herdr_prefix = prefix);
         let mut host = Ledger::default();
         host.until(&mut rig, "before");
-        rig.open_palette(item);
-        let scrolled = |rig: &mut Rig| {
-            rig.view.read_with(rig.cx, |this, _| {
-                let session = this.actions.palette.session.as_ref();
-                let scroll = session.map(|session| session.scroll.clone());
-                let scroll = scroll.unwrap_or_else(|| panic!("{item}: closed"));
-                (scroll.offset().y, scroll.max_offset().y)
-            })
-        };
-        assert!(scrolled(&mut rig).1 > px(0.), "{item}: every row fits");
-        let rows = rig
-            .view
-            .read_with(rig.cx, |this, _| selections(&this.palette_catalog(), ""));
-        let selected = |rig: &mut Rig| {
-            rig.view.read_with(rig.cx, |this, _| {
-                let session = this.actions.palette.session.as_ref();
-                session.and_then(|session| session.selected)
-            })
-        };
-        for (step, row) in rows.iter().enumerate() {
-            if step > 0 {
-                rig.press_keys("down");
-            }
-            assert_eq!(selected(&mut rig), Some(*row), "{item}: press {step}");
-            if let Err(problem) = selected_row_is_whole(&mut rig) {
-                panic!("{item}: press {step} of Down, {row:?}: {problem}");
-            }
-        }
-        assert!(
-            scrolled(&mut rig).0 < px(0.),
-            "{item}: the list stood still"
-        );
+        rig.open_palette(&format!("{item}: {case}"));
+        wrong.note(&[item], &case, down_through_the_list(&mut rig));
         rig.close_palette();
         rig.ready();
-        assert_eq!(host.until(&mut rig, "after").0, "", "{item}: the host got");
+        let (got, _) = host.until(&mut rig, "after");
+        let silent = ensure(got.is_empty(), || format!("the host got {got:?}"));
+        wrong.note(&[item], &case, silent);
     }
+    wrong.end();
 }
 
 /// `reason` is drawn in `row` as many lines high as its text needs there, and
