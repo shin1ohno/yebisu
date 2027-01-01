@@ -38,7 +38,7 @@ impl Program {
             devices: removal.devices,
             unfinished,
             busy: !rests,
-            restarted: !rests && self.acts.is_unsure(),
+            restarted: !rests && self.acts.is_unsure_of(&gone),
             silent: heard.silent,
             away: heard.away,
         })
@@ -53,7 +53,7 @@ impl Program {
             let _ = roster
                 .wait_for(|left| gone.iter().all(|device| !left.contains_key(device)))
                 .await;
-            self.acts.rest(&self.devices.roster()).await;
+            self.acts.rest_of(gone).await;
         };
         timeout(MOMENT, rest).await.is_ok()
     }

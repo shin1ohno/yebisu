@@ -132,7 +132,8 @@ public actor HubFeed {
     /// until then may have been removed since, so the word about the watches is over.
     public func take(_ alert: PushAlert) {
         inbox.take(alert)
-        told = nil
+        // A state that is on its way may be older than the push.
+        (told, toldAsked) = (nil, inbox.ask())
         show()
     }
 

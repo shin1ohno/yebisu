@@ -3,7 +3,11 @@
 //! device loses the right at once, and whoever removes it waits for the rest.
 
 use crate::origin::Roster;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     sync::watch,
     time::{Instant, sleep_until},
@@ -64,9 +68,19 @@ impl Right {
 #[derive(Clone, Debug, Default)]
 pub struct Acts {
     all: Arc<watch::Sender<HashMap<DeviceId, UnderWay>>>,
-    /// Until when something may still come of what the run before this one began.
-    /// Nobody knows any more for which device that was.
-    earlier: Option<Instant>,
+    earlier: Option<Arc<Earlier>>,
+}
+
+/// What runs before this one may have begun. Nobody knows that any more, and no
+/// clock says for certain how long ago it was.
+#[derive(Debug)]
+struct Earlier {
+    /// Until when something may still come of it.
+    until: Instant,
+    /// The devices that had a right when this run began.
+    devices: HashSet<DeviceId>,
+    /// Whether there was such a run.
+    ran: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -77,19 +91,31 @@ struct UnderWay {
 }
 
 impl Acts {
-    /// For a run that begins `after` the end of the one before; `None` for the first.
-    pub fn following(after: Option<Duration>) -> Self {
-        let left = after.and_then(|after| UNHEARD.checked_sub(after));
+    /// For a run that begins now with the devices of `roster`. `ran`: the record has
+    /// lines of an earlier one.
+    pub fn following(ran: bool, roster: &Roster) -> Self {
+        let earlier = Earlier {
+            until: Instant::now() + UNHEARD,
+            devices: roster.borrow().keys().copied().collect(),
+            ran,
+        };
         Self {
             all: Arc::default(),
-            earlier: left.map(|left| Instant::now() + left),
+            earlier: Some(Arc::new(earlier)),
         }
     }
 
-    /// Whether this run began too soon after another one to know all that is under
-    /// way.
-    pub(crate) fn is_unsure(&self) -> bool {
-        self.earlier.is_some_and(|until| until > Instant::now())
+    /// Until when this run cannot say whether an earlier one had begun something for
+    /// one of these devices. One that was paired since then had no part in that.
+    fn unsure_of(&self, gone: &[DeviceId]) -> Option<Instant> {
+        let earlier = self.earlier.as_ref()?;
+        let known = gone.iter().any(|device| earlier.devices.contains(device));
+        known.then_some(earlier.until)
+    }
+
+    pub(crate) fn is_unsure_of(&self, gone: &[DeviceId]) -> bool {
+        self.unsure_of(gone)
+            .is_some_and(|until| until > Instant::now())
     }
 
     fn begin(&self, device: DeviceId) -> Act {
@@ -104,17 +130,31 @@ impl Acts {
 
     /// Returns once nothing is under way for a device that is not in `roster`.
     pub(crate) async fn rest(&self, roster: &Roster) {
-        if let Some(until) = self.earlier {
+        // Somebody may have left the list while this host was away.
+        if let Some(earlier) = self.earlier.as_ref().filter(|earlier| earlier.ran) {
+            sleep_until(earlier.until).await;
+        }
+        self.end_of(|device| !roster.borrow().contains_key(device))
+            .await;
+    }
+
+    /// Returns once nothing is under way for these devices, which have no right any
+    /// more.
+    pub(crate) async fn rest_of(&self, gone: &[DeviceId]) {
+        if let Some(until) = self.unsure_of(gone) {
             sleep_until(until).await;
         }
+        self.end_of(|device| gone.contains(device)).await;
+    }
+
+    async fn end_of(&self, is_gone: impl Fn(&DeviceId) -> bool) {
         let mut all = self.all.subscribe();
         loop {
             let under_way = all.borrow_and_update().clone();
             let now = Instant::now();
-            let gone = Arc::clone(&roster.borrow());
             let gone = under_way
                 .iter()
-                .filter(|(device, _)| !gone.contains_key(device))
+                .filter(|(device, _)| is_gone(device))
                 .map(|(_, one)| *one);
             let (running, unheard): (Vec<_>, Vec<_>) = gone.partition(|one| one.acts > 0);
             let until = unheard.iter().filter_map(|one| one.unheard).max();

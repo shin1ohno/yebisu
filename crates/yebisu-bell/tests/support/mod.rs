@@ -36,7 +36,7 @@ impl Folder {
         );
         // A socket's path may have about a hundred bytes, and the temporary folder of
         // a Mac takes half of them.
-        let path = std::path::Path::new("/tmp").join(name);
+        let path = PathBuf::from("/tmp").join(name);
         std::fs::create_dir_all(&path).unwrap();
         Self(path.canonicalize().unwrap())
     }

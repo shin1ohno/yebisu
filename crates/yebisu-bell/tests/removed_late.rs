@@ -166,7 +166,7 @@ async fn a_removal_soon_after_a_restart_does_not_promise_too_much() {
     hub.stop("KILL");
     hub.start();
     let (said, well) = revoke(&hub);
-    assert!(!well && said.contains("started again"), "{said}");
+    assert!(!well && said.contains("was started less than"), "{said}");
     eventually("the text is typed all the same", || {
         !herdr.state().typed.is_empty()
     })
@@ -181,6 +181,16 @@ async fn a_linked_host_confirms_nothing_soon_after_its_restart() {
     fleet.connected().await;
     let (said, well) = revoke(&fleet.hub);
     assert!(!well && said.contains("NOT CONFIRMED by mini"), "{said}");
+    assert!(said.contains("Look at the agents there"), "{said}");
+    // It has the removal on disk all the same, whatever happens to it now.
+    let link = fleet.satellites[0].host.state().join("link.json");
+    let link: Value = serde_json::from_slice(&std::fs::read(link).unwrap()).unwrap();
+    assert!(
+        link["barred"]
+            .to_string()
+            .contains(&fleet.phone.device.to_string()),
+        "{link}"
+    );
 }
 
 /// An answer can be on its way to a host that has just lost its connection.

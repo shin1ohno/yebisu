@@ -172,7 +172,7 @@ fn the_words_of_a_removal_promise_what_is_true() {
     assert!(said.contains("NOT OVER on this host") && said.contains("look at the agents"));
     done.restarted = true;
     let said = removal::revoked(&done, None);
-    assert!(said.contains("NOT OVER on this host") && said.contains("started again"));
+    assert!(said.contains("NOT OVER on this host") && said.contains("was started less than"));
 }
 
 /// What keeps a question from the owner stands out, whatever else is fine.

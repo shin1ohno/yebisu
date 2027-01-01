@@ -175,9 +175,11 @@ Whatever reaches an agent for a device is noted first and only then is the devic
 looked at, so a removal either stops it or waits for it. This holds for an answer, for
 each text and for every single key. What was given to a program that did not say what
 became of it counts as under way for ten minutes more, also an answer that the hook has
-printed while the agent shows no sign of it. None of this is on disk, so for the first
-ten minutes after a restart a host that ran shortly before says that it does not know: the
-hub with `NOT OVER`, a satellite by keeping its `holds` back.
+printed when the agent showed no sign of it within five seconds. None of this is on disk,
+so for the first ten minutes after a start a host says that it does not know: the hub with
+`NOT OVER` for every device that was paired before, a satellite that ran before by keeping
+its `holds` back. It does not go by how long it was off, because a clock can be wrong. A
+satellite writes the list without the device at once all the same.
 
 Any other device gets `unauthorized`, and `yebisu-bell status` on the satellite names it.
 

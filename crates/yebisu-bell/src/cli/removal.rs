@@ -34,7 +34,7 @@ pub(super) fn revoked(revoked: &Revoked, kind: Option<DeviceKind>) -> String {
     if revoked.restarted {
         line!(
             out,
-            "NOT OVER on this host: this program was started again less than ten minutes ago, and \
+            "NOT OVER on this host: this program was started less than ten minutes ago, and \
              does not know what of the device had begun before that. An answer or keys may still \
              reach an agent; look at the agents of this host."
         );
@@ -50,9 +50,9 @@ pub(super) fn revoked(revoked: &Revoked, kind: Option<DeviceKind>) -> String {
         line!(
             out,
             "NOT CONFIRMED by {}: an answer or keys that were already on their way there may still \
-             take effect, or the program there was started again less than ten minutes ago and \
-             cannot tell. Look at `yebisu-bell links` here and at `yebisu-bell status` there; once the \
-             host is connected it has heard of this.",
+             take effect, or the program there was started less than ten minutes ago and \
+             cannot tell. Look at the agents there. Nothing new of the device counts there once \
+             `yebisu-bell links` shows the host as connected.",
             revoked.silent.join(", ")
         );
     }

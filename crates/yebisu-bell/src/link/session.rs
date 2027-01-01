@@ -118,20 +118,35 @@ impl Session<'_> {
 
     /// Writes each list of devices down, and tells the hub only then that it
     /// holds: what this host forgot with a restart would be worth nothing. What
-    /// had begun for a device that is no longer on it has to end before, too.
+    /// had begun for a device that is no longer on it has to end before, too. That
+    /// can take minutes, and the next list is written meanwhile.
     async fn keep(
         &self,
         mut lists: watch::Receiver<Number>,
         holds: &watch::Sender<Number>,
     ) -> Result<()> {
-        loop {
-            lists.changed().await.map_err(|_| Error::Gone)?;
-            let number = *lists.borrow_and_update();
-            while self.membership.keep_up().await.is_err() {
-                sleep(AGAIN).await;
+        let (kept, mut written) = watch::channel(None);
+        let write = async {
+            loop {
+                lists.changed().await.map_err(|_| Error::Gone)?;
+                let number = *lists.borrow_and_update();
+                while self.membership.keep_up().await.is_err() {
+                    sleep(AGAIN).await;
+                }
+                kept.send_replace(number);
             }
-            self.origin.acts().rest(&self.membership.roster()).await;
-            holds.send_replace(number);
+        };
+        let confirm = async {
+            loop {
+                written.changed().await.map_err(|_| Error::Gone)?;
+                let number = *written.borrow_and_update();
+                self.origin.acts().rest(&self.membership.roster()).await;
+                holds.send_replace(number);
+            }
+        };
+        tokio::select! {
+            ended = write => ended,
+            ended = confirm => ended,
         }
     }
 

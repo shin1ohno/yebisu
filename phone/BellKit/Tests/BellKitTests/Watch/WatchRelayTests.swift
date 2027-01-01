@@ -138,6 +138,24 @@ struct WatchRelayTests {
         #expect(try await ask(session) == .refused(.notEnrolled))
     }
 
+    /// The hub's reply from before the removal is slower than the push with a question
+    /// from after it, and then the hub is gone.
+    @Test func aReplyFromBeforeAPushSaysNothingAboutTheWatch() async throws {
+        let (session, tap) = try await scene([enrolled])
+        #expect(count(try await ask(session)) == 7)
+        let feed = await session.feed
+        tap.state.withLock { $0.late = .seconds(3) }
+        let polls = tap.count("/v1/state")
+        let late = Task { await feed.look(within: .seconds(5)) }
+        while tap.count("/v1/state") == polls { try await Task.sleep(for: .milliseconds(5)) }
+        tap.state.withLock { ($0.late, $0.watches, $0.failure) = (.zero, [], .notConnected) }
+        let card = try Sample.card(101, askedMs: time.pace.wallMs())
+        await feed.take(Sample.alert(.ask(card), 101, seq: 9_000_000_000_001, nowMs: time.pace.wallMs()))
+        try await time.run { [time] in try await time.sleep(.seconds(4)) }
+        await late.value
+        #expect(try await ask(session) == .refused(.failed))
+    }
+
     @Test func aWatchThatWasJustEnrolledNeedNotWait() async throws {
         let (session, tap) = try await scene([])
         #expect(try await ask(session) == .refused(.notEnrolled))
