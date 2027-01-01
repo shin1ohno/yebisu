@@ -372,3 +372,22 @@ fn a_long_list_is_read_to_its_end_before_it_is_answered() {
     press(&mut screen, YES, 4.0);
     assert_eq!(reached(&screen).len(), 16);
 }
+
+/// Over the software keyboard the dock has one line or its usual height, and
+/// no room for a list: everybody asks alone there, with answers at hand.
+#[test]
+#[ignore = "UX lab"]
+fn over_the_software_keyboard_nobody_shares() {
+    use super::screen::Device;
+    for device in ["pro13", "mini"] {
+        crate::shell::design::choose(once());
+        let device = Device::named(device).unwrap_or_else(|| panic!("no {device}"));
+        let screen = Screen::boot(&same(3), device);
+        let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+        screen.hands.wait(Duration::from_secs(4));
+        assert!(screen.hands.keyboard.is_up());
+        assert!(!says(&mut screen, "agents ask this") && members(&mut screen).is_empty());
+        press(&mut screen, YES, 1.5);
+        assert_eq!(reached(&screen), ["t2 1"]);
+    }
+}

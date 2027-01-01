@@ -262,8 +262,6 @@ impl Smoke {
         };
         let all: Vec<usize> = (0..choices.len()).collect();
         let (fits, words) = inline(choices, &labels, (room, facts::button(design), least));
-        // One line has no room for a list of agents.
-        let covered = covered || card.is_shared();
         let cut = covered || dense(&card.to, facts::small(design), words).1;
         match if cut && !design.cut_answers {
             Inline::None

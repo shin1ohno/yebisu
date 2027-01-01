@@ -306,7 +306,7 @@ impl Smoke {
             .relative()
             .children(flash.map(|light| light.rounded(px(radius::CARD))))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if !shared || line_of_dock {
+                if !shared {
                     this.tap_card(&open, line_of_dock, window, cx);
                 }
             }));
@@ -330,7 +330,7 @@ impl Smoke {
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 // Whose terminal it would open nobody can tell.
-                if !shared || line_of_dock {
+                if !shared {
                     this.tap_card(&open, line_of_dock, window, cx);
                 }
             }));

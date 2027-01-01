@@ -422,7 +422,12 @@ impl Smoke {
             // It has its words, and the others wait for a tap.
             window.dismiss_virtual_keyboard();
         }
-        let cards = self.share(cards);
+        // Over the software keyboard a list of agents has no room: there each
+        // asks for itself.
+        let cards = match up {
+            true => cards,
+            false => self.share(cards),
+        };
         let held = cards
             .iter()
             .rfind(|card| matches!(card.phase, Phase::Held(_)));
