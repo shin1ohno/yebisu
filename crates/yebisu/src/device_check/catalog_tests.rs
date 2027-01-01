@@ -254,6 +254,7 @@ fn strangers(gesture: &Gesture) -> Vec<String> {
             _ => {}
         }
     }
+    found.extend(undone(gesture));
     let opened: Vec<&str> = hosts.keys().copied().collect();
     for claim in &gesture.claims {
         for check in claim.only_if.iter().chain(&claim.checks) {
@@ -261,6 +262,22 @@ fn strangers(gesture: &Gesture) -> Vec<String> {
         }
     }
     found
+}
+
+/// What is arranged on a host before its `open`, which begins it anew.
+fn undone(gesture: &Gesture) -> Vec<String> {
+    let all: Vec<serde_json::Value> = (gesture.prepare.iter())
+        .map(|act| serde_json::json!(act))
+        .collect();
+    let opens = |act: &serde_json::Value, host: &str| act["do"] == "open" && act["host"] == host;
+    let lost = all.iter().enumerate().filter_map(|(at, act)| {
+        let (name, host) = (act["do"].as_str()?, act["host"].as_str()?);
+        let before = all[..at].iter().any(|one| opens(one, host));
+        let after = all[at + 1..].iter().any(|one| opens(one, host));
+        let lost = name != "open" && after || name == "arrange" && !before;
+        lost.then(|| format!("{name} on {host} comes before its open"))
+    });
+    lost.collect()
 }
 
 /// Why `pane` is none of `host`, if it is none.
@@ -379,7 +396,8 @@ fn every_kind_of_mistake_is_found() {
 #[test]
 fn an_act_nobody_can_do_is_named() {
     for (act, says) in acts::tests::REFUSED {
-        let found = with_acts(act);
+        let opened = r#"{"do": "open", "host": "h1"}, {"do": "open", "host": "h2"}"#;
+        let found = with_acts(&format!("{opened}, {act}"));
         assert_eq!(found.len(), 1, "{act}: {found:?}");
         assert!(found[0].contains(says), "{act}: {found:?}");
     }
@@ -460,6 +478,14 @@ fn what_only_the_other_herdr_has_is_named() {
         (
             format!(r#"{h1}, {{"do": "print", "host": "h1", "text": "x", "pane": "p3"}}"#),
             "h1 has no pane p3",
+        ),
+        (
+            format!(r#"{{"do": "delay", "host": "h1", "ms": 5}}, {h1}"#),
+            "delay on h1 comes before its open",
+        ),
+        (
+            format!(r#"{h1}, {{"do": "arrange", "host": "h1b"}}"#),
+            "arrange on h1b comes before its open",
         ),
         (
             format!(r#"{h2}, {{"do": "agent", "host": "h2", "pane": "p3", "state": "idle"}}"#),
