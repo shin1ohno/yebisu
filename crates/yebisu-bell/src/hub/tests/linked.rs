@@ -5,6 +5,8 @@ use super::{
     news::{asks, card},
     *,
 };
+use crate::clock::Clock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use yebisu_bell_core::desk::MAX_OPEN;
 
 /// A connection of the host that the owner let in as "studio".
@@ -166,4 +168,42 @@ async fn times_that_cannot_be_do_not_come_first_or_last() {
         .collect();
     // The third is taken as asked a week ago, which is as long as any can live.
     assert_eq!(order, [3, 4, 2, 1, 5]);
+}
+
+/// The wall clock and the other one, in milliseconds.
+#[derive(Default)]
+struct Hands(AtomicU64, AtomicU64);
+
+impl Clock for Hands {
+    fn wall_ms(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn mono_ms(&self) -> u64 {
+        self.1.load(Ordering::Relaxed)
+    }
+}
+
+/// Somebody corrects a clock that was a day ahead, or NTP does.
+#[tokio::test]
+async fn it_stays_out_for_ten_minutes_by_any_clock() {
+    const DAY: u64 = 24 * 60 * 60 * 1_000;
+    const MINUTE: u64 = 60 * 1_000;
+    let hands = Arc::new(Hands::default());
+    hands.0.store(100 * DAY, Ordering::Relaxed);
+    let (_roster, receiver) = watch::channel(Arc::default());
+    let record = Arc::new(Lines::default());
+    let (hub, _events) = Hub::new(HOST, receiver, record, hands.clone());
+    let _asks = linked(&hub, asks(Vec::new())).await.unwrap();
+    hub.put_out(&SATELLITE);
+    hands.0.store(99 * DAY, Ordering::Relaxed);
+    assert!(hub.is_out(&SATELLITE));
+    for hand in [&hands.0, &hands.1] {
+        hand.fetch_add(9 * MINUTE, Ordering::Relaxed);
+    }
+    assert!(hub.is_out(&SATELLITE) && linked(&hub, asks(Vec::new())).await.is_err());
+    for hand in [&hands.0, &hands.1] {
+        hand.fetch_add(MINUTE, Ordering::Relaxed);
+    }
+    assert!(!hub.is_out(&SATELLITE) && linked(&hub, asks(Vec::new())).await.is_ok());
 }
