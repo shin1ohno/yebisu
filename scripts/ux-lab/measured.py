@@ -9,17 +9,19 @@ FILE is one `measure-….jsonl` or a folder of them: Settings > Sidebar > Measur
 They hold times, places on the glass and names of controls, and no text. A round
 begins with every file and with every change of the screen.
 
-An answer is an agent that waited, got a touch or a key from here, and went on.
-Its moment is that of the last touch or key that went to it, and not when the app
-learned that it went on, which one screen does later than the other. Three
-numbers are told of it:
+An answer is an agent that waited, got a touch or a key from here, and went on
+within seconds of it. Its moment is that of the last touch or key that went to it,
+and not when the app learned that it went on, which one screen does later than the
+other; it belongs to the round of that moment. Three numbers are told of it:
 
   alone     seconds from the question to the answer, while the app was in front
             of its owner, of an agent that waited when nobody else did
   cost      seconds since the answer before, without those in which nobody
             waited: what one answer takes of the owner's time
-  touches   taps, scrolls and keys in that time. Of keys typed one after the
-            other at most four are known, on both screens
+  touches   taps, scrolls and keys in that time. Of everything typed in one go
+            at most four keys are known, on both screens
+
+Nobody waits on a host that is not connected: that time is in none of them.
 
 Of rounds in pairs it also tells how long after the last answer another terminal
 was shown last, and with how many touches: finding an agent and going back.
@@ -44,8 +46,9 @@ SCREENS = {NEW: 'New', BEFORE: 'As before'}
 KINDS = ('allow', 'choose', 'write', 'unknown')
 #: What a line may hold beside `t` and `e`: a name ending in `?` may be missing.
 FIELDS = {
-    'begin': ('v', 'at', 'screen', 'front', 'w?', 'h?', 'keyboard?'), 'end': (), 'full': (), 'lost': ('n',),
-    'asks': ('a', 'after?'), 'stops': ('a', 'gone', 'after?'), 'question': ('a', 'kind', 'same'),
+    'begin': ('v', 'at', 'pressed', 'screen', 'front', 'w?', 'h?', 'keyboard?'), 'end': (), 'full': (),
+    'lost': ('n',), 'asks': ('a', 'after?', 'back?'), 'stops': ('a', 'gone', 'after?', 'away?'),
+    'question': ('a', 'kind', 'same'),
     'tap': ('x', 'y', 'on', 'a?'), 'scroll': ('x', 'y', 'on', 'a?'), 'key': ('n', 'a?', 'until?'),
     'sent': ('a',), 'shows': ('a',), 'screen': ('now',), 'device': ('w', 'h', 'keyboard'), 'front': ('now',)}
 WORDS = {'screen': (NEW, BEFORE), 'kind': KINDS, 'keyboard': ('hardware', 'hidden', 'software')}
@@ -54,6 +57,8 @@ AREAS = frozenset("""band compact dock edit edit-bar elsewhere footer forward ho
     notification p0 p11 p12 p14 pager palette pane rail rename resize settings sh1-152 sh1-156 sidebar status tab tabs
     terminal title too-small url-card""".split())
 HANDS = ('tap', 'scroll', 'key')
+#: An agent goes on this soon after what answered it, milliseconds. Later it had another reason.
+SOON = 5000
 #: Fewer say nothing: an interval from two rounds is a guess.
 ROUNDS, ANSWERS = 3, 8
 DRAWS = 4000
@@ -69,7 +74,7 @@ def fits(what, name, value):
     """Whether a line of this kind may hold this value: a number, or one of few words."""
     if name == 'on':
         return isinstance(value, str) and re.fullmatch(r'[a-z0-9._-]{1,50}', value) is not None and value.split('.')[0] in AREAS
-    if name in ('front', 'gone') or (what, name) == ('front', 'now'):
+    if name in ('front', 'gone', 'pressed', 'back', 'away') or (what, name) == ('front', 'now'):
         return isinstance(value, bool)
     if name in WORDS or name == 'now':
         return value in WORDS['screen' if name == 'now' else name]
@@ -95,8 +100,12 @@ def line_of(text, where):
 
 
 def read(path):
-    """The lines of a file by time. A file whose app was ended has no end."""
-    texts = Path(path).read_text(encoding='utf-8').splitlines()
+    """The lines of a file by time. A file whose app was ended has no end, and
+    one whose disk was full may stop in the middle of a line."""
+    text, _, rest = Path(path).read_text(encoding='utf-8').rpartition('\n')
+    if rest:
+        print(f'{path} stops in the middle of a line, which is left out.')
+    texts = text.splitlines()
     lines = [line_of(text, f'{path}, line {at}') for at, text in enumerate(texts, 1)]
     if not lines or lines[0]['e'] != 'begin':
         raise NotMeasured(f'{path}: no beginning')
@@ -107,11 +116,13 @@ def read(path):
 
 
 class Round:
-    """A stretch with one screen: `lines` with the times of its file."""
+    """A stretch with one screen, from `begin` to `end` in the times of its file."""
 
     def __init__(self, path, screen, begin):
         self.path, self.screen, self.begin, self.end = path, screen, begin, begin
-        self.answers, self.elsewhere, self.hands, self.back = [], 0, 0, None
+        self.answers, self.back = [], None
+        #: What is no answer: who went on without a touch from here, or long after it, and whose host went away.
+        self.elsewhere, self.late, self.away, self.lost = 0, 0, 0, 0
 
 
 def union(spans):
@@ -154,19 +165,34 @@ def count(hands, spans, since, until):
     return sum(line.get('n', 1) for line in hands if inside(line['t']))
 
 
+def hands_of(lines):
+    """Every touch and key. What answered an agent without one that is told, a
+    key after the four or a menu of the system, took one at least."""
+    hands = [line for line in lines if line['e'] in HANDS]
+    told = {at for line in hands for at in (line['t'], line.get('until'))}
+    untold = {line['t'] for line in lines if line['e'] == 'sent'} - told
+    return hands + [{'t': at, 'e': 'key', 'n': 1} for at in sorted(untold)]
+
+
+def moment_of(ask):
+    """Since when an agent asks, in the middle of what is not known of it, or
+    since when it can be answered again. `None`: before anybody looked."""
+    after = ask.get('after', ask['t'])
+    return None if after is None else (ask['t'] + after) / 2
+
+
 def answer_of(ask, line, answered, question):
     """One answer, without what it cost."""
-    after = ask.get('after', ask['t'])
-    asked = None if after is None else (ask['t'] + after) / 2
+    asked = moment_of(ask)
     return {'agent': line['a'], 'kind': question.get('kind', 'unknown'), 'same': question.get('same', 0),
             'moment': asked, 'answered': answered, 'asked': None if asked is None else (answered - asked) / 1000,
-            'asked_within': None if after is None else (ask['t'] - after) / 2000,
+            'asked_within': None if asked is None or 'back' in ask else (ask['t'] - asked) / 1000,
             'went_on': (line['t'] - answered) / 1000}
 
 
 def rounds_of(path, lines):
     """The rounds of a file with their answers."""
-    fronts, hands = fronts_of(lines), [line for line in lines if line['e'] in HANDS]
+    fronts, hands = fronts_of(lines), hands_of(lines)
     rounds, last = [Round(path, lines[0]['screen'], 0)], lines[-1]['t']
     asks, questions, sent, waits = {}, {}, {}, []
     for line in lines:
@@ -174,6 +200,8 @@ def rounds_of(path, lines):
         here.end = at
         if what == 'screen' and line['now'] != here.screen:
             rounds.append(Round(path, line['now'], at))
+        elif what == 'lost':
+            here.lost += line['n']
         elif what == 'asks':
             asks[agent] = line
             sent.pop(agent, None)
@@ -185,24 +213,33 @@ def rounds_of(path, lines):
             sent[agent] = line.get('until', at)
         elif what == 'stops' and agent in asks:
             ask, answered = asks.pop(agent), sent.pop(agent, None)
-            waits.append((ask, at if answered is None or line['gone'] else answered))
-            if answered is not None and not line['gone']:
-                here.answers.append(answer_of(ask, line, answered, questions.get(agent, {})))
-            elif not line['gone']:
-                here.elsewhere += 1
+            # When only a list told of it, it may have been as early as this.
+            early = at if line.get('after') is None else line['after']
+            if line.get('away'):
+                # Since then nobody could answer it, and nobody knows whether somebody did.
+                waits.append((ask, max(ask['t'], early)))
+                here.away += 1
+            elif line['gone'] or answered is None or early - answered > SOON:
+                waits.append((ask, at))
+                here.elsewhere += not line['gone'] and answered is None
+                here.late += not line['gone'] and answered is not None
+            else:
+                waits.append((ask, answered))
+                # The screen can have been changed before the app learned of it.
+                home = next(one for one in reversed(rounds) if one.begin <= answered)
+                home.answers.append(answer_of(ask, line, answered, questions.get(agent, {})))
     waits += [(ask, last) for ask in asks.values()]
-    each = [[ask['t'] if ask.get('after') is None else (ask['t'] + ask['after']) / 2, until] for ask, until in waits]
+    each = [[ask['t'] if moment_of(ask) is None else moment_of(ask), until] for ask, until in waits]
     # Somebody waits, as far as this is known.
     waits = union(each)
     worked = both(waits, fronts)
     for one in rounds:
         before = one.begin
-        one.hands = count(hands, [[one.begin, one.end]], one.begin - 1, one.end)
         for answer in sorted(one.answers, key=lambda answer: answer['answered']):
             moment, answered = answer.pop('moment'), answer['answered']
             answer['asked_front'] = None if moment is None else length(fronts, moment, answered)
-            # Its own wait is the one that is always there.
-            answer['alone'] = moment is not None and len(both(each, [[moment, answered]])) == 1
+            # Its own wait is the one that is always there. Whoever asked on the other screen waited on both.
+            answer['alone'] = moment is not None and moment >= one.begin and len(both(each, [[moment, answered]])) == 1
             answer['cost'] = length(worked, before, answered)
             answer['touches'] = count(hands, waits, before, answered)
             before = max(before, answered)
@@ -328,8 +365,14 @@ def report(rounds):
                      f'{statistics.fmean(within):.2f} s on average.')
     if unknown := sum(answer['asked'] is None for answer in every):
         lines.append(f'{unknown} waited before the file began: since when is not known.')
-    if elsewhere := sum(one.elsewhere for one in rounds):
-        lines.append(f'{elsewhere} went on without a touch from here: answered elsewhere, and not counted.')
+    for name, words in (
+            ('elsewhere', 'went on without a touch from here: answered elsewhere, and not counted.'),
+            ('late', f'got a touch or a key from here and went on more than {SOON / 1000:.0f} s after it: something else '
+                     'answered, and they are not counted.'),
+            ('away', 'waited when the connection to their host ended: the time until it was back is left out.'),
+            ('lost', 'lines found no room in the app\'s queue: numbers of their files may be wrong.')):
+        if number := sum(getattr(one, name) for one in rounds):
+            lines.append(f'{number} {words}')
     lines.append('')
     if why := lacks(rounds):
         return '\n'.join([*lines, why])
@@ -359,7 +402,7 @@ def at_work(path, lines):
     was shown, and the parts in which the app was in front."""
     device = next((line for line in lines if 'w' in line), {})
     touches, changes = [], []
-    for line in lines:
+    for line in [*hands_of(lines), *(line for line in lines if line['e'] == 'shows')]:
         if line['e'] == 'key':
             # A run of keys counts as a recording tells it: its first and its last.
             ends = {line['t'], line.get('until', line['t'])}
@@ -407,7 +450,7 @@ def main():
         sys.exit('no file of the app here')
     # By when they were written, whatever they are called.
     files.sort(key=lambda file: file[1][0]['at'])
-    rounds = [one for path, lines in files for one in rounds_of(path, lines) if one.answers or one.hands]
+    rounds = [one for path, lines in files for one in rounds_of(path, lines)]
     print(report(rounds))
     if arguments.json:
         told = [{'round': at, **answer} for at, one in enumerate(rounds, 1) for answer in one.answers]

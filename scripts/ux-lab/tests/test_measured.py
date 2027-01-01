@@ -1,4 +1,6 @@
 """What the app wrote down, read back: the numbers of answers that are known."""
+import contextlib
+import io
 import json
 import math
 from pathlib import Path
@@ -15,9 +17,12 @@ import gaps  # noqa: E402
 import measured  # noqa: E402
 
 
-def begin(screen='new', at=1_798_000_000_000, front=True):
-    return {'t': 0, 'e': 'begin', 'v': 1, 'at': at, 'screen': screen, 'front': front, 'w': 1210, 'h': 834,
-            'keyboard': 'software'}
+START = 1_798_000_000_000
+
+
+def begin(screen='new', at=START, front=True, pressed=True):
+    return {'t': 0, 'e': 'begin', 'v': 1, 'at': at, 'pressed': pressed, 'screen': screen, 'front': front, 'w': 1210,
+            'h': 834, 'keyboard': 'software'}
 
 
 def tap(at, on='sidebar.agent', **more):
@@ -73,7 +78,7 @@ class Files(unittest.TestCase):
                     '{"t":1,"e":"sent","a":null}', '{"t":1.5,"e":"sent","a":1}', '[1]', '{"t":true,"e":"end"}'):
             with self.assertRaises(measured.NotMeasured, msg=bad):
                 measured.read(self.write(f'{good}\n{bad}\n'))
-        for bad in ('', good.replace('"v": 1', '"v": 2'), '{"t":1,"e":"sent","a":1}'):
+        for bad in ('', good.replace('"v": 1', '"v": 2') + '\n', '{"t":1,"e":"sent","a":1}\n'):
             with self.assertRaises(measured.NotMeasured, msg=bad):
                 measured.read(self.write(bad))
 
@@ -84,6 +89,17 @@ class Files(unittest.TestCase):
             names |= set(re.findall(r'const \w+: &str =\s+"(?:qa\.)?([^"]+)"', text))
         self.assertGreater(len(names), 150)
         self.assertEqual({name for name in names if not measured.fits('tap', 'on', name)}, {'state'})
+
+    def test_a_line_that_a_full_disk_cut_off_is_left_out(self):
+        good = ''.join(json.dumps(line) + '\n' for line in file_of(asks(1000, 1), dock(4000, 1)))
+        for rest in ('{"t":5148,', '{', '{"t":5000,"e":"end"}'):
+            path, said = self.write(good + rest), io.StringIO()
+            with contextlib.redirect_stdout(said):
+                self.assertEqual(len(answers(measured.read(path))), 1)
+            self.assertIn('stops in the middle of a line', said.getvalue())
+        # In the middle of a file it is not the disk's doing.
+        with self.assertRaises(measured.NotMeasured):
+            measured.read(self.write('{"t":5148,\n'.join(good.splitlines(keepends=True))))
 
     def test_a_folder_is_all_its_files(self):
         path = self.write(json.dumps(begin()) + '\n')
@@ -131,6 +147,54 @@ class Answers(unittest.TestCase):
         one, = measured.rounds_of('file', lines)
         self.assertEqual((len(one.answers), one.elsewhere), (1, 1))
 
+    def test_a_key_long_before_it_went_on_is_no_answer(self):
+        # The arrow down at 4 s; the question is answered at its own machine a minute later.
+        lines = file_of(asks(1000, 1), tap(3000, a=1), {'t': 4000, 'e': 'key', 'n': 1, 'a': 1, 'until': 4000},
+                        stops(66_000, 1), asks(70_000, 2), dock(73_000, 2))
+        one, = measured.rounds_of('file', lines)
+        self.assertEqual(([answer['agent'] for answer in one.answers], one.late, one.elsewhere), ([2], 1, 0))
+        # It waited until then.
+        self.assertEqual(one.answers[0]['cost'], 65 + 3)
+        self.assertIn('1 got a touch or a key from here and went on more than 5 s', measured.report([one]))
+        # A list that came late says since when it may have been so.
+        for after, counts in ((8500, 1), (9500, 0)):
+            lines = file_of(asks(1000, 1), dock(4000, 1, late=56_000))
+            lines[-1]['after'] = after
+            one, = measured.rounds_of('file', lines)
+            self.assertEqual((len(one.answers), one.late), (counts, 1 - counts))
+
+    def test_nobody_waits_on_a_host_that_is_away(self):
+        # One asked at 1 s, and its host went away after the list at 9 s. Two others are answered in 4 s each.
+        lost = stops(25_000, 1, after=9000, away=True)
+        lines = file_of(asks(1000, 1), lost, asks(20_000, 2), dock(24_000, 2), asks(40_000, 3), dock(44_000, 3),
+                        {'t': 60_000, 'e': 'asks', 'a': 1, 'back': True}, dock(63_000, 1))
+        one, = measured.rounds_of('file', lines)
+        self.assertEqual([answer['agent'] for answer in one.answers], [2, 3, 1])
+        self.assertEqual([answer['cost'] for answer in one.answers], [8 + 4, 4, 3])
+        self.assertEqual([answer['alone'] for answer in one.answers], [True] * 3)
+        self.assertEqual([answer['asked_front'] for answer in one.answers], [4, 4, 3])
+        self.assertEqual((one.away, one.elsewhere), (1, 0))
+        self.assertIsNone(one.answers[2]['asked_within'], 'when it asked is not known')
+        self.assertIn('1 waited when the connection to their host ended', measured.report([one]))
+
+    def test_an_answer_belongs_to_the_screen_it_was_given_on(self):
+        for late in (300, 1300):
+            lines = file_of(asks(1000, 1), dock(5000, 1, late=late), {'t': 5100, 'e': 'screen', 'now': 'as-before'},
+                            asks(8000, 2), keys(12_000, 2))
+            one, two = measured.rounds_of('file', lines)
+            self.assertEqual([(answer['cost'], answer['touches']) for answer in one.answers], [(4.0, 1)])
+            self.assertEqual([(answer['cost'], answer['touches']) for answer in two.answers], [(4.0, 2)])
+
+    def test_who_asked_on_the_other_screen_did_not_ask_alone_on_this(self):
+        lines = file_of(asks(1000, 1), {'t': 5000, 'e': 'screen', 'now': 'as-before'}, keys(9000, 1))
+        _, two = measured.rounds_of('file', lines)
+        self.assertEqual([(answer['alone'], answer['cost']) for answer in two.answers], [(False, 4.0)])
+
+    def test_an_answer_without_a_touch_that_is_told_took_one(self):
+        # A key after the four that are told, and a tap that is.
+        lines = file_of(asks(1000, 1), {'t': 4000, 'e': 'sent', 'a': 1}, stops(4100, 1), asks(6000, 2), dock(8000, 2))
+        self.assertEqual([answer['touches'] for answer in answers(lines)], [1, 1])
+
     def test_finding_one_and_going_back_is_told_after_the_last_answer(self):
         lines = file_of({'t': 500, 'e': 'shows', 'a': 9}, asks(1000, 1), dock(3000, 1), tap(5000), tap(7000),
                         {'t': 7200, 'e': 'shows', 'a': 5}, tap(9000), {'t': 9150, 'e': 'shows', 'a': 9}, tap(9500))
@@ -157,7 +221,7 @@ def session(rng, screen, mean, touches, answers=5, kinds=('allow',), at=0, sever
         if several:
             lines.append(stops(end + 200, 100 + agent))
         now = end + 4000
-    return file_of(lines, screen=screen, at=1_798_000_000_000 + at)
+    return file_of(lines, screen=screen, at=START + at)
 
 
 class Comparison(unittest.TestCase):
