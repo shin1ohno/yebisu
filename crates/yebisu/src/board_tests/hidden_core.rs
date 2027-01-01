@@ -348,6 +348,7 @@ fn sh1_155_inactive_keeps_a_hidden_herdr2_session(cx: &mut TestAppContext) {
             }));
         }
         let (spare, _spare_wire) = away.recorded(false).unwrap_or_else(|e| panic!("{e}"));
+        let (send, records) = std::sync::mpsc::sync_channel(4096);
         let identity = |app: &Smoke| {
             let terminal = app
                 .terminal_for(HOST, HerdrKind::Herdr2)
@@ -368,6 +369,7 @@ fn sh1_155_inactive_keeps_a_hidden_herdr2_session(cx: &mut TestAppContext) {
                 .unwrap_or_else(|| panic!("no hidden view"))
                 .core_test_backend = Some(spare);
             let before = identity(app);
+            app.observation = crate::observation::Observation::injected(send);
             app.lifecycle(AppLifecyclePhase::Inactive, cx);
             before
         });
@@ -424,6 +426,22 @@ fn sh1_155_inactive_keeps_a_hidden_herdr2_session(cx: &mut TestAppContext) {
                 drawn(app, "token")
             })
         });
+        // The last of it is in the window too, drawn because the poll asked.
+        cx.run_until_parked();
+        let newest = view.read_with(cx, |app, _| {
+            let surface = app.terminal.live.surface.as_ref();
+            surface.map(|surface| surface.surface_revision)
+        });
+        let painted = records
+            .try_iter()
+            .filter(|r| r["kind"] == "terminal")
+            .last();
+        let painted = painted.unwrap_or_else(|| panic!("{what}: no terminal was painted"));
+        assert_eq!(
+            (painted["host"].as_str(), painted["surface"].as_u64()),
+            (Some(HOST), newest),
+            "{what}: the painted host and its surface"
+        );
         let received = wires.iter().map(|wire| wire.try_iter().collect::<Vec<_>>());
         assert_eq!(
             received.collect::<Vec<_>>(),

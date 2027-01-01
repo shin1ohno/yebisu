@@ -196,8 +196,13 @@ fn tab_and_pane_commands_fence_focus_resize_and_input_before_api_reply(cx: &mut 
 /// right. The size of the new orientation is sent once the answer is here.
 #[gpui::test]
 fn the_size_follows_a_command_that_was_answered_after_a_turn(cx: &mut TestAppContext) {
-    for (button, new_pane) in [("shell-new-tab", "w1:p4"), ("shell-split", "w1:p5")] {
-        let what = format!("dc-p7/7.3 {button}");
+    for (button, new_pane, frame_first) in [
+        ("shell-new-tab", "w1:p4", true),
+        ("shell-new-tab", "w1:p4", false),
+        ("shell-split", "w1:p5", true),
+        ("shell-split", "w1:p5", false),
+    ] {
+        let what = format!("dc-p7/7.3 {button}, frame first: {frame_first}");
         let mut bench = bench(cx, &[]);
         bench.cx.simulate_resize(size(px(1376.), px(1032.)));
         bench.poll();
@@ -215,11 +220,16 @@ fn the_size_follows_a_command_that_was_answered_after_a_turn(cx: &mut TestAppCon
         }
         bench.click("shell-tab-0");
         assert_eq!(bench.requests.len(), 1, "{what}: a second command");
-        bench.say(&[
-            Say::Snapshot(new_pane, 8),
-            Say::Surface(new_pane, 8),
-            Say::Answer,
-        ]);
+        // The command also waits for its frame, so the answer alone may not
+        // leave the size behind either.
+        let frame = [Say::Snapshot(new_pane, 8), Say::Surface(new_pane, 8)];
+        if frame_first {
+            bench.say(&[frame[0], frame[1], Say::Answer]);
+        } else {
+            bench.say(&[Say::Answer]);
+            bench.poll();
+            bench.say(&frame);
+        }
         bench.poll();
         bench.received();
         // The grid of the window as it is now, from the drawn geometry.

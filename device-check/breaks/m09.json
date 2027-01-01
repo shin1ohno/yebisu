@@ -258,6 +258,19 @@
   ]
  },
  {
+  "id": "m09-key-leaves-the-old-picture",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            window.notify_text_input_changed(&self.terminal_focus);\n            cx.notify();\n        }\n    }\n    /// Whether this key went down",
+  "new": "            window.notify_text_input_changed(&self.terminal_focus);\n        }\n    }\n    /// Whether this key went down",
+  "tests": [
+   "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit"
+  ],
+  "items": [
+   "s156/hw-7.13",
+   "s156/hw-7.15"
+  ]
+ },
+ {
   "id": "m09-repeat-ends-the-selection",
   "file": "crates/yebisu/src/terminal_controls.rs",
   "old": "        if event.is_held && (self.handoff.blocks_input() || self.pressed_elsewhere(event)) {\n",

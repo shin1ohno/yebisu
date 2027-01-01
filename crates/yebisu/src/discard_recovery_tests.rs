@@ -277,6 +277,12 @@ fn sh1_156_selection_new_press_resumes_without_discarded_commit(cx: &mut TestApp
                 });
             }
             bench.key_down(first, false);
+            // Before any poll, which would draw the window again by itself.
+            assert_eq!(
+                bench.highlights_on_screen(),
+                0,
+                "{what}: the key left the highlight on the screen"
+            );
             bench.with(|this, _, _| {
                 assert!(!this.handoff.select_mode, "{what}: Select stayed on");
                 assert!(this.handoff.selection.is_none(), "{what}: a range is left");

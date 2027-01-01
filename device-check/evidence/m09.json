@@ -89,7 +89,7 @@
     }
    ],
    "breaks": [
-    "m09-early-surface-is-dropped"
+    "m09-text-goes-twice"
    ]
   },
   {
@@ -163,7 +163,7 @@
     {
      "kind": "host-test",
      "name": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins",
-     "shows": "p2's space row is clicked and the host goes on to p3, with p2 published or merged away: only the space row of p3 is painted as current and p3's surface is painted."
+     "shows": "p2's space or agent row is clicked and the host goes on to p3, with p2 published or merged away, the frame after or before the answer: only the space row of p3 is painted as current and p3's surface is painted."
     }
    ],
    "breaks": [
@@ -202,7 +202,7 @@
     {
      "kind": "host-test",
      "name": "actions::tests::the_size_follows_a_command_that_was_answered_after_a_turn",
-     "shows": "New tab and Split right are pressed on their buttons and the window turns from 1376x1032 to 1032x1376 before the answer: after it the last size the host received is the grid of the portrait window, and the shown surface has that size."
+     "shows": "New tab and Split right are pressed on their buttons and the window turns from 1376x1032 to 1032x1376 before the answer, which comes before or after the new frame: then the last size the host received is the grid of the portrait window, and the shown surface has that size."
     }
    ],
    "breaks": [
@@ -254,7 +254,7 @@
     {
      "kind": "host-test",
      "name": "board::tests::hidden_core::sh1_155_inactive_keeps_a_hidden_herdr2_session",
-     "shows": "What the hidden host printed while the app was inactive, and what it prints after the return, is in the surface drawn after its row is clicked, on the same connection."
+     "shows": "What the hidden host printed while the app was inactive, and what it prints after the return, is in the surface the window painted after its row is clicked, on the same connection."
     }
    ],
    "breaks": [
@@ -345,11 +345,12 @@
     {
      "kind": "host-test",
      "name": "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit",
-     "shows": "Select with a range: fills in the selection colour are painted before the key and none after Ctrl-A or Left."
+     "shows": "Select with a range: fills in the selection colour are painted before the key and none after Ctrl-A or Left, in the picture the key itself asks for and after the next poll."
     }
    ],
    "breaks": [
-    "m09-fresh-key-keeps-the-range"
+    "m09-fresh-key-keeps-the-range",
+    "m09-key-leaves-the-old-picture"
    ]
   },
   {
@@ -358,11 +359,12 @@
     {
      "kind": "host-test",
      "name": "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit",
-     "shows": "A plain drag: fills in the selection colour are painted before the key and none after Ctrl-A or Left."
+     "shows": "A plain drag: fills in the selection colour are painted before the key and none after Ctrl-A or Left, in the picture the key itself asks for and after the next poll."
     }
    ],
    "breaks": [
-    "m09-fresh-key-keeps-the-range"
+    "m09-fresh-key-keeps-the-range",
+    "m09-key-leaves-the-old-picture"
    ]
   },
   {
@@ -397,11 +399,12 @@
     {
      "kind": "host-test",
      "name": "discard_connection_tests::sh1_156_an_old_selection_blocks_nothing_after_a_change",
-     "shows": "A range in Select and a plain drag, then another pane by a tap and by another client: nothing is selected and `next`, committed without a key press, arrives once at the new pane."
+     "shows": "Select alone, a range in Select and a plain drag, then another pane by a tap and by another client: nothing is selected and `next`, committed without a key press, arrives once at the new pane."
     }
    ],
    "breaks": [
-    "m09-select-survives-a-change"
+    "m09-select-survives-a-change",
+    "m09-range-survives-a-change"
    ]
   },
   {
@@ -427,8 +430,7 @@
     }
    ],
    "breaks": [
-    "m09-select-survives-a-change",
-    "m09-range-survives-a-change"
+    "m09-select-survives-a-change"
    ]
   },
   {
@@ -441,8 +443,7 @@
     }
    ],
    "breaks": [
-    "m09-select-survives-a-change",
-    "m09-range-survives-a-change"
+    "m09-select-survives-a-change"
    ]
   },
   {
@@ -452,6 +453,11 @@
      "kind": "host-test",
      "name": "direct_text_recovery_tests::sh1_156_no_release_is_sent_after_report_all_ends",
      "shows": "Report-all is turned off by the host: a key pressed and released afterwards, and one pressed before and released after, are received as presses without a release."
+    },
+    {
+     "kind": "host-test",
+     "name": "direct_text_recovery_tests::sh1_156_no_release_is_sent_after_report_all_ends_on_herdr2",
+     "shows": "The same on Herdr 2, where the program's own output ends the mode: the host's bytes hold one release, from before."
     }
    ],
    "breaks": [
@@ -512,7 +518,8 @@
     }
    ],
    "breaks": [
-    "m09-cancelled-paste-goes-to-the-new-pane"
+    "m09-cancelled-paste-goes-to-the-new-pane",
+    "m09-core-input-is-kept-for-later"
    ]
   },
   {
@@ -530,7 +537,8 @@
     }
    ],
    "breaks": [
-    "m09-held-key-goes-to-the-new-pane"
+    "m09-held-key-goes-to-the-new-pane",
+    "m09-core-input-is-kept-for-later"
    ]
   },
   {
@@ -545,10 +553,16 @@
      "kind": "host-test",
      "name": "direct_text_recovery_tests::sh1_156_clean_barrier_drops_pending_text_and_resumes_fresh_text",
      "shows": "The same for a board move whose answer comes before its frame."
+    },
+    {
+     "kind": "host-test",
+     "name": "discard_connection_tests::sh1_156_input_behind_a_waiting_core_command_arrives_nowhere",
+     "shows": "Herdr 2: Split, New tab and a pane focus wait in the worker while a text and Ctrl-B follow them; the old pane has only what was typed before and the new one only `fresh`."
     }
    ],
    "breaks": [
-    "m09-early-text-is-kept"
+    "m09-early-text-is-kept",
+    "m09-core-input-is-kept-for-later"
    ]
   },
   {
@@ -563,10 +577,16 @@
      "kind": "host-test",
      "name": "direct_text_recovery_tests::sh1_156_clean_barrier_drops_pending_text_and_resumes_fresh_text",
      "shows": "The same for a board move, with a letter typed before and after the answer."
+    },
+    {
+     "kind": "host-test",
+     "name": "discard_connection_tests::sh1_156_input_behind_a_waiting_core_command_arrives_nowhere",
+     "shows": "Herdr 2: Split, New tab and a pane focus wait in the worker while a text and Ctrl-B follow them; the old pane has only what was typed before and the new one only `fresh`."
     }
    ],
    "breaks": [
-    "m09-early-text-is-kept"
+    "m09-early-text-is-kept",
+    "m09-core-input-is-kept-for-later"
    ]
   },
   {
