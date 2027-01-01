@@ -128,3 +128,26 @@ fn a_word_that_a_job_ended_does_not_come_back() {
         assert_eq!(shown(&core), before, "late: {late}");
     }
 }
+
+#[test]
+fn the_rest_of_a_word_is_not_an_earlier_word() {
+    let mut core = Core::default();
+    core.sync(world(true), &mut NoKeys);
+    compose(&mut core, "か");
+    // The field closes, so UIKit can mark its word once more.
+    core.sync(world(false), &mut NoKeys);
+    block(&mut core);
+    assert_eq!(core.last_word(), "か");
+    // A touch begins the next word, and a key goes on with it.
+    core.mark(None, "さ", None, &mut NoKeys);
+    down(&mut core, 1);
+    core.key_down(&Stroke::typing("k", "k"), false, &mut NoKeys);
+    let marked = core.document().and_then(|text| text.marked());
+    core.mark(marked, "さか", None, &mut NoKeys);
+    assert_eq!(core.last_word(), "", "a key came since");
+    // UIKit accepts a part: it inserts that, and marks the rest again (F21).
+    core.insert(None, "さ", &mut NoKeys);
+    core.mark(None, "か", None, &mut NoKeys);
+    let shown = core.document().map(|text| text.marked_text());
+    assert_eq!(shown, Some("か"));
+}
