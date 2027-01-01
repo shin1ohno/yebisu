@@ -107,23 +107,5 @@ fn choose(design: &serde_json::Value) -> Result<serde_json::Value, serde_json::E
     }
 }
 
-/// The app writes down into `folder` what it is measured by, or ends to
-/// (`crate::measure`), for a job that holds it against the record.
-fn measure(screen: &mut screen::Screen, folder: Option<PathBuf>) -> crate::Result<()> {
-    #[cfg(not(ux_lab_unmeasured))]
-    {
-        let on = folder.is_some();
-        if let Some(folder) = folder {
-            crate::measure::here().write_to(folder);
-        }
-        return screen.app(|this, _, cx| this.measure(on, cx));
-    }
-    #[allow(unreachable_code)]
-    {
-        let _ = (screen, folder);
-        Err(std::io::Error::other("this commit cannot measure").into())
-    }
-}
-
 mod describe;
 mod tests;

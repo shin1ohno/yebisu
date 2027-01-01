@@ -50,8 +50,6 @@ PRODUCT = ('crates', 'assets', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 
 #: Its own tests of the product's insides. They run on this checkout, and an
 #: older laboratory must not fail to build because the product changed them.
 LAB_TESTS = ('cards', 'docked', 'facts', 'measured', 'pane_tests', 'switch', 'whole')
-#: What stands before the lab's use of `crate::measure`, which a commit may not have yet.
-MEASURES = '#[cfg(not(ux_lab_unmeasured))]'
 PIN = re.compile(r'^gpui-pre = \{ git = "([^"]+)", rev = "([0-9a-f]{40})" \}$', re.M)
 # Test modules the lab does not need: without them the app builds in half the time.
 TESTS = re.compile(r'#\[cfg\((test|all\(test, unix\))\)\]((?:\s*#\[[^\n]*\])*\s*mod (?:\w+_)?tests;)')
@@ -171,6 +169,15 @@ def replace(path, old, new):
     path.write_text(text.replace(old, new, 1))
 
 
+def unmeasured(app):
+    """A commit that does not have `crate::measure` yet gets a lab that does
+    not ask for it; the cfg itself is never set, for Cargo would build all anew."""
+    run = app / 'src/ux_lab/tasks/run.rs'
+    if not (app / 'src/measure.rs').exists():
+        run.write_text(run.read_text().replace('cfg(not(ux_lab_unmeasured))', 'cfg(any())')
+                       .replace('cfg(ux_lab_unmeasured)', 'cfg(all())'))
+
+
 def seams(tree, files=ROOT, tests=False):
     """Adds the lab of `files` to a commit, whether it has one or not, with its
     own `tests` only when they are asked for. By content: size and time of a
@@ -183,10 +190,9 @@ def seams(tree, files=ROOT, tests=False):
         # A commit with a lab of its own gets this one's files as well: two
         # commits are only comparable when the same tasks and people meet them.
         sync(files / APP / 'src/ux_lab', app / 'src/ux_lab', '--checksum')
-        module = app / 'src/ux_lab/mod.rs'
-        if not (app / 'src/measure.rs').exists():
-            module.write_text(module.read_text().replace(MEASURES, '#[cfg(any())]'))
+        unmeasured(app)
         if files != ROOT or not tests:
+            module = app / 'src/ux_lab/mod.rs'
             text = module.read_text()
             for name in LAB_TESTS:
                 text = text.replace(f'#[cfg(not(ux_lab_plain))]\nmod {name};', f'#[cfg(any())]\nmod {name};')
@@ -196,8 +202,7 @@ def seams(tree, files=ROOT, tests=False):
     if not (app / 'src/shell/design.rs').exists():
         module = app / 'src/ux_lab/mod.rs'
         module.write_text(module.read_text().replace('#[cfg(not(ux_lab_plain))]', '#[cfg(any())]'))
-    module = app / 'src/ux_lab/mod.rs'
-    module.write_text(module.read_text().replace(MEASURES, '#[cfg(any())]'))
+    unmeasured(app)
     main = app / 'src/main.rs'
     main.write_text(main.read_text() + '\n#[cfg(all(test, ux_lab))]\nmod ux_lab;\n')
     ours = (files / APP / 'Cargo.toml').read_text()

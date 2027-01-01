@@ -4,7 +4,6 @@ use super::{
     super::{
         choose,
         goal::Outcome,
-        measure,
         mind::{self, Habits, Person},
         screen::{Device, Screen},
         trace::{Film, Reel, Trace},
@@ -265,6 +264,21 @@ impl Watch {
     }
 }
 
+/// The app writes down into `folder` what it is measured by, or ends to
+/// (`crate::measure`), for a job that holds it against the record.
+#[cfg(not(ux_lab_unmeasured))]
+fn measure(screen: &mut Screen, folder: Option<&String>) -> crate::Result<()> {
+    if let Some(folder) = folder {
+        crate::measure::here().write_to(folder.into());
+    }
+    screen.app(|this, _, cx| this.measure(folder.is_some(), cx))
+}
+
+#[cfg(ux_lab_unmeasured)]
+fn measure(_: &mut Screen, _: Option<&String>) -> crate::Result<()> {
+    Err(failed("this commit cannot measure".into()))
+}
+
 /// Runs one job in a freshly launched app.
 pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     choose(&job.design).map_err(|e| failed(format!("design: {e}")))?;
@@ -295,7 +309,7 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
         screen.hands.film = Some(Film::new(reel, screen.world.clone())?);
     }
     if let Some(folder) = &job.measure {
-        measure(&mut screen, Some(folder.into()))?;
+        measure(&mut screen, Some(folder))?;
     }
     let limit = setup.limit_seconds;
     let outcome = mind::pursue(&mut screen, &mut person, &setup.goal, limit, habits);
