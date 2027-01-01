@@ -339,8 +339,16 @@ impl Smoke {
                     let terminal = &mut this.terminal;
                     terminal.painter.set_appearance(font_size,line_height,Theme::from_palette(this.local_theme));
                     let cell_width = terminal.painter.cell_width(&face,window,cx);
+                    let before = terminal.geometry;
                     terminal.geometry = crate::input_geometry::InputGeometry::from_canvas(bounds, cell_width, line_height);
                     terminal.canvas_bounds = Some(bounds);
+                    // This draw checked the link card against the terminal as
+                    // measured before, and a paint does not draw again by
+                    // itself: a turned window kept the card until the host's
+                    // next frame.
+                    if terminal.url_actions.card.is_some() && !terminal.geometry.same_cells(&before) {
+                        cx.defer_in(window, |_, _, cx| cx.notify());
+                    }
                     let shown = terminal.coherent_frame();
                     let retained = terminal.retained_frame(selection);
                     terminal.presentation.present(shown.as_ref().map(|(_, surface)| surface));
