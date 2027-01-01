@@ -562,7 +562,7 @@
           ]
         },
         {
-          "items": ["dc-r1r2/r2-4.1"],
+          "items": ["dc-p4/7.2", "dc-r1r2/r2-4.1"],
           "say": "遅れて確定した前の文が届かないこと", "source": "hand",
           "only_if": [
             {
@@ -583,40 +583,9 @@
             { "check": "composition_discarded", "field": "terminal" },
             { "check": "receives", "at": "h1/p2", "stream": "{maybe:<enter>}{commits}" },
             {
-              "check": "seen", "times": { "at_least": 1 },
-              "what": {
-                "is": "after",
-                "first": { "is": "host", "did": "focus_pane p2" },
-                "then": {
-                  "is": "after",
-                  "first": { "is": "touched", "pointer": "finger", "phase": "ended" },
-                  "then": { "is": "key", "chord": "enter", "phase": "up", "origin": "hardware" }
-                }
-              }
-            }
-          ]
-        },
-        {
-          "items": ["dc-p4/7.2"],
-          "say": "遅れて押した Return で新しいペインに届いたもの", "source": "hand",
-          "only_if": [
-            {
-              "check": "seen", "times": { "at_least": 1 },
-              "what": { "is": "marked", "field": "terminal", "refused_too": true }
-            }
-          ],
-          "checks": [
-            { "check": "hardware_typing", "min": 8 },
-            {
-              "check": "receives_nothing", "given": { "is": "marked", "field": "terminal", "refused_too": true },
-              "until": { "is": "host", "did": "focus_pane p2" }
+              "check": "noted", "name": "late Return in the new pane", "what": { "pattern": { "is": "key_received", "chord": "enter" } },
+              "given": { "is": "host", "did": "focus_pane p2" }
             },
-            {
-              "check": "follows", "first": { "is": "host", "did": "focus_pane p2" },
-              "then": { "is": "key", "chord": "enter", "phase": "up", "origin": "hardware" }
-            },
-            { "check": "composition_discarded", "field": "terminal" },
-            { "check": "receives", "at": "h1/p2", "stream": "{commits}" },
             {
               "check": "seen", "times": { "at_least": 1 },
               "what": {

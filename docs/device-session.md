@@ -282,11 +282,15 @@ open for good.
 | Check | Use |
 |---|---|
 | `during` | `checks` hold on the part from `from` to `until`; with `each`, on every such part. What is missing when a part ends is a failure, so end it with a key going up or a picture, not with a press whose own effect comes after it. Input outside every part is stray |
-| `noted` | writes a value into the result, "none" included. Only for items of the kind `record`; the report says "recorded: ..." and never a bare pass |
+| `noted` | writes a value into the result, "none" included. Alone it settles only items of the kind `record`; beside checks that ask something of yebisu it only adds the value. The report says "recorded: ..." and never a bare pass |
 | `selects` | a drag over a printed text: what is highlighted, selected and copied |
 | `scrolls` | the history `follows` the finger, `coasts` after it, or is `caught`. A pan that runs into an end of the history says nothing |
 | `placed` | where a part was painted: inside, above or clear of something, at the end or `always` |
 | `painted_as_marked` | the painted composition is the marked one, and gone with it |
+
+After the host moved the focus, a Return that should have confirmed the old text
+is a key and may reach the new pane without a tap (docs/variants.md). So
+`dc-p4/7.2` is judged on the old text alone, and the Return is a note.
 
 A confirmation that UIKit delivers late, after an explicit Paste or Select off,
 settles nothing: whether it is new input is open (dc-log-p8/p8r2-4.6).

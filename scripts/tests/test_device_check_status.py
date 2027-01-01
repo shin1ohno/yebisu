@@ -148,6 +148,7 @@ class SessionCatalog(unittest.TestCase):
         known = {"r": {"kind": "record"}, "o": {"kind": "observe"}}
         inside = {"check": "during", "checks": [noted]}
         status.only_records([self.gesture("g", "r", checks=[noted]), self.gesture("h", "o")], known)
+        status.only_records([self.gesture("g", "o", checks=[noted, {"check": "receives"}])], known)
         for check in (noted, inside):
             with self.assertRaises(status.StatusError):
                 status.only_records([self.gesture("g", "r", "o", checks=[check])], known)

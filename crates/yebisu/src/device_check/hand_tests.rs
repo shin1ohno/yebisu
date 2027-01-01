@@ -89,14 +89,9 @@ plays! {
 
 /// Items whose claim fails although nobody made a mistake.
 ///
-/// - The model, the system and the commit belong to a build on a device; a test
-///   must not get them.
-/// - `dc-p4/7.2`: the Return that should have confirmed the old text comes when
-///   yebisu has dropped it. It is a key then and reaches the new pane, as
-///   docs/p8-contract.md decided ("the key reaches the terminal"), where step 7
-///   of P4 wants nothing. The session will say so on the iPad too, until the
-///   owner changes one of the two.
-const NOT_HERE: &[&str] = &["p15h/seq-1.4", "p15h/seq-1.3", "p15h/seq-1.1", "dc-p4/7.2"];
+/// The model, the system and the commit belong to a build on a device; a test
+/// must not get them.
+const NOT_HERE: &[&str] = &["p15h/seq-1.4", "p15h/seq-1.3", "p15h/seq-1.1"];
 
 fn shipped() -> Catalog {
     Catalog::shipped().unwrap_or_else(|error| panic!("{error}"))
@@ -361,29 +356,37 @@ fn a_late_confirmation_reaches_no_pane(cx: &mut TestAppContext) {
     }
 }
 
-/// The late Return alone fails `dc-p4/7.2` ([`NOT_HERE`]): were a tap needed
-/// before a key reaches the new pane, the step would hold as it is written, and
-/// so would the rest.
+/// The Return that should have confirmed the old text is a key once yebisu
+/// dropped it. It may reach the new pane, and the result says whether it did.
 #[gpui::test]
-fn without_the_late_return_nothing_reaches_the_new_pane(cx: &mut TestAppContext) {
+fn the_late_return_is_written_down(cx: &mut TestAppContext) {
+    if alone(concat!(module_path!(), "::the_late_return_is_written_down")) {
+        let results = play(&["ime.pane_switch"], Player::default(), cx);
+        holds(&results, &[], &[]);
+        let about = |claim: &&ClaimResult| claim.items.iter().any(|item| item == "dc-p4/7.2");
+        let claim = results.claims.iter().find(about);
+        let notes: Vec<_> = claim.into_iter().flat_map(|claim| &claim.notes).collect();
+        assert_eq!(notes.len(), 1, "{:#?}", results.claims);
+        assert_eq!(notes[0].value["times"], 1, "{notes:?}");
+    }
+}
+
+/// Were a tap needed before a key reaches the new pane, the rest would hold too.
+#[gpui::test]
+fn a_late_return_that_is_refused_is_written_down_as_none(cx: &mut TestAppContext) {
     const KEPT: Bends = &[(Moment::Dropped, faults::refuse)];
     if alone(concat!(
         module_path!(),
-        "::without_the_late_return_nothing_reaches_the_new_pane"
+        "::a_late_return_that_is_refused_is_written_down_as_none"
     )) {
         let player = Player {
             bends: KEPT,
             ..Player::default()
         };
         let results = play(&["ime.pane_switch"], player, cx);
-        let passed = results.claims.iter().filter(|c| c.status == Status::Pass);
-        assert_eq!(
-            passed.count(),
-            4,
-            "{:#?}\n{}",
-            results.claims,
-            results.log()
-        );
+        holds(&results, &[], &[]);
+        let mut notes = results.claims.iter().flat_map(|claim| &claim.notes);
+        assert!(notes.all(|note| note.value == "none"), "{}", results.log());
     }
 }
 

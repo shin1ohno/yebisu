@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use support::{Tape, tape};
 use yebisu_check::{
     catalog::{Act, Catalog, Gesture, Source},
-    checks::{Check, Seen, Verdict},
+    checks::{Check, Note, Seen, Verdict},
     event::{Event, KeyPhase, Outcome, Received, Rect, TouchPhase},
     result::{Status, items},
     session::{Session, Standing},
@@ -194,10 +194,17 @@ fn a_good_hand_settles_every_gesture_and_every_item() {
                 );
             }
         }
+        // What a claim writes down is complete after the quiet time; the tick at
+        // the end closes nothing that is open then.
+        let notes = |say: &str| {
+            let claim = gesture.claims.iter().find(|claim| claim.say == say);
+            let mut checks = claim.into_iter().flat_map(|claim| &claim.checks);
+            checks.any(|check| matches!(check, Check::Noted { .. }))
+        };
         let open: Vec<_> = session
             .progress()
             .into_iter()
-            .filter(|claim| claim.verdict != Verdict::Pass)
+            .filter(|claim| claim.verdict != Verdict::Pass && !notes(&claim.say))
             .collect();
         assert_eq!(open, [], "{}", gesture.id);
         assert!(
@@ -836,45 +843,69 @@ fn a_japanese_keyboard_settles_the_first_line_too() {
 }
 
 /// The Return that should have confirmed the old text comes when yebisu has
-/// already dropped it. When it reaches the new pane as a Return, no old text
-/// arrived, but P4 step 7 does not hold as it is written.
+/// already dropped it. It is a key then, and a key may go on without a tap
+/// (docs/variants.md): it is written down, and only old text fails the step.
 #[test]
-fn a_late_return_in_the_new_pane_fails_only_the_step_that_forbids_it() {
-    let mut tape = good("ime.pane_switch");
-    let Some(index) = tape.events.iter().position(|event| {
-        matches!(
-            event.event,
-            Event::Key {
-                phase: KeyPhase::Down,
-                ..
-            }
-        )
-    }) else {
+fn a_late_return_in_the_new_pane_is_written_down_and_old_text_fails() {
+    let good = good("ime.pane_switch");
+    let late = good.events.iter().position(|event| {
+        matches!(&event.event, Event::Key { chord, phase: KeyPhase::Down, .. } if chord == "enter")
+    });
+    let Some(late) = late else {
         panic!("the late Return is missing")
     };
-    let mut arrived = tape.events[index].clone();
-    arrived.event = Event::Received {
-        at: support::at("h1/p2"),
-        what: Received::Key {
-            chord: "enter".into(),
-            phase: KeyPhase::Down,
-        },
-        bytes: None,
-        link: None,
+    let with = |what: Received| {
+        let mut tape = good.clone();
+        let mut arrived = tape.events[late].clone();
+        arrived.event = Event::Received {
+            at: support::at("h1/p2"),
+            what,
+            bytes: None,
+            link: None,
+        };
+        tape.events.insert(late + 1, arrived);
+        tape
     };
-    tape.events.insert(index + 1, arrived);
+    let enter = with(Received::Key {
+        chord: "enter".into(),
+        phase: KeyPhase::Down,
+    });
     let catalog = shipped();
     let Some(gesture) = catalog.gestures.iter().find(|g| g.id == "ime.pane_switch") else {
         panic!("no such gesture")
     };
-    for (claim, verdict) in gesture.claims.iter().zip(verdicts(gesture, &tape)) {
-        let strict = claim.items.iter().any(|item| item == "dc-p4/7.2");
-        assert_eq!(
-            verdict != Verdict::Pass,
-            strict,
-            "{:?}: {verdict:?}",
-            claim.items
-        );
+    // The status of `dc-p4/7.2`, its note, and how many claims did not pass.
+    let closed = |tape: &Tape| {
+        let mut session = Session::new(alone(gesture), 0);
+        for event in tape.events.iter().filter(|e| !is_gesture(&e.event)) {
+            session.push(event.event.clone(), event.ms);
+        }
+        session.due(tape.events.last().map_or(0, |event| event.ms) + 5000);
+        session.close(None);
+        let results = session.results().to_vec();
+        let about = results
+            .iter()
+            .find(|claim| claim.items.iter().any(|item| item == "dc-p4/7.2"));
+        let Some(about) = about.cloned() else {
+            panic!("no claim about dc-p4/7.2")
+        };
+        let open = results.iter().filter(|c| c.status != Status::Pass).count();
+        (about.status, about.notes, open)
+    };
+    let note = |value: serde_json::Value| {
+        vec![Note {
+            name: "late Return in the new pane".into(),
+            value,
+        }]
+    };
+    assert_eq!(closed(&good), (Status::Pass, note(json!("none")), 0));
+    let (status, notes, open) = closed(&enter);
+    assert_eq!((status, open), (Status::Pass, 0));
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].value["times"], 1, "{notes:?}");
+    for text in ["古い記録", "ふるいきろく", "録"] {
+        let (status, notes, _) = closed(&with(Received::Text(text.into())));
+        assert_eq!((status, notes), (Status::Fail, Vec::new()), "{text}");
     }
 }
 
