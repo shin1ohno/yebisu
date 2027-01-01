@@ -243,6 +243,25 @@ class DeskTests(unittest.TestCase):
             self.desk.ask("open", mark="甲")
 
 
+class ClosingTests(unittest.TestCase):
+    """Class T-reap (docs/ci-simulator.md): XCTest heard too late that a closed app had ended, and the
+    next test failed for it. One place starts and closes the app, and it can wait longer."""
+
+    def test_one_place_starts_and_closes_the_app(self):
+        folder = ROOT / "phone/UITests"
+        for path in sorted(folder.glob("*.swift")):
+            source = re.sub(r"//.*", "", path.read_text(encoding="utf-8"))
+            own = path.name == "AppTestCase.swift"
+            for call in (".launch()", ".terminate()"):
+                with self.subTest(file=path.name, call=call):
+                    self.assertEqual(source.count(call), int(own))
+            self.assertEqual(source.count(": XCTestCase"), int(own), path.name)
+
+    def test_the_wait_is_the_one_of_the_ipad_tests(self):
+        shared = re.search(r"path: (\S+/TerminateWait\.swift)", (ROOT / "phone/project.yml").read_text(encoding="utf-8"))
+        self.assertTrue((ROOT / "phone" / shared[1]).is_file())
+
+
 class BothSidesTests(unittest.TestCase):
     """The UI test cannot be run here, so at least the two sides are compared."""
 

@@ -111,7 +111,7 @@ final class HostTests: PageTestCase {
             read("待っているエージェントはありません。", in: app)
             return Seen(status: "待っているエージェントはありません。")
         case "end":
-            app.terminate()
+            close(app)
             return Seen()
         default: throw Failure(description: "Unknown order \(order.do)")
         }
@@ -124,7 +124,7 @@ final class HostTests: PageTestCase {
     @MainActor
     private func start(_ app: XCUIApplication, token: String) -> Seen {
         app.launchArguments = ["-pushToken", token, "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
-        app.launch()
+        launch(app)
         let first = app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", QA.settings, QA.scan)).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: Self.patience), "The app shows no page")
         return Seen(status: first.identifier)
@@ -136,7 +136,7 @@ final class HostTests: PageTestCase {
     @MainActor
     private func pair(with link: String, in app: XCUIApplication) -> Seen {
         app.launchArguments += ["-pairLink", link]
-        app.launch()
+        launch(app)
         let label = see(QA.digits, in: app).label
         keepScreenshot("host-digits")
         return Seen(digits: label)

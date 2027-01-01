@@ -215,6 +215,9 @@ targets:
       - path: UITests
       # The names of the controls, shared with the pages.
       - path: App/Screens/QA.swift
+      # The longer wait for a closed app, shared with the iPad app's tests.
+      - path: ../scripts/ios/smoke-qa/Tests/TerminateWait.swift
+        group: UITests
     dependencies:
       - target: YebisuPhone
     settings:

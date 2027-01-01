@@ -2,16 +2,12 @@ import XCTest
 
 /// The terminal and the changes against the sample hub. Its screen shows behind
 /// the prompt what arrived there.
-final class TerminalTests: XCTestCase {
-    override func setUp() {
-        continueAfterFailure = false
-    }
-
+final class TerminalTests: AppTestCase {
     @MainActor
     private func launch(_ scene: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-sample", scene]
-        app.launch()
+        launch(app)
         return app
     }
 

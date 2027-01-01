@@ -9,7 +9,7 @@ final class ScreenshotTests: PageTestCase {
             // The ones that wait longest stand first.
             for name in ["text", "plan", "parts"] { see(Self.question(name), in: app) }
             keepScreenshot(isDark ? "list-dark" : "list")
-            app.terminate()
+            close(app)
         }
     }
 
@@ -27,7 +27,7 @@ final class ScreenshotTests: PageTestCase {
             see("choice.c1", in: app)
             read("git push origin main", in: app)
             keepScreenshot(isDark ? "detail-approval-dark" : "detail-approval")
-            app.terminate()
+            close(app)
         }
     }
 
@@ -67,7 +67,7 @@ final class ScreenshotTests: PageTestCase {
         var app = open("plan")
         see("choice.c1", in: app)
         keepScreenshot("detail-plan")
-        app.terminate()
+        close(app)
         app = open("text")
         see(QA.words, in: app)
         keepScreenshot("detail-text")
@@ -85,7 +85,7 @@ final class ScreenshotTests: PageTestCase {
         let form = open("pairing")
         see(QA.scan, in: form)
         keepScreenshot("pairing")
-        form.terminate()
+        close(form)
         // The sample shows the digits for about five seconds.
         let digits = open("pairing", ["-pairLink", PairingTests.link])
         see(QA.digits, in: digits)

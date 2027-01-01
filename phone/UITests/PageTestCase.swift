@@ -8,14 +8,10 @@ import XCTest
 /// The scenes never use a network, and their signer never asks for Face ID: no
 /// test can pass that. What they show about a real host or a real person is
 /// therefore nothing; they show that the pages work.
-class PageTestCase: XCTestCase {
+class PageTestCase: AppTestCase {
     /// Long enough for a busy runner, and for the 15 seconds after which an answer is
     /// given up.
     static let patience: TimeInterval = 30
-
-    override func setUp() {
-        continueAfterFailure = false
-    }
 
     @MainActor
     func open(_ scene: String, _ more: [String] = [], landscape: Bool = false, dark: Bool = false) -> XCUIApplication {
@@ -23,7 +19,7 @@ class PageTestCase: XCTestCase {
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         let app = XCUIApplication()
         app.launchArguments = ["-sample", scene, "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"] + more
-        app.launch()
+        launch(app)
         return app
     }
 
