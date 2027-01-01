@@ -417,6 +417,58 @@ fn returns_shows_the_bytes_of_each_key_and_what_was_typed_before() {
     assert!(!shell.0.screen.mouse());
 }
 
+/// What the eye is asked about: one number on every row and a closed frame.
+#[test]
+fn full_draws_one_number_in_a_closed_frame_and_holds_after_a_turn() {
+    let drawn = |shell: &Typist| {
+        let (cols, rows) = (shell.0.screen.cols(), shell.0.screen.rows());
+        let lines = shell.0.screen.text();
+        let lines = &lines[lines.len() - usize::from(rows)..];
+        let number = lines[0].split_whitespace().nth(1).map(str::to_owned);
+        let number = number.unwrap_or_else(|| panic!("{lines:?}"));
+        for (row, line) in lines.iter().enumerate() {
+            assert!(line.contains(&number), "{number}: {lines:?}");
+            let edges = match row {
+                0 => ("┌─", "─┐"),
+                row if row + 1 == usize::from(rows) => ("└─", "─┘"),
+                _ => ("│漢", "字│"),
+            };
+            assert!(
+                line.starts_with(edges.0) && line.ends_with(edges.1),
+                "{line}"
+            );
+            let width = unicode_width::UnicodeWidthStr::width(line.as_str());
+            assert_eq!(width, usize::from(cols));
+        }
+        number
+    };
+    let mut shell = Typist::new(81, 24);
+    shell.run("full 2");
+    let mut at = shell.0.due().unwrap_or_else(|| panic!("it draws"));
+    shell.0.step(at);
+    let first = drawn(&shell);
+    shell.0.resize(50, 40);
+    at = shell.0.due().unwrap_or_else(|| panic!("it goes on"));
+    shell.0.step(at);
+    assert_ne!(drawn(&shell), first);
+    let turned = at;
+    while let Some(next) = shell.0.due() {
+        at = next;
+        shell.0.step(at);
+    }
+    let held = at.saturating_duration_since(turned);
+    assert!(
+        held >= Duration::from_secs(2) && held < Duration::from_secs(3),
+        "{held:?}"
+    );
+    drawn(&shell);
+    // The next turn finds it running when it was started again.
+    shell.0.run_from_host("full 2");
+    assert!(shell.0.due().is_some());
+    shell.keys(&["ctrl-c"]);
+    assert!(!shell.0.screen.alternate());
+}
+
 #[test]
 fn edit_lists_the_last_keys_that_are_no_text() {
     let mut shell = Typist::new(120, 10);

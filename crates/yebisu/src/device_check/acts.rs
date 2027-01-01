@@ -194,22 +194,15 @@ fn open(app: &mut Smoke, host: &str, turn: &Turn, cx: &mut Context<Smoke>) -> Re
 
 /// Whether the app shows what a Herdr 2 host starts with. Which tab and pane is
 /// in front is the app's own, so the host cannot give it back; and a core that
-/// starts again ends the connection.
+/// starts again, as after every document with another space, ends the
+/// connection.
 fn at_start(app: &Smoke, host: &str) -> bool {
     let view = app.terminal_for(&practice::address(host), HerdrKind::Herdr2);
     let session = view
         .filter(|view| view.live.connected)
         .and_then(current_core_session);
-    let Some(session) = session else {
-        return false;
-    };
-    let in_first_space = session.doc.as_ref().is_some_and(|doc| match &doc.state {
-        DocRows::Readable(spaces) => spaces.first().map(|space| &space.id) == doc.selected.as_ref(),
-        DocRows::Unreadable => false,
-    });
-    let first = session.tabs.first();
+    let first = session.as_ref().and_then(|session| session.tabs.first());
     !practice::starts_again(host)
-        && in_first_space
         && first.is_some_and(|tab| tab.active && tab.focused_pane == 0 && !tab.zoomed)
 }
 
@@ -291,7 +284,7 @@ pub(super) fn shown(app: &Smoke, host: &str) -> bool {
             .as_ref()
             .is_some_and(|core| core.ended() == Some(crate::core_redial::INCOMPATIBLE));
     let kind = app.terminal.herdr_kind();
-    let current = practice::is_current(host, |mark| is_new(&app.terminal, kind, mark));
+    let current = practice::is_current(host, |mark| is_new(app, &app.terminal, kind, mark));
     // Until its config is read, a prefix of its own would be a plain key.
     let keys = &app.actions.host_keys;
     let keys_known = !app.actions.herdr_prefix || keys.is_read(&app.terminal);
@@ -300,11 +293,29 @@ pub(super) fn shown(app: &Smoke, host: &str) -> bool {
         && (live.connected && live.surface.is_some() && current && keys_known || refused)
 }
 
-/// Whether `view` draws the state `mark` of its host or a later one, not what
-/// was there before.
-fn is_new(view: &TerminalView, kind: HerdrKind, (boot, version): &practice::Mark) -> bool {
+/// The board of a Herdr 1 host: as it is drawn, or as the sidebar has it while
+/// another host is on the screen, when no surface comes that could draw it.
+fn board_of<'a>(
+    app: &Smoke,
+    view: &'a TerminalView,
+) -> Option<&'a sheprd_client::protocol::ClientShellSnapshot> {
+    if std::ptr::eq(view, &app.terminal) {
+        view.live.snapshot.as_deref()
+    } else {
+        crate::board::snapshot(&view.live)
+    }
+}
+
+/// Whether `view` has the state `mark` of its host or a later one, not what was
+/// there before.
+fn is_new(
+    app: &Smoke,
+    view: &TerminalView,
+    kind: HerdrKind,
+    (boot, version): &practice::Mark,
+) -> bool {
     if kind == HerdrKind::Herdr1 {
-        let board = view.live.snapshot.as_deref();
+        let board = board_of(app, view);
         return board.is_some_and(|board| board.boot_id == *boot && board.revision >= *version);
     }
     let doc = current_core_session(view).and_then(|session| session.doc);
@@ -331,12 +342,12 @@ pub(super) fn arranged(app: &Smoke, act: &Act) -> bool {
         // It shows once it is opened.
         return true;
     };
-    if !practice::is_current(host, |mark| is_new(view, kind, mark)) {
+    if !practice::is_current(host, |mark| is_new(app, view, kind, mark)) {
         return false;
     }
     let wanted = [*spaces, *tabs, *panes].map(usize::from);
     let found = if kind == HerdrKind::Herdr1 {
-        view.live.snapshot.as_deref().map(|board| {
+        board_of(app, view).map(|board| {
             let space = board.focused_workspace_id.as_ref();
             let tab = board.focused_tab_id.as_ref();
             let tabs = board.tabs.iter();

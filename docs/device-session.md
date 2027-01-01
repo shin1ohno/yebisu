@@ -210,7 +210,9 @@ delivery cannot hide between two gestures.
 `h1` and `h1b` speak Herdr 1, `h2` and `h2b` Herdr 2. Each is a thread in the app
 behind a socket pair, so the production clients, the host list, reconnect and
 launch restore treat it as any saved host; only the dial ends there. Its address
-is in the reserved domain `practice.invalid`, which no network resolves.
+is in the reserved domain `practice.invalid`, which no network resolves. Nothing
+in a host waits for the app's window, so it answers as long as iPadOS lets the
+app run, also during the 20 s grace; that has not been tried on an iPad.
 
 ### What they do on cue
 
@@ -236,6 +238,7 @@ The shell has, besides `echo`, `printf`, `cat`, `edit`, `keys`, `glyphs`, `flood
 | `block NAME` | a text to be selected (`numbers`, `wide`, `path`, `emoji`, `mixed`) on a cleared screen, below the 48 pt of the edit bar. The host says where it lies (`block`), and again whenever a resize or more output moved it. `print` does the same for a text without control sequences |
 | `links [KIND]` | an address of each kind: `plain` in a sentence, `osc8` behind other words, `wide` among wide characters, `mailto`, and `long`, which no iPad shows in one row |
 | `count 60 [WORD]` | one line a second, and at the end WORD as a marker that only the screen shows |
+| `full [2]` | the whole screen again and again, one number on every row inside a closed frame; 2 s after the last change of size it holds still, until `full` runs again |
 | `returns` | asks for the kitty flags 1 and 4 (`CSI > 5 u`) and shows each input as the bytes that came |
 
 The pages behind the links come from a small server on `127.0.0.1:47156`, which

@@ -192,6 +192,28 @@ fn what_was_arranged_shows_on_both_herdrs_and_is_gone_in_the_next_gesture(cx: &m
     assert_eq!(synthetic.count(), 4, "each is recorded as no hand's");
 }
 
+/// The sidebar lists hosts that are not on the screen, and no surface of theirs
+/// ever comes.
+#[gpui::test]
+fn a_host_behind_the_shown_one_is_arranged_too(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = launch(cx);
+    for host in ["h1b", "h2b", "h1"] {
+        stage.act(&view, cx, &format!(r#"{{"do":"open","host":"{host}"}}"#));
+    }
+    for host in ["h1b", "h2b"] {
+        let act = format!(r#"{{"do":"arrange","host":"{host}","spaces":3,"tabs":4,"agents":6}}"#);
+        stage.act(&view, cx, &act);
+    }
+    let spaces = view.update(cx, |this, _| {
+        assert_eq!(this.terminal.reconnect.target, practice::address("h1"));
+        let hidden = this.board.hidden.get(&practice::address("h1b"));
+        let board = hidden.and_then(|view| crate::board::snapshot(&view.live));
+        board.map(|board| (board.workspaces.len(), board.agents.len()))
+    });
+    assert_eq!(spaces, Some((3, 6)));
+}
+
 #[gpui::test]
 fn a_herdr_2_pane_is_focused_by_its_number(cx: &mut TestAppContext) {
     let stage = Stage::new();

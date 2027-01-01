@@ -15,9 +15,11 @@ use unicode_width::UnicodeWidthChar;
 use yebisu_check::event::{KeyPhase, Received};
 
 mod editor;
+mod full;
 pub(super) mod print;
 mod table;
 use editor::Editor;
+use full::Full;
 use table::Table;
 
 /// What `flood` prints at once and how long it rests between: about 6,000
@@ -30,12 +32,13 @@ pub(super) const IMAGE_PATH: &str = "/practice/paste.png";
 
 const HELP: &str =
     "使えるコマンド: echo printf cat edit keys returns glyphs links lines block count flood
-                clear exit help
+                full clear exit help
   cat      打った行をそのまま返します（Ctrl-D か Ctrl-C で終わり）
   edit     小さなエディター（i で入力、Esc で戻る、q で終わり）
   keys     届いたキーを1つずつ表示します（q で終わり）
   returns  Return などの届いたバイトを表示します（Ctrl-C で終わり）
   lines    lines 300 のように行数を付けると番号の行を出します（links を足すとリンク入り）
+  full     full 2 のように秒数を付けると画面全体を描き続けます（大きさが変わって2秒たつと止まる）
   count    count 60 のように秒数を付けると1秒に1行ずつ出します（Ctrl-C で終わり）
   flood    flood 10000 のように行数を付けると続けて出力します（Ctrl-C で終わり）
 ";
@@ -55,6 +58,7 @@ enum Program {
     Edit(Editor),
     Keys,
     Returns(Table),
+    Full(Full),
     Flood {
         next: u64,
         last: u64,
@@ -145,6 +149,7 @@ impl Shell {
             Program::Edit(_) => "edit",
             Program::Keys => "keys",
             Program::Returns(_) => "returns",
+            Program::Full(_) => "full",
             Program::Flood { .. } => "flood",
             Program::Count { .. } => "count",
         }
@@ -152,15 +157,18 @@ impl Shell {
 
     pub(super) fn resize(&mut self, cols: u16, rows: u16) {
         (self.cols, self.rows) = (cols, rows);
-        if let Program::Edit(editor) = &mut self.program {
-            editor.draw(cols, rows, &mut self.out);
+        match &mut self.program {
+            Program::Edit(editor) => editor.draw(cols, rows, &mut self.out),
+            Program::Full(full) => full.resized(Instant::now()),
+            _ => {}
         }
     }
 
     /// When `step` has something to print.
     pub(super) fn due(&self) -> Option<Instant> {
-        match self.program {
-            Program::Flood { at, .. } | Program::Count { at, .. } => Some(at),
+        match &self.program {
+            Program::Flood { at, .. } | Program::Count { at, .. } => Some(*at),
+            Program::Full(full) => full.next,
             _ => None,
         }
     }
@@ -193,6 +201,10 @@ impl Shell {
                     self.out.push_str(&format!("{}\r\n", marks::line(word)));
                 }
                 done
+            }
+            Program::Full(full) => {
+                full.step(now, self.cols, self.rows, &mut self.out);
+                false
             }
             _ => false,
         };
@@ -290,7 +302,7 @@ impl Shell {
                     self.finish();
                 }
             }
-            Program::Flood { .. } | Program::Count { .. } => {
+            Program::Flood { .. } | Program::Count { .. } | Program::Full(_) => {
                 if matches!(what, Received::Key { chord, .. } if chord == "ctrl-c") {
                     self.interrupt();
                 }
@@ -430,7 +442,7 @@ impl Shell {
     }
 
     fn interrupt(&mut self) {
-        if let Program::Edit(_) = self.program {
+        if let Program::Edit(_) | Program::Full(_) = self.program {
             self.out.push_str(editor::LEAVE);
         }
         if let Program::Keys | Program::Returns(_) = self.program {
@@ -474,6 +486,12 @@ impl Shell {
             "returns" => {
                 self.out.push_str(table::ENTER);
                 self.program = Program::Returns(Table::default());
+            }
+            "full" => {
+                let seconds = arguments.first().and_then(|count| count.parse().ok());
+                self.out.push_str(editor::ENTER);
+                let after = Duration::from_secs(seconds.unwrap_or(2));
+                self.program = Program::Full(Full::new(after));
             }
             "links" => match print::links(arguments.first().map(String::as_str)) {
                 Some(links) => self.say(&links),

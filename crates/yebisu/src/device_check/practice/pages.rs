@@ -62,8 +62,13 @@ impl Pages {
 impl Drop for Pages {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        // Wakes the thread; nobody listens when it has ended already.
-        let _ = TcpStream::connect_timeout(&self.address, Duration::from_millis(100));
+        // Wakes the thread, and never makes the UI thread wait. Nobody listens
+        // when it has ended already.
+        let address = self.address;
+        let wake = move || drop(TcpStream::connect_timeout(&address, PATIENCE));
+        let _ = std::thread::Builder::new()
+            .name("practice-pages-end".into())
+            .spawn(wake);
     }
 }
 
