@@ -578,3 +578,31 @@ fn a_selection_cut_short_is_not_copied(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).as_deref(), Some("old"), "lost release");
     assert!(selected_quads(cx).is_empty(), "the range stayed");
 }
+
+/// Command-C is the person's copy, also when the mod reads keys: it got a
+/// plain c, and nothing was copied.
+#[gpui::test]
+fn issue_1122_command_c_copies_the_text_and_is_no_key_for_the_mod(cx: &mut TestAppContext) {
+    let keys = callback(tables::ON_KEY_DOWN, 12);
+    let text = markdown("Some text", vec![on("selectable"), keys]);
+    let (view, cx) = host_nodes(cx, column(vec![text]));
+    cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into())));
+    let keys = |cx: &mut VisualTestContext| {
+        let events = view.update(cx, |host, _| host.state.events.drain());
+        let keys = events
+            .into_iter()
+            .filter(|event| event.kind == EventKind::Key);
+        keys.map(|event| event.key).collect::<Vec<_>>()
+    };
+    let text = piece(cx, 0);
+    cx.simulate_click(text.center(), Modifiers::none());
+    cx.simulate_keystrokes("c");
+    cx.run_until_parked();
+    assert_eq!(keys(cx), [Some("c".into())], "the mod reads keys");
+    drag(cx, text.origin + point(px(1.), px(4.)), text.bottom_right());
+    assert_eq!(clipboard(cx).as_deref(), Some("sentinel"));
+    cx.simulate_keystrokes("cmd-c");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("Some text"));
+    assert_eq!(keys(cx), []);
+}
