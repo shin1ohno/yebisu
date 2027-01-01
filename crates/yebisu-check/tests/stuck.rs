@@ -110,7 +110,11 @@ fn a_key_that_ipados_keeps_costs_no_other_key() {
     assert_eq!(standing, Standing::Open);
     assert_eq!(session.unsettled(&standing), Some(Unsettled::Rounds));
     // The second time it came through.
-    let copied = tape().wait(90).down("cmd-c").clipboard(2, "abc").up("cmd-c");
+    let copied = tape()
+        .wait(90)
+        .down("cmd-c")
+        .clipboard(2, "abc")
+        .up("cmd-c");
     feed(&mut pressed, copied);
     polls(&mut pressed, 100);
     assert_eq!(verdicts(&pressed), ["pass", "pass", "pass"]);
@@ -138,24 +142,29 @@ fn a_key_that_gives_nothing_has_failed_and_the_rest_goes_on() {
 const TEXT: &str = "abc def";
 
 /// Two texts to be selected and copied.
-fn texts() -> Value {
+fn texts(by: &str) -> Value {
     let target = |name: &str, to: u16| {
-        json!({"name": name, "by": "trackpad", "block": TEXT, "from": {"column": 0},
-            "to": {"column": to}, "ends": {"is": "menu", "name": "edit_bar", "picked": "copy"}})
+        json!({"name": name, "by": by, "block": TEXT, "from": {"column": 0},
+            "to": {"column": to}, "ends": {"is": "menu", "name": "edit_bar", "picked": "Copy"}})
     };
     let claim = |name: &str| {
         json!({"items": [format!("i/{name}")], "say": "x", "source": "hand", "checks": [
             {"check": "in_round", "round": name, "checks": [
-                {"check": "selects", "pointer": "trackpad", "block": TEXT, "clipboard": "lines"}]}]})
+                {"check": "selects", "pointer": by, "block": TEXT, "clipboard": "lines"}]}]})
     };
     json!({"cycle": {"host": "h1", "targets": [target("short", 2), target("long", 6)]},
         "claims": [claim("short"), claim("long")]})
 }
 
 fn drag(tape: Tape, to: u16, selects: bool) -> Tape {
-    let pad = Pointer::Trackpad;
+    drag_by(Pointer::Trackpad, 0, tape, to, selects)
+}
+
+/// The contact rests for so long before it moves.
+fn drag_by(pad: Pointer, rests: u64, tape: Tape, to: u16, selects: bool) -> Tape {
     let tape = tape
         .on_cell(pad, TouchPhase::Began, 4, 10)
+        .wait(rests)
         .on_cell(pad, TouchPhase::Moved, 4, 10 + to);
     let tape = if selects {
         let text = TEXT.chars().take(usize::from(to) + 1).collect();
@@ -182,16 +191,20 @@ fn drag(tape: Tape, to: u16, selects: bool) -> Tape {
 fn copies(tape: Tape, text: &str) -> Tape {
     tape.add(Event::Menu {
         name: "edit_bar".into(),
-        items: Vec::new(),
-        id: None,
-        picked: Some("copy".into()),
-        ended: Some("picked".into()),
+        items: vec!["Copy".into(), "Paste".into()],
+        id: Some(1),
+        picked: Some("Copy".into()),
+        ended: None,
     })
     .clipboard(2, text)
 }
 
 fn printed() -> Session {
-    let mut session = session(texts());
+    printed_for("trackpad")
+}
+
+fn printed_for(by: &str) -> Session {
+    let mut session = session(texts(by));
     let block = tape().window(1376.0, 1032.0, 42).prints(TEXT, 4, 10);
     feed(&mut session, block);
     polls(&mut session, 100);
@@ -268,4 +281,58 @@ fn a_click_beside_the_text_leaves_the_round_open() {
         tape().wait(60).got_key("up", KeyPhase::Down).wait(10),
     );
     assert_eq!(session.standing(), Standing::Open, "nothing has passed yet");
+}
+
+/// A finger that does not rest scrolls, and a click selects nothing: the hand does it once
+/// more, and nobody is to blame. A finger that rested is another thing.
+#[test]
+fn a_finger_that_did_not_rest_is_no_fault() {
+    let finger = Pointer::Finger;
+    let mut session = printed_for("finger");
+    feed(&mut session, drag_by(finger, 0, tape(), 2, false));
+    polls(&mut session, 9000);
+    assert_eq!(verdicts(&session), ["open", "open"]);
+    assert_eq!(sign(&session), asks("a → c", 2));
+    feed(&mut session, drag_by(finger, 600, tape(), 2, true));
+    feed(&mut session, copies(tape(), "abc"));
+    polls(&mut session, 600);
+    assert_eq!(verdicts(&session), ["pass", "open"]);
+    feed(&mut session, drag_by(finger, 600, tape(), 6, false));
+    polls(&mut session, 9000);
+    assert_eq!(verdicts(&session), ["pass", "fail"]);
+    // Select text takes a finger that does not rest as well.
+    let mut session = printed_for("finger");
+    feed(&mut session, tape().screen("mode.select_mode", json!(true)));
+    feed(&mut session, drag_by(finger, 0, tape(), 2, false));
+    polls(&mut session, 9000);
+    assert_eq!(verdicts(&session), ["fail", "open"]);
+}
+
+/// One character with the trackpad: a click marks it until the button is up.
+#[test]
+fn a_click_on_the_mark_is_no_selection() {
+    let pad = Pointer::Trackpad;
+    let mut gesture = texts("trackpad");
+    gesture["cycle"]["targets"][0]["to"]["column"] = json!(0);
+    let mut session = session(gesture);
+    let block = tape().window(1376.0, 1032.0, 42).prints(TEXT, 4, 10);
+    feed(&mut session, block);
+    polls(&mut session, 100);
+    assert_eq!(sign(&session), asks("a", 2));
+    let marks = |text: Option<&str>| Event::Selection {
+        text: text.map(str::to_owned),
+        range: false,
+    };
+    let click = tape()
+        .on_cell(pad, TouchPhase::Began, 4, 10)
+        .add(marks(Some("a")))
+        .on_cell(pad, TouchPhase::Ended, 4, 10)
+        .add(marks(None));
+    feed(&mut session, click);
+    polls(&mut session, 9000);
+    assert_eq!(verdicts(&session), ["open", "open"]);
+    feed(&mut session, drag(tape(), 0, true));
+    feed(&mut session, copies(tape(), "a"));
+    polls(&mut session, 600);
+    assert_eq!(verdicts(&session), ["pass", "open"]);
 }

@@ -196,7 +196,10 @@ fn every(seen: &Seen<'_>, cycle: &Cycle) -> Vec<Window> {
                 to,
                 standing,
                 reached,
-                gave_up: part.events.iter().any(|e| e.event == Event::NothingHappened),
+                gave_up: part
+                    .events
+                    .iter()
+                    .any(|e| e.event == Event::NothingHappened),
                 through,
             })
         });
@@ -531,7 +534,8 @@ fn selected(part: &Seen<'_>, now: u64, target: &Target) -> (Standing, bool, bool
             cell.row == row && cell.column.abs_diff(column) <= place.near
         })
     };
-    let hit = on(&target.from, contact.from) && on(&target.to, contact.to);
+    let slip = selects::is_a_slip(part, contact.began, target.by);
+    let hit = !slip && on(&target.from, contact.from) && on(&target.to, contact.to);
     let Some(end) = end else {
         return (Standing::Open, false, hit);
     };
@@ -547,7 +551,11 @@ fn selected(part: &Seen<'_>, now: u64, target: &Target) -> (Standing, bool, bool
         };
         (standing, rested, true)
     } else {
-        let why = "it did not begin and end at the marks";
+        let why = if slip {
+            "it was a tap or a scroll"
+        } else {
+            "it did not begin and end at the marks"
+        };
         (Standing::Spoiled(why), rested, false)
     }
 }
