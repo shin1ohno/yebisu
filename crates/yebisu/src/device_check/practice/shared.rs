@@ -1,8 +1,11 @@
 //! What a host's thread and the session know of each other without waiting for
 //! a letter: short locks that neither holds while it does anything.
-use std::sync::{
-    Arc, Mutex, MutexGuard, PoisonError,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// The state of a host that an act made, as its viewers hear of it: on Herdr 1
@@ -24,6 +27,8 @@ struct Inner {
     replaced: AtomicBool,
     /// What `open` or `arrange` made; `None` until the host has done it.
     start: Mutex<Option<Mark>>,
+    /// The panes whose program asked for every key as a key.
+    reports: Mutex<BTreeSet<String>>,
 }
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -55,6 +60,13 @@ impl Shared {
     }
     pub(super) fn replaced(&self) -> bool {
         self.0.replaced.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set_reports(&self, panes: BTreeSet<String>) {
+        *lock(&self.0.reports) = panes;
+    }
+    pub(super) fn reports(&self, pane: &str) -> bool {
+        lock(&self.0.reports).contains(pane)
     }
 
     /// The session asked for another state.

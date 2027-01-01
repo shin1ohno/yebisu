@@ -404,6 +404,8 @@ impl TerminalView {
             .map(|core| core.retire_for_switch(&target))
             .unwrap_or_default();
         self.navigating = None;
+        #[cfg(any(test, feature = "device-check"))]
+        crate::device_check::recorder::dialed(&target.host);
         let generation = self.link.reset_for_core();
         self.core_mode = true;
         self.reconnect.begin(target.host.clone());

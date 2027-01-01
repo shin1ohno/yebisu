@@ -38,6 +38,7 @@
 //!
 //! [`privacy::may_record`] decides for every event that carries text (rule 5).
 use super::tap;
+use state::SAVED_HOST;
 use std::cell::RefCell;
 use yebisu_check::event::{Event, Field, Rect};
 
@@ -47,6 +48,10 @@ mod canvas;
 pub(crate) mod core;
 #[path = "recorder_fields.rs"]
 mod fields;
+#[path = "recorder_header.rs"]
+mod header;
+#[path = "recorder_hosts.rs"]
+mod hosts;
 #[path = "recorder_keys.rs"]
 mod keys;
 #[path = "recorder_native.rs"]
@@ -68,13 +73,16 @@ pub(crate) mod trace;
 #[path = "recorder_watch.rs"]
 mod watch;
 
-pub(crate) use canvas::{looks_for, surface};
+pub(crate) use canvas::{looks_for, painted_row, surface};
 pub(crate) use fields::{closing, form, rename_closed, search_closed};
+pub(crate) use header::header;
+pub(crate) use hosts::dialed;
 #[cfg(test)]
 pub(crate) use keys::pretend;
 pub(crate) use keys::{
-    band_key, command, commit_became_key, declined, edit_key, key_command, latched, menu_command,
-    menu_refused, native_edit, prefix_key, queued, refused, released, sending, typed_key,
+    band_key, by_the_app, command, commit_became_key, declined, edit_key, key_command, latched,
+    menu_command, menu_refused, native_edit, prefix_key, queued, refused, released, sending,
+    typed_key,
 };
 pub(crate) use parts::{caret, ends, paints, part, tinted, underlined, words};
 pub(crate) use place::{Drawn, asked, asked_line, painted};
@@ -128,6 +136,7 @@ struct State {
     canvas: canvas::Canvas,
     native: native::Native,
     fields: fields::Fields,
+    hosts: hosts::Hosts,
     /// The pasteboard's count right after the session wrote to it.
     put: Option<i64>,
     /// The window, in its own points.
@@ -165,6 +174,7 @@ impl State {
             canvas: canvas::Canvas::default(),
             native: native::Native::default(),
             fields: fields::Fields::default(),
+            hosts: hosts::Hosts::default(),
             put: None,
             window: None,
             resized: false,
@@ -234,6 +244,7 @@ pub(crate) fn afresh() {
         state.last = state::Last::default();
         state.last_place = None;
         state.parts.afresh();
+        state.hosts.afresh();
         state.canvas_afresh();
     });
 }
@@ -256,6 +267,9 @@ mod facts_tests;
 #[cfg(test)]
 #[path = "recorder_honesty_tests.rs"]
 mod honesty_tests;
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "recorder_hosts_tests.rs"]
+mod hosts_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 #[path = "recorder_review_tests.rs"]
 mod review_tests;

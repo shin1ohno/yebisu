@@ -4,19 +4,24 @@ use crate::device_check::{
     tap::Tape,
 };
 use gpui::TestAppContext;
+use std::time::{Duration, Instant};
+use yebisu_check::catalog::{Act, Catalog};
 
-fn good(outcome: &Outcome) {
-    assert!(outcome.ok, "{outcome:?}");
+fn good(found: &Finding) {
+    assert!(found.is_good(), "{found:?}");
 }
-fn bad(outcome: &Outcome, says: &str) {
-    assert!(!outcome.ok && outcome.detail.contains(says), "{outcome:?}");
+fn bad(found: &Finding, says: &str) {
+    assert!(
+        matches!(found, Finding::Bad(why) if why.contains(says)),
+        "{found:?}"
+    );
 }
-fn write(path: &Path, text: &str) {
+pub(super) fn write(path: &Path, text: &str) {
     let parent = path.parent().unwrap_or_else(|| panic!("no parent"));
     std::fs::create_dir_all(parent).unwrap_or_else(|error| panic!("{error}"));
     std::fs::write(path, text).unwrap_or_else(|error| panic!("{error}"));
 }
-fn why<T: std::fmt::Debug>(result: Result<T>) -> String {
+pub(super) fn why<T: std::fmt::Debug>(result: Result<T>) -> String {
     match result {
         Ok(value) => panic!("passed: {value:?}"),
         Err(error) => error.to_string(),
@@ -37,6 +42,8 @@ fn a_device_is_a_real_one_with_a_model_and_a_version() {
     let build = |environment, model: &str, os: &str| Build {
         commit: String::new(),
         version: String::new(),
+        sdk: String::new(),
+        fork: String::new(),
         model: model.into(),
         os: os.into(),
         environment,
@@ -141,73 +148,41 @@ fn a_practice_host_in_the_saved_hosts_is_found() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-const LOG: &str = r#"{"event":"active","time":10.0,"pid":1}
-{"event":"a_code_of_an_older_build","time":11.0,"pid":1,"ms":4}
-{"event":"startup","time":20.5,"pid":7,"ms":0}
-{"event":"window_opened","time":20.6,"pid":7,"ms":80}
-{"event":"grace_held","time":30.0,"pid":7,"ms":9000}
-"#;
-
 #[test]
-fn the_log_holds_this_launch_and_static_codes_only() {
-    let path = scratch("auto-log").join("log.jsonl");
-    assert!(log(&path, 7).is_err(), "no log");
-    write(&path, LOG);
-    assert_eq!(
-        log(&path, 7).unwrap_or_else(|error| panic!("{error}")),
-        "5 lines, 3 of this launch"
-    );
-    assert!(why(log(&path, 8)).contains("startup"));
-    for (line, says) in [
-        (
-            r#"{"event":"active","time":1.0,"pid":7,"ms":1,"host":"x"}"#,
-            "fields",
-        ),
-        (
-            r#"{"event":"typed text","time":1.0,"pid":1,"ms":1}"#,
-            "code",
-        ),
-        (
-            r#"{"event":"not_listed","time":1.0,"pid":7,"ms":1}"#,
-            "code",
-        ),
-        (r#"{"event":"panic","time":1.0,"pid":7,"ms":1}"#, "panic"),
-        (r#"{"message":"hello"}"#, "fields"),
-    ] {
-        write(&path, &format!("{LOG}{line}\n"));
-        assert!(why(log(&path, 7)).contains(says), "{line}");
-    }
-    let _ = path.parent().map(std::fs::remove_dir_all);
+fn every_open_host_follows_the_setting() {
+    good(&follow(vec![true, true]));
+    bad(&follow(vec![true, false]), "1 wait for a tap");
+    assert!(matches!(follow(Vec::new()), Finding::Open(_)));
 }
 
+/// The gesture puts every option back first; the owner's own are no first start.
 #[test]
-fn a_code_counts_from_the_gestures_beginning_and_this_process() {
-    let path = scratch("auto-codes").join("log.jsonl");
-    write(&path, LOG);
-    let at = |seconds: f64| UNIX_EPOCH + Duration::from_secs_f64(seconds);
-    let codes =
-        |pid, since| codes_since(&path, pid, since).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(codes(7, at(25.)), ["grace_held"]);
-    assert!(codes(7, at(31.)).is_empty());
-    assert!(codes(9, at(0.)).is_empty(), "another process");
-    let _ = path.parent().map(std::fs::remove_dir_all);
+fn a_first_start_has_the_settings_of_no_file() {
+    let scratch = scratch("auto-first-start");
+    std::fs::create_dir_all(&scratch).unwrap_or_else(|error| panic!("{error}"));
+    assert!(fresh_settings(&scratch, &Values::default()).is_ok());
+    assert!(why(fresh_settings(&scratch, &changed())).contains("other settings"));
+    let root = scratch.join(format!("yebisu-first-start-{}", std::process::id()));
+    crate::settings::save_copy(&root, &Values::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert!(why(fresh_settings(&scratch, &Values::default())).contains("has a settings file"));
+    let _ = std::fs::remove_dir_all(scratch);
 }
 
-#[test]
-fn a_log_rotated_during_the_session_is_read_whole() {
-    let path = scratch("auto-rotated").join("log.jsonl");
-    write(&crate::diagnostics::rotated(&path), LOG);
-    let since = UNIX_EPOCH + Duration::from_secs(25);
-    let codes = |path: &Path| codes_since(path, 7, since).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(codes(&path), ["grace_held"], "just rotated away");
-    write(
-        &path,
-        "{\"event\":\"grace_return\",\"time\":31.0,\"pid\":7,\"ms\":10500}\n",
-    );
-    assert_eq!(codes(&path), ["grace_held", "grace_return"]);
-    assert!(log(&path, 7).is_ok(), "its start is in the older file");
-    let _ = path.parent().map(std::fs::remove_dir_all);
-}
+/// The checks that are true of this test's process too.
+const HERE: &[&str] = &[
+    // keep-sorted start
+    "fonts",
+    "fork_pin",
+    "fresh_settings",
+    "hosts_file",
+    "log",
+    "log_pid",
+    "log_startup",
+    "log_window",
+    "settings_file",
+    "settings_round_trip",
+    // keep-sorted end
+];
 
 #[gpui::test]
 fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
@@ -219,19 +194,22 @@ fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
         view.update(cx, |this, cx| start(this, name, &turn, cx))
             .unwrap_or_else(|error| panic!("{name}: {error}"));
     }
-    cx.run_until_parked();
-    let mut names: Vec<String> = tape
-        .take()
-        .into_iter()
-        .filter_map(|(_, event)| match event {
-            Event::Auto { name, ok, .. } => {
-                // No host test may stand for the device's bundle or model.
-                assert!(!ok || !["device", "bundle_id", "bundle_files"].contains(&&*name));
-                Some(name)
+    // Some look again until their own time is over.
+    let mut names: Vec<String> = Vec::new();
+    let end = Instant::now() + Duration::from_secs(20);
+    while names.len() < NAMES.len() && Instant::now() < end {
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+        for (_, event) in tape.take() {
+            if let Event::Auto { name, ok, .. } = event {
+                // No host test may stand for the device, its bundle, its key or
+                // its memory.
+                assert!(!ok || HERE.contains(&&*name), "{name} passed");
+                names.push(name);
             }
-            _ => None,
-        })
-        .collect();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     names.sort();
     assert_eq!(names, NAMES);
     view.update(cx, |this, cx| {
@@ -242,6 +220,9 @@ fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
             "log_has:",
             "option:theme",
             "option:no_such=1",
+            "painted_row:",
+            "kind:",
+            "results_complete:no/such",
         ] {
             assert!(start(this, name, &turn, cx).is_err(), "{name}");
         }
@@ -256,9 +237,9 @@ fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
         // attempt it would stand for a check that has not run.
         drop(alive);
     });
-    cx.executor().advance_clock(LOG_WAIT * 2);
-    std::thread::sleep(LOG_WAIT);
-    cx.executor().advance_clock(LOG_WAIT * 2);
+    cx.executor().advance_clock(log::LOG_WAIT * 2);
+    std::thread::sleep(log::LOG_WAIT);
+    cx.executor().advance_clock(log::LOG_WAIT * 2);
     cx.run_until_parked();
     let late = tape
         .take()
@@ -266,4 +247,23 @@ fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
         .filter(|(_, event)| matches!(event, Event::Auto { .. }))
         .count();
     assert_eq!(late, 0, "a late result is dropped");
+}
+
+/// The page says how long the app needs. A check that looks for longer would run
+/// into the next gesture, or end without an answer.
+#[test]
+fn every_check_ends_within_its_gesture() {
+    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
+    let mut late = Vec::new();
+    for gesture in catalog.gestures.iter().filter(|gesture| gesture.alone) {
+        let planned = Duration::from_secs(gesture.seconds.into());
+        for act in &gesture.prepare {
+            if let Act::Auto { name } = act
+                && longest(name, planned) >= planned
+            {
+                late.push((&gesture.id, name));
+            }
+        }
+    }
+    assert!(late.is_empty(), "{late:#?}");
 }

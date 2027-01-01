@@ -275,17 +275,28 @@ impl Store {
     }
 }
 
+/// The start that names the session's directory, where the iPad is; empty for a
+/// directory of another name.
+fn started(session: &str) -> String {
+    chrono::NaiveDateTime::parse_from_str(session, super::runner::STARTED)
+        .map(|start| start.and_utc().with_timezone(&chrono::Local))
+        .map(|start| start.format("%Y-%m-%dT%H:%M:%S%:z").to_string())
+        .unwrap_or_default()
+}
+
 /// `results.json`. `scripts/device_check` reads it.
 pub(super) fn results(
     build: &Build,
-    session: &str,
+    dir: &Path,
     catalog: &Catalog,
     finished: bool,
     claims: &[ClaimResult],
 ) -> Value {
+    let session = dir.file_name().unwrap_or_default().to_string_lossy();
     json!({
         "build": build,
         "session": session,
+        "started": started(&session),
         "catalog": catalog.id,
         "finished": finished,
         "claims": claims,

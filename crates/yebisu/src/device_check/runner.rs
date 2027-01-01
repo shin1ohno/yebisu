@@ -17,11 +17,14 @@ use super::{
 };
 use crate::{Result, app::Smoke, settings::Values, shell::HerdrKind};
 use gpui::{AppLifecyclePhase, Context};
-use std::{path::PathBuf, time::Instant};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 use yebisu_check::{catalog::Catalog, event::Event};
 
 #[path = "runner_pages.rs"]
 mod pages;
+
+/// How a session's directory is named: by its start in UTC.
+pub(super) const STARTED: &str = "%Y%m%dT%H%M%SZ";
 
 /// How a session gets its practice hosts; the tests give their own.
 type StartHosts = fn() -> Result<Box<dyn Hosts>>;
@@ -106,7 +109,7 @@ pub(crate) struct DeviceCheck {
     dir: PathBuf,
     store: Option<Store>,
     tape: Option<Tape>,
-    catalog: Option<Catalog>,
+    catalog: Option<Arc<Catalog>>,
     start_hosts: Option<StartHosts>,
     owner: Owner,
     /// What the owner looked at before the session.
@@ -482,6 +485,10 @@ impl DeviceCheck {
     }
 }
 
+fn no_catalog() -> crate::Error {
+    crate::Error::DeviceCheck("no catalog".into())
+}
+
 impl Hosts for Practice {
     fn act(&self, act: &yebisu_check::catalog::Act) -> Result<bool> {
         Self::act(self, act)
@@ -537,7 +544,7 @@ impl Smoke {
             Err(error) => (None, Some(error.to_string())),
         };
         let catalog = match catalog.map_or_else(Catalog::shipped, Ok) {
-            Ok(catalog) => Some(catalog),
+            Ok(catalog) => Some(Arc::new(catalog)),
             Err(error) => {
                 warning = Some(error.to_string());
                 None
@@ -549,7 +556,7 @@ impl Smoke {
             } else {
                 Mode::Start(Box::new(Page {
                     found: None,
-                    start: Start::new(catalog.as_ref(), None, false),
+                    start: Start::new(catalog.as_deref(), None, false),
                 }))
             },
             root,
@@ -622,6 +629,9 @@ impl Smoke {
     }
 }
 
+#[cfg(test)]
+#[path = "runner_alone_tests.rs"]
+mod alone_tests;
 #[cfg(test)]
 #[path = "runner_back_tests.rs"]
 mod back_tests;

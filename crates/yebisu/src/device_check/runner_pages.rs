@@ -114,7 +114,7 @@ impl DeviceCheck {
             crashed: crashed(found),
             paused,
         });
-        let start = Start::new(self.catalog.as_ref(), left, false);
+        let start = Start::new(self.catalog.as_deref(), left, false);
         self.mode = Mode::Start(Box::new(Page {
             found: found.map(|(found, _)| found),
             start,
@@ -208,9 +208,7 @@ impl DeviceCheck {
     }
 
     pub(super) fn catalog(&self) -> Result<&Catalog> {
-        self.catalog
-            .as_ref()
-            .ok_or_else(|| crate::Error::DeviceCheck("no catalog".into()))
+        self.catalog.as_deref().ok_or_else(no_catalog)
     }
 
     fn kit(&self, now: Instant, base: u64) -> Result<Kit> {
@@ -218,7 +216,8 @@ impl DeviceCheck {
         Ok(Kit {
             hosts: start()?,
             build: auto::build(),
-            name: name_of(&self.dir),
+            dir: self.dir.clone(),
+            catalog: self.catalog.clone().ok_or_else(no_catalog)?,
             clock: Clock { origin: now, base },
             pid: self.pid,
         })
@@ -310,7 +309,7 @@ impl DeviceCheck {
         now: Instant,
         cx: &mut Context<Smoke>,
     ) -> Result<()> {
-        let name = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let name = chrono::Utc::now().format(STARTED).to_string();
         match &way.files {
             Files::New => self.dir = self.root.join(&name),
             Files::Kept(dir, _) => self.dir.clone_from(dir),
@@ -356,7 +355,8 @@ impl DeviceCheck {
         let kit = Kit {
             hosts: Box::new(Nobody),
             build: found.build.clone().unwrap_or_else(auto::build),
-            name: name_of(&found.dir),
+            dir: found.dir.clone(),
+            catalog: self.catalog.clone().ok_or_else(no_catalog)?,
             clock: Clock {
                 origin: now,
                 base: base_after(&session, found),
@@ -369,7 +369,7 @@ impl DeviceCheck {
         store.go_on(found.dir.clone(), found.length);
         let written = last_seq(&session);
         let mut run = Run::new(session, written, kit, end_of(found), None, store)?;
-        run.end(store, now);
+        run.end_unbegun(store, now);
         self.dir.clone_from(&found.dir);
         Ok(run)
     }
@@ -385,12 +385,6 @@ impl DeviceCheck {
                 .catalog()
                 .is_ok_and(|catalog| !catalog.gestures.is_empty())
     }
-}
-
-fn name_of(dir: &std::path::Path) -> String {
-    dir.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 /// Whether this very build recorded it.

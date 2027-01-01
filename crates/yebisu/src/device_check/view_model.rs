@@ -108,6 +108,8 @@ pub(crate) struct Step {
     pub(super) turn: Turn,
     /// The hand does something in this gesture, so it can be without effect.
     pub(super) hand: bool,
+    /// Nobody has to do anything: it ends by itself.
+    pub(super) alone: bool,
     pub(super) attempt: u32,
     pub(super) place: Place,
 }
@@ -480,6 +482,7 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
             .claims
             .iter()
             .any(|claim| claim.source != Source::Auto),
+        alone: gesture.alone,
         attempt: run.session.attempt(),
         place,
     }

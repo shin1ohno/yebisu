@@ -21,6 +21,8 @@ struct SessionCard {
     /// `preparing`, `open`, `settled`, `failed`, `unsettled` or `broken`.
     var turn: String { raw["turn"] as? String ?? "" }
     var pill: Bool { raw["pill"] as? Bool ?? false }
+    /// A gesture of the app, which ends without a hand.
+    var alone: Bool { raw["alone"] as? Bool ?? false }
     /// The list of reasons is open.
     var reasons: Bool { raw["reasons"] as? Bool ?? false }
     /// It looks like this for so long that a tap on it counts.
@@ -144,10 +146,18 @@ final class DeviceSessionHand {
 
     /// The next card that waits for a hand: a stage's setup page, the owner's turn, or the end. An act of the
     /// app may take 20 s before it is given up, and then the card says so (`broken`).
+    /// A gesture of the app is left to end by itself: nothing is pressed while it checks. It may take 90 s and 10 s
+    /// more for its last answer.
     func next() throws -> SessionCard {
-        try wait("the next card", timeout: 60) {
-            $0.page == "setup" || $0.page == "summary" || ($0.page == "step" && $0.turn != "preparing")
+        func waits(_ card: SessionCard) -> Bool {
+            card.page == "setup" || card.page == "summary" || (card.page == "step" && (card.alone || card.turn != "preparing"))
         }
+        var card = try wait("the next card", timeout: 60, waits)
+        while card.page == "step" && card.alone {
+            let own = card.gesture
+            card = try wait("\(own) ends by itself", timeout: 125) { waits($0) && ($0.page != "step" || $0.gesture != own) }
+        }
+        return card
     }
 
     /// Ends `gesture`. One that was seen whole closes by itself; a wrong one is kept as it is; for every other
@@ -262,7 +272,8 @@ final class DeviceSessionHand {
     }
 
     /// Backspace, Return or Escape. XCUITest's `typeKey` does not bring these three to the app (run 53139560115;
-    /// herdr-uikit docs/native-search.md says so of Escape), its `typeText` does, as the software keyboard would.
+    /// herdr-uikit docs/native-search.md says so of Escape). Its `typeText` brings Backspace and Return, as the
+    /// software keyboard would, and Escape not either (run 53176328731); the oracle counts that as out of reach.
     func typeSpecial(_ key: XCUIKeyboardKey, as name: String) {
         app.typeText(key.rawValue)
         struck.append("typed-" + name)

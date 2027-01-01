@@ -340,6 +340,7 @@ impl Tape {
             name: name.into(),
             ok,
             detail: "found 2".into(),
+            open: false,
         })
     }
 }

@@ -1,0 +1,1535 @@
+{
+ "stage": {
+  "id": "end",
+  "title": "記録の読み返し",
+  "setup": []
+ },
+ "gestures": [
+  {
+   "id": "end.runs",
+   "title": "手順ごとの条件の読み返し",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "auto",
+     "name": "date:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
+    },
+    {
+     "do": "auto",
+     "name": "commit:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
+    },
+    {
+     "do": "auto",
+     "name": "model:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
+    },
+    {
+     "do": "auto",
+     "name": "kind:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
+    },
+    {
+     "do": "auto",
+     "name": "model:dc-panes-enter/"
+    },
+    {
+     "do": "auto",
+     "name": "system:dc-panes-enter/"
+    },
+    {
+     "do": "auto",
+     "name": "commit:dc-panes-enter/enter-"
+    },
+    {
+     "do": "auto",
+     "name": "herdr2:dc-panes-enter/enter-"
+    },
+    {
+     "do": "auto",
+     "name": "model:dc-ssh/D0.,dc-ssh/D1.,dc-ssh/D2.,dc-ssh/D3.,dc-ssh/D4.,dc-ssh/D5.,dc-ssh/D6.,dc-ssh/D7.,dc-ssh/D8.,dc-ssh/D9.,dc-ssh/D11."
+    },
+    {
+     "do": "auto",
+     "name": "system:dc-ssh/D10."
+    },
+    {
+     "do": "auto",
+     "name": "started:dc-152-p15/"
+    },
+    {
+     "do": "auto",
+     "name": "protocol:dc-152-p15/"
+    },
+    {
+     "do": "auto",
+     "name": "hold_kind:dc-152-p15/6.,dc-152-p15/14."
+    },
+    {
+     "do": "auto",
+     "name": "hold_size:dc-152-p15/6.,dc-152-p15/14."
+    },
+    {
+     "do": "auto",
+     "name": "protocol:dc-cjk-sel/150-3.,dc-cjk-sel/150-4.,dc-cjk-sel/150-6.1"
+    },
+    {
+     "do": "auto",
+     "name": "prefix:dc-p7/"
+    },
+    {
+     "do": "auto",
+     "name": "kind:pal/"
+    },
+    {
+     "do": "auto",
+     "name": "settings:pal/"
+    },
+    {
+     "do": "auto",
+     "name": "kind:sel/HW1.,sel/HW2.,sel/HW3.,sel/HW4.,sel/HW5.,sel/HW6.,sel/HW7."
+    },
+    {
+     "do": "auto",
+     "name": "reports_on:dc-p4/4.3"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-linkhold/record.1"
+     ],
+     "say": "リンクの手順の日付",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "date:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-linkhold/record.2"
+     ],
+     "say": "リンクの手順のビルド",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "commit:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-linkhold/record.3"
+     ],
+     "say": "リンクの手順の機種",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "model:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-linkhold/record.5"
+     ],
+     "say": "リンクの手順の Herdr の種類",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "kind:dc-linkhold/D1.,dc-linkhold/D2.,dc-linkhold/D3.,dc-linkhold/D4.,dc-linkhold/D5.,dc-linkhold/D6."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-panes-enter/panes-prep.2"
+     ],
+     "say": "ペインと Enter の手順の機種",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "model:dc-panes-enter/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-panes-enter/panes-prep.3"
+     ],
+     "say": "ペインと Enter の手順の OS",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "system:dc-panes-enter/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-panes-enter/enter-prep.6"
+     ],
+     "say": "Enter の手順のビルド",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "commit:dc-panes-enter/enter-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-panes-enter/enter-prep.3"
+     ],
+     "say": "Enter の手順の端末",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "herdr2:dc-panes-enter/enter-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-ssh/record.1"
+     ],
+     "say": "SSH の手順の機種",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "model:dc-ssh/D0.,dc-ssh/D1.,dc-ssh/D2.,dc-ssh/D3.,dc-ssh/D4.,dc-ssh/D5.,dc-ssh/D6.,dc-ssh/D7.,dc-ssh/D8.,dc-ssh/D9.,dc-ssh/D11."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-ssh/record.3"
+     ],
+     "say": "SSH の手順の macOS",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "system:dc-ssh/D10."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-152-p15/pre.1"
+     ],
+     "say": "長押しの手順の日付",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "started:dc-152-p15/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-152-p15/pre.4"
+     ],
+     "say": "長押しの手順の Herdr",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "protocol:dc-152-p15/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-152-p15/14.5"
+     ],
+     "say": "メニューが出ないときの Herdr の種類",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "hold_kind:dc-152-p15/6.,dc-152-p15/14."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-152-p15/14.6"
+     ],
+     "say": "メニューが出ないときのペインの大きさ",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "hold_size:dc-152-p15/6.,dc-152-p15/14."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-cjk-sel/150-6.4"
+     ],
+     "say": "選択の手順の Herdr の版",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "protocol:dc-cjk-sel/150-3.,dc-cjk-sel/150-4.,dc-cjk-sel/150-6.1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p7/8.7"
+     ],
+     "say": "タブの手順のプレフィックス",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "prefix:dc-p7/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "pal/record.5"
+     ],
+     "say": "パレットの手順の Herdr の種類",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "kind:pal/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "pal/record.7"
+     ],
+     "say": "パレットの手順の設定",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "settings:pal/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "sel/pre.6"
+     ],
+     "say": "選択の確認の Herdr の種類",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "kind:sel/HW1.,sel/HW2.,sel/HW3.,sel/HW4.,sel/HW5.,sel/HW6.,sel/HW7."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p4/4.2"
+     ],
+     "say": "離したキーの手順のキー報告",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "reports_on:dc-p4/4.3"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "end.sequences",
+   "title": "入力の手順の記録の読み返し",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "auto",
+     "name": "commit:s156/d1-"
+    },
+    {
+     "do": "auto",
+     "name": "sdk:s156/d1-"
+    },
+    {
+     "do": "auto",
+     "name": "composed:s156/d1-"
+    },
+    {
+     "do": "auto",
+     "name": "empty_start:s156/"
+    },
+    {
+     "do": "auto",
+     "name": "keyboard:s156/"
+    },
+    {
+     "do": "auto",
+     "name": "protocol:s156/"
+    },
+    {
+     "do": "auto",
+     "name": "highlight:s156/"
+    },
+    {
+     "do": "auto",
+     "name": "report_all:s156/"
+    },
+    {
+     "do": "auto",
+     "name": "language:s156/"
+    },
+    {
+     "do": "auto",
+     "name": "receipts:s156/"
+    },
+    {
+     "do": "auto",
+     "name": "whole_to:s156/mx-6."
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "s156/d1-5.3"
+     ],
+     "say": "手順ごとのビルド",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "commit:s156/d1-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/d1-5.4"
+     ],
+     "say": "手順ごとの SDK",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "sdk:s156/d1-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/d1-5.1"
+     ],
+     "say": "手順の前の変換の有無",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "composed:s156/d1-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/ev-1.1"
+     ],
+     "say": "手順の始めの端末",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "empty_start:s156/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/ev-1.3"
+     ],
+     "say": "手順ごとのキーボード",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "keyboard:s156/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/ev-1.4"
+     ],
+     "say": "手順ごとのプロトコル",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "protocol:s156/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/ev-1.5"
+     ],
+     "say": "手順ごとのハイライトの設定",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "highlight:s156/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/ev-1.6"
+     ],
+     "say": "手順ごとのキー報告の設定",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "report_all:s156/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/ev-1.9"
+     ],
+     "say": "手順ごとの入力言語",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "language:s156/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/ev-2.5"
+     ],
+     "say": "手順ごとの受信の記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "receipts:s156/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "s156/mx-6.9"
+     ],
+     "say": "最後の語までの受信",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "whole_to:s156/mx-6."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "end.hosts",
+   "title": "つないだ先の読み返し",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "auto",
+     "name": "only_practice:dc-log-p8/p8-"
+    },
+    {
+     "do": "auto",
+     "name": "only_practice:dc-p7/"
+    },
+    {
+     "do": "auto",
+     "name": "only_practice:dc-r5r6/r5-"
+    },
+    {
+     "do": "auto",
+     "name": "only_practice:dc-r5r6/r6-"
+    },
+    {
+     "do": "auto",
+     "name": "only_practice:dc-p5p6/p6-"
+    },
+    {
+     "do": "auto",
+     "name": "only_prepared:dc-r3r4/r3-"
+    },
+    {
+     "do": "auto",
+     "name": "only_prepared:dc-panes-enter/panes-"
+    },
+    {
+     "do": "auto",
+     "name": "herdr2:dc-panes-enter/panes-"
+    },
+    {
+     "do": "auto",
+     "name": "only_prepared:dc-p5p6/p5-"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-log-p8/p8-setup.1"
+     ],
+     "say": "P8 の手順のつなぎ先",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "only_practice:dc-log-p8/p8-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p7/1.3"
+     ],
+     "say": "P7 の手順のつなぎ先",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "only_practice:dc-p7/"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r5r6/r5-1.7"
+     ],
+     "say": "R5 の手順のつなぎ先",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "only_practice:dc-r5r6/r5-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r5r6/r6-1.12"
+     ],
+     "say": "R6 の手順のつなぎ先",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "only_practice:dc-r5r6/r6-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p5p6/p6-1.4"
+     ],
+     "say": "P6 の手順のつなぎ先",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "only_practice:dc-p5p6/p6-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r3r4/r3-1.3"
+     ],
+     "say": "R3 の手順のつなぎ先",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "only_prepared:dc-r3r4/r3-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-panes-enter/panes-prep.1"
+     ],
+     "say": "ペインの手順のつなぎ先",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "only_prepared:dc-panes-enter/panes-"
+      },
+      {
+       "check": "auto",
+       "name": "herdr2:dc-panes-enter/panes-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p5p6/p5-2.7"
+     ],
+     "say": "P5 の手順のつなぎ先",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "only_prepared:dc-p5p6/p5-"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "end.trips",
+   "title": "アプリを離れた記録の読み返し",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "auto",
+     "name": "trip_kind:dc-152-p15/10."
+    },
+    {
+     "do": "auto",
+     "name": "trip_times:dc-menu-inactive/155-3."
+    },
+    {
+     "do": "auto",
+     "name": "trip_kind:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6."
+    },
+    {
+     "do": "auto",
+     "name": "trip_log:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6."
+    },
+    {
+     "do": "auto",
+     "name": "trip_policy:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6.,dc-menu-inactive/155-7."
+    },
+    {
+     "do": "auto",
+     "name": "trip_phases:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6.,dc-menu-inactive/155-7."
+    },
+    {
+     "do": "auto",
+     "name": "trip_links:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6.,dc-menu-inactive/155-7."
+    },
+    {
+     "do": "auto",
+     "name": "trip_log:grace/1.,grace/2.,grace/3.,grace/4.,grace/5.,grace/6.,grace/7."
+    },
+    {
+     "do": "auto",
+     "name": "restored:dc-p9p10/p10-3.,dc-p9p10/p10-4."
+    },
+    {
+     "do": "auto",
+     "name": "settings_state:dc-p9p10/p10-"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-152-p15/10.5"
+     ],
+     "say": "長押しの手順で離れた深さ",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "trip_kind:dc-152-p15/10."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-menu-inactive/155-3.3"
+     ],
+     "say": "戻った時刻と送った時刻",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "trip_times:dc-menu-inactive/155-3."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-menu-inactive/155-3.6"
+     ],
+     "say": "離れた深さ",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "trip_kind:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6."
+      },
+      {
+       "check": "auto",
+       "name": "trip_log:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-menu-inactive/155-7.8"
+     ],
+     "say": "再接続の設定",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "trip_policy:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6.,dc-menu-inactive/155-7."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-menu-inactive/155-7.9"
+     ],
+     "say": "離れたときの段階",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "trip_phases:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6.,dc-menu-inactive/155-7."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-menu-inactive/155-7.10"
+     ],
+     "say": "前後の接続",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "trip_links:dc-menu-inactive/155-3.,dc-menu-inactive/155-4.,dc-menu-inactive/155-5.,dc-menu-inactive/155-6.,dc-menu-inactive/155-7."
+      }
+     ]
+    },
+    {
+     "items": [
+      "grace/record.4"
+     ],
+     "say": "離れたときのログ",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "trip_log:grace/1.,grace/2.,grace/3.,grace/4.,grace/5.,grace/6.,grace/7."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p9p10/p10-4.7"
+     ],
+     "say": "再起動で戻った設定",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "restored:dc-p9p10/p10-3.,dc-p9p10/p10-4."
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p9p10/p10-4.8"
+     ],
+     "say": "設定の保存の失敗",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "settings_state:dc-p9p10/p10-"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "end.key",
+   "title": "鍵の読み返し",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "auto",
+     "name": "key_same"
+    },
+    {
+     "do": "auto",
+     "name": "key_apart"
+    },
+    {
+     "do": "auto",
+     "name": "date:dc-p9p10/p10-"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-p2/6.3"
+     ],
+     "say": "再起動の前と後の鍵",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_same"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p9p10/p10-5.1"
+     ],
+     "say": "P10 の手順の前と後の鍵",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_same"
+      },
+      {
+       "check": "auto",
+       "name": "date:dc-p9p10/p10-"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p2/3.5"
+     ],
+     "say": "旧アプリの鍵との違い",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "key_apart"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "end.results",
+   "title": "結果の読み返し",
+   "steps": [
+    "何もせずに待ちます。"
+   ],
+   "seconds": 8,
+   "alone": true,
+   "prepare": [
+    {
+     "do": "auto",
+     "name": "results_complete:dc-152-p15/12.8"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-157/pre.1"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-cjk-sel/150-6.5"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-cjk-sel/150-6.6"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-cjk-sel/151-6.5"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-linkhold/record.6"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-log-p8/log-5.1"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-menu-inactive/155-7.12"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p0p1/p1.16"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p11-154/154-8.2"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p11-154/P11-2.17"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p2/6.8"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p3/8.3"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p3/8.4"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p3/8.5"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p3/8.7"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p4/12.1"
+    },
+    {
+     "do": "auto",
+     "name": "results_decided:dc-p5p6/p5-record.1"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p7/8.9"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-p9p10/p9-record.1"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-panes-enter/enter-prep.7"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-panes-enter/panes-prep.4"
+    },
+    {
+     "do": "auto",
+     "name": "results_decided:dc-r1r2/r1-5.2"
+    },
+    {
+     "do": "auto",
+     "name": "results_decided:dc-r1r2/r2-5.3"
+    },
+    {
+     "do": "auto",
+     "name": "results_decided:dc-r3r4/r3-4.9"
+    },
+    {
+     "do": "auto",
+     "name": "results_decided:dc-r3r4/r4-5.4"
+    },
+    {
+     "do": "auto",
+     "name": "results_decided:dc-r5r6/r5-5.7"
+    },
+    {
+     "do": "auto",
+     "name": "results_decided:dc-r5r6/r6-5.1"
+    },
+    {
+     "do": "auto",
+     "name": "results_decided:dc-r5r6/r6-followup.8"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-ssh/record.4"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:dc-ssh/record.5"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:grace/record.5"
+    },
+    {
+     "do": "auto",
+     "name": "results_complete:p15h/seq-2.10"
+    }
+   ],
+   "claims": [
+    {
+     "items": [
+      "dc-152-p15/12.8"
+     ],
+     "say": "失敗入力を作れなければ未検証と記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-152-p15/12.8"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-157/pre.1"
+     ],
+     "say": "各手順の結果（合格・失敗と画像・不可と理由）を次に進む前に記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-157/pre.1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-cjk-sel/150-6.5"
+     ],
+     "say": "指での結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-cjk-sel/150-6.5"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-cjk-sel/150-6.6"
+     ],
+     "say": "トラックパッドでの結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-cjk-sel/150-6.6"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-cjk-sel/151-6.5"
+     ],
+     "say": "SH1-151の結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-cjk-sel/151-6.5"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-linkhold/record.6"
+     ],
+     "say": "D1〜D6それぞれの観察結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-linkhold/record.6"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-log-p8/log-5.1"
+     ],
+     "say": "実機での結果をPRのQA欄に記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-log-p8/log-5.1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-menu-inactive/155-7.12"
+     ],
+     "say": "SH1-155の各結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-menu-inactive/155-7.12"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p0p1/p1.16"
+     ],
+     "say": "以前より悪くなった点の有無を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p0p1/p1.16"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p11-154/154-8.2"
+     ],
+     "say": "用意できなかった環境を未確認として記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p11-154/154-8.2"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p11-154/P11-2.17"
+     ],
+     "say": "P11の確認結果の控えを記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p11-154/P11-2.17"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p2/6.8"
+     ],
+     "say": "結果をP2 PRに記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p2/6.8"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p3/8.3"
+     ],
+     "say": "StandardとCompact両方の結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p3/8.3"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p3/8.4"
+     ],
+     "say": "画面回転の結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p3/8.4"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p3/8.5"
+     ],
+     "say": "切断と復旧の結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p3/8.5"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p3/8.7"
+     ],
+     "say": "古いアプリとの共存の結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p3/8.7"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p4/12.1"
+     ],
+     "say": "各結果と失敗を自動テストと分けて記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p4/12.1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p5p6/p5-record.1"
+     ],
+     "say": "P5の各手順の結果をPR QAに記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_decided:dc-p5p6/p5-record.1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p7/8.9"
+     ],
+     "say": "各結果をシミュレーターの証拠と分けて記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p7/8.9"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-p9p10/p9-record.1"
+     ],
+     "say": "P9の結果をPR QAに記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-p9p10/p9-record.1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-panes-enter/enter-prep.7"
+     ],
+     "say": "Enterの確認1〜5の結果をそれぞれ記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-panes-enter/enter-prep.7"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-panes-enter/panes-prep.4"
+     ],
+     "say": "N panesの確認1〜8の結果をそれぞれ記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-panes-enter/panes-prep.4"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r1r2/r1-5.2"
+     ],
+     "say": "R1の各確認の実際の結果をPR QAに記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_decided:dc-r1r2/r1-5.2"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r1r2/r2-5.3"
+     ],
+     "say": "R2とP4再確認の実際の結果をPR QAに記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_decided:dc-r1r2/r2-5.3"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r3r4/r3-4.9"
+     ],
+     "say": "R3の各確認の実際の結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_decided:dc-r3r4/r3-4.9"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r3r4/r4-5.4"
+     ],
+     "say": "R4の各確認の結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_decided:dc-r3r4/r4-5.4"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r5r6/r5-5.7"
+     ],
+     "say": "R5の全結果をPR QAに記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_decided:dc-r5r6/r5-5.7"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r5r6/r6-5.1"
+     ],
+     "say": "R6の全結果をPR QAに記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_decided:dc-r5r6/r6-5.1"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-r5r6/r6-followup.8"
+     ],
+     "say": "Escの離しが失われる件の結果をPR #14に記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_decided:dc-r5r6/r6-followup.8"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-ssh/record.4"
+     ],
+     "say": "D0〜D11とPerfの結果をU1のPRコメントに記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-ssh/record.4"
+      }
+     ]
+    },
+    {
+     "items": [
+      "dc-ssh/record.5"
+     ],
+     "say": "D0〜D11とPerfの結果をdocs/device-check.mdにも記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:dc-ssh/record.5"
+      }
+     ]
+    },
+    {
+     "items": [
+      "grace/record.5"
+     ],
+     "say": "手順1〜7の結果をそれぞれ記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:grace/record.5"
+      }
+     ]
+    },
+    {
+     "items": [
+      "p15h/seq-2.10"
+     ],
+     "say": "この手順のそれぞれの結果を記録",
+     "source": "auto",
+     "checks": [
+      {
+       "check": "auto",
+       "name": "results_complete:p15h/seq-2.10"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

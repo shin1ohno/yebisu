@@ -238,6 +238,12 @@ impl Herdr1 {
         let tab = self.board.tab();
         let boot = self.boot_id();
         let popup = self.popup.as_ref().map(|(id, pane)| (*id, pane));
+        let reporting = self
+            .panes
+            .iter()
+            .filter(|(_, pane)| pane.screen.reports_keys());
+        self.shared
+            .set_reports(reporting.map(|(id, _)| id.clone()).collect());
         let report_all = popup
             .map(|(_, pane)| pane)
             .or_else(|| self.panes.get(self.board.focused()?))

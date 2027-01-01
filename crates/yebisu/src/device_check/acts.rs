@@ -11,6 +11,7 @@ use crate::{
     actions::current_core_session,
     app::Smoke,
     core::DocRows,
+    notifications::Route,
     settings::{Values, input_options::FIELDS},
     shell::HerdrKind,
     terminal_view::TerminalView,
@@ -30,6 +31,14 @@ use yebisu_check::catalog::Act;
 /// Why the owner's own host takes no keys after a session: the hand may still
 /// type, and a page lies over it.
 const HELD: &str = "Tap the terminal to type";
+/// Every option at once.
+const ALL: &str = "all";
+/// Where a notification goes, as Settings names it.
+const ROUTES: [(Route, &str); 3] = [
+    (Route::Off, "off"),
+    (Route::Toast, "toast"),
+    (Route::System, "system"),
+];
 /// The largest side of a generated image.
 const MAX_SIDE: u32 = 8192;
 
@@ -40,6 +49,9 @@ pub(super) struct Turn {
     /// When the owner's turn began.
     pub(super) since: SystemTime,
     alive: Weak<()>,
+    /// Where the attempt stands in the session's files; none in a test of a
+    /// single act.
+    pub(super) place: Option<Arc<super::auto::Place>>,
 }
 
 impl Turn {
@@ -47,7 +59,11 @@ impl Turn {
         Self {
             since,
             alive: Arc::downgrade(alive),
+            place: None,
         }
+    }
+    pub(super) fn at(self, place: Option<Arc<super::auto::Place>>) -> Self {
+        Self { place, ..self }
     }
     pub(super) fn over(&self) -> bool {
         self.alive.strong_count() == 0
@@ -105,6 +121,7 @@ pub(super) fn perform(
         Act::Set { option, value } => {
             let mut values = app.settings_values();
             set(&mut values, option, value)?;
+            app.notifications.policy = values.notifications.clone();
             app.apply_settings(values.clone(), cx);
             if app.settings_values() != values {
                 return Err(Error::DeviceCheck(format!("{option} was not applied")));
@@ -161,7 +178,12 @@ pub(super) fn name(act: &Act) -> String {
 
 /// Shows the host the way a tap on its row and Reconnect do, but dials it
 /// alone: Reconnect would also dial the owner's own hosts.
-fn open(app: &mut Smoke, host: &str, turn: &Turn, cx: &mut Context<Smoke>) -> Result<()> {
+pub(super) fn open(
+    app: &mut Smoke,
+    host: &str,
+    turn: &Turn,
+    cx: &mut Context<Smoke>,
+) -> Result<()> {
     let kind = kind(host)?;
     let address = practice::address(host);
     list(app, &address);
@@ -478,6 +500,18 @@ pub(super) fn set(values: &mut Values, option: &str, value: &Value) -> Result<()
                 .and_then(crate::text_scale::TextScale::from_percent)
                 .ok_or_else(refuse)?;
         }
+        "notification_delivery" => {
+            let named = |(_, name): &&(Route, &str)| value.as_str() == Some(name);
+            let (route, _) = ROUTES.iter().find(named).ok_or_else(refuse)?;
+            values.notifications.route = *route;
+        }
+        // What an app without a settings file starts with.
+        ALL => {
+            if value != "default" {
+                return Err(refuse());
+            }
+            *values = Values::default();
+        }
         "theme" => {
             let key = value.as_str().ok_or_else(refuse)?;
             values.theme = crate::theme_picker::Palette::from_key(key).map_err(|_| refuse())?;
@@ -509,6 +543,10 @@ pub(super) fn get(values: &Values, option: &str) -> Option<Value> {
         "terminal_font_size" => values.font.size.into(),
         "terminal_font_family" => values.font.family.clone().into(),
         "text_scale_percent" => values.text_scale.percent().into(),
+        "notification_delivery" => {
+            let now = values.notifications.route;
+            ROUTES.iter().find(|(route, _)| *route == now)?.1.into()
+        }
         "theme" => values.theme.key().into(),
         _ => {
             let field = FIELDS.iter().find(|field| field.key == option)?;
@@ -526,12 +564,17 @@ pub(super) fn revert(
     owner: &Values,
     cx: &mut Context<Smoke>,
 ) -> Result<()> {
+    if options.contains(ALL) {
+        restore(app, owner, cx);
+        return Ok(());
+    }
     let mut values = app.settings_values();
     for option in options {
         if let Some(value) = get(owner, option) {
             set(&mut values, option, &value)?;
         }
     }
+    app.notifications.policy = values.notifications.clone();
     app.apply_settings(values, cx);
     Ok(())
 }

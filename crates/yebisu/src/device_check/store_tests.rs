@@ -67,7 +67,7 @@ fn session(root: &Path, name: &str, known: u64, logged: u64) -> PathBuf {
         ..saved()
     };
     store.state(saved, at);
-    store.results(results(&build(), name, &catalog(), false, &[]));
+    store.results(results(&build(), Path::new(name), &catalog(), false, &[]));
     for seq in known + 1..=logged {
         store.event(launch(seq));
     }
@@ -145,7 +145,7 @@ fn only_the_newest_session_goes_on_and_a_finished_one_does_not() {
     let found = unfinished_of(replies).unwrap_or_else(|| panic!("nothing found"));
     assert_eq!(found.dir, second);
     store.go_on(found.dir, found.length);
-    store.finish(results(&build(), "2", &catalog(), true, &[]));
+    store.finish(results(&build(), Path::new("2"), &catalog(), true, &[]));
     wait(&mut store);
     assert_eq!(json(&second.join(RESULTS))["finished"], true);
     assert!(
@@ -261,7 +261,7 @@ fn a_session_that_cannot_begin_leaves_the_one_before_alone() {
         store.event(launch(3));
         store.state(saved(), At::default());
         store.keep_owner(Values::default());
-        store.finish(results(&build(), "x", &catalog(), true, &[]));
+        store.finish(results(&build(), Path::new("x"), &catalog(), true, &[]));
         let refused = wait(&mut store)
             .iter()
             .filter(|reply| matches!(reply, Reply::Failed(_)))

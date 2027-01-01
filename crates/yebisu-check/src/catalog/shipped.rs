@@ -7,6 +7,8 @@ use serde::Deserialize;
 /// Every stage's file, by the stage's id.
 const STAGES: &[(&str, &str)] = &[
     // keep-sorted start
+    ("alone", include_str!("../../catalog/alone.json")),
+    ("end", include_str!("../../catalog/end.json")),
     ("ime", include_str!("../../catalog/ime.json")),
     ("keys", include_str!("../../catalog/keys.json")),
     ("start", include_str!("../../catalog/start.json")),

@@ -13,10 +13,28 @@ pub(crate) fn turn() -> MutexGuard<'static, ()> {
 /// When the record's clock stopped, and how far it was moved on since.
 static STOPPED: OnceLock<Instant> = OnceLock::new();
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
+/// Since when the stopped clock goes with time itself ([`run`]).
+static RUNS: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub(crate) fn clock() -> Instant {
+    let runs = RUNS.lock().unwrap_or_else(PoisonError::into_inner);
     let from = STOPPED.get().copied().unwrap_or_else(Instant::now);
-    from + Duration::from_micros(SKIPPED.load(Ordering::Acquire))
+    let gone = runs.map_or(Duration::ZERO, |since| since.elapsed());
+    from + Duration::from_micros(SKIPPED.load(Ordering::Acquire)) + gone
+}
+
+/// The stopped clock goes with time itself until [`stand`]: nobody moves a hand,
+/// and how long the app takes is what the record is about.
+pub(crate) fn run() {
+    let mut runs = RUNS.lock().unwrap_or_else(PoisonError::into_inner);
+    runs.get_or_insert_with(Instant::now);
+}
+
+pub(crate) fn stand() {
+    let mut runs = RUNS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(since) = runs.take() {
+        skip(since.elapsed());
+    }
 }
 
 /// From now on only [`skip`] moves the record's clock, so how long a busy machine

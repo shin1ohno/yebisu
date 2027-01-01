@@ -15,6 +15,7 @@
 //! | `eyes` | what the hand sees |
 //! | `session` | the card, and the results the session writes |
 //! | `keys`, `ime` | the plays, one function a gesture |
+//! | `app_alone` | nothing: the app does those gestures without a hand |
 //! | `faults` | what goes wrong on purpose, one row a fault |
 //! | `interrupted` | an hour in which the owner keeps breaking off |
 //! | `alone` | a process for each test |
@@ -54,6 +55,12 @@ use ipad::{Bends, Moment};
 use keyboard::Confirms;
 use session::{Hand, Player, Results};
 
+/// The app does all of it, in its own time: its workers and the practice hosts
+/// cannot be hurried by a clock that skips.
+fn app_alone(hand: &mut Hand<'_>) {
+    hand.watch();
+}
+
 /// Plays one gesture.
 type Play = fn(&mut Hand<'_>);
 
@@ -74,6 +81,30 @@ macro_rules! plays {
 
 plays! {
     start_build: "start.build" => |_| {},
+    alone_launch: "alone.launch" => app_alone,
+    alone_quiet: "alone.quiet" => app_alone,
+    alone_memory: "alone.memory" => app_alone,
+    alone_first_start: "alone.first_start" => app_alone,
+    alone_key: "alone.key" => app_alone,
+    alone_h1: "alone.h1" => app_alone,
+    alone_h2: "alone.h2" => app_alone,
+    alone_four: "alone.four" => app_alone,
+    alone_prefix_h1: "alone.prefix_h1" => app_alone,
+    alone_prefix_h2: "alone.prefix_h2" => app_alone,
+    alone_cat_h1: "alone.cat_h1" => app_alone,
+    alone_cat_h2: "alone.cat_h2" => app_alone,
+    alone_other_hand: "alone.other_hand" => app_alone,
+    alone_tabs: "alone.tabs" => app_alone,
+    alone_agent: "alone.agent" => app_alone,
+    alone_options: "alone.options" => app_alone,
+    alone_reports: "alone.reports" => app_alone,
+    alone_returns: "alone.returns" => app_alone,
+    alone_widths: "alone.widths" => app_alone,
+    alone_widths_compact: "alone.widths_compact" => app_alone,
+    alone_row_two: "alone.row_two" => app_alone,
+    alone_row_one: "alone.row_one" => app_alone,
+    alone_board: "alone.board" => app_alone,
+    alone_image: "alone.image" => app_alone,
     keys_printf: "keys.printf" => keys::printf,
     keys_text: "keys.text" => keys::text,
     keys_emoji: "keys.emoji" => keys::emoji,
@@ -87,6 +118,12 @@ plays! {
     ime_escape: "ime.escape" => ime::escape,
     ime_pane_switch: "ime.pane_switch" => ime::pane_switch,
     ime_right_edge: "ime.right_edge" => ime::right_edge,
+    end_runs: "end.runs" => app_alone,
+    end_sequences: "end.sequences" => app_alone,
+    end_hosts: "end.hosts" => app_alone,
+    end_trips: "end.trips" => app_alone,
+    end_key: "end.key" => app_alone,
+    end_results: "end.results" => app_alone,
 }
 
 /// Items whose claim fails although nobody made a mistake.
@@ -95,8 +132,73 @@ plays! {
 /// must not get them.
 const NOT_HERE: &[&str] = &["p15h/seq-1.4", "p15h/seq-1.3", "p15h/seq-1.1"];
 
+/// Items that the app settles alone and that a host test has the means for: the
+/// practice hosts, the files, the log's lines. All others are about the iPad, the
+/// build that is on it, or steps that the catalog does not ask for yet.
+const ALONE_HERE: &[&str] = &[
+    // keep-sorted start
+    "dc-cjk-sel/151-2.1",
+    "dc-log-p8/p8-1.1",
+    "dc-log-p8/p8-5.1",
+    "dc-log-p8/p8-5.2",
+    "dc-log-p8/p8-5.5",
+    "dc-offline-finger/finger.60",
+    "dc-offline-finger/OD1.10",
+    "dc-offline-finger/OD2.8",
+    "dc-p0p1/p1.15",
+    "dc-p13/1.4",
+    "dc-p13/1.5",
+    "dc-p5p6/p6-2.1",
+    "dc-p5p6/p6-2.5",
+    "dc-p5p6/p6-3.5",
+    "dc-panes-enter/enter-1.1",
+    "dc-r3r4/r3-4.1",
+    "dc-r3r4/r4-2.1",
+    "dc-r5r6/r5-4.1",
+    "dc-r5r6/r6-2.2",
+    "dc-r5r6/r6-2.3",
+    "dc-r5r6/r6-4.1",
+    "grace/1.1",
+    "mac/min-1.1",
+    "mac/min-1.2",
+    "mac/min-1.3",
+    "pal/record.6",
+    "s156/hw-1.1",
+    "s156/hw-3.1",
+    "scroll/row-3.1",
+    // keep-sorted end
+];
+
+/// How long a frame takes is this machine's: a busy one fails it, another does not.
+const ON_THIS_MACHINE: &[&str] = &["dc-log-p8/p8-5.3"];
+
+/// The same for what is read from the record of the gestures before it: it passes
+/// once the hand has played them.
+const AFTER_THE_HAND: &[&str] = &[
+    // keep-sorted start
+    "dc-p4/4.2",
+    "dc-r3r4/r3-1.3",
+    "s156/ev-1.1",
+    "s156/ev-1.4",
+    "s156/ev-1.5",
+    "s156/ev-1.6",
+    "s156/ev-2.5",
+    // keep-sorted end
+];
+
+fn is_alone(id: &str) -> bool {
+    gestures()
+        .iter()
+        .any(|gesture| gesture.id == id && gesture.alone)
+}
+
 fn shipped() -> Catalog {
     Catalog::shipped().unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// The gestures that need a hand.
+fn hands() -> Catalog {
+    shipped().select(|gesture| !gesture.alone)
 }
 
 fn act(hand: &mut Hand<'_>, gesture: &Gesture) {
@@ -111,7 +213,10 @@ fn play(ids: &[&str], player: Player, cx: &mut TestAppContext) -> Results {
     let catalog = shipped().select(|gesture| ids.contains(&gesture.id.as_str()));
     let mut hand = Hand::begin(catalog, player, cx);
     while let Some(gesture) = hand.turn() {
-        act(&mut hand, &gesture);
+        // Of many gestures only those of the hand are waited for.
+        if !gesture.alone || ids.len() == 1 {
+            act(&mut hand, &gesture);
+        }
         hand.close(&gesture);
     }
     hand.results()
@@ -121,6 +226,11 @@ fn play(ids: &[&str], player: Player, cx: &mut TestAppContext) -> Results {
 /// those about `open` stayed unproven.
 #[track_caller]
 fn holds(results: &Results, fails: &[&str], open: &[&str]) {
+    // In a long session the hand does not wait for what the app does alone.
+    let single = results
+        .claims
+        .iter()
+        .all(|claim| claim.gesture == results.claims[0].gesture);
     let about = |claim: &ClaimResult, items: &[&str]| {
         let mut named = claim.items.iter().map(String::as_str);
         named.any(|item| items.contains(&item))
@@ -129,6 +239,19 @@ fn holds(results: &Results, fails: &[&str], open: &[&str]) {
         .claims
         .iter()
         .filter(|claim| {
+            if about(claim, ON_THIS_MACHINE) {
+                return false;
+            }
+            if is_alone(&claim.gesture) {
+                // Here it may pass what is true of a test too, and nothing else.
+                let here = about(claim, ALONE_HERE);
+                let after = about(claim, AFTER_THE_HAND);
+                return if claim.status == Status::Pass {
+                    !here && (single || !after)
+                } else {
+                    here && single || after && !single
+                };
+            }
             if about(claim, fails) || about(claim, NOT_HERE) {
                 claim.status != Status::Fail
             } else if about(claim, open) {
@@ -177,8 +300,11 @@ fn every_gesture_is_played_and_every_claim_can_fail() {
     let safe: Vec<_> = catalog
         .iter()
         .flat_map(|gesture| gesture.claims.iter().map(move |claim| (gesture, claim)))
-        // What the app finds out alone has its faults in `auto_tests`.
-        .filter(|(_, claim)| !matches!(claim.checks[..], [Check::Auto { .. }]))
+        // What the app finds out alone has its faults in the `auto_` tests and in
+        // those of `yebisu_check::review`.
+        .filter(|(gesture, claim)| {
+            !gesture.alone && !matches!(claim.checks[..], [Check::Auto { .. }])
+        })
         .filter(|(gesture, claim)| {
             let mut items = claim.items.iter().map(String::as_str);
             !items.any(|item| failed.contains(&(gesture.id.as_str(), item)))
@@ -188,6 +314,10 @@ fn every_gesture_is_played_and_every_claim_can_fail() {
     assert!(safe.is_empty(), "no fault fails {safe:#?}");
 }
 
+/// A debug build needs ten seconds for the large picture, and ten changes take
+/// their time. Each has a test of its own.
+const SLOW: &[&str] = &["alone.board", "alone.image"];
+
 /// From the start page to the summary, as the owner goes through it. Then the
 /// script that takes a session's results in refuses them.
 #[gpui::test]
@@ -195,7 +325,8 @@ fn the_whole_session_in_one_go(cx: &mut TestAppContext) {
     if !alone(concat!(module_path!(), "::the_whole_session_in_one_go")) {
         return;
     }
-    let catalog = gestures();
+    let mut catalog = gestures();
+    catalog.retain(|gesture| !SLOW.contains(&gesture.id.as_str()));
     let ids: Vec<&str> = catalog.iter().map(|gesture| gesture.id.as_str()).collect();
     let results = play(&ids, Player::default(), cx);
     holds(&results, &[], &[]);
@@ -238,10 +369,39 @@ print(ingest.file_name(kept), kept["date"], len(kept["items"]))
     );
 }
 
-/// Plays the whole session and returns what did not pass although it should.
+/// yebisu holds the keys of a session that was just opened. The status bar shows
+/// only that there is more to read, and nobody opens it.
+#[gpui::test]
+fn a_new_session_that_wants_a_tap_is_noticed(cx: &mut TestAppContext) {
+    if !alone(concat!(
+        module_path!(),
+        "::a_new_session_that_wants_a_tap_is_noticed"
+    )) {
+        return;
+    }
+    let catalog = shipped().select(|gesture| gesture.id == "alone.quiet");
+    let mut hand = Hand::begin(catalog, Player::default(), cx);
+    let gesture = hand.turn().unwrap_or_else(|| panic!("no gesture"));
+    hand.ipad.watches(|ipad| {
+        ipad.app(|this, _, _| {
+            let h2 = crate::device_check::practice::address("h2");
+            this.terminal.reconnect.target == h2 && this.terminal.live.connected
+        })
+    });
+    faults::refuse(&mut hand.ipad);
+    hand.watch();
+    hand.close(&gesture);
+    let results = hand.results();
+    let claim = &results.claims[0];
+    assert_eq!(claim.status, Status::Fail, "{claim:?}\n{}", results.log());
+    assert!(claim.why.contains("h2"), "{claim:?}");
+}
+
+/// Plays all gestures of the hand in one session.
 fn whole(player: Player, cx: &mut TestAppContext) {
     let catalog = gestures();
-    let ids: Vec<&str> = catalog.iter().map(|gesture| gesture.id.as_str()).collect();
+    let hands = catalog.iter().filter(|gesture| !gesture.alone);
+    let ids: Vec<&str> = hands.map(|gesture| gesture.id.as_str()).collect();
     holds(&play(&ids, player, cx), &[], &[]);
 }
 
@@ -285,7 +445,7 @@ fn a_hand_that_does_nothing_leaves_no_pass(cx: &mut TestAppContext) {
     )) {
         return;
     }
-    let mut hand = Hand::begin(shipped(), Player::default(), cx);
+    let mut hand = Hand::begin(hands(), Player::default(), cx);
     while let Some(gesture) = hand.turn() {
         hand.ipad.idle(u64::from(gesture.seconds) * 1000);
         hand.give_up(&gesture);
@@ -311,8 +471,8 @@ fn input_that_no_hand_made_proves_no_hand(cx: &mut TestAppContext) {
     };
     // The picker's emoji has no key, so nothing in the record tells it from a
     // test's: there only the results' environment does.
-    let ids: Vec<&str> = PLAYS.iter().map(|(id, _)| *id).collect();
-    let results = play(&ids, player, cx);
+    let ids = PLAYS.iter().map(|(id, _)| *id).filter(|id| !is_alone(id));
+    let results = play(&ids.collect::<Vec<_>>(), player, cx);
     let passed: BTreeSet<&str> = results
         .claims
         .iter()

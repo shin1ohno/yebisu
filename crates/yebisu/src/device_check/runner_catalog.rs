@@ -14,6 +14,9 @@ pub(super) fn marks(gesture: &Gesture) -> Vec<String> {
                         .get("mark")
                         .and_then(|mark| mark.as_str().map(str::to_owned)),
                 );
+                // A check of the app alone names them inside its own name.
+                let named = parts.get("name").and_then(serde_json::Value::as_str);
+                found.extend(named.map(yebisu_check::review::marks).unwrap_or_default());
                 let listed = parts.get("marks").and_then(serde_json::Value::as_array);
                 let listed = listed.into_iter().flatten();
                 found.extend(listed.filter_map(|mark| mark.as_str().map(str::to_owned)));

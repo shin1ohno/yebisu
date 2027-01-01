@@ -2,7 +2,9 @@
   "id": "first-ten-minutes",
   "stages": [
     "start",
+    "alone",
     "keys",
-    "ime"
+    "ime",
+    "end"
   ]
 }

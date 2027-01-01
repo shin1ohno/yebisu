@@ -260,9 +260,15 @@ impl Question {
                     && (offered.y - painted.y).abs() <= slack
             }
             _ => {
-                // A caret has no width of its own, so only its place counts.
+                // A caret has no width of its own, so only its place counts. Behind
+                // the last cell of a row it has no cell of its own either, and that
+                // last one is offered.
                 if self.range.0 == self.range.1 {
                     painted.w = offered.w;
+                    let edge = self.area.right();
+                    if painted.x <= edge + slack {
+                        painted.x = painted.x.min(edge - offered.w);
+                    }
                 }
                 offered.near(&painted, slack)
             }

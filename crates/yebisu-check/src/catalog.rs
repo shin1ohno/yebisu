@@ -149,6 +149,11 @@ pub struct Gesture {
     /// The gesture lets the owner type anything, so its input is not stray.
     #[serde(default)]
     pub free_input: bool,
+    /// The app does all of it: the gesture ends by itself, also when a check
+    /// failed or found nothing to judge. `seconds` is the longest it takes. What
+    /// was found is in the results; the owner presses nothing.
+    #[serde(default)]
+    pub alone: bool,
 }
 
 fn quiet() -> u64 {
@@ -192,6 +197,12 @@ impl Catalog {
 
     pub fn seconds(&self) -> u32 {
         self.gestures.iter().map(|gesture| gesture.seconds).sum()
+    }
+
+    /// The part of it in which the owner only waits.
+    pub fn seconds_alone(&self) -> u32 {
+        let alone = self.gestures.iter().filter(|gesture| gesture.alone);
+        alone.map(|gesture| gesture.seconds).sum()
     }
 
     pub fn stage(&self, id: &str) -> Option<&Stage> {

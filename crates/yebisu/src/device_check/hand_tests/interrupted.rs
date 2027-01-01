@@ -6,10 +6,9 @@
 //! `YEBISU_HAND_SEED=7 cargo test -p yebisu hand_tests::interrupted` plays another
 //! hour.
 use super::{
-    act, alone,
+    act, alone, hands,
     ipad::Stopped,
     session::{Hand, OWNERS, Player, card},
-    shipped,
 };
 use crate::device_check::{
     practice,
@@ -230,7 +229,7 @@ fn hour(seed: u64, cx: &mut TestAppContext) {
         own_ways: dice.below(2) == 0,
         ..Player::default()
     };
-    let mut hand = Hand::begin(shipped(), player, cx);
+    let mut hand = Hand::begin(hands(), player, cx);
     let mut story: Vec<String> = Vec::new();
     let mut breaks = 30;
     // Gestures in which the app ended by itself.
@@ -353,7 +352,7 @@ fn a_hand_that_is_not_through_cannot_blame_the_app(cx: &mut TestAppContext) {
     }
     let step = std::env::var("YEBISU_HAND_STEP").ok();
     let step = step.and_then(|step| step.parse().ok()).unwrap_or(47);
-    let catalog = shipped().select(|gesture| gesture.id != "start.build");
+    let catalog = hands().select(|gesture| gesture.id != "start.build");
     let mut hand = Hand::begin(catalog, Player::default(), cx);
     let mut wrong = Vec::new();
     while let Some(gesture) = hand.turn() {

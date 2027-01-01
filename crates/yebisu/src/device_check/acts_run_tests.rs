@@ -644,12 +644,84 @@ fn only_a_command_of_yebisu_is_known() {
         "focus_tab_9",
         "settings",
         "find",
+        "key:ctrl-enter",
+        "key:up",
+        "open_from_sheet:h1b",
+        "open_from_sheet:h2",
+        "paste_image",
     ] {
         assert!(known(name), "{name}");
     }
-    for name in ["open_px0", "quit", "search", "", "Settings", "focus_pane_5"] {
+    for name in [
+        "open_px0",
+        "quit",
+        "search",
+        "",
+        "Settings",
+        "focus_pane_5",
+        "key:",
+        "open_from_sheet:",
+        "open_from_sheet:owner@own-host",
+    ] {
         assert!(!known(name), "{name}");
     }
+}
+
+/// The sheet is over the terminal when the other host is opened, and only a
+/// practice host is.
+#[gpui::test]
+fn a_practice_host_is_opened_from_the_hosts_sheet(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = launch(cx);
+    let from_sheet = r#"{"do":"run","command":"open_from_sheet:h1b"}"#;
+    let refused = stage.try_act(&view, cx, from_sheet);
+    let why = refused.err().map(|error| error.to_string());
+    assert!(
+        why.as_ref()
+            .is_some_and(|why| why.contains("under the sheet")),
+        "{why:?}"
+    );
+    stage.act(&view, cx, r#"{"do":"open","host":"h1"}"#);
+    stage.act(&view, cx, from_sheet);
+    wait(&view, cx, "the second host", |this| {
+        let live = &this.terminal.live;
+        this.terminal.reconnect.target == practice::address("h1b")
+            && live.connected
+            && live.surface.is_some()
+    });
+    view.update(cx, |this, _| {
+        assert!(this.terminal.open && has_destination(this));
+        assert!(!this.shell.hosts_sheet.list_open, "the sheet is gone");
+    });
+}
+
+/// A key that the session sends goes the way of every other key, and is nobody's.
+#[gpui::test]
+fn a_key_of_the_session_is_sent_to_the_host(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = launch(cx);
+    stage.act(&view, cx, r#"{"do":"open","host":"h1"}"#);
+    stage.act(&view, cx, r#"{"do":"run","command":"focus_terminal"}"#);
+    let before = stage.rig.events().len();
+    stage.act(&view, cx, r#"{"do":"run","command":"key:x"}"#);
+    let mut seen = Vec::new();
+    wait(&view, cx, "the key", |_| {
+        seen = stage.rig.events().split_off(before);
+        let mut got = seen.iter();
+        got.any(|event| matches!(event, Event::Received { at, .. } if at.host == "h1"))
+    });
+    let keys: Vec<&Origin> = seen
+        .iter()
+        .filter_map(|event| match event {
+            Event::Key { origin, .. } => Some(origin),
+            _ => None,
+        })
+        .collect();
+    assert!(!keys.is_empty(), "{seen:?}");
+    assert!(
+        keys.iter().all(|origin| **origin == Origin::Synthetic),
+        "{keys:?}"
+    );
 }
 
 #[gpui::test]

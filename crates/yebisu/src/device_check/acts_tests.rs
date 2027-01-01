@@ -3,6 +3,47 @@ use crate::device_check::bench_tests::{Bench, catalog, turn};
 use gpui::{ClipboardEntry, TestAppContext};
 use serde_json::json;
 
+/// Where a notification goes is part of a policy in the file, with a name of its
+/// own here; `all` is every option as an app without a file has it.
+#[test]
+fn notifications_and_all_options_at_once_can_be_set() {
+    let mut values = Values::default();
+    for delivery in ["system", "toast", "off"] {
+        set(&mut values, "notification_delivery", &json!(delivery))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let now = get(&values, "notification_delivery");
+        assert_eq!(now, Some(json!(delivery)));
+    }
+    let changed = crate::device_check::auto::changed();
+    let mut values = changed.clone();
+    set(&mut values, ALL, &json!("default")).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(values, Values::default());
+    for (option, value) in [("notification_delivery", "loud"), (ALL, "other")] {
+        assert!(set(&mut values, option, &json!(value)).is_err(), "{option}");
+    }
+}
+
+/// The owner's own come back whole after a gesture that began without a file.
+#[gpui::test]
+fn all_options_go_back_at_once(cx: &mut TestAppContext) {
+    let bench = Bench::new("acts-all");
+    let (view, cx) = bench.launch(catalog(), cx);
+    let mut owner = crate::device_check::auto::changed();
+    owner.notifications.route = Route::System;
+    view.update(cx, |app, cx| {
+        restore(app, &Values::default(), cx);
+        let all = BTreeSet::from([ALL.to_owned()]);
+        revert(app, &all, &owner, cx).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(app.settings_values(), owner);
+        assert_eq!(app.notifications.policy.route, Route::System);
+        restore(app, &Values::default(), cx);
+        let one = BTreeSet::from(["notification_delivery".to_owned()]);
+        revert(app, &one, &owner, cx).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(app.notifications.policy.route, Route::System);
+        assert!(!app.settings_values().compact, "only that one");
+    });
+}
+
 #[test]
 fn every_option_of_the_settings_file_can_be_set_and_nothing_else() {
     // The names and values are the file's own: what is set here and saved

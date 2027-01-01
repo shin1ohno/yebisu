@@ -182,6 +182,8 @@ impl Smoke {
         terminal.needs_focus = true;
         #[cfg(test)]
         let test_client = terminal.test_client.take();
+        #[cfg(any(test, feature = "device-check"))]
+        crate::device_check::recorder::dialed(&target);
         let hops = crate::shell::hosts_sheet::saved_chain(&self.setup, &target);
         let work = cx.background_executor().spawn(async move {
             #[cfg(test)]

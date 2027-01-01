@@ -14,6 +14,7 @@ mod claim;
 mod error;
 pub mod event;
 pub mod result;
+pub mod review;
 pub mod session;
 
 pub use error::{Error, Result};

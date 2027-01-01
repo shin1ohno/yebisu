@@ -14,8 +14,19 @@ use std::{
 /// Links whose slots are kept, the newest ones.
 const LINKS: usize = 16;
 
+/// What a host said of itself when the app connected.
+#[derive(Clone, Default)]
+pub(crate) struct Greeting {
+    pub(crate) version: String,
+    /// The protocol generation.
+    pub(crate) generation: u32,
+    pub(crate) codecs: Vec<String>,
+    pub(crate) methods: Vec<String>,
+}
+
 #[derive(Default)]
 struct Slot {
+    greeting: Option<Greeting>,
     layout: Value,
     document: Value,
     /// Messages of the host that were read.
@@ -61,6 +72,60 @@ pub(crate) fn heard(generation: u64, count: usize) {
     if slots.len() > LINKS {
         slots.pop_first();
     }
+}
+
+/// The host of the link `generation` answered a Herdr 1 client.
+pub(crate) fn greeted(generation: u64, event: &sheprd_client::ClientEvent) {
+    let sheprd_client::ClientEvent::Connected(welcome) = event else {
+        return;
+    };
+    let mut codecs = vec![
+        welcome.snapshot_codec.clone(),
+        welcome.surface_codec.clone(),
+        welcome.input_codec.clone(),
+        welcome.blob_codec.clone(),
+    ];
+    codecs.retain(|codec| !codec.is_empty());
+    codecs.dedup();
+    let greeting = Greeting {
+        version: welcome.server_version.clone(),
+        generation: welcome.generation,
+        codecs,
+        methods: welcome.methods.clone(),
+    };
+    keep(generation, |slot| slot.greeting = Some(greeting));
+}
+
+/// The same for the Herdr 2 worker this thread is.
+pub(crate) fn worker_greeted(hello: &sheprd_core_client::hello::Hello) {
+    if let Some(link) = LINK.get() {
+        let greeting = Greeting {
+            version: hello.version.clone(),
+            generation: hello.generation,
+            codecs: Vec::new(),
+            methods: hello.methods.clone(),
+        };
+        keep(link, |slot| slot.greeting = Some(greeting));
+    }
+}
+
+/// A link may be older than the recording that wants to know who is at its end.
+fn keep(generation: u64, change: impl FnOnce(&mut Slot)) {
+    let mut slots = slots();
+    change(slots.entry(generation).or_default());
+    if slots.len() > LINKS {
+        slots.pop_first();
+    }
+}
+
+/// A host that greets like this, for tests.
+#[cfg(all(test, not(target_os = "ios")))]
+pub(crate) fn pretend(generation: u64, greeting: Greeting) {
+    keep(generation, |slot| slot.greeting = Some(greeting));
+}
+
+pub(crate) fn greeting(generation: u64) -> Option<Greeting> {
+    slots().get(&generation)?.greeting.clone()
 }
 
 /// The same for the worker this thread is.

@@ -61,6 +61,31 @@ fn caret_of(range: (usize, usize)) -> Rect {
     }
 }
 
+/// The caret stands behind the last cell of the row, as the Simulator had it on
+/// 2027-01-01. yebisu offers the cell that is `cells` before the edge.
+fn at_the_edge(tape: Tape, cells: u8) -> Tape {
+    let edge = AREA.right();
+    let end = TEXT.encode_utf16().count();
+    let painted = Rect {
+        x: edge,
+        w: 0.0,
+        ..drawn(end, end)
+    };
+    tape.add(Event::Candidate {
+        range: (end, end),
+        offered: Rect {
+            x: edge - f32::from(cells) * CELL,
+            w: CELL,
+            ..painted
+        },
+        painted: Some(painted),
+        area: AREA,
+        field: Some(Field::Terminal),
+        shape: Some(Shape::Clause),
+        asked_by: Asker::Gpui,
+    })
+}
+
 fn candidates() -> Vec<Table> {
     let marked = || tape().window(1032.0, 1376.0, 60).begin().mark(TEXT, (3, 7));
     let terminal = Some(Field::Terminal);
@@ -132,6 +157,30 @@ fn candidates() -> Vec<Table> {
                     "only its beginning",
                     Fail,
                     caret(caret_of((3, 7)), Some(Shape::Clause)),
+                ),
+                (
+                    "and a caret behind the row's last cell, offered as that cell",
+                    Pass,
+                    asks(
+                        at_the_edge(marked(), 1),
+                        terminal,
+                        (3, 7),
+                        drawn(3, 7),
+                        Some(Shape::Clause),
+                    )
+                    .wait(900),
+                ),
+                (
+                    "and such a caret, offered a cell too far to the left",
+                    Fail,
+                    asks(
+                        at_the_edge(marked(), 2),
+                        terminal,
+                        (3, 7),
+                        drawn(3, 7),
+                        Some(Shape::Clause),
+                    )
+                    .wait(900),
                 ),
                 ("no question", Pending, marked().wait(900)),
             ],

@@ -749,17 +749,26 @@ checks changes its state because of it.** It says whether the session itself wor
   attempt and turn, the claims' states, the questions, the card's place, the rows of the practice
   host drawn beside it, and `seq`, the last event of the record. So every step has a place in the record.
   The card takes no tap in the half second after it changed; the hand waits for `read` before each press.
+- **The stages of the app alone** take about four and a half minutes of the run, and up to one more where
+  something never comes. `check.alone` tells the hand to wait: it presses nothing until such a gesture has ended
+  by itself. What needs a real iPad fails or stays open here.
 - **What the hand does.** Taps, one key at a time, rotation, Home, and a relaunch in the middle of
   `keys.ctrl_held`. The time of `keys.emoji` goes to rotation and Home. It says "cannot do this now"
   where XCUITest has no way: a held key, the emoji picker, and every question about the candidate
   window. Japanese is composed as in the input mode check (T-IM-S4); when nothing composes, those
   gestures are closed the same way. Answers come from the rows that were drawn, never from what was typed.
   XCUITest's `typeKey` brings letters, arrows and Control chords to the app, but not Backspace, Return or
-  Escape (run 53139560115: no press, no text, nothing at the host). Those three go through `typeText`, as
-  the software keyboard would send them, so their claims about a hardware key stay open or fail here.
+  Escape (run 53139560115: no press, no text, nothing at the host). Backspace and Return go through
+  `typeText`, as the software keyboard would send them, so their claims about a hardware key stay open or
+  fail here. In a composition that Return confirms the text and arrives as a key too;
+  what a real one does is for the iPad to show.
+  Escape comes neither way (run 53176328731), so the verdict names it and does not count it.
 - **First run** (53139560115, 8b4fcc5): all 14 gestures in order, the card beside what it asks to look
   at, the text input kept through rotation, Home and a relaunch, 2,430 events without a hole. Nothing
   composed: the Simulator had started before it was given its Japanese keyboard, so it is now restarted.
+- **Second run** (53176328731, caeecfa9): the new card, and the Simulator's own Japanese input in four
+  gestures, 2,361 questions about the candidates' place. Three of them, about a caret behind the last cell of
+  a row, were judged wrong although yebisu was right; the check now takes the last cell for that place.
 - **Reading a failure.** `NOT SHOWN` means that the run did not come that far: read the first `FAIL`,
   then the step before it in `steps/`. `seq` of that step leads to its place in `events.jsonl`.
 - **Unlike the iPad.** A launch with a `YEBISU_` variable restores no host and holds no link in the

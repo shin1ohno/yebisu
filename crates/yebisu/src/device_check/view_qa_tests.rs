@@ -41,6 +41,7 @@ fn the_card_says_which_page_and_whose_turn_it_is(cx: &mut TestAppContext) {
         (&json!(1), &json!(0), &json!(3))
     );
     assert_eq!(open["claims"], json!([["waiting"]]));
+    assert_eq!(open["alone"], false, "it waits for a hand");
     assert_eq!(
         open["asks"],
         json!([{"id": "where", "answered": false, "choices": ["below", "corner"]}])
@@ -66,6 +67,18 @@ fn the_card_says_which_page_and_whose_turn_it_is(cx: &mut TestAppContext) {
                 .iter()
                 .any(|event| event.seq <= seq && matches!(event.event, Event::Answer { .. }))
     });
+}
+
+/// The hand of a UI test has to keep away from a gesture of the app.
+#[gpui::test]
+fn the_card_says_that_a_gesture_needs_no_hand(cx: &mut TestAppContext) {
+    let bench = Bench::new("qa-alone");
+    let mut catalog = catalog_from("look");
+    catalog.gestures[0].alone = true;
+    let (view, cx) = bench.launch(catalog, cx);
+    press(&view, cx, Press::Begin);
+    press(&view, cx, Press::Ready);
+    assert_eq!(told(&view, cx)["alone"], true);
 }
 
 #[gpui::test]

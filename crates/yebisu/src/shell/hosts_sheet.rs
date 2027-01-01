@@ -88,6 +88,12 @@ pub(crate) struct HostsSheetState {
 }
 
 impl HostsSheetState {
+    /// How the search for devices nearby stands, for the device session.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn nearby_status(&self) -> &'static str {
+        self.nearby.status()
+    }
+
     pub(crate) fn open_list(&mut self) {
         self.list_open = true;
     }

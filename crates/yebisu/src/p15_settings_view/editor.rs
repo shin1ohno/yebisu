@@ -65,6 +65,14 @@ impl Default for Coordinator {
 }
 
 impl Coordinator {
+    /// The path as it was saved, for the device session, which compares it with
+    /// the one on its card and records only whether they are equal.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn saved_path(&self) -> Option<&str> {
+        let saved = self.draft.as_ref()?.saved.as_ref()?;
+        Some(&saved.path)
+    }
+
     fn key(identity: &Identity) -> Key {
         (identity.root.clone(), identity.target.clone())
     }

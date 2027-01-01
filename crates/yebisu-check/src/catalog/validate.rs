@@ -34,6 +34,9 @@ impl Catalog {
             if gesture.claims.is_empty() || gesture.steps.is_empty() || gesture.seconds == 0 {
                 return refuse(format!("{id}: needs steps, claims and a planned time"));
             }
+            if gesture.alone {
+                gesture.validate_alone()?;
+            }
             // A right app would look dead while it waits for the host.
             let acts = gesture.cues.iter().map(|cue| &cue.act);
             let acts = gesture.prepare.iter().chain(acts);
@@ -92,6 +95,9 @@ impl Catalog {
     }
 }
 
+/// The longest the owner may have to wait for the app at one go.
+const ALONE_LIMIT: u32 = 90;
+
 impl Gesture {
     /// Whether the claim at `index` still asks something of yebisu when its notes
     /// are taken away.
@@ -106,6 +112,19 @@ impl Gesture {
             .claims
             .get(index)
             .is_some_and(|claim| without.validate_claim(claim).is_ok())
+    }
+
+    /// A gesture that ends by itself would take away what the hand or the eye
+    /// still has to do.
+    fn validate_alone(&self) -> Result<()> {
+        let refuse = |why: &str| Err(Error::Catalog(format!("{}: {why}", self.id)));
+        if !self.questions.is_empty() || self.claims.iter().any(|c| c.source != Source::Auto) {
+            return refuse("runs alone, but a claim needs the owner");
+        }
+        if self.seconds > ALONE_LIMIT {
+            return refuse("lets the owner wait for too long");
+        }
+        Ok(())
     }
 
     fn validate_questions(&self) -> Result<()> {

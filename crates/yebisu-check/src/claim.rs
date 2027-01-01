@@ -63,6 +63,22 @@ impl Claim {
             .find_map(|(end, now)| self.gave_nothing(&seen.so_far(end, now)))
     }
 
+    /// What yebisu still owes when a gesture that it does alone is over: there the
+    /// app did the hand's part too. A check of the app that never answered owes
+    /// nothing.
+    pub(crate) fn owed(&self, seen: &Seen<'_>) -> Option<String> {
+        if self.unmet(seen).is_some() {
+            return None;
+        }
+        let pending = self.checks.iter();
+        pending
+            .filter(|check| check.judge(seen) == Verdict::Pending)
+            .find_map(|check| match check.lack(seen) {
+                Lack::Effect(why) => Some(why),
+                Lack::Hand | Lack::Unknown => None,
+            })
+    }
+
     /// Why the claim failed by the end of `seen`, where nothing more came.
     fn gave_nothing(&self, seen: &Seen<'_>) -> Option<Verdict> {
         if self.unmet(seen).is_some() {

@@ -13,7 +13,13 @@ use yebisu_check::{
     session::{Session, Standing},
 };
 
+/// The gestures of the hand and the eye. What the app does alone is played by the
+/// real app only (`hand_tests` in yebisu).
 fn shipped() -> Catalog {
+    whole().select(|gesture| !gesture.alone)
+}
+
+fn whole() -> Catalog {
     match Catalog::shipped() {
         Ok(catalog) => catalog,
         Err(error) => panic!("{error}"),
@@ -654,9 +660,11 @@ fn known_kinds_of_defects_are_found() {
 
 #[test]
 fn the_catalog_keeps_its_promises() {
-    let catalog = shipped();
-    let planned: u32 = catalog.seconds();
+    let catalog = whole();
+    let alone = catalog.seconds_alone();
+    let planned: u32 = catalog.seconds() - alone;
     assert!((540..=620).contains(&planned), "{planned} s");
+    assert!(alone <= 300, "the owner waits for {alone} s");
     for gesture in &catalog.gestures {
         let id = &gesture.id;
         assert!(

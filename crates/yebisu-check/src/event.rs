@@ -7,11 +7,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fmt;
 
+mod header;
 mod key;
 mod nature;
 mod place;
 mod stamp;
 
+pub use header::{Header, PaneSize};
 pub use key::{KeyPhase, Origin, Outcome, base, chord};
 pub use place::{Cell, Cells, Rect, Size, Spot};
 pub use stamp::{Stamped, parse_record};
@@ -429,11 +431,30 @@ pub enum Event {
     Answer { question: String, choice: String },
     /// The owner says that the hand did its part and nothing happened.
     NothingHappened,
-    /// A check the app ran by itself.
+    /// A check the app ran by itself. `open` with `ok: false` says that it found
+    /// nothing to judge, which is no failure and never a pass.
     Auto {
         name: String,
         ok: bool,
         detail: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        open: bool,
+    },
+    /// The owner's turn in an attempt began: under which conditions, written
+    /// down before the first input.
+    Header(Box<Header>),
+    /// What a practice host said of itself when the app connected, as the app
+    /// read it.
+    Hello {
+        host: String,
+        kind: Kind,
+        version: String,
+        /// The protocol generation.
+        generation: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        codecs: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        methods: Vec<String>,
     },
     /// A UI frame took longer than the budget.
     Stall {

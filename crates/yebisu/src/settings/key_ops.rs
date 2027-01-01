@@ -100,6 +100,12 @@ impl Owner {
             refuse: None,
         }
     }
+    /// Where the key comes from, for the device session, which reads it off the
+    /// UI thread.
+    #[cfg(any(test, feature = "device-check"))]
+    pub fn provider(&self) -> Arc<dyn Provider> {
+        self.provider.clone()
+    }
     pub fn supported(&self) -> bool {
         self.provider.supported() && self.provider.identity() == provider::IDENTITY
     }

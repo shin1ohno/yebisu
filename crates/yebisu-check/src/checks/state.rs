@@ -294,6 +294,20 @@ pub(super) fn answer(
     }
 }
 
+/// What the check `name` found when it passed.
+pub(super) fn measured(seen: &Seen<'_>, name: &str) -> Option<String> {
+    let mut results = seen.events.iter().rev();
+    results.find_map(|event| match &event.event {
+        Event::Auto {
+            name: ran,
+            ok: true,
+            detail,
+            ..
+        } if ran == name && !detail.is_empty() => Some(detail.clone()),
+        _ => None,
+    })
+}
+
 pub(super) fn auto(seen: &Seen<'_>, name: &str) -> Verdict {
     let last = seen
         .events
@@ -304,13 +318,16 @@ pub(super) fn auto(seen: &Seen<'_>, name: &str) -> Verdict {
                 name: ran,
                 ok,
                 detail,
-            } if ran == name => Some((event.seq, *ok, detail)),
+                open,
+            } if ran == name => Some((event.seq, *ok, *open, detail)),
             _ => None,
         });
     match last {
         None => Verdict::Pending,
-        Some((_, true, _)) => Verdict::Pass,
-        Some((seq, false, detail)) => Verdict::fail(detail.clone(), [seq]),
+        Some((_, true, ..)) => Verdict::Pass,
+        // It found nothing to judge.
+        Some((seq, false, true, detail)) => Verdict::undecided(detail.clone(), [seq]),
+        Some((seq, false, false, detail)) => Verdict::fail(detail.clone(), [seq]),
     }
 }
 

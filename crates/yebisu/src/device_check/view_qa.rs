@@ -106,6 +106,7 @@ pub(super) fn facts(app: &Smoke, placed: Option<Placed>) -> Value {
             let (turn, why) = turn(&step.turn);
             facts["turn"] = turn.into();
             facts["why"] = why.into();
+            facts["alone"] = step.alone.into();
             facts["claims"] = step
                 .claims
                 .iter()

@@ -136,6 +136,8 @@ impl Link {
                             ) {
                                 notification_active.store(false, Ordering::Release);
                             }
+                            #[cfg(any(test, feature = "device-check"))]
+                            crate::device_check::recorder::core::greeted(heard, &event);
                             if let Ok(mut live) = inbox.lock() {
                                 live.apply(event);
                             }

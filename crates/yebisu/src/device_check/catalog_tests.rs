@@ -578,7 +578,6 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
         serde_json::json!({"check": "kept", "fact": {"screen": "form.host.query"}, "across": given}),
         serde_json::json!({"check": "kept", "fact": "frame", "across": given}),
         serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1"}),
-        serde_json::json!({"check": "candidate_on_clause", "range": "empty"}),
         serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1", "over": "new"}),
         serde_json::json!({"check": "is", "fact": {"host_size": "h1"}, "same_as": "size", "given": given}),
         serde_json::json!({"check": "seen", "given": given, "times": {"exactly": 1},
@@ -587,6 +586,8 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
             "what": {"is": "received", "bytes": "1b5b31333b3575"}}),
         serde_json::json!({"check": "kept", "fact": {"screen": "selecting"}, "across": given}),
         serde_json::json!({"check": "candidate_on_clause", "after": given}),
+        serde_json::json!({"check": "candidate_on_clause", "range": "empty"}),
+        serde_json::json!({"check": "kept", "fact": {"host_size": "h1"}, "across": given}),
         serde_json::json!({"check": "during", "from": given, "checks": [
             {"check": "selects", "pointer": "finger", "block": "x"}]}),
     ] {

@@ -203,6 +203,15 @@ impl<'a> Ipad<'a> {
         self.waits(Duration::ZERO, done)
     }
 
+    /// Waits until `done` while the record's clock keeps up with time itself: the
+    /// app's workers and the practice hosts cannot be hurried.
+    pub(super) fn watches(&mut self, done: impl FnMut(&mut Self) -> bool) -> bool {
+        tap::tests::run();
+        let came = self.waits(Duration::ZERO, done);
+        tap::tests::stand();
+        came
+    }
+
     /// Waits until `done` while the record's clock goes on for `pace` at most with
     /// each look, and never faster than time itself.
     fn waits(&mut self, pace: Duration, mut done: impl FnMut(&mut Self) -> bool) -> bool {

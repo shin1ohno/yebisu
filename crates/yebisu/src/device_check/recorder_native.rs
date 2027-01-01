@@ -32,6 +32,9 @@ pub(crate) struct NativeField {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct NativeKey {
     pub(crate) id: String,
+    /// The word it shows, and whether UIKit had room for all of it; none on a
+    /// key with a symbol.
+    pub(crate) title: Option<(String, bool)>,
     /// Drawn latched.
     pub(crate) on: bool,
     pub(crate) place: Rect,
@@ -116,10 +119,17 @@ pub(super) fn look(window: AnyWindowHandle, frame: bool) {
 impl State {
     fn place_native_parts(&mut self) {
         let sample = self.native.last.clone();
+        let of = |name: &str, words, rect| parts::Found {
+            name: name.to_owned(),
+            words,
+            on: None,
+            rect,
+            fits: true,
+        };
         let mut found = Vec::new();
         if let Some(field) = &sample.search {
             let text = parts::words::typed(yebisu_check::event::Field::Search, &field.text);
-            found.push(("search.field".to_owned(), text, None, field.place));
+            found.push(of("search.field", text, field.place));
         }
         if let Some((row, keys)) = &sample.key_row {
             for key in keys {
@@ -128,10 +138,18 @@ impl State {
                 let Some(name) = key.id.strip_prefix(KEYS) else {
                     continue;
                 };
-                let name = format!("key_row:{name}");
-                found.push((name, parts::words::none(), Some(key.on), key.place));
+                let (title, fits) = key.title.clone().unzip();
+                found.push(parts::Found {
+                    on: Some(key.on),
+                    fits: fits.unwrap_or(true),
+                    ..of(
+                        &format!("key_row:{name}"),
+                        title.map_or_else(parts::words::none, parts::words::own),
+                        key.place,
+                    )
+                });
             }
-            found.push(("key_row".to_owned(), parts::words::none(), None, *row));
+            found.push(of("key_row", parts::words::none(), *row));
         }
         self.native_parts(found);
     }
@@ -182,7 +200,7 @@ mod uikit {
         runtime::{AnyClass, AnyObject},
         sel,
     };
-    use objc2_foundation::{NSArray, NSRect, NSString};
+    use objc2_foundation::{NSArray, NSRect, NSSize, NSString};
     use yebisu_check::event::{Rect, Size};
 
     /// More views than any of yebisu's windows has.
@@ -276,6 +294,21 @@ mod uikit {
         }
     }
 
+    /// The word on a key, and whether its label is as wide as the word needs.
+    fn title(key: &AnyObject) -> Option<(String, bool)> {
+        let mut views = Vec::new();
+        collect(key, &mut views);
+        let (_, label) = views.iter().find(|(name, _)| name.contains("Label"))?;
+        // SAFETY: a UILabel's nullable text, and two sizes of every UIView, read
+        // on the main thread.
+        unsafe {
+            let text = text(msg_send![&**label, text]).filter(|text| !text.is_empty())?;
+            let needs: NSSize = msg_send![&**label, intrinsicContentSize];
+            let has: NSRect = msg_send![&**label, bounds];
+            Some((text, needs.width <= has.size.width + 0.5))
+        }
+    }
+
     /// The keys of the row: its views with an identifier.
     fn keys(row: &AnyObject, canvas: &AnyObject) -> Vec<NativeKey> {
         let mut views = Vec::new();
@@ -289,6 +322,7 @@ mod uikit {
                 (text(id), knows && msg_send![&**view, isSelected])
             };
             Some(NativeKey {
+                title: title(view),
                 id: id.filter(|id| !id.is_empty())?,
                 on,
                 place: place(view, canvas)?,

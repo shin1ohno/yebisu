@@ -113,6 +113,8 @@ def struck(run, gesture):
 
 # What `typeText` brings in the software keyboard's way, because `typeKey` does not bring these keys to the app.
 SOFTWARE = "typed-"
+# XCUITest brings Escape to the app in neither way, so its absence says nothing about yebisu.
+OUT_OF_REACH = "typed-escape"
 
 
 def plain(chord):
@@ -274,11 +276,16 @@ def practice_host(run):
         if not keys:
             return None, f"no key was struck in {gesture}"
         got, places = received(turn(run, gesture))
-        if got != spelled(keys):
+        # An Xcode that does bring it is as right.
+        if got not in (spelled(keys), spelled(key for key in keys if key != OUT_OF_REACH)):
             bad.append(f"{gesture}: struck {spelled(keys)!r}, received {got!r}")
         if places - {"h1/p1"}:
             bad.append(f"{gesture}: received at {sorted(places)}")
-    return not bad, "; ".join(bad) or f"h1/p1 received what was struck in {', '.join(TYPED)}"
+    lost = [gesture for gesture in TYPED if OUT_OF_REACH in struck(run, gesture)
+            and "<escape>" not in received(turn(run, gesture))[0]]
+    seen = f"h1/p1 received what was struck in {', '.join(TYPED)}"
+    return not bad, "; ".join(bad) or seen + (f"; Escape never came in {', '.join(lost)}, as XCUITest has no way to send it"
+                                              if lost else "")
 
 
 def rotation(run):

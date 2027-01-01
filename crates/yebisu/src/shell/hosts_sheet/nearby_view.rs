@@ -34,6 +34,16 @@ impl std::fmt::Debug for NearbySheet {
 }
 
 impl NearbySheet {
+    #[cfg(any(test, feature = "device-check"))]
+    pub(super) fn status(&self) -> &'static str {
+        match self.snapshot.status {
+            Status::Searching => "searching",
+            Status::WaitingForPermission => "waiting for permission",
+            Status::Finished => "finished",
+            Status::Unavailable => "unavailable",
+        }
+    }
+
     fn already_saved(device: &Device, saved: &[String]) -> bool {
         let Some(candidate) = destination(&device.address) else {
             return true;

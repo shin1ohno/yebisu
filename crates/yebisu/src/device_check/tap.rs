@@ -6,7 +6,7 @@
 use std::{
     sync::{
         Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     },
     time::Instant,
@@ -27,6 +27,9 @@ struct Open {
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 static LOST: AtomicU64 = AtomicU64::new(0);
 static NEXT: AtomicU64 = AtomicU64::new(1);
+/// Text was composed in this process while a tape ran: a session's build has one
+/// from its launch on.
+static COMPOSED: AtomicBool = AtomicBool::new(false);
 
 fn open() -> std::sync::MutexGuard<'static, Option<Open>> {
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
@@ -101,6 +104,11 @@ pub(crate) fn recording() -> bool {
     open().is_some()
 }
 
+/// Whether text was composed since the app was started.
+pub(crate) fn composed() -> bool {
+    COMPOSED.load(Ordering::Acquire)
+}
+
 /// Records what `event` returns while a session runs. Any thread; never blocks
 /// on a full queue.
 pub(crate) fn record(event: impl FnOnce() -> Event) {
@@ -108,7 +116,11 @@ pub(crate) fn record(event: impl FnOnce() -> Event) {
     let Some(open) = open.as_ref() else {
         return;
     };
-    match open.sender.try_send((now(), event())) {
+    let event = event();
+    if matches!(&event, Event::Mark { text, .. } if !text.is_empty()) {
+        COMPOSED.store(true, Ordering::Release);
+    }
+    match open.sender.try_send((now(), event)) {
         Ok(()) | Err(TrySendError::Disconnected(_)) => {}
         Err(TrySendError::Full(_)) => {
             LOST.fetch_add(1, Ordering::AcqRel);

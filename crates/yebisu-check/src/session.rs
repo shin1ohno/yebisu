@@ -1,7 +1,7 @@
 //! How a session advances. It holds no clock: every call brings the time.
 use crate::{
     Error, Result,
-    catalog::{Act, Catalog, Gesture, Question, Source},
+    catalog::{Act, Catalog, Claim, Gesture, Question, Source},
     checks::{Check, Note, Seen, Verdict, is_asked, stream},
     event::{Event, Received, Stamped},
     result::{ClaimResult, Status, not_reached},
@@ -18,6 +18,10 @@ pub use back::After;
 use carry::{early, state_of, stray, texts_of};
 pub use pace::Pace;
 pub use unsettled::Unsettled;
+
+/// Every check of the app alone has its own end. One that says nothing so long
+/// after the planned time does not come any more.
+const ALONE_GRACE_MS: u64 = 10_000;
 
 /// A claim while its gesture runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -395,11 +399,50 @@ impl Session {
             .any(|event| matches!(event.event, Event::Lost { .. }))
     }
 
-    /// Closes a settled gesture once nothing happened for its quiet time.
+    /// Whether the time of a gesture that runs alone is over, with the grace for its
+    /// last answer.
+    fn is_past_its_time(&self) -> bool {
+        let running = &self.record[self.start..];
+        let began = running.first().map_or(self.ms, |event| event.ms);
+        self.gesture().is_some_and(|gesture| {
+            gesture.alone && self.ms >= began + u64::from(gesture.seconds) * 1000 + ALONE_GRACE_MS
+        })
+    }
+
+    /// Whether a gesture that runs alone has nothing to wait for: every claim
+    /// passed or has the answers of all its checks, or its time is over. A claim
+    /// with other checks may still change its mind before that.
+    fn is_over_alone(&self) -> bool {
+        let Some(gesture) = self.gesture().filter(|gesture| gesture.alone) else {
+            return false;
+        };
+        let running = &self.record[self.start..];
+        let answered = |check: &Check| {
+            let Check::Auto { name } = check else {
+                return false;
+            };
+            running
+                .iter()
+                .any(|e| matches!(&e.event, Event::Auto { name: ran, .. } if ran == name))
+        };
+        self.is_past_its_time()
+            || gesture
+                .claims
+                .iter()
+                .zip(self.progress())
+                .all(|(claim, now)| {
+                    now.verdict == Verdict::Pass
+                        || claim.only_if.iter().chain(&claim.checks).all(answered)
+                })
+    }
+
+    /// Closes a settled gesture once nothing happened for its quiet time, and
+    /// one that runs alone also when it did not pass.
     pub fn tick(&mut self, ms: u64) -> bool {
         self.ms = self.ms.max(ms);
         let quiet = self.gesture().map_or(0, |gesture| gesture.quiet_ms);
-        if self.standing() != Standing::Settled || self.ms < self.touched + quiet {
+        let over = self.standing() == Standing::Settled || self.is_over_alone();
+        if !over || self.ms < self.touched + quiet {
             return false;
         }
         self.close(None);
@@ -497,17 +540,29 @@ impl Session {
         let Some(gesture) = self.catalog.gestures.get(self.index) else {
             return;
         };
+        // Silence after the app did all of it is a failure, unless it could not.
+        let silent =
+            open == (Status::NotObserved, "") && self.void.is_none() && self.is_past_its_time();
+        let owed: Vec<Option<String>> = {
+            let seen = self.seen(gesture);
+            let owed = |claim: &Claim| silent.then(|| claim.owed(&seen)).flatten();
+            gesture.claims.iter().map(owed).collect()
+        };
         let events = &self.record[self.start..];
         let range = (
             events.first().map_or(0, |event| event.seq),
             events.last().map_or(0, |event| event.seq),
         );
         let mut passed = Vec::new();
-        for (claim, progress) in gesture.claims.iter().zip(progress) {
+        let claims = gesture.claims.iter().zip(progress);
+        for ((claim, progress), owed) in claims.zip(owed) {
             let (status, why, at) = match progress.verdict {
                 Verdict::Pass => (Status::Pass, String::new(), Vec::new()),
                 Verdict::Fail { why, at } => (Status::Fail, why, at),
-                Verdict::Pending => (open.0, open.1.to_owned(), Vec::new()),
+                Verdict::Pending => match owed {
+                    Some(why) => (Status::Fail, why, Vec::new()),
+                    None => (open.0, open.1.to_owned(), Vec::new()),
+                },
                 // The owner's reason says more than the missing condition.
                 Verdict::Undecided { why, at } if open.1.is_empty() => (open.0, why, at),
                 Verdict::Undecided { .. } => (open.0, open.1.to_owned(), Vec::new()),

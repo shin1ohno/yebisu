@@ -209,6 +209,8 @@ BREAKS = {
         ("Backspace is lost", lambda run: drop(run, event(run, "received", what={"key": {"chord": "backspace", "phase": "down"}})), "FAIL",
          "<enter>\""),
         ("another pane gets one", lambda run: event(run, "received").update(at={"host": "h1", "pane": "p2"}), "FAIL", "h1/p2"),
+        ("Escape is out of XCUITest's reach", lambda run: drop(run, event(run, "received", what={"key": {"chord": "escape", "phase": "down"}})),
+         "PASS", "Escape never came in keys.escape"),
     ],
     "rotation is recorded": [
         ("the record has no wide window", lambda run: drop(run, event(run, "geometry")), "FAIL", "False"),
