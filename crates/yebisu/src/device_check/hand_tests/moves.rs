@@ -215,3 +215,23 @@ fn the_software_keyboard_comes_and_goes(cx: &mut TestAppContext) {
         }
     });
 }
+
+/// yebisu's own chords are those of the iPad, also where the test runs on another system.
+#[gpui::test]
+fn a_chord_of_the_ipad_runs_its_command(cx: &mut TestAppContext) {
+    if !alone(concat!(
+        module_path!(),
+        "::a_chord_of_the_ipad_runs_its_command"
+    )) {
+        return;
+    }
+    let start = json!([{"do": "open", "host": "h1"}, {"do": "set", "option": "command_key", "value": "local"}]);
+    let checks = json!([
+        {"check": "follows", "first": {"is": "key", "chord": "cmd-f", "origin": "hardware", "phase": "down"},
+            "then": {"is": "screen", "key": "find.open", "value": true}},
+        {"check": "receives_nothing", "given": {"is": "start"}},
+    ]);
+    plays(gesture("find", start, checks), cx, |hand| {
+        hand.ipad.chord("cmd-f", 66);
+    });
+}

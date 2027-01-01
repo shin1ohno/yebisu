@@ -118,7 +118,10 @@ fn breaks_off(hand: &mut Hand<'_>, how: Break) {
         }
         Break::Cannot => {
             hand.finger_on("device-check-cannot");
-            hand.finger_on("device-check-reason-1");
+            // The gesture may have closed by itself while the hand was on its way.
+            if hand.offers("device-check-reason-1") {
+                hand.finger_on("device-check-reason-1");
+            }
         }
         Break::Swipe | Break::Crash => {
             if matches!(how, Break::Swipe) {
