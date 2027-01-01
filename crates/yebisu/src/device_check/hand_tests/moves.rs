@@ -4,6 +4,7 @@ use super::{
     Player,
     alone::alone,
     glass::Soft,
+    ipad::Ipad,
     session::{Hand, Results},
 };
 use gpui::TestAppContext;
@@ -212,5 +213,83 @@ fn the_software_keyboard_comes_and_goes(cx: &mut TestAppContext) {
         ] {
             hand.ipad.soft_keyboard(soft);
         }
+    });
+}
+
+/// The row above UIKit's keyboard, of which GPUI hears nothing, and a Pencil, which GPUI
+/// takes for a finger.
+#[gpui::test]
+fn a_key_of_the_row_is_pulled_and_a_pencil_touches(cx: &mut TestAppContext) {
+    if !alone(concat!(
+        module_path!(),
+        "::a_key_of_the_row_is_pulled_and_a_pencil_touches"
+    )) {
+        return;
+    }
+    let arrows = json!({"is": "touched", "pointer": "finger", "on": "key_row:arrows",
+        "phase": "began", "within": 12.0});
+    let checks = json!([
+        seen(arrows.clone()),
+        seen(json!({"is": "dragged", "on": "key_row:arrows", "at_least": 40.0})),
+        seen(json!({"is": "lasted", "from": arrows, "at_least": 1800,
+            "to": {"is": "touched", "phase": "ended"}})),
+        seen(json!({"is": "touched", "pointer": "pencil", "on": "terminal"})),
+        {"check": "seen", "times": {"exactly": 1},
+            "what": {"is": "touched", "pointer": "finger", "phase": "ended"}},
+    ]);
+    plays(gesture("row", printed(), checks), cx, |hand| {
+        hand.ipad.key_row(400., &["esc", "ctrl", "arrows"]);
+        hand.ipad.pull_key("arrows", 1000, 60.);
+        let (at, _) = hand.ipad.text("beta");
+        hand.ipad.pencil(at);
+    });
+}
+
+/// A trip to the lock screen is told from one to the Home Screen, and what the iPad's
+/// Wi-Fi does can be the condition of a claim. The host comes back when the hand typed
+/// its third letter, and not before.
+#[gpui::test]
+fn the_ipad_is_locked_and_loses_its_wifi(cx: &mut TestAppContext) {
+    if !alone(concat!(
+        module_path!(),
+        "::the_ipad_is_locked_and_loses_its_wifi"
+    )) {
+        return;
+    }
+    let fact = |key: &str, value: bool| json!({"is": "screen", "key": key, "value": value});
+    let third = || json!({"is": "nth", "n": 3, "of": {"is": "any_key", "origin": "hardware", "phase": "down"}});
+    let back = json!({"is": "lasted", "from": {"is": "lifecycle", "phase": "background"},
+        "to": {"is": "lifecycle", "phase": "active"}, "at_least": 20_000});
+    let mut gesture = gesture(
+        "lock",
+        json!([{"do": "open", "host": "h1"}, {"do": "call_back", "after_ms": 25_000},
+            {"do": "set", "option": "return_policy", "value": "automatic"}]),
+        json!([seen(json!({"is": "after", "first": third(),
+            "then": {"is": "link", "host": "h1", "state": "connected"}}))]),
+    );
+    let gone = json!({"is": "lifecycle", "phase": "background"});
+    gesture["cues"] = json!([
+        {"when": gone, "act": {"do": "drop", "host": "h1"}},
+        {"when": gone, "act": {"do": "fault", "host": "h1", "kind": {"slow_dial": 60_000}}},
+        {"when": gone, "act": {"do": "restore", "host": "h1"}},
+        {"when": third(), "act": {"do": "let_go", "host": "h1"}}]);
+    gesture["claims"][0]["only_if"] = json!([
+        seen(fact("system.locked", true)),
+        seen(back),
+        seen(
+            json!({"is": "after", "first": fact("system.wifi", false), "then": fact("system.wifi", true)})
+        ),
+    ]);
+    plays(gesture, cx, |hand| {
+        hand.ipad.lock(27_000);
+        let connected = |ipad: &mut Ipad<'_>| ipad.app(|this, _, _| this.terminal.live.connected);
+        for letter in ["k", "a", "o"] {
+            assert!(!connected(&mut hand.ipad), "before {letter}");
+            hand.ipad.tap_key(letter);
+        }
+        hand.ipad.must("the host is back", connected);
+        hand.ipad.wifi(false);
+        hand.ipad.wifi(true);
+        hand.ipad.wait(1000);
     });
 }

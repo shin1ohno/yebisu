@@ -7,7 +7,10 @@ use super::{
     keyboard::Route,
     session::{Hand, card},
 };
-use crate::{device_check::view_model::Card, shell::key_band::bar::Placement};
+use crate::{
+    device_check::{recorder::says, view_model::Card},
+    shell::key_band::bar::Placement,
+};
 use gpui::{
     Bounds, Edges, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, WindowInsets,
     point, px, size,
@@ -15,7 +18,7 @@ use gpui::{
 use yebisu_check::{
     catalog::cycle::{Round, Target},
     checks::Pattern,
-    event::{Event, Pointer},
+    event::{Event, Pointer, Rect, TouchPhase as Contact},
     session::Asked,
 };
 
@@ -154,6 +157,49 @@ impl Ipad<'_> {
         // A finger that rests before it goes up does not flick.
         self.wait(200);
         self.contact(TouchPhase::Ended, *last);
+        self.wait(100);
+    }
+
+    // ---- a Pencil, and UIKit's own row
+
+    /// The Pencil comes down and goes up at one place. The hand puts it away again.
+    pub(super) fn pencil(&mut self, at: Point<Pixels>) {
+        says::touches_with(Pointer::Pencil);
+        self.touch(at);
+        says::touches_with(Pointer::Finger);
+    }
+
+    /// UIKit shows its row above a docked keyboard, 48 points high and as wide as the
+    /// window, with these keys.
+    pub(super) fn key_row(&mut self, high: f32, keys: &[&str]) {
+        self.soft_keyboard(Soft::Docked(high));
+        let size = self.app(|_, window, _| window.viewport_size());
+        let row = Rect {
+            x: 0.,
+            y: f32::from(size.height) - high,
+            w: size.width.into(),
+            h: 48.,
+        };
+        says::key_row(Some((row, keys)));
+        for key in keys {
+            self.must("a key of the row", |ipad| {
+                ipad.part(&format!("key_row:{key}")).is_some()
+            });
+        }
+    }
+
+    /// A finger comes down in the middle of a key of that row, stays for `ms`, goes
+    /// `aside` points to the right, stays there as long again and goes up.
+    pub(super) fn pull_key(&mut self, key: &str, ms: u64, aside: f32) {
+        self.moves();
+        let place = self.part(&format!("key_row:{key}"));
+        let at = place.unwrap_or_else(|| panic!("no key {key}")).center();
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        says::on_the_row(Contact::Began, (x, y));
+        self.wait(ms);
+        says::on_the_row(Contact::Moved, (x + aside, y));
+        self.wait(ms);
+        says::on_the_row(Contact::Ended, (x + aside, y));
         self.wait(100);
     }
 
