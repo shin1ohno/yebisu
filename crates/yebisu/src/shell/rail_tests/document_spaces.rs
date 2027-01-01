@@ -23,7 +23,7 @@ fn blocked(address: &str) -> CoreStatus {
 #[gpui::test]
 fn the_rail_marks_the_document_space_of_an_agent(cx: &mut TestAppContext) {
     let root = std::env::temp_dir().join(format!("yebisu-rail-doc-{}", std::process::id()));
-    let host = Host::default();
+    let host = Host::own();
     host.set_live(&["t1", "t2", "t30"]);
     host.doc().set_silent(
         serde_json::from_str(include_str!("../../../fixtures/herdr-app/two-spaces.json"))

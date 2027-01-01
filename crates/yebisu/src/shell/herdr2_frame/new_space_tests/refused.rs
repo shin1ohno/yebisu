@@ -70,7 +70,7 @@ fn shown_error(view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext) -> 
 /// behind it goes on.
 #[gpui::test]
 fn issue_981_a_missing_login_shell_is_named_in_the_sheet(cx: &mut gpui::TestAppContext) {
-    let host = crate::core_mock::Host::default();
+    let host = crate::core_mock::Host::own();
     let (view, mut cx) = connected(cx, &host);
     let cx = &mut cx;
     host.doc().refuse_runs(Some(
@@ -107,7 +107,7 @@ fn issue_981_a_missing_login_shell_is_named_in_the_sheet(cx: &mut gpui::TestAppC
 /// The terminal started but the space was not saved: the sheet says so too.
 #[gpui::test]
 fn issue_1960_a_space_that_was_not_saved_brings_the_sheet_back(cx: &mut gpui::TestAppContext) {
-    let host = crate::core_mock::Host::default();
+    let host = crate::core_mock::Host::own();
     let (view, mut cx) = connected(cx, &host);
     let cx = &mut cx;
     host.doc().conflict_next(5);
@@ -141,7 +141,7 @@ fn no_sheet(view: &gpui::Entity<Smoke>, cx: &mut gpui::VisualTestContext, time: 
 #[gpui::test]
 fn issue_981_only_the_space_asked_for_last_brings_its_sheet_back(cx: &mut gpui::TestAppContext) {
     for rename in [true, false] {
-        let host = crate::core_mock::Host::default();
+        let host = crate::core_mock::Host::own();
         let (view, mut cx) = connected(cx, &host);
         let cx = &mut cx;
         host.doc().hold_sets();
@@ -174,7 +174,7 @@ fn issue_981_only_the_space_asked_for_last_brings_its_sheet_back(cx: &mut gpui::
 /// The user went on typing: the sheet waits until they stop, then comes.
 #[gpui::test]
 fn issue_981_the_sheet_does_not_come_over_typing(cx: &mut gpui::TestAppContext) {
-    let host = crate::core_mock::Host::default();
+    let host = crate::core_mock::Host::own();
     let (view, mut cx) = connected(cx, &host);
     let cx = &mut cx;
     host.doc().refuse_runs(Some("cannot start \"/bin/fish\""));

@@ -40,7 +40,7 @@ pub(crate) struct Host {
     #[cfg(test)]
     faults: faults::Faults,
 }
-const CORE_ID: &str = "c0ffee";
+pub(crate) const CORE_ID: &str = "c0ffee";
 impl Default for Host {
     fn default() -> Self {
         let doc = doc::Store::qa();
@@ -765,6 +765,14 @@ pub(crate) fn named(
 }
 #[cfg(test)]
 impl Host {
+    /// A core no other test has: what a test's connection leaves unsent
+    /// (`herdr_doc_sync.rs`) goes to no other one of the same host name.
+    pub(crate) fn own() -> Self {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self::with_core_id(&format!("own-core-{n}"))
+    }
+
     /// A core that calls itself `id`.
     pub(crate) fn with_core_id(id: &str) -> Self {
         Self {

@@ -38,7 +38,7 @@ pub(crate) fn documented(
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("yebisu-rename-doc-{}-{n}", std::process::id()));
-    let host = Host::default();
+    let host = Host::own();
     // Every terminal the document names is live: a space whose terminals
     // ended would be taken out of it (`core/ended_spaces.rs`).
     host.set_live(&["t1", "t2", "t30"]);

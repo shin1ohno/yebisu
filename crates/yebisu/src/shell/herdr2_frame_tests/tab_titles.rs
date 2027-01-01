@@ -34,7 +34,7 @@ const TERMINALS: [&str; 5] = ["t1", "t2", "t3", "t4", "t5"];
 
 /// The app on a host with `document`, connected.
 fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, Host) {
-    let host = Host::default();
+    let host = Host::own();
     host.set_live(&TERMINALS);
     host.doc().set_silent(document());
     let (backend, _) = host.recorded(false).unwrap_or_else(|e| panic!("mock: {e}"));
