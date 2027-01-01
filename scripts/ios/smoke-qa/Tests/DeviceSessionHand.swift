@@ -261,6 +261,12 @@ final class DeviceSessionHand {
         _ = try? qa.waitState("the software keyboard is down", timeout: 5) { !$0.keyboardUp }
     }
 
+    /// UIKit gives the key that takes the software keyboard down to no text input, so an owner's first key must
+    /// not be that one.
+    func readyToType() throws {
+        if qa.read()?.keyboardUp == true { try attachKeyboard() }
+    }
+
     /// One key of the hardware keyboard, down and up. XCUITest has no way to hold one.
     func strike(_ key: String, _ flags: XCUIElement.KeyModifierFlags = [], as name: String) {
         app.typeKey(key, modifierFlags: flags)
@@ -305,17 +311,18 @@ final class DeviceSessionHand {
         note("home-after")
     }
 
-    /// Closes the app the way an owner does, from the Home Screen, and goes on with the session.
-    func relaunch(_ gesture: String) throws {
-        note("relaunch-before")
+    /// Closes the app the way an owner does, from the Home Screen, and goes on with the session. Its steps are
+    /// named after `name`.
+    func relaunch(_ gesture: String, as name: String = "relaunch") throws {
+        note("\(name)-before")
         try test.leaveForeground(app, qa, "the Home Screen before the relaunch")
         app.terminate()
         try launch()
-        note("relaunch-start")
+        note("\(name)-start")
         try press(DeviceSessionIds.goOn, what: "the session goes on at the setup page of \(gesture)") {
             $0?.page == "setup" && $0?.gesture == gesture
         }
-        note("relaunch-after")
+        note("\(name)-after")
     }
 
     /// Waits for what an eye would wait for; an eye that waits in vain looks at what is there.

@@ -32,6 +32,8 @@ enum QAIdleGuard {
     /// The app processes whose first wait, the launch's, is over.
     private static var launched: Set<Int32> = []
     private static var stuck: Set<Int32> = []
+    /// How many app processes it caught so far. Only a new process gets rid of the miscount.
+    static var caught: Int { stuck.count }
 
     private typealias Wait = @convention(c) (NSObject, Selector, Bool, Bool, Bool) -> Void
     private typealias ProcessID = @convention(c) (NSObject, Selector) -> Int32

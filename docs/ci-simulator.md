@@ -769,6 +769,13 @@ checks changes its state because of it.** It says whether the session itself wor
 - **Second run** (53176328731, caeecfa9): the new card, and the Simulator's own Japanese input in four
   gestures, 2,361 questions about the candidates' place. Three of them, about a caret behind the last cell of
   a row, were judged wrong although yebisu was right; the check now takes the last cell for that place.
+- **Third run** (53194266928, c5cd851c): the stages of the app alone work under UIKit: 24 gestures, 45 of
+  their claims passed, the rest need an iPad or a docked keyboard. It ran out of time in `ime.rotate`. From
+  the first key after those stages on, every key took 7 s: XCTest had miscounted a keyboard animation (class
+  C-anim), and the software keyboard, which comes back a second after each key, was animated each time. The
+  test now replaces such a process once (`fresh-N` steps), and the job has 52 minutes. One key was lost: the
+  first one while the software keyboard was up only took it down, as UIKit does; the hand now strikes Shift
+  first, as it did at each stage.
 - **Reading a failure.** `NOT SHOWN` means that the run did not come that far: read the first `FAIL`,
   then the step before it in `steps/`. `seq` of that step leads to its place in `events.jsonl`.
 - **Unlike the iPad.** A launch with a `YEBISU_` variable restores no host and holds no link in the

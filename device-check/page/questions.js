@@ -15,6 +15,8 @@ export async function showQuestions() {
     $("asked").textContent = "質問を読み込めませんでした。ページを開き直してください。";
     return;
   }
+  // What still waits for an answer comes first.
+  questions.sort((one, other) => Boolean(one.answer) - Boolean(other.answer));
   let answers = null; // the collection, once the store answered
   // What the owner answered elsewhere; an answer on this page replaces it.
   const told = new Map(questions.filter(({ answer }) => answer).map(({ id, answer }) => [id, answer.choice]));
