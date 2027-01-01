@@ -220,6 +220,7 @@ impl Smoke {
         for (index, item) in items.into_iter().enumerate() {
             bar = bar.child(edit_bar_button(item, index > 0, cx));
         }
+        let bar = bar.children(check_part!("edit_bar", none(), None));
         Some(match origin {
             // Next to the touch range, as iPadOS places its edit menu.
             Some(origin) => anchored()
@@ -323,6 +324,7 @@ fn edit_bar_button(item: EditBarItem, divider: bool, cx: &mut Context<Smoke>) ->
             }
         })
         .on_click(cx.listener(move |this, _, window, cx| {
+            check_tap!(@picked("edit_bar", item.label()));
             #[cfg(test)]
             this.shell.edit_bar.pressed.push(item);
             crate::qa_ax::count(match item {

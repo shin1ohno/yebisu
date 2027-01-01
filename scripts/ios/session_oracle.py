@@ -230,14 +230,15 @@ def card_keeps_input(run):
         return None, "the card's own buttons were not pressed"
     lost = [f"{step['step']}: the terminal's text view is not first responder ({responder(step)})"
             for step in found if responder(step) is not True]
-    # The record has neither the touches on the card nor, when all is well, anything about the focus.
+    # A touch on the card says so. Of the focus the record has nothing when all is well.
     answers, after, answered = 0, [], False
     for event in run.events:
         # The next gesture opens its host anew, and the focus moves with it.
         answered = (answered or event["k"] == "answer") and event["k"] != "gesture"
         answers += event["k"] == "answer"
         after += [event] * answered
-    lost += [f"event {event['seq']}: {event['k']}" for event in while_pressed if event["k"] in ("focus", "touch")]
+    lost += [f"event {event['seq']}: {event['k']}" for event in while_pressed
+             if event["k"] == "focus" or event["k"] == "touch" and event.get("on") != "card"]
     lost += [f"event {event['seq']}: after an answer nothing takes text" for event in after
              if event["k"] == "focus" and not event["takes_text"]]
     return not lost, "; ".join(lost[:4]) or f"first responder before, during and after; {answers} answers took nothing either"

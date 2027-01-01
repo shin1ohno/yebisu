@@ -455,15 +455,8 @@ pub(crate) fn edit_key(keystroke: &Keystroke) {
 
 /// UIKit's Copy, Cut, Paste or Select All reached yebisu as a key.
 pub(crate) fn native_edit(action: crate::edit_menu::EditAction, allowed: bool) {
-    use crate::edit_menu::EditAction;
-    let name = match action {
-        EditAction::Copy => "copy",
-        EditAction::Cut => "cut",
-        EditAction::Paste => "paste",
-        EditAction::SelectAll => "select_all",
-    };
     outcome(if allowed {
-        Outcome::Command(name.into())
+        Outcome::Command(action.entry().into())
     } else {
         reason("edit_unavailable")
     });

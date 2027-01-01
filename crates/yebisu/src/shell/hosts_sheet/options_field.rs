@@ -33,6 +33,15 @@ impl FieldKind {
         }
     }
 
+    /// Its name in the record of a device session.
+    #[cfg(any(test, feature = "device-check"))]
+    const fn form(self) -> &'static str {
+        match self {
+            Self::SshOptions => "ssh_options",
+            Self::EtDestination => "et_destination",
+        }
+    }
+
     const fn placeholder(self) -> &'static str {
         match self {
             Self::SshOptions => PLACEHOLDER,
@@ -141,6 +150,7 @@ impl OptionsField {
                 if !range.is_empty() {
                     let text =
                         &self.input.text[self.input.byte(range.start)..self.input.byte(range.end)];
+                    check_tap!(@copying(yebisu_check::event::Field::HostForm, text));
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                     if key == "x" {
                         self.edit(Some(range), "", false, None, window, cx);
@@ -148,7 +158,9 @@ impl OptionsField {
                 }
             }
             (true, "v") => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let read = cx.read_from_clipboard().and_then(|item| item.text());
+                check_tap!(@pasted_text(self.kind.form(), read.as_deref()));
+                if let Some(text) = read {
                     self.edit(None, &text, false, None, window, cx);
                 }
             }
@@ -223,6 +235,7 @@ impl Render for OptionsField {
                     move |bounds, _, window, cx| {
                         entity.update(cx, |this, cx| {
                             let active = this.active(window);
+                            check_tap!(@form(kind.form(), &this.input));
                             this.painted = FieldPaint::paint(
                                 &this.input,
                                 kind.placeholder(),

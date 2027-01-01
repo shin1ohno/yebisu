@@ -476,6 +476,7 @@ impl Smoke {
                     .h_full()
                     .w(px(layout.sidebar.width))
                     .child(rail)
+                    .children(check_part!("sidebar", own("rail"), None))
                     .into_any_element()
             });
         }
@@ -509,6 +510,7 @@ impl Smoke {
                         .child(self.shell.indicators.sidebar.thumb()),
                 )
                 .children(self.render_sidebar_footer(cx))
+                .children(check_part!("sidebar", own("full"), None))
                 .into_any_element(),
         )
     }

@@ -39,7 +39,7 @@ happens and writes the result itself.
 | `device-check/inventory/*.json` | Every written step and its single observations, with the verbatim quote and line range | the documents | items with stable ids | replaces no document; `inventory.py` fails when a quoted line changes |
 | `device-check/proofs/*.json` | For each item, how it is proven and by what | tests, CI checks, session checks | proof records with a deliberate break and a reviewer's verdict | points at existing tests and checks by name |
 | `crates/yebisu-check` | Event format, checks, catalog of gestures, session state, result format. No GPUI, no UIKit, no clock | events, answers, time | progress, results | new; used by the app, the host tests and the try-it page |
-| `crates/yebisu/src/device_check/recorder` | Turns input callbacks, key routing, geometry, focus and lifecycle into events | taps in the input path | bounded queue of events | additive calls that compile to nothing without the feature |
+| `crates/yebisu/src/device_check/recorder` | Turns input callbacks, key routing, geometry, focus and lifecycle into events; what was painted (`parts`, `canvas`), what the fields hold (`fields`), what UIKit and the system say (`native`, `trace`, `system`) | taps in the input and the paint path | bounded queue of events | additive calls that compile to nothing without the feature |
 | `crates/yebisu/src/device_check/practice` | Herdr 1 and Herdr 2 hosts inside the app with a small shell; can delay, refuse, switch panes, show a popup or drop on cue | the real client wire | receipts as events | same wire crates as `mock_peer` and `core_mock` |
 | `crates/yebisu/src/device_check/runner`, `runner_step` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
 | `crates/yebisu/src/device_check/acts`, `auto` | What the app does itself: open a practice host, set an option, fill the pasteboard, run a check alone | acts | events | the same functions a tap or the settings sheet uses |
@@ -57,46 +57,172 @@ One JSON object per line: `ms` (monotonic, from the session's start), `seq`
 (`parse_record`) and can judge it again without the app, so a failure on the
 iPad can be worked on without asking the owner again. A field that came later
 has a default, so an older record stays readable. A Pencil is recorded as a
-finger, because GPUI does not tell them apart.
+finger, because GPUI does not tell them apart. A pointer that moves without a
+press is the phase `hover`; a contact names the cell under it only where nothing
+lies over the terminal.
 
 What an item calls shown, drawn or gone is judged on `drawn` and `frame`, which
 come from the paint pass or are read back from UIKit. A `screen` fact says what
-yebisu believes, so it can only show a condition. The events of this table are
-in the vocabulary, but the app's recorder does not write them yet:
-`catalog_tests` names every claim that reads one, because "it never happened"
-would be true of each.
+yebisu believes, so it can only show a condition. What nobody writes yet is
+listed below ("Reads that are missing"): `catalog_tests` names every claim that
+reads it, because "it never happened" would be true of each.
 
 | Event | What it says |
 |---|---|
 | `drawn` | a part was painted like this: text, rectangle inside its clip, `whole`, `covered`, cells. Once without a rectangle when it is gone |
-| `frame` | a terminal surface of this host and link generation was painted; `kept` is the retained one under the veil |
+| `frame` | a terminal surface of this host and link generation was painted; `kept` is the retained one under the veil. A surface that is painted again after a reconnect keeps the generation it came with. `marks` are the marker lines the running gesture names in a claim, as far as they can be read from end to end |
 | `scrolled` | by the host: told to scroll by so many lines, more than 0 towards older rows. By the app: the first painted row, counted from the oldest |
-| `opened` | an address or a notification was handed to the system |
+| `opened` | an address or a notification was handed to the system. Whether iPadOS took it is known of a notification only; a refused address becomes the fact `open_refused` |
 | `pasteboard_read` | yebisu itself read the pasteboard's content |
 | `log` | the line is in the diagnostics log |
-| `picture` | iPadOS reported a screenshot, or the session saved the window's picture |
+| `picture` | iPadOS reported a screenshot; `parts` are those that could be seen then |
 | `nothing_happened` | the owner says that the hand did its part and nothing came of it |
 
-Parts of `drawn`: `composition`, `clause`, `caret`, `highlight`, `underline`,
-`status_line`, `status_detail`, `reconnect`, `hardware_keyboard`, `too_small`,
-`sidebar` (text `full` or `rail`), `row:ID`, `tab:ID`, `pager`, `edit_bar`,
-`link_card` with `.address .label .open .copy .cancel`, `palette` with `.field
-.row:ID .footer .close`, `search.field`, `find`, `setting:KEY`, `settings.last`,
-`dialog:NAME`, `forward_sheet`, `key_row` with `:KEY`, `window_controls`. Text
-that could name a saved host is `withheld`, which decides nothing: a check that
-would have to know it is undecided, and two withheld texts are not the same.
+Parts of `drawn`:
+
+- in the terminal `composition`, `caret`, `highlight` (the selection),
+  `underline` (a link), `find.match` (the current one), `find.matches`,
+  `copy_cursor`. Composition and caret name their field, because the palette and
+  Find have theirs. Both are left out with a text that is withheld, and its
+  `selection` is withheld too: they tell how long it is. yebisu lets no clause
+  stand out: one line runs under the whole composition, so there is no part
+  `clause`;
+- around it `status_line`, `status_detail`, `status_selection` ("Typing is
+  paused"), `reconnect`, `hardware_keyboard`, `too_small`, `pager`, `edit_bar`,
+  `find`, `key_row` with `:KEY` (UIKit's row above the keyboard, or yebisu's own
+  in a narrow window, by the same names, such as `ctrl`; UIKit's row has one key
+  `arrows` for the four);
+- `sidebar` (text `full` or `rail`) with `row:HOST`, `row:HOST/SPACE` and
+  `row:HOST/agent/PANE`, and `tab:HOST/TAB`. The rows of a saved host are not
+  recorded at all;
+- `link_card` with `.address .label .open .copy .cancel`, `palette` with `.field
+  .row:COMMAND .notice .footer .close`, `search.field`, `settings` with
+  `setting:ID` for each side of a choice (`on` = drawn selected) and
+  `settings.last` (the
+  end of the page), `forward_sheet`, `dialog:NAME` (`hosts`, `add_host`,
+  `space_close`, `close_pane`), `menu:NAME` (`tab`, `row`, `agent`, `forward`,
+  `rail`, `overflow`). All of these menus but `forward` also have `menu` events
+  with their entries, the pick and the end, as the edit menu of UIKit (`edit`),
+  the edit bar and the link card have.
+
+`covered` means that an opaque panel of yebisu's, painted later, lies over the
+middle of the part. The veil behind a dialog is none, because one can read
+through it, and neither is the session's own card: there another place of the
+part is taken. The edit bar lies over the first rows of the terminal, so a text
+to be selected has to be printed below it. A view of UIKit's is cut off at the
+window like every other part. What only moves with a list or with running output
+(rows, tabs, settings, the matches of Find, `mode.settings.scroll`) is recorded
+every 100 ms and where it rests, every other part at once.
+
+`text` is what yebisu gives the part to show. A name that is too long is drawn
+with `…` and recorded in full, as `whole`.
+
+Text that could name a saved host is `withheld`, which decides nothing: a check
+that would have to know it is undecided, and two withheld texts are not the same.
 
 Groups of `screen` facts: `layout.*` (from the frame that is painted: `spaces`,
 `space`, `tabs`, `tab`, `panes` with id and rectangle, `pane`, `zoomed`,
-`single`, `popup`, `input`), `palette.*`, `find.*`, `search.*`, `rename.*` and
+`single`, `popup`, `input`; the picture of a Herdr 2 host names panes only, and
+its tab and space are those that hold the painted pane), `palette.*`, `find.*`, `search.*`, `rename.*` and
 `form.FIELD.*` (each `open`, `query`, `marked`, `selection`, `rows`, `selected`,
-`reason`, `closed_by`; Find also `match` and `matches`), `sidebar.filter`,
+`reason`, `closed_by`; Find also `match`, counted from 1, and `matches`; the text
+of a form is `other` unless the session named it), `sidebar.filter`,
 `mode.*` (`options.KEY`, `select_mode`, `input_paused`, `report_keys`,
-`settings.section`, `settings.scroll`, `native_menus`, `attached`, `heard.HOST`).
+`settings.section`, `settings.scroll`, `native_menus`, `attached`, `heard.HOST`,
+which is counted once a second while the app is not active).
+
+What lasts is recorded again when any field of it changes. A `focus` event may
+follow another one for a new text client alone, and a `keyboard` event for a new
+language.
 
 Rows and columns count from 0 on the whole painted grid, not inside a pane. A
 practice host that prints a text to be selected records `block` with the cell it
 begins at and the width of its pane; `selects` computes the rest from the text.
+
+### How UIKit is read
+
+`recorder_native.rs` looks at the app's own views at every frame and every 100 ms
+between two: the class of the first responder and its input language
+(`textInputMode`), the keyboard layout guide of the drawing view, the text, marked
+text and place of herdr-uikit's two native fields, the keys of its row
+(`inputAccessoryView`), the number of edit menu views, and `GCMouse`. These are
+public properties, and nothing is set. Where a docked keyboard is comes from
+the inset herdr-uikit animates: the guide tells the end of the movement at once,
+while the keyboard still rises. Of a floating or an undocked one only the guide
+knows.
+
+`recorder_trace.rs` learns who made a text callback. The session's build sets
+`HERDR_IOS_COMPOSITION_DIAGNOSTICS` before anything else runs, and herdr-uikit
+then traces each callback just before it asks the app: the client's number,
+whether that client had been replaced, the operation and whether it was first
+responder. No text and no range is in the trace. It goes to the record only,
+never to the diagnostics log. A replaced client is fenced by the SDK, so its call
+never reaches yebisu: it is recorded from the trace, as `retired`, not accepted
+and with its text `withheld`. UIKit also calls `unmarkText` when nothing is
+marked, and the trace of a replaced client does not tell that apart; a claim about
+a late confirmation asks for `via: insert`.
+
+UIKit closes its edit menu on a touch beside it, and herdr-uikit's delegate hears
+nothing of that: the token stays `Current`. So the menu has `ended: gone` half a
+second after its last view went, unless a pick came. A menu that ended for a
+reason of the SDK's has that reason (`inactive`, `resigned_outside`, ...), and
+`dismissed` when yebisu took it away.
+
+### Reads that are missing
+
+| What | Why it stays empty | What would give it |
+|---|---|---|
+| a Pencil (`pointer: pencil`) | herdr-uikit reads `UITouch.type` only to find a trackpad (`window/touch.rs`) | the type in the event it hands GPUI, or a `last_touch_kind(window)` |
+| `usage`, `characters` of a key | they stay inside the text view (`text_input/keys.rs`) | both in `NativeHardwareHold` |
+| a touch on the arrow key of the row | UIKit's own control; only the arrow comes out | a press event when the finger lands |
+| the keys of the keyboard's own shortcuts bar (an iPad mini in landscape) | they are bar button items (`inputAssistantItem`), which have no public view | their rectangles from herdr-uikit, or the owner's answer |
+| theme, font family and size, zoom and the sections in the settings as `setting:ID` | only the sides of a choice have a mark (`settings_sheet/view.rs`) | a `check_part!` on each |
+| a name that was shortened with `…` | GPUI cuts the line inside the element | the painted line from GPUI |
+| whether iPadOS opened an address | the completion handler only warns | the answer as an event; the refusal is traced today |
+| `drawn window_controls` | `window_control_insets` gives a width per side and no height | the rectangle UIKit keeps free |
+| `drawn clause` | yebisu paints none | nothing: no item asks for it |
+| `search.selected`, `search.reason` | the panel and its rows are the SDK's | the highlighted row in `NativeSearchEvent` |
+| `form.FIELD.reason`, `.closed_by` | the lines of a sheet may name a host | a static code for each |
+| `picture` by the app | nothing saves the window's picture yet | the runner |
+
+`args`, `bytes`, `link` and `over`, the facts `connection` and `host_size`, the
+check `selects` and `scrolled` by the host wait for the practice hosts.
+
+### To confirm on the first run
+
+No test on Linux shows how UIKit answers. The first run of the session's build on
+a Simulator, and then on an iPad, has to confirm each of these in `events.jsonl`:
+
+1. Type a letter on the software keyboard and one on a hardware keyboard: each
+   `commit` has a `client`, the same as the `focus` event, and `via` is `insert`.
+   Confirm a composition with Return: note which `via` comes.
+2. Compose, then change the pane: a `focus` with another `client` follows. If a
+   late call of the old client comes, it has `retired`.
+3. Press the globe key: a `keyboard` event with another `language` within 0.2 s,
+   also while nothing is drawn. With the focus away from the text it is missing.
+4. `focus.responder` is `text` while the terminal takes text, `drawing` without
+   it, `search` in the search panel and `inline` in a rename. `other` means that a
+   class has another name than expected.
+5. Float the keyboard and drag it, then undock and split it: `frame` follows and
+   lies where the keyboard is seen. Dock it: `frame` rises with the keyboard, and
+   `key_row` lies on top of it, also in a window that does not fill the screen.
+6. `key_row:KEY` is there once for each key, under the name yebisu's own band
+   uses (`key_row:ctrl`), and its `on` follows Control. Hide the keyboard: the
+   row goes, and is never seen below the window.
+7. Type Japanese in the search panel: `search.marked` and `search.query` change
+   before the word is confirmed, and `drawn search.field` lies over the field.
+8. Open the edit menu by a long press, tap outside, open it again and pick Paste:
+   two `menu` events with different `id`, the first `ended: gone` before the second
+   opens, the second `picked`. `mode.native_menus` is more than 0 while it shows and
+   0 after; if it stays above 0, `gone` never comes.
+9. Take a screenshot: one `picture`, whose `parts` name what was on the screen.
+10. Connect a trackpad: `mode.attached` has `pointer: true`, a secondary click has
+    `button: secondary`, and moving the pointer gives `hover`.
+11. Copy a text in another app and return: a `clipboard` event with `types` and
+    `own: false`, and iPadOS does not ask for anything.
+12. `geometry.screen` equals the window's size in full screen only.
+13. No `stall` comes that the normal build does not have: the views are read at
+    every frame.
 
 ## A gesture
 
@@ -232,7 +358,8 @@ On the card:
   「失敗として記録して次へ」 keeps it and goes on. 「今はできない」 asks for a reason.
 - The first answer to a question counts. What a claim about it says is on the
   card only after the answer, so only 「もう一度」 asks again.
-- A touch on the card is not recorded, so it never passes for one on the app.
+- A touch on the card is recorded as one on the card (`on: card`), so it never
+  passes for one on the app.
 - ↑ and ↓ move the card to the other edge, － makes it a pill. It leaves the row
   where text is being composed by itself, and becomes a pill when neither edge
   has room.

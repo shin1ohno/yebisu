@@ -147,7 +147,9 @@ impl Field {
         }
     }
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let read = cx.read_from_clipboard().and_then(|item| item.text());
+        check_tap!(@pasted_text("find", read.as_deref()));
+        if let Some(text) = read {
             check_tap!(@typing(yebisu_check::event::Field::Find, &text, &self.input));
             self.replace(None, &text, false, None, window, cx);
             check_tap!(@typed(&self.input));
@@ -281,7 +283,8 @@ impl Render for Field {
                             );
                             check_tap!(@painted(
                                 yebisu_check::event::Field::Find,
-                                this.painter.drawn().as_ref()
+                                this.painter.drawn().as_ref(),
+                                Some(&this.input)
                             ));
                             if let Some(cursor) = this.cursor() {
                                 let caret = this.painter.composition_bounds(
@@ -293,6 +296,7 @@ impl Render for Field {
                                     window,
                                 );
                                 window.paint_quad(fill(caret, rgb(0xd8dee9)));
+                                check_tap!(@caret(yebisu_check::event::Field::Find, &this.input.text, caret, window));
                             }
                             let _ = cx;
                         });

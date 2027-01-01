@@ -74,6 +74,7 @@ def good():
     at.event("touch", phase="ended", pointer="finger", x=400.0, y=200.0)
     at.type("printf ")
     at.step("keys.printf-card-before")
+    at.event("touch", phase="ended", pointer="finger", x=480.0, y=1320.0, on="card")
     at.step("keys.printf-card-pill", {"pill": True, "card": [430.0, 1300.0, 176.0, 44.0]})
     at.step("keys.printf-card-after")
     at.type("'M1-once\\n'z")

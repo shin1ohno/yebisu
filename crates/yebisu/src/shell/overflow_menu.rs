@@ -338,7 +338,8 @@ impl Smoke {
                         .bg(rgb(color::RAISED))
                         .text_color(rgb(color::TEXT))
                         .children(rows)
-                        .child(self.shell.indicators.overflow_menu.thumb()),
+                        .child(self.shell.indicators.overflow_menu.thumb())
+                        .children(check_part!("menu:overflow", none(), None)),
                 )
                 .into_any_element(),
         )
@@ -507,6 +508,7 @@ fn pane_row(
         .when(enabled, |row| {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.shell.frame.overflow_open = false;
+                check_tap!(@picked("overflow", &format!("Pane {}", index + 1)));
                 this.core_command(crate::core::Command::Focus(index));
                 cx.notify();
             }))
@@ -592,6 +594,7 @@ fn overflow_row(
         .when(entry.enabled, |row| {
             row.on_click(cx.listener(move |this, _, window, cx| {
                 this.shell.frame.overflow_open = false;
+                check_tap!(@picked("overflow", label));
                 this.run_overflow_item(item, command, window, cx);
                 cx.notify();
             }))

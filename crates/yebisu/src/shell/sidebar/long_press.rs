@@ -188,6 +188,7 @@ impl Smoke {
                             .child(why)
                     }))
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        check_tap!(@picked("row", item.name()));
                         if let Err(e) = this.pick_long_press(item, window, cx) {
                             this.terminal.live.status = e.to_string();
                         }
@@ -207,6 +208,7 @@ impl Smoke {
         if let PressedRow::Host(host) = &menu.row {
             list = list.children(self.host_menu_forwards(host, cx));
         }
+        let list = list.children(check_part!("menu:row", none(), None));
         Some(
             deferred(anchored().position(menu.at).snap_to_window().child(list))
                 .with_priority(1)

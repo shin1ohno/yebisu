@@ -141,6 +141,11 @@ impl Smoke {
                                             crate::qa_ax::ids::PALETTE_MISSING_TABS,
                                             text.clone(),
                                         ))
+                                        .children(check_part!(
+                                            "palette.row:missing_tabs",
+                                            own(text.clone()),
+                                            is_selected
+                                        ))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(session) =
                                                 this.actions.palette.session.as_mut()
@@ -263,6 +268,7 @@ impl Smoke {
                                 crate::qa_ax::ids::PALETTE_CLOSE,
                                 "Close",
                             ))
+                            .children(check_part!("palette.close", none(), None))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_palette_for(window, cx, "close-button")
                             })),
@@ -275,7 +281,13 @@ impl Smoke {
                     .px_4()
                     .min_h(px(metric::TOUCH))
                     .text_color(rgb(color::MUTED))
-                    .child(drawn_text("palette-notice", notice))
+                    .child(
+                        drawn_text("palette-notice", notice.clone()).children(check_part!(
+                            "palette.notice",
+                            own(notice),
+                            None
+                        )),
+                    )
                     .child(
                         div()
                             .flex()
@@ -300,7 +312,13 @@ impl Smoke {
                     .flex()
                     .flex_wrap()
                     .justify_between()
-                    .child(drawn_text("palette-footer", settings_line))
+                    .child(
+                        drawn_text("palette-footer", settings_line.clone()).children(check_part!(
+                            "palette.footer",
+                            of(&self.terminal.reconnect.target, settings_line),
+                            None
+                        )),
+                    )
                     .children(key_notice.map(|text| drawn_text("palette-footer", text.to_owned())))
                     .child(
                         div()
@@ -321,7 +339,8 @@ impl Smoke {
                                 cx.notify();
                             })),
                     ),
-            );
+            )
+            .children(check_part!("palette", own(host_kind), None));
         Some(
             div()
                 .id("palette-backdrop")
@@ -431,6 +450,11 @@ impl Smoke {
                     .child(keys),
             )
             .children(command_mark(command, row.label.clone()))
+            .children(check_part!(
+                format!("palette.row:{name}"),
+                own(row_words(row)),
+                selected
+            ))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if let Some(session) = this.actions.palette.session.as_mut() {
                     session.selected = Some(Selection::Command(command));
@@ -440,6 +464,14 @@ impl Smoke {
             }))
             .into_any_element()
     }
+}
+
+/// What a row reads as, for the device session.
+#[cfg(any(test, feature = "device-check"))]
+fn row_words(row: &Action) -> String {
+    let sign = if row.available { "" } else { "⊘ " };
+    let reason = row.reason.as_deref().map(|reason| format!(" · {reason}"));
+    format!("{sign}{}{}", row.label, reason.unwrap_or_default())
 }
 
 /// A text whose debug selector (tests only) is made from the text it draws.

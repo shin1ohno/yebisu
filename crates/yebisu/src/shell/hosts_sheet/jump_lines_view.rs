@@ -198,6 +198,7 @@ impl Smoke {
         let copy = button(format!("jump-copy-{index}"), "Copy", plain.is_some(), false).on_click(
             cx.listener(move |_, _, _, cx| {
                 if let Some(line) = &plain {
+                    check_tap!(@copying(yebisu_check::event::Field::HostForm, line));
                     cx.write_to_clipboard(ClipboardItem::new_string(line.clone()));
                 }
             }),
@@ -211,6 +212,7 @@ impl Smoke {
         .aria_label(row.forward_label())
         .on_click(cx.listener(move |_, _, _, cx| {
             if let Some(line) = &forward {
+                check_tap!(@copying(yebisu_check::event::Field::HostForm, line));
                 cx.write_to_clipboard(ClipboardItem::new_string(line.clone()));
             }
         }));

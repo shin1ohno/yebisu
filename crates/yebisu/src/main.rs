@@ -18,6 +18,26 @@ macro_rules! check_tap {
         }
     }};
 }
+/// `.children(check_part!("edit_bar", own(label), None))` in an element tells a
+/// running session where the element was painted and what it shows (`drawn` in
+/// docs/device-session.md). The text says whose it is: `own`, `of`, `typed`,
+/// `none` of `device_check::recorder::words`.
+#[cfg(any(target_os = "ios", test))]
+macro_rules! check_part {
+    ($part:expr, $text:expr, $on:expr $(,)?) => {{
+        #[cfg(any(test, feature = "device-check"))]
+        let mark = {
+            #[allow(unused_imports)]
+            use crate::device_check::recorder::words::*;
+            (crate::device_check::recorder::paints()
+                && crate::device_check::recorder::works(file!(), line!()))
+            .then(|| crate::device_check::recorder::part($part, $text, $on))
+        };
+        #[cfg(not(any(test, feature = "device-check")))]
+        let mark = None::<gpui::Empty>;
+        mark
+    }};
+}
 #[cfg(any(test, all(target_os = "ios", feature = "device-check")))]
 mod device_check;
 #[cfg(any(target_os = "ios", test))]

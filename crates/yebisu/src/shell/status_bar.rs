@@ -284,6 +284,11 @@ impl Smoke {
                             model.accessibility_label.clone()
                         })
                         .child(div().min_w_0().truncate().child(status_line(&model)))
+                        .children(check_part!(
+                            "status_line",
+                            of(&self.terminal.reconnect.target, status_line(&model)),
+                            None
+                        ))
                         .when(detail.is_some(), |line| {
                             line.role(Role::Button)
                                 .child(
@@ -315,6 +320,11 @@ impl Smoke {
                             .truncate()
                             .text_color(rgb(color::MUTED))
                             .debug_selector(|| "shell-selection-status".into())
+                            .children(check_part!(
+                                "status_selection",
+                                own(selection.clone()),
+                                None
+                            ))
                             .child(selection),
                     )
                 })
@@ -331,7 +341,12 @@ impl Smoke {
                             .bg(rgb(color::RAISED))
                             .rounded(px(radius::CONTROL))
                             .shadow(vec![shadow::POPOVER.box_shadow()])
-                            .child(detail),
+                            .child(detail.clone())
+                            .children(check_part!(
+                                "status_detail",
+                                of(&self.terminal.reconnect.target, detail),
+                                None
+                            )),
                     ))
                 })
                 .when(model.show_reconnect, |view| {
@@ -344,15 +359,23 @@ impl Smoke {
                             .children(crate::qa_ax::mark(
                                 crate::qa_ax::ids::STATUS_RECONNECT,
                                 RECONNECT,
-                            )),
+                            ))
+                            .children(check_part!("reconnect", own(RECONNECT), None)),
                     )
                 })
                 .when(hardware_keyboard, |view| {
-                    view.child(chip(
-                        "shell-status-hardware-keyboard",
-                        HARDWARE_KEYBOARD,
-                        Some(Icon::Keyboard),
-                    ))
+                    view.child(
+                        chip(
+                            "shell-status-hardware-keyboard",
+                            HARDWARE_KEYBOARD,
+                            Some(Icon::Keyboard),
+                        )
+                        .children(check_part!(
+                            "hardware_keyboard",
+                            own(HARDWARE_KEYBOARD),
+                            None
+                        )),
+                    )
                 })
                 .when(software_keyboard, |view| {
                     view.child(chip(

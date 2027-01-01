@@ -544,6 +544,14 @@ impl Smoke {
             )
             .child(long_press_layer(press, cx))
             .children(qa)
+            .children(check_part!(
+                hosts_part("row", host.name.destination(), ""),
+                of(
+                    host.name.destination(),
+                    format!("{} · {}", host.name, host.connection_detail())
+                ),
+                None
+            ))
             .into_any_element()
     }
 
@@ -666,6 +674,14 @@ impl Smoke {
             // Herdr 1 and Herdr 2 rows open the same menu (#231): a long
             // press, a secondary click or a Control-click.
             .child(long_press_layer(press.clone(), cx))
+            .children(check_part!(
+                hosts_part("row", &host, &space.id),
+                of(
+                    &host,
+                    format!("{} · {} · {}", space.name, space.tab_count(), space.detail)
+                ),
+                space.current
+            ))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener({
@@ -811,6 +827,19 @@ impl Smoke {
             // Herdr 1 and Herdr 2 rows open the same menu (SH1-347): a long
             // press, a secondary click or a Control-click.
             .child(agent_press_layer(press.clone(), cx))
+            .children(check_part!(
+                hosts_part("row", &id.host, &format!("agent/{}", id.pane)),
+                of(
+                    &id.host,
+                    format!(
+                        "{} · {} · {}",
+                        line.shown,
+                        status.label(),
+                        line.place(&host_name)
+                    )
+                ),
+                pinned
+            ))
             .when(current_agent, |row| {
                 row.children(crate::qa_ax::mark(
                     crate::qa_ax::ids::SIDEBAR_CURRENT_AGENT,

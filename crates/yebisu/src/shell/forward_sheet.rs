@@ -248,6 +248,7 @@ impl Smoke {
             return false;
         };
         cx.open_url(&url);
+        check_tap!(@opened(host, &url));
         crate::qa_ax::count("forward_open");
         if let Some(hint) = hint {
             self.notifications.set_status(hint);

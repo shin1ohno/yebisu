@@ -38,6 +38,14 @@ pub(crate) fn pasteboard_count() -> Option<i64> {
     Some(PASTEBOARD.get())
 }
 
+/// What UIKit would name for a text another app copied.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn pasteboard_types() -> Vec<String> {
+    ["com.example.notes", "public.utf8-plain-text"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
 /// A connected terminal with a running tape.
 pub(crate) struct Rig<'a> {
     pub(crate) view: Entity<Smoke>,
@@ -232,6 +240,9 @@ impl<'a> Rig<'a> {
                         | Event::Keyboard { .. }
                         | Event::Link { .. }
                         | Event::Focus { .. }
+                        | Event::Drawn { .. }
+                        | Event::Frame { .. }
+                        | Event::Scrolled { .. }
                 )
             })
             .collect()
@@ -355,7 +366,9 @@ pub(crate) fn mark(text: &str, clause: (usize, usize), accepted: bool) -> Event 
         text: text.into(),
         selected: Some(clause),
         accepted,
-        at: None,
+        // The terminal keeps nothing but the composition; a text that was
+        // refused stands nowhere.
+        at: accepted.then_some(0),
         client: None,
         retired: false,
     }

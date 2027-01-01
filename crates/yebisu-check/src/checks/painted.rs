@@ -21,6 +21,9 @@ struct Picture<'a> {
     wrong: Option<(u64, u64, String)>,
     /// The text of a painted part was withheld.
     unknown: bool,
+    /// The field lets a clause stand out. yebisu's do not: one line runs under
+    /// the whole composition, and no item asks for more.
+    stands_out: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -68,7 +71,10 @@ impl<'a> Picture<'a> {
                 };
                 match part.as_str() {
                     "composition" => self.composition = painted,
-                    "clause" => self.clause = painted,
+                    "clause" => {
+                        self.clause = painted;
+                        self.stands_out |= painted.there;
+                    }
                     _ => return,
                 }
                 self.unknown |= painted.there && painted.text.is_none();
@@ -102,6 +108,9 @@ impl<'a> Picture<'a> {
                 "{text:?} is marked, {:?} is painted",
                 self.composition.text.unwrap_or_default()
             ));
+        }
+        if !self.stands_out {
+            return None;
         }
         let clause = selected
             .and_then(|(start, end)| slice(text, start, end))

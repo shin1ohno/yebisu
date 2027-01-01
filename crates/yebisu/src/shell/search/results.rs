@@ -78,6 +78,12 @@ impl RowTable {
             .and_then(|(_, rows)| rows.get(&id))
     }
 
+    /// How many results are on the screen, for the device session.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn shown(&self) -> usize {
+        self.current.as_ref().map_or(0, |(_, rows)| rows.len())
+    }
+
     /// The revisions the table still resolves, newest first.
     #[cfg(test)]
     pub(crate) fn revisions(&self) -> Vec<u64> {
