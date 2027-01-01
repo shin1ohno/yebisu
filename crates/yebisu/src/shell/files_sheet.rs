@@ -484,7 +484,8 @@ impl Smoke {
     fn files_open_link(&mut self, cx: &mut Context<Self>) {
         let sheet = self.shell.files_sheet.sheet.as_mut();
         if let Some(url) = sheet.and_then(|sheet| sheet.link.take()) {
-            self.open_web_link(&url, None, cx);
+            // Only the pane's own host is read, so `localhost` there is that host.
+            self.open_web_link(&url, None, None, cx);
             cx.notify();
         }
     }

@@ -126,8 +126,7 @@ impl Sandbox {
             .unwrap_or_else(|e| panic!("read timeout: {e}"));
         ours.set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap_or_else(|e| panic!("write timeout: {e}"));
-        let core = sheprd_core_client::Core::over(ours).unwrap_or_else(|e| panic!("hello: {e}"));
-        history::backend(core)
+        history::over(ours).unwrap_or_else(|e| panic!("hello: {e}"))
     }
 
     /// The network drops: the bridges this test started end; the core and
