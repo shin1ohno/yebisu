@@ -44,9 +44,6 @@ pub(crate) struct Handoff {
     pub select_mode: bool,
     pub passive_highlight: bool,
     pub keep_highlight_on_key: bool,
-    /// The first press of the current tap or multi-tap was not the terminal's:
-    /// something over it or beside it took it.
-    pub foreign_press: bool,
     /// The last terminal press may be a plain tap (no Select, one click).
     pub tap_to_type: bool,
     pub drag_select: bool,

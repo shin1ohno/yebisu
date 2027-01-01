@@ -14,8 +14,8 @@ use gpui::{
     px, rgb,
 };
 
-/// The card's widest width and its height, which the actions and a scrolling
-/// destination share.
+/// The card's widest width and its fixed height, which the actions and a
+/// scrolling destination share.
 pub(crate) const CARD_WIDTH: f32 = 380.;
 pub(crate) const CARD_HEIGHT: f32 = 236.;
 /// The card's distance from the terminal's edges.
@@ -62,14 +62,6 @@ pub(crate) fn card_width(canvas_width: f32) -> f32 {
         .max(metric::TOUCH * 3.)
 }
 
-/// The card's height in a terminal `canvas_height` high. In a low one the
-/// scrolling destination gives way, never the buttons.
-pub(crate) fn card_height(canvas_height: f32) -> f32 {
-    CARD_HEIGHT
-        .min(canvas_height - MARGIN * 2.)
-        .max(metric::TOUCH + metric::INSET * 2.)
-}
-
 /// A destination as drawn: control characters become U+FFFD, so the text
 /// drawn is the text named, one visible glyph each; long refused text is cut.
 fn drawn(target: &str) -> String {
@@ -110,15 +102,14 @@ impl Smoke {
         let card = self.terminal.url_actions.card.clone()?;
         let canvas = self.terminal.canvas_bounds?;
         let width = card_width(f32::from(canvas.size.width));
-        let height = card_height(f32::from(canvas.size.height));
         let (x, y) = card_origin(
             card.context.point,
             self.terminal.geometry.cell_height,
             canvas,
-            (width, height),
+            (width, CARD_HEIGHT),
         );
         crate::qa_ax::report("url_card_bounds", || {
-            serde_json::json!([x.round(), y.round(), width.round(), height.round()])
+            serde_json::json!([x.round(), y.round(), width.round(), CARD_HEIGHT])
         });
         let token = card.token;
         let ready = card.ready_target().is_some();
@@ -130,7 +121,7 @@ impl Smoke {
             .aria_label(CARD_LABEL)
             .relative()
             .w(px(width))
-            .h(px(height))
+            .h(px(CARD_HEIGHT))
             .flex()
             .flex_col()
             .p(px(metric::INSET))
@@ -152,20 +143,14 @@ impl Smoke {
             )
             .child(
                 div()
-                    // Its own for every card: a card that replaces another
-                    // starts at the beginning of its destination.
-                    .id(("url-card-target", token))
+                    .id("url-card-target")
                     .debug_selector(|| "url-card-target".into())
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .whitespace_normal()
                     .text_points(text::SECONDARY)
-                    .child(
-                        div()
-                            .debug_selector(|| "url-card-target-text".into())
-                            .child(target.unwrap_or_default()),
-                    ),
+                    .child(target.unwrap_or_default()),
             )
             .children(card.label.as_ref().map(|label| {
                 div()

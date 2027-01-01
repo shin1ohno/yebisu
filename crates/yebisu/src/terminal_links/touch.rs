@@ -448,18 +448,6 @@ impl Smoke {
         self.url_card_receipt("revoked");
     }
 
-    /// The scene lost its activity: a waiting card goes and says so, on the
-    /// return too (docs/terminal-links.md, "Touch and hold").
-    pub(crate) fn url_card_left_front(&mut self) {
-        if self.terminal.url_actions.card.is_none() {
-            return;
-        }
-        self.revoke_url_card(Some(CHANGED));
-        if let Some(status) = &mut self.actions.key_status {
-            status.outlive_connection();
-        }
-    }
-
     /// Every draw: a card whose context changed, or that something now
     /// blocks, goes and says why.
     pub(crate) fn revalidate_url_card(&mut self, window: &Window) {
