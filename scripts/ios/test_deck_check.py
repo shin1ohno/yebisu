@@ -145,7 +145,7 @@ class NightTests(unittest.TestCase):
         lasting = [card for card in cards if 'question' in card and card['question']['command']
                    and any(choice['key'] == 'always' for choice in card['choices'])]
         self.assertGreaterEqual(len(lasting), 4)
-        self.assertEqual([entry['slot'] for entry in night['slots'] if entry.get('helper') == 'absent'], [ORACLE.ABSENT])
+        self.assertEqual([entry['slot'] for entry in night['slots'] if 'helper' in entry], sorted(ORACLE.HELPERS, key=ORACLE.SHOWN.index))
         self.assertEqual(len({entry['slot'] for entry in night['slots']}), len(night['slots']))
         self.assertEqual(night['blocked'][0]['status']['state'], 'blocked')
 
@@ -168,7 +168,7 @@ class NightTests(unittest.TestCase):
 
     def test_a_card_is_no_older_than_when_it_was_recorded(self):
         created = [entry['value']['card']['created_ms'] for entry in self.NIGHTS['shots']['slots']]
-        self.assertTrue(all(NOW - 3_600_000 < one < NOW for one in created))
+        self.assertTrue(all(NOW - 3_600_000 < one < NOW for one in created), created)
         self.assertLess(max(entry['value']['card']['created_ms'] for entry in NIGHT['slots']), NOW - 1_000_000_000, 'the file is untouched')
 
 
@@ -183,8 +183,8 @@ class DriverTests(unittest.TestCase):
         app = (CHECK.ROOT / 'crates/yebisu/src/shell/deck/qa.rs').read_text().split('fn kind(', 1)[1].split('\n}', 1)[0]
         named = set(re.findall(r'"([a-z-]+)"', app)) - {'diff', 'undelivered'}
         self.assertEqual(named | {'short-diff', 'long-diff', 'not-confirmed'}, set(ORACLE.STATES) - {
-            'armed', 'reply', 'reply-text', 'long-diff-scrolled', 'changed', 'changed-again', 'end'})
-        for state in ('armed', 'reply', 'reply-text', 'long-diff-scrolled', 'changed', 'changed-again', 'not-confirmed', 'end'):
+            'armed', 'alerts', 'gaps', 'note', 'reply', 'reply-text', 'long-diff-scrolled', 'changed', 'changed-again', 'end'})
+        for state in ('armed', 'alerts', 'gaps', 'note', 'reply', 'reply-text', 'long-diff-scrolled', 'changed', 'changed-again', 'not-confirmed', 'end'):
             self.assertIn(state, ORACLE.STATES)
             self.assertIn(state, kinds)
 

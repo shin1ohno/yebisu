@@ -14,11 +14,12 @@ PRESS = 'DECK PRESS '
 CHANGING = 'deadbeef' + '0' * 24
 HOLD_MS = 500
 # Every state the specification names, as DeckQA.swift names its pictures.
-STATES = ('command', 'armed', 'reply', 'reply-text', 'short-diff', 'long-diff', 'long-diff-scrolled', 'plan', 'question',
+STATES = ('command', 'armed', 'alerts', 'gaps', 'note', 'reply', 'reply-text', 'short-diff', 'long-diff', 'long-diff-scrolled', 'plan', 'question',
           'questions', 'multi', 'notice', 'changed', 'changed-again', 'not-confirmed', 'unreadable', 'end')
-# One slot of the built-in night for each kind of card. 11 is the one whose answer nobody takes.
+# One slot of the built-in night for each kind of card. Nobody takes the answer to 11, and the terminal had
+# decided 05 before its answer came.
 SHOWN = ('00', '02', '03', '05', '08', '10', '11', '12', '13', '15', '16', '18', '20')
-ABSENT = '11'
+HELPERS = {'11': 'absent', '05': 'terminal'}
 
 
 def question(number, version='a'):
@@ -31,7 +32,8 @@ def current(night, now_ms):
     night = copy.deepcopy(night)
     newest = max(entry['value']['card']['created_ms'] for entry in night['slots'])
     for entry in night['slots'] + night['events']:
-        entry['value']['card']['created_ms'] += now_ms - newest - 60_000
+        card = entry['value']['card']
+        card['created_ms'] = min(card['created_ms'] + now_ms - newest, now_ms) - 60_000
     return night
 
 
@@ -53,12 +55,15 @@ def with_id(entry, identity):
 
 def shots_night(night):
     """A short night with every kind of card, one that changes on the screen, one whose answer nobody
-    takes, one that cannot be read and a terminal that waits without a card."""
+    takes, one that the terminal had decided, one that cannot be read and a terminal that waits without
+    a card."""
     slots = {entry['slot']: entry for entry in night['slots']}
     shown = [copy.deepcopy(slots[slot]) for slot in SHOWN]
     for entry in shown:
-        if entry['slot'] == ABSENT:
-            entry['helper'] = 'absent'
+        if entry['slot'] in HELPERS:
+            entry['helper'] = HELPERS[entry['slot']]
+    # The terminal says something beside this question.
+    shown.append({key: value for key, value in night['events'][1].items() if key != 'after_answers'})
     changing = with_id(slots['19'], CHANGING)
     command = changing['value']['card']['question']['command']
     changed = with_command(changing, command.replace('--retries=0', '--retries=3'), after_shown_ms=1500)
@@ -83,7 +88,7 @@ def finger_night(night):
     second = with_command(second, 'make lint')
     second['value']['card']['created_ms'] += 1000
     return {'slots': [first, second],
-            'events': [with_command(first, 'make deploy-docs', on_down='allow'),
+            'events': [with_command(first, 'make format', on_down='allow'),
                        with_command(with_id(second, question(2, 'b')), 'make clean', on_down='confirm')]}
 
 
@@ -188,7 +193,8 @@ def judge_finger(lines):
             problems.append(f'{was[:8]}: the replaced card was not drawn as void before the finger lifted')
         elif up['at_ms'] - void[0]['at_ms'] < HOLD_MS or up['at_ms'] - event['at_ms'] < HOLD_MS:
             problems.append(f'{was[:8]}: the finger lifted {up["at_ms"] - void[0]["at_ms"]} ms after the change')
-        if up['press'] != name or not up['near']:
+        # Its button is gone by then: the space between the buttons hears the finger.
+        if up['press'] not in (name, 'nowhere') or not up['near']:
             problems.append(f'{was[:8]}: the finger lifted elsewhere: {up}')
         following = next((place for place in range(lifted, len(lines)) if lines[place]['kind'] == 'down'), len(lines))
         wrote = [line for line in lines[at:following]

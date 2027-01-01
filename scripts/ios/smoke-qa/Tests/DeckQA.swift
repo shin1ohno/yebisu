@@ -13,7 +13,8 @@ import XCTest
 /// A Simulator proves neither a physical finger nor a hardware keyboard nor Japanese input
 /// (AGENTS.md).
 final class DeckQA: XCTestCase {
-    /// Past the 400 ms in which a new card takes no press, counted from when the test saw it.
+    /// Past the 400 ms in which a screen that changed takes no press, counted from when the test saw
+    /// the change: a card, an armed choice, a page, a note or a field are such changes.
     private static let read: useconds_t = 550_000
     /// The question that changes while it is on the screen: deck-check.py gives it this id.
     private static let changing = "deadbeef"
@@ -49,16 +50,7 @@ final class DeckQA: XCTestCase {
     /// The whole built-in night with a finger, a picture of every card.
     func testDeckNightTouch() throws {
         let (app, qa) = try launch("night-touch", night: nil, .landscapeLeft)
-        try night(qa, picture: true) { deck, press in
-            switch press {
-            case let .choice(place):
-                return try self.tapChoice(qa, place, deck)
-            case .submit:
-                return try self.answered(qa, QADeckIDs.submit, deck)
-            case .confirm:
-                return try self.answered(qa, QADeckIDs.confirm, deck)
-            }
-        }
+        try night(qa, picture: true) { try self.touch(qa, $0, $1) }
         picture(qa, "landscape-night-end")
         app.terminate()
     }
@@ -67,25 +59,18 @@ final class DeckQA: XCTestCase {
     func testDeckNightKeys() throws {
         let (app, qa) = try launch("night-keys", night: nil, .landscapeLeft)
         try night(qa, picture: false) { deck, press in
-            let key: String
             switch press {
             case let .choice(place):
-                // Return takes the suggestion where one step is enough.
-                let alone = deck.suggestedPlace == place && deck.asks != "questions" && deck.armed == nil
-                key = alone && deck.answered % 2 == 0 ? XCUIKeyboardKey.return.rawValue : String(deck.choices[place].number)
-            case .submit, .confirm:
-                key = XCUIKeyboardKey.return.rawValue
-            }
-            let name = key.count == 1 && key.first?.isNumber == true ? key : "return"
-            app.typeKey(key, modifierFlags: [])
-            let done = try self.wait(qa, "key \(name) on \(deck.card)", timeout: 10) {
-                $0.moved(from: deck) || $0.ignored == "two_steps"
-            }
-            guard done.ignored == "two_steps", case let .choice(place) = press else { return done }
-            // The suggestion needs two steps, so its number comes first.
-            app.typeKey(String(deck.choices[place].number), modifierFlags: [])
-            return try self.wait(qa, "key \(deck.choices[place].number) arms \(deck.card)", timeout: 10) {
-                $0.moved(from: deck)
+                // Return takes the suggestion where one step is enough; where it does not, the
+                // number comes first.
+                let digit = String(deck.choices[place].number)
+                let suggested = deck.suggestedPlace == place && deck.asks != "multi" && deck.armed == nil
+                guard suggested && deck.answered % 2 == 0 else { return try self.key(app, qa, digit, deck) }
+                let done = try self.key(app, qa, Self.returnKey, deck)
+                return done.ignored == "two_steps" ? try self.key(app, qa, digit, done) : done
+            case .submit, .confirm: return try self.key(app, qa, Self.returnKey, deck)
+            case .send: return try self.key(app, qa, Self.returnKey, deck, .command)
+            case .scroll: return try self.key(app, qa, " ", deck)
             }
         }
         picture(qa, "landscape-keys-end")
@@ -115,21 +100,27 @@ final class DeckQA: XCTestCase {
         XCTAssertEqual(armed.card, "a0000002", "\(armed)")
         let danger = try XCTUnwrap(armed.choices.firstIndex { $0.press == "always" }, "\(armed)")
         let step = try pressed(qa, QADeckIDs.choices[danger], "the lasting choice arms") { $0.armed != nil }
+        usleep(Self.read)
         try hold(qa, QADeckIDs.confirm, "the second step of a card that is replaced", step)
         app.terminate()
     }
 
-    /// Not judged: whether a real window can be made narrow here (the pictures say).
-    func testDeckWindowProbe() throws {
-        let (app, qa) = try launch("window-probe", night: nil, .landscapeLeft)
+    /// Not judged: which keys XCTest can press reach the deck (the app's `key` lines say). None of
+    /// these answers anything.
+    func testDeckKeyProbe() throws {
+        let (app, qa) = try launch("key-probe", night: nil, .landscapeLeft)
         _ = try front(qa)
-        print("DECK PROBE frame=\(app.frame) windows=\(app.windows.allElementsBoundByIndex.map(\.frame))")
-        let corner = app.coordinate(withNormalizedOffset: CGVector(dx: 0.998, dy: 0.998))
-        let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.9))
-        corner.press(forDuration: 0.6, thenDragTo: inside)
-        sleep(2)
-        print("DECK PROBE after frame=\(app.frame) class=\(qa.read()?.deck?.text("class") ?? "nil")")
-        save("landscape-window-probe")
+        let keys: [(String, String)] = [("tab", XCUIKeyboardKey.tab.rawValue), ("j", "j"), ("return", Self.returnKey),
+                                        ("enter", XCUIKeyboardKey.enter.rawValue), ("right", XCUIKeyboardKey.rightArrow.rawValue)]
+        for (name, key) in keys {
+            let before = qa.read()?.deck
+            app.typeKey(key, modifierFlags: [])
+            sleep(1)
+            print("DECK PROBE key \(name): \(before?.face ?? "nil") -> \(qa.read()?.deck?.face ?? "nil") ignored=\(qa.read()?.deck?.ignored ?? "nil")")
+        }
+        app.typeText("\n")
+        sleep(1)
+        print("DECK PROBE typed line break: \(qa.read()?.deck?.face ?? "nil")")
         app.terminate()
     }
 }
@@ -142,6 +133,30 @@ extension DeckQA {
         case choice(Int)
         case submit
         case confirm
+        /// The words in the field.
+        case send
+        /// More of what the second step would send.
+        case scroll
+    }
+
+    fileprivate static let returnKey = XCUIKeyboardKey.return.rawValue
+
+    /// Goes on from a press that armed the answer or opened the field until the card is answered.
+    private func finish(_ before: QADeck, _ first: QADeck, _ give: (QADeck, Press) throws -> QADeck) throws -> QADeck {
+        var now = first
+        for _ in 0..<8 where now.answered == before.answered {
+            if now.phase == "typing" {
+                now = try give(now, .send)
+            } else if now.armed != nil {
+                let next = try give(now, .confirm)
+                // All of what it sends has to be on the screen first.
+                now = next.ignored == "not_shown" && next.answered == before.answered ? try give(next, .scroll) : next
+            } else {
+                break
+            }
+        }
+        XCTAssertEqual(now.answered, before.answered + 1, "one answer: \(now)")
+        return now
     }
 
     /// Answers every card until the end screen, in three ways by turns: what is suggested, what
@@ -158,12 +173,7 @@ extension DeckQA {
             XCTAssertNotEqual(deck.phase, "void", "the built-in night changes no question on the screen: \(deck)")
             if wanted { picture(qa, String(format: "landscape-night-%02d-%@", count, deck.kind)) }
             last = deck.face
-            var now = try answer(qa, deck, turn: count, give)
-            if now.armed != nil {
-                usleep(200_000)
-                now = try give(now, .confirm)
-            }
-            XCTAssertEqual(now.answered, deck.answered + 1, "one answer: \(now)")
+            _ = try finish(deck, try answer(qa, deck, turn: count, give), give)
         }
         let end = try wait(qa, "every answer is received", timeout: 30) {
             $0.phase == "end" && $0.held == 0 && $0.sending == 0
@@ -224,6 +234,12 @@ extension DeckQA {
                 try pressed(qa, QADeckIDs.showNew, "it comes to the screen") { $0.phase != "end" }
                 continue
             }
+            if deck.notes > 0 {
+                take("note")
+                try pressed(qa, QADeckIDs.note, "the note was read") { $0.notes < deck.notes }
+                last = ""
+                continue
+            }
             steps += 1
             XCTAssertLessThan(steps, 60, "the night does not end: \(deck)")
             last = deck.face
@@ -237,8 +253,19 @@ extension DeckQA {
                 continue
             }
             take(deck.back ? "changed-again" : deck.kind)
+            if deck.alerts > 0 && !taken.contains("alerts") {
+                try pressed(qa, QADeckIDs.alerts, "all alerts are shown") { $0.aside == "Alerts" }
+                take("alerts")
+                try pressed(qa, QADeckIDs.alerts, "the question is shown again") { $0.aside == nil }
+            }
+            if !taken.contains("gaps") {
+                try pressed(qa, QADeckIDs.gaps, "what the deck cannot see is shown") { $0.aside == "Gaps" }
+                take("gaps")
+                try pressed(qa, QADeckIDs.gaps, "the question is shown again") { $0.aside == nil }
+            }
             if deck.kind == "long-diff" && !taken.contains("long-diff-scrolled") {
-                try scroll(qa, deck)
+                let seen = try scroll(qa, deck)
+                XCTAssertLessThan(seen.unseen, deck.unseen, "more of the diff was seen")
                 take("long-diff-scrolled")
             }
             if deck.kind == "command", let place = deck.choices.firstIndex(where: { $0.press == "always" }) {
@@ -268,7 +295,8 @@ extension DeckQA {
         app.typeText("Use the staging bucket, not production.")
         take("reply-text")
         say(deck, choice: "tell", options: nil, by: "touch")
-        try pressed(qa, QADeckIDs.sendText, "the words are sent") { $0.answered == deck.answered + 1 }
+        let typing = try XCTUnwrap(qa.read()?.deck)
+        _ = try finish(deck, try answered(qa, QADeckIDs.sendText, typing)) { try self.touch(qa, $0, $1) }
     }
 
     /// Leaves the card as its suggestion says, or as a card without an answer is left.
@@ -281,20 +309,43 @@ extension DeckQA {
             let set = ["multi", "questions"].contains(deck.asks)
             let options = deck.asks.isEmpty ? nil : deck.suggestedOptions
             say(deck, choice: set || !deck.asks.isEmpty ? "answer" : deck.choices[place].press, options: options, by: "touch")
-            let now = set ? try answered(qa, QADeckIDs.submit, deck) : try tapChoice(qa, place, deck)
-            if now.armed != nil { try answered(qa, QADeckIDs.confirm, now) }
+            _ = try finish(deck, try touch(qa, deck, set ? .submit : .choice(place))) { try self.touch(qa, $0, $1) }
+        }
+    }
+
+    /// One step with a finger.
+    private func touch(_ qa: QAAx, _ deck: QADeck, _ press: Press) throws -> QADeck {
+        switch press {
+        case let .choice(place): return try tapChoice(qa, place, deck)
+        case .submit: return try answered(qa, QADeckIDs.submit, deck)
+        case .confirm: return try answered(qa, QADeckIDs.confirm, deck)
+        case .send: return try answered(qa, QADeckIDs.sendText, deck)
+        case .scroll: return try scroll(qa, deck)
         }
     }
 
     /// Two slow drags, so the list stands still when the picture is taken.
-    private func scroll(_ qa: QAAx, _ deck: QADeck) throws {
+    private func scroll(_ qa: QAAx, _ deck: QADeck) throws -> QADeck {
         let evidence = try qa.find(QADeckIDs.evidence)
         for _ in 0..<2 {
             let from = evidence.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
             let to = evidence.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
             from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
         }
-        try wait(qa, "more of the diff was seen", timeout: 10) { $0.unseen < deck.unseen }
+        usleep(Self.read)
+        return try wait(qa, "the deck after the scroll", timeout: 10) { _ in true }
+    }
+
+    /// One press of a key, and what it did.
+    private func key(_ app: XCUIApplication, _ qa: QAAx, _ key: String, _ deck: QADeck,
+                     _ modifiers: XCUIElement.KeyModifierFlags = []) throws -> QADeck {
+        usleep(Self.read)
+        let name = key == Self.returnKey ? "return" : key
+        app.typeKey(key, modifierFlags: modifiers)
+        if key == " " { return try wait(qa, "the deck after Space", timeout: 10) { _ in true } }
+        return try wait(qa, "key \(name) on \(deck.card)", timeout: 10) {
+            $0.moved(from: deck) || ["two_steps", "not_shown"].contains($0.ignored ?? "")
+        }
     }
 }
 
@@ -342,7 +393,8 @@ extension DeckQA {
     private func tapChoice(_ qa: QAAx, _ place: Int, _ deck: QADeck) throws -> QADeck {
         let id = QADeckIDs.choices[place]
         for _ in 0..<4 where !qa.element(id).exists {
-            try pressed(qa, QADeckIDs.more, "the next page of the choices") { $0.page != deck.page }
+            let page = qa.read()?.deck?.page ?? 0
+            try pressed(qa, QADeckIDs.more, "the next page of the choices") { $0.page != page }
         }
         return try answered(qa, id, deck)
     }
@@ -350,7 +402,7 @@ extension DeckQA {
     /// Presses `id`, which answers the card, arms it or ticks an option.
     @discardableResult
     private func answered(_ qa: QAAx, _ id: String, _ deck: QADeck) throws -> QADeck {
-        try pressed(qa, id, "\(id) on \(deck.card)") { $0.moved(from: deck) }
+        try pressed(qa, id, "\(id) on \(deck.card)") { $0.moved(from: deck) || $0.ignored == "not_shown" }
     }
 
     /// A finger down on `id` for 1.5 s while the card is replaced: nothing is answered, not even
@@ -372,6 +424,7 @@ extension DeckQA {
                          _ until: @escaping (QADeck) -> Bool) throws -> QADeck {
         let before = try qa.waitState("qa.state before \(id)", timeout: 10) { $0.deck != nil }
         let element = try qa.find(id)
+        usleep(Self.read)
         for attempt in 1...2 {
             let centre = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             if let time { centre.press(forDuration: time) } else { centre.tap() }
@@ -453,6 +506,11 @@ struct QADeck: CustomStringConvertible {
     var sending: Int { count("sending") }
     var unseen: Int { count("unseen_rows") }
     var page: Int { count("page") }
+    /// Answers without effect that were not read yet, and what stands beside the choices.
+    var notes: Int { count("notes") }
+    var alerts: Int { count("alerts") }
+    /// What stands in the place of the evidence.
+    var aside: String? { text("aside") }
 
     /// The options picked so far, for each question.
     var ticks: [[Int]] { raw["ticks"] as? [[Int]] ?? [] }
@@ -460,9 +518,11 @@ struct QADeck: CustomStringConvertible {
     /// Which card it is, with its words: another version is another face.
     var face: String { "\(card)/\(type)/\(version)" }
 
-    /// A press had an effect on `before`: it answered, armed, sent the second step or ticked.
+    /// A press had an effect on `before`: it answered, armed, sent the second step, ticked, or
+    /// opened or left the field.
     func moved(from before: QADeck) -> Bool {
         answered > before.answered || armed != before.armed || ticks != before.ticks
+            || (phase == "typing") != (before.phase == "typing")
     }
 
     /// The numbered buttons: the digit that presses each, and what it stands for.
@@ -517,4 +577,7 @@ private enum QADeckIDs {
     static let more = "qa.deck.more"
     static let showNew = "qa.deck.show-new"
     static let dismiss = "qa.deck.dismiss"
+    static let note = "qa.deck.note"
+    static let alerts = "qa.deck.alerts"
+    static let gaps = "qa.deck.gaps"
 }

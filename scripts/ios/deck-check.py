@@ -43,7 +43,7 @@ DEVICES = {
         'testDeckShotsCompact': 'shots-compact', 'testDeckNightKeys': 'night-keys'}),
 }
 # Run and kept, never judged.
-PROBES = {'ipad13': ('testDeckWindowProbe',)}
+PROBES = {'ipad-small': ('testDeckKeyProbe',)}
 SHOWN = ('DECK ', 'QA-RESEND', 'QAAX touch-ready', 'Test Case', 'Test case', '** ')
 
 
