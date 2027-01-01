@@ -1,5 +1,6 @@
-//! How long a reason lasts on a host of Herdr 2 that does not fit (docs/terminal.md,
-//! "The status line").
+//! How long a reason lasts on a host of Herdr 2 that does not fit, and while
+//! the user searches the terminal under it (docs/terminal.md, "The status
+//! line").
 use super::{
     drawn,
     hosts::{MARK, PANEL, options, tap, tap_terminal, window},
@@ -10,7 +11,7 @@ use crate::{
     shell::HerdrKind,
     terminal_links::tests::changes_scene::{install, ready, settle, wait},
 };
-use gpui::{AppLifecyclePhase, TestAppContext};
+use gpui::{AppLifecyclePhase, EntityInputHandler as _, TestAppContext};
 
 /// Shows host b, whose core speaks a generation of its own.
 fn dial_incompatible(this: &mut Smoke) {
@@ -76,4 +77,36 @@ fn a_herdr2_version_that_does_not_fit_stays_the_reason(cx: &mut TestAppContext) 
         cx.notify();
     });
     assert_eq!(drawn(&view, cx, &exact), Ok(()), "{ITEM}: shown again");
+}
+
+/// What is typed into Find is the next act as well: the reason goes, and with
+/// it what lay over the last rows that are searched.
+#[gpui::test]
+fn typing_into_find_ends_a_reason(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let _a = install(&view, cx, "a", options());
+    view.update_in(cx, |this, window, cx| this.open_find(window, cx));
+    cx.run_until_parked();
+    let field = view.read_with(cx, |this, _| {
+        let bar = this.find.as_ref().unwrap_or_else(|| panic!("no Find"));
+        bar.field.clone()
+    });
+    for (what, marked) in [("a letter", false), ("a composition", true)] {
+        view.update(cx, |this, cx| {
+            this.terminal.refuse("why");
+            cx.notify();
+        });
+        assert_eq!(drawn(&view, cx, "why"), Ok(()), "before {what}");
+        field.update_in(cx, |field, window, cx| {
+            if marked {
+                field.replace_and_mark_text_in_range(None, "かな", None, window, cx);
+            } else {
+                field.replace_text_in_range(None, "l", window, cx);
+            }
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(PANEL).is_none(), "{what} left the reason");
+    }
+    let typed = field.read_with(cx, |field, _| field.input.text.clone());
+    assert_eq!(typed, "lかな", "the query");
 }

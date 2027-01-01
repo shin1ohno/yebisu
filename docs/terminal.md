@@ -68,7 +68,7 @@ not fit gives its reason the same way.
 | Question | Rule |
 |---|---|
 | Where | In the same panel, above the bar, in every window size. It lies over the terminal's last rows and takes no press |
-| Until when | Until the user's next act: a press anywhere, a key, typed text, a menu command, another host. A scroll is none. The host's output never ends it, and the next reason replaces it |
+| Until when | Until the user's next act: a press anywhere, a key, typed text (also in Find), a menu command, another host. A scroll is none. The host's output never ends it, and the next reason replaces it |
 | Which host | Only the one on the screen. One that comes for a hidden host waits until that host is shown. The row of a hidden host has fixed words only, such as `Version mismatch`, never a text from the host |
 | Under a sheet, the palette or a field | It waits, and is drawn once that is closed |
 | While a move is on its way, or Find has something to say about the keyboard | That text has the line; the reason comes after it |

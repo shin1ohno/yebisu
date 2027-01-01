@@ -126,6 +126,9 @@ impl Smoke {
         self.terminal.input.detach();
         let field = cx.new(Field::new);
         let changed = cx.subscribe_in(&field, window, |this, field, event, window, cx| {
+            // Typing here is the user's next act as well, and the reason
+            // would lie over the last rows that are searched.
+            this.terminal.end_reason();
             match event {
                 Event::OwnEscape => {
                     this.actions.consumed.insert("escape".into());
