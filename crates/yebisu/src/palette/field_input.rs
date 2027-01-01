@@ -13,7 +13,13 @@ impl EntityInputHandler for Field {
         }
         // GPUI must advertise the focused successor so UIKit can acquire its
         // replacement. Editing callbacks remain fenced until acknowledgement.
-        !self.retired && self.live.load(Ordering::Acquire) && self.focus.is_focused(window)
+        let takes =
+            !self.retired && self.live.load(Ordering::Acquire) && self.focus.is_focused(window);
+        check_tap!(@accepts(
+            yebisu_check::event::Field::Palette,
+            takes && self.native_ready.load(Ordering::Acquire)
+        ));
+        takes
     }
     fn text_for_range(
         &mut self,
@@ -101,7 +107,9 @@ impl EntityInputHandler for Field {
         {
             return;
         }
+        check_tap!(@typing(yebisu_check::event::Field::Palette, text, &self.input));
         self.replace(range, text, false, None, window, cx);
+        check_tap!(@typed(&self.input));
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -119,7 +127,14 @@ impl EntityInputHandler for Field {
         {
             return;
         }
+        check_tap!(@marking(
+            yebisu_check::event::Field::Palette,
+            text,
+            selected.as_ref(),
+            &self.input
+        ));
         self.replace(range, text, true, selected, window, cx);
+        check_tap!(@marked(&self.input));
     }
     fn bounds_for_range(
         &mut self,
@@ -133,14 +148,25 @@ impl EntityInputHandler for Field {
         }) {
             return bounds;
         }
-        Some(self.painter.composition_bounds(
+        let area = self.bounds?;
+        let offered = self.painter.composition_bounds(
             &self.input.text,
-            range,
+            range.clone(),
             self.cursor()?,
-            self.bounds?,
+            area,
             &font("SauceCodePro Nerd Font Mono"),
             window,
-        ))
+        );
+        check_tap!(@asked(
+            yebisu_check::event::Field::Palette,
+            &self.input,
+            &range,
+            offered,
+            area,
+            self.painter.drawn().as_ref(),
+            false
+        ));
+        Some(offered)
     }
     fn character_index_for_point(
         &mut self,

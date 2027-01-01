@@ -73,7 +73,19 @@ pub enum Error {
     Et(#[from] yebisu_et::Error),
     #[error(transparent)]
     Forward(#[from] herdr_ssh::forward::Error),
+    /// A practice host of the device session (`device_check/practice.rs`).
+    #[cfg(any(test, all(target_os = "ios", feature = "device-check")))]
+    #[error(transparent)]
+    Practice(#[from] crate::device_check::practice::Error),
     #[error("could not open the GPUI window: {0}")]
     Window(String),
+    /// The guided device session's catalog, record or state.
+    #[cfg(any(test, all(target_os = "ios", feature = "device-check")))]
+    #[error(transparent)]
+    Check(#[from] yebisu_check::Error),
+    /// What the guided device session could not arrange (`device_check`).
+    #[cfg(any(test, all(target_os = "ios", feature = "device-check")))]
+    #[error("device session: {0}")]
+    DeviceCheck(String),
 }
 pub type Result<T, E = Error> = std::result::Result<T, E>;

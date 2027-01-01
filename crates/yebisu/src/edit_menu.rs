@@ -156,6 +156,7 @@ pub(crate) fn menu_action_allowed(
 impl Smoke {
     pub(crate) fn dismiss_edit_menu(&mut self, window: &Window) {
         if let Some(ticket) = self.edit_menu.ticket.take() {
+            check_tap!(@edit_menu(false));
             self.edit_menu
                 .presenter
                 .dismiss(window.window_handle(), ticket.token);
@@ -203,6 +204,7 @@ impl Smoke {
             stamp: self.handoff.stamp.clone(),
             selection: self.handoff.selection.as_ref().map(SelectionKey::from),
         });
+        check_tap!(@edit_menu(true));
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.sh1_152_capture(token, window.window_handle(), cx);
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -246,6 +248,7 @@ impl Smoke {
         // Every native edit action, with or without a menu (SH1-153 and P8
         // schedule UIKit selectors): a test waits until the one it scheduled ran.
         crate::qa_ax::count("native_actions");
+        check_tap!(@native_edit(action, allowed));
         if allowed {
             match action {
                 EditAction::Paste => self.start_paste(false, cx),

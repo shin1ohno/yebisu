@@ -315,12 +315,13 @@ def main():
             (documents / leftover).unlink()
     spec = root / spec_dir
     if args.suite == 'menus':
-        # As p12-check.py: P12QA builds from a copy with SmokeQA's QA layer helper beside it.
+        # As p12-check.py: P12QA builds from a copy with SmokeQA's QA layer helper and idle guard beside it.
         copy = out / 'p12-project'
         if copy.exists():
             shutil.rmtree(copy)
         shutil.copytree(spec, copy)
-        shutil.copyfile(root / 'scripts/ios/smoke-qa/Tests/QAAx.swift', copy / 'Tests/QAAx.swift')
+        for helper in ('QAAx.swift', 'QAIdleGuard.swift'):
+            shutil.copyfile(root / 'scripts/ios/smoke-qa/Tests' / helper, copy / 'Tests' / helper)
         spec = copy
     run('xcodegen', 'generate', '--spec', str(spec / 'project.yml'), '--project', str(spec))
     result = out / 'result.xcresult'

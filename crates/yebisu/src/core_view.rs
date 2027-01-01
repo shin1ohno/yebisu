@@ -7,6 +7,10 @@ use crate::{
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
 
 fn dial_core(host: &str, session: &str) -> crate::Result<sheprd_core_client::CoreBackend> {
+    #[cfg(any(test, feature = "device-check"))]
+    if let Some(name) = crate::device_check::practice::name(host) {
+        return crate::device_check::practice::dial_herdr2(name, session);
+    }
     #[cfg(all(target_os = "ios", target_abi = "sim", feature = "test-support"))]
     if crate::offline_doc_qa::enabled() {
         return crate::core_mock::connect_offline_qa(host);

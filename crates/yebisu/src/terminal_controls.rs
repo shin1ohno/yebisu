@@ -15,6 +15,7 @@ pub(crate) fn is_settings_shortcut(key: &Keystroke) -> bool {
 impl Smoke {
     pub(crate) fn publish_native_edits(&mut self, window: &Window) {
         let availability = self.native_edit_availability(window);
+        check_tap!(@edits(availability));
         self.edit_menu_check(window);
         self.edit_menu
             .presenter
@@ -219,7 +220,9 @@ impl Smoke {
         }
         self.refresh_terminal_input();
         self.sync_handoff();
+        check_tap!(@sending(&event.event));
         if self.handoff.blocks_input() {
+            check_tap!(@queued(Some("selection")));
             return;
         }
         if self.handoff.preparing {
@@ -236,9 +239,15 @@ impl Smoke {
         "mouse_kind":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { kind, .. } => Some(format!("{kind:?}")), _ => None },
         "lines":match &event.event { sheprd_client::protocol::ClientPaneInputEvent::Mouse { lines, .. } => Some(*lines), _ => None }});
         if !self.terminal.input.queue(event) {
+            check_tap!(@queued(Some(if self.terminal.input.holds_size() {
+                "size_hold"
+            } else {
+                "disconnected_or_full"
+            })));
             self.terminal.live.status = "Input refused: disconnected or queue full".into();
             return;
         }
+        check_tap!(@queued(None));
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         self.observation.record(receipt);
         self.flush_terminal();
@@ -295,6 +304,7 @@ impl Smoke {
             "down",
         );
         if self.terminal_focus.is_focused(window) && is_settings_shortcut(&event.keystroke) {
+            check_tap!(@command("settings"));
             if !event.is_held {
                 self.open_settings_from_shortcut(window, cx);
             }
@@ -369,6 +379,7 @@ impl Smoke {
         // An open link card: Escape only closes it; other keys close it
         // and go on as before (option B).
         if self.url_card_key(&event.keystroke.key, cx) {
+            check_tap!(@command("close_link_card"));
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();
             window.prevent_default();
@@ -424,6 +435,7 @@ impl Smoke {
             && self.find.is_none()
             && window.is_window_active()
         {
+            check_tap!(@key_command(sheprd_commands::Command::Palette, event.is_held));
             self.actions.consumed.insert(event.keystroke.key.clone());
             if !event.is_held
                 && let Err(error) =
@@ -449,6 +461,7 @@ impl Smoke {
         );
         let command = match route {
             Route::Consume(None) => {
+                check_tap!(@prefix_key(self.actions.host_keys.armed()));
                 self.actions.consumed.insert(event.keystroke.key.clone());
                 cx.stop_propagation();
                 window.prevent_default();
@@ -477,6 +490,7 @@ impl Smoke {
             && !(self.actions.terminal_priority && self.terminal.input.options.command_control)
         {
             if !event.is_held {
+                check_tap!(@edit_key(&event.keystroke));
                 if event.keystroke.key == "c" {
                     if event.keystroke.modifiers.alt {
                         self.copy_selection_as_one_line(cx);
@@ -503,11 +517,20 @@ impl Smoke {
         }
         self.refresh_terminal_input();
         self.sync_handoff();
-        // An old held key cannot end a new selection.
-        if event.is_held && self.handoff.blocks_input() {
+        // An old held key cannot end a new selection, nor go on in a pane it
+        // was not pressed in: another client, a popup or a switch can move the
+        // focus under it, and a Ctrl-C would interrupt the program there.
+        if event.is_held && (self.handoff.blocks_input() || self.pressed_elsewhere(event)) {
             cx.stop_propagation();
             window.prevent_default();
             return;
+        }
+        if !event.is_held {
+            let key = event.keystroke.key.clone();
+            match self.terminal.input.destination.clone() {
+                Some(here) => self.actions.pressed.insert(key, here),
+                None => self.actions.pressed.remove(&key),
+            };
         }
         let input = self
             .terminal
@@ -527,6 +550,9 @@ impl Smoke {
         if !event.is_held && (input.is_some() || printable) {
             self.handoff.resume_typing();
         }
+        if input.is_none() {
+            check_tap!(@declined(&self.terminal.input));
+        }
         if let Some(input) = input {
             self.send_terminal(input);
             cx.stop_propagation();
@@ -534,6 +560,15 @@ impl Smoke {
             window.notify_text_input_changed(&self.terminal_focus);
             cx.notify();
         }
+    }
+    /// Whether this key went down while another pane, popup or host was typed
+    /// into. A key without a known press (an IME took it) is not held back.
+    fn pressed_elsewhere(&self, event: &KeyDownEvent) -> bool {
+        self.actions
+            .pressed
+            .get(&event.keystroke.key)
+            .zip(self.terminal.input.destination.as_ref())
+            .is_some_and(|(pressed, here)| !pressed.same_target(here))
     }
     fn herdr_prefix_context(&self) -> bool {
         self.actions.herdr_prefix
@@ -555,6 +590,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> bool {
         use sheprd_commands::Command;
+        check_tap!(@key_command(command, held));
         match command {
             Command::Keybinds => {
                 if !held
@@ -579,6 +615,7 @@ impl Smoke {
                     // A live update replaces the live status at once, so
                     // the reason stays visible until the next key (L57).
                     let failure = self.run_shortcut(command, herdr, window, cx).err();
+                    check_tap!(@refused(command, failure.is_some()));
                     self.actions.key_status = failure.map(|error| {
                         crate::actions::KeyStatus::new(
                             format!("{}: {error}", command_name(command)),
@@ -645,8 +682,13 @@ impl Smoke {
             self.actions.use_server_keybindings,
             &event,
         ) {
-            Route::Consume(None) => true,
+            Route::Consume(None) => {
+                check_tap!(@typed_key(&event.keystroke));
+                check_tap!(@prefix_key(self.actions.host_keys.armed()));
+                true
+            }
             Route::Consume(Some(command)) => {
+                check_tap!(@typed_key(&event.keystroke));
                 self.run_key_command(command, true, false, window, cx);
                 true
             }
@@ -664,6 +706,12 @@ impl Smoke {
         event: &ModifiersChangedEvent,
         cx: &mut Context<Self>,
     ) {
+        check_tap!(yebisu_check::event::Event::Modifiers {
+            ctrl: event.modifiers.control,
+            alt: event.modifiers.alt,
+            shift: event.modifiers.shift,
+            cmd: event.modifiers.platform,
+        });
         self.link_hover_modifiers(event, cx);
         if !event.modifiers.modified()
             && self.terminal.input.requires_gesture()
@@ -690,6 +738,7 @@ impl Smoke {
             },
             "up",
         );
+        self.actions.pressed.remove(&event.keystroke.key);
         if self.end_closing_press(&event.keystroke.key) {
             cx.stop_propagation();
             return;

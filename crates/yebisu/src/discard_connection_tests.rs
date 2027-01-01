@@ -1,8 +1,22 @@
 //! Connection controls and status use the production handlers, with private transports.
-use crate::{app::Smoke, discard_recovery_tests::*, mock_peer};
-use gpui::{EntityInputHandler, TestAppContext};
-use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
-use std::time::Duration;
+use crate::{
+    app::Smoke,
+    core::Command,
+    core_mock::{Host, paste::Probe},
+    discard_recovery_tests::*,
+    mock_peer,
+    navigation_order_tests::peer::{Bench, HOST, P2, Say, bench, click},
+    terminal::InputTarget,
+};
+use gpui::{ClipboardItem, Entity, EntityInputHandler, TestAppContext, VisualTestContext};
+use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientMessage, ClientPaneInputEvent};
+use std::{
+    sync::{atomic::Ordering, mpsc},
+    time::{Duration, Instant},
+};
+
+const MORE: &str = "shell-more";
+const DETACH: &str = "shell-overflow-item-Detach (keeps terminals running)";
 
 #[gpui::test]
 fn sh1_156_reconnect_control_restores_focus_and_keys(cx: &mut TestAppContext) {
@@ -58,9 +72,13 @@ fn sh1_156_reconnect_control_restores_focus_and_keys(cx: &mut TestAppContext) {
 #[gpui::test]
 fn sh1_156_core_detach_reattach_uses_new_destination_without_tap(cx: &mut TestAppContext) {
     for selected in [false, true] {
-        let host = crate::core_mock::Host::default();
+        let host = Host::default();
+        let (first, second) = (Probe::default(), Probe::default());
         let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-        let (backend, old_wire) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+        cx.update(|window, _| window.activate_window());
+        let (backend, old_wire) = host
+            .with_paste(false, first.clone())
+            .unwrap_or_else(|e| panic!("peer: {e}"));
         view.update(cx, |this, cx| {
             this.select_host("private-core");
             this.connect_core_using(cx, move |_| Ok(backend));
@@ -80,7 +98,24 @@ fn sh1_156_core_detach_reattach_uses_new_destination_without_tap(cx: &mut TestAp
                 if selected {
                     select(this, true, window, cx);
                 }
-                this.detach_core_and_blur(window, cx);
+                old
+            })
+        });
+        cx.run_until_parked();
+        let closed = |probe: &Probe| probe.eof.load(Ordering::Acquire);
+        assert!(!closed(&first), "s156/mx-3.4: closed before the Detach");
+        click(cx, MORE);
+        click(cx, DETACH);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !closed(&first) {
+            assert!(
+                Instant::now() < deadline,
+                "s156/mx-3.4: the old peer connection is still open after the Detach"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
                 assert!(!this.handoff.select_mode);
                 assert_eq!(
                     this.terminal_status(),
@@ -88,10 +123,11 @@ fn sh1_156_core_detach_reattach_uses_new_destination_without_tap(cx: &mut TestAp
                 );
                 key(this, "ctrl-b", false, window, cx);
                 this.replace_text_in_range(None, "discarded", window, cx);
-                old
             })
         });
-        let (backend, wire) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+        let (backend, wire) = host
+            .with_paste(false, second.clone())
+            .unwrap_or_else(|e| panic!("peer: {e}"));
         view.update(cx, |this, cx| {
             this.terminal.core_test_backend = Some(backend);
             this.connect_terminal(cx);
@@ -111,7 +147,7 @@ fn sh1_156_core_detach_reattach_uses_new_destination_without_tap(cx: &mut TestAp
                     .as_ref()
                     .unwrap_or_else(|| panic!("session"));
                 session
-                    .send(crate::core::Command::Input(
+                    .send(Command::Input(
                         old,
                         ClientPaneInputEvent::TextCommit("stale".into()),
                     ))
@@ -135,10 +171,275 @@ fn sh1_156_core_detach_reattach_uses_new_destination_without_tap(cx: &mut TestAp
             "no stale destination, discarded text or replay"
         );
         assert!(old_wire.try_iter().next().is_none());
+        assert!(
+            !closed(&second),
+            "s156/mx-3.4: the new connection closed too"
+        );
         view.update(cx, |this, _| {
             this.terminal.core.take();
         });
     }
+}
+
+/// Another Herdr 1 host that is connected behind the shown one.
+fn connect_behind(bench: &mut Bench, host: &str) -> mpsc::Receiver<ClientMessage> {
+    let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+    bench.with(|this, _, _| {
+        this.select_host(host);
+        let generation = this.terminal.link.reset();
+        this.terminal.link.install(generation, Ok(client));
+    });
+    typing_reaches(&bench.view, bench.cx, "");
+    bench.with(|this, _, _| this.select_host(HOST));
+    typing_reaches(&bench.view, bench.cx, "");
+    wire
+}
+
+/// Polls and draws until typed text would leave for a pane other than `left`,
+/// and names it. A first draw or a split asks for a new size, whose frame is a
+/// new destination, so it has to stay the same for some draws.
+fn typing_reaches(view: &Entity<Smoke>, cx: &mut VisualTestContext, left: &str) -> String {
+    let (mut pane, mut last, mut same) = (String::new(), None, 0);
+    wait_update(view, cx, "no input destination", |this| {
+        this.refresh_terminal_input();
+        let now = this.terminal.input.destination.clone();
+        if let Some(InputTarget::Pane(id)) = now.as_ref().map(|d| &d.target) {
+            pane.clone_from(id);
+        }
+        let ready = this.terminal.input.ready && this.terminal.live.surface.is_some();
+        same = if ready && pane != left && now == last {
+            same + 1
+        } else {
+            0
+        };
+        last = now;
+        same == 10
+    });
+    pane
+}
+
+fn assert_no_selection(view: &Entity<Smoke>, cx: &mut VisualTestContext, what: &str) {
+    view.read_with(cx, |this, _| {
+        assert!(!this.handoff.select_mode, "{what}: Select stayed on");
+        assert!(this.handoff.selection.is_none(), "{what}: a range is left");
+        assert!(!this.handoff.blocks_input(), "{what}: typing is blocked");
+    });
+}
+
+/// s156/hw-7.19 to hw-7.21: `next` is committed without a KeyDown, as the
+/// software keyboard does, because a key press ends an old selection itself.
+#[gpui::test]
+fn sh1_156_an_old_selection_blocks_nothing_after_a_change(cx: &mut TestAppContext) {
+    for start in [Start::Range, Start::Drag] {
+        for by_tap in [true, false] {
+            let what = format!("s156/hw-7.19 {start:?}, pane change by a tap: {by_tap}");
+            let mut bench = bench(cx, &[]);
+            start.begin(&bench.view, bench.cx);
+            if by_tap {
+                bench.click("sidebar-agent-sandbox-w2:p2");
+                bench.requested(1);
+                bench.say(&[Say::Answer]);
+            }
+            bench.say(&[Say::Snapshot(P2, 8), Say::Surface(P2, 8)]);
+            bench.poll();
+            assert_no_selection(&bench.view, bench.cx, &what);
+            bench.commit("next");
+            assert_eq!(bench.received(), ["w2:p2 next"], "{what}");
+        }
+        for (item, reconnect) in [("s156/hw-7.20", false), ("s156/hw-7.21", true)] {
+            let what = format!("{item} {start:?}");
+            let mut bench = bench(cx, &[]);
+            let wire = if reconnect {
+                start.begin(&bench.view, bench.cx);
+                bench.hang_up();
+                let (client, wire) =
+                    mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+                bench.with(|this, _, _| this.terminal.test_client = Some(client));
+                bench.click("shell-status-reconnect");
+                wire
+            } else {
+                let wire = connect_behind(&mut bench, "other");
+                start.begin(&bench.view, bench.cx);
+                bench.click("sidebar-host-other");
+                wire
+            };
+            typing_reaches(&bench.view, bench.cx, "");
+            assert_no_selection(&bench.view, bench.cx, &what);
+            bench.commit("next");
+            bench.with(|this, _, _| sentinel(this, "w1:p1"));
+            assert_eq!(
+                receive(&wire, "w1:p1"),
+                [ClientPaneInputEvent::TextCommit("next".into())],
+                "{what}"
+            );
+            assert!(
+                bench.inputs.is_empty(),
+                "{what}: the old connection got input"
+            );
+        }
+    }
+}
+
+/// s156/hw-7.22, on Herdr 2: Detach from the ... menu, then Reconnect.
+#[gpui::test]
+fn sh1_156_an_old_selection_blocks_nothing_after_a_detach(cx: &mut TestAppContext) {
+    for start in [Start::Range, Start::Drag] {
+        let what = format!("s156/hw-7.22 {start:?}");
+        let host = Host::default();
+        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+        cx.update(|window, _| window.activate_window());
+        let (backend, old_wire) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+        view.update(cx, |this, cx| {
+            this.select_host("private-core");
+            this.connect_core_using(cx, move |_| Ok(backend));
+        });
+        typing_reaches(&view, cx, "");
+        start.begin(&view, cx);
+        click(cx, MORE);
+        click(cx, DETACH);
+        let (backend, wire) = host.recorded(false).unwrap_or_else(|e| panic!("peer: {e}"));
+        view.update(cx, |this, _| {
+            this.terminal.core_test_backend = Some(backend)
+        });
+        click(cx, "shell-status-reconnect");
+        typing_reaches(&view, cx, "");
+        assert_no_selection(&view, cx, &what);
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.replace_text_in_range(None, "next", window, cx);
+                key(this, "ctrl-e", false, window, cx);
+            })
+        });
+        assert_eq!(core_input(&wire), b"next\x05", "{what}");
+        assert!(
+            old_wire.try_iter().next().is_none(),
+            "{what}: old connection"
+        );
+        view.update(cx, |this, _| {
+            this.terminal.core.take();
+        });
+    }
+}
+
+/// The bytes the Herdr 2 peer received on every channel, up to Ctrl-E.
+fn core_input(wire: &mpsc::Receiver<(u32, Vec<u8>)>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while !bytes.ends_with(&[5]) {
+        let (_, part) = wire
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|e| panic!("wire: {e}"));
+        bytes.extend(part);
+    }
+    bytes
+}
+
+/// s156/hw-10.4, hw-10.5: a text paste is still being prepared and Ctrl-A
+/// waits behind it when the owner moves to another pane.
+#[gpui::test]
+fn sh1_156_a_paste_and_its_held_key_do_not_follow_a_switch(cx: &mut TestAppContext) {
+    for shown_first in [false, true] {
+        let what = format!("s156/hw-10.4 hw-10.5, prepared after p2 is shown: {shown_first}");
+        let mut bench = bench(cx, &[]);
+        let (gate, control) = crate::handoff::AsyncPublicationGate::new();
+        let mut control = Some(control);
+        let mut finish_preparing = || {
+            if let Some(control) = control.take() {
+                control.release();
+            }
+        };
+        let prepared = bench.cx.background_executor.spawn(gate);
+        bench.with(|this, _, cx| {
+            this.handoff.completion_gate = Some(prepared);
+            cx.write_to_clipboard(ClipboardItem::new_string("old paste".into()));
+        });
+        bench.key_down("cmd-v", false);
+        bench.key_up("cmd-v");
+        bench.key_down("ctrl-a", false);
+        bench.key_up("ctrl-a");
+        bench.with(|this, _, _| {
+            assert!(this.handoff.preparing, "fixture: the paste is held");
+            assert_eq!(this.handoff.held.len(), 1, "fixture: Ctrl-A waits");
+        });
+        bench.click("sidebar-agent-sandbox-w2:p2");
+        bench.requested(1);
+        if !shown_first {
+            finish_preparing();
+            bench.cx.run_until_parked();
+        }
+        bench.say(&[Say::Answer, Say::Snapshot(P2, 8), Say::Surface(P2, 8)]);
+        bench.poll();
+        assert_eq!(bench.typing_goes_to().as_deref(), Some(P2), "{what}");
+        finish_preparing();
+        bench.wait("the paste worker ended", |bench| {
+            bench.poll();
+            bench.with(|this, _, _| this.handoff.workers == 0)
+        });
+        bench.commit("fresh");
+        assert_eq!(bench.received(), ["w2:p2 fresh"], "{what}");
+    }
+}
+
+/// The same on Herdr 2, where paste, key and switch wait in the worker's queue.
+#[gpui::test]
+fn sh1_156_a_core_paste_and_its_key_do_not_follow_a_switch(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.update(|window, _| window.activate_window());
+    let (backend, wire) = Host::default()
+        .recorded(false)
+        .unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, cx| {
+        this.select_host("private-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    let first = typing_reaches(&view, cx, "");
+    view.update(cx, |this, _| this.core_command(Command::Split));
+    let second = typing_reaches(&view, cx, &first);
+    let commit = |cx: &mut VisualTestContext, text: &str| {
+        view.update_in(cx, |this, window, cx| {
+            this.terminal_focus.focus(window, cx);
+            this.replace_text_in_range(None, text, window, cx);
+        });
+    };
+    commit(cx, "before");
+    let (entered, arrived) = mpsc::sync_channel(1);
+    let (release, resume) = mpsc::sync_channel(1);
+    cx.write_to_clipboard(ClipboardItem::new_string("old paste".into()));
+    view.update_in(cx, |this, window, cx| {
+        let gate = crate::handoff::PublicationGate {
+            entered,
+            release: resume,
+        };
+        let core = this.terminal.core.as_ref();
+        core.unwrap_or_else(|| panic!("core"))
+            .send(Command::PauseInput(gate))
+            .unwrap_or_else(|e| panic!("pause: {e}"));
+        arrived
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|e| panic!("pause: {e}"));
+        key(this, "cmd-v", false, window, cx);
+        key(this, "ctrl-a", false, window, cx);
+        this.core_command(Command::Focus(0));
+    });
+    release.send(()).unwrap_or_else(|e| panic!("release: {e}"));
+    assert_eq!(typing_reaches(&view, cx, &second), first);
+    commit(cx, "fresh");
+    let mut received = std::collections::BTreeMap::<u32, Vec<u8>>::new();
+    while !received.values().any(|bytes| bytes.ends_with(b"fresh")) {
+        let (channel, part) = wire
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|e| panic!("wire: {e}"));
+        received.entry(channel).or_default().extend(part);
+    }
+    let mut received = received.into_values().collect::<Vec<_>>();
+    received.sort();
+    assert_eq!(
+        received,
+        [b"before".to_vec(), b"fresh".to_vec()],
+        "s156/hw-10.4 hw-10.5 on Herdr 2: old pane, new pane"
+    );
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
 }
 
 #[gpui::test]
@@ -195,7 +496,7 @@ fn sh1_156_terminal_key_keeps_existing_paste_fifo(cx: &mut TestAppContext) {
     let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
     view.update(cx, |this, _| install(this, client));
     wait_frame(&view, cx, |this| this.terminal.live.surface.is_some());
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string("ordered-paste".into()));
+    cx.write_to_clipboard(ClipboardItem::new_string("ordered-paste".into()));
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             prepare(this, window, cx);

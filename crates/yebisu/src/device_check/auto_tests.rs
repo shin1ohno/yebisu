@@ -1,0 +1,269 @@
+use super::*;
+use crate::device_check::{
+    bench_tests::{Bench, scratch, turn},
+    tap::Tape,
+};
+use gpui::TestAppContext;
+
+fn good(outcome: &Outcome) {
+    assert!(outcome.ok, "{outcome:?}");
+}
+fn bad(outcome: &Outcome, says: &str) {
+    assert!(!outcome.ok && outcome.detail.contains(says), "{outcome:?}");
+}
+fn write(path: &Path, text: &str) {
+    let parent = path.parent().unwrap_or_else(|| panic!("no parent"));
+    std::fs::create_dir_all(parent).unwrap_or_else(|error| panic!("{error}"));
+    std::fs::write(path, text).unwrap_or_else(|error| panic!("{error}"));
+}
+fn why<T: std::fmt::Debug>(result: Result<T>) -> String {
+    match result {
+        Ok(value) => panic!("passed: {value:?}"),
+        Err(error) => error.to_string(),
+    }
+}
+
+#[test]
+fn a_build_names_a_clean_commit() {
+    let clean = "0123456789abcdef0123456789abcdef01234567";
+    good(&commit(Some(clean)));
+    bad(&commit(None), "does not know");
+    bad(&commit(Some(&format!("{clean}-dirty"))), "-dirty");
+    bad(&commit(Some("main")), "main");
+}
+
+#[test]
+fn a_device_is_a_real_one_with_a_model_and_a_version() {
+    let build = |environment, model: &str, os: &str| Build {
+        commit: String::new(),
+        version: String::new(),
+        model: model.into(),
+        os: os.into(),
+        environment,
+    };
+    good(&device(&build(Environment::Device, "iPad16,6", "26.1")));
+    bad(
+        &device(&build(Environment::Simulator, "iPad16,6", "26.1")),
+        "iPad",
+    );
+    bad(&device(&build(Environment::Device, "", "26.1")), "26.1");
+    bad(&device(&build(Environment::Device, "iPad16,6", "")), "iPad");
+}
+
+#[test]
+fn the_bundle_is_the_one_app_with_all_its_files() {
+    good(&bundle_id(Some("com.shin1ohno.yebisu")));
+    bad(&bundle_id(Some("com.example.other")), "other");
+    bad(&bundle_id(None), "none");
+    let bundle = scratch("auto-bundle");
+    for file in BUNDLED {
+        write(&bundle.join(file), "");
+    }
+    good(&bundle_files(&bundle));
+    let _ = std::fs::remove_file(bundle.join(BUNDLED[0]));
+    bad(&bundle_files(&bundle), "Bold.ttf");
+    let _ = std::fs::remove_dir_all(bundle);
+}
+
+#[test]
+fn settings_survive_the_file_in_every_field() {
+    let root = scratch("auto-settings");
+    assert!(round_trip(&root).is_ok());
+    let left = std::fs::read_dir(&root).into_iter().flatten().count();
+    assert_eq!(left, 0, "nothing stays behind");
+    // A field left at its default would hide that the file forgot it.
+    let (changed, default) = (changed(), Values::default());
+    for field in crate::settings::input_options::FIELDS {
+        assert_ne!(
+            (field.get)(&changed),
+            (field.get)(&default),
+            "{}",
+            field.key
+        );
+    }
+    crate::settings::save_copy(&root, &changed).unwrap_or_else(|error| panic!("{error}"));
+    assert!(settings_file(&root, &changed, true).is_ok());
+    assert!(why(settings_file(&root, &changed, false)).contains("not saved"));
+    assert!(why(settings_file(&root, &default, true)).contains("differ"));
+    let is = |option, value| option_is(&root, &changed, option, value);
+    for (option, value) in [
+        ("theme", "high-contrast"),
+        ("option_key", "alt"),
+        ("compact", "true"),
+        ("terminal_font_size", "17.0"),
+        ("text_scale_percent", "125"),
+    ] {
+        assert!(is(option, value).is_ok(), "{option}");
+        assert!(is(option, "other").is_err(), "{option}");
+        // In force, but the file has the default.
+        let file = root.join("other");
+        crate::settings::save_copy(&file, &default).unwrap_or_else(|error| panic!("{error}"));
+        assert!(why(option_is(&file, &changed, option, value)).contains("in the file"));
+    }
+    write(&root.join("yebisu-settings.json"), "{");
+    assert!(settings_file(&root, &changed, true).is_err());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_practice_host_in_the_saved_hosts_is_found() {
+    let root = scratch("auto-hosts");
+    let practice = super::super::practice::address("h1");
+    let listed =
+        |hosts: &[&str]| -> Vec<String> { hosts.iter().map(|host| (*host).to_owned()).collect() };
+    let save = |hosts: &[&str]| {
+        let text = serde_json::json!({"version": 1, "targets": hosts, "selected": hosts[0],
+            "names": {}});
+        write(&root.join("yebisu-hosts.json"), &text.to_string());
+    };
+    assert!(hosts_file(&root, &[]).is_ok(), "no file, no host");
+    save(&["me@first", "me@second"]);
+    let shown = listed(&["me@first", "me@second", &practice]);
+    assert!(hosts_file(&root, &shown).is_ok());
+    let lost = why(hosts_file(&root, &listed(&["me@first"])));
+    assert!(
+        lost.contains("2 saved, 1 listed"),
+        "counts, no names: {lost}"
+    );
+    save(&["me@first", &practice]);
+    assert!(why(hosts_file(&root, &shown)).contains("practice host"));
+    // A file the store refuses, with a reason that names a saved host.
+    let text = serde_json::json!({"version": 1, "targets": ["me@first"], "selected": "me@first",
+        "names": {}, "ssh_options": {"me@first": {"jumps": ["me@secret"]}}});
+    write(&root.join("yebisu-hosts.json"), &text.to_string());
+    let store = crate::hosts::Store { root: root.clone() };
+    assert!(
+        store
+            .load_hosts()
+            .is_err_and(|error| error.to_string().contains("me@"))
+    );
+    assert!(!why(hosts_file(&root, &shown)).contains("me@"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+const LOG: &str = r#"{"event":"active","time":10.0,"pid":1}
+{"event":"a_code_of_an_older_build","time":11.0,"pid":1,"ms":4}
+{"event":"startup","time":20.5,"pid":7,"ms":0}
+{"event":"window_opened","time":20.6,"pid":7,"ms":80}
+{"event":"grace_held","time":30.0,"pid":7,"ms":9000}
+"#;
+
+#[test]
+fn the_log_holds_this_launch_and_static_codes_only() {
+    let path = scratch("auto-log").join("log.jsonl");
+    assert!(log(&path, 7).is_err(), "no log");
+    write(&path, LOG);
+    assert_eq!(
+        log(&path, 7).unwrap_or_else(|error| panic!("{error}")),
+        "5 lines, 3 of this launch"
+    );
+    assert!(why(log(&path, 8)).contains("startup"));
+    for (line, says) in [
+        (
+            r#"{"event":"active","time":1.0,"pid":7,"ms":1,"host":"x"}"#,
+            "fields",
+        ),
+        (
+            r#"{"event":"typed text","time":1.0,"pid":1,"ms":1}"#,
+            "code",
+        ),
+        (
+            r#"{"event":"not_listed","time":1.0,"pid":7,"ms":1}"#,
+            "code",
+        ),
+        (r#"{"event":"panic","time":1.0,"pid":7,"ms":1}"#, "panic"),
+        (r#"{"message":"hello"}"#, "fields"),
+    ] {
+        write(&path, &format!("{LOG}{line}\n"));
+        assert!(why(log(&path, 7)).contains(says), "{line}");
+    }
+    let _ = path.parent().map(std::fs::remove_dir_all);
+}
+
+#[test]
+fn a_code_counts_from_the_gestures_beginning_and_this_process() {
+    let path = scratch("auto-codes").join("log.jsonl");
+    write(&path, LOG);
+    let at = |seconds: f64| UNIX_EPOCH + Duration::from_secs_f64(seconds);
+    let codes =
+        |pid, since| codes_since(&path, pid, since).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(codes(7, at(25.)), ["grace_held"]);
+    assert!(codes(7, at(31.)).is_empty());
+    assert!(codes(9, at(0.)).is_empty(), "another process");
+    let _ = path.parent().map(std::fs::remove_dir_all);
+}
+
+#[test]
+fn a_log_rotated_during_the_session_is_read_whole() {
+    let path = scratch("auto-rotated").join("log.jsonl");
+    write(&crate::diagnostics::rotated(&path), LOG);
+    let since = UNIX_EPOCH + Duration::from_secs(25);
+    let codes = |path: &Path| codes_since(path, 7, since).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(codes(&path), ["grace_held"], "just rotated away");
+    write(
+        &path,
+        "{\"event\":\"grace_return\",\"time\":31.0,\"pid\":7,\"ms\":10500}\n",
+    );
+    assert_eq!(codes(&path), ["grace_held", "grace_return"]);
+    assert!(log(&path, 7).is_ok(), "its start is in the older file");
+    let _ = path.parent().map(std::fs::remove_dir_all);
+}
+
+#[gpui::test]
+fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
+    let _bench = Bench::new("auto-names");
+    let tape = Tape::start();
+    let (turn, alive) = turn();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    for name in NAMES {
+        view.update(cx, |this, cx| start(this, name, &turn, cx))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+    cx.run_until_parked();
+    let mut names: Vec<String> = tape
+        .take()
+        .into_iter()
+        .filter_map(|(_, event)| match event {
+            Event::Auto { name, ok, .. } => {
+                // No host test may stand for the device's bundle or model.
+                assert!(!ok || !["device", "bundle_id", "bundle_files"].contains(&&*name));
+                Some(name)
+            }
+            _ => None,
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, NAMES);
+    view.update(cx, |this, cx| {
+        for name in [
+            "",
+            "no_such_check",
+            "log_has:not_a_code",
+            "log_has:",
+            "option:theme",
+            "option:no_such=1",
+        ] {
+            assert!(start(this, name, &turn, cx).is_err(), "{name}");
+        }
+        for name in [
+            "log_has:grace_held",
+            "log_lacks:panic",
+            "option:theme=owner-default",
+        ] {
+            assert!(start(this, name, &turn, cx).is_ok(), "{name}");
+        }
+        // The session moves on before any of them has its result: in the next
+        // attempt it would stand for a check that has not run.
+        drop(alive);
+    });
+    cx.executor().advance_clock(LOG_WAIT * 2);
+    std::thread::sleep(LOG_WAIT);
+    cx.executor().advance_clock(LOG_WAIT * 2);
+    cx.run_until_parked();
+    let late = tape
+        .take()
+        .into_iter()
+        .filter(|(_, event)| matches!(event, Event::Auto { .. }))
+        .count();
+    assert_eq!(late, 0, "a late result is dropped");
+}

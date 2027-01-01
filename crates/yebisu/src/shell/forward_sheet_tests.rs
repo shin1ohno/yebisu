@@ -244,3 +244,20 @@ fn another_sheet_or_unsaved_host_opens_nothing(cx: &mut TestAppContext) {
         })
     });
 }
+
+/// The tap of a device session in the port field.
+#[gpui::test]
+fn a_session_misses_a_silent_tap_in_the_port(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        recorder::tours::{leave, prove, turn},
+        tap::Tape,
+    };
+    let _turn = turn();
+    prove(&["shell/forward_sheet/field.rs"], &[], || {
+        let tape = Tape::start();
+        let (view, cx) = sheet_window(cx, b"");
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        leave(cx, &tape)
+    });
+}

@@ -3,7 +3,10 @@ pub(crate) mod editor;
 mod editor_view;
 pub(crate) mod field;
 pub(crate) mod publication;
-#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+#[cfg(any(
+    all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+    test
+))]
 pub(crate) mod qa;
 mod worker;
 use crate::{
@@ -147,7 +150,10 @@ fn settings_root() -> Option<std::path::PathBuf> {
         .clone()
 }
 
-#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+#[cfg(any(
+    all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+    test
+))]
 fn host_settings_texts(shown: &Display) -> Vec<&str> {
     std::iter::once(shown.path.as_str())
         .chain(std::iter::once(shown.status.as_str()))

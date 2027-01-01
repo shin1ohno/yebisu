@@ -526,3 +526,26 @@ fn resize_and_close_block_secondary_menu_touch_select_and_url_card(cx: &mut Test
         );
     });
 }
+
+/// The taps of a device session on the menu's rows, a pane's among them.
+#[gpui::test]
+fn a_session_misses_a_silent_tap_on_the_menu(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        recorder::tours::{leave, prove, turn},
+        tap::Tape,
+    };
+    let _turn = turn();
+    prove(&["shell/overflow_menu.rs"], &[], || {
+        let tape = Tape::start();
+        let (view, cx, _wire) = three(cx, "panes-tap");
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        tape.take();
+        view.update(cx, |this, cx| {
+            this.shell.frame.overflow_open = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        leave(cx, &tape)
+    });
+}

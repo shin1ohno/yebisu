@@ -1,6 +1,10 @@
 use super::*;
-use crate::{live::Live, mock_peer};
-use gpui::{AppContext, TestAppContext};
+use crate::{
+    live::Live,
+    mock_peer,
+    navigation_order_tests::peer::{Say, bench},
+};
+use gpui::{AppContext, TestAppContext, px, size};
 use sheprd_client::{ClientEvent, ConnectOptions, protocol::ClientMessage};
 use std::{
     sync::Arc,
@@ -186,6 +190,66 @@ fn tab_and_pane_commands_fence_focus_resize_and_input_before_api_reply(cx: &mut 
             receipts.recv_timeout(Duration::from_secs(30)),
             Ok(ClientMessage::ClientShellResize { .. })
         ));
+    }
+}
+/// dc-p7/7.3: the iPad turns while the host has not answered New tab or Split
+/// right. The size of the new orientation is sent once the answer is here.
+#[gpui::test]
+fn the_size_follows_a_command_that_was_answered_after_a_turn(cx: &mut TestAppContext) {
+    for (button, new_pane) in [("shell-new-tab", "w1:p4"), ("shell-split", "w1:p5")] {
+        let what = format!("dc-p7/7.3 {button}");
+        let mut bench = bench(cx, &[]);
+        bench.cx.simulate_resize(size(px(1376.), px(1032.)));
+        bench.poll();
+        bench.received();
+        let landscape = bench.size().unwrap_or_else(|| panic!("landscape size"));
+        bench.say(&[Say::Surface("w1:p1", 7)]);
+        bench.poll();
+        assert_eq!(bench.typing_goes_to().as_deref(), Some("w1:p1"), "fixture");
+        bench.click(button);
+        bench.requested(1);
+        bench.cx.simulate_resize(size(px(1032.), px(1376.)));
+        bench.poll();
+        for key in ["e", "ctrl-c"] {
+            bench.type_key(key);
+        }
+        bench.click("shell-tab-0");
+        assert_eq!(bench.requests.len(), 1, "{what}: a second command");
+        bench.say(&[
+            Say::Snapshot(new_pane, 8),
+            Say::Surface(new_pane, 8),
+            Say::Answer,
+        ]);
+        bench.poll();
+        bench.received();
+        // The grid of the window as it is now, from the drawn geometry.
+        let grid = bench.with(|this, _, _| {
+            let geometry = &this.terminal.geometry;
+            let cells = |length: gpui::Pixels, cell: f32| (f32::from(length) / cell) as u16;
+            (
+                cells(geometry.grid.size.width, geometry.cell_width),
+                cells(geometry.grid.size.height, geometry.cell_height),
+            )
+        });
+        assert!(
+            grid.0 < landscape.0 && grid.1 > landscape.1,
+            "fixture: {grid:?} is not portrait after {landscape:?}"
+        );
+        assert_eq!(bench.size(), Some(grid), "{what}: the size sent last");
+        // The host answers with a frame of that size, and it is shown.
+        bench.say(&[Say::Surface(new_pane, 8)]);
+        bench.poll();
+        let shown = bench.with(|this, _, _| {
+            let surface = this.terminal.live.surface.as_ref();
+            surface.map(|surface| (surface.frame.width, surface.frame.height))
+        });
+        assert_eq!(shown, Some(grid), "{what}: the shown geometry");
+        bench.type_key("l");
+        assert_eq!(
+            bench.received(),
+            [format!("{new_pane} l")],
+            "{what}: only what was typed after the answer"
+        );
     }
 }
 #[gpui::test]

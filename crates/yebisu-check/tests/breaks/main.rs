@@ -1,0 +1,127 @@
+//! Every check against a good record, deliberate breaks of it, an empty record
+//! and one without the stimulus. A break that a check lets through would be a
+//! wrong behaviour of the app that the session reports as right.
+#[path = "../support/mod.rs"]
+mod support;
+
+mod composition;
+mod keys;
+mod state;
+mod stream;
+
+use std::collections::BTreeMap;
+use support::{Table, Want, tape};
+use yebisu_check::checks::Check;
+
+/// The name of a check, and whether it only states a stimulus: such a check
+/// waits for something and has nothing to contradict. A new check does not
+/// compile until it is named here, and does not pass until it has cases.
+fn name(check: &Check) -> (&'static str, bool) {
+    match check {
+        Check::Receives { .. } => ("receives", false),
+        Check::ReceivesNothing { .. } => ("receives_nothing", false),
+        Check::Seen { .. } => ("seen", false),
+        Check::Never { .. } => ("never", false),
+        Check::Follows { .. } => ("follows", false),
+        Check::Kept { .. } => ("kept", false),
+        Check::Changed { .. } => ("changed", true),
+        Check::Is { .. } => ("is", true),
+        Check::Moved { .. } => ("moved", false),
+        Check::MiddleClause { .. } => ("middle_clause", true),
+        Check::CandidateOnClause { .. } => ("candidate_on_clause", false),
+        Check::StaysMarked { .. } => ("stays_marked", false),
+        Check::CompositionSurvives { .. } => ("composition_survives", false),
+        Check::CompositionDiscarded { .. } => ("composition_discarded", false),
+        Check::CancelledBy { .. } => ("cancelled_by", false),
+        Check::CommitsArriveOnce { .. } => ("commits_arrive_once", false),
+        Check::ConfirmedAsMarked { .. } => ("confirmed_as_marked", false),
+        Check::ClauseDeleted { .. } => ("clause_deleted", false),
+        Check::EachPressOnce { .. } => ("each_press_once", false),
+        Check::HardwareTyping { .. } => ("hardware_typing", true),
+        Check::ModifierFirst { .. } => ("modifier_first", true),
+        Check::TextOnce { .. } => ("text_once", false),
+        Check::LineOnce { .. } => ("line_once", false),
+        Check::LandsIn { .. } => ("lands_in", false),
+        Check::RepeatsUntilRelease { .. } => ("repeats_until_release", false),
+        Check::Answer { .. } => ("answer", false),
+        Check::Auto { .. } => ("auto", false),
+        Check::NoStall { .. } => ("no_stall", false),
+    }
+}
+const CHECKS: usize = 28;
+
+fn tables() -> Vec<Table> {
+    [
+        stream::tables(),
+        keys::tables(),
+        composition::tables(),
+        state::tables(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+#[test]
+fn good_records_pass_and_broken_ones_do_not() {
+    let wrong: Vec<String> = tables().iter().flat_map(Table::run).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn every_check_has_a_proof_and_a_break() {
+    let mut seen: BTreeMap<&str, (usize, usize, usize, bool)> = BTreeMap::new();
+    for table in tables() {
+        let (name, stimulus) = name(&table.check);
+        let count = seen.entry(name).or_insert((0, 0, 0, stimulus));
+        for (_, want, _) in &table.cases {
+            match want {
+                Want::Pass => count.0 += 1,
+                Want::Fail => count.1 += 1,
+                Want::Pending => count.2 += 1,
+            }
+        }
+    }
+    assert_eq!(seen.len(), CHECKS, "checks with a table: {:?}", seen.keys());
+    for (name, (pass, fail, pending, stimulus)) in seen {
+        assert!(pass > 0, "{name}: no good record");
+        assert!(fail > 0 || stimulus, "{name}: no break that fails it");
+        assert!(pending > 0, "{name}: no record without the stimulus");
+    }
+}
+
+#[test]
+fn an_empty_record_never_passes() {
+    for table in tables() {
+        for (what, record) in [
+            ("nothing at all", tape().without(|_| true)),
+            ("only the gesture", tape()),
+            ("only time", tape().wait(60_000)),
+        ] {
+            let verdict = record.judge(&table.check);
+            assert_eq!(
+                support::kind(&verdict),
+                Want::Pending,
+                "{:?} on {what}: {verdict:?}",
+                table.check
+            );
+        }
+    }
+}
+
+/// Rule 2: a hole in the record takes every verdict back, a pass and a failure.
+#[test]
+fn nothing_is_decided_over_a_hole_in_the_record() {
+    use yebisu_check::event::Event;
+    for table in tables() {
+        for (what, _, record) in &table.cases {
+            let holed = record.clone().add(Event::Lost { count: 1 });
+            assert_eq!(
+                support::kind(&holed.judge(&table.check)),
+                Want::Pending,
+                "{:?}: {what}",
+                table.check
+            );
+        }
+    }
+}

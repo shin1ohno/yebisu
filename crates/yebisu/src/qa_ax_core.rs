@@ -41,6 +41,16 @@ pub(crate) fn count(key: &'static str) {
     }
 }
 
+/// Whether anyone reads what the worker publishes: the layer from the slots
+/// here, or a device session from its own (`device_check/recorder_core.rs`).
+fn published() -> bool {
+    #[cfg(any(test, feature = "device-check"))]
+    if crate::device_check::tap::recording() {
+        return true;
+    }
+    super::enabled()
+}
+
 /// The `core` field for a layout: `panes` screens, `active` the focused
 /// one (0-based), `vertical` when stacked, `terminals` the ids in pane order.
 pub(crate) fn layout_value(panes: usize, active: usize, vertical: bool, ids: &[&str]) -> Value {
@@ -54,23 +64,32 @@ pub(crate) fn layout(
     vertical: bool,
     ids: &[sheprd_backend::TerminalId],
 ) {
-    if !super::enabled() {
+    if !published() {
         return;
     }
     let ids: Vec<&str> = ids.iter().map(|id| id.as_str()).collect();
     let value = layout_value(panes, active, vertical, &ids);
-    *LAYOUT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
+    #[cfg(any(test, feature = "device-check"))]
+    crate::device_check::recorder::core::layout(&value);
+    if super::enabled() {
+        *LAYOUT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
+    }
 }
 
 /// Called with `layout`: the tab's tree, its drawn rects, and whether it is
 /// zoomed, write-protected or drawn one pane at a time (N panes).
 pub(crate) fn tree(value: impl FnOnce() -> Value) {
-    if !super::enabled() {
+    if !published() {
         return;
     }
     let value = value();
+    #[cfg(any(test, feature = "device-check"))]
+    crate::device_check::recorder::core::tree(&value);
+    if !super::enabled() {
+        return;
+    }
     let mut layout = LAYOUT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -80,7 +99,10 @@ pub(crate) fn tree(value: impl FnOnce() -> Value) {
 }
 
 /// The last published layout, or null before the core worker published one.
-#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+#[cfg(any(
+    all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+    test
+))]
 pub(crate) fn layout_field() -> Value {
     LAYOUT
         .lock()
@@ -93,16 +115,24 @@ pub(crate) fn layout_field() -> Value {
 /// document's state, version and spaces, the drawn space, the iPad-only
 /// tabs and the writes (`doc_tabs::DocTabs::qa_value`). Any thread.
 pub(crate) fn doc(value: impl FnOnce() -> Value) {
-    if !super::enabled() {
+    if !published() {
         return;
     }
-    *DOC.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value());
+    let value = value();
+    #[cfg(any(test, feature = "device-check"))]
+    crate::device_check::recorder::core::document(&value);
+    if super::enabled() {
+        *DOC.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
+    }
     super::request_frame();
 }
 
 /// `qa.state.herdr_doc`: null until a `default` session read the document.
-#[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+#[cfg(any(
+    all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+    test
+))]
 pub(crate) fn doc_field() -> Value {
     DOC.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

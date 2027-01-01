@@ -64,7 +64,13 @@ impl Live {
     fn observe_navigation(&mut self) {
         if let Some(nav) = &self.navigation
             && let Some(s) = self.pending_snapshot.as_ref().or(self.snapshot.as_ref())
-            && nav.matches(s)
+            // The host answers once its focus has moved, so a newer snapshot
+            // after the answer is past the move, also when another client's
+            // move was merged into it and the target was never published.
+            && (nav.matches(s)
+                || (self.completed_request.as_ref() == Some(&nav.request)
+                    && s.boot_id == nav.boot
+                    && s.revision > nav.revision))
             && self.observed_navigation.is_none()
         {
             self.observed_navigation = Some((nav.request.clone(), s.revision));

@@ -693,3 +693,36 @@ pub(crate) const SIDEBAR_HOST_ENTRY_ALPHA: &str = "qa.sidebar.host.entry-alpha";
     allow(dead_code, reason = "entry fixture only")
 )]
 pub(crate) const SIDEBAR_HOST_ENTRY_BETA: &str = "qa.sidebar.host.entry-beta";
+
+/// The device session's card (device_check/view.rs), in its builds only.
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) use check::*;
+#[cfg(any(test, feature = "device-check"))]
+mod check {
+    // keep-sorted start
+    pub(crate) const CHECK_AGAIN: &str = "qa.check.again";
+    pub(crate) const CHECK_BACK: &str = "qa.check.back";
+    pub(crate) const CHECK_BEGIN: &str = "qa.check.begin";
+    pub(crate) const CHECK_CANNOT: &str = "qa.check.cannot";
+    pub(crate) const CHECK_CHOICE_1: &str = "qa.check.choice-1";
+    pub(crate) const CHECK_CHOICE_2: &str = "qa.check.choice-2";
+    pub(crate) const CHECK_CHOICE_3: &str = "qa.check.choice-3";
+    pub(crate) const CHECK_CHOICE_4: &str = "qa.check.choice-4";
+    pub(crate) const CHECK_CHOICE_5: &str = "qa.check.choice-5";
+    pub(crate) const CHECK_CHOICE_6: &str = "qa.check.choice-6";
+    pub(crate) const CHECK_CLOSE: &str = "qa.check.close";
+    pub(crate) const CHECK_CONTINUE: &str = "qa.check.continue";
+    pub(crate) const CHECK_KEEP: &str = "qa.check.keep";
+    pub(crate) const CHECK_MOVE: &str = "qa.check.move";
+    pub(crate) const CHECK_NORMAL: &str = "qa.check.normal";
+    pub(crate) const CHECK_PAUSE: &str = "qa.check.pause";
+    pub(crate) const CHECK_PILL: &str = "qa.check.pill";
+    pub(crate) const CHECK_READY: &str = "qa.check.ready";
+    pub(crate) const CHECK_REASON_1: &str = "qa.check.reason-1";
+    pub(crate) const CHECK_REASON_2: &str = "qa.check.reason-2";
+    pub(crate) const CHECK_REASON_3: &str = "qa.check.reason-3";
+    pub(crate) const CHECK_REASON_4: &str = "qa.check.reason-4";
+    pub(crate) const CHECK_SHRINK: &str = "qa.check.shrink";
+    pub(crate) const CHECK_SKIP_STAGE: &str = "qa.check.skip-stage";
+    // keep-sorted end
+}
