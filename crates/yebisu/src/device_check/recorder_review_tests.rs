@@ -4,10 +4,16 @@ use super::{
     tours::turn,
     *,
 };
-use crate::shell::add_host::SheetMode;
+use crate::{
+    device_check::practice,
+    shell::add_host::SheetMode,
+};
 use gpui::{EntityInputHandler, TestAppContext};
 use serde_json::Value;
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::Arc,
+};
 use yebisu_check::event::WITHHELD;
 
 const REAL: &str = "me@harbor.example";
@@ -137,4 +143,44 @@ fn a_hosts_name_in_the_palette_has_no_length(cx: &mut TestAppContext) {
     let carets = drawn(&events, "caret").into_iter();
     let placed = carets.filter(|event| matches!(event, Event::Drawn { rect: Some(_), .. }));
     assert_eq!(placed.count(), 0, "{events:?}");
+}
+
+/// The generation of every frame, by its host.
+fn frames(events: &[Event]) -> Vec<(String, u64)> {
+    let frames = events.iter().filter_map(|event| match event {
+        Event::Frame {
+            host, generation, ..
+        } => Some((host.clone(), *generation)),
+        _ => None,
+    });
+    frames.collect()
+}
+
+/// A host reconnects behind another one, and its old picture comes back.
+#[gpui::test]
+fn an_old_picture_stays_its_links_behind_another_host(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &h1());
+    rig.tape = tap::Tape::start();
+    rig.frame();
+    let first = frames(&rig.events());
+    let [(_, generation)] = first[..] else {
+        panic!("one frame expected: {first:?}");
+    };
+    let old = rig.ui(|this, _, cx| {
+        let old = this.terminal.live.surface.clone();
+        this.terminal.reconnect.target = practice::address("h2");
+        this.terminal.live.surface = old.as_deref().cloned().map(Arc::new);
+        cx.notify();
+        old
+    });
+    rig.frame();
+    assert_eq!(frames(&rig.events()), [("h2".to_owned(), generation)]);
+    rig.ui(|this, _, cx| {
+        this.terminal.reconnect.target = h1();
+        this.terminal.live.surface = old;
+        this.terminal.link.generation += 1_000_000;
+        cx.notify();
+    });
+    rig.frame();
+    assert_eq!(frames(&rig.events()), [("h1".to_owned(), generation)]);
 }

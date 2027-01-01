@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sheprd_client::protocol::{CellData, ClientShellSnapshot, PaneSurfaceFrame, SurfaceRect};
 use std::{
     collections::BTreeMap,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use yebisu_check::event::{At, By, Cell, Event, Size};
@@ -45,6 +45,9 @@ struct Painted {
 #[derive(Default)]
 pub(super) struct Canvas {
     painted: Option<Painted>,
+    /// The last picture of each address and the link it came from: a host may
+    /// get a new link while another one is shown. Never recorded.
+    links: BTreeMap<String, (Weak<PaneSurfaceFrame>, u64)>,
     /// The terminal was painted in the frame on the screen.
     shown: bool,
     frame: Option<Event>,
@@ -412,10 +415,12 @@ pub(crate) fn surface(
         let host = practice.unwrap_or(SAVED_HOST).to_owned();
         let before = state.canvas.painted.take();
         let before = before.filter(|before| before.host == host);
-        let generation = before
-            .as_ref()
-            .filter(|before| kept || Arc::ptr_eq(&before.surface, surface))
-            .map_or(terminal.link.generation, |before| before.generation);
+        let known = state.canvas.links.get(target);
+        let generation = known
+            .filter(|(old, _)| kept || old.as_ptr() == Arc::as_ptr(surface))
+            .map_or(terminal.link.generation, |(_, generation)| *generation);
+        let link = (Arc::downgrade(surface), generation);
+        state.canvas.links.insert(target.to_owned(), link);
         let painted = Painted {
             surface: surface.clone(),
             pane: snapshot.focused_pane_id.clone(),
