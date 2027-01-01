@@ -179,7 +179,7 @@ pub(crate) fn over(
     let warning = app.device_check.warning();
     let area = free_area(app, window);
     app.device_check.look.wide = area.right - area.left >= WIDE;
-    let mut marks = None;
+    let mut beside: Vec<AnyElement> = Vec::new();
     let overlay = match card {
         Card::Start(start) => {
             read::drawn(app, None, cx);
@@ -218,18 +218,19 @@ pub(crate) fn over(
                 calls: asks_now(&step),
                 next: next(&step),
             };
-            marks = step.round.as_ref().and_then(|round| round.marks);
+            let marks = step.round.as_ref().and_then(|round| round.marks);
+            beside.extend(marks.into_iter().flat_map(|marks| drawing::marks(app, marks)));
+            beside.extend(step.rings.iter().map(|place| drawing::ring(app, *place)));
             let (body, actions) = step_card(app, &step, cx);
             let (drawn, place) = (&step.drawn, step.place);
             card_layer(app, drawn, place, small, body, actions, warning, window, cx)
         }
     };
-    let marks = marks.map(|marks| drawing::marks(app, marks));
     div()
         .relative()
         .size_full()
         .child(screen)
-        .children(marks.into_iter().flatten())
+        .children(beside)
         .child(overlay)
         .into_any_element()
 }
@@ -345,6 +346,9 @@ fn next(step: &Step) -> Option<Next> {
     }
     if let Some(round) = &step.round {
         return Some(Next::Round(round.clone()));
+    }
+    if let Some(hint) = step.hints.first() {
+        return Some(Next::Say(hint.clone()));
     }
     let mut asked = step.questions.iter();
     let asked = asked.find(|question| question.passes && !question.answered);

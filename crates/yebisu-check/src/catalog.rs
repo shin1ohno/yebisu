@@ -121,6 +121,10 @@ pub struct Claim {
     /// is no part of the session.
     #[serde(default, rename = "for", skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<Device>,
+    /// The gesture that settles these items if it can. This claim counts only where that
+    /// one decided nothing, and then in its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<String>,
     /// What has to be so for the claim to be about anything: the hand did this,
     /// iPadOS did that, this option is set. While one of them is not a pass the
     /// claim ends as not observed, whatever `checks` say. Once all of them are
@@ -153,6 +157,24 @@ pub struct Question {
     pub holds_until: Option<Pattern>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<Drawing>,
+}
+
+/// A line of the card that stands there only for a while, or a ring around a part that
+/// the hand has to find. It is none of the steps: it says what they leave out because it
+/// may not be needed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hint {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub say: String,
+    /// The ring lies where this part was painted last, also when it is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// From here on; without it, all the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<Pattern>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Pattern>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -188,6 +210,13 @@ pub struct Gesture {
     /// A motion that is repeated while the app changes the settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycle: Option<Cycle>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hints: Vec<Hint>,
+    /// `{word}` anywhere in the gesture stands for the first of these in the first
+    /// attempt, for the second in the next: a text that the owner did not see before, or
+    /// a simpler case after a failure.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
     /// What a later gesture asks about this one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keeps: Vec<Keep>,
@@ -224,7 +253,19 @@ pub struct Catalog {
     pub elsewhere: BTreeSet<String>,
 }
 
+/// What `words` replaces.
+const WORD: &str = "{word}";
+
 impl Gesture {
+    /// The gesture as it is in this attempt, counted from 1; `None` when it is the same
+    /// in all of them.
+    pub(crate) fn in_attempt(&self, attempt: u32) -> Option<Self> {
+        let at = usize::try_from(attempt.saturating_sub(1)).unwrap_or(0);
+        let word = self.words.get(at % self.words.len().max(1))?;
+        let text = serde_json::to_string(self).ok()?;
+        serde_json::from_str(&text.replace(WORD, word)).ok()
+    }
+
     /// Nothing may arrive for this long before the gesture closes.
     pub fn quiet(&self) -> u64 {
         if let Some(ms) = self.quiet_ms {
@@ -299,12 +340,13 @@ impl Catalog {
         self.stages.iter().find(|stage| stage.id == id)
     }
 
-    /// Whether a question has a drawing of this part.
+    /// Whether a question has a drawing of this part, or a hint a ring around it.
     pub fn draws(&self, part: &str) -> bool {
         let mut questions = self.gestures.iter().flat_map(|gesture| &gesture.questions);
+        let mut hints = self.gestures.iter().flat_map(|gesture| &gesture.hints);
         questions.any(|question| {
             matches!(&question.drawing, Some(Drawing::Parts(parts)) if parts.iter().any(|one| one == part))
-        })
+        }) || hints.any(|hint| hint.at.as_deref() == Some(part))
     }
 
     /// The items the catalog settles.

@@ -109,6 +109,46 @@ impl<'a> Ground<'a> {
             }
         }
     }
+
+    /// Whether the contact lay near the middle of the part it is on.
+    fn is_in_the_middle(&self, part: &str, near: f32, event: &Event) -> bool {
+        let Event::Touch { x, y, .. } = event else {
+            return false;
+        };
+        let mut parts = self.parts.iter();
+        parts.any(|(name, rect)| {
+            let (beside, above) = (
+                (x - rect.x - rect.w / 2.0).abs(),
+                (y - rect.y - rect.h / 2.0).abs(),
+            );
+            named(part, name)
+                && rect.contains(*x, *y)
+                && beside <= near.min(rect.w / 4.0)
+                && above <= near
+        })
+    }
+
+    /// The names of the parts under the contact that `wanted` means.
+    fn under(&self, wanted: &str, event: &Event) -> Vec<&'a str> {
+        let Event::Touch { x, y, .. } = event else {
+            return Vec::new();
+        };
+        let parts = self.parts.iter();
+        parts
+            .filter(|(name, rect)| named(wanted, name) && rect.contains(*x, *y))
+            .map(|(name, _)| *name)
+            .collect()
+    }
+}
+
+/// The parts like `wanted` that lay under the contact at `index`.
+pub(in crate::checks) fn under<'a>(seen: &Seen<'a>, wanted: &str, index: usize) -> Vec<&'a str> {
+    let mut ground = Ground::default();
+    for event in seen.before.iter().chain(&seen.events[..=index]) {
+        ground.take(&event.event);
+    }
+    let event = seen.events.get(index);
+    event.map_or_else(Vec::new, |event| ground.under(wanted, &event.event))
 }
 
 pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
@@ -118,6 +158,7 @@ pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
         on,
         ended_on,
         ended_off,
+        within,
         button,
     } = pattern
     else {
@@ -156,6 +197,11 @@ pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
         } else {
             there
         };
+        let part = ended_on.as_ref().or(on.as_ref());
+        let place = place
+            && within.is_none_or(|near| {
+                part.is_some_and(|part| ground.is_in_the_middle(part, near, &stamped.event))
+            });
         let asked = phase.map_or(*now != TouchPhase::Hover, |phase| phase == *now)
             && (over.is_none() || on.as_deref() == Some("card"));
         if asked

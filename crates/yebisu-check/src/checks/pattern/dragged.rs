@@ -40,6 +40,7 @@ pub(super) fn dragged(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
         on: on.clone(),
         ended_on: None,
         ended_off: None,
+        within: None,
         button: None,
     };
     let begins = touched::hits(seen, &began);

@@ -48,8 +48,10 @@ impl Catalog {
                 gesture.validate_alone()?;
             }
             // A right app would look dead while it waits for the host.
+            let holds = |act: &&Act| !act.holder().is_some_and(|host| gesture.lets_go(host));
             let held = gesture
                 .acts()
+                .filter(holds)
                 .map(Act::holds_back)
                 .max()
                 .unwrap_or_default();
@@ -111,6 +113,12 @@ impl Catalog {
 const ALONE_LIMIT: u32 = 90;
 
 impl Gesture {
+    /// Whether a cue has the host go on with what it holds back.
+    fn lets_go(&self, holder: &str) -> bool {
+        let mut cued = self.cues.iter().map(|cue| &cue.act);
+        cued.any(|act| matches!(act, Act::LetGo { host } if host == holder))
+    }
+
     /// Whether the claim at `index` still asks something of yebisu when its notes
     /// are taken away.
     fn judges_besides_notes(&self, index: usize) -> bool {

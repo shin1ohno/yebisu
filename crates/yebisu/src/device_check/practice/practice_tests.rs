@@ -162,6 +162,7 @@ const OF_HERDR1: Vocabulary = Vocabulary {
         "focus_pane",
         "incompatible",
         "indent",
+        "let_go",
         "notified",
         "open",
         "popup",
@@ -207,6 +208,7 @@ const OF_HERDR2: Vocabulary = Vocabulary {
         "gave",
         "incompatible",
         "indent",
+        "let_go",
         "open",
         "print",
         "refuse",
@@ -682,5 +684,34 @@ fn a_slow_dial_ends_with_its_gesture_and_with_the_session() {
     }
     for dialed in dials {
         assert!(dialed.recv_timeout(LIMIT).is_ok());
+    }
+}
+
+/// A cue lets a dial go that would be held for a minute, and the ones after it are
+/// not held either.
+#[test]
+fn a_dial_that_is_held_back_goes_on_with_a_cue() {
+    let rig = Rig::start();
+    for (host, kind) in [("h1", HERDR1), ("h2", HERDR2)] {
+        rig.act(&format!(
+            r#"{{"do":"fault","host":"{host}","kind":{{"slow_dial":60000}}}}"#
+        ));
+        let dial = || {
+            let (done, dialed) = std::sync::mpsc::channel();
+            let host = host.to_owned();
+            std::thread::spawn(move || {
+                let _ = done.send(Practice::connect(&host, kind).is_ok());
+            });
+            dialed
+        };
+        let held = dial();
+        rig.wait_did(host, "fault slow_dial");
+        assert!(held.try_recv().is_err(), "{host}");
+        rig.act(&format!(r#"{{"do":"let_go","host":"{host}"}}"#));
+        assert_eq!(held.recv_timeout(LIMIT), Ok(true), "{host}");
+        assert_eq!(dial().recv_timeout(LIMIT), Ok(true), "{host}");
+        let held = rig.events();
+        let held = hosts_record(&held, host).into_iter();
+        assert_eq!(held.filter(|did| *did == "fault slow_dial").count(), 1);
     }
 }

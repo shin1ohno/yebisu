@@ -119,6 +119,10 @@ pub(crate) struct Step {
     pub(super) at: Option<usize>,
     /// What a cycle asks for now.
     pub(super) round: Option<Round>,
+    /// Lines that stand only for a while, and the places that have a ring, in
+    /// hundredths of a point of the iPad's.
+    pub(super) hints: Vec<String>,
+    pub(super) rings: Vec<[i32; 4]>,
     pub(super) text: Option<String>,
     pub(super) claims: Vec<Claim>,
     pub(super) questions: Vec<Question>,
@@ -485,6 +489,11 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
     };
     // Before the owner's turn nothing is evidence, so nothing is shown as it.
     let judged = matches!(run.phase, Phase::Doing | Phase::Broken(_));
+    let hints = if run.phase == Phase::Doing {
+        run.session.hints()
+    } else {
+        Vec::new()
+    };
     let every: Vec<Question> = gesture
         .questions
         .iter()
@@ -527,6 +536,14 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         steps: gesture.steps.iter().map(|step| step.say.clone()).collect(),
         at: judged.then(|| run.session.step()).flatten(),
         round: judged.then(|| round(&run.session)).flatten(),
+        hints: {
+            let says = hints.iter().filter(|hint| !hint.say.is_empty());
+            says.map(|hint| hint.say.clone()).collect()
+        },
+        rings: {
+            let places = hints.iter().filter_map(|hint| run.painted(hint.at.as_ref()?));
+            places.map(hundredths).collect()
+        },
         text: gesture.text.clone(),
         claims,
         questions,
@@ -566,9 +583,18 @@ fn drawing(run: &Run, question: &catalog::Question) -> Option<Drawing> {
     let left = places.iter().map(|rect| rect.x).reduce(f32::min)?;
     let top = places.iter().map(|rect| rect.y).reduce(f32::min)?;
     let boxes = places.iter().map(|rect| {
-        [rect.x - left, rect.y - top, rect.w, rect.h].map(|side| (side * 100.).round() as i32)
+        hundredths(Rect {
+            x: rect.x - left,
+            y: rect.y - top,
+            ..*rect
+        })
     });
     Some(Drawing::Boxes(boxes.collect()))
+}
+
+/// A card is compared with the one before it, and nobody sees a finer difference.
+fn hundredths(rect: Rect) -> [i32; 4] {
+    [rect.x, rect.y, rect.w, rect.h].map(|side| (side * 100.).round() as i32)
 }
 
 fn claim_line(

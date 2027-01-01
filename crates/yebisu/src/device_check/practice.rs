@@ -29,7 +29,7 @@
 //! document reads, which the app repeats by itself, are left out.
 //!
 //! Acts (`Event::Host`) as they take effect: `focus_pane p2`, `popup`,
-//! `popup off`, `delay 800`, `refuse`, `drop`, `restore`, `restart`,
+//! `popup off`, `delay 800`, `let_go`, `refuse`, `drop`, `restore`, `restart`,
 //! `incompatible`, `incompatible off`, `report_keys`, `report_keys off`,
 //! `shell cat`, `print` (`print on p2` in a named pane), `indent 24`, `arrange`,
 //! `agent p1 working`, `fault burst`, and `open` at a gesture's start. One that
@@ -194,6 +194,7 @@ impl Practice {
         | Act::Delay { host, .. }
         | Act::Refuse { host }
         | Act::Drop { host }
+        | Act::LetGo { host }
         | Act::Restore { host }
         | Act::Restart { host }
         | Act::Incompatible { host, .. }

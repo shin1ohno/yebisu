@@ -86,6 +86,10 @@ impl Herdr1 {
                 self.orders.did("restore");
                 self.orders.up = true;
             }
+            Act::LetGo { .. } => {
+                self.orders.did("let_go");
+                self.orders.let_go();
+            }
             Act::Restart { .. } => {
                 self.orders.did("restart");
                 self.hang_up();

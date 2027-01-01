@@ -559,7 +559,7 @@ fn a_cycle_that_says_too_little_is_refused() {
         ("without a cycle", &|g| {
             g["cycle"] = json!(null);
         }),
-        ("one of the two", &|g| {
+        ("one of the three", &|g| {
             g["cycle"]["keys"] = json!([]);
         }),
         ("varies options or lists its states", &|g| {
@@ -597,4 +597,174 @@ fn a_chord_has_the_signs_of_the_setup_pages() {
     ] {
         assert_eq!(signs(chord), shown);
     }
+}
+
+/// The control does not answer: the owner says so, and it is yebisu's fault. Before the
+/// hand did anything it is nobody's.
+#[test]
+fn a_word_of_a_cycle_that_gives_nothing_has_failed() {
+    let gestures = json!([{"id": "g", "stage": "s", "title": "g", "steps": ["."], "seconds": 30,
+        "cycle": {"host": "h1", "asks": [
+            {"name": "compact", "say": "Compact", "hand": {"is": "touched", "phase": "ended"},
+                "done": {"is": "screen", "key": "chosen", "value": "compact"}},
+            {"name": "home", "say": "ホーム", "hand": {"is": "lifecycle", "phase": "background"},
+                "done": {"is": "lifecycle", "phase": "active"}}]},
+        "claims": [{"items": ["i/1"], "say": "x", "source": "hand", "checks": [
+            {"check": "in_round", "round": "compact", "checks": [
+                {"check": "seen", "what": {"is": "screen", "key": "chosen"}, "times": {"exactly": 1}}]}]}]}]);
+    let mut session = Session::new(catalog(gestures.clone()), 0);
+    turn(&mut session);
+    assert_eq!(
+        session.asked_round().map(|asked| asked.sign).as_deref(),
+        Some("Compact")
+    );
+    session.nothing_happened(session.ms() + 10);
+    assert_eq!(verdict(&session), Verdict::Pending, "nobody touched it");
+    feed(&mut session, tape().tap());
+    session.nothing_happened(session.ms() + 10);
+    assert!(
+        matches!(verdict(&session), Verdict::Fail { .. }),
+        "{:?}",
+        verdict(&session)
+    );
+    // A right app, and the last word is no control.
+    let mut session = Session::new(catalog(gestures), 0);
+    turn(&mut session);
+    feed(
+        &mut session,
+        tape().tap().screen("chosen", json!("compact")),
+    );
+    drop(session.due(session.ms() + 300));
+    turn(&mut session);
+    assert_eq!(
+        session.asked_round().map(|asked| asked.sign).as_deref(),
+        Some("ホーム")
+    );
+    assert_eq!(session.standing(), Standing::Settled);
+}
+
+#[test]
+fn a_hint_stands_only_while_it_is_needed() {
+    let gestures = json!([{"id": "g", "stage": "s", "title": "g", "steps": ["."], "seconds": 5,
+        "hints": [
+            {"say": "Paste を選びます。", "when": {"is": "lifecycle", "phase": "active"},
+                "until": {"is": "menu", "name": "edit", "picked": "paste"}},
+            {"at": "link_card.open"}],
+        "claims": [{"items": ["i/1"], "say": "x", "source": "hand", "checks": [receives("a")]}]}]);
+    let mut session = Session::new(catalog(gestures), 0);
+    let count = |session: &Session| session.hints().len();
+    assert_eq!(count(&session), 1, "the ring stands all the time");
+    feed(
+        &mut session,
+        tape().lifecycle(yebisu_check::event::Phase::Active),
+    );
+    assert_eq!(count(&session), 2);
+    feed(
+        &mut session,
+        tape().add(Event::Menu {
+            name: "edit".into(),
+            items: Vec::new(),
+            id: None,
+            picked: Some("paste".into()),
+            ended: None,
+        }),
+    );
+    assert_eq!(count(&session), 1);
+}
+
+/// Each attempt has a word of its own, in what the card says, what the app does and what
+/// the claims ask for.
+#[test]
+fn a_word_changes_with_the_attempt() {
+    let gesture = |words: Value| {
+        json!([{"id": "g", "stage": "s", "title": "g", "steps": ["{word} と打つ"], "text": "{word}",
+            "seconds": 5, "words": words, "prepare": [{"do": "copy_text", "text": "{word}"}],
+            "claims": [{"items": ["i/1"], "say": "x", "source": "hand", "checks": [receives("{word}")]}]}])
+    };
+    let mut session = Session::new(catalog(gesture(json!(["ka", "ki"]))), 0);
+    let text = |session: &Session| session.gesture().and_then(|one| one.text.clone());
+    assert_eq!(text(&session).as_deref(), Some("ka"));
+    feed(&mut session, tape().wait(100).types("ki"));
+    assert!(matches!(verdict(&session), Verdict::Fail { .. }));
+    session.again();
+    assert_eq!(text(&session).as_deref(), Some("ki"));
+    let mut session = reopened(session);
+    assert_eq!(text(&session).as_deref(), Some("ki"));
+    feed(&mut session, tape().wait(100).types("ki"));
+    assert_eq!(verdict(&session), Verdict::Pass);
+    session.again();
+    assert_eq!(text(&session).as_deref(), Some("ka"), "it begins anew");
+    assert!(
+        parse(gesture(json!([]))).is_err(),
+        "a word that is not there"
+    );
+    assert!(parse(gesture(json!(["a\"b"]))).is_err());
+}
+
+/// The second gesture counts only where the first could not decide.
+#[test]
+fn a_gesture_can_stand_for_another() {
+    let gesture = |id: &str, instead: Value| {
+        json!({"id": id, "stage": "s", "title": "g", "steps": ["."], "seconds": 5, "claims": [
+            {"items": ["i/1"], "say": "x", "source": "hand", "instead_of": instead, "checks": [receives("a")]}]})
+    };
+    // The one that stands in may come first.
+    let gestures = json!([
+        gesture("second", json!("first")),
+        gesture("first", json!(null))
+    ]);
+    let play = |second: &str, first: &str| {
+        let mut session = Session::new(catalog(gestures.clone()), 0);
+        for typed in [second, first] {
+            if !typed.is_empty() {
+                feed(&mut session, tape().wait(100).types(typed));
+            }
+            session.close(None);
+        }
+        items(session.results())[0].status
+    };
+    for (second, first, status) in [
+        ("a", "", Status::Pass),
+        ("b", "", Status::Fail),
+        ("", "a", Status::Pass),
+        ("b", "a", Status::Pass),
+        ("a", "b", Status::Fail),
+        ("", "", Status::NotObserved),
+    ] {
+        assert_eq!(play(second, first), status, "{second:?} {first:?}");
+    }
+    let strange = json!([gesture("second", json!("other"))]);
+    assert!(parse(strange).is_err());
+}
+
+/// A host that keeps its dial waiting until the hand did something: silence is not
+/// yebisu's until then, and is after it.
+#[test]
+fn yebisu_owes_nothing_while_a_host_holds_its_dial_back() {
+    let gestures = |lets_go: bool| {
+        let cues = json!([{"when": {"is": "key", "chord": "c", "phase": "up"},
+            "act": {"do": "let_go", "host": "h1"}}]);
+        json!([{"id": "g", "stage": "s", "title": "g", "steps": ["."], "seconds": 5,
+            "prepare": [{"do": "fault", "host": "h1", "kind": {"slow_dial": 60000}}],
+            "cues": if lets_go { cues } else { json!([]) },
+            "claims": [{"items": ["i/1"], "say": "x", "source": "hand",
+                "only_if": [{"check": "seen", "what": {"is": "touched"}, "times": {"at_least": 1}}],
+                "checks": [{"check": "seen", "what": {"is": "link", "state": "connected"},
+                    "times": {"at_least": 1}}]}]}])
+    };
+    assert!(
+        parse(gestures(false)).is_err(),
+        "a right app would look dead"
+    );
+    let mut session = Session::new(catalog(gestures(true)), 0);
+    feed(&mut session, tape().tap().host("fault slow_dial"));
+    drop(session.due(session.ms() + 30_000));
+    assert_eq!(verdict(&session), Verdict::Pending);
+    feed(&mut session, tape().up("c").host("let_go"));
+    drop(session.due(session.ms() + 5_000));
+    assert!(
+        matches!(verdict(&session), Verdict::Fail { .. }),
+        "{:?}",
+        verdict(&session)
+    );
 }

@@ -320,3 +320,35 @@ fn the_sample_is_drawn_on_the_card(cx: &mut TestAppContext) {
     assert!(sample.left() >= card.left() && sample.right() <= card.right());
     assert!(sample.size.height >= px(64.));
 }
+
+/// A line that stands only for a while is on the card and on the strip, and the ring
+/// lies where the part was painted last, also when it is gone. A finger goes through it.
+#[gpui::test]
+fn a_hint_has_a_line_and_a_ring(cx: &mut TestAppContext) {
+    let bench = Bench::new("view-hint");
+    let mut gesture = steps();
+    gesture["hints"] = json!([
+        {"say": "元のメニューの Paste を選びます。", "when": {"is": "key", "chord": "escape", "phase": "up"}},
+        {"at": "link_card.open", "when": {"is": "key", "chord": "escape", "phase": "up"}}]);
+    let (view, cx, _wire) = begun(&bench, gesture, cx);
+    let place = Rect {
+        x: 300.,
+        y: 120.,
+        w: 160.,
+        h: 44.,
+    };
+    drawn("link_card.open", Some(place));
+    drawn("link_card.open", None);
+    draw(&view, cx);
+    assert!(cx.debug_bounds("device-check-ring").is_none());
+    key("escape");
+    draw(&view, cx);
+    let ring = bounds(cx, "device-check-ring");
+    assert_eq!(ring.center(), point(px(380.), px(142.)));
+    assert!(ring.size.width > px(160.));
+    let says = view.update(cx, |this, _| match &this.device_check.card {
+        Some(Card::Step(step)) => next(step),
+        other => panic!("{other:?}"),
+    });
+    assert!(matches!(says, Some(Next::Say(says)) if says.contains("元のメニュー")));
+}

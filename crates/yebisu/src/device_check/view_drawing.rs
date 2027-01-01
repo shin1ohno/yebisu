@@ -97,6 +97,25 @@ pub(super) fn marks(app: &Smoke, [from, to]: [(u16, u16); 2]) -> Vec<AnyElement>
 }
 const MARK: f32 = 24.;
 
+/// A ring around a part that the hand has to find, or the place where it was. A finger
+/// goes through it, as through the marks.
+pub(super) fn ring(app: &Smoke, place: [i32; 4]) -> AnyElement {
+    const AIR: f32 = 4.;
+    // The record counts in the iPad's points, this view in the app's.
+    let [x, y, w, h] = place.map(|side| side as f32 / 100. / app.text_scale.in_force);
+    div()
+        .debug_selector(|| "device-check-ring".into())
+        .absolute()
+        .left(px(x - AIR))
+        .top(px(y - AIR))
+        .w(px(w + 2. * AIR))
+        .h(px(h + 2. * AIR))
+        .rounded(px(radius::CONTROL + AIR))
+        .border_3()
+        .border_color(rgb(color::ACCENT))
+        .into_any_element()
+}
+
 pub(super) fn drawing(app: &Smoke, drawing: &Drawing) -> AnyElement {
     match drawing {
         Drawing::Sample => sample(app),

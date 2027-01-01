@@ -62,6 +62,7 @@ impl Check {
             Self::Faster { what, across } => course::faster(seen, what, across),
             Self::PanesResized { across, gone } => panes::resized(seen, across, gone.as_deref()),
             Self::OnCells { part, text, given } => panes::on_cells(seen, part, text, given),
+            Self::Aims { on, method } => state::aims(seen, on, method),
             Self::ImageOfTheScreen => shape::image_of_the_screen(seen),
             Self::JoinedEmoji { fact, given } => shape::joined_emoji(seen, fact, given),
             Self::Arrives { what, min, chord } => {

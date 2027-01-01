@@ -1,7 +1,7 @@
 //! What links gestures: one that goes on where another ended, what one keeps for
 //! another, and the rounds of a cycle with the claims about them.
 use super::super::{
-    Catalog, Claim, Gesture, Keep, Keepable,
+    Catalog, Claim, Gesture, Keep, Keepable, WORD,
     cycle::{Cycle, Round, holds},
 };
 use crate::{
@@ -50,6 +50,17 @@ impl Catalog {
                     return refuse(gesture, "goes on alone: nobody would see a break");
                 }
             }
+            gesture.validate_words()?;
+            if gesture
+                .hints
+                .iter()
+                .any(|hint| hint.say.is_empty() && hint.at.is_none())
+            {
+                return refuse(gesture, "has a hint that says and shows nothing");
+            }
+            for claim in &gesture.claims {
+                self.validate_instead(gesture, claim)?;
+            }
             gesture.validate_keeps()?;
             for claim in &gesture.claims {
                 gesture.validate_kept(claim, before)?;
@@ -64,7 +75,49 @@ impl Catalog {
     }
 }
 
+impl Catalog {
+    /// Both gestures ask for the items, and only one of them stands for the other.
+    fn validate_instead(&self, gesture: &Gesture, claim: &Claim) -> Result<()> {
+        let Some(first) = &claim.instead_of else {
+            return Ok(());
+        };
+        let asked = |item: &String| {
+            let mut gestures = self.gestures.iter().filter(|one| one.id == *first);
+            gestures.any(|one| {
+                let mut claims = one.claims.iter();
+                claims.any(|claim| claim.instead_of.is_none() && claim.items.contains(item))
+            })
+        };
+        if let Some(item) = claim.items.iter().find(|item| !asked(item)) {
+            return refuse(
+                gesture,
+                format!("stands for {first}, which does not ask for {item}"),
+            );
+        }
+        Ok(())
+    }
+}
+
 impl Gesture {
+    /// A word goes into JSON as it is.
+    fn validate_words(&self) -> Result<()> {
+        let text = serde_json::to_string(self)?;
+        let plain = |word: &String| !word.is_empty() && !word.contains(['"', '\\', '{']);
+        if text.contains(WORD) == self.words.is_empty() {
+            return refuse(
+                self,
+                "has words that nothing uses, or uses one that it has not",
+            );
+        }
+        if !self.words.iter().all(plain) {
+            return refuse(self, "has a word with a sign that JSON keeps to itself");
+        }
+        if !self.words.is_empty() && self.in_attempt(1).is_none() {
+            return refuse(self, "is no gesture any more with its word");
+        }
+        Ok(())
+    }
+
     fn every_check(&self) -> impl Iterator<Item = &Check> {
         self.claims.iter().flat_map(Claim::every_check)
     }
@@ -132,8 +185,16 @@ impl Gesture {
     }
 
     fn validate_cycle(&self, cycle: &Cycle) -> Result<()> {
-        if cycle.keys.is_empty() == cycle.targets.is_empty() {
-            return refuse(self, "a cycle has keys or texts to select, one of the two");
+        let kinds = [
+            cycle.keys.is_empty(),
+            cycle.targets.is_empty(),
+            cycle.asks.is_empty(),
+        ];
+        if kinds.iter().filter(|none| !**none).count() != 1 {
+            return refuse(
+                self,
+                "a cycle has keys, texts to select or words, one of the three",
+            );
         }
         if !cycle.vary.is_empty() && !cycle.states.is_empty() {
             return refuse(self, "a cycle varies options or lists its states");
@@ -177,14 +238,14 @@ impl Gesture {
                             .is_none_or(|one| chord(one) == chord(&key.press))
                             && holds(state, within)
                     }
-                    Round::Select(_) => false,
+                    Round::Select(_) | Round::Do(_) => false,
                 })
             };
             let there = match check {
                 Check::KeyCycle { press, within } => about(press, within),
-                Check::InRound { round, .. } => {
-                    cycle.targets.iter().any(|target| target.name == *round)
-                }
+                Check::InRound { round, .. } => rounds
+                    .iter()
+                    .any(|one| !matches!(one, Round::Press(..)) && one.name() == round),
                 _ => true,
             };
             if !there {

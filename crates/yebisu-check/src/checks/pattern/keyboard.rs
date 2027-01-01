@@ -12,6 +12,7 @@ pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
         wide,
         raised_over,
         raised_up_to,
+        high,
         ..
     } = pattern
     else {
@@ -36,6 +37,9 @@ pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
         let Event::Keyboard { frame, .. } = &event.event else {
             continue;
         };
+        if high.is_some_and(|high| frame.h < high) {
+            continue;
+        }
         let there = match window {
             _ if !about_its_place => true,
             Some((width, height)) if !frame.is_empty() => {

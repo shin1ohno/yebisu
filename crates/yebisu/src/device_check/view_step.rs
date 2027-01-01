@@ -181,6 +181,12 @@ pub(super) fn step_card(
         .children(wrong.into_iter().map(claim_line))
         .children(needs_line(&step.needs))
         .children(step.round.as_ref().map(drawing::round))
+        .children(step.hints.iter().map(|line| {
+            div()
+                .font_weight(weight::MEDIUM)
+                .text_color(rgb(color::ACCENT))
+                .child(line.clone())
+        }))
         .child(
             column()
                 .gap(px(metric::INLINE_GAP))
