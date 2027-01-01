@@ -41,7 +41,7 @@ pub struct Turned {
 impl Session {
     /// The cycle's next move. `arranged`: everything it asked for before is done.
     pub fn turn_cycle(&mut self, arranged: bool, ms: u64) -> Turned {
-        self.ms = self.ms.max(ms);
+        self.clock(ms);
         let mut turned = Turned::default();
         let Some(gesture) = self.gesture() else {
             return turned;
@@ -84,7 +84,9 @@ impl Session {
             // The app was started again between two rounds.
             Some((step, true)) => self.next_round(cycle, Some(step)),
             Some((step, false)) => {
-                let over = windows(&seen, cycle).pop().is_some_and(|last| last.through);
+                let over = windows(&seen, cycle)
+                    .last()
+                    .is_some_and(|last| last.through);
                 if !over {
                     return turned;
                 }
@@ -264,7 +266,7 @@ impl Session {
 
 fn state_of(round: &Round<'_>) -> State {
     match round {
-        Round::Press(_, state) => state.clone(),
+        Round::Press(_, state) => State::clone(state),
         Round::Select(_) | Round::Do(_) => State::new(),
     }
 }

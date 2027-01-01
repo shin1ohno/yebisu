@@ -14,7 +14,7 @@ use crate::{
     },
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 /// A repeat that left before the release may still arrive this long after it.
 const IN_FLIGHT_MS: u64 = 250;
@@ -45,6 +45,23 @@ pub(crate) struct Window {
     reached: bool,
     /// The app may go on to the next round.
     pub(crate) through: bool,
+}
+
+/// The windows of a record as it stood once. Every claim of a cycle asks for them, and
+/// a long one has hundreds.
+#[derive(Debug)]
+pub(crate) struct Told {
+    of: (usize, usize, u64),
+    windows: Vec<Window>,
+}
+
+impl Told {
+    pub(crate) fn new(seen: &Seen<'_>, cycle: &Cycle) -> Self {
+        Self {
+            of: seen.stands_at(),
+            windows: every(seen, cycle),
+        }
+    }
 }
 
 /// One press of a hardware key with what followed it.
@@ -131,7 +148,14 @@ pub(crate) fn missing(seen: &Seen<'_>, cycle: &Cycle, state: &State) -> State {
 }
 
 /// Every time the card asked, in order.
-pub(crate) fn windows(seen: &Seen<'_>, cycle: &Cycle) -> Vec<Window> {
+pub(crate) fn windows<'a>(seen: &Seen<'a>, cycle: &Cycle) -> Cow<'a, [Window]> {
+    match seen.told() {
+        Some(told) if told.of == seen.stands_at() => Cow::Borrowed(&told.windows),
+        _ => Cow::Owned(every(seen, cycle)),
+    }
+}
+
+fn every(seen: &Seen<'_>, cycle: &Cycle) -> Vec<Window> {
     let rounds = cycle.rounds();
     let asked: Vec<(usize, usize)> = seen
         .events
@@ -701,7 +725,8 @@ pub(super) fn lack(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Lack {
 fn reached<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
     let cycle = seen.cycle()?;
     let rounds = cycle.rounds();
-    let last = windows(seen, cycle).pop()?;
+    let windows = windows(seen, cycle);
+    let last = windows.last()?;
     let named = rounds.get(last.step)?.name() == name;
     (named && last.reached).then(|| seen.part(last.from, last.to))
 }
@@ -749,7 +774,7 @@ pub(super) fn notes(seen: &Seen<'_>) -> Option<Value> {
     let rounds = cycle.rounds();
     let presses = presses(seen, cycle, &rounds);
     let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for window in windows(seen, cycle) {
+    for window in windows(seen, cycle).iter() {
         let Some(Round::Press(key, _)) = rounds.get(window.step) else {
             continue;
         };
