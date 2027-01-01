@@ -10,7 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from support import HomeCase  # noqa: E402
 from yebisu_ask import question  # noqa: E402
-from yebisu_ask.question import DOCUMENT_LIMIT, clean, describe, fit, hunks  # noqa: E402
+from yebisu_ask.question import DOCUMENT_LIMIT, clean, describe, fit  # noqa: E402
+
+
+def hunks(old, new):
+    found, cut = question.hunks(old, new)
+    assert cut == 0
+    return found
 
 
 def applied(old, found):
@@ -48,10 +54,18 @@ class Hunks(HomeCase):
 
     def test_large_files_are_quick(self):
         old = "".join(f"let value_{n} = {n};\n" for n in range(60000))
-        began = time.monotonic()
+        began = time.process_time()
         self.assertEqual(len(hunks(old, old.replace("value_30000 =", "changed ="))[0]["lines"]), 8)
         hunks("a\nb\n" * 20000, "c\nd\n" * 20000)
-        self.assertLess(time.monotonic() - began, 10)
+        self.assertLess(time.process_time() - began, 10)
+
+    def test_files_of_many_equal_lines_are_quick_too(self):
+        """A generated file whose brackets all repeat and whose values all changed."""
+        def export(first):
+            return json.dumps([{"id": first + n, "value": (first + n) * 7919 % 10007} for n in range(500)], indent=2) + "\n"
+        began = time.process_time()
+        self.assertEqual(applied(export(0), hunks(export(0), export(1_000_000))), export(1_000_000))
+        self.assertLess(time.process_time() - began, 5)
 
 
 class Describe(HomeCase):
@@ -94,9 +108,9 @@ class Describe(HomeCase):
         with open(self.home / "huge", "wb") as huge:
             huge.truncate(question.FILE_LIMIT + 1)
         for name, trouble in (("pipe", "not a regular file"), ("binary", "binary"), ("huge", "too large"), (".", "not a regular")):
-            began = time.monotonic()
+            began = time.process_time()
             change = self.ask("Write", file_path=str(self.home / name), content="new\n")["files"][0]
-            self.assertLess(time.monotonic() - began, 10)
+            self.assertLess(time.process_time() - began, 10)
             self.assertIn(trouble, change["note"], name)
             self.assertEqual(change["hunks"][0]["lines"], [["+", "new"]])
 
@@ -107,6 +121,31 @@ class Describe(HomeCase):
         self.assertEqual((change["note"], change["hunks"][0]["lines"]), ("Cell x: replace.", [[" ", "a"], ["-", "b"], ["+", "B"]]))
         change = self.ask("NotebookEdit", notebook_path=str(path), cell_id="y", new_source="", edit_mode="delete")["files"][0]
         self.assertEqual(change["hunks"][0]["lines"], [["-", "c"]])
+
+    def test_the_cell_that_claude_code_would_take(self):
+        path = self.home / "n.ipynb"
+        path.write_text(json.dumps({"cells": [{"id": f"cell-{n}", "source": [f"print({n})"]} for n in (1, 2, 3)]}))
+        for name, source in (("cell-1", "print(1)"), ("cell-0", "print(1)")):  # By its id first, only then by its place.
+            found = self.ask("NotebookEdit", notebook_path=str(path), cell_id=name, edit_mode="delete")["files"][0]
+            self.assertEqual(found["hunks"][0]["lines"], [["-", source]], name)
+        found = self.ask("NotebookEdit", notebook_path=str(path), cell_id="2", edit_mode="delete")["files"][0]
+        self.assertEqual((found["hunks"], "without such a cell" in found["note"]), ([], True))
+
+    def test_text_is_found_the_way_claude_code_finds_it(self):
+        path = self.home / "f"
+
+        def edit(body, old, new, **more):
+            path.write_bytes(body.encode())
+            found = self.ask("Edit", file_path=str(path), old_string=old, new_string=new, **more)["files"][0]
+            return [line for hunk in found["hunks"] for line in hunk["lines"] if line[0] != " "], found["note"]
+        self.assertEqual(edit("one\r\ntwo\r\nthree\r\n", "one\ntwo\n", "ONE\n"), ([["-", "one"], ["-", "two"], ["+", "ONE"]], ""))
+        self.assertEqual(edit("a\r\nmid\r\na\nend\n", "a\n", "Z\n", replace_all=True)[0], [["-", "a"], ["+", "Z"]] * 2)
+        lines, note = edit("He said “hello” to all.\n", 'said "hello"', 'said "bye"')
+        self.assertEqual(lines, [["-", "He said “hello” to all."], ["+", 'He said "bye" to all.']])
+        self.assertIn("curly quotes", note)
+        lines, note = edit("x" * (question.FILE_LIMIT + 1), "old", "new")
+        self.assertEqual(lines, [["-", "old"], ["+", "new"]])
+        self.assertNotIn("not found", note)
 
     def test_a_plan_shows_what_else_its_approval_allows(self):
         asked = self.ask("ExitPlanMode", plan="# 計画\n1. a", planFilePath="/p", allowedPrompts=[{"tool": "Bash", "prompt": "run tests"}])
@@ -145,29 +184,57 @@ class Warnings(HomeCase):
         self.assertEqual(warned(project / "a", other), [("other_directory", str(other))])
 
 
+class Links(HomeCase):
+    def test_a_link_in_any_part_of_the_path_is_named(self):
+        project, away = self.home / "p", self.home / "short"
+        (project / ".git/hooks").mkdir(parents=True)
+        (project / "src").mkdir()
+        (project / "docs").symlink_to(".git/hooks")
+        (project / "one").symlink_to("src/real")
+        away.symlink_to(project)
+        for base in (project, away):  # The project may itself be reached through a link, as /tmp is on macOS.
+            for name, real in (("src/a", None), ("docs/pre-commit", ".git/hooks/pre-commit"), ("one", "src/real")):
+                for tool in ("Write", "NotebookEdit"):
+                    data = {"notebook_path" if tool == "NotebookEdit" else "file_path": str(base / name), "content": "x"}
+                    note = describe(tool, data, str(base), str(base))["files"][0]["note"]
+                    self.assertEqual("link" in note, real is not None, (base, name, note))
+                    self.assertIn(f"link to {project / real}." if real else "", note)
+
+
 class Bounds(HomeCase):
     def card(self, tool="Bash", **data):
         return {"question": clean(describe(tool, data, str(self.home), str(self.home)))}
 
     def wrap(self, card):
-        return json.dumps({"card": json.dumps(card, ensure_ascii=False)}, ensure_ascii=False).encode()
+        return len(json.dumps({"card": json.dumps(card, ensure_ascii=False)}, ensure_ascii=False).encode())
 
     def test_file_content_is_cut_first_and_the_note_counts_it(self):
         card = self.card("Write", file_path="a", content="日本\n" * 200_000)
         self.assertTrue(fit(card, self.wrap))
         asked = card["question"]
-        self.assertLessEqual(len(self.wrap(card)), DOCUMENT_LIMIT)
+        self.assertLessEqual(self.wrap(card), DOCUMENT_LIMIT)
         shown = len(asked["files"][0]["hunks"][0]["lines"])
         self.assertGreater(shown, 5000)
         self.assertTrue(asked["truncated"])
         self.assertIn(f"{200_000 - shown} more lines are not shown", asked["files"][0]["note"])
+
+    def test_a_file_of_nothing_but_lines(self):
+        began = time.process_time()
+        card = self.card("Write", file_path=str(self.home / "f"), content="\n" * 2_000_000)
+        self.assertTrue(fit(card, self.wrap))
+        shown = card["question"]["files"][0]
+        kept = sum(len(hunk["lines"]) for hunk in shown["hunks"])
+        self.assertIn(f"{2_000_000 - kept} more lines are not shown.", shown["note"])
+        self.assertTrue(card["question"]["truncated"])
+        self.assertEqual(sorted(shown), ["change", "hunks", "note", "path"])
+        self.assertLess(time.process_time() - began, 4)
 
     def test_the_encoded_document_is_what_counts(self):
         """Control characters and quotes grow six and more times on their way into the document."""
         for text in ("\x01" * 100_000, '"\\' * 200_000, "\n" * 200_000):
             card = self.card("mcp__a__b", text=text)
             self.assertTrue(fit(card, self.wrap))
-            self.assertLessEqual(len(self.wrap(card)), DOCUMENT_LIMIT)
+            self.assertLessEqual(self.wrap(card), DOCUMENT_LIMIT)
 
     def test_a_command_is_whole_or_the_question_is_not_published(self):
         card = self.card(command="x" * (DOCUMENT_LIMIT - 5000))

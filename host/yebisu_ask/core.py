@@ -8,41 +8,45 @@ import json
 import os
 import re
 import select
-import shutil
 import socket
 import subprocess
 import time
 
-from .files import CoreError
+from .files import CoreError, programs
 
 PATHS = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 
-def default_socket():
-    """Where the `default` session listens, by the rules yebisu uses to find it (discover.py)."""
+def places():
+    """(runtime folder or None, state folder, configuration folder) of herdr-core. A terminal's socket shows which ones
+    its core uses, where the agent's environment may name others. Elsewhere yebisu's rules hold (discover.py)."""
     home = os.path.expanduser("~")
+    state, settings = os.path.join(home, ".local", "state"), os.path.join(home, ".config")
+    beside, name = os.path.split(os.environ.get("HC_TERMINAL_SOCKET") or "")
+    above, last = os.path.split(beside)
+    if name == last + ".sock" and os.path.basename(above) == "herdr-core":  # STATE/herdr-core/NAME/NAME.sock
+        return None, os.path.dirname(above), settings
+    if last == "herdr-core" and os.path.isdir(above):  # RUNTIME/herdr-core/NAME.sock
+        return above, state, settings
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return (runtime if os.path.isdir(runtime) else None, os.environ.get("XDG_STATE_HOME") or state,
+            os.environ.get("XDG_CONFIG_HOME") or settings)
+
+
+def default_socket():
+    """Where the `default` session listens."""
+    runtime, state, settings = places()
     try:
-        with open(os.path.join(home, ".config", "herdr-core", "config.toml"), encoding="utf-8") as source:
+        with open(os.path.join(settings, "herdr-core", "config.toml"), encoding="utf-8") as source:
             top = re.split(r"(?m)^\s*\[", source.read())[0]
         given = re.search(r"""(?m)^\s*socket\s*=\s*(["'])(.+?)\1\s*(?:#.*)?$""", top)
         if given:
             return given.group(2)
     except (OSError, UnicodeDecodeError):
         pass
-    runtime = runtime_dir()
     if runtime:
         return os.path.join(runtime, "herdr-core", "default.sock")
-    return os.path.join(home, ".local", "state", "herdr-core", "default", "default.sock")
-
-
-def runtime_dir():
-    """The runtime folder of the core that runs this terminal, else this user's own."""
-    beside = os.path.dirname(os.environ.get("HC_TERMINAL_SOCKET") or "")
-    if os.path.basename(beside) == "herdr-core" and os.path.isdir(os.path.dirname(beside)):
-        found = os.path.dirname(beside)
-        return None if found == os.path.join(os.path.expanduser("~"), ".local", "state") else found
-    given = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return given if os.path.isdir(given) else None
+    return os.path.join(state, "herdr-core", "default", "default.sock")
 
 
 def start_default(seconds):
@@ -50,15 +54,16 @@ def start_default(seconds):
     home = os.path.expanduser("~")
     env = {"HOME": home, "PATH": PATHS}
     env.update({name: os.environ[name] for name in ("USER", "SHELL", "LANG") if os.environ.get(name)})
-    if runtime_dir():
-        env["XDG_RUNTIME_DIR"] = runtime_dir()
-    folders = os.environ.get("PATH", "").split(os.pathsep) + [
-        os.path.join(home, ".local", "bin"), os.path.join(home, ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
-    found = next((p for name in ("hc", "herdr-core") for p in [shutil.which(name, path=os.pathsep.join(folders))] if p), None)
-    if found is None:
+    runtime, state, _ = places()
+    if runtime:
+        env["XDG_RUNTIME_DIR"] = runtime
+    if state != os.path.join(home, ".local", "state"):
+        env["XDG_STATE_HOME"] = state
+    found = (programs("hc") + programs("herdr-core"))[:1]
+    if not found:
         raise CoreError("no hc")
     try:
-        subprocess.run([found, "connect", "--session", "default"], env=env, cwd=home, stdin=subprocess.DEVNULL,
+        subprocess.run([*found, "connect", "--session", "default"], env=env, cwd=home, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, timeout=seconds)
     except (OSError, subprocess.SubprocessError) as error:
         raise CoreError("not started") from error

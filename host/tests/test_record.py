@@ -37,8 +37,8 @@ class RecordCase(HomeCase):
         self.add(seconds, type="user", message={"content": [
             {"type": "tool_result", "tool_use_id": identity, "content": text, "is_error": error}]}, **more)
 
-    def follow(self, tool="Bash", data=None):
-        record = Record(str(self.path), tool, data or {"command": "touch x"}, self.now)
+    def follow(self, tool="Bash", data=None, helper=None):
+        record = Record(str(self.path), tool, data or {"command": "touch x"}, self.now, helper, str(self.home))
         record.poll()
         return record
 
@@ -57,6 +57,74 @@ class RecordCase(HomeCase):
         self.use(name="ExitPlanMode", data={"other": 1})
         self.use(name="ExitPlanMode", data={}, identity="u2")
         self.assertEqual(self.follow("ExitPlanMode", {"plan": "p"}).matching(), ["u2"])
+
+    def test_the_path_and_the_letters_as_the_model_wrote_them(self):
+        there = str(self.home)
+        for given, seen in (("rel.txt", f"{there}/rel.txt"), ("~/t.txt", f"{there}/t.txt"), (" /etc/x ", "/etc/x"),
+                            (f"{there}/か\u3099.txt", f"{there}/が.txt")):
+            self.path.write_text("")
+            self.use(name="Write", data={"file_path": given, "content": "x"})
+            self.use(name="Write", data={"file_path": f"{there}/other", "content": "x"}, identity="u2")
+            self.assertEqual(self.follow("Write", {"file_path": seen, "content": "x"}).matching(), ["u1"], given)
+
+    def test_defaults_that_only_the_hook_sees(self):
+        ask = {"question": "A?", "options": [{"label": "x"}, {"label": "y"}]}
+        self.use(name="AskUserQuestion", data={"questions": [ask]})
+        self.use(name="AskUserQuestion", data={"questions": [dict(ask, question="B?")]}, identity="u2")
+        self.assertEqual(self.follow("AskUserQuestion", {"questions": [dict(ask, multiSelect=False)]}).matching(), ["u1"])
+
+    def test_an_input_that_another_hook_rewrote(self):
+        """Then every waiting call of the tool stands for the question: it closes late, never early."""
+        self.use(-60, "old", data={"command": "before"})
+        self.result(-50, "done", "old")
+        self.use(identity="u1", data={"command": "one"})
+        self.use(identity="u2", data={"command": "two"})
+        self.use(5, identity="later", data={"command": "three"})
+        record = self.follow(data={"command": "wrapped one"})
+        self.assertEqual(record.matching(), ["u1", "u2"])
+        self.add(1, type="call-started", toolUseId="u2")
+        record.poll()
+        self.assertFalse(record.closed())
+        self.add(2, type="call-started", toolUseId="u1")
+        record.poll()
+        self.assertTrue(record.closed())
+
+    def test_an_agent_of_a_workflow_has_a_record_of_its_own(self):
+        main, folder = self.path, self.home / "session/subagents/workflows/wf_1"
+        self.use(identity="main")
+        self.add(1, type="call-started", toolUseId="main")
+        record = self.follow(helper="a1")
+        self.assertEqual((record.asked, record.closed()), ({}, False), "the main agent's calls are not this agent's")
+        folder.mkdir(parents=True)
+        self.path = folder / "agent-a1.jsonl"
+        self.use(identity="own")
+        self.path = main
+        record = self.follow(helper="a1")
+        self.assertEqual((record.matching(), record.closed()), (["own"], False))
+
+    def test_the_call_is_found_behind_large_results(self):
+        self.add(-3, type="assistant", message={"content": [{"type": "text", "text": "Look."}]})
+        self.use(-2)
+        for number in range(2):
+            self.result(-1, "x" * TAIL, f"image-{number}")
+        record = self.follow()
+        self.assertEqual((record.matching(), record.said), (["u1"], "Look."))
+        self.add(1, type="call-started", toolUseId="u1")
+        record.poll()
+        self.assertTrue(record.closed())
+
+    def test_a_line_too_deep_to_read_is_left_out(self):
+        self.path.write_text('{"type":"user","deep":' + "[" * 100_000 + "]" * 100_000 + "}\n")
+        self.use()
+        self.assertEqual(self.follow().matching(), ["u1"])
+
+    def test_a_lasting_yes_was_used_only_if_the_hooks_row_says_so(self):
+        for facts, said in (((), None), (("started",), None), (("started", "done"), "superseded"), (("started", "allow", "done"), "applied")):
+            record = Record("", "Bash", {}, self.now)
+            record.asked["u1"] = self.now - 1
+            for fact in facts:
+                record.fact("u1", fact, self.now + 1)
+            self.assertEqual(record.verdict("allow", [], self.now, lasting=True), said, facts)
 
     def test_a_later_identical_call_is_another_request(self):
         self.use()
@@ -88,6 +156,25 @@ class RecordCase(HomeCase):
         self.use(identity="u2")
         self.result(1, NO, "u2", error=True, toolDenialKind="interrupted")
         self.assertFalse(self.follow().closed())
+
+    def test_a_call_cut_off_with_an_earlier_session_does_not_keep_the_question_open(self):
+        """The same command was waiting when the session was killed; it was resumed and asks again."""
+        def message(identity):
+            return {"id": identity, "content": [{"type": "tool_use", "id": f"call-{identity}", "name": "Bash", "input": {"command": "touch x"}}]}
+        for repaired in (False, True):
+            self.path.write_text("")
+            self.add(-60, type="assistant", message=message("m1"))
+            if repaired:
+                self.result(-50, "[Tool call interrupted: ...]", "call-m1", error=True, toolDenialKind="interrupted")
+            self.add(-0.1, type="assistant", message=message("m2"))
+            record = self.follow()
+            self.assertEqual(record.waiting(), ["call-m2"], repaired)
+            self.add(1, type="assistant", message={"id": "m3", "content": [{"type": "text", "text": "a second terminal"}]})
+            record.poll()
+            self.assertFalse(record.closed())
+            self.add(2, type="call-started", toolUseId="call-m2")
+            record.poll()
+            self.assertTrue(record.closed())
 
     def verdict(self, behavior, words, *facts):
         self.path.write_text("")

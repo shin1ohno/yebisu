@@ -5,7 +5,6 @@ word, prints it and ends. The keeper is a daemon of its own: it owns the slot,
 notices when the hook or its agent is gone, and reports what became of the answer.
 """
 
-import hashlib
 import json
 import os
 import re
@@ -14,29 +13,25 @@ import signal
 import sys
 import time
 
-from .choices import Choices, Refused, dialog, takes_lasting
+from .choices import Choices, dialog
 from .core import Core, default_core
+from .deck import Deck, Ended, Published
 from .files import CoreError, agent_process, foreground_group, log, running
 from .question import clean, describe, fit, project_of, read_text
 from .record import Record
-from .slots import VERSION, Slot, drop_note, receipt, sweep
+from .slots import drop_note, sweep
+from .versions import takes_lasting
 
 INPUT_LIMIT = 16 * 1024 * 1024
 TIMEOUT = 86400  # The hook's timeout in Claude Code's settings.
 HOLD = TIMEOUT - 300
-FIRST = 2  # Seconds to get the question onto the deck at all.
 SCREEN = 2.5  # Seconds to wait for the agent's dialog.
+IN_FRONT = 1.5  # Seconds in which herdr-core, which looks about twice a second, sees what runs in a terminal.
 UNSEEN = 10  # Seconds without a card before a question with a hidden dialog goes back to the terminal.
-EVIDENCE = 3600  # Seconds to follow an answer that the agent's record does not show.
+EVIDENCE = 3600  # Seconds to follow an answer that the agent's record does not show, or a core that is away.
+UNUSED = 10  # Seconds after an answer in which the agent's dialog is gone if it took it.
 SWEEP = 60
-
-
-class Ended(Exception):
-    """The wait is over: with this final state and reason, or None to leave the slot free."""
-
-    def __init__(self, state, why=None):
-        super().__init__(state)
-        self.state, self.why = state, why
+CHECKED = "YEBISU_ASK_CHECK"  # Names a file in which the hook only notes that it ran.
 
 
 class Keeper:
@@ -47,11 +42,23 @@ class Keeper:
         self.data = self.data if isinstance(self.data, dict) else {"input": self.data}
         self.cwd = str(request.get("cwd") or os.getcwd())
         self.helper, self.started = request.get("agent_id"), time.time()
-        self.record = Record(request.get("transcript_path"), self.tool, self.data, self.started, self.helper)
-        self.id = self.card = self.digest = self.choices = None
-        self.calls = self.news = self.slot = self.claim = self.answered = None
-        self.seen = time.monotonic()  # When the deck last held this question.
-        self.stopped, self.wake = False, os.pipe()
+        self.record = Record(request.get("transcript_path"), self.tool, self.data, self.started, self.helper, self.cwd)
+        self.deck, self.question, self.choices, self.around, self.host = Deck(), None, None, None, ""
+        self.stopped, self.wake, self.given = False, os.pipe(), False
+        self.stray = self.check_plan()
+
+    def check_plan(self):
+        """A plan's file must hold the plan. Some versions pass on a path that the model made up, and what is
+        in that file is none of the deck's business. The path then only shows on the card."""
+        path = self.data.get("planFilePath")
+        if self.tool != "ExitPlanMode" or path is None:
+            return None
+        plan = str(self.data.get("plan", "")).rstrip("\n")
+        text, _ = read_text(str(path))
+        if plan and text is not None and text.rstrip("\n") == plan:
+            return None
+        self.data = {key: value for key, value in self.data.items() if key != "planFilePath"}
+        return str(path)
 
     # Ends.
 
@@ -89,11 +96,15 @@ class Keeper:
         try:
             with open(out, "w", encoding="utf-8") as hook_end:
                 hook_end.write(text)
+            self.given = bool(text)
             return True
         except OSError:
             return False
 
     # The question.
+
+    def in_herdr(self):
+        return bool(os.environ.get("HC_TERMINAL_ID") and os.environ.get("HC_TERMINAL_SOCKET"))
 
     def terminal(self):
         """(address, session, conversation) of the terminal whose foreground program is this agent, else None.
@@ -111,22 +122,25 @@ class Keeper:
 
     def look_around(self):
         """(address, session, dialog text, labels), once the dialog is drawn and the call is on record."""
-        place, seen, began = None, None, time.monotonic()
-        try:
-            place = self.terminal()
-        except (CoreError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-            log("terminal not known", error)
-        wants = place is not None and not self.helper and self.tool != "AskUserQuestion"
+        place, seen, began, hope, unread = None, None, time.monotonic(), self.in_herdr(), False
         while not self.over():
             self.record.poll()
             waited = time.monotonic() - began
+            if place is None and hope:
+                try:
+                    place = self.terminal()
+                except (CoreError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                    log("terminal not known", error)
+                    hope = False
+            hope = hope and place is None and waited < IN_FRONT
             try:
+                wants = place is not None and not self.helper and self.tool != "AskUserQuestion" and not unread
                 if wants and seen is None:
                     seen = dialog(place[2].call("terminal.read", terminal=place[0])["text"], self.tool, self.data)
             except (CoreError, OSError, ValueError, KeyError, TypeError) as error:
                 log("screen not read", error)
-                wants = False
-            if waited > SCREEN or ((seen or not wants) and (self.record.asked or waited > 0.5)):
+                wants, unread = False, True
+            if waited > SCREEN or ((seen or not wants) and not hope and (self.record.asked or waited > 0.5)):
                 break
             self.pause(0.05)
         if place:
@@ -134,159 +148,107 @@ class Keeper:
         text, labels = seen or ("", None)
         return (place[0], place[1], text, labels) if place else (None, "", "", None)
 
-    def compose(self, core, around):
-        """The card as one string, written once. Its digest is that of these bytes."""
-        address, session, text, labels = around
+    def compose(self):
+        """The question as it goes on the deck. False when it cannot be made small enough."""
+        address, session, text, labels = self.around
         started_in = os.environ.get("CLAUDE_PROJECT_DIR") or self.cwd
         asked = describe(self.tool, self.data, self.cwd, started_in)
+        if self.stray is not None:
+            asked["extra"].append(["planFilePath, which does not hold this plan", self.stray])
         asked["terminal_text"], asked["context"] = text, self.record.said
         name, attach, version = session_record(self.agent_pid)
         named = re.match(r"claude-code_(\d+)-(\d+)-(\d+)_", os.environ.get("AI_AGENT", ""))
         versions = [".".join(named.groups()) if named else "", version, self.record.version]
         card = {
-            "created_ms": int(self.started * 1000), "hold_until_ms": int((self.started + HOLD) * 1000), "host": core.host,
+            "created_ms": int(self.started * 1000), "hold_until_ms": int((self.started + HOLD) * 1000), "host": self.host,
             "agent": "claude", "agent_version": next(filter(None, versions), ""), "agent_session": str(self.request.get("session_id") or ""),
             "session_name": name, "session": session, "terminal": address, "dialog_hidden": bool(self.helper),
             "attach": attach, "project": project_of(started_in), "session_cwd": started_in, "cwd": self.cwd,
             "question": asked, "choices": [], "terminal_only": []}
-        card, self.id = clean(card), os.urandom(16).hex()
+        card, identity = clean(card), os.urandom(16).hex()
         suggestions = [s for s in self.request.get("permission_suggestions") or [] if isinstance(s, dict)]
 
         def whole(card):
             self.choices = Choices(card["question"], self.data, labels, suggestions, self.cwd, bool(self.helper), takes_lasting(versions))
             card["choices"], card["terminal_only"] = clean(self.choices.shown), clean(self.choices.terminal_only)
-            self.card = json.dumps(card, ensure_ascii=False)
-            return json.dumps(self.document(), ensure_ascii=False).encode("utf-8")
+            self.question = Published(identity, json.dumps(card, ensure_ascii=False))
+            return self.question.size()
 
-        if not fit(card, whole):
-            return False
-        self.digest = hashlib.sha256(self.card.encode("utf-8")).hexdigest()
-        return True
-
-    def document(self):
-        return {"v": VERSION, "id": self.id, "state": "open", "card": self.card}
+        return fit(card, whole)
 
     # The deck.
 
-    def online(self):
-        """Two conversations with the core, the listening one first. Never starts a core."""
-        if self.calls is None:
-            try:
-                self.news = default_core()
-                self.news.call("events.subscribe")
-                self.calls = default_core()
-            except (CoreError, OSError, ValueError):
-                self.offline()
-                return False
-            if self.slot and self.slot.core_id != self.calls.id:
-                self.slot.release()  # Another core has slots of its own.
-                self.slot = None
-        return True
-
-    def offline(self):
-        for one in (self.calls, self.news):
-            if one is not None:
-                one.close()
-        self.calls = self.news = None
-
-    def news_of_slot(self, seconds):
-        """Wait at most this long; whether the slot may hold something new."""
-        if self.news is None:
-            self.pause(seconds)
-            return True
-        ready = b"\n" in self.news.buffer or self.pause(seconds, self.news)
-        mine = f'"{self.slot.name}"'.encode() if self.slot else b'"doc"'
-        try:
-            while ready:
-                line = self.news.line(0)
-                if line is None:
-                    return False
-                # A heartbeat, every 15 s, also makes sure that no change was missed.
-                if (b'"doc"' in line and mine in line) or b'"missed"' in line or b'"heartbeat"' in line:
-                    return True
-        except CoreError:
-            self.offline()
-            return True
-        return False
-
-    def look(self):
-        """Read the slot and do what it asks for. The hook output once an answer is claimed, else None."""
-        if self.slot is None:
-            self.slot = Slot.take(self.calls, self.document())
-            self.seen = time.monotonic() if self.slot else self.seen
-            return None
-        value, version = self.calls.get(self.slot.name)
-        mine = isinstance(value, dict) and value.get("v") == VERSION and value.get("id") == self.id
-        state = value.get("state") if mine else None
-        if state == "open" and value.get("card") == self.card:
-            self.seen = time.monotonic()
-        elif state == "answered":
-            self.seen = time.monotonic()
-            return self.consider(value, version)
-        elif state in ("received", "applied") and self.claim and value.get("answer_id") == self.claim[0]:
-            return self.claim  # The reply to the claim was lost, the claim was not.
-        else:  # Damaged, restored or overwritten: the same question goes back up.
-            self.calls.set(self.slot.name, self.document(), version)
-            self.seen = time.monotonic()
-        return None
-
-    def consider(self, value, version):
-        """Claim an answer that fits, before a word of it is given to the agent."""
-        self.answered = value
-        try:
-            if value.get("shown_digest") != self.digest or not isinstance(value.get("answer_id"), str):
-                raise Refused("another question was shown")
-            output = self.choices.reply(value.get("answer"))
-        except (Refused, KeyError, TypeError, AttributeError) as error:
-            log("answer refused, question shown again", error)
-            self.answered = None
-            self.calls.set(self.slot.name, self.document(), version)
-            return None
-        self.settle()  # The last look before the claim.
-        if self.follow_plan():
-            return None
-        self.claim = (value["answer_id"], output)
-        state = "applied" if output is None else "received"
-        self.calls.set(self.slot.name, receipt(self.id, state, value), version)
-        return self.claim
-
     def settle(self):
-        """End the wait when the request was decided, or nobody can use an answer any more."""
+        """End the wait when the request was decided, or nobody can use an answer any more.
+        True when the question has become another one."""
         self.record.poll()
         if self.record.closed():
             raise Ended("superseded", "terminal")
         self.pause(0)
         if self.over():
             raise Ended("superseded", "gone")
+        return self.follow_plan()
+
+    def publish(self):
+        """Put the question on the deck. A core that stands still or restarts is asked again; without one at all,
+        the question stays in the terminal. False when the deck cannot take it."""
+        began, again = time.monotonic(), False
+        while True:
+            try:
+                with default_core(start=not again and bool(os.environ.get("HC_TERMINAL_ID"))) as core:
+                    sweep(core)
+                    self.host = core.host
+                    if not self.compose():
+                        log("question too large for the deck")
+                        return False
+                    self.question.look(core, None, None)
+                    if self.question.slot is None:
+                        log("no free slot")
+                    return self.question.slot is not None
+            except CoreError as error:
+                if self.question and self.question.slot:
+                    return True  # Written, but without a reply: `wait` reads it.
+                if error.kind not in ("timeout", "closed") and not (again and error.kind == "unreachable"):
+                    raise
+                if not again:
+                    log("question not up yet", error)
+            again = True
+            self.pause(0.4)
+            self.settle()
+            if self.helper and time.monotonic() - began > UNSEEN:
+                raise Ended(None)
 
     def wait(self):
         """Hold the question until an answer is claimed; its hook output, None for a release."""
         limit, swept, due = time.monotonic() + HOLD, 0, True
         while True:
-            self.settle()
+            due = self.settle() or due
             now = time.monotonic()
-            if now > limit or (self.helper and now - self.seen > UNSEEN):
-                raise Ended(None)
-            self.follow_plan()
-            if due:
+            # Not every clock counts the time a computer sleeps.
+            last = now > limit or time.time() > self.started + HOLD
+            if due or last or (self.helper and now - self.question.seen > UNSEEN / 3):
+                due = False
                 try:
-                    if self.online():
-                        claimed = self.look()
+                    if self.deck.online():
+                        claimed = self.question.look(self.deck.calls, self.choices.reply, self.settle)
                         if claimed:
-                            return claimed[1]
+                            return claimed[0]
+                        self.question.advise(self.deck.calls)
                         if now - swept > SWEEP:
                             swept = now
-                            sweep(self.calls)
+                            sweep(self.deck.calls)
                 except CoreError as error:
+                    due = True
                     if error.kind != "conflict":
                         log("core away", error)
-                        self.offline()
-                    self.pause(0.05)
-                    continue
+                        self.deck.offline()
                 except (OSError, ValueError) as error:
                     log("core not understood", error)
-                    self.offline()
-            due = self.news_of_slot(0.4) or time.monotonic() - swept > SWEEP
+                    self.deck.offline()
+            if last or (self.helper and time.monotonic() - self.question.seen > UNSEEN):
+                raise Ended(None)
+            self.pause(0.05 if due else 0.4, self.deck.news)
+            due = due or self.deck.changed() or time.monotonic() - swept > SWEEP or self.question.adviser.busy()
 
     def follow_plan(self):
         """The plan's file may be edited while its card is up. The new plan is a new question; whether it is."""
@@ -298,39 +260,34 @@ class Keeper:
             return False
         self.data = dict(self.data, plan=text.rstrip("\n"))
         self.finish("superseded", "gone")
-        self.answered = self.claim = None
-        if not self.online() or not self.compose(self.calls, self.around):
+        slot = self.question.slot if self.question else None
+        fits = self.compose()
+        self.question.slot = slot  # Not let go when the core is away: the new plan then goes over the old one.
+        if not fits:
             raise Ended(None)
         return True
 
     # Settling.
 
-    def finish(self, state, why=None):
-        """Write the final state over whatever the slot holds for this question, and let the slot go."""
-        for _ in range(20):
-            if self.slot is None:
-                return
+    def finish(self, state, why=None, patience=2):
+        """Write what became of the question. A core that is away for longer learns it from the free lock."""
+        began = time.monotonic()
+        while self.question is not None and self.question.slot is not None:
             try:
-                if self.online() and self.slot:
-                    value, version = self.calls.get(self.slot.name)
-                    if isinstance(value, dict) and value.get("id") == self.id:
-                        if value.get("state") == "answered":
-                            self.answered = value
-                        note = receipt(self.id, state, self.answered, why) if state else None
-                        self.calls.set(self.slot.name, note, version)
-                    drop_note(self.calls, self.slot.number)
-                    self.slot.release()
-                    self.slot = None
-                    return
+                if self.deck.online():
+                    return self.question.finish(self.deck.calls, state, why)
             except (CoreError, OSError, ValueError) as error:
                 if getattr(error, "kind", "") != "conflict":
-                    self.offline()
-            time.sleep(0.1)
+                    self.deck.offline()
+            waited = time.monotonic() - began
+            if waited > 2 and (self.stopped or waited > patience):
+                return
+            time.sleep(0.1 if waited < 2 else 1)
 
     def drop_note(self):
         try:
-            if self.online() and self.slot:
-                drop_note(self.calls, self.slot.number)
+            if self.deck.online() and self.question.slot:
+                drop_note(self.deck.calls, self.question.slot.number)
         except (CoreError, OSError, ValueError) as error:
             log("recommendation not removed", error)
 
@@ -340,46 +297,69 @@ class Keeper:
             self.hand_over()
             return self.drop_note()
         given = time.time()
-        words = [output["message"]] if output.get("message") else list(output.get("updatedInput", {}).get("answers", {}).values())
+        answers = output.get("updatedInput", {}).get("answers", {})  # The call's result repeats them, each with its question.
+        words = [output["message"]] if output.get("message") else [f'"{ask}"="{answer}"' for ask, answer in answers.items()]
+        lasting = any(update.get("mode") != "default" for update in output.get("updatedPermissions", []))
         text = json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": output}})
-        if not self.hand_over(text):
+        if not self.hand_over(text + "\n"):
             raise Ended("superseded", "gone")
         self.drop_note()
-        self.offline()
-        end = time.monotonic() + EVIDENCE
-        while time.monotonic() < end and not self.stopped:
+        self.deck.offline()
+        began = time.monotonic()
+        checks = [began + UNUSED * n for n in (1, 2, 6)]
+        while time.monotonic() < began + EVIDENCE and not self.stopped:
             alive = running(self.agent_pid)
             self.record.poll()
-            found = self.record.verdict(output["behavior"], words, given)
+            found = self.record.verdict(output["behavior"], words, given, lasting)
             if found:
                 raise Ended(found, None if found == "applied" else "terminal")
             if not alive:
                 raise Ended("superseded", "gone")
+            if checks and time.monotonic() > checks[0]:
+                checks.pop(0)
+                if len(self.record.matching()) == 1 and not self.record.since(given) and self.still_on_screen():
+                    raise Ended("superseded", "unused")
             self.pause(0.25)
+
+    def still_on_screen(self):
+        """Whether the terminal still shows the dialog of this very call. Some calls take no answer from a hook."""
+        if self.helper or self.tool in ("AskUserQuestion", "ExitPlanMode") or not self.around[2]:
+            return False
+        place = None
+        try:
+            place = self.terminal()
+            return bool(place and dialog(place[2].call("terminal.read", terminal=place[0])["text"], self.tool, self.data))
+        except (CoreError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            log("screen not read", error)
+            return False
+        finally:
+            if place:
+                place[2].close()
 
     def run(self):
         self.signals()
         try:
             self.around = self.look_around()
             self.settle()
-            with default_core(start=bool(os.environ.get("HC_TERMINAL_ID"))) as core:
-                sweep(core)
-                if not self.compose(core, self.around):
-                    return log("question too large for the deck")
-                self.slot = Slot.take(core, self.document())
-            if self.slot is None:
-                return log("no free slot")
-            self.seen = time.monotonic()
+            if not self.publish():
+                return
             output = self.wait()
-            log(f"slot {self.slot.number} answered")
+            log(f"slot {self.question.slot.number} answered")
             self.deliver(output)
         except Ended as end:
-            log(f"slot {self.slot.number if self.slot else '-'} {end.state} {end.why}")
+            log(f"slot {self.question.slot.number if self.question and self.question.slot else '-'} {end.state} {end.why}")
             self.hand_over()
-            self.finish(end.state, end.why)
+            self.finish(end.state, end.why, EVIDENCE)
+        except Exception as error:
+            log("keeper failed", error)
+            self.hand_over()
+            if self.question and not self.question.claim:
+                self.finish(None, None, EVIDENCE)
+            elif not self.given:
+                self.finish("superseded", "gone", EVIDENCE)
         finally:
             self.hand_over()
-            self.offline()
+            self.deck.offline()
 
 
 def session_record(agent_pid):
@@ -391,31 +371,34 @@ def session_record(agent_pid):
         job = str(found.get("jobId") or "")
         attach = f"claude attach {job}" if found.get("kind") == "bg" and job.replace("-", "").isalnum() else ""
         return str(found.get("name") or ""), attach, str(found.get("version") or "")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return "", "", ""
 
 
 def print_word(said):
     """The hook's part: wait for the keeper's word, print it, end. Ends too when nobody reads its output."""
-    text, watched = b"", select.poll()
+    text, watched, reader = b"", select.poll(), select.poll()
     watched.register(said, select.POLLIN)
-    watched.register(1, 0)
+    reader.register(1, select.POLLOUT)  # macOS reports a hang-up only beside something else that is asked for.
     while True:
-        ready = dict(watched.poll())
-        if said in ready:
+        if watched.poll(1000):
             piece = os.read(said, 1 << 16)
             if not piece:
                 break
             text += piece
-        elif ready.get(1, 0) & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
+        elif any(state & (select.POLLHUP | select.POLLERR | select.POLLNVAL) for _, state in reader.poll(0)):
             return
-    if text:
+    if text.endswith(b"\n"):  # Else the keeper died in the middle of it.
         sys.stdout.buffer.write(text)
         sys.stdout.flush()
 
 
 def hook():
     """Never raises, never prints but a decision."""
+    if os.environ.get(CHECKED):  # `install` looks whether Claude Code runs this hook at all.
+        with open(os.environ[CHECKED], "a", encoding="utf-8") as seen:
+            seen.write("ran\n")
+        return
     if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli") != "cli":
         return  # `claude -p` and the like: no dialog, no user, and nobody should wait for one.
     try:

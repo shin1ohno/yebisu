@@ -8,7 +8,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from support import HOST  # noqa: E402,F401
-from yebisu_ask.choices import DECLINE, STOP, TELL, Choices, Refused, dialog, lasting, takes_lasting  # noqa: E402
+from yebisu_ask.choices import DECLINE, STOP, TELL, Choices, Refused, dialog, lasting  # noqa: E402
+from yebisu_ask.versions import takes_lasting  # noqa: E402
 
 CWD = "/tmp/proj/w"
 RULE, THIN = "─" * 70, "╌" * 70
@@ -63,6 +64,20 @@ class Dialogs(unittest.TestCase):
         self.assertIsNone(dialog(NARROW, "Bash", {"command": "touch /tmp/other"}))
         self.assertIsNone(dialog(NARROW, "Write", {"file_path": "/x/other.py"}))
         self.assertIsNone(dialog("$ ls\nfile\n", "Bash", {"command": COMMAND}))
+
+    def test_the_dialog_of_a_call_that_looks_alike_is_not_ours(self):
+        """Claude Code runs the hooks of parallel calls together and shows one dialog, `1 of 2`."""
+        def screen(shown):
+            return f"{'─' * 60}\n Title   1 of 2\n\n   {shown}\n   What it is for\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
+        long = "/srv/a/very/long/folder/name/that/goes/on/and/on/src/"
+        for tool, key, form, one, other in (
+                ("Bash", "command", "{}", f"cat {long}alpha", f"cat {long}beta"), ("Bash", "command", "{}", "cat a", "cat ab"),
+                ("Bash", "command", "{}", "cat a", "rm x && cat a"), ("Read", "file_path", "Read({})", "/w/a/c.toml", "/w/b/c.toml"),
+                ("WebFetch", "url", "url: {}", "https://e.org/api/v2/users", "https://e.org/api/v2/users-delete"),
+                ("mcp__t__post", "body", 'tracker - post(body: "{}")', "The same beginning of a long text, then one",
+                 "The same beginning of a long text, then two")):
+            self.assertIsNotNone(dialog(screen(form.format(one)), tool, {key: one}), one)
+            self.assertIsNone(dialog(screen(form.format(other)), tool, {key: one}), one)
 
     def test_a_dialog_already_answered_above_the_prompt_is_not_ours(self):
         self.assertIsNone(dialog(NARROW.replace(" tab to amend · esc to cancel\n", "") + "\n❯ \n ? for shortcuts\n",

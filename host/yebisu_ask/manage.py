@@ -2,21 +2,22 @@
 
 import argparse
 import difflib
+import hashlib
 import json
 import os
-import re
-import shlex
-import shutil
+import signal
 import subprocess
 import sys
 import time
 
+from .appserver import control_socket
+from .check import hook_runs, reach
 from .core import Core, default_socket
-from .files import CoreError, state_dir, write_file
-from .hold import TIMEOUT
+from .files import CoreError, config, programs, state_dir, write_file
+from .hold import CHECKED, TIMEOUT
 from .slots import everything
-
-OLDEST = (2, 0, 45)  # Older versions lose their whole settings file to a hook event they do not know.
+from .versions import CHECKED_FROM, HARMED, LASTING_FROM, LASTING_TO, OLDEST, parsed, shown, takes_lasting
+from .watch import owner
 
 
 def claude_settings():
@@ -33,9 +34,10 @@ def program():
 
 
 def hook_line():
-    """Frozen: a changed line would be a new hook to the agent. A missing helper means the terminal asks."""
-    place = shlex.quote(program())
-    return "/bin/sh -c " + shlex.quote(f"[ -r {place} ] && exec python3 -I {place} hook claude; exit 0")
+    """Frozen: a changed line would be a new hook to the agent. The same on every host, because hosts may share their
+    settings file. A missing helper means the terminal asks."""
+    return ("/bin/sh -c 'p=\"$HOME/.local/share/yebisu-ask/yebisu-ask\"; "
+            "[ -r \"$p\" ] && exec python3 -I \"$p\" hook claude; exit 0'")
 
 
 def ours(hook):
@@ -74,86 +76,194 @@ def with_hook(settings, add):
     return result
 
 
-def change(name, path, add, dry_run):
-    """Edit one agent's settings, keeping everything else and a copy of the file as it was."""
-    old = ""
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as source:
-            old = source.read()
+def keep_copy(path, body):
+    """The file as it was, under a name that no earlier copy has."""
+    stem = f"{os.path.realpath(path)}.yebisu-ask-{time.strftime('%Y%m%d-%H%M%S')}"
+    for name in [stem, *(f"{stem}-{n}" for n in range(1, 100))]:
+        try:
+            with open(os.open(name + ".bak", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+                out.write(body)
+            os.chmod(name + ".bak", os.stat(path).st_mode & 0o777)
+            print(f"Kept the old file as {name}.bak")
+            return
+        except FileExistsError:
+            continue
+    raise OSError("no name left for a copy")
+
+
+def change(name, path, add, dry_run, first=lambda: None):
+    """Edit one agent's settings, keeping everything else and a copy of the file as it was. `first` runs before anything
+    is written. (exit code, whether the settings changed)"""
     try:
-        settings = json.loads(old) if old.strip() else {}
+        old = b""
+        if os.path.exists(path):
+            with open(path, "rb") as source:
+                old = source.read()
+        settings = json.loads(old.decode("utf-8")) if old.strip() else {}
         new = with_hook(settings, add)
-    except ValueError as error:
-        print(f"{path}: left as it is, not understood ({error})", file=sys.stderr)
-        return 1
-    if new == settings:
-        print(f"{name}: nothing to change in {path}")
-        return 0
-    text = json.dumps(new, indent=2, ensure_ascii=False) + "\n"
-    if dry_run:
-        print("".join(difflib.unified_diff(old.splitlines(True), text.splitlines(True), path, path + " (new)")))
-        return 0
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    if old:
-        backup = f"{os.path.realpath(path)}.yebisu-ask-{time.strftime('%Y%m%d-%H%M%S')}.bak"
-        write_file(backup, old)
-        print(f"Kept the old file as {backup}")
-    write_file(path, text)
+        text = json.dumps(new, indent=2, ensure_ascii=False) + "\n"
+        body = text.encode("utf-8")
+        first()
+        if new == settings:
+            print(f"{name}: nothing to change in {path}")
+            return 0, False
+        if dry_run:
+            before = old.decode("utf-8").splitlines(True)
+            print("".join(difflib.unified_diff(before, text.splitlines(True), path, path + " (new)")))
+            return 0, True
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        if old:
+            keep_copy(path, old)
+        write_file(path, body)
+    except (OSError, ValueError, RecursionError) as error:
+        print(f"{path}: left as it is ({type(error).__name__}: {error})", file=sys.stderr)
+        return 1, False
     print(f"{name}: {'hook installed in' if add else 'hook removed from'} {path}")
-    return 0
+    return 0, True
 
 
-def claude_version():
-    found = shutil.which("claude")
-    if found is None:
-        return None
+def blocked_by():
+    """(key, file) of a setting that keeps Claude Code from running this hook. Not every source of settings is read:
+    a project's own or a remotely managed one can do the same."""
+    managed = "/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code"
+    managed = os.path.join(managed, "managed-settings.json")
+    for path, keys in ((claude_settings(), ["disableAllHooks"]), (managed, ["disableAllHooks", "allowManagedHooksOnly"])):
+        try:
+            with open(path, encoding="utf-8") as source:
+                settings = json.load(source)
+            for key in keys:
+                if settings.get(key) is True:
+                    return key, path
+        except (OSError, ValueError, AttributeError, RecursionError):
+            continue
+    return None
+
+
+def warn_if_blocked():
+    found = blocked_by()
+    if found:
+        print(f'  Claude Code runs no hook of yours on this host: "{found[0]}" is set in {found[1]}. No question reaches the deck.')
+    return found
+
+
+def claudes():
+    """[(path, version or None)] of every Claude Code found, the one on PATH first."""
+    found = []
+    for path in programs("claude"):
+        try:
+            said = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout
+        except (OSError, subprocess.SubprocessError):
+            said = ""
+        found.append((path, parsed((said.split() or [""])[0])))
+    return found
+
+
+def digest(path):
+    """Which build a helper file is, short enough to compare by eye."""
     try:
-        said = subprocess.run([found, "--version"], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout
-    except (OSError, subprocess.SubprocessError):
+        with open(path, "rb") as source:
+            return hashlib.sha256(source.read()).hexdigest()[:12]
+    except OSError:
         return None
-    number = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", said)
-    return tuple(int(part) for part in number.groups()) if number else None
 
 
-def place_program():
+def place_program(dry_run):
     """Copy this helper, whole, to where the hook looks for it."""
     source = os.path.realpath(sys.argv[0])
     with open(source, "rb") as own:
         body = own.read()
     if b"PK\x03\x04" not in body[:64]:
         raise ValueError(f"{source} is not the one built file; run python3 host/build.py first")
-    os.makedirs(os.path.dirname(program()), mode=0o700, exist_ok=True)
-    if os.path.realpath(program()) != source:
+    old, new = digest(program()), digest(source)
+    if old == new:
+        print(f"Helper: already this version, {new}")
+        return
+    if not dry_run:
+        os.makedirs(os.path.dirname(program()), mode=0o700, exist_ok=True)
         write_file(program(), body, 0o700)
+    print(f"Helper: {'would be ' if dry_run else ''}{f'updated from {old} to' if old else 'installed,'} {new}")
+
+
+def fit_version(found):
+    """Whether the Claude Code here can have the hook. Says which one was looked at: a host may have several."""
+    if not found:
+        print("Claude Code was not found on PATH or in the usual folders. Run install in a terminal on this host in which\n"
+              "`claude` works. Nothing was installed.", file=sys.stderr)
+        return False
+    path, version = found[0]
+    if version is None:
+        print(f"Claude Code at {path} does not say its version. Nothing was installed.", file=sys.stderr)
+        return False
+    for other, one in found:
+        # An event it does not know made old versions drop the whole settings file.
+        if one is not None and one < (OLDEST if other == path else HARMED):
+            print(f"Claude Code at {other} is {shown(one)}; the hook needs {shown(OLDEST)} or later. Nothing was installed.",
+                  file=sys.stderr)
+            return False
+    print(f"Claude Code {shown(version)} at {path}")
+    for other, one in found[1:]:
+        print(f"  Another one, {shown(one) if one else 'of unknown version'}, is at {other}. Only the first was checked.")
+    return True
 
 
 def install(dry_run):
-    version = claude_version()
-    if version is None or version < OLDEST:
-        said = "was not found on PATH" if version is None else f"is {'.'.join(map(str, version))}"
-        print(f"Claude Code {said}; the hook needs {'.'.join(map(str, OLDEST))} or later. Nothing was installed.", file=sys.stderr)
+    found = claudes()
+    if not fit_version(found):
         return 1
-    if not dry_run:
-        try:
-            place_program()
-        except (OSError, ValueError) as error:
-            print(f"Not installed: {error}", file=sys.stderr)
-            return 1
-    code = change("Claude Code", claude_settings(), True, dry_run)
+    code, changed = change("Claude Code", claude_settings(), True, dry_run, lambda: place_program(dry_run))
     if os.path.exists(codex_hooks()):  # An earlier helper used one. Codex cannot be held in a hook.
-        code = max(code, change("Codex", codex_hooks(), False, dry_run))
+        code = max(code, change("Codex", codex_hooks(), False, dry_run)[0])
     if code == 0 and not dry_run:
-        print("Claude Code sessions that are already open may need a restart to use it.")
+        if changed:
+            print("Claude Code sessions that are already open may need a restart to use it.")
+        code = 0 if warn_if_blocked() else see_it_run(*found[0])
+        for line in reach(default_socket()):
+            print(line)
+        restart_watch()
     return code
+
+
+def see_it_run(path, version):
+    if version < CHECKED_FROM:
+        print(f"Not checked: Claude Code before {shown(CHECKED_FROM)} runs the hook only for a person at a terminal.\n"
+              "Let it ask for something and look for the card.")
+        return 0
+    print("Asking Claude Code to run the hook once, with a stand-in for its model on this host ...")
+    if hook_runs(path, CHECKED):
+        print("The hook runs.")
+        return 0
+    print("The hook did NOT run. This host is not covered: every question stays in its terminal.", file=sys.stderr)
+    return 1
+
+
+def restart_watch():
+    """Run `watch` from the file that was just installed."""
+    running = owner()
+    if running:
+        os.kill(running, signal.SIGTERM)
+        for _ in range(50):
+            if owner() is None:
+                break
+            time.sleep(0.1)
+    subprocess.run([sys.executable, "-I", program(), "watch", "--detach"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=20, check=False)
+    print("Codex: `yebisu-ask watch` runs." if owner() is not None else "Codex: `yebisu-ask watch` did not start; see the log.")
 
 
 def uninstall(dry_run):
-    code = change("Claude Code", claude_settings(), False, dry_run)
+    code = change("Claude Code", claude_settings(), False, dry_run)[0]
     if os.path.exists(codex_hooks()):
-        code = max(code, change("Codex", codex_hooks(), False, dry_run))
+        code = max(code, change("Codex", codex_hooks(), False, dry_run)[0])
+    if not dry_run and owner():
+        os.kill(owner(), signal.SIGTERM)
     if not dry_run and code == 0 and os.path.exists(program()):
         os.unlink(program())
     return code
+
+
+def plain(text, limit=60):
+    """Any program of this user can write a slot, so nothing in it may steer the terminal."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))[:limit]
 
 
 def show_list():
@@ -162,12 +272,12 @@ def show_list():
     for number, value in found:
         try:
             card = json.loads(value.get("card") or "{}")
-        except ValueError:
-            card = {}
-        since = value.get("at_ms") or card.get("created_ms") or 0
-        where = f"{card.get('session')}/{card['terminal']}" if card.get("terminal") else ""
-        title = "".join(c if c.isprintable() else "?" for c in str(card.get("question", {}).get("title", "")))[:60]
-        print(f"{number:02d}  {str(value.get('state')):10}  {max(0, int(time.time() - since / 1000)) // 60:4d} min  {where:16}  {title}")
+            since = value.get("at_ms") or card.get("created_ms") or 0
+            where = f"{card.get('session')}/{card['terminal']}" if card.get("terminal") else ""
+            title, age = card.get("question", {}).get("title", ""), max(0, int(time.time() - since / 1000)) // 60
+            print(f"{number:02d}  {plain(value.get('state')):10}  {age:4d} min  {plain(where):16}  {plain(title)}")
+        except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+            print(f"{number:02d}  not understood")
     print(f"{sum(1 for _, value in found if value.get('state') == 'open')} waiting question(s)")
     return 0
 
@@ -185,8 +295,19 @@ def show_status():
         pass
     except (OSError, ValueError, AttributeError, TypeError):
         state = "settings not understood"
-    print(f"Claude Code: {state} ({path})")
+    where, version = (claudes() or [(None, None)])[0]
+    print(f"Claude Code {shown(version) if version else '(version not known)' if where else '(not found)'}: {state} ({path})")
+    print(f"  Helper: {digest(program()) or 'none'}. Claude Code: {where or 'not on PATH or in the usual folders'}")
+    warn_if_blocked()
+    if version and not takes_lasting([shown(version)]):
+        print(f"  Lasting permissions stay in the terminal: they are offered from {shown(LASTING_FROM)} to "
+              f"{shown(LASTING_TO)}, the recorded versions.")
+    asks = config()["recommend"]
+    limits = f"at most {asks['max_per_day']} a day and ${asks['max_usd_per_run']:.2f} each"
+    print(f"Recommendations: {'on, ' + limits if asks['enabled'] else 'off'}")
     print(f"Log: {os.path.join(state_dir(), 'log')}")
+    print(f"Codex: `yebisu-ask watch` {'runs' if owner() is not None else 'does not run'}, "
+          f"its daemon {'has a socket' if os.path.exists(control_socket()) else 'does not run'}")
     try:
         with Core() as core:
             count = sum(1 for _, value, _ in everything(core) if isinstance(value, dict) and value.get("state") == "open")
@@ -206,7 +327,17 @@ def command(argv):
     actions.add_parser("list", help="the questions on the deck now")
     actions.add_parser("status", help="what is installed and reachable")
     actions.add_parser("hook", help="internal: what Claude Code runs")
+    actions.add_parser("recommend", help="internal: one recommendation run, its question on standard input")
+    action = actions.add_parser("watch", help="put Codex's questions on the deck; one per user")
+    action.add_argument("--detach", action="store_true", help="go on in the background")
     given = parser.parse_args(argv)
+    if given.action == "recommend":
+        from .recommend import run
+        run(sys.stdin, sys.stdout)
+        return 0
+    if given.action == "watch":
+        from .watch import watch
+        return watch(given.detach)
     if given.action in ("install", "uninstall"):
         return (install if given.action == "install" else uninstall)(given.dry_run)
     try:

@@ -3,10 +3,15 @@
 import difflib
 import json
 import os
+import re
 import stat
+import time
 
 DOCUMENT_LIMIT = 900 * 1024
 FILE_LIMIT = 2 * 1024 * 1024
+LINES = DOCUMENT_LIMIT // 12  # No document holds more lines than this.
+COMPARE = 1  # Seconds for one comparison. Files of many equal lines take minutes.
+STRAIGHT = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 
 
 def clean(value):
@@ -51,9 +56,34 @@ def lines_of(text):
     return (lines[:-1], True) if lines[-1] == "" else (lines, False)
 
 
-def hunks(old, new):
-    """[{old_start, new_start, lines: [[mark, text]]}]. Only what lies between the equal ends is compared,
-    which keeps large files quick."""
+class TooSlow(Exception):
+    pass
+
+
+class Matcher(difflib.SequenceMatcher):
+    end = None
+
+    def find_longest_match(self, *given):
+        if self.end is None:
+            self.end = time.monotonic() + COMPARE
+        if time.monotonic() > self.end:
+            raise TooSlow
+        return super().find_longest_match(*given)
+
+
+def codes_between(a, b):
+    """difflib's codes, or one replacement of everything when finding better ones takes too long."""
+    if len(a) * len(b) <= 4_000_000:
+        try:
+            return Matcher(None, a, b, autojunk=False).get_opcodes()
+        except TooSlow:
+            pass
+    return [("replace", 0, len(a), 0, len(b))]
+
+
+def hunks(old, new, room=None):
+    """([{old_start, new_start, lines: [[mark, text]]}], number of lines left out for want of room).
+    Only what lies between the equal ends is compared, which keeps large files quick."""
     (a, _), (b, _) = lines_of(old), lines_of(new)
     head = 0
     while head < min(len(a), len(b)) and a[head] == b[head]:
@@ -61,28 +91,26 @@ def hunks(old, new):
     tail = 0
     while tail < min(len(a), len(b)) - head and a[-1 - tail] == b[-1 - tail]:
         tail += 1
-    inner_a, inner_b = a[head:len(a) - tail], b[head:len(b) - tail]
-    if len(inner_a) * len(inner_b) <= 4_000_000:
-        inner = difflib.SequenceMatcher(None, inner_a, inner_b, autojunk=False).get_opcodes()
-    else:
-        inner = [("replace", 0, len(inner_a), 0, len(inner_b))]
+    inner = codes_between(a[head:len(a) - tail], b[head:len(b) - tail])
     codes = [("equal", 0, head, 0, head)] if head else []
     codes += [(tag, i + head, j + head, k + head, m + head) for tag, i, j, k, m in inner]
     if tail:
         codes.append(("equal", len(a) - tail, len(a), len(b) - tail, len(b)))
     matcher = difflib.SequenceMatcher(None, [], [])
     matcher.opcodes = codes
-    found = []
+    found, cut, room = [], 0, len(a) + len(b) if room is None else room
     for group in matcher.get_grouped_opcodes(3):
+        if all(tag == "equal" for tag, *_ in group):
+            continue
         lines = []
         for tag, i, j, k, m in group:
-            if tag == "equal":
-                lines += [[" ", line] for line in a[i:j]]
-            else:
-                lines += [["-", line] for line in a[i:j]] + [["+", line] for line in b[k:m]]
-        if any(mark != " " for mark, _ in lines):
+            for mark, text, begin, end in ([(" ", a, i, j)] if tag == "equal" else [("-", a, i, j), ("+", b, k, m)]):
+                stop = min(end, begin + room)
+                lines += [[mark, line] for line in text[begin:stop]]
+                room, cut = room - (stop - begin), cut + end - stop
+        if lines:
             found.append({"old_start": group[0][1] + 1, "new_start": group[0][3] + 1, "lines": lines})
-    return found
+    return found, cut
 
 
 def ends_note(old, new):
@@ -92,51 +120,83 @@ def ends_note(old, new):
     return ""
 
 
-def file_change(path, change, new_file=False):
-    """What `change(text) -> (new text, remark)` does to the file as it is on disk now."""
+def shown_change(path, kind, notes, old, new):
+    """A file on the card. `cut`, the number of lines left out, is for `fit` alone."""
+    found, cut = hunks(old, new, LINES)
+    return {"path": path, "change": kind, "note": " ".join(note for note in notes if note), "hunks": found, "cut": cut}
+
+
+def link_note(path, project):
+    """Names the real file when a link inside the project leads to it, in whatever part of the path the link is."""
+    real, place, rest = os.path.realpath(path), path, []
+    above = []
+    while os.path.dirname(place) != place:
+        place, last = os.path.split(place)
+        rest.insert(0, last)
+        if os.path.realpath(place) == project:
+            above = list(rest)  # The outermost one counts: the project itself may be reached through a link.
+    return f"This is a link to {real}." if above and os.path.join(project, *above) != real else ""
+
+
+def file_change(path, project, change, new_file=False):
+    """What `change(text or None) -> (old text, new text, remark)` does to the file as it is on disk now."""
     text, trouble = read_text(path)
-    real = os.path.realpath(path)
-    notes = [f"This is a link to {real}."] if os.path.islink(path) else []
+    notes = [link_note(path, project)]
     if text is None and trouble != "missing":
-        notes.append(f"The file on disk is {trouble}, so only the new text is shown.")
-    new, remark = change(text or "")
-    notes += [note for note in (remark, ends_note(text or "", new)) if note]
-    if text is not None and text == new:
+        notes.append(f"The file on disk is {trouble}, so it is not compared.")
+    old, new, remark = change("" if trouble == "missing" else text)
+    notes += [remark, ends_note(old, new)]
+    if text is not None and old == new:
         notes.append("The file already has this content.")
     if trouble == "missing" and not new_file:
         notes.append("The file does not exist.")
-    kind = "add" if trouble == "missing" else "edit"
-    return {"path": path, "change": kind, "note": " ".join(notes), "hunks": hunks(text or "", new)}
+    return shown_change(path, "add" if trouble == "missing" else "edit", notes, old, new)
 
 
 def replaced(edits):
-    """Claude Code's edits in order. A text that is not found is shown as asked, and the remark says so."""
+    """Claude Code's edits in order, found the way it finds them: line ends count as one kind, and straight quotes
+    match curly ones. A text that is not found is shown as asked, and the remark says so."""
     def change(text):
-        missing = 0
+        if text is None:
+            asked = [[str(edit.get(key, "")) for edit in edits] for key in ("old_string", "new_string")]
+            return "\n".join(asked[0]), "\n".join(asked[1]), ""
+        text = before = text.replace("\r\n", "\n")
+        missing, curly = 0, False
         for edit in edits:
-            old, new = str(edit.get("old_string", "")), str(edit.get("new_string", ""))
+            old, new = (str(edit.get(key, "")).replace("\r\n", "\n") for key in ("old_string", "new_string"))
+            if old and old not in text and old.translate(STRAIGHT) in text.translate(STRAIGHT):
+                at, curly = text.translate(STRAIGHT).index(old.translate(STRAIGHT)), True
+                old = text[at:at + len(old)]
             if old and old not in text:
                 missing += 1
                 text += f"\n[text to replace, not found in the file]\n{old}\n[new text]\n{new}\n"
             else:
                 text = new + text if not old else text.replace(old, new, -1 if edit.get("replace_all") else 1)
-        return text, f"{missing} text(s) to replace were not found in the file; they are at the end." if missing else ""
+        notes = [f"{missing} text(s) to replace were not found in the file; they are at the end."] if missing else []
+        notes += ["The file has curly quotes there, and Claude Code writes the new text with curly quotes too."] if curly else []
+        return before, text, " ".join(notes)
     return change
 
 
-def cell_change(data, path):
+def cell_change(data, path, project):
     text, trouble = read_text(path)
-    old, name, mode = "", str(data.get("cell_id") or data.get("cell_number") or "first"), data.get("edit_mode") or "replace"
+    old, name, mode = "", str(data.get("cell_id") or ""), data.get("edit_mode") or "replace"
     try:
-        if text is not None and mode != "insert":
-            for number, cell in enumerate(json.loads(text)["cells"]):
-                if name in (cell.get("id"), f"cell-{number}", str(number)):
-                    old = "".join(cell["source"])
-    except (ValueError, KeyError, TypeError):
+        cells = json.loads(text)["cells"] if text is not None else []
+        place = next((n for n, cell in enumerate(cells) if cell.get("id") == name), None)  # As Claude Code finds it.
+        if place is None and re.match(r"cell-\d+$", name):
+            place = int(name[5:])
+        if mode != "insert" and text is not None:
+            if place is not None and place < len(cells):
+                old = "".join(cells[place]["source"])
+            else:
+                trouble = "without such a cell"
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         trouble = "not a notebook"
     new = "" if mode == "delete" else str(data.get("new_source", ""))
-    note = f"Cell {name}: {mode}." + (f" The notebook is {trouble}." if trouble else "")
-    return {"path": path, "change": "edit", "note": note, "hunks": hunks(old, new)}
+    what = f"Cell {name}: {mode}." if mode != "insert" else f"Cell {name}: insert a new one after it." if name else "insert a new first cell."
+    notes = [link_note(path, project), what, f"The notebook is {trouble}." if trouble else ""]
+    return shown_change(path, "edit", notes, old, new)
 
 
 TITLES = {
@@ -192,7 +252,7 @@ def describe(tool, data, cwd, session_cwd):
              "truncated": False}
     given = data.get("file_path") or data.get("notebook_path")
     path = os.path.join(cwd, os.path.expanduser(str(given))) if given else None
-    known = {"file_path", "notebook_path"} if tool != "Read" else set()
+    known, project = {"file_path", "notebook_path"} if tool != "Read" else set(), project_of(session_cwd)
     if tool in LITERAL:
         asked["command"] = str(data.get(LITERAL[tool], ""))
         known.add(LITERAL[tool])
@@ -203,15 +263,15 @@ def describe(tool, data, cwd, session_cwd):
                 asked["grants"].append("Runs outside Claude Code's sandbox")
     elif tool == "Write" and path:
         known.add("content")
-        asked["files"] = [file_change(path, lambda _: (str(data.get("content", "")), ""), new_file=True)]
+        asked["files"] = [file_change(path, project, lambda text: (text or "", str(data.get("content", "")), ""), new_file=True)]
     elif tool in ("Edit", "MultiEdit") and path:
         edits = [e for e in data.get("edits") or [data] if isinstance(e, dict)]
         known.update(("old_string", "new_string", "edits"))
         known.update(["replace_all"] if tool == "Edit" and not data.get("replace_all") else [])
-        asked["files"] = [file_change(path, replaced(edits), new_file=not edits[0].get("old_string") if edits else False)]
+        asked["files"] = [file_change(path, project, replaced(edits), new_file=not edits[0].get("old_string") if edits else False)]
     elif tool == "NotebookEdit" and path:
         known.update(("new_source", "cell_id", "edit_mode"))
-        asked["files"] = [cell_change(data, path)]
+        asked["files"] = [cell_change(data, path, project)]
     elif tool == "AskUserQuestion":
         asked["kind"] = "question"
         known.add("questions")
@@ -238,8 +298,8 @@ def describe(tool, data, cwd, session_cwd):
 
 
 def cut_lines(change, budget):
-    """The first lines of a file's change that fit in this many bytes. Whether something was left out."""
-    left, kept = budget, []
+    """(the change with its first lines that fit in this many bytes, whether something was left out)."""
+    left, kept, hidden = budget, [], change.get("cut", 0)
     for hunk in change["hunks"]:
         lines = []
         for mark, text in hunk["lines"]:
@@ -250,11 +310,10 @@ def cut_lines(change, budget):
         if lines:
             kept.append(dict(hunk, lines=lines))
         if left < 0:
-            hidden = sum(len(h["lines"]) for h in change["hunks"]) - sum(len(h["lines"]) for h in kept)
-            change["note"] = (change["note"] + f" {hidden} more lines are not shown.").strip()
-            change["hunks"] = kept
-            return True
-    return False
+            hidden += sum(len(h["lines"]) for h in change["hunks"]) - sum(len(h["lines"]) for h in kept)
+            break
+    note = f"{change['note']} {hidden} more lines are not shown.".strip() if hidden else change["note"]
+    return {"path": change["path"], "change": change["change"], "note": note, "hunks": kept}, bool(hidden)
 
 
 def cut_text(text, budget):
@@ -265,22 +324,27 @@ def cut_text(text, budget):
 
 
 def fit(card, wrap):
-    """Cut the card until `wrap(card)`, its whole document, is within the limit: files first, a command never.
+    """Cut the card until `wrap(card)`, the bytes of its document, is within the limit: files first, a command never.
     False when it cannot be made to fit."""
     asked = card["question"]
     asked["context"], budget = cut_text(asked["context"], 16 * 1024), DOCUMENT_LIMIT
-    whole = json.loads(json.dumps(asked["files"]))
-    while len(wrap(card)) > DOCUMENT_LIMIT and budget > 1024:
+    whole = asked["files"]
+
+    def show(budget):
+        cut = [cut_lines(change, budget // len(whole)) for change in whole]
+        asked["files"] = [change for change, _ in cut]
+        asked["truncated"] |= any(missing for _, missing in cut)
+
+    show(budget)
+    while wrap(card) > DOCUMENT_LIMIT and budget > 1024:
         budget //= 2
-        asked["files"] = json.loads(json.dumps(whole))
-        for change in asked["files"]:
-            asked["truncated"] |= cut_lines(change, budget // len(whole))
+        show(budget)
     budget = DOCUMENT_LIMIT
     texts = {key: asked[key] for key in ("body", "terminal_text", "context", "agent_note")}
     extra = asked["extra"]
-    while len(wrap(card)) > DOCUMENT_LIMIT and budget > 1024:
+    while wrap(card) > DOCUMENT_LIMIT and budget > 1024:
         budget //= 2
         asked["truncated"] = True
         asked.update({key: cut_text(text, budget) for key, text in texts.items()})
         asked["extra"] = [[name, cut_text(text, budget // len(extra))] for name, text in extra]
-    return len(wrap(card)) <= DOCUMENT_LIMIT
+    return wrap(card) <= DOCUMENT_LIMIT

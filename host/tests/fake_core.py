@@ -7,6 +7,7 @@ keeps it, and a subscribed conversation answers nothing more.
 import json
 import socketserver
 import threading
+import time
 
 
 class FakeCore:
@@ -14,6 +15,9 @@ class FakeCore:
         self.path, self.identity = path, identity
         self.documents, self.listeners, self.lock = {}, [], threading.RLock()
         self.lose_reply_to = None  # A state whose next write is done but not answered.
+        self.stop_at_loss = False  # Whether the core is gone together with that reply.
+        self.refuse = None  # The kind of error that every write gets.
+        self.late = None  # (method, seconds): its next call is done at once and answered late.
         self.server = None
 
     def start(self):
@@ -70,14 +74,25 @@ class FakeCore:
                 say(id=asked["id"], result={"core": {"id": self.identity, "name": "fake"}})
             elif method == "doc.get":
                 value, version = self.get(params["name"])
+                self.dawdle(method)
                 say(id=asked["id"], result={"value": value, "version": version})
+            elif method == "doc.set" and self.refuse:
+                say(id=asked["id"], error={"code": -32000, "message": "refused", "data": {"kind": self.refuse}})
             elif method == "doc.set":
                 version = self.set(params["name"], params["value"], params["version"])
                 if version and isinstance(params["value"], dict) and params["value"].get("state") == self.lose_reply_to:
                     self.lose_reply_to = None
+                    if self.stop_at_loss:
+                        threading.Thread(target=self.stop, daemon=True).start()
                     return
+                self.dawdle(method)
                 conflict = {"error": {"code": -32000, "message": "conflict", "data": {"kind": "conflict"}}}
                 say(id=asked["id"], **({"result": {"version": version}} if version else conflict))
+
+    def dawdle(self, method):
+        if self.late and self.late[0] == method:
+            seconds, self.late = self.late[1], None
+            time.sleep(seconds)
 
     def get(self, name):
         with self.lock:

@@ -44,9 +44,14 @@ comes before one (Codex's automatic reviewer).
   stderr on /dev/null. A child that is only `setsid` was killed with the hook on
   older versions, and one that holds the hook's output makes Claude Code drop
   the decision without a message.
-- The hook prints, flushes and exits at once. It also exits when its stdout
-  hangs up (POLLHUP or POLLERR): that is how a killed agent shows. The keeper
-  sees the hook's end as end-of-file on a pipe.
+- The hook prints, flushes and exits at once, and prints only a word that came
+  whole. It also exits within a second when its stdout hangs up (POLLHUP or
+  POLLERR, asked for with POLLOUT, because macOS reports neither on its own):
+  that is how a killed agent shows. The keeper sees the hook's end as
+  end-of-file on a pipe.
+- A write of the question without a reply counts as written: its keeper stays
+  with the slot and reads it on a new connection. The keeper also goes on trying
+  for an hour to write a final state while the core is away.
 - Whoever publishes a slot holds an exclusive file lock for it until the final
   state. A lock that can be taken means the owner is dead, after a kill or a
   reboot too. The lock files' folder comes from the user's home in the password
@@ -55,14 +60,17 @@ comes before one (Codex's automatic reviewer).
 - Any failure of the helper means "ask in the terminal": exit 0, no output.
 
 Hook entry for Claude Code, frozen (command, matcher `*`, timeout); updates
-change only the file P behind it:
+change only the file behind it. It is the same on every host, because hosts may
+share one settings file:
 
-    /bin/sh -c '[ -r P ] && exec python3 -I P hook claude; exit 0'   timeout 86400
+    /bin/sh -c 'p="$HOME/.local/share/yebisu-ask/yebisu-ask"; [ -r "$p" ] && exec python3 -I "$p" hook claude; exit 0'
+    timeout 86400
 
 `PermissionRequest` is the only event installed. An event name the installed
 version does not know turned off the whole settings file on 2.0.45 and stops
-newer versions at a warning screen. Below 2.0.45 nothing is installed. No hook
-is installed for Codex.
+newer versions at a warning screen. Nothing is installed below the oldest
+version that passes the whole live suite, 2.1.195 (host/yebisu_ask/versions.py).
+No hook is installed for Codex.
 
 The keeper ends its hold 5 minutes before the timeout. The timeout is never
 above 2147483 s: older versions then kill the hook at once.
@@ -70,7 +78,8 @@ above 2147483 s: older versions then kill the hook at once.
 ### Reaching herdr-core
 
 All documents are in the host's `default` session, whichever session the agent
-runs in. The helper speaks to that core's own socket, which it finds by the same
+runs in. The helper speaks to that core's own socket. Inside Herdr it finds it
+beside the terminal's own socket (HC_TERMINAL_SOCKET), elsewhere by the same
 rules as yebisu's `discover.py`; the socket takes the lines that `hc connect`
 relays. So no connection of the helper can start a core: with `hc connect`, a
 core that stopped between a check and the call would have come back.
@@ -78,8 +87,8 @@ core that stopped between a check and the call would have come back.
 It starts a core at most once, for the first publication from inside a Herdr
 terminal when nothing listens. For that it runs `hc connect --session default`
 with the home folder as working directory and only HOME, USER, SHELL, a system
-PATH, LANG and XDG_RUNTIME_DIR in its environment: `HC_SOCKET` silently
-overrides `--session`, and a core keeps the environment of whoever started it
+PATH, LANG, XDG_RUNTIME_DIR and, when it is not the usual one, XDG_STATE_HOME in
+its environment: `HC_SOCKET` silently overrides `--session`, and a core keeps the environment of whoever started it
 for every later terminal.
 
 A subscribed plain connection answers no calls. Subscribe first, then read, and
@@ -162,7 +171,8 @@ Every field is there; one that does not apply is empty (`""`, `[]`), except that
   a `cwd` outside the project (the git root of `session_cwd`), not for a folder
   inside it.
 - `terminal_text`: Claude Code's dialog as read from its verified terminal, once
-  it shows this very call. It carries warnings the hook does not get. It is
+  it shows this very call: the whole command, address or path, because parallel
+  calls that look alike wait behind one dialog. It carries warnings the hook does not get. It is
   evidence only and never changes agent state. Empty: the card says that the
   terminal may show a warning the deck cannot see.
 - `grants`: what Yes also allows beside the call. `extra`: every input field the
@@ -291,6 +301,10 @@ back to the terminal; otherwise it keeps trying.
 Claude Code's hook input names no call, so the helper finds the call by tool and
 input:
 
+- The input of the record is what the model wrote. The hook's may have defaults
+  filled in, an absolute path, or be rewritten by another hook. When no call has
+  this input, all calls of the tool that waited when the hook started stand for
+  the question. It can then close late, but not while it waits.
 - Only results stamped after the hook started count. A `tool_result` with
   `toolDenialKind: interrupted` does not count while the hook lives: a second
   terminal on the same session writes one for a question that still waits.
@@ -300,8 +314,20 @@ input:
   before it claims an answer. Versions without `call-started`, and tools that do
   not write it, show a terminal's Yes only when the call ends.
 - A subagent's records are in `*/subagents/agent-<agent_id>.jsonl` of any
-  session of the project: `/clear` moves them.
-- An answer is `applied` when the call did what it said, else `superseded`.
+  session of the project (`/clear` moves them), a workflow agent's in
+  `*/subagents/workflows/*/agent-<agent_id>.jsonl`. The main agent's record never
+  stands in for them.
+- An answer is `applied` when the call did what it said, else `superseded`. The
+  answer to a question counts by `"question"="answer"` in the result. A lasting
+  permission counts only by the row about the hook, which comes when the call
+  ends.
+- `unused`: the same dialog still stands 10 s after the answer and nothing is on
+  record. Claude Code drops a hook's Yes for MCP tools that need a person
+  (`anthropic/requiresUserInteraction`). For a subagent, whose dialog cannot be
+  read, such an answer stays at `received`.
+- `planFilePath` is used only when that file holds the plan at the first look.
+  2.1.241 passes on a path that the model made up, and the file's content would
+  have gone to the deck, and with a Yes to the model.
 
 Codex: the item of the request decides. A question ends at the first of
 `serverRequest/resolved`, `item/completed` or the end of its turn. No is
@@ -323,13 +349,27 @@ waits, subagents included.
 - An answer goes only to a request that is open on this connection. No error and
   no default reply is ever sent to a request: Codex takes one as an answer.
 - Full cards: commands, file changes (the diff comes from the item), questions
-  with options, permission requests, and MCP forms made of choices, yes/no and
-  text. Read-only cards: any other form, a question marked secret, a question
-  the agent asked without waiting, and "Implement this plan?".
+  with options, permission requests, the yes or no before an MCP tool runs, and
+  MCP forms made of choices, yes/no and text whose fields are all required.
+  Read-only cards: any other form, a change whose item never came, a question
+  marked secret, and "Implement this plan?". That last one is no request: the
+  helper sees a turn that ended with a plan, and its card stays until the next
+  turn, also when the terminal said "No, stay in Plan mode".
+- `isBlocking: false` in a question does not mean that Codex goes on: on 0.180.0
+  the model was not called again for 45 s, and took the answer. A question asked
+  with `request_user_input_async` is only a message, and has no card.
+- `additionalPermissions` was seen in a real request (0.180.0, behind the feature
+  `exec_permission_approvals`). `networkApprovalContext` was not.
+- 0.165.0 sends no `item/completed` for a refused command, so a No stays at
+  `received` there.
 - The request does not say whether a command leaves the sandbox. The card says
   that it may.
-- `terminal` is always null: the daemon names no terminal. The card says that
-  closing the terminal does not stop the agent.
+- `terminal` is always null: the daemon names no terminal. Closing the terminal
+  does not stop the agent, with one exception that matters in Herdr: herdr-core
+  0.1.13 ends everything a terminal started when that terminal ends, and the
+  first Codex terminal started the daemon. Closing it, or quitting Codex in it,
+  ends the daemon and the questions of every other Codex. The card says that the
+  agent goes on unless its daemon was started in the closed terminal.
 - Sessions outside the daemon (`--no-daemon`, `-c`, older versions) have notices
   only.
 
@@ -376,13 +416,14 @@ Off until the owner names hosts and excluded repositories in
 
 - Without `--restricted` the repository's hooks and MCP servers ran and an
   `@path` in the question sent that file to the model. A Claude Code without the
-  flag prepares nothing.
+  flag prepares nothing. With it, an `@path` inside the repository was still read,
+  so the helper writes every `@` of the question as an escape.
 - The prompt is the helper's own text, then the question as JSON, on standard
   input. The run starts in the git root of `session_cwd`, never of `cwd`.
 - Excluded means: same real path, same git common directory, or same first
   commit as an excluded repository, for the run's folder and every path on the
-  card. No match can be decided: no run. Excluded folders inside an allowed one
-  are denied by rule.
+  card, or a command that names it. No match can be decided: no run. An excluded
+  folder inside a repository is only that folder, and is denied by rule.
 - A run starts when the question has been open for 60 s, one at a time per host,
   and is stopped when the question is no longer open or after 5 minutes. Runs
   per day and money per run are limited, by default too.

@@ -1,8 +1,10 @@
 """The choices of a card, and the hook decision each one stands for."""
 
+import collections
 import json
 import os
 import re
+import unicodedata
 
 TEXT_LIMIT = 64 * 1024
 STOP = "The owner said no. Stop here and wait for them."
@@ -14,17 +16,6 @@ PLACES = {"localSettings": "this project's own settings on this host (.claude/se
           "session": "this session only"}
 
 
-# Versions recorded to drop a late answer whole. In 2.1.41 to 2.1.241 a late Yes that carried a rule or a mode
-# ran the next question unasked. A version outside this range is recorded before the range grows.
-LASTING_FROM, LASTING_TO = (2, 1, 286), (2, 1, 358)
-
-
-def takes_lasting(versions):
-    """Whether every version this agent was seen to report is one that drops a late lasting Yes."""
-    found = [re.match(r"(\d+)\.(\d+)\.(\d+)$", version) for version in versions if version]
-    return bool(found) and all(one and LASTING_FROM <= tuple(map(int, one.groups())) <= LASTING_TO for one in found)
-
-
 class Refused(Exception):
     """An answer that does not fit the question it names."""
 
@@ -33,11 +24,39 @@ def squeeze(text):
     return re.sub(r"[\s│▏▎⎿]+", "", text)
 
 
+def visible(text):
+    """Without spaces and without characters that Claude Code draws in ways of its own: as nothing, � or <U+200B>."""
+    text = re.sub(r"<U\+[0-9A-F]{4,6}>|\ufffd", "", text)
+    return squeeze("".join(c for c in text if unicodedata.category(c) not in ("Cf", "Cc", "Cn", "Co") or c == "\n"))
+
+
+def columns(line):
+    """[(character, its column)]: a wide one takes two, a combining one none."""
+    found, at = [], 0
+    for char in line:
+        found.append((char, at))
+        at += 0 if unicodedata.combining(char) else 2 if unicodedata.east_asian_width(char) in "WF" else 1
+    return found
+
+
+def first_pane(lines):
+    """The lines up to a frame that runs down the whole screen. From 160 columns on a second pane stands beside the dialog."""
+    drawn = [columns(line) for line in lines]
+    last = [cells for cells in drawn[-20:] if cells]
+    bars = collections.Counter(at for cells in last for char, at in cells if char == "│" and at >= 40)
+    edges = [at for at, count in bars.items() if count >= len(last) * 0.9]
+    if not edges:
+        return lines
+    return ["".join(char for char, at in cells if at < min(edges)) for cells in drawn]
+
+
 def dialog(screen, tool, data):
     """The dialog on screen when it is the one for this call, else None:
     (its text, [(number or None, label)])."""
-    lines = [re.sub(r"\s*│\s*$", "", re.sub(r"^(\s*)│", r"\1 ", line)) for line in screen.rstrip().split("\n")]
-    starts = [n for n, line in enumerate(lines) if re.search(r"(^|\s)(Do you want|Would you like) ", line)]
+    lines = [re.sub(r"\s*│\s*$", "", re.sub(r"^(\s*)│", r"\1 ", line)) for line in first_pane(screen.rstrip().split("\n"))]
+    joined = [f"{line} {after.strip()}" for line, after in zip(lines, lines[1:] + [""])]  # The words may wrap in between.
+    starts = [n for n, text in enumerate(joined) for found in [re.search(r"(^|\s)(Do you want|Would you like) ", text)]
+              if found and found.start(2) < len(lines[n])]
     if not starts:
         return None
     start = starts[-1]
@@ -48,8 +67,7 @@ def dialog(screen, tool, data):
         return None
     rules = [n for n in range(start) if re.match(r"\s*[─▔━]{20,}\s*$", lines[n])]
     top = rules[-1] + 1 if rules and tool != "ExitPlanMode" else 0
-    region = squeeze("\n".join(lines[top:ask + 1]))
-    if tool != "ExitPlanMode" and not any(mark in region for mark in marks(tool, data)):
+    if tool != "ExitPlanMode" and not shows(lines[top:ask + 1], tool, data, whole=bool(rules)):
         return None
     found = options(lines[ask + 1:end], strict=not ends)
     labels = [(n, re.sub(r"\s*(\((shift\+tab|esc|tab)\)|shift\+tab to .*)\s*$", "", label).strip())
@@ -63,7 +81,7 @@ def options(lines, strict=False):
     strict: empty unless every line belongs to a numbered list, for dialogs without a line of keys below them."""
     labels, column, numbered = [], None, False
     for line in lines:
-        item = re.match(r"(\s*(?:[❯›>]\s*)?(\d+)\.\s+)(\S.*)$", line)
+        item = re.match(r"(\s*(?:[❯›>]\s*)?(\d+)\.\s*)(\S.*)$", line)
         bare = re.match(r"(\s*(?:[❯›>]\s+)?)(\S.*)$", line)
         if item:
             column, numbered = len(item.group(1)), True
@@ -80,17 +98,43 @@ def options(lines, strict=False):
     return labels
 
 
-def marks(tool, data):
-    """Texts of this call, without spaces, of which its dialog must show one."""
+def shows(lines, tool, data, whole=True):
+    """Whether these lines of a dialog are about this very call. Claude Code asks about parallel calls one after
+    the other but runs their hooks together, so the dialog on screen may be that of a call that looks alike.
+    whole: False when the dialog's top is off the screen, and only the end of a command can be seen."""
+    seen, ends = "", {0}  # Where lines end, which is where the next ones begin.
+    for line in lines:
+        seen += visible(line)
+        ends.add(len(seen))
+
+    def there(text, closed=False):
+        """closed: it must fill its line but for a name before it, quotes and brackets."""
+        text, at = visible(text), -1
+        while text:
+            at = seen.find(text, at + 1)
+            if at < 0:
+                return False
+            end = at + len(text)
+            if not closed or (at in ends or seen[at - 1] in "\"'([:") and (end in ends or seen[end] in "\"')],"):
+                return True
+        return True
+
     path = data.get("file_path") or data.get("notebook_path")
     if tool in ("Bash", "PowerShell"):
-        text = squeeze(str(data.get("command", "")))
-        texts = [text[:40], text[-40:]]
-    elif path:
-        texts = [squeeze(os.path.basename(str(path)))]
-    else:
-        texts = [squeeze(v)[:30] for v in data.values() if isinstance(v, str) and len(v) > 2]
-    return [text for text in texts if text] or [tool.split("__")[-1]]
+        text = visible(str(data.get("command", "")))
+        if there(text, closed=True):
+            return bool(text)
+        # Of a dialog that is higher than the screen, everything up to the command's end must be the command.
+        return not whole and any(len(seen[:end]) >= 12 and text.endswith(seen[:end]) for end in ends)
+    if data.get("url"):
+        return there(str(data["url"]), closed=True)
+    if path and tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        return there(os.path.basename(str(path)))  # A long change moves the path off the screen. Their hooks run one by one.
+    if path:
+        home = os.path.expanduser("~")
+        return there(str(path), closed=True) or there(str(path).replace(home, "~", 1), closed=True)
+    texts = [value for value in data.values() if isinstance(value, str) and value.strip()]
+    return all(there(text) or there(json.dumps(text, ensure_ascii=False)[1:-1]) for text in texts) and bool(texts or there(tool.split("__")[-1]))
 
 
 # What a label may say beside the names of its rules. Any other word makes it one only the terminal offers.

@@ -1,122 +1,19 @@
-"""The whole hook against a stand-in core and a transcript written by the test."""
+"""The whole hook: answers, and the ways a question ends."""
 
-import datetime
-import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
-import subprocess
+import socket
 import sys
 import time
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from fake_core import FakeCore  # noqa: E402
-from support import HOST, HomeCase, real_locks  # noqa: E402
-
-SECRET = "touch /tmp/private-name"
-
-
-def stamp(moment=None):
-    moment = time.time() if moment is None else moment
-    return datetime.datetime.fromtimestamp(moment, datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-
-
-class HoldCase(HomeCase):
-    def setUp(self):
-        super().setUp()
-        self.core = FakeCore(self.home / "run/herdr-core/default.sock", f"test-{os.urandom(8).hex()}").start()
-        self.addCleanup(shutil.rmtree, real_locks() / self.core.identity, True)
-        self.addCleanup(self.core.stop)
-        self.program = self.home / "yebisu-ask"
-        self.program.symlink_to(HOST / "yebisu-ask")
-        self.transcript = self.home / "p/t.jsonl"
-        self.transcript.parent.mkdir()
-        self.transcript.touch()
-        self.agent = subprocess.Popen(["sleep", "300"])
-        self.hooks = []
-        self.addCleanup(self.end)
-
-    def end(self):
-        self.agent.kill()
-        self.agent.wait()
-        for hook in self.hooks:
-            hook.kill()
-            hook.wait()
-            hook.stdout.close()
-            hook.stderr.close()
-        self.until(lambda: not self.keepers(), "keepers to end")
-
-    def keepers(self):
-        """The hooks and keepers of this test: they run under a name in its own home."""
-        shown = subprocess.run(["ps", "axww", "-o", "pid=", "-o", "command="], capture_output=True, text=True, errors="replace").stdout
-        return [int(line.split()[0]) for line in shown.splitlines() if f"{self.program} hook claude" in line]
-
-    def env(self, **more):
-        return dict({"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.home / "run"),
-                     "CLAUDE_PID": str(self.agent.pid)}, **more)
-
-    def hook(self, command=SECRET, request=None, tool="Bash", data=None, more=None, **env):
-        if request is None:
-            request = json.dumps(dict({
-                "hook_event_name": "PermissionRequest", "session_id": "s", "transcript_path": str(self.transcript),
-                "cwd": str(self.home), "tool_name": tool, "tool_input": data or {"command": command}}, **(more or {})))
-        hook = subprocess.Popen([sys.executable, "-B", str(self.program), "hook", "claude"], env=self.env(**env),
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.hooks.append(hook)
-        hook.stdin.write(request)
-        hook.stdin.close()
-        return hook
-
-    def record(self, moment=None, path=None, **line):
-        with open(path or self.transcript, "a", encoding="utf-8") as out:
-            out.write(json.dumps(dict(line, timestamp=stamp(moment))) + "\n")
-
-    def use(self, identity, command=SECRET, moment=None, path=None):
-        self.record(moment, path, type="assistant", version="9.9.9", message={"content": [
-            {"type": "text", "text": "Before I ask."},
-            {"type": "tool_use", "id": identity, "name": "Bash", "input": {"command": command}}]})
-
-    def result(self, identity, text, moment=None, **more):
-        self.record(moment, type="user", message={"content": [
-            dict({"type": "tool_result", "tool_use_id": identity, "content": text}, is_error=bool(more))]}, **more)
-
-    def until(self, check, what, seconds=15):
-        limit = time.monotonic() + seconds
-        while time.monotonic() < limit:
-            found = check()
-            if found:
-                return found
-            time.sleep(0.02)
-        self.fail(f"not within {seconds} s: {what}; {self.core.documents}; {self.log()}")
-
-    def log(self):
-        path = self.home / ".local/state/yebisu-ask/log"
-        return path.read_text() if path.exists() else ""
-
-    def card(self, number=0, state="open", other_than=None):
-        """(name, document, version) of a slot in this state."""
-        name = f"yebisu-ask-{number:02d}"
-
-        def look():
-            value, version = self.core.get(name)
-            found = isinstance(value, dict) and value["state"] == state and value["id"] != other_than
-            return found and (name, value, version)
-        return self.until(look, f"{name} {state}")
-
-    def answer(self, card, choice="allow", over=None, **more):
-        name, value, version = card
-        return self.core.set(name, dict({
-            "v": 2, "id": value["id"], "state": "answered", "answer": dict({"choice": choice}, **more), "answer_id": "a1",
-            "shown_digest": hashlib.sha256(value["card"].encode()).hexdigest(), "from": "test"}, **(over or {})), version)
-
-    def output(self, hook, seconds=10):
-        hook.wait(seconds)
-        self.assertEqual((hook.returncode, hook.stderr.read()), (0, ""))
-        text = hook.stdout.read()
-        return json.loads(text)["hookSpecificOutput"]["decision"] if text else None
+from hold_case import SECRET, HoldCase  # noqa: E402
+from yebisu_ask import hold  # noqa: E402
+from yebisu_ask.deck import Ended  # noqa: E402
 
 
 class Answers(HoldCase):
@@ -213,69 +110,26 @@ class Answers(HoldCase):
         self.assertIsNone(self.output(first))
         self.card(0, state="superseded")
 
+    def test_the_terminal_chose_another_option_than_the_deck(self):
+        """The result repeats the question, so the words of an answer alone prove nothing."""
+        ask = "Keep SQLite or move to Postgres?"
+        data = {"questions": [{"question": ask, "header": "DB", "options": [{"label": "SQLite"}, {"label": "Postgres"}]}]}
+        for said, state in (("SQLite", "superseded"), ("Postgres", "applied")):
+            self.record(type="assistant", message={"content": [{"type": "tool_use", "id": said, "name": "AskUserQuestion", "input": data}]})
+            hook = self.hook(tool="AskUserQuestion", data=data)
+            card = self.card()
+            self.answer(card, "answer", answers=[{"options": [1]}])
+            self.assertEqual(self.output(hook)["updatedInput"]["answers"], {ask: "Postgres"})
+            self.result(said, f'Your questions have been answered: "{ask}"="{said}". You can now continue.')
+            self.card(state=state)
+            self.core.documents.clear()
+
     def test_release_says_nothing(self):
         self.use("u1")
         hook = self.hook()
         self.answer(self.card(), "release")
         self.assertIsNone(self.output(hook))
         self.card(state="applied")
-
-
-class Claims(HoldCase):
-    def test_an_answer_taken_back_is_not_given(self):
-        """The keeper stands still while the owner writes and takes back; then the slot holds the question again."""
-        hook = self.hook()
-        card = self.card()
-        keeper = next(pid for pid in self.keepers() if pid != hook.pid)
-        os.kill(keeper, signal.SIGSTOP)
-        version = self.answer(card)
-        self.assertTrue(self.core.set(card[0], card[1], version))
-        os.kill(keeper, signal.SIGCONT)
-        time.sleep(1)
-        self.assertIsNone(hook.poll())
-        again = self.card()
-        self.assertEqual(again[1], card[1])
-        self.answer(again, "tell", text="second")
-        self.assertIn("second", self.output(hook)["message"])
-
-    def test_a_lost_reply_to_the_claim(self):
-        hook = self.hook()
-        card = self.card()
-        self.core.lose_reply_to = "received"
-        self.answer(card)
-        self.assertEqual(self.output(hook), {"behavior": "allow"})
-        self.assertIsNone(self.core.lose_reply_to)
-
-    def test_the_core_goes_away_with_the_answer_and_comes_back(self):
-        hook = self.hook()
-        card = self.card()
-        self.core.stop()
-        self.answer(card)
-        time.sleep(1.5)
-        self.assertIsNone(hook.poll())
-        self.core.start()
-        self.assertEqual(self.output(hook), {"behavior": "allow"})
-
-    def test_restored_documents_and_another_core(self):
-        hook = self.hook()
-        card = self.card()
-        self.core.documents.clear()
-        self.core.set("yebisu-ask-00", {"v": 2, "id": "older", "state": "applied", "at_ms": 1}, 0)
-        self.assertEqual(self.card(other_than="older")[1], card[1])
-        self.core.stop()
-        self.core.documents.clear()
-        self.core.identity += "-new"
-        self.addCleanup(shutil.rmtree, real_locks() / self.core.identity, True)
-        self.core.start()
-        self.answer(self.card())
-        self.assertEqual(self.output(hook), {"behavior": "allow"})
-
-    def test_a_hidden_dialog_goes_back_when_the_deck_is_gone(self):
-        seen, hidden = self.hook(), self.hook(more={"agent_id": "a7"})
-        self.card(1)
-        self.core.stop()
-        self.assertIsNone(self.output(hidden, 16))
-        self.assertIsNone(seen.poll(), "a dialog on the screen can wait")
 
 
 class Ends(HoldCase):
@@ -286,6 +140,53 @@ class Ends(HoldCase):
             hook.send_signal(number)
             self.assertEqual(self.card(slot, state="superseded")[1]["why"], "gone")
             self.until(lambda: not self.keepers(), "the keeper to end")
+
+    def test_the_end_is_written_once_the_core_is_back(self):
+        self.use("u1")
+        hook = self.hook()
+        self.card()
+        self.core.stop()
+        self.record(type="call-started", toolUseId="u1")
+        self.assertIsNone(self.output(hook))
+        time.sleep(4)
+        self.core.start()
+        self.assertEqual(self.card(state="superseded")[1]["why"], "terminal")
+
+    def test_an_answers_use_is_written_once_the_core_is_back(self):
+        self.use("u1")
+        hook = self.hook()
+        self.answer(self.card())
+        self.assertEqual(self.output(hook), {"behavior": "allow"})
+        self.core.stop()
+        self.record(type="call-started", toolUseId="u1")
+        time.sleep(4)
+        self.core.start()
+        self.card(state="applied")
+
+    def test_a_line_nobody_can_read_does_not_end_the_question(self):
+        self.use("u1")
+        hook = self.hook()
+        card = self.card()
+        with open(self.transcript, "a", encoding="utf-8") as out:
+            out.write('{"type":"user","deep":' + "[" * 100_000 + "]" * 100_000 + "}\n")
+        time.sleep(1.5)
+        self.assertIsNone(hook.poll())
+        self.answer(card)
+        self.assertEqual(self.output(hook), {"behavior": "allow"})
+
+    def test_a_decision_cut_off_in_the_middle_is_not_printed(self):
+        path = self.home / "plan.md"
+        path.write_text("x" * 300_000)
+        hook = self.hook(tool="ExitPlanMode", data={"plan": "x" * 300_000, "planFilePath": str(path)})
+        card = self.card()
+        keeper = next(pid for pid in self.keepers() if pid != hook.pid)
+        hook.send_signal(signal.SIGSTOP)
+        self.answer(card, "plan-each")
+        self.card(state="received")
+        time.sleep(0.5)
+        os.kill(keeper, signal.SIGKILL)
+        hook.send_signal(signal.SIGCONT)
+        self.assertEqual((hook.stdout.read(), hook.wait(5)), ("", 0))
 
     def test_the_agent_is_gone(self):
         hook = self.hook()
@@ -301,6 +202,36 @@ class Ends(HoldCase):
         hook.stdout.close()
         hook.wait(5)
         self.assertEqual(self.card(state="superseded")[1]["why"], "gone")
+
+    def test_output_that_only_cannot_be_written_back_to_is_no_hang_up(self):
+        """Some versions close the other direction of the hook's output at once."""
+        ours, theirs = socket.socketpair()
+        theirs.shutdown(socket.SHUT_RD)
+        with theirs:
+            hook = self.hook(stdout=theirs)
+        self.card()
+        time.sleep(2.5)
+        self.assertIsNone(hook.poll())
+        ours.close()
+        hook.wait(5)
+        self.assertEqual(self.card(state="superseded")[1]["why"], "gone")
+
+    def test_the_hold_ends_by_the_clock_on_the_wall(self):
+        """The other clock stands still while a Mac sleeps."""
+        life, alive = os.pipe()
+        self.addCleanup(os.close, alive)
+        request = {"tool_name": "Bash", "tool_input": {"command": SECRET}, "cwd": str(self.home)}
+        with mock.patch.dict(os.environ, self.env()):
+            keeper = hold.Keeper(request, self.agent.pid, None, life)
+            keeper.around = (None, "", "", None)
+            self.assertTrue(keeper.publish())
+            keeper.started -= hold.HOLD + 1
+            with self.assertRaises(Ended) as end:
+                keeper.wait()
+            self.assertIsNone(end.exception.state)
+            keeper.finish(None)
+            keeper.deck.offline()
+        self.assertEqual(self.core.get("yebisu-ask-00")[0], None)
 
     def test_a_dead_keeper_is_swept_and_its_hook_ends(self):
         for answered, left in ((False, None), (True, "superseded")):
@@ -335,6 +266,30 @@ class Ends(HoldCase):
         second = self.until(lambda: next((c for c in map(self.peek, range(3)) if c and c[1]["id"] != first[1]["id"]), None), "B")
         self.answer(second, "plan-each")
         self.assertEqual(self.output(hook)["updatedInput"]["plan"], "# B\n")
+
+    def test_a_changed_plan_leaves_no_second_card_when_the_reply_is_lost(self):
+        path = self.home / "plan.md"
+        path.write_text("# A\n")
+        hook = self.hook(tool="ExitPlanMode", data={"plan": "# A", "planFilePath": str(path)})
+        self.card()
+        self.core.lose_reply_to = "open"
+        path.write_text("# B\n")
+        time.sleep(3)
+        shown = [c for c in map(self.peek, range(64)) if c]
+        self.assertEqual(len(shown), 1)
+        self.answer(shown[0], "plan-each")
+        self.assertEqual(self.output(hook)["updatedInput"]["plan"], "# B\n")
+
+    def test_a_file_that_does_not_hold_the_plan_is_none_of_the_decks_business(self):
+        path = self.home / "secret"
+        path.write_text("TOP-SECRET\n")
+        self.hook(tool="ExitPlanMode", data={"plan": "# harmless", "planFilePath": str(path)})
+        card = self.card()
+        time.sleep(1)
+        self.assertNotIn("TOP-SECRET", json.dumps(self.core.documents))
+        shown = json.loads(self.core.get(card[0])[0]["card"])
+        self.assertEqual([c["key"] for c in shown["choices"]], ["tell", "release"])
+        self.assertIn(str(path), json.dumps(shown["question"]["extra"]))
 
 
 class Quiet(HoldCase):

@@ -3,11 +3,13 @@
 import json
 import os
 import pwd
+import shutil
 import stat
 import subprocess
 import time
 
-DEFAULTS = {"recommend": {"enabled": False, "model": None, "exclude_paths": [], "max_per_day": 60}}
+DEFAULTS = {"recommend": {"enabled": False, "model": None, "exclude_paths": [], "max_per_day": 60,
+                          "max_usd_per_run": 0.20}}
 
 
 class CoreError(Exception):
@@ -78,13 +80,24 @@ def config():
         for section, known in value.items():
             for key, default in known.items():
                 own = given.get(section, {}).get(key, default)
-                if default is None or type(own) is type(default):
+                if default is None or type(own) is type(default) or (type(default) is float and type(own) is int):
                     known[key] = own
     except FileNotFoundError:
         pass
     except (OSError, ValueError, AttributeError) as error:
         log("config not read, defaults used", error)
     return value
+
+
+def programs(name):
+    """Every program of this name, those on PATH first. A command given to ssh gets a PATH without the user's own folders."""
+    found = {}
+    for folder in os.environ.get("PATH", "").split(os.pathsep) + [os.path.expanduser(place) for place in (
+            "~/.local/bin", "~/.claude/local", "~/.cargo/bin", "/opt/homebrew/bin", "/usr/local/bin")]:
+        path = shutil.which(name, path=folder) if folder else None
+        if path:
+            found.setdefault(os.path.realpath(path), path)
+    return list(found.values())
 
 
 def running(pid):

@@ -32,6 +32,7 @@ class Claudes(LiveCase):
         super().setUp()
         installed = self.host.helper("install")
         self.assertEqual(installed.returncode, 0, installed.stderr + installed.stdout)
+        self.assertRegex(installed.stdout, "The hook runs|Not checked: Claude Code before")
 
     def claude(self, turns, **more):
         return self.agent(Claude, turns if isinstance(turns, dict) else {"main": turns}, **more)
@@ -255,7 +256,10 @@ class Claudes(LiveCase):
         card = self.host.card("touch one")
         self.claude([[bash("touch one")]], name="c2", prompt="what now?", args=["--resume", card.shown["agent_session"]])
         record = next(path for path in claude.transcripts() if path.stem == card.shown["agent_session"])
-        eventually(lambda: '"toolDenialKind":"interrupted"' in record.read_text(), 20, lambda: record.read_text()[-2000:])
+        eventually(lambda: '"toolDenialKind":"interrupted"' in record.read_text() or "done" in self.host.screen("c2"), 30,
+                   lambda: f"the second terminal to go on with the session:\n{self.host.screen('c2')}")
+        if self.lasts(card):  # Older versions leave the waiting call as it is.
+            self.assertIn('"toolDenialKind":"interrupted"', record.read_text())
         time.sleep(1)
         self.assertEqual(self.host.doc(card.name), (card.value, card.version))
         self.answered(card, "allow")

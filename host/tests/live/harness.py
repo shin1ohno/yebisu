@@ -24,6 +24,7 @@ import unittest
 BINARY = "YEBISU_HERDR_CORE_TEST_BINARY"
 CODEX = "YEBISU_CODEX_TEST_BINARY"
 CLAUDE = "YEBISU_CLAUDE_TEST_BINARY"
+CODEX_MODEL = "YEBISU_CODEX_TEST_MODEL"  # One that calls its tools from a script; which ones do depends on the version.
 HOST_DIR = Path(__file__).resolve().parents[2]
 SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -178,7 +179,9 @@ class Model:
                 turn += 1
             last = "call" if kind.endswith("_call") else None
         tools = [t.get("name") or t.get("type") for t in request.get("tools", [])]
-        said = "\n".join(p.get("text", "") for i in items if i.get("role") == "user" for p in i.get("content", []) if isinstance(p, dict))
+        told = [i for i in items if i.get("type") == "agent_message"][:1]  # What a subagent was given to do.
+        said = json.dumps(told) if told else "\n".join(
+            p.get("text", "") for i in items if i.get("role") == "user" for p in i.get("content", []) if isinstance(p, dict))
         name = "title" if (request.get("text") or {}).get("format") else self.pick(said)
         with self.lock:
             self.requests.append({"script": name, "turn": turn, "tools": tools, "request": request,
@@ -291,6 +294,8 @@ class Host:
         return result.stdout
 
     def close(self):
+        for pid in self.watchers():
+            os.kill(pid, 15)
         self.rpc.close()
         for space in self.spaces:
             self.hc("server", "stop", session=space, check=False)
@@ -364,19 +369,25 @@ class Host:
         path = self.home / ".local/state/yebisu-ask/log"
         return path.read_text() if path.exists() else ""
 
-    def helpers(self):
-        """Live hook processes of this host, by what their environment says."""
+    def watchers(self):
+        return self.helpers(b"yebisu-ask\0watch")
+
+    def helpers(self, line=b"yebisu-ask\0hook\0claude"):
+        """Live processes of this helper on this host, by what their environment says."""
         found = []
         for entry in Path("/proc").iterdir():
             if entry.name.isdigit():
                 try:
-                    line = (entry / "cmdline").read_bytes()
+                    ran = (entry / "cmdline").read_bytes()
                     env = (entry / "environ").read_bytes()
                 except OSError:
                     continue
-                if b"yebisu-ask\0hook\0claude" in line and f"HOME={self.home}\0".encode() in env:
+                if line in ran and f"HOME={self.home}\0".encode() in env:
                     found.append(int(entry.name))
         return found
+
+    def watch(self):
+        self.helper("watch", "--detach")
 
     def helper(self, *args, **more):
         return subprocess.run([str(self.program), *args], env=self.env(**more), capture_output=True, text=True, timeout=30)
@@ -431,7 +442,7 @@ class Claude:
 class Codex:
     """A real Codex in a terminal of the host, against a scripted model."""
 
-    CONFIG = """model = "gpt-5-codex"
+    CONFIG = """model = "{model}"
 model_provider = "mock"
 approval_policy = "on-request"
 sandbox_mode = "read-only"
@@ -446,35 +457,31 @@ trust_level = "trusted"
 screen_reader_detection_done = true
 """
 
-    def __init__(self, host, script, name="x1", prompt="fix it", args=(), more_config=""):
-        self.host, self.name, self.session, self.model = host, name, None, Model({"main": script})
+    def __init__(self, host, script, name="x1", prompt="fix it", args=(), more_config="", model=None):
+        self.host, self.name, self.session = host, name, None
+        self.model = Model(script if isinstance(script, dict) else {"main": script})
         self.home = host.home / ".codex"
         self.home.mkdir(exist_ok=True)
-        kept = ""
         config = self.home / "config.toml"
-        if config.exists() and "[hooks.state" in config.read_text():
-            text = config.read_text()
-            kept = text[text.index("[hooks.state"):]
-        config.write_text(self.CONFIG.format(port=self.model.port, work=host.work) + more_config + kept)
-        self.terminal = host.start(name, [codex_binary(), *args, prompt])
+        config.write_text(self.CONFIG.format(
+            port=self.model.port, work=host.work, model=model or os.environ.get(CODEX_MODEL, "gpt-6.3-astra")) + more_config)
+        self.terminal = host.start(name, [codex_binary(), *args, *([prompt] if prompt else [])])
 
-    def trust(self):
-        """The person's part: Codex runs a new hook only after its own dialog says so."""
-        self.shows("Hooks need review")
+    def close(self):
+        """Its daemon outlives the terminal, and would fill the disk with one copy of itself for each home."""
+        self.host.hc("kill", self.name, check=False)
+        self.model.close()
+        for entry in Path("/proc").iterdir():
+            if entry.name.isdigit() and entry.name != str(os.getpid()):
+                try:
+                    if f"HOME={self.host.home}\0".encode() in (entry / "environ").read_bytes() and b"codex" in (entry / "cmdline").read_bytes():
+                        os.kill(int(entry.name), 15)
+                except OSError:
+                    continue
+        for place in ("packages/app-server-daemon", ".tmp/plugins"):
+            shutil.rmtree(self.home / place, ignore_errors=True)
 
-        def pressed(key, done):  # Codex drops a key that comes while it still draws its first screen.
-            def press():
-                if done():
-                    return True
-                self.keys(key)
-                time.sleep(0.5)
-                return done()
-            eventually(press, 20, lambda: f"{key} to be taken:\n{self.screen()}")
-
-        pressed("2", lambda: "› 2. Trust all" in self.screen())
-        pressed("enter", lambda: "Hooks need review" not in self.screen())
-
-    screen, shows, keys, result, close = Claude.screen, Claude.shows, Claude.keys, Claude.result, Claude.close
+    screen, shows, keys, result = Claude.screen, Claude.shows, Claude.keys, Claude.result
 
 
 def tool(name, **data):

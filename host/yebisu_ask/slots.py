@@ -86,13 +86,14 @@ def sweep(core):
 class Slot:
     """A slot this process owns until it lets go."""
 
-    def __init__(self, core, number, held, version):
-        self.core_id, self.number, self.held, self.version = core.id, number, held, version
+    def __init__(self, core, number, held):
+        self.core_id, self.number, self.held, self.sure = core.id, number, held, False
         self.name = name_of(number)
 
     @classmethod
     def take(cls, core, document):
-        """Publish in a free slot, else over the oldest final state. None when every slot is in use."""
+        """Publish in a free slot, else over the oldest final state. None when every slot is in use.
+        Not `sure` when no reply came: read the slot on another connection."""
         known = everything(core)
         free = [n for n, value, _ in known if value is None]
         settled = sorted((value.get("at_ms") if isinstance(value.get("at_ms"), int) else 0, n)
@@ -101,16 +102,26 @@ class Slot:
             held = lock(core.id, number)
             if held is None:
                 continue
+            slot = cls(core, number, held)
             try:
-                value, version = core.get(name_of(number))
+                value, version = core.get(slot.name)
                 if value is None or (ours(value) and value.get("state") in FINAL):
-                    return cls(core, number, held, core.set(name_of(number), document, version))
+                    slot.publish(core, document, version)
+                    return slot
             except CoreError as error:
                 if error.kind != "conflict":
-                    os.close(held)
+                    slot.release()
                     raise
-            os.close(held)
+            slot.release()
         return None
+
+    def publish(self, core, document, version):
+        try:
+            core.set(self.name, document, version)
+            self.sure = True
+        except CoreError as error:
+            if error.kind not in ("closed", "timeout"):
+                raise  # Refused. Without a reply the question may well be up, and the slot stays ours.
 
     def release(self):
         os.close(self.held)
