@@ -4,7 +4,8 @@
     python3 scripts/device_check/ingest.py target/device-check/<session>
 
 `just ipad-session-results` copies the folder. This checks that the results
-belong to a device, to a known commit and to the inventory, and writes
+belong to a device, to a known commit and to the inventory, adds what only the
+Mac can settle (mac_checks.py, from mac.json beside them), and writes
 device-check/results/<start time>-<commit>.json without the event record, which
 stays in target/. A session that is not finished yet can be taken in too; its
 file is replaced when it comes again.
@@ -18,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import inventory  # noqa: E402
+import mac_checks  # noqa: E402
 
 RESULTS = inventory.ROOT / "device-check" / "results"
 STATUSES = {"pass", "fail", "not_observed", "not_possible"}
@@ -56,6 +58,25 @@ def check(results, known, commit_exists):
             **{key: results[key] for key in keep}}
 
 
+def with_the_mac(results, events, mac):
+    """The results with the items that the Mac settles. The app settles none of
+    them: one that it names too would count twice."""
+    settled = mac_checks.settle(results, events, mac)
+    twice = sorted({one["item"] for one in settled} & {one["item"] for one in results["items"]})
+    if twice:
+        raise IngestError(f"the app and the Mac both settle {twice[0]}")
+    return {**results, "items": [*results["items"], *settled]}
+
+
+def read_events(path):
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return [json.loads(line) for line in lines if line.strip()]
+
+
+def read_mac(path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
 def file_name(kept):
     return f"{kept['session']}-{kept['build']['commit'][:7]}.json"
 
@@ -71,6 +92,10 @@ def main(arguments):
     options = parser.parse_args(arguments)
     results = json.loads((options.session / "results.json").read_text(encoding="utf-8"))
     try:
+        # An iPad alone has an install on record; the app on a Mac has its own way.
+        if results["build"]["environment"] == "device":
+            results = with_the_mac(results, read_events(options.session / "events.jsonl"),
+                                   read_mac(options.session / "mac.json"))
         kept = check(results, inventory.items(inventory.load()), in_repository)
     except IngestError as error:
         print(f"error: {error}", file=sys.stderr)

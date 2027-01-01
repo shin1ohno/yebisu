@@ -164,6 +164,13 @@ if [[ $tunnel == unavailable ]]; then
 fi
 echo "Using $name ($identifier, UDID $udid, $tunnel)" >&2
 
+# The apps on the iPad, for what a session says of the one that yebisu replaces.
+# A list that cannot be read is missing, and no reason to stop.
+list_apps() {
+  xcrun devicectl device info apps --device "$identifier" --json-output "$1" \
+    >/dev/null 2>&1 || rm -f "$1"
+}
+
 if [[ -n $session_results ]]; then
   # The app writes there: crates/yebisu/src/device_check/runner.rs.
   if ! xcrun devicectl device copy from --device "$identifier" \
@@ -179,7 +186,10 @@ if [[ -n $session_results ]]; then
     fi
     exit 1
   fi
-  python3 -I -B "$root/scripts/ios/device_session.py" collect "$work/device-check" "$session_results"
+  # Whether the app that yebisu replaces is still there after the session.
+  list_apps "$work/apps.json"
+  python3 -I -B "$root/scripts/ios/device_session.py" collect "$work/device-check" "$session_results" \
+    --log "$root/target/disk.log" --apps "$work/apps.json"
   exit 0
 fi
 
@@ -214,6 +224,10 @@ if [[ -z $app ]]; then
     echo "error: could not build and sign the bundle for $name" >&2
     exit 1
   }
+fi
+
+if [[ $session == true ]]; then
+  list_apps "$work/apps-before.json"
 fi
 
 # CoreDevice error 3002 is a dropped transfer connection, which a second
@@ -323,6 +337,16 @@ device:     $name ($identifier)
 state:      $state
 log:        $log_state
 EOF
+
+if [[ $session == true ]]; then
+  # What only this Mac knows of the install, for the results of the session.
+  list_apps "$work/apps-after.json"
+  main=$(git -C "$root" ls-remote --heads origin main 2>/dev/null | cut -f 1 || true)
+  python3 -I -B "$root/scripts/ios/device_session.py" install "$root/target/device-check" \
+    --app "$app" --out "$out" --commit "$YEBISU_COMMIT" --device "$identifier" --main "$main" \
+    --devices "$work/devices.json" --before "$work/apps-before.json" --after "$work/apps-after.json" ||
+    echo "warning: the facts of this install were not kept; its items stay open" >&2
+fi
 
 if ((status == 4)); then
   echo "error: the app exited within about ${wait_seconds}s; check the log and" \

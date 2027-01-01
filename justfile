@@ -60,6 +60,10 @@ ipad-session:
 ipad-session-results:
     bash scripts/ios/device.sh --session-results "$PWD/target/device-check" --device M5
 
+# Once: the identifier of the app that yebisu replaces, and its last signed bundle. Kept in target/ only.
+ipad-session-old-app id bundle="":
+    python3 -I -B scripts/ios/device_session.py old-app "$PWD/target/device-check" {{id}} {{bundle}}
+
 ipad-history $RUN_ID:
     python3 scripts/guarded.py python3 scripts/ios/history-device.py install --root "$PWD/target/history-runs" --run-id "$RUN_ID" --device "${HERDR_IOS_DEVICE:-M5}" --team "${HERDR_IOS_TEAM:-AL9567565U}"
 

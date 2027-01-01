@@ -131,7 +131,7 @@ class SessionCatalog(unittest.TestCase):
     def test_the_stages_come_in_the_order_of_the_index(self):
         folder = self.folder(["z", "a"], a=[self.gesture("a.1", "i", "j")], z=[self.gesture("z.1", "i")])
         self.assertEqual([gesture["id"] for gesture in status.gestures_of(folder)], ["z.1", "a.1"])
-        self.assertEqual(status.asked(folder), {"i": ["z.1", "a.1"], "j": ["a.1"]})
+        self.assertEqual(status.asked(folder, mac=()), {"i": ["z.1", "a.1"], "j": ["a.1"]})
 
     def test_a_stage_without_a_file_and_a_file_without_a_stage_are_refused(self):
         for index in (["a", "b"], ["a", "a"], []):

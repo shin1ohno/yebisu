@@ -5,6 +5,7 @@ catalog and the session results.
     python3 scripts/device_check/status.py                   # counts
     python3 scripts/device_check/status.py --json FILE       # one record per item
     python3 scripts/device_check/status.py --page FILE       # the same for the public page, redacted
+    python3 scripts/device_check/status.py --section dc-ssh/ # the rows of one section, as a table
 
 States
   proven      a machine proves the exact wording: evidence, a deliberate break
@@ -30,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import breaks  # noqa: E402
 import inventory  # noqa: E402
+import mac_checks  # noqa: E402
 
 ROOT = inventory.ROOT
 PROOFS = ROOT / "device-check" / "proofs"
@@ -166,9 +168,10 @@ def only_records(gestures, known):
                         raise StatusError(f"{gesture['id']}: {item} asks for more than a record")
 
 
-def asked(catalog=CATALOG):
-    """The gestures that settle each item."""
-    found = {}
+def asked(catalog=CATALOG, mac=mac_checks.ITEMS):
+    """The gestures that settle each item, and what the Mac settles when the
+    results are collected."""
+    found = {item: [mac_checks.GESTURE] for item in mac}
     for gesture in gestures_of(catalog):
         for claim in gesture["claims"]:
             for item in claim["items"]:
@@ -230,6 +233,42 @@ def state(item, proofs, gestures, results, platforms=("ipad",)):
     return ("host" if record["route"] == "real_host" else "planned"), ids, latest
 
 
+# Without a result of its own; what a machine proves or nobody has to see needs none.
+UNSETTLED = {"session", "automatic", "host", "planned", "open"}
+
+
+def complete(merged, about):
+    """A record that the results of a section are there says so of the items its
+    session had. What the Mac or another session settles may still be missing:
+    then the record waits with it."""
+    states = {item["id"]: item["state"] for item in merged}
+    for item in merged:
+        of = about.get(item["id"])
+        if not of or item["state"] != "passed":
+            continue
+        open_ones = [name for name in states if name != item["id"] and name not in about
+                     and any(name == one or one.endswith((".", "-", "/")) and name.startswith(one) for one in of)
+                     and states[name] in UNSETTLED]
+        if open_ones:
+            item["state"] = "automatic"
+            item["why"] = f"no result yet for {', '.join(open_ones[:3])}" + (f" and {len(open_ones) - 3} more" if len(open_ones) > 3 else "")
+    return merged
+
+
+def section(merged, prefix):
+    """The rows of one section with their result, for a comment or a document."""
+    rows = ["| Item | Result | Date | Where |", "|---|---|---|---|"]
+    for item in merged:
+        if item["id"].startswith(prefix):
+            result = item["result"] or {}
+            build = result.get("build", {})
+            where = f"{build['model']} {build['os']} {build['commit'][:7]}" if build else ""
+            rows.append(f"| {item['id']} | {result.get('status', item['state'])} | {result.get('date', '')[:10]} | {where} |")
+    if len(rows) == 2:
+        raise StatusError(f"no item begins with {prefix}")
+    return "\n".join(rows)
+
+
 def merge(catalog=CATALOG):
     parts = inventory.load()
     known = inventory.items(parts)
@@ -258,7 +297,8 @@ def merge(catalog=CATALOG):
                 "evidence": source.get("evidence", []) if now in ("proven", "to_prove") else [],
                 "broken_by": source.get("break", "") if now == "proven" else "",
                 "decide": record.get("decide", ""), "result": result})
-    return merged
+    import scopes  # It reads the proofs through this module.
+    return complete(merged, {name: about for name, (about, _) in scopes.ABOUT.items()})
 
 
 def recorded(result):
@@ -299,9 +339,13 @@ def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", type=Path)
     parser.add_argument("--page", type=Path)
+    parser.add_argument("--section", metavar="PREFIX", help="print the rows of a section, such as dc-ssh/, as a table")
     parser.add_argument("--catalog", type=Path, default=CATALOG)
     options = parser.parse_args(arguments)
     merged = merge(options.catalog)
+    if options.section:
+        print(section(merged, options.section))
+        return 0
     if options.json:
         options.json.write_text(json.dumps(merged, ensure_ascii=False, indent=0) + "\n", encoding="utf-8")
     if options.page:
