@@ -45,6 +45,8 @@ pub(super) struct Notice {
     pub(super) said: Option<String>,
     /// The newest picture that had come when it said them.
     pub(super) said_over: Option<(u32, u32)>,
+    /// The last words for the app's note that came while a question was there.
+    held: Option<String>,
 }
 
 impl Notice {
@@ -107,11 +109,13 @@ impl Asks for RemoteSurface {
         &mut self.gate
     }
 
-    /// A sheet of yebisu above the surface has the focus.
+    /// A sheet of yebisu above the surface has the focus. A note above it has
+    /// none, and may carry words of the host.
     fn is_on_top(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.focus.contains_focused(window, cx)
-            || self.focus.is_focused(window)
-            || self.gallery_has_focus(window, cx)
+        !self.around.is_noted
+            && (self.focus.contains_focused(window, cx)
+                || self.focus.is_focused(window)
+                || self.gallery_has_focus(window, cx))
     }
 
     fn fingers_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,6 +124,23 @@ impl Asks for RemoteSurface {
 }
 
 impl RemoteSurface {
+    /// Gives the app's note these words, once no question is there that the note
+    /// would cover. It shows only the last ones.
+    pub(super) fn note(&mut self, words: String, cx: &mut Context<Self>) {
+        self.notice.held = Some(words);
+        self.release_note(cx);
+    }
+
+    /// Nothing is asked any more, here or in the gallery.
+    pub(super) fn release_note(&mut self, cx: &mut Context<Self>) {
+        if !self.notice.asks()
+            && !self.gallery_asks(cx)
+            && let Some(words) = self.notice.held.take()
+        {
+            cx.emit(SurfaceEvent::Notice(words));
+        }
+    }
+
     /// Something of the host that is no picture.
     pub(super) fn hear(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         if self.gallery_hears(&event.control, cx) {
@@ -143,16 +164,17 @@ impl RemoteSurface {
                 let words = [shortened(&title), shortened(&body)];
                 let words: Vec<_> = words.into_iter().filter(|text| !text.is_empty()).collect();
                 let words = said_by(&self.host, &words.join(": "));
-                cx.emit(SurfaceEvent::Notice(words));
+                self.note(words, cx);
                 return;
             }
             HostControl::OpenUrl { url } => {
                 let Some(address) = Address::new(&url) else {
-                    cx.emit(SurfaceEvent::Notice(format!(
+                    let words = format!(
                         "{} wanted to open a link. yebisu opens only https, without a user name \
                          in the address, and only what is short enough to be read.",
                         self.host
-                    )));
+                    );
+                    self.note(words, cx);
                     return;
                 };
                 self.notice.ask(Question::OpenUrl(address))
@@ -164,10 +186,11 @@ impl RemoteSurface {
             HostControl::Pick { id, .. } => {
                 // It would wait for ever otherwise.
                 sent(event.from.send(ClientControl::Picked { id, paths: None }));
-                cx.emit(SurfaceEvent::Notice(format!(
+                let words = format!(
                     "{} asked for a file. yebisu cannot choose files there yet.",
                     self.host
-                )));
+                );
+                self.note(words, cx);
                 return;
             }
             // Nothing to show for them yet (docs/remote-scene.md).
@@ -190,6 +213,7 @@ impl RemoteSurface {
             self.let_go(cx);
         }
         self.cover_gallery(self.gate.is_open(), cx);
+        self.release_note(cx);
         self.follow_keyboard(window);
     }
 

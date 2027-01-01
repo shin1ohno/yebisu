@@ -1,7 +1,7 @@
 //! The host's gallery over its window (`crate::gallery`), in builds that have it.
 //! It uses the window's link, because the host takes one client at a time. While
 //! it is shown, the window below hears neither fingers nor keys.
-use super::{RemoteSurface, SurfaceEvent};
+use super::RemoteSurface;
 use crate::{
     gallery::{Gallery, GalleryEvent, Line},
     shell::style::{color, metric},
@@ -17,7 +17,7 @@ const OPEN: &str = "Gallery";
 
 struct Open {
     gallery: Entity<Gallery>,
-    _events: Subscription,
+    _events: [Subscription; 2],
 }
 
 /// Made when the person first asks for it, and kept until the window closes.
@@ -57,11 +57,12 @@ impl RemoteSurface {
                 cx.subscribe_in(&gallery, window, |this, _, event, window, cx| match event {
                     GalleryEvent::Hide => this.hide_gallery(window, cx),
                     GalleryEvent::Retry => this.retry(cx),
-                    GalleryEvent::Notice(text) => cx.emit(SurfaceEvent::Notice(text.clone())),
+                    GalleryEvent::Notice(text) => this.note(text.clone(), cx),
                 });
+            let answers = cx.observe(&gallery, |this, _, cx| this.release_note(cx));
             self.gallery.open = Some(Open {
                 gallery,
-                _events: events,
+                _events: [events, answers],
             });
         }
         self.gallery.is_shown = true;
@@ -79,6 +80,7 @@ impl RemoteSurface {
         if let Some(open) = &self.gallery.open {
             open.gallery.update(cx, |gallery, _| gallery.hide());
         }
+        self.release_note(cx);
         self.take_keys(window, cx);
     }
 
@@ -124,6 +126,12 @@ impl RemoteSurface {
     pub(super) fn gallery_has_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
         let open = self.gallery.open.as_ref().filter(|_| self.gallery.is_shown);
         open.is_some_and(|open| open.gallery.read(cx).has_focus(window, cx))
+    }
+
+    /// Whether it asks the person something.
+    pub(super) fn gallery_asks(&self, cx: &Context<Self>) -> bool {
+        let open = self.gallery.open.as_ref().filter(|_| self.gallery.is_shown);
+        open.is_some_and(|open| open.gallery.read(cx).asks())
     }
 
     /// A question of the host lies over it, or does no longer.

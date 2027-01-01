@@ -74,6 +74,8 @@ pub(crate) struct Around {
     /// A software keyboard is on the screen, docked or not.
     pub(crate) software_keyboard: bool,
     pub(crate) hardware_keyboard: bool,
+    /// A note of the app lies over the surface. No question can be read then.
+    pub(crate) is_noted: bool,
 }
 
 impl Around {
@@ -657,6 +659,15 @@ impl RemoteSurface {
 
     pub(crate) fn painted(&self) -> u64 {
         self.paints
+    }
+
+    /// Says this to the host, whatever is on the screen.
+    pub(crate) fn say_to_host(
+        &self,
+        control: ClientControl,
+    ) -> Option<yebisu_scene_client::Result<()>> {
+        let uplink = self.link.as_ref().and_then(Link::uplink)?;
+        Some(uplink.send(control))
     }
 
     /// Which of the stand-in host's pictures is live and in front.

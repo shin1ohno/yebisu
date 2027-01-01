@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The most a note takes of a remote window.
+const NOTE_HEIGHT: f32 = 132.0;
 /// How long the on-screen status line stays, like the toast's five seconds.
 pub(crate) const STATUS_TTL: Duration = Duration::from_secs(5);
 
@@ -202,6 +204,10 @@ impl State {
     }
     pub fn visible_status(&self) -> &str {
         self.visible_status_at(Instant::now())
+    }
+    /// Whether the note lies on the screen.
+    pub(crate) fn is_noted(&self) -> bool {
+        self.toast.is_some() || !self.visible_status().is_empty()
     }
     fn fail(&mut self, error: Failure) {
         self.set_status(format!("Notifications: {error:?}"));
@@ -594,8 +600,14 @@ impl Smoke {
         ) {
             return div().absolute().size_0().into_any_element();
         }
+        let over_remote = self.remote_window_open();
         let mut panel = div()
             .debug_selector(|| "notification-panel".into())
+            // It may carry words of a host there: no longer than a few lines, and
+            // no finger on it reaches what is under it.
+            .when(over_remote, |panel| {
+                panel.occlude().max_h(px(NOTE_HEIGHT)).overflow_hidden()
+            })
             .absolute()
             .bottom(overlay_bottom(&window.insets()) + self.toast_lift(window))
             .right_0()

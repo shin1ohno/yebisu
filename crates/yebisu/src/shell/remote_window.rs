@@ -202,6 +202,7 @@ impl Smoke {
             trailing: controls.tab_row_trailing,
             software_keyboard: docked || loose,
             hardware_keyboard: self.hardware_keyboard_attached(),
+            is_noted: self.notifications.is_noted(),
         }
     }
 

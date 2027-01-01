@@ -211,6 +211,11 @@ impl Gallery {
         self.focus.is_focused(window) || self.search.focus_handle(cx).is_focused(window)
     }
 
+    /// Whether a card waits for an answer.
+    pub(crate) const fn asks(&self) -> bool {
+        self.model.card.is_some()
+    }
+
     /// The card of the model comes up once no finger is down.
     fn show_card(&mut self, cx: &mut Context<Self>) {
         if self.model.card.is_some() && !self.gate.is_open() && self.gate.open() {
@@ -635,7 +640,8 @@ impl Asks for Gallery {
     }
 
     fn is_on_top(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.is_shown && !self.is_covered && self.has_focus(window, cx)
+        let is_bare = !self.is_covered && !self.around.is_noted;
+        self.is_shown && is_bare && self.has_focus(window, cx)
     }
 
     fn fingers_up(&mut self, _: &mut Window, cx: &mut Context<Self>) {

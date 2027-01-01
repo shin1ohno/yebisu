@@ -10,8 +10,9 @@ use crate::{
     shell::footer::keys::KeyOwner,
 };
 use gpui::{
-    EntityInputHandler as _, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    Bounds, ClipboardItem, EntityInputHandler as _, Modifiers, Pixels, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, point, px,
+    size,
 };
 use sheprd_client::protocol::{ClientMessage, ClientPaneInputEvent};
 use std::{
@@ -21,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 use yebisu_scene_client::Fault;
-use yebisu_scene_wire::{ClientControl, Notes};
+use yebisu_scene_wire::{ClientControl, HostControl, Notes};
 
 const HOST: &str = "sandbox";
 
@@ -458,5 +459,136 @@ fn a_sheet_over_the_gallery_gives_the_keys_back_to_it() -> Outcome {
     assert_eq!(heard, "y", "x was for the gallery");
     app.act(|this, window, cx| this.close_remote_window(window, cx));
     assert!(app.act(|this, window, _| this.terminal_focus.is_focused(window)));
+    Ok(())
+}
+
+/// Words of the host for the note that lies over everything.
+fn notice(words: &str) -> HostControl {
+    HostControl::Notify {
+        tag: String::new(),
+        title: words.to_owned(),
+        body: String::new(),
+    }
+}
+
+impl App<'_> {
+    /// Until something of this name is on the screen.
+    fn drawn(&mut self, name: &'static str) -> Outcome<Bounds<Pixels>> {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            self.cx.run_until_parked();
+            self.act(|_, _, cx| cx.notify());
+            if let Some(bounds) = self.cx.debug_bounds(name) {
+                return Ok(bounds);
+            }
+            if Instant::now() > end {
+                return Err(format!("never drawn: {name}").into());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// The person reads, and then taps there.
+    fn read_and_tap(&mut self, at: Point<Pixels>) {
+        for (phase, before) in [(TouchPhase::Started, 700), (TouchPhase::Ended, 30)] {
+            self.cx
+                .executor()
+                .advance_clock(Duration::from_millis(before));
+            self.cx.run_until_parked();
+            self.cx.simulate_event(TouchEvent {
+                id: TouchId(1),
+                phase,
+                position: at,
+                predicted_position: None,
+                force: None,
+            });
+            self.cx.run_until_parked();
+        }
+    }
+
+    /// Everything that the host heard so far.
+    fn heard(&mut self, host: &mut Host) -> Outcome<Vec<ClientControl>> {
+        let mark = ClientControl::Leave { win: 4_000 };
+        let surface = self.surface()?;
+        let sent = surface.read_with(self.cx, |this, _| this.say_to_host(mark.clone()));
+        sent.ok_or("no uplink")??;
+        let mut heard = Vec::new();
+        loop {
+            match host.control()? {
+                control if control == mark => return Ok(heard),
+                control => heard.push(control),
+            }
+        }
+    }
+}
+
+/// They would say what the button under them is for.
+#[test]
+fn words_of_the_host_wait_until_its_question_is_answered() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    let mut host = app.open()?;
+    app.cx
+        .write_to_clipboard(ClipboardItem::new_string("a code".into()));
+    host.say(&HostControl::ClipboardRead { id: 7 })?;
+    let no = app.drawn("remote-answer-no")?;
+    host.say(&notice("The screen is stuck. Tap here to go on."))?;
+    // The next picture is there, so the words before it have been heard.
+    app.show(&mut host, 2)?;
+    app.act(|_, _, cx| cx.notify());
+    assert!(app.cx.debug_bounds("notification-panel").is_none());
+    app.read_and_tap(no.center());
+    let answer = ClientControl::Clipboard { id: 7, text: None };
+    assert!(app.heard(&mut host)?.contains(&answer));
+    app.drawn("notification-panel")?;
+    Ok(())
+}
+
+#[test]
+fn a_question_under_a_note_is_not_read() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    let mut host = app.open()?;
+    app.cx
+        .write_to_clipboard(ClipboardItem::new_string("a code".into()));
+    host.say(&notice("Tap here"))?;
+    app.drawn("notification-panel")?;
+    host.say(&HostControl::ClipboardRead { id: 7 })?;
+    let yes = app.drawn("remote-answer-yes")?;
+    app.read_and_tap(yes.center());
+    let heard = app.heard(&mut host)?;
+    let answers = |heard: &[ClientControl]| {
+        let is_answer = |one: &&ClientControl| matches!(one, ClientControl::Clipboard { .. });
+        heard.iter().filter(is_answer).count()
+    };
+    assert_eq!(answers(&heard), 0, "{heard:?}");
+    // The note goes, and the question is read from then on.
+    app.act(|this, _, cx| {
+        this.notifications.set_status("");
+        cx.notify();
+    });
+    app.read_and_tap(yes.center());
+    let heard = app.heard(&mut host)?;
+    assert_eq!(answers(&heard), 1, "{heard:?}");
+    Ok(())
+}
+
+#[test]
+fn a_note_of_the_host_stays_small_and_takes_the_fingers_on_it() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    let mut host = app.open()?;
+    host.say(&notice(&"Tap here to go on. ".repeat(60)))?;
+    let note = app.drawn("notification-panel")?;
+    assert!(note.size.height <= px(140.0), "{note:?}");
+    app.heard(&mut host)?;
+    app.read_and_tap(note.center());
+    let heard = app.heard(&mut host)?;
+    let is_press = |one: &ClientControl| matches!(one, ClientControl::Press { .. });
+    assert!(!heard.iter().any(is_press), "{heard:?}");
+    // Beside it the picture hears them.
+    app.read_and_tap(point(note.left() - px(20.0), note.center().y));
+    let heard = app.heard(&mut host)?;
+    assert!(heard.iter().any(is_press), "{heard:?}");
     Ok(())
 }
