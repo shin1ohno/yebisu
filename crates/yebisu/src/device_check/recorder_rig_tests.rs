@@ -108,6 +108,32 @@ impl<'a> Rig<'a> {
         self.frame();
     }
 
+    /// Waits for everything the host sends for a command, without showing any
+    /// of it, and then shows it at once: how much a poll takes depends on the
+    /// machine, and with it the order of the facts in the record.
+    #[track_caller]
+    pub(crate) fn answered(&mut self) {
+        let shown = |live: &crate::live::Live| live.snapshot.as_ref().map(|s| s.revision);
+        let (inbox, before) = self.view.update(self.cx, |this, _| {
+            (this.terminal.link.inbox.clone(), shown(&this.terminal.live))
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let live = inbox.lock().unwrap_or_else(|e| e.into_inner());
+            if live.pending_request.is_none()
+                && live.pending_snapshot.is_none()
+                && live.surface.is_some()
+                && shown(&live) > before
+            {
+                break;
+            }
+            drop(live);
+            assert!(Instant::now() < deadline, "timeout: the host's answer");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.settle();
+    }
+
     #[track_caller]
     pub(crate) fn until(&mut self, what: &str, mut ready: impl FnMut(&mut Smoke) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
