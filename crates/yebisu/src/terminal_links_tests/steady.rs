@@ -1,7 +1,7 @@
 //! `steady_link`: the card outlives what other panes and other rows do, and
 //! nothing else. Whatever changed, what opens is what the card shows.
 use super::{
-    gates::edit_surface,
+    gates::{edit_surface, record},
     touch::{card, connected, hold, lift, opened, tap_button},
 };
 use crate::{app::Smoke, terminal_links::qa};
@@ -241,5 +241,25 @@ fn it_goes_with_the_connection_and_the_host_shown(cx: &mut TestAppContext) {
         });
         assert_eq!(opened(&view, cx), 0, "{what}");
         assert_eq!(cx.opened_url(), None, "{what}");
+    }
+}
+
+/// The edit menu acts on what is under the press: it opens while the link is
+/// still there, and not when the page has put something else in its place.
+#[gpui::test]
+fn copy_and_paste_want_the_link_in_its_own_row(cx: &mut TestAppContext) {
+    for (moved, change) in [
+        (false, BELOW),
+        (true, |s: &mut PaneSurfaceFrame| scroll(s, 3)),
+    ] {
+        let mut cx = cx.clone();
+        let (there, view, cx) = stays(&mut cx, ("plain", true), change);
+        assert!(there, "moved {moved}: the card went");
+        let calls = record(&view, cx);
+        tap_button(cx, "url-card-copy-paste");
+        assert!(card(&view, cx).is_none());
+        let menus = usize::from(!moved);
+        assert_eq!(calls.borrow().presented.len(), menus, "moved {moved}");
+        assert_eq!(cx.opened_url(), None);
     }
 }
