@@ -12,6 +12,7 @@
 //! |---|---|
 //! | `auto_files` | the record and the results of the session itself |
 //! | `auto_log` | the diagnostics log |
+//! | `auto_hosts` | what follows a hand's part with the prepared host |
 //! | `auto_key` | this installation's key and the line yebisu shows of it |
 //! | `auto_build` | what was built, installed and signed |
 //! | `auto_look` | what a practice terminal paints, and the app's memory |
@@ -31,6 +32,8 @@ use yebisu_check::{
 mod build;
 #[path = "auto_files.rs"]
 mod files;
+#[path = "auto_hosts.rs"]
+mod hosts;
 #[path = "auto_key.rs"]
 mod key;
 #[path = "auto_log.rs"]
@@ -96,6 +99,7 @@ const NAMES: &[&str] = &[
     "key_group",
     "key_line",
     "key_same",
+    "local_network",
     "log",
     "log_pid",
     "log_startup",
@@ -107,6 +111,8 @@ const NAMES: &[&str] = &[
     "profile",
     "return_automatic",
     "row_size",
+    "same_path",
+    "same_pin",
     "settings_file",
     "settings_round_trip",
     // keep-sorted end
@@ -314,6 +320,7 @@ fn plain(app: &mut Smoke, label: Label, cx: &mut Context<Smoke>) -> Result<()> {
                 found(fresh_settings(&std::env::temp_dir(), &shown))
             });
         }
+        "local_network" | "same_path" | "same_pin" => hosts::start(app, label, cx)?,
         name if name.starts_with("log") => log::start(label, cx)?,
         name if name.contains("key") => key::start(app, label, cx)?,
         "cell_size" | "cell_widths" | "memory_metric" | "memory_tool" | "row_size" => {

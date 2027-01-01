@@ -194,12 +194,10 @@ fn a_result_comes_before_the_next_gesture() {
     let name = "results_complete:dc-157/pre.1";
     let all = about("dc-157/pre.1");
     let done = |status| story(&all).ends(status);
-    let picture = |mut story: Story, file: &str| {
-        let end = story.events.len() - 1;
-        story.events.insert(
-            end,
-            event(json!({"k": "picture", "by": "app", "file": file})),
-        );
+    let picture = |mut story: Story, before_the_end: bool| {
+        let end = story.events.len() - usize::from(before_the_end);
+        let taken = json!({"k": "picture", "by": "system"});
+        story.events.insert(end, event(taken));
         story
     };
     table(
@@ -231,13 +229,13 @@ fn a_result_comes_before_the_next_gesture() {
                 "a failure with its picture",
                 Want::Good,
                 "failed",
-                picture(done(Status::Fail), "one-1.png"),
+                picture(done(Status::Fail), true),
             ),
             (
-                "the picture of another attempt",
+                "a picture of the next gesture",
                 Want::Bad,
                 "no picture",
-                picture(done(Status::Fail), "one-2.png"),
+                picture(done(Status::Fail), false),
             ),
         ],
     );

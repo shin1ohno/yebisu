@@ -83,6 +83,15 @@ impl Place {
         }
     }
 
+    /// What the card of the gesture shows to be typed.
+    pub(super) fn text(&self) -> Option<String> {
+        let mut gestures = self.catalog.gestures.iter();
+        gestures
+            .find(|gesture| gesture.id == self.gesture)?
+            .text
+            .clone()
+    }
+
     /// The files as they are now. A line that is still being written is left for
     /// the next time.
     fn read(&self) -> Result<Arc<Read>> {

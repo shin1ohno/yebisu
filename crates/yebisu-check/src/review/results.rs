@@ -6,7 +6,7 @@ use super::{
     scope::{self, Rule, Scope},
 };
 use crate::{
-    event::{By, Event},
+    event::Event,
     result::{Environment, ItemResult, Kept, Status},
 };
 
@@ -146,8 +146,8 @@ fn reasons(found: &ItemResult, rule: Rule) -> Result<(), Finding> {
     Ok(())
 }
 
-/// Each result was there before the next gesture began, and a failure has the
-/// picture that the app took of it.
+/// Each result was there before the next gesture began, and a failure has a
+/// picture.
 fn in_order(files: &Files<'_>, results: &Kept, listed: &[String]) -> Result<(), Finding> {
     for claim in &results.claims {
         if !claim.items.iter().any(|item| listed.contains(item)) || claim.attempt == 0 {
@@ -165,10 +165,11 @@ fn in_order(files: &Files<'_>, results: &Kept, listed: &[String]) -> Result<(), 
                 claim.gesture
             ));
         }
-        let begins = format!("{}-{}.", claim.gesture, claim.attempt);
+        // The owner took it while the attempt was on the screen. The app saves
+        // none of its own: the sidebar names the owner's hosts.
+        let end = next.map_or(u64::MAX, |next| next.seq);
         let pictured = files.events.iter().any(|event| {
-            matches!(&event.event, Event::Picture { by: By::App, file: Some(file), .. }
-                if file.starts_with(&begins))
+            matches!(event.event, Event::Picture { .. }) && (from..end).contains(&event.seq)
         });
         if claim.status == Status::Fail && !pictured {
             return bad(format!("{} failed and has no picture", claim.gesture));

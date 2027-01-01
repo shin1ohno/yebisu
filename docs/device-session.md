@@ -191,7 +191,7 @@ reason of the SDK's has that reason (`inactive`, `resigned_outside`, ...), and
 | `drawn clause` | yebisu paints none | nothing: no item asks for it |
 | `search.selected`, `search.reason` | the panel and its rows are the SDK's | the highlighted row in `NativeSearchEvent` |
 | `form.FIELD.reason`, `.closed_by` | the lines of a sheet may name a host | a static code for each |
-| `picture` by the app | nothing saves the window's picture yet | the runner |
+| `picture` by the app | the window's picture would show the owner's hosts in the sidebar (rule 5), and nobody has tried whether UIKit draws the terminal's Metal layer into it | a decision about cutting it to the practice terminal, and a try on an iPad |
 
 `scrolled` by the host comes from a Herdr 1 practice host only; on Herdr 2 the
 iPad scrolls and tells the host nothing.
@@ -557,6 +557,7 @@ the screen, 1.5 s for the log.
 | `key_same` | the key is the one `key_line` read before the app was started again |
 | `key_apart` | it is not the old app's, which `old_key` took |
 | `old_key` | the pasteboard holds one line with a P-256 key that is not yebisu's: it goes into `old-key.pub`, its fingerprint into the record. For a hand's gesture: iPadOS asks whether yebisu may read what another app copied |
+| `local_network`, `same_pin`, `same_path` | for the gestures with the prepared host: a host key came from a private address and the search nearby is neither waiting for permission nor unavailable; no other saved host shares the pin of the one on the screen; the saved path is the text on the card, byte for byte |
 | `log` | the diagnostics log, with its rotated half, holds this launch's `startup` and `window_opened`, no `panic`, and nothing but its four documented fields and static codes |
 | `log_pid`, `log_startup`, `log_window`, `log_times` | it has lines of this process; `startup` once and first; `window_opened` and no `window_error`; both from after the moment iPadOS started the process |
 | `log_has:CODE`, `log_lacks:CODE` | this process logged CODE, or did not, since the owner's turn began; judged after 1.5 s. Only in a cue: in `prepare` it would look before the hand did anything. The log names no host, so CODE may come from a saved host that is connected in the background; what is about one practice host reads its `link` events instead |
