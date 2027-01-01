@@ -415,9 +415,24 @@ fn chinese_takes_a_candidate_as_each_input_source_does() {
     let mut page = hand("ipad");
     page.tongue = "zh";
     page.step("switch-source");
-    page.type_all("ni,ma ");
+    page.type_all("ni,ma");
+    page.step("rest");
+    page.tap("space");
     page.step("rest");
     assert_eq!(page.arrived(), "A:ni A:, A:ma");
+    page.is_clean();
+
+    // UIKit loses a Space right behind the letters, and they stay marked (F86).
+    let mut page = hand("ipad");
+    page.tongue = "zh";
+    page.step("switch-source");
+    page.type_all("ma ");
+    page.step("rest");
+    assert_eq!(page.arrived(), "");
+    assert_ne!(page.state()["marked"], "");
+    page.tap("return");
+    page.step("rest");
+    assert_eq!(page.arrived(), "A:ma");
     page.is_clean();
 
     // Escape accepts in Zhuyin and drops in Pinyin (docs/uikit-facts.md F20).

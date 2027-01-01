@@ -100,6 +100,8 @@ impl<M: Machine> Sim<M> {
         // another count of what is on its way.
         let repeats = self.uikit.repeated || self.uikit.queue.contains(&Job::Again);
         self.uikit.unsure |= composes && repeats;
+        // It ends a word in Pinyin, and the core does not know which key it is.
+        let comma = self.app.tongue == Tongue::Pinyin && self.uikit.queue.contains(&Job::Comma);
         // Whether it accepts the composition before it.
         let mut accepts = false;
         let zhuyin = self.app.tongue == Tongue::Zhuyin;
@@ -145,13 +147,20 @@ impl<M: Machine> Sim<M> {
                 let used = !left.is_empty();
                 let accents = dead && self.ghost.accent_at(takes_accent(cursor));
                 if used && self.app.tongue == Tongue::Pinyin {
-                    accepts = true;
+                    // UIKit loses a Space behind letters on their way (F86).
+                    accepts = key == Key::Comma || !self.uikit.has_letters();
                 }
                 // Behind a dead key a space is the accent alone (F69).
                 let nothing = key == Key::Space && (used || accents && !self.latched);
                 if !nothing {
                     self.ghost
                         .typed_with(What::Char(char), takes_accent(cursor), control);
+                    let pinyin = self.app.tongue == Tongue::Pinyin;
+                    if pinyin && key == Key::Space && self.uikit.has_letters() {
+                        // A comma or a Delete behind them ends the word, and
+                        // UIKit may lose the Space all the same (E11).
+                        self.ghost.loosen_last();
+                    }
                 }
             }
             Key::Quote => {
@@ -194,9 +203,9 @@ impl<M: Machine> Sim<M> {
                 self.uikit.accent_spot = takes_accent(cursor);
                 self.uikit.accent_astray = false;
             }
-            // Whether it finds the composition nobody can say (E4).
+            // Whether it finds the composition nobody can say (E4, E11).
             Key::Return | Key::Escape | Key::Arrow | Key::Tab | Key::Function | Key::Control
-                if self.uikit.unsure =>
+                if self.uikit.unsure || (comma && !matches!(key, Key::Return | Key::Escape)) =>
             {
                 let name = crate::ghost::name(&stroke.key);
                 let control = control || key == Key::Control;
@@ -459,6 +468,10 @@ impl<M: Machine> Sim<M> {
                 self.ghost.tokens.extend(token);
                 if job == Job::Escape && late && self.app.tongue != Tongue::Zhuyin {
                     // It does nothing to the composition (F82, F83).
+                    return;
+                }
+                if job == Job::Space && late && self.app.tongue == Tongue::Pinyin {
+                    // It chooses nothing, and the letters stay marked (F86).
                     return;
                 }
                 if job == Job::Return && late && !shown.is_empty() {

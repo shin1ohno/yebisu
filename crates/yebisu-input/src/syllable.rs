@@ -150,8 +150,9 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// How many syllables of a word stay to read back. A search that is to
-    /// come to an end takes few.
+    /// How many syllables of a word stay to read back, and about how many
+    /// texts on their way are counted. A search that is to come to an end takes
+    /// few.
     pub fn keep_syllables(&mut self, word: usize) {
         self.word = word.max(2);
     }
@@ -243,7 +244,32 @@ impl<T: Clone + PartialEq> Core<T> {
     pub(crate) fn awaits_one_more(&mut self) {
         self.same = 0;
         self.done.clear();
+        let text = |one: &Coming<T>| *one == Coming::Text;
+        if self.coming.iter().filter(|one| text(one)).count() > self.word + 1
+            && let Some(oldest) = self.coming.iter().position(text)
+        {
+            // Nobody hears of a Space that UIKit loses (F86). With more on
+            // their way than there can be, the oldest was one.
+            self.coming.remove(oldest);
+        }
         self.coming.push_back(Coming::Text);
+    }
+
+    /// UIKit took text back, or gave a Delete back that found nothing. Only in
+    /// Korean a letter does so as well.
+    pub(crate) fn took_back(&mut self) {
+        if self.syllable && !self.is_marked() {
+            self.pop_delete();
+        } else {
+            self.pop_to_delete();
+        }
+    }
+
+    /// A Delete did what it can. UIKit works in order: what it was given before
+    /// that has come, or never will (F86).
+    pub(crate) fn pop_to_delete(&mut self) {
+        let delete = self.coming.iter().position(|one| *one == Coming::Delete);
+        self.coming.drain(..delete.map_or(0, |at| at + 1));
     }
 
     /// The text of the oldest press came.
@@ -289,7 +315,7 @@ impl<T: Clone + PartialEq> Core<T> {
                 jamo(document.text().get(bytes).unwrap_or_default())
             });
             self.took.insert_str(0, &erased.unwrap_or_default());
-            self.pop_delete();
+            self.took_back();
             return false;
         }
         let took = std::mem::take(&mut self.took);

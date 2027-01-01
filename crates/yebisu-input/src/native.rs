@@ -213,7 +213,9 @@ impl<T: Clone + PartialEq> Core<T> {
             self.marks_a_word();
         } else if marked && deletes && goes_on {
             // A letter that repeated before that Delete went down.
-        } else if marked && (deletes || is_shorter(text, self.front_text())) {
+        } else if marked && is_shorter(text, self.front_text()) {
+            self.pop_to_delete();
+        } else if marked && deletes {
             // What it makes of the rest can be written in another way.
             self.pop_delete();
         } else {
