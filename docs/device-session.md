@@ -193,8 +193,7 @@ reason of the SDK's has that reason (`inactive`, `resigned_outside`, ...), and
 | `form.FIELD.reason`, `.closed_by` | the lines of a sheet may name a host | a static code for each |
 | `picture` by the app | the window's picture would show the owner's hosts in the sidebar (rule 5), and nobody has tried whether UIKit draws the terminal's Metal layer into it | a decision about cutting it to the practice terminal, and a try on an iPad |
 
-`scrolled` by the host comes from a Herdr 1 practice host only; on Herdr 2 the
-iPad scrolls and tells the host nothing.
+`scrolled` by the host is written on Herdr 1 only: on Herdr 2 the app scrolls.
 
 ### To confirm on the first run
 

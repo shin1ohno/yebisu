@@ -572,7 +572,7 @@ impl Run {
                 };
                 match there {
                     Ok(true) => {
-                        if matches!(act, Act::CopyImage { .. }) {
+                        if matches!((act, wait), (Act::CopyImage { .. }, Wait::Done(_))) {
                             recorder::put_on_the_pasteboard();
                         }
                         self.waiting = None;
@@ -617,10 +617,10 @@ impl Run {
                         }
                         _ => copying.map(Wait::Done),
                     };
-                    self.touched.extend(option(&act).map(str::to_owned));
                     if matches!(act, Act::CopyText { .. }) {
                         recorder::put_on_the_pasteboard();
                     }
+                    self.touched.extend(option(&act).map(str::to_owned));
                     self.waiting = wait.map(|wait| (act.clone(), wait, now));
                 }),
                 Err(error) => Err(error),

@@ -10,7 +10,7 @@ use yebisu_check::{
 
 /// Arguments about fields that stay empty: an event without them fits none, and
 /// "never by an old client" would be true of every app. Why, and what would give
-/// them, is in docs/device-session.md ("Reads that are missing").
+/// it, is in docs/device-session.md ("Reads that are missing").
 const EMPTY_FIELDS: &[&str] = &[
     // keep-sorted start
     "characters",
