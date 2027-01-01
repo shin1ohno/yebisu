@@ -1,6 +1,7 @@
 """The changes that put past input faults back (see input-mutations.py)."""
 from dataclasses import dataclass
 
+ACCENT = "crates/yebisu-input/src/accent.rs"
 CORE = "crates/yebisu-input/src/core.rs"
 NATIVE = "crates/yebisu-input/src/native.rs"
 FIELD_RS = "crates/yebisu-input/src/field.rs"
