@@ -433,6 +433,12 @@ fn the_row_lies_on_the_keyboard_with_the_bands_above() {
         ("the pager stays", Want::Bad, "pager is there", keyboard(1).with(&[
             json!({"k": "drawn", "part": "pager", "rect": {"x": 0, "y": 681, "w": 744, "h": 52}})])),
         ("two panes", Want::Open, "2 panes, not 1", keyboard(2)),
+        ("the pager of the process before", Want::Good, "no band", {
+            let pager = json!({"k": "drawn", "part": "pager", "rect": {"x": 0, "y": 681, "w": 744, "h": 52}});
+            let mut story = keyboard(1);
+            story.events.splice(1..1, [event(pager), event(json!({"k": "launch", "pid": 8}))]);
+            story
+        }),
         ("the row still slides in", Want::Bad, "off the keyboard", keyboard(1)
             .change(part("key_row"), json!({"rect": {"x": 0, "y": 1131, "w": 744, "h": 2}}))
             .change(part("status_bar"), json!({"rect": {"x": 0, "y": 1107, "w": 744, "h": 24}}))),

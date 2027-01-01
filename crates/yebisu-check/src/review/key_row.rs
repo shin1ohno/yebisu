@@ -2,7 +2,7 @@
 //! what lies around it. Every rectangle was read back from UIKit or comes from
 //! the paint pass. Without a docked software keyboard, in landscape, or on
 //! another iPad than the item names, there is nothing to judge.
-use super::{Files, Finding, Found, bad, open};
+use super::{Files, Finding, Found, bad, of_one_process, open};
 use crate::{
     event::{Event, Placement, Rect, Stamped},
     result::Environment,
@@ -66,6 +66,10 @@ struct Row {
 pub(super) fn judge(files: &Files<'_>, of: &str) -> Finding {
     let Some((_, (panes, mini), look)) = LOOKS.iter().find(|(name, ..)| *name == of) else {
         return Finding::Bad(format!("nobody knows {of}"));
+    };
+    let files = &Files {
+        events: of_one_process(files.events),
+        ..*files
     };
     Finding::of(
         given(files, *panes, *mini)

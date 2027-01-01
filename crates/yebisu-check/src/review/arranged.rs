@@ -1,6 +1,6 @@
 //! Whether what the app arranged for a part of the session is there: connected,
 //! painted and receiving. `link=h1+frame=h1+tabs=h1:3` asks for each of these.
-use super::{Attempt, Files, Finding, Found, bad, open, rows, worded};
+use super::{Attempt, Files, Finding, Found, bad, of_one_process, open, rows, worded};
 use crate::event::{Event, LinkState, Stamped};
 use std::collections::BTreeSet;
 
@@ -79,7 +79,7 @@ pub(super) fn judge(files: &Files<'_>, of: &str) -> Finding {
     };
     let mut said = Vec::new();
     for part in &parts {
-        match part.look(files.events, running) {
+        match part.look(of_one_process(files.events), running) {
             Ok(found) => said.push(found),
             Err(why) => return why,
         }

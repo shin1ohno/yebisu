@@ -1,7 +1,7 @@
 //! What happened in the gesture that asks, while the app did it alone: key
 //! reports that are switched, a large image that is pasted, sessions that are
 //! opened one after the other.
-use super::{Attempt, Files, Finding, Found, bad, open, rows};
+use super::{Attempt, Files, Finding, Found, bad, of_one_process, open, rows};
 use crate::{
     catalog::Act,
     event::{Event, KeyPhase, LinkState, Received, Stamped},
@@ -265,7 +265,7 @@ pub(super) fn quiet(files: &Files<'_>, of: &str) -> Finding {
             if last < ready + LOOKED_MS {
                 return open(format!("{host} was not on the screen for long enough"));
             }
-            let told = running.before.iter().chain(&turn[..end]);
+            let told = of_one_process(running.before).iter().chain(&turn[..end]);
             if let Some(warning) = warning(told, ready) {
                 return bad(format!("{host}: the status says {warning:?}"));
             }

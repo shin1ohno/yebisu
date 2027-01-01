@@ -518,6 +518,14 @@ fn a_new_session_asks_for_no_tap() {
         ("a late one", Want::Bad, "input paused", sessions("Paste queued", "Text input paused · retiring")),
         ("in the line itself", Want::Bad, "input paused", right().change(
             |e| matches!(e, Event::Drawn { part, text: Some(text), .. } if part == "status_line" && text.contains("h2")), json!({"text": "Input paused"}))),
+        ("a warning of the process before", Want::Good, "2 new sessions", {
+            // This one never had anything behind the mark.
+            let mut story = right().change(|e| matches!(e, Event::Drawn { part, .. } if part == "status_more"), json!({"part": "edit_bar"}));
+            let old = json!({"k": "drawn", "part": "status_more", "text": "Text input paused"});
+            story.events.splice(1..1, [super::story::event(old), super::story::event(json!({"k": "launch", "pid": 8}))]);
+            story.gaps.iter_mut().for_each(|(at, _)| *at += 2);
+            story
+        }),
         ("connected before", Want::Open, "h2 was connected before", right().without(linked("h2"))),
         ("a text was composed", Want::Open, "composed or refused", right().with(&[json!({"k": "mark", "field": "terminal", "text": "a", "selected": null, "accepted": true})])),
         ("one is missing", Want::Open, "h2 was not on the screen", right().without(|e| matches!(e, Event::Frame { host, .. } if host == "h2"))),

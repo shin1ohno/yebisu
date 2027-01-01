@@ -1,5 +1,5 @@
 //! Which hosts took part, and what they said of themselves.
-use super::{Files, Finding, bad, open, rows};
+use super::{Files, Finding, bad, of_one_process, open, rows};
 use crate::event::{Event, Kind, Stamped, chord};
 
 /// Only the four practice hosts have a name in the record.
@@ -156,14 +156,19 @@ fn dialed(files: &Files<'_>, of: &str, others: fn(u64) -> Result<String, Finding
             if practice == 0 {
                 return open("no practice host was dialed");
             }
-            let other = |events| count(events, "dialed.other").unwrap_or(0);
             // A new process counts from the beginning.
-            let relaunched = all.iter().any(|e| matches!(e.event, Event::Launch { .. }));
-            strangers += if relaunched {
-                other(so_far)
-            } else {
-                other(so_far).saturating_sub(other(before))
-            };
+            let mut known = count(of_one_process(before), "dialed.other").unwrap_or(0);
+            for event in all {
+                match &event.event {
+                    Event::Launch { .. } => known = 0,
+                    Event::Screen { key, value } if key == "dialed.other" => {
+                        let now = value.as_u64().unwrap_or(0);
+                        strangers += now.saturating_sub(known);
+                        known = now;
+                    }
+                    _ => {}
+                }
+            }
             let shown = all.iter().find_map(|event| match &event.event {
                 Event::Frame { host, .. } if rows::kind_of(host).is_none() => Some(event.seq),
                 _ => None,

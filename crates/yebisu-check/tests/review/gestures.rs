@@ -881,6 +881,13 @@ fn only_practice_hosts_were_dialed() {
             ("none", Want::Good, "no address but", done(plain())),
             ("before this part", Want::Good, "no address but", done(before(plain()))),
             ("another host", want, "2 dials", done(other())),
+            ("the process before had dialed more", want, "2 dials", {
+                let mut story = other();
+                story.events.insert(0, super::story::event(dialed(5)));
+                done(story)
+            }),
+            ("another one after a relaunch too", want, "3 dials", done(other().with(&[
+                json!({"k": "launch", "pid": 8}), dialed(0), dialed(1)]))),
             ("another host on the screen", Want::Bad, "was on the screen", done(plain().with(&[
                 json!({"k": "frame", "host": "saved", "generation": 1, "columns": 1, "rows": 1})]))),
             ("nothing was counted", Want::Open, "no dial was counted", done(plain().without(

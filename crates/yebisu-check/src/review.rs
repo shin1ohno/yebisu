@@ -182,6 +182,15 @@ pub(crate) fn names(of: &str, item: &str) -> bool {
         .any(|one| item == one || one.ends_with(['.', '-', '/']) && item.starts_with(one))
 }
 
+/// What the process that recorded the last of `events` recorded. What one before it
+/// had painted or counted is gone.
+pub(crate) fn of_one_process(events: &[Stamped]) -> &[Stamped] {
+    let launched = events
+        .iter()
+        .rposition(|event| matches!(event.event, Event::Launch { .. }));
+    &events[launched.unwrap_or(0)..]
+}
+
 /// One attempt of a gesture in the record.
 pub(crate) struct Attempt<'a> {
     pub(crate) gesture: &'a Gesture,
