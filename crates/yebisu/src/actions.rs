@@ -194,16 +194,20 @@ pub(crate) fn catalog_context_available(terminal: &TerminalView) -> bool {
             .is_none_or(|s| s.popup.is_none())
         && terminal.input.composition.text.is_empty()
 }
+/// The commands that came after those a person learned first: they push none
+/// of them from its place or its key.
+pub(crate) fn came_later(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        Back | Forward | NewWorktree | ReopenClosedTab | CopyMode | MoveTabPrevious | MoveTabNext
+    )
+}
 /// The keys of `info`. With Settings › Command key: Ctrl a program gets ⌘[ as
 /// Escape, ⌘N as Control-N and so on: the commands added later take none of
 /// the keys it had.
 fn default_shortcuts(terminal: &TerminalView, info: &CommandInfo) -> &'static [&'static str] {
-    use Command::*;
-    let later = matches!(
-        info.command,
-        Back | Forward | NewWorktree | ReopenClosedTab | CopyMode
-    );
-    if later && terminal.input.options.command_control {
+    if came_later(info.command) && terminal.input.options.command_control {
         return &[];
     }
     info.default_shortcuts()

@@ -126,7 +126,7 @@ pub(crate) fn catalog_rows_in_context(
     focused: bool,
     sidebar_forced: bool,
 ) -> Vec<actions::Action> {
-    actions::presentation::command_rows(
+    let mut rows = actions::presentation::command_rows(
         terminal,
         actions,
         actions::presentation::UiContext {
@@ -136,7 +136,11 @@ pub(crate) fn catalog_rows_in_context(
     )
     .into_iter()
     .filter(in_os_menu)
-    .collect()
+    .collect::<Vec<_>>();
+    // iPadOS opens this menu at its top, and it is longer than the screen:
+    // among the others the later commands pushed Toggle Sidebar out of sight.
+    rows.sort_by_key(|row| actions::came_later(row.info.command));
+    rows
 }
 
 fn menu_label(
