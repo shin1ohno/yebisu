@@ -83,13 +83,20 @@ pub(super) fn summary(line: &str) -> Option<Summary> {
         '=' | '0'..='9' => pytest(line).or_else(|| counted(line)),
         'S' => nextest(line),
         '*' => xcode(line),
-        '✖' => Some(Summary::build(
-            "eslint",
-            false,
-            leading_number(line[first.len_utf8()..].trim_start()),
-        )),
+        '✖' => {
+            let rest = line[first.len_utf8()..].trim_start();
+            let errors = leading_number(rest).filter(|_| rest.contains("problem"))?;
+            Some(Summary::build("eslint", false, Some(errors)))
+        }
+        'ℹ' | '#' => node(line[first.len_utf8()..].trim_start()),
         _ => words(line),
     }
+}
+
+/// `ℹ fail 1`, the line of `node --test` that decides.
+fn node(line: &str) -> Option<Summary> {
+    let failed = line.strip_prefix("fail ")?.parse().ok()?;
+    Some(Summary::tests("node", None, Some(failed)))
 }
 
 fn cargo(line: &str) -> Option<Summary> {
@@ -343,6 +350,18 @@ pub(super) fn detail(line: &str) -> Option<Detail> {
     }
     if let Some(rest) = line.strip_prefix("error: test failed, to rerun pass `") {
         return Some(Detail::Target(rest.trim_end_matches('`').to_owned()));
+    }
+    // TAP, of node, bats and others: `not ok 3 - numbers follow the definitions`
+    if let Some(rest) = line.strip_prefix("not ok ") {
+        let (_, name) = rest.split_once(" - ")?;
+        return test(name.split(" # ").next()?.trim());
+    }
+    // node: `✖ numbers follow the definitions (1.27ms)`
+    if let Some(rest) = line.strip_prefix("✖ ")
+        && let Some((name, time)) = rest.rsplit_once(" (")
+        && time.ends_with("ms)")
+    {
+        return test(name.trim());
     }
     // The list below `error: 2 targets failed:`
     if let Some(rest) = line.strip_prefix("`-")

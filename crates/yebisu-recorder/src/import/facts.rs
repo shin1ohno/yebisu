@@ -5,107 +5,25 @@ use super::{proof::digest, text::clip};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use yebisu_recall::model::{Moment, Place};
+pub use yebisu_recall::report::session::{Fact, FactKind, Outcome, PullAct, Question, TurnEnd};
 
-/// Characters of a command, a question or a message inside a fact. The whole
-/// text is in the lines at the fact's place.
+/// Characters of a command, a question or a name inside a fact. The whole text
+/// is in the lines at the fact's place.
 pub(super) const MAX_FACT: usize = 400;
+/// Bytes of what an agent said at once. It is told whole, for what matters often
+/// stands at its end.
+pub(super) const MAX_SAID: usize = 16 << 10;
+/// Bytes of a command.
+pub(super) const MAX_SCRIPT: usize = 4 << 10;
+/// Rows of a command's output that are told, and the bytes they are looked for in.
+pub(super) const MAX_ROWS: usize = 120;
+pub(super) const MAX_TAIL: usize = 8 << 10;
 /// Commands whose result has not been read yet. More are never open at once.
 const MAX_CALLS: usize = 64;
 const MAX_PULLS: usize = 64;
 /// Commits of one command. A longer list is not somebody's work of one night,
 /// and stays in the lines.
 const MAX_COMMITS: usize = 256;
-
-/// One thing that happened, at the place whose lines show it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Fact {
-    pub place: Place,
-    pub kind: FactKind,
-}
-
-/// Every text is masked, on one line, and cut at 400 characters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FactKind {
-    /// The person, or the agent above this one, asked for something.
-    Prompt {
-        text: String,
-    },
-    /// A shell command ended. The place is its result; it began at `began`.
-    Command {
-        text: String,
-        began: Moment,
-        outcome: Outcome,
-    },
-    /// A command made a commit. `hash` is `None` when the output left it out
-    /// (`-q`, or only its last lines were kept).
-    Commit {
-        hash: Option<String>,
-        subject: String,
-    },
-    /// `pull` is its URL, or `#12` or nothing when the record only has that.
-    PullRequest {
-        pull: String,
-        act: PullAct,
-    },
-    /// The agent waits for the person's answer to this.
-    Asked {
-        text: String,
-    },
-    Answered,
-    /// The agent said this. The latest one before a turn ends is its result.
-    Said {
-        text: String,
-    },
-    /// The agent stopped working and waits. `text` is what the program showed
-    /// when a limit or an error stopped it, else empty. A record that marks no
-    /// ends is told so with the next prompt, at the place of the agent's last
-    /// words; the same turn told again replaces the first.
-    TurnEnded {
-        turn: u64,
-        how: TurnEnd,
-        text: String,
-    },
-    /// From here on this many bytes of the record are missing, or an amount
-    /// that nobody can tell: a damaged line, one above 16 MB, the end of a file
-    /// above 1 GB, a file that cannot be read, an output that is gone.
-    Unread {
-        bytes: Option<u64>,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    Succeeded,
-    /// The code is known when the record states it.
-    Failed(Option<i32>),
-    /// The person did not allow it.
-    Refused,
-    /// The person stopped it.
-    Interrupted,
-    /// It ended, and the record does not say how.
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PullAct {
-    Created,
-    Merged,
-    /// The agent named it in what it said.
-    Named,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TurnEnd {
-    Finished,
-    Interrupted,
-    /// A usage or spending limit.
-    Limit,
-    Failed,
-}
 
 /// What a command is about to do, read from its text.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

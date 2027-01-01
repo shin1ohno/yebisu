@@ -206,8 +206,36 @@ fn names_of_what_failed() {
             target("-p a --lib"),
         ),
         ("`-p a --test b`", target("-p a --test b")),
+        (
+            "✖ numbers follow the order (1.27ms)",
+            test("numbers follow the order"),
+        ),
+        ("✖ 3 problems (3 errors, 0 warnings)", None),
+        (
+            "not ok 3 - numbers follow the order # time=2ms",
+            test("numbers follow the order"),
+        ),
+        ("ok 3 - numbers follow the order", None),
     ] {
         assert_eq!(detail(line), wanted, "{line}");
+    }
+}
+
+/// Node counts each kind in a line of its own.
+#[test]
+fn node_counts_what_failed() {
+    for line in ["ℹ fail 2", "# fail 2"] {
+        let read = read(line);
+        assert_eq!((read.tool, read.ok, read.failed), ("node", false, Some(2)));
+    }
+    assert!(read("ℹ fail 0").ok);
+    for line in [
+        "ℹ pass 7",
+        "# fail",
+        "# failing tests",
+        "✖ numbers follow (1.2ms)",
+    ] {
+        assert_eq!(summary(line), None, "{line}");
     }
 }
 

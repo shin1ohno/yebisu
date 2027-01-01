@@ -152,7 +152,7 @@ fn a_question_from_the_evening_still_waits() {
     old.works(0, 2, "Publish").dialog("npm publish");
     let mut tapes = tapes(vec![old]);
     let report =
-        report::night(&mut tapes, clock(60), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
+        report::full(&mut tapes, clock(60), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     let row = row(&report, "publish");
     assert_eq!(row.outcome, Outcome::Waits);
     assert_eq!(statement(row, 0).evidence.quote, "Do you want to proceed?");
@@ -173,7 +173,7 @@ fn work_of_the_evening_before_is_not_reported_again() {
     gone.at(3).says("made it").ends(Some(0), None, "exited");
     let mut tapes = tapes(vec![reports, silent, gone]);
     let report =
-        report::night(&mut tapes, clock(60), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
+        report::full(&mut tapes, clock(60), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         (report.rows.len(), report.dropped),
         (0, 0),
@@ -388,7 +388,8 @@ fn supervision_that_stopped_is_the_first_row() {
 
 #[test]
 fn silence_is_only_a_row_when_it_matters() {
-    let none = |report: report::Report| assert_eq!(report.counts.unwatched, 0, "{:?}", report.rows);
+    let none =
+        |report: report::FullReport| assert_eq!(report.counts.unwatched, 0, "{:?}", report.rows);
     // Shorter than half an hour.
     none(night(vec![supervisor((60, 85), |_| {}), helper(10, 300)]));
     // The helper had finished shortly after.
@@ -699,7 +700,7 @@ Nobody supervised from 23:00 to 01:20 (2 h 20 min): lead showed nothing while do
 No gap in the recording.
 
 NOBODY SUPERVISED
-* lead (claude), 23:00 to 01:20
+* lead (claude), 23:00 to 01:20 (2 h 20 min)
     showed nothing for 2 h 20 min while docs worked: it waited for a person (approve Bash: git push) (on the screen: \"Do you want to proceed?\")
 
 WAITS FOR YOU, the longest first
@@ -707,12 +708,13 @@ WAITS FOR YOU, the longest first
     wants permission: approve Bash: npm publish
 
 FINISHED
-* docs: Write the docs (claude) under lead, 22:10 to 03:00
+* docs: Write the docs (claude) under lead, 22:10 to 03:00 (4 h 50 min)
     said: Written.
 
 STILL WORKING
 * lead: Release (claude), since 22:01
     at work: Thinking… (16770s)
+    waited 2 h 20 min for permission, 23:00 to 01:20, and got it: approve Bash: git push
 
 SUPERVISORS
 * lead started 2 helpers: docs, publish. Their tasks: 1 wait, 1 finished

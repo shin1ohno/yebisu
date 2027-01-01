@@ -13,7 +13,8 @@
 //! - `reader`, `around`: one file in one pass, and what others say about it;
 //! - `claude`, `codex`, `tool`: what one line says;
 //! - `text`: freed of colours, masked, in lines;
-//! - `facts`: commands, commits, questions and turns for the night report.
+//! - `facts`: commands, commits, questions and turns for the night report;
+//! - `recent`: the facts of one night alone, read anew when a report is made.
 
 mod around;
 mod carry;
@@ -30,13 +31,15 @@ mod lines;
 mod out;
 mod proof;
 mod reader;
+mod recent;
 mod text;
 mod tool;
 mod twins;
 mod work;
 
 pub use error::{Error, Result};
-pub use facts::{Fact, FactKind, Outcome, PullAct, TurnEnd};
+pub use facts::{Fact, FactKind, Outcome, PullAct, Question, TurnEnd};
+pub use recent::Recent;
 
 use around::Around;
 use carry::MAX_TITLE;
@@ -121,6 +124,17 @@ pub trait Sink {
     /// Every line of this record is void; its identity changed with its file.
     fn forget(&mut self, uid: TerminalUid);
 
+    /// Whether it takes lines. Who wants only the facts has them much sooner: most
+    /// of a record is output that no fact is about.
+    fn takes_lines(&self) -> bool {
+        true
+    }
+
+    /// Whether it takes other facts than those on what could not be read.
+    fn takes_facts(&self) -> bool {
+        true
+    }
+
     /// Makes everything so far durable. The cursors move only after this.
     fn keep(&mut self) -> std::io::Result<()>;
 }
@@ -165,6 +179,13 @@ impl Roots {
             claude: home.join(".claude/projects"),
             codex: codex_home.unwrap_or_else(|| home.join(".codex")),
         }
+    }
+
+    /// Those of whoever runs this.
+    pub fn here() -> Self {
+        let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from);
+        let codex = codex.filter(|path| path.is_absolute());
+        Self::of_home(&crate::store::root::home(), codex)
     }
 }
 
@@ -339,8 +360,9 @@ impl Importer {
                 found: &found,
                 cursor: self.state.get(key).cloned().unwrap_or_default(),
                 name: names.get(&found.thread),
+                only: None,
                 around: Around {
-                    state: &self.state,
+                    state: Some(&self.state),
                     moved: &moved,
                     root,
                     first: &mut first,

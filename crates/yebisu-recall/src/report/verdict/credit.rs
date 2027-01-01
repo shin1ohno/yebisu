@@ -5,6 +5,7 @@ use super::{
     super::{
         Fact, Outcome,
         claims::{self, Claims},
+        closing,
         marks::{Mark, What},
     },
     Case, Draft,
@@ -76,7 +77,7 @@ impl Case<'_> {
                 .any(|mark| matches!(mark.what, What::Commit { .. } | What::PullRequest { .. }))
             || {
                 let claims = self.claims();
-                claims.count > 0 || !claims.requests.is_empty()
+                !claims.commits.is_empty() || !claims.requests.is_empty()
             }
     }
 
@@ -87,7 +88,12 @@ impl Case<'_> {
     /// Commits and pull requests that the closing words claim as their own.
     /// One that is only mentioned was made by somebody else.
     fn claims(&self) -> Claims {
-        claims::claims(&self.glance.closing)
+        let mut claims = claims::claims(&self.glance.closing);
+        if self.history.counted {
+            // Git knows them all, and by their ids of now.
+            claims.commits.clear();
+        }
+        claims
     }
 
     /// Whether the commands that were to commit failed: those of their group or,
@@ -179,20 +185,15 @@ impl Case<'_> {
                         commits.push((None, named));
                     }
                 }
-                // Of `first..last` both ends are known, and the words stand once.
                 Fact::Commit { id, .. } => {
-                    for (at, id) in id.split("..").enumerate() {
-                        let key = commit_key(id);
-                        let named = if at == 0 { named } else { Named::default() };
-                        if !known.insert(key) {
-                            continue;
-                        }
-                        // It is most likely one whose id nobody saw yet.
-                        let unnamed = commits.iter_mut().find(|(key, _)| key.is_none());
-                        match unnamed {
-                            Some(commit) => *commit = (Some(key), named),
-                            None => commits.push((Some(key), named)),
-                        }
+                    let key = commit_key(id);
+                    if !known.insert(key) {
+                        continue;
+                    }
+                    // It is most likely one whose id nobody saw yet.
+                    match commits.iter_mut().find(|(key, _)| key.is_none()) {
+                        Some(commit) => *commit = (Some(key), named),
+                        None => commits.push((Some(key), named)),
                     }
                 }
                 Fact::PullRequest { url, merged } => {
@@ -222,19 +223,20 @@ impl Case<'_> {
         let mut facts = newest(&mut requests.iter());
         facts.extend(newest(&mut commits.iter().map(|(_, named)| named)));
         let tally = &self.task.tally;
-        let passing = tally.passing().and_then(|run| self.result(run));
+        // An older number would be read as the last one.
+        let last = tally.passing().filter(|run| {
+            !tally.is_outdated(run) || !closing::claims_passing(&self.glance.closing)
+        });
+        let passing = last.and_then(|run| self.result(run));
+        let fails = tally.failing().next().is_some();
         let built = tally
             .built()
-            .filter(|_| passing.is_none() && outcome == Outcome::Finished)
+            .filter(|_| tally.passing().is_none() && !fails && outcome == Outcome::Finished)
             .and_then(|run| self.result(run));
         facts.extend(passing);
         facts.extend(built);
         let ids: Vec<u32> = commits.iter().filter_map(|(key, _)| *key).collect();
-        // The words may count more than the screens showed.
-        let all = u32::try_from(commits.len()).unwrap_or(u32::MAX);
-        let named = u32::try_from(ids.len()).unwrap_or(u32::MAX);
-        let told = if all == 0 { 0 } else { claims.count };
-        let unnamed = all.max(told).saturating_sub(named);
+        let unnamed = u32::try_from(commits.len() - ids.len()).unwrap_or(u32::MAX);
         self.facts.extend(facts);
         if self.facts.is_empty() {
             self.gave_back();

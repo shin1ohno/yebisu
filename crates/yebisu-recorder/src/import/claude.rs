@@ -126,7 +126,7 @@ pub(super) fn read(
     let Ok(row) = serde_json::from_str::<Row<'_>>(line) else {
         return false;
     };
-    out.place.at = carry.step(small(row.timestamp), out.latest);
+    out.place.at = out.moment(carry, small(row.timestamp));
     out.place.seq = offset;
     if !out.is_wanted(found, carry, small(row.cwd)) {
         return true;
@@ -239,8 +239,12 @@ impl Reading<'_, '_, '_> {
             };
             self.say(Voice::ToolOutput, "", Text::plain(shown));
         }
-        if !command.trim().is_empty() {
-            self.say(Voice::Human, "", Text::plain(&command));
+        let command = command.trim();
+        if !command.is_empty() {
+            self.say(Voice::Human, "", Text::plain(command));
+            if voice == Voice::Human && !self.aside {
+                self.prompted(command);
+            }
         }
         let rest = rest.trim_end();
         if rest.is_empty() {
@@ -260,10 +264,14 @@ impl Reading<'_, '_, '_> {
         if self.carry.title.first.is_empty() {
             self.carry.title.first = self.out.clip(Text::plain(rest), MAX_TITLE);
         }
+        self.prompted(rest);
+    }
+
+    fn prompted(&mut self, text: &str) {
         if let Some((at, seq, end)) = self.carry.turns.prompted() {
             self.out.fact_at(at, seq, end);
         }
-        let text = self.out.clip_fact(Text::plain(rest));
+        let text = self.out.clip_fact(Text::plain(text));
         self.out.fact(FactKind::Prompt { text });
     }
 
@@ -298,14 +306,15 @@ impl Reading<'_, '_, '_> {
             ("failed", code) | (_, code @ Some(_)) => Outcome::Failed(code),
             _ => Outcome::Unknown,
         };
-        self.command(call, outcome);
+        self.command(call, outcome, Vec::new());
     }
 
-    fn command(&mut self, call: Call, outcome: Outcome) {
+    fn command(&mut self, call: Call, outcome: Outcome, output: Vec<String>) {
         self.out.fact(FactKind::Command {
             text: call.text,
             began: call.began,
             outcome,
+            output,
         });
     }
 
@@ -356,7 +365,7 @@ impl Reading<'_, '_, '_> {
         if self.aside {
             return;
         }
-        let said = self.out.clip_fact(text);
+        let said = self.out.whole(text);
         if said.is_empty() {
             return;
         }
@@ -424,15 +433,15 @@ impl Reading<'_, '_, '_> {
         if name == "SubagentHandback"
             && let Some(text) = field(input, "message").and_then(inside)
         {
-            let text = self.out.clip_fact(Text::escaped(text));
+            let text = self.out.whole(Text::escaped(text));
             self.out.fact(FactKind::Said { text });
             self.end(TurnEnd::Finished, String::new());
             return;
         }
-        let question = tool::question(&name, input, self.out);
-        let asks = question.is_some();
-        if let Some(text) = question {
-            self.out.fact(FactKind::Asked { text });
+        let questions = tool::questions(&name, input, self.out);
+        let asks = questions.is_some();
+        if let Some(questions) = questions {
+            self.out.fact(FactKind::Asked { questions });
         }
         if !is_shell && !asks && does == Does::default() {
             return;
@@ -440,7 +449,7 @@ impl Reading<'_, '_, '_> {
         let text = field(input, "command")
             .filter(|_| is_shell)
             .and_then(inside)
-            .map_or_else(String::new, |text| self.out.clip_fact(Text::escaped(text)));
+            .map_or_else(String::new, |text| self.out.script(Text::escaped(text)));
         self.carry.turns.call(Call {
             id: digest(small(block.id).unwrap_or_default().as_bytes()),
             text,
@@ -488,10 +497,17 @@ impl Reading<'_, '_, '_> {
             return;
         }
         if call.asks {
-            self.out.fact(FactKind::Answered);
+            let text = self.out.clip_fact(Text::plain(&head));
+            self.out.fact(FactKind::Answered { text });
         }
         if !call.text.is_empty() {
-            self.command(call, outcome);
+            // Of an output that is kept elsewhere the record has the first part twice.
+            let moved = whole.filter(|_| is_moved);
+            let output = moved
+                .and_then(|whole| field(whole, "stdout"))
+                .or(block.content)
+                .map_or_else(Vec::new, |content| tool::tail(content, self.out));
+            self.command(call, outcome, output);
         }
         let succeeded = outcome == Outcome::Succeeded;
         self.out.tell(watch, &mut self.carry.turns, succeeded);

@@ -553,6 +553,7 @@ fn purpose(program: &str, rest: &[String]) -> Purpose {
             Some((kind, scope)) => runs(kind, "xcode", scope),
             None => Purpose::Known,
         },
+        "node" if has("--test") => runs(Kind::Tests, "node", Scope::arguments(&words)),
         "ctest" => runs(Kind::Tests, "ctest", Scope::arguments(&words)),
         "rspec" => runs(Kind::Tests, "rspec", Scope::arguments(&words)),
         "ninja" => runs(Kind::Build, "ninja", Scope::arguments(&words)),

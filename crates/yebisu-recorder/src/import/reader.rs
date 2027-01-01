@@ -15,7 +15,7 @@ use super::{
     lines::{Lines, Next},
     out::Out,
     proof::Position,
-    text, tool,
+    recent, text, tool,
     work::{Work, is_quiet},
 };
 use std::{borrow::Cow, io};
@@ -52,6 +52,8 @@ pub(super) struct Reader<'a> {
     pub cursor: Cursor,
     /// The name of a Codex thread, from another file.
     pub name: Option<&'a String>,
+    /// Only what happened in this time is wanted.
+    pub only: Option<(Moment, Moment)>,
     pub around: Around<'a>,
 }
 
@@ -89,7 +91,7 @@ impl Reader<'_> {
                     return Done::Read;
                 }
                 match self.open(work) {
-                    Some(lines) => lines,
+                    Some(lines) => self.near(lines),
                     None => return Done::Nothing,
                 }
             }
@@ -147,6 +149,19 @@ impl Reader<'_> {
         Lines::open(file, mark, self.found.packed, &start, false, work).ok()?
     }
 
+    /// The same file from where the wanted time begins, when a part of it is wanted
+    /// and its lines are in the order of time.
+    fn near(&self, lines: Lines) -> Lines {
+        let Some((from, _)) = self.only.filter(|_| self.found.agent == Agent::Claude) else {
+            return lines;
+        };
+        let opened = self.around.root.open_file(&self.found.path);
+        let Some((file, mark)) = opened.ok().flatten() else {
+            return lines;
+        };
+        recent::begin(file, mark, from).unwrap_or(lines)
+    }
+
     /// Bytes from `offset` on, where that can be known.
     fn left(&self, mark: Mark, offset: u64) -> Option<u64> {
         (!self.found.packed).then(|| mark.size.saturating_sub(offset))
@@ -198,7 +213,7 @@ impl Reader<'_> {
             &self.found.id,
             carry.created,
         );
-        if self.around.state.is_barred(uid) {
+        if self.around.state.is_some_and(|state| state.is_barred(uid)) {
             return Err(Done::Forgotten);
         }
         let record = carry.record(self.found);
@@ -333,6 +348,11 @@ impl Reader<'_> {
                     (offset, rest, bytes)
                 }
             };
+            let latest = self.only.map(|(_, to)| to);
+            // Some lines are written a little before older ones.
+            if latest.is_some_and(|to| self.cursor.carry.last > to.plus(60_000)) {
+                return Ok(Halt::End);
+            }
             out.pass.rows += 1;
             out.start_line(line.len());
             let row = decoded(line);

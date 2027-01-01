@@ -18,7 +18,8 @@ use std::{borrow::Cow, collections::HashMap};
 pub(super) const PREAMBLE: u64 = 4 << 20;
 
 pub(super) struct Around<'a> {
-    pub state: &'a State,
+    /// `None` where nothing is remembered.
+    pub state: Option<&'a State>,
     /// Cursors of this pass that are not in the state yet.
     pub moved: &'a [(u64, Cursor)],
     pub root: &'a Root,
@@ -39,7 +40,7 @@ impl Around<'_> {
         let moved = self.moved.iter().rev().find(|(moved, _)| *moved == key);
         let cursor = moved
             .map(|(_, cursor)| cursor)
-            .or_else(|| self.state.get(key));
+            .or_else(|| self.state?.get(key));
         if let Some(places) = cursor.map(|cursor| &cursor.carry.places)
             && !places.all.is_empty()
         {

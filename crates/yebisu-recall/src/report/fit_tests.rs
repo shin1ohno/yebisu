@@ -41,13 +41,13 @@ fn row(outcome: Outcome, at: usize) -> Row {
     }
 }
 
-fn left(report: &Report, outcome: Outcome) -> usize {
+fn left(report: &FullReport, outcome: Outcome) -> usize {
     let of = |row: &&Row| row.outcome == outcome;
     report.rows.iter().filter(of).count()
 }
 
-fn full(waits: usize, finished: usize) -> Report {
-    let mut report = Report::default();
+fn full(waits: usize, finished: usize) -> FullReport {
+    let mut report = FullReport::default();
     for at in 0..waits + finished {
         let outcome = if at < waits {
             Outcome::Waits
@@ -141,4 +141,40 @@ fn the_limit_holds_for_any_night() {
     assert!(is_small(&report));
     assert_eq!(report.rows.len() + report.omitted as usize, 2_000);
     assert!(report.rows.len() > 50, "{}", report.rows.len());
+}
+
+/// What is left out beside the rows is counted, and closing words that go are.
+#[test]
+fn nothing_goes_without_a_number() {
+    let mut report = full(3, 60);
+    for row in &mut report.rows {
+        let more: Vec<Statement> = (0..40).map(|_| row.facts[0].clone()).collect();
+        row.facts.extend(more);
+    }
+    let mine = uid(1);
+    report.beside.records = (0..900)
+        .map(|at| crate::report::Joined {
+            record: uid(at),
+            folder: format!("/home/night/project-{at}"),
+            from: Moment(0),
+            to: Moment(1),
+            uid: Some(mine),
+            by_id: false,
+            shown: 2,
+            of: 3,
+        })
+        .collect();
+    fit(&mut report);
+    assert!(is_small(&report));
+    let gone = 900 - report.beside.records.len();
+    assert!(gone > 0);
+    assert_eq!(report.beside.omitted_beside as usize, gone);
+    for row in &report.rows {
+        let told = row.facts.len();
+        let left = match row.facts.last().map(|one| &one.fact) {
+            Some(Fact::Said { text }) => words::without_more(text).1,
+            _ => 0,
+        };
+        assert_eq!(told + left, 41, "{row:?}");
+    }
 }

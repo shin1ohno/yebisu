@@ -2,7 +2,7 @@
 
 use super::{
     Voice,
-    facts::Watch,
+    facts::{Question, Watch},
     json::{Raw, Text, each_entry, each_item, field, inside, small},
     out::Out,
 };
@@ -196,25 +196,55 @@ fn walk_output(raw: &Raw, depth: usize, out: &mut Out<'_>, watch: &mut Watch) {
     }
 }
 
-/// The question a tool puts to the person, if it is one that does.
-pub(super) fn question(name: &str, input: &Raw, out: &Out<'_>) -> Option<String> {
-    let mut asked = String::new();
+/// Questions of one dialog, and answers that one of them offers.
+const MAX_QUESTIONS: usize = 8;
+
+/// What a tool asks the person, if it is one that does.
+pub(super) fn questions(name: &str, input: &Raw, out: &Out<'_>) -> Option<Vec<Question>> {
+    let mut asked = Vec::new();
     match name {
         "AskUserQuestion" | "request_user_input" => {
             each_item(field(input, "questions")?, |question| {
-                if let Some(text) = small(field(question, "question")) {
-                    asked.push_str(&text);
-                    asked.push('\n');
+                let Some(text) = small(field(question, "question")) else {
+                    return;
+                };
+                let mut choices = Vec::new();
+                if let Some(options) = field(question, "options") {
+                    each_item(options, |option| {
+                        let label = small(field(option, "label").or(Some(option)));
+                        if let Some(label) = label.filter(|_| choices.len() < MAX_QUESTIONS) {
+                            choices.push(out.clip_fact(Text::plain(&label)));
+                        }
+                    });
+                }
+                if asked.len() < MAX_QUESTIONS {
+                    let text = out.clip_fact(Text::plain(&text));
+                    asked.push(Question { text, choices });
                 }
             });
         }
         "ExitPlanMode" => {
-            asked.push_str("Plan: ");
+            let mut text = "Plan: ".to_owned();
             if let Some(plan) = field(input, "plan").and_then(inside) {
-                Text::escaped(plan).fill(&mut asked, HEAD);
+                Text::escaped(plan).fill(&mut text, HEAD);
             }
+            asked.push(Question {
+                text: out.clip_fact(Text::plain(&text)),
+                choices: Vec::new(),
+            });
         }
         _ => return None,
     }
-    Some(out.clip_fact(Text::plain(&asked)))
+    Some(asked)
+}
+
+/// The last rows of what a command printed: its result is mostly there.
+pub(super) fn tail(content: &Raw, out: &Out<'_>) -> Vec<String> {
+    let mut last = inside(content);
+    if last.is_none() {
+        each_item(content, |block| {
+            last = field(block, "text").and_then(inside).or(last);
+        });
+    }
+    last.map_or_else(Vec::new, |text| out.tail(text))
 }

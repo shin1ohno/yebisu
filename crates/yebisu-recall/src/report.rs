@@ -31,21 +31,26 @@ mod fit;
 mod fold;
 mod glance;
 mod history;
+mod join;
 mod lanes;
 mod marks;
 mod naming;
 mod night;
 pub mod plain;
+pub mod repository;
 mod runs;
 mod scope;
+pub mod session;
 mod source;
 mod supervision;
 mod tally;
 mod tasks;
+mod told;
 mod verdict;
 mod words;
 
 pub use check::check;
+pub use repository::{Commit, Repositories, Repository, Unread, Why};
 pub use source::{Known, Source, Standing};
 
 use crate::{
@@ -53,6 +58,7 @@ use crate::{
     model::{GapCause, Moment, Place, TerminalUid},
 };
 use serde::{Deserialize, Serialize};
+use std::ops::{Deref, DerefMut};
 
 /// Grows when a reader of the older shape would misunderstand a report.
 pub const VERSION: u32 = 1;
@@ -77,6 +83,53 @@ pub struct Report {
     /// Rows left out because the report would have been too long. They are in
     /// the counts.
     pub omitted: u32,
+}
+
+/// What was known from beside the recordings, and waits that are over: lists that an
+/// older client does not read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Beside {
+    /// What was made in the folders of the night, by Git itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<Repository>,
+    /// Folders about which Git could not be asked: commits in them are only those
+    /// that a screen or a record showed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<Unread>,
+    /// Waits for a person that were answered, in the order of their beginning.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answered: Vec<Answered>,
+    /// The session records that were read, and whose they are.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub records: Vec<Joined>,
+    /// Entries left out of the lists beside the rows, for the report would have been too long.
+    #[serde(skip_serializing_if = "none")]
+    pub omitted_beside: u32,
+}
+
+/// A report with everything that a host tells. As JSON it is one object.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FullReport {
+    #[serde(flatten)]
+    pub report: Report,
+    #[serde(flatten)]
+    pub beside: Beside,
+}
+
+impl Deref for FullReport {
+    type Target = Report;
+
+    fn deref(&self) -> &Report {
+        &self.report
+    }
+}
+
+impl DerefMut for FullReport {
+    fn deref_mut(&mut self) -> &mut Report {
+        &mut self.report
+    }
 }
 
 /// The headline. Tasks are counted once, by outcome; `unwatched` counts
@@ -207,8 +260,9 @@ pub struct Evidence {
     pub by: By,
 }
 
-/// What proves a statement. Exit codes and a program's reports about itself
-/// are recorded, but no screen shows them.
+/// What proves a statement. Exit codes and a program's reports about itself are
+/// recorded, but no screen shows them; the agent's own record and Git are beside
+/// the recording, and the place is the moment at which it came about.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum By {
@@ -221,6 +275,10 @@ pub enum By {
     Program,
     /// Nothing was drawn.
     Silence,
+    /// The agent's own record of its session has it.
+    Record,
+    /// Git has it.
+    Git,
     #[serde(other)]
     Other,
 }
@@ -415,6 +473,36 @@ impl Missing {
     }
 }
 
+/// A wait for a person that ended with an answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    pub uid: TerminalUid,
+    pub from: Moment,
+    pub to: Moment,
+    /// As in [`Fact::Blocked`].
+    pub kind: Option<String>,
+    pub said: String,
+    pub evidence: Evidence,
+}
+
+/// A session record, and the terminal that showed the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Joined {
+    /// The record's own, by which its text is found.
+    pub record: TerminalUid,
+    /// The directory it began in.
+    pub folder: String,
+    pub from: Moment,
+    pub to: Moment,
+    /// `None` when no recorded terminal showed what it says.
+    pub uid: Option<TerminalUid>,
+    /// The terminal was started with the id of this session, or showed it.
+    pub by_id: bool,
+    /// How many of its sentences the terminal showed at their time, of how many.
+    pub shown: u32,
+    pub of: u32,
+}
+
 /// A terminal that started others, and how their tasks stand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Supervisor {
@@ -430,8 +518,13 @@ pub struct Supervisor {
 
 /// Reads the night between two moments. `to` is now, or the moment the reader
 /// asks about; there is no clock in here.
-pub fn night(source: &mut impl Source, from: Moment, to: Moment) -> Result<Report> {
+pub fn full(source: &mut impl Source, from: Moment, to: Moment) -> Result<FullReport> {
     night::night(source, from, to)
+}
+
+/// The same without what stands beside the rows.
+pub fn night(source: &mut impl Source, from: Moment, to: Moment) -> Result<Report> {
+    full(source, from, to).map(|full| full.report)
 }
 
 impl Report {
@@ -460,6 +553,30 @@ impl Report {
         // Stable: each host's own order holds inside an outcome.
         all.rows.sort_by_key(|row| (row.outcome, row.is_unknown()));
         all
+    }
+}
+
+impl Beside {
+    /// Takes in what another host tells.
+    pub fn join(&mut self, other: Self) {
+        self.repositories.extend(other.repositories);
+        self.unread.extend(other.unread);
+        self.answered.extend(other.answered);
+        self.records.extend(other.records);
+        self.omitted_beside = self.omitted_beside.saturating_add(other.omitted_beside);
+    }
+
+    /// Takes out the terminals that do not stay. What Git tells is not from a terminal and stays, without the name of one.
+    pub fn leave_out(&mut self, stays: impl Fn(&TerminalUid) -> bool) {
+        self.answered.retain(|one| stays(&one.uid));
+        self.records
+            .retain(|one| one.uid.as_ref().is_none_or(&stays));
+        for one in &mut self.repositories {
+            one.terminals.retain(&stays);
+            for commit in &mut one.commits {
+                commit.by = commit.by.filter(&stays);
+            }
+        }
     }
 }
 

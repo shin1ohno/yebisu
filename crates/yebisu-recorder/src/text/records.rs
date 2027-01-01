@@ -190,6 +190,11 @@ impl import::Sink for Receiver<'_> {
         });
     }
 
+    /// The report reads them anew, for it cannot wait for the next import.
+    fn takes_facts(&self) -> bool {
+        false
+    }
+
     fn forget(&mut self, uid: TerminalUid) {
         if self.pending.contains_key(&uid) && self.trouble.is_none() {
             self.trouble = self.write().err();
@@ -266,7 +271,7 @@ fn cut(texts: &Texts<'_>, info: TextInfo, uid: TerminalUid, from: u64) -> Result
 
 /// Stands for a session in the list of what was forgotten: files that come
 /// later, of its sub-agents and tools, name it by its address alone.
-fn session(host: HostId, origin: Origin, address: &str) -> TerminalUid {
+pub(crate) fn session(host: HostId, origin: Origin, address: &str) -> TerminalUid {
     let source = match origin {
         Origin::CodexRecord => "codex_record_session",
         _ => "claude_record_session",

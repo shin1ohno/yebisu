@@ -77,6 +77,7 @@ fn started(child: &History, parent: &History) -> Mark {
         until: first.at,
         quote: words::quote(&line),
         shown: None,
+        by: super::By::Program,
         what: What::Command(Arc::new(Command::of(
             &record.argv,
             line,

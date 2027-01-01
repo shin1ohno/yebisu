@@ -1,19 +1,59 @@
 //! The report as plain text, for a terminal and for tests. What needs the
 //! reader comes first, and every line can be read alone.
 
+mod beside;
 mod headline;
 
-use super::{By, Evidence, Fact, NamedBy, Outcome, Report, Row, Silence, Statement, words};
+use super::{
+    Beside, By, Evidence, Fact, FullReport, NamedBy, Outcome, Report, Row, Silence, Statement,
+    words,
+};
 use crate::model::{GapCause, Moment, TerminalUid};
 use std::fmt::{self, Write};
 
 const MINUTE_MS: u64 = 60_000;
 
+/// What can be worded: a report, or one with what stands beside it.
+#[derive(Debug, Clone, Copy)]
+pub struct View<'a> {
+    report: &'a Report,
+    beside: &'a Beside,
+}
+
+/// A report that says nothing of what stands beside it.
+static NOTHING: Beside = Beside {
+    repositories: Vec::new(),
+    unread: Vec::new(),
+    answered: Vec::new(),
+    records: Vec::new(),
+    omitted_beside: 0,
+};
+
+impl<'a> From<&'a Report> for View<'a> {
+    fn from(report: &'a Report) -> Self {
+        let beside = &NOTHING;
+        Self { report, beside }
+    }
+}
+
+impl<'a> From<&'a FullReport> for View<'a> {
+    fn from(full: &'a FullReport) -> Self {
+        let FullReport { report, beside } = full;
+        Self { report, beside }
+    }
+}
+
 /// Times are shown in the reader's zone, `offset` minutes east of UTC.
-pub fn render(report: &Report, offset: i32) -> String {
+pub fn render<'a>(report: impl Into<View<'a>>, offset: i32) -> String {
+    let View { report, beside } = report.into();
     let mut out = String::new();
     // Writing into a string cannot fail.
-    let _ = Page { report, offset }.write(&mut out);
+    let _ = Page {
+        report,
+        beside,
+        offset,
+    }
+    .write(&mut out);
     // A report may come from a host that did not clean it.
     out.retain(|c| c == '\n' || !words::is_unsafe(c));
     out
@@ -21,13 +61,20 @@ pub fn render(report: &Report, offset: i32) -> String {
 
 /// What a statement says; terminals are named as in `report`.
 pub fn fact(report: &Report, fact: &Fact, offset: i32) -> String {
-    let mut text = Page { report, offset }.fact(fact);
+    let View { report, beside } = report.into();
+    let mut text = Page {
+        report,
+        beside,
+        offset,
+    }
+    .fact(fact);
     text.retain(|c| !words::is_unsafe(c));
     text
 }
 
 struct Page<'a> {
     report: &'a Report,
+    beside: &'a Beside,
     offset: i32,
 }
 
@@ -55,7 +102,16 @@ impl Page<'_> {
             )?;
         }
         self.supervisors(out)?;
+        self.repositories(out)?;
         self.missing(out)?;
+        self.records(out)?;
+        if self.beside.omitted_beside > 0 {
+            writeln!(
+                out,
+                "\n{} of these lists not shown: the report would be too long.",
+                many(self.beside.omitted_beside, "more line")
+            )?;
+        }
         if self.report.dropped > 0 {
             writeln!(
                 out,
@@ -91,15 +147,18 @@ impl Page<'_> {
         match (row.outcome, row.unknown_since) {
             (Outcome::Waits, _) => write!(out, ", since {until}")?,
             (Outcome::Working, None) => write!(out, ", since {}", self.clock(row.from))?,
-            _ => write!(out, ", {} to {until}", self.clock(row.from))?,
+            _ => {
+                write!(out, ", {} to {until}", self.clock(row.from))?;
+                if row.not_before.is_none() {
+                    write!(out, " ({})", length(row.until.since(row.from)))?;
+                }
+            }
         }
         if let Some(since) = row.unknown_since {
             write!(out, "; not recorded after {}", self.clock(since))?;
         }
         if row.commits > 0 {
-            let least = if is_open(row) { " or more" } else { "" };
-            let plural = if row.commits == 1 { "" } else { "s" };
-            write!(out, ", {}{least} commit{plural}", row.commits)?;
+            write!(out, ", {}", many(row.commits, "commit"))?;
         }
         writeln!(out)?;
         if let Some(later) = started_again(&self.report.rows, row) {
@@ -153,7 +212,7 @@ impl Page<'_> {
             })
             .collect();
         if !said.is_empty() {
-            writeln!(out, "    said: {}", said.join(" … "))?;
+            writeln!(out, "    said: {}", said.join(" · "))?;
         }
         for (_, one) in of(|fact| matches!(fact, Fact::Said { .. })) {
             if let Fact::Said { text } = &one.fact
@@ -163,19 +222,20 @@ impl Page<'_> {
                 writeln!(out, "    said at {at}: {}", unmarked(text))?;
             }
         }
-        // The newest is the first statement, and the list reads from the oldest.
-        let mut commits: Vec<String> = of(|fact| matches!(fact, Fact::Commit { .. }))
-            .filter_map(|(_, one)| commit(&one.fact))
-            .collect();
-        commits.reverse();
-        if !commits.is_empty() {
-            let range = commits.iter().any(|one| one.contains(" to "));
-            let more = if commits.len() < row.commits as usize && !range {
-                "the last ones: "
-            } else {
-                ""
-            };
-            writeln!(out, "    committed {more}{}", commits.join("; "))?;
+        self.answered(row, out)?;
+        if !self.committed(row, out)? {
+            // The newest is the first statement, and the list reads from the oldest.
+            let mut commits: Vec<String> = of(|fact| matches!(fact, Fact::Commit { .. }))
+                .filter_map(|(_, one)| commit(&one.fact))
+                .collect();
+            commits.reverse();
+            if !commits.is_empty() {
+                let more = match commits.len() < row.commits as usize {
+                    true => "the last ones: ",
+                    false => "",
+                };
+                writeln!(out, "    committed {more}{}", commits.join("; "))?;
+            }
         }
         let ends = of(|fact| matches!(fact, Fact::Exited { .. } | Fact::Ended { .. }));
         for (_, statement) in ends.filter(|(at, _)| *at > 0) {
@@ -221,7 +281,6 @@ impl Page<'_> {
                         failed: Some(_),
                         ..
                     }
-                    | Fact::Build { ok: true, .. }
                     | Fact::Unwatched {
                         why: Silence::Idle | Silence::Hung,
                         ..
@@ -502,16 +561,6 @@ pub(super) fn started_again<'a>(rows: &'a [Row], row: &Row) -> Option<&'a Row> {
     })
 }
 
-/// Whether there may be more commits than are counted: of `first..last` only
-/// the two ends are known.
-fn is_open(row: &Row) -> bool {
-    row.commits == 2
-        && row
-            .facts
-            .iter()
-            .any(|one| matches!(&one.fact, Fact::Commit { id, .. } if id.contains("..")))
-}
-
 /// Whether an agent did it, which could have committed.
 fn is_agents(row: &Row) -> bool {
     super::naming::is_agent(std::slice::from_ref(&row.program))
@@ -521,6 +570,7 @@ fn commit(fact: &Fact) -> Option<String> {
     let Fact::Commit { id, subject } = fact else {
         return None;
     };
+    // Recorders before this one told several commits as `first..last`.
     let id = id.replace("..", " to ");
     match (id.is_empty(), subject.is_empty()) {
         (true, true) => None,
@@ -574,6 +624,7 @@ pub fn why_missing(cause: GapCause) -> &'static str {
         GapCause::Paused => "you had paused it",
         GapCause::HostDown => "the host was off or asleep",
         GapCause::Unexplained => "the cause is not known",
+        GapCause::ScreensOnly => "only its screen was read now and then, to leave its size alone",
     }
 }
 

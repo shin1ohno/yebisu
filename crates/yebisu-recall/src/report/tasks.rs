@@ -39,7 +39,7 @@ pub(super) struct Task {
     asked: bool,
     pub command: Option<String>,
     /// The same, as a shell reads it.
-    run: Option<Arc<Command>>,
+    pub run: Option<Arc<Command>>,
     /// The program, when it is not the one the terminal was started with.
     pub program: Option<String>,
     /// Its marks, as indices, and the results of tests and builds in them.

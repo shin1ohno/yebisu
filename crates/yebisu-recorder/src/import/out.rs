@@ -4,9 +4,9 @@
 use super::{
     Fact, FactKind, Mask, Pass, Sink, Voice,
     carry::Carry,
-    facts::{MAX_FACT, Patterns, Turns, Watch},
+    facts::{MAX_FACT, MAX_ROWS, MAX_SAID, MAX_SCRIPT, MAX_TAIL, Patterns, Turns, Watch},
     find::{Found, Root},
-    json::Text,
+    json::{Text, unescaped},
     text::{Rows, clip, each_piece, readable},
 };
 use std::{
@@ -83,7 +83,19 @@ impl Out<'_> {
         self.left_out = false;
     }
 
+    /// The moment of a line: lines are told in order, facts when they happened.
+    pub(super) fn moment(&self, carry: &mut Carry, own: Option<Cow<'_, str>>) -> Moment {
+        match self.sink.takes_lines() {
+            true => carry.step(own, self.latest),
+            false => carry.moment(own, self.latest),
+        }
+    }
+
     pub(super) fn say(&mut self, voice: Voice, prefix: &str, text: Text<'_>, watch: &mut Watch) {
+        let told = self.sink.takes_lines();
+        if !told && matches!(watch, Watch::Nothing) {
+            return;
+        }
         let mut rows = Rows::default();
         // A line says whether the next one goes on from it, so it waits.
         let mut held: Option<Line> = None;
@@ -97,6 +109,9 @@ impl Out<'_> {
                     return;
                 }
                 self.patterns.look(line, watch);
+                if !told {
+                    return;
+                }
                 self.pass.lines += 1;
                 self.pass.text += line.len() as u64;
                 let next = Line {
@@ -155,6 +170,67 @@ impl Out<'_> {
         self.clip(text, MAX_FACT)
     }
 
+    /// All of what an agent said, line by line.
+    pub(super) fn whole(&self, mut text: Text<'_>) -> String {
+        if !self.sink.takes_facts() {
+            return self.clip_fact(text);
+        }
+        let mut all = String::new();
+        // What follows the limit may be the end of a secret that begins before it.
+        text.fill(&mut all, MAX_SAID + CLIP_FROM);
+        let mut all = self.mask.mask(&readable(&all));
+        all.truncate(all.floor_char_boundary(MAX_SAID));
+        all.truncate(all.trim_end().len());
+        all
+    }
+
+    /// A command as it was typed, for somebody who takes facts: what it does stands in
+    /// its lines, and often in the last of them.
+    pub(super) fn script(&self, mut text: Text<'_>) -> String {
+        if !self.sink.takes_facts() {
+            return self.clip_fact(text);
+        }
+        let mut all = String::new();
+        text.fill(&mut all, CLIP_FROM);
+        let mut all = self.mask.mask(&readable(&all));
+        all.truncate(all.floor_char_boundary(MAX_SCRIPT));
+        all
+    }
+
+    /// The last rows of an output, as it stands in a string of the record.
+    pub(super) fn tail(&self, escaped: &str) -> Vec<String> {
+        if !self.sink.takes_facts() {
+            return Vec::new();
+        }
+        // Twice as much is masked as is told: a key block that ends in the told
+        // rows begins in the others. It starts with a row, so no escape is cut.
+        let start = escaped.ceil_char_boundary(escaped.len().saturating_sub(2 * MAX_TAIL));
+        let ends = escaped[start..]
+            .match_indices("\\n")
+            .map(|(at, _)| start + at);
+        let start = match start {
+            0 => Some(0),
+            _ => ends
+                .filter(|at| !escaped[..*at].ends_with('\\'))
+                .map(|at| at + 2)
+                .next(),
+        };
+        let text = start.map_or_else(String::new, |start| unescaped(&escaped[start..]));
+        let masked = self.mask.mask(&readable(&text));
+        let mut room = MAX_TAIL;
+        let rows = masked.lines().rev().filter(|row| !row.trim().is_empty());
+        let mut rows: Vec<String> = rows
+            .take(MAX_ROWS)
+            .take_while(|row| {
+                room = room.saturating_sub(row.len());
+                room > 0
+            })
+            .map(clip_row)
+            .collect();
+        rows.reverse();
+        rows
+    }
+
     pub(super) fn fact(&mut self, kind: FactKind) {
         let place = self.place;
         self.fact_at(place.at, place.seq, kind);
@@ -176,4 +252,12 @@ impl Out<'_> {
             self.fact(kind);
         }
     }
+}
+
+/// A row with its indentation, which tells a test's name from a heading.
+fn clip_row(row: &str) -> String {
+    let end = row.char_indices().nth(MAX_FACT);
+    row[..end.map_or(row.len(), |(at, _)| at)]
+        .trim_end()
+        .to_owned()
 }

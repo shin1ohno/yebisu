@@ -3,7 +3,9 @@
 //! or a program's report about itself, is said to come from the recording's
 //! events, and never borrows words that happen to stand there.
 
-use super::{By, Evidence, Fact, Report, Row, Source, Statement, words, words::squeeze};
+use super::{
+    By, Evidence, Fact, FullReport, Report, Row, Source, Statement, words, words::squeeze,
+};
 use crate::model::{Event, Place};
 use std::rc::Rc;
 
@@ -190,13 +192,10 @@ pub(super) fn supports(fact: &Fact, quote: &str) -> bool {
         return false;
     }
     let words = match fact {
-        Fact::Said { text } | Fact::SaidNotDone { text } => text,
+        Fact::Said { text } | Fact::SaidNotDone { text } => words::without_more(text).0,
         Fact::Asks { question, .. } => question,
         Fact::Error { said } | Fact::Limit { said } => said,
-        // `first..last` stands there with the agent's own sign between them.
-        Fact::Commit { id, .. } if !id.is_empty() => {
-            return id.split("..").all(|id| quote.contains(id));
-        }
+        Fact::Commit { id, .. } if !id.is_empty() => id,
         // The command that made it says what it is about, or that it commits.
         Fact::Commit { subject, .. } => {
             return quote.contains(&squeeze(subject)) || quote.contains("gitcommit");
@@ -234,7 +233,7 @@ fn shows(screen: &[String], quote: &str) -> bool {
 /// Looks every piece of evidence up again and drops what does not replay: a
 /// row whose reason is gone, or a single statement of a row that stands.
 /// Returns how many rows were dropped.
-pub fn check(report: &mut Report, source: &mut impl Source) -> u32 {
+pub fn check(report: &mut FullReport, source: &mut impl Source) -> u32 {
     let mut screens = Screens::new(source);
     let mut dropped = 0_u32;
     let rows = std::mem::take(&mut report.rows);
@@ -256,6 +255,13 @@ pub fn check(report: &mut Report, source: &mut impl Source) -> u32 {
             uncount(report, &row);
         }
     }
+    report.beside.answered.retain(|one| {
+        let (kind, said) = (one.kind.clone(), one.said.clone());
+        screens.holds(&Statement {
+            fact: Fact::Blocked { kind, said },
+            evidence: one.evidence.clone(),
+        })
+    });
     report.dropped = report.dropped.saturating_add(dropped);
     dropped
 }

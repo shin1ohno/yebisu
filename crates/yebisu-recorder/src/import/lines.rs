@@ -98,6 +98,18 @@ impl Lines {
         Ok(lines.trace.is_at(from).then_some(lines))
     }
 
+    /// A plain file from the start of a line on. Nobody can go on from the position
+    /// that this leads to: what stands before the line was not read.
+    pub(super) fn at(mut file: File, mark: Mark, offset: u64) -> io::Result<Self> {
+        file.seek(SeekFrom::Start(offset))?;
+        Ok(Self {
+            source: Box::new(BufReader::with_capacity(BUFFER, file)),
+            line: Vec::new(),
+            trace: Trace::at(offset),
+            size: Some(mark.size),
+        })
+    }
+
     /// Reads on to `offset`, or to the end of the file.
     pub(super) fn skip_to(&mut self, offset: u64, work: &mut Work) -> io::Result<()> {
         while self.trace.offset < offset {

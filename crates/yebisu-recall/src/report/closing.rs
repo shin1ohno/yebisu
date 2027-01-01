@@ -31,6 +31,15 @@ pub(super) fn claims_passing(closing: &[String]) -> bool {
         .any(says_passing)
 }
 
+/// Whether the closing words say that a failure is older than the work, or that the
+/// reader knows of it.
+pub(super) fn explains_failure(closing: &[String]) -> bool {
+    closing
+        .iter()
+        .flat_map(|paragraph| words::sentences(paragraph))
+        .any(|sentence| is_older(&Text::of(sentence)))
+}
+
 /// The same of one sentence.
 pub(super) fn says_passing(sentence: &str) -> bool {
     let text = Text::of(sentence);
@@ -66,6 +75,13 @@ pub(super) fn says_passing(sentence: &str) -> bool {
         "failing",
         "except",
         "but one",
+        "other",
+        "others",
+        "the rest",
+        "remaining",
+        "ほかの",
+        "他の",
+        "残りの",
         "should",
         "would",
         "ません",
@@ -124,6 +140,20 @@ pub(super) fn is_older(text: &Text) -> bool {
             "without my changes",
             "unrelated",
             "not related",
+            "as expected",
+            "as you expected",
+            "as you said",
+            "as you noted",
+            "as you mentioned",
+            "as you warned",
+            "you said to ignore",
+            "you told me to ignore",
+            "you asked me to ignore",
+            "想定どおり",
+            "想定通り",
+            "ご指摘のとおり",
+            "おっしゃるとおり",
+            "無視してよい",
             "元から",
             "もともと",
             "元々",

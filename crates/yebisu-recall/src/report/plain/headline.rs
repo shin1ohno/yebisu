@@ -5,7 +5,7 @@
 use super::{MINUTE_MS, Page, length, listed, many, why_missing};
 use crate::{
     model::{GapCause, Moment},
-    report::{Fact, Outcome, Row},
+    report::{Fact, Outcome, Row, closing},
 };
 use std::fmt::{self, Write};
 
@@ -64,6 +64,7 @@ impl Page<'_> {
             }
             writeln!(out)?;
         }
+        self.tests(out)?;
         self.watched(out)?;
         self.commits(out)?;
         self.requests(out)?;
@@ -168,17 +169,85 @@ impl Page<'_> {
         why
     }
 
+    /// Whose tests fail at the end, whatever became of the work.
+    fn tests(&self, out: &mut String) -> fmt::Result {
+        let mut all: Vec<(&str, String)> = Vec::new();
+        for row in &self.report.rows {
+            let failed = |one: &Fact| matches!(one, Fact::Tests { ok: false, .. });
+            let mut facts = row.facts.iter().map(|one| &one.fact);
+            let what = if facts.any(failed) {
+                // The names of what failed follow the number.
+                let names = facts.map_while(|one| match one {
+                    Fact::Error { said } => Some(test_name(said)),
+                    _ => None,
+                });
+                let names: Vec<&str> = names.collect();
+                // The line that counts can be the one that names.
+                let only = row.facts.iter().find(|one| failed(&one.fact));
+                let only = only.map_or("", |one| one.evidence.quote.as_str());
+                match names.is_empty() && test_name(only) != only {
+                    true => test_name(only).to_owned(),
+                    false => names.join(", "),
+                }
+            } else if let Some(Fact::SaidNotDone { text }) = row.facts.first().map(|one| &one.fact)
+                && ["test", "テスト"].iter().any(|word| text.contains(word))
+            {
+                "said so".to_owned()
+            } else if row.facts.iter().any(|one| {
+                // Nobody saw the run, and the agent names a failure that it left.
+                matches!(&one.fact, Fact::Said { text } if closing::explains_failure(std::slice::from_ref(text)))
+            }) {
+                "said so".to_owned()
+            } else {
+                continue;
+            };
+            match all.iter_mut().find(|(name, _)| *name == row.terminal) {
+                Some((_, known)) if known.is_empty() => *known = what,
+                Some((_, known)) if !what.is_empty() && !known.contains(&what) => {
+                    *known = format!("{known}, {what}");
+                }
+                Some(_) => {}
+                None => all.push((&row.terminal, what)),
+            }
+        }
+        let all = all.into_iter().map(|(name, what)| match what.is_empty() {
+            true => name.to_owned(),
+            false => format!("{name} ({what})"),
+        });
+        let mut all: Vec<String> = all.collect();
+        if all.is_empty() {
+            return Ok(());
+        }
+        let more = all.len().saturating_sub(NAMES);
+        all.truncate(NAMES);
+        write!(out, "Tests that fail at the end: {}", all.join(", "))?;
+        match more {
+            0 => writeln!(out),
+            more => writeln!(out, " and {more} more"),
+        }
+    }
+
     /// Whether somebody looked after the helpers.
     fn watched(&self, out: &mut String) -> fmt::Result {
         let counts = &self.report.counts;
         if counts.unwatched == 0 {
-            if !self.report.supervisors.is_empty() {
-                writeln!(
-                    out,
-                    "No 30 minutes without supervision were seen while helpers worked."
-                )?;
+            if self.report.supervisors.is_empty() {
+                return Ok(());
             }
-            return Ok(());
+            write!(
+                out,
+                "No 30 minutes without supervision were seen while helpers worked"
+            )?;
+            return match self.longest_rest() {
+                Some((name, from, to)) => writeln!(
+                    out,
+                    "; the longest rest was {} of {name}, {} to {}.",
+                    length(to.since(from)),
+                    self.clock(from),
+                    self.clock(to)
+                ),
+                None => writeln!(out, "."),
+            };
         }
         let mut told = 0_u32;
         for row in &self.report.rows {
@@ -194,10 +263,11 @@ impl Page<'_> {
             told += 1;
             writeln!(
                 out,
-                "Nobody supervised from {} to {} ({}): {} showed nothing while {} worked.",
+                "Nobody supervised from {} to {} ({}{}): {} showed nothing while {} worked.",
                 self.clock(*from),
                 self.clock(*to),
                 length(to.since(*from)),
+                self.unseen(row, *from, *to),
                 row.terminal,
                 listed(helpers)
             )?;
@@ -212,42 +282,49 @@ impl Page<'_> {
     /// Who made how many commits, and which agents made none that was seen.
     fn commits(&self, out: &mut String) -> fmt::Result {
         let rows = &self.report.rows;
-        let mut makers: Vec<(&str, u32, bool)> = Vec::new();
+        let mut makers: Vec<(&str, u32)> = Vec::new();
         for row in rows.iter().filter(|row| row.commits > 0) {
-            let open = super::is_open(row);
-            match makers.iter_mut().find(|(name, ..)| *name == row.terminal) {
-                Some((_, count, known)) => {
-                    *count = count.saturating_add(row.commits);
-                    *known |= open;
-                }
-                None => makers.push((&row.terminal, row.commits, open)),
+            match makers.iter_mut().find(|(name, _)| *name == row.terminal) {
+                Some((_, count)) => *count = count.saturating_add(row.commits),
+                None => makers.push((&row.terminal, row.commits)),
             }
         }
-        makers.sort_by_key(|(_, count, _)| std::cmp::Reverse(*count));
+        makers.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
         let all = self.report.counts.commits;
-        let open = makers.iter().any(|(.., open)| *open);
-        let least = if open { "At least " } else { "" };
+        // Without Git only those are known that a screen or a record showed.
+        let counted = rows
+            .iter()
+            .filter(|row| row.commits > 0)
+            .all(|row| self.is_counted(row));
+        let least = if counted { "" } else { "At least " };
         write!(out, "{least}{}", many(all, "commit"))?;
         let more = makers.len().saturating_sub(NAMES);
-        for (at, (name, count, open)) in makers.iter().take(NAMES).enumerate() {
+        for (at, (name, count)) in makers.iter().take(NAMES).enumerate() {
             let sign = if at == 0 { ": " } else { ", " };
-            let least = if *open { " or more" } else { "" };
-            write!(out, "{sign}{name} {count}{least}")?;
+            write!(out, "{sign}{name} {count}")?;
         }
         if more > 0 {
             write!(out, " and {more} more terminals")?;
         }
+        let known = makers.iter().map(|(_, count)| *count).sum::<u32>();
+        let others = all.saturating_sub(known);
+        if others > 0 && self.report.omitted == 0 {
+            write!(out, ", {others} by nobody that was recorded")?;
+        }
         let mut none: Vec<&str> = Vec::new();
+        let mut sure = true;
         for row in rows.iter().filter(|row| row.outcome != Outcome::Unwatched) {
             let name = row.terminal.as_str();
-            let made = makers.iter().any(|(maker, ..)| *maker == name);
+            let made = makers.iter().any(|(maker, _)| *maker == name);
             if super::is_agents(row) && !made && !none.contains(&name) {
                 none.push(name);
+                sure &= self.is_counted(row);
             }
         }
         // With none at all, the number says it.
         if all > 0 && !none.is_empty() && none.len() <= NAMES {
-            write!(out, "; none seen from {}", none.join(", "))?;
+            let seen = if sure { "" } else { " seen" };
+            write!(out, "; none{seen} from {}", none.join(", "))?;
         }
         writeln!(out)
     }
@@ -373,6 +450,23 @@ impl Page<'_> {
         }
         Ok(())
     }
+}
+
+/// The name in `test a::b ... FAILED`, `--- FAIL: TestB (0.01s)`, `✖ b (1.2ms)` or
+/// `not ok 3 - b`.
+fn test_name(said: &str) -> &str {
+    let cargo = said
+        .strip_prefix("test ")
+        .and_then(|rest| rest.split_once(" ... "));
+    let timed = ["--- FAIL: ", "✖ "].iter();
+    let mut timed = timed.filter_map(|sign| said.strip_prefix(sign)?.rsplit_once(" ("));
+    let tap = || {
+        said.strip_prefix("not ok ")?
+            .split_once(" - ")
+            .map(|(_, name)| name)
+    };
+    let name = cargo.or_else(|| timed.next()).map(|(name, _)| name);
+    name.or_else(tap).unwrap_or(said)
 }
 
 /// Gaps of one cause at one time.

@@ -87,7 +87,7 @@ fn a_recorder_that_died_knows_nothing_after_it() {
         "3 at work when their recording stopped: docs, sync, slow",
         "AT WORK WHEN THE RECORDING STOPPED",
         "* publish: Publish (claude), since 23:00; not recorded after 01:00",
-        "* docs: Write the docs (claude), 22:01 to 01:00; not recorded after 01:00",
+        "* docs: Write the docs (claude), 22:01 to 01:00 (2 h 59 min); not recorded after 01:00",
     ] {
         assert!(text.contains(words), "{words}\n{text}");
     }

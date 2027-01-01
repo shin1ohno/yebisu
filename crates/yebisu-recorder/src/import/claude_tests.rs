@@ -1,5 +1,5 @@
 use crate::import::{
-    FactKind, Outcome, PullAct, TurnEnd, Voice,
+    FactKind, Outcome, PullAct, Question, TurnEnd, Voice,
     test_support::{Home, Kept, SESSION, answer, claude_row, result, run, typed},
 };
 use serde_json::json;
@@ -69,7 +69,8 @@ fn a_conversation_becomes_text_and_facts() {
             &FactKind::Command {
                 text: "git commit -m 'fix: 直す'".into(),
                 began: began(3),
-                outcome: Outcome::Succeeded
+                outcome: Outcome::Succeeded,
+                output: vec!["[main 1a2b3c4] fix: 直す".into(), " 1 file changed".into()],
             },
             &FactKind::Commit {
                 hash: Some("1a2b3c4".into()),
@@ -78,7 +79,8 @@ fn a_conversation_becomes_text_and_facts() {
             &FactKind::Command {
                 text: "cargo test".into(),
                 began: began(5),
-                outcome: Outcome::Failed(Some(101))
+                outcome: Outcome::Failed(Some(101)),
+                output: vec!["Exit code 101".into(), "test failed".into()],
             },
             &said("Done, see https://github.com/o/r/pull/7"),
             &FactKind::PullRequest {
@@ -523,11 +525,19 @@ fn questions_limits_and_turns() {
         facts,
         [
             &FactKind::Asked {
-                text: "どちらにしますか?".into()
+                questions: vec![Question {
+                    text: "どちらにしますか?".into(),
+                    choices: vec!["A".into()],
+                }]
             },
-            &FactKind::Answered,
+            &FactKind::Answered {
+                text: "User has answered your questions".into()
+            },
             &FactKind::Asked {
-                text: "Plan: 1. read 2. write".into()
+                questions: vec![Question {
+                    text: "Plan: 1. read 2. write".into(),
+                    choices: Vec::new(),
+                }]
             },
             &end(1, TurnEnd::Limit, "You've hit your limit · resets 3pm"),
             &end(2, TurnEnd::Failed, "API Error: 500"),

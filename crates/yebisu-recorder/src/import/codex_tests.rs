@@ -1,6 +1,6 @@
 use super::*;
 use crate::import::{
-    PullAct,
+    PullAct, Question,
     test_support::{Home, Kept, THREAD, codex_header, codex_row, ok, rollout, some},
 };
 use serde_json::{Value, json};
@@ -326,9 +326,12 @@ fn turns_end_as_codex_marks_them() {
     );
     let kinds = kept.kinds();
     assert!(kinds.contains(&&FactKind::Asked {
-        text: "Which?".into()
+        questions: vec![Question {
+            text: "Which?".into(),
+            choices: Vec::new(),
+        }]
     }));
-    assert_eq!(kinds.last(), Some(&&FactKind::Answered));
+    assert!(matches!(kinds.last(), Some(FactKind::Answered { .. })));
     assert!(kinds.contains(&&FactKind::PullRequest {
         pull: "https://github.com/o/r/pull/3".into(),
         act: PullAct::Named

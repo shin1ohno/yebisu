@@ -7,7 +7,7 @@ use yebisu_recall::{
         Entry, Event, Foreground, Gap, GapCause, HostId, Moment, PaintReason, Record, Status,
         TerminalUid,
     },
-    report::{self, Fact, Known, Outcome, Report, Row, Source, Statement},
+    report::{self, Fact, FullReport as Report, Known, Outcome, Row, Source, Statement},
 };
 
 pub const MINUTE: u64 = 60_000;
@@ -222,7 +222,7 @@ pub fn night(plays: Vec<Play>) -> Report {
 }
 
 pub fn night_of(source: &mut impl Source) -> Report {
-    let report = report::night(source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
+    let report = report::full(source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     let mut again = report.clone();
     assert_eq!(
         report::check(&mut again, source),

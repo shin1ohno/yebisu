@@ -29,6 +29,8 @@ pub(super) struct Tally {
     /// A command runs in the terminal that wrote it.
     writers: Vec<Writer>,
     commands: u32,
+    /// The newest command that ran tests.
+    tests: u32,
 }
 
 /// One run of tests, or one build.
@@ -82,6 +84,9 @@ impl Tally {
     pub fn command(&mut self, uid: TerminalUid, command: &Arc<Command>, line: usize) {
         self.commands = self.commands.saturating_add(1);
         let number = self.commands;
+        if command.starts.iter().any(|start| start.kind == Kind::Tests) {
+            self.tests = number;
+        }
         let writer = writer(&mut self.writers, uid);
         let now = Now {
             command: Arc::clone(command),
@@ -335,6 +340,11 @@ impl Tally {
         tests()
             .find(|run| run.scopes.iter().any(Scope::is_whole))
             .or_else(|| tests().next())
+    }
+
+    /// Whether tests ran again after this run, and nothing tells how many passed.
+    pub fn is_outdated(&self, run: &Run) -> bool {
+        run.command.is_some_and(|command| command < self.tests)
     }
 
     pub fn built(&self) -> Option<&Run> {

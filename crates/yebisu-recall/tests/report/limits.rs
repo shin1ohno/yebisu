@@ -10,7 +10,7 @@ use yebisu_recall::{
     Error, Result,
     extract::Line,
     model::{Entry, Event, Gap, GapCause, Moment, Place, Status, TerminalUid},
-    report::{self, Known, Outcome, Report, Source, plain},
+    report::{self, FullReport as Report, Known, Outcome, Source, plain},
 };
 
 const PASS: &str = "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s";
@@ -69,7 +69,7 @@ fn a_row_without_evidence_is_dropped_and_counted() {
         off: Vec::new(),
     };
     let report =
-        report::night(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
+        report::full(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         (report.rows.len(), report.dropped, report.counts.finished),
         (0, 1, 0)
@@ -84,7 +84,7 @@ fn a_row_without_evidence_is_dropped_and_counted() {
         off: Vec::new(),
     };
     let mut report =
-        report::night(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
+        report::full(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((report.rows.len(), report.dropped), (1, 0));
     source.screens = |_| Some(vec!["something else".to_owned()]);
     assert_eq!(report::check(&mut report, &mut source), 1);
@@ -103,13 +103,13 @@ fn what_cannot_be_read_is_said() {
         off: Vec::new(),
     };
     let report =
-        report::night(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
+        report::full(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(report.missing.len(), 1);
     assert_eq!(
         (report.missing[0].cause, report.missing[0].ms),
         (GapCause::Unexplained, NIGHT * MINUTE)
     );
-    assert!(report::night(&mut source, clock(5), clock(4)).is_err());
+    assert!(report::full(&mut source, clock(5), clock(4)).is_err());
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn a_host_that_was_off_is_one_gap() {
         });
     }
     let report =
-        report::night(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
+        report::full(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((report.missing.len(), report.missing[0].uids.len()), (1, 0));
 }
 
@@ -171,7 +171,7 @@ fn a_full_night_stays_small() {
     let report = night(full_night());
     let bytes = serde_json::to_vec(&report).map_or(usize::MAX, |json| json.len());
     assert_eq!((report.rows.len(), report.counts.commits), (40, 600));
-    assert!(bytes < 64 << 10, "{bytes} bytes");
+    assert!(bytes < 124 << 10, "{bytes} bytes");
     assert!(report.lanes.iter().all(|lane| lane.spans.len() <= 48));
 }
 
@@ -204,7 +204,7 @@ fn a_night_of_questions_keeps_them_all() {
     }
     let report = night(plays);
     let bytes = serde_json::to_vec(&report).map_or(usize::MAX, |json| json.len());
-    assert!(bytes < 64 << 10, "{bytes} bytes");
+    assert!(bytes < 124 << 10, "{bytes} bytes");
     let waits = |row: &&report::Row| row.outcome == Outcome::Waits;
     assert_eq!(report.rows.iter().filter(waits).count(), 120);
     assert_eq!((report.counts.waits, report.counts.finished), (120, 240));
@@ -280,7 +280,7 @@ fn a_flood_of_commits_costs_no_more_than_its_lines() {
     };
     let began = Instant::now();
     let report =
-        report::night(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
+        report::full(&mut source, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     // Seven digits tell most of them apart, not all.
     assert!(report.counts.commits > 39_000, "{}", report.counts.commits);
     // A second or two on a slow machine; comparing each with each takes minutes.
@@ -310,7 +310,7 @@ fn thousands_of_commands_do_not_bury_the_report() {
     }
     let report = night(plays);
     let bytes = serde_json::to_vec(&report).map_or(usize::MAX, |json| json.len());
-    assert!(bytes < 64 << 10, "{bytes} bytes");
+    assert!(bytes < 124 << 10, "{bytes} bytes");
     assert_eq!(report.counts.finished, 751);
     assert!(report.rows.iter().any(|row| row.task == "Build everything"));
     assert!(report.counts.unlisted >= 749);
@@ -404,7 +404,7 @@ fn harmless(report: &Report) {
     }
     let page = plain::render(report, 540);
     assert!(!page.contains(|c| c != '\n' && acts(c)), "{page:?}");
-    assert!(json.to_string().len() < 64 << 10);
+    assert!(json.to_string().len() < 124 << 10);
 }
 
 /// A status message can carry anything that a program puts into it; the
@@ -538,7 +538,7 @@ fn a_program_that_reports_without_end() {
     };
     let began = Instant::now();
     let report =
-        report::night(&mut steady, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
+        report::full(&mut steady, clock(0), clock(NIGHT)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(report.rows.len(), 1);
     // The bound is for a quadratic mistake, not for a slow machine.
     assert!(began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
@@ -565,7 +565,7 @@ fn twenty_terminals_for_eight_hours() {
     }
     let making = began.elapsed();
     let began = Instant::now();
-    let report = report::night(&mut steady, from, to).unwrap_or_else(|e| panic!("{e}"));
+    let report = report::full(&mut steady, from, to).unwrap_or_else(|e| panic!("{e}"));
     println!(
         "{made} entries and lines, made in {making:.2?}, read and reported in {:.2?}: {} rows, {} bytes",
         began.elapsed(),

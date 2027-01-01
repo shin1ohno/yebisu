@@ -2,40 +2,55 @@
 //! morning. Words get shorter before anything goes, and what needs the reader
 //! goes last.
 
-use super::{Outcome, Report, Row, check::supports, lanes, words};
+use super::{Fact, FullReport, Outcome, Report, Row, check::supports, lanes, words};
 
-/// Bytes of a report as JSON; the rest of the first reply in the morning.
-const MAX_BYTES: usize = 60 << 10;
+/// Bytes of a report as JSON: what thirty terminals have to tell, and less than a
+/// second on a slow line in the morning.
+const MAX_BYTES: usize = 120 << 10;
 /// Terminals of a gap, and helpers of a supervisor, that are listed.
 const MANY: usize = 40;
 const FEW: usize = 4;
 
-/// Shortens what is long until the report is small: first the timeline, then
-/// the quotes, then the statements after the first ones.
-pub(super) fn fit(report: &mut Report) {
-    let steps: [(usize, usize, usize); 5] = [
-        (32, 160, 6),
-        (20, 120, 5),
-        (12, 90, 4),
-        (8, 60, 3),
-        (4, 40, 1),
+/// Shortens what is long until the report is small: first the quotes, of which a
+/// beginning proves as much, and the timeline, then the statements after the first
+/// ones and what is told beside the rows.
+pub(super) fn fit(report: &mut FullReport) {
+    let steps: [(usize, usize, usize, usize); 6] = [
+        (32, 64, usize::MAX, 64),
+        (32, 64, 8, 32),
+        (20, 60, 6, 16),
+        (12, 60, 4, 8),
+        (8, 50, 3, 4),
+        (4, 40, 1, 1),
     ];
-    for (spans, quote, facts) in steps {
+    for (spans, quote, facts, beside) in steps {
         if is_small(report) {
             return;
         }
+        for one in &mut report.beside.repositories {
+            // The newest stay, and all are counted.
+            let old = one.commits.len().saturating_sub(beside);
+            one.commits.drain(..old);
+            one.changed.truncate(beside);
+            one.tags.truncate(beside);
+        }
+        // A repository without its commits is a line, and a record says least.
+        let gone = cut(&mut report.beside.repositories, MANY.max(beside))
+            + cut(&mut report.beside.unread, beside)
+            + cut(&mut report.beside.answered, 2 * beside)
+            + cut(&mut report.beside.records, 2 * beside);
+        report.beside.omitted_beside = report.beside.omitted_beside.saturating_add(gone);
         for lane in &mut report.lanes {
             lane.spans = lanes::abridged(&lane.spans, spans);
         }
-        for row in &mut report.rows {
-            row.facts.truncate(facts);
-            for statement in &mut row.facts {
-                let words = &mut statement.evidence.quote;
-                let short = words::clip(words, quote);
-                // The part that proves the statement stays.
-                if supports(&statement.fact, short) {
-                    words.truncate(short.len());
-                }
+        // What needs nobody gets short before what somebody has to read.
+        for needed in [false, true] {
+            let over = |row: &Row| matches!(row.outcome, Outcome::Finished | Outcome::Ended);
+            for row in report.rows.iter_mut().filter(|row| over(row) != needed) {
+                shorten_row(row, quote, facts);
+            }
+            if is_small(report) {
+                return;
             }
         }
     }
@@ -53,9 +68,9 @@ pub(super) fn fit(report: &mut Report) {
             return;
         }
     }
-    let rows = &report.rows;
+    let Report { rows, lanes, .. } = &mut report.report;
     let named = |uid| rows.iter().any(|row| row.uid == uid);
-    let (with, without): (Vec<_>, Vec<_>) = std::mem::take(&mut report.lanes)
+    let (with, without): (Vec<_>, Vec<_>) = std::mem::take(lanes)
         .into_iter()
         .partition(|lane| named(lane.uid));
     // Lanes of terminals with a row come first, so the others go first.
@@ -85,9 +100,47 @@ pub(super) fn fit(report: &mut Report) {
     }
 }
 
+fn shorten_row(row: &mut Row, quote: usize, facts: usize) {
+    let gone = row.facts.split_off(row.facts.len().min(facts));
+    let kept = row.facts.iter_mut().map(|one| &mut one.fact);
+    count_again(kept, gone.iter().map(|one| &one.fact));
+    for statement in &mut row.facts {
+        let words = &mut statement.evidence.quote;
+        let short = words::clip(words, quote);
+        // The part that proves the statement stays.
+        if supports(&statement.fact, short) {
+            words.truncate(short.len());
+        }
+    }
+}
+
+/// Leaves the first `most` of a list, and says how many went.
+fn cut<T>(list: &mut Vec<T>, most: usize) -> u32 {
+    let gone = list.len().saturating_sub(most);
+    list.truncate(most);
+    u32::try_from(gone).unwrap_or(u32::MAX)
+}
+
+/// Of closing words that go, the last ones that stay tell the number.
+pub(super) fn count_again<'a>(
+    kept: impl DoubleEndedIterator<Item = &'a mut Fact>,
+    gone: impl Iterator<Item = &'a Fact>,
+) {
+    let said = |fact: &Fact| match fact {
+        Fact::Said { text } => Some(1 + words::without_more(text).1),
+        _ => None,
+    };
+    let lost: usize = gone.filter_map(said).sum();
+    let last = kept.rev().find(|fact| said(fact).is_some());
+    if let Some(Fact::Said { text }) = last.filter(|_| lost > 0) {
+        let (words, left) = words::without_more(text);
+        *text = words::with_more(words, left + lost);
+    }
+}
+
 /// Takes things away until the report is small or `less` finds nothing more.
 /// Rows that go are counted.
-fn shorten(report: &mut Report, less: impl Fn(&mut Report) -> usize) {
+fn shorten(report: &mut FullReport, less: impl Fn(&mut FullReport) -> usize) {
     while !is_small(report) {
         let rows = report.rows.len();
         if less(report) == 0 {
@@ -112,7 +165,7 @@ fn drop_last<T>(list: &mut Vec<T>, keep: usize, may_go: impl Fn(&T) -> bool) -> 
     all - kept
 }
 
-fn is_small(report: &Report) -> bool {
+fn is_small(report: &FullReport) -> bool {
     serde_json::to_vec(report).is_ok_and(|json| json.len() <= MAX_BYTES)
 }
 

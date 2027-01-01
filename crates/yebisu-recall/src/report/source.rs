@@ -1,6 +1,7 @@
 //! Where a report's facts come from: the host's files, the iPad's copies, or
 //! a test's vectors.
 
+use super::{repository::Repositories, session::Session};
 use crate::{
     Result,
     extract::Line,
@@ -75,6 +76,18 @@ pub trait Source {
     /// recorder's journal. Terminals that existed only then are not known.
     fn unrecorded(&mut self, _from: Moment, _to: Moment) -> Vec<Gap> {
         Vec::new()
+    }
+
+    /// The records that agents kept of their sessions, as far as they are of the
+    /// night and the owner lets them be read. They can end after `to`.
+    fn sessions(&mut self, _from: Moment, _to: Moment) -> Vec<Session> {
+        Vec::new()
+    }
+
+    /// The repositories that these folders are in, with what was made there from
+    /// `from` to `to`. Who cannot ask Git says nothing of any folder.
+    fn repositories(&mut self, _folders: &[String], _from: Moment, _to: Moment) -> Repositories {
+        Repositories::default()
     }
 
     /// What held just before `at`. An index can answer this directly; the

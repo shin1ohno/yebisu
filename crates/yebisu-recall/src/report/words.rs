@@ -171,6 +171,22 @@ pub(super) fn passage(text: &str) -> String {
     readable(text, PASSAGE)
 }
 
+/// Words behind which so many points were left out: `The list is sorted. …+3`.
+pub(super) fn with_more(text: &str, left: usize) -> String {
+    match left {
+        0 => text.to_owned(),
+        left => format!("{text} …+{left}"),
+    }
+}
+
+/// The words without that sign, and the number in it.
+pub(super) fn without_more(text: &str) -> (&str, usize) {
+    let split = text.rsplit_once(" …+");
+    split
+        .and_then(|(text, left)| Some((text, left.parse().ok()?)))
+        .unwrap_or((text, 0))
+}
+
 pub(super) fn quote(text: &str) -> String {
     readable(text, QUOTE)
 }
@@ -197,7 +213,10 @@ pub(super) fn name(text: &str) -> String {
 pub(super) fn join(paragraph: &mut String, row: &str) {
     let row = row.trim();
     let wide = |c: Option<char>| c.is_some_and(|c| c >= '\u{2e80}');
-    if !paragraph.is_empty() && !(wide(paragraph.chars().next_back()) || wide(row.chars().next())) {
+    let together = wide(paragraph.chars().next_back())
+        // Where a sentence ends, the next one begins behind a blank.
+        || wide(row.chars().next()) && !paragraph.ends_with(['.', '?', '!', ':']);
+    if !paragraph.is_empty() && !together {
         paragraph.push(' ');
     }
     paragraph.push_str(row);

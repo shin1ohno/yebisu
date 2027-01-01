@@ -44,7 +44,8 @@ pub(super) fn spans(history: &History, blind: &[(Moment, Moment)], to: Moment) -
     if naming::is_shell(argv) {
         foreground(history, &mut spans, spoke);
     } else if !spoke {
-        if naming::is_agent(argv) {
+        // One with a single task draws nothing before it is done.
+        if naming::is_agent(argv) && !naming::is_batch(argv) {
             for stretch in &history.shown {
                 spans.paint(stretch.first.at, stretch.last.at, State::Working);
             }

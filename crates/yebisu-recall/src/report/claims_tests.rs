@@ -4,70 +4,51 @@ fn paragraphs(text: &str) -> Vec<String> {
     text.lines().map(str::to_owned).collect()
 }
 
-/// The names and the number of the commits that a message claims.
-fn commits(text: &str) -> (Vec<String>, u32) {
-    let all = claims(&paragraphs(text));
-    let names = all.commits.into_iter().map(|one| one.name);
-    (names.filter(|name| !name.is_empty()).collect(), all.count)
+/// The commits that a message claims, `?` for one without an id.
+fn commits(text: &str) -> Vec<String> {
+    let all = claims(&paragraphs(text)).commits.into_iter();
+    all.map(|one| match one.name.is_empty() {
+        true => "?".to_owned(),
+        false => one.name,
+    })
+    .collect()
 }
 
 #[test]
 fn every_form_in_which_commits_are_told() {
-    for (text, names, count) in [
-        ("Committed as `1a2b3c4` on main.", &["1a2b3c4"][..], 1),
-        ("Committed as 1a2b3c4, not pushed.", &["1a2b3c4"], 1),
-        ("Fixed in 1a2b3c4. It read 90 as hours.", &["1a2b3c4"], 1),
-        ("The work is committed on `feature/search`.", &[], 1),
+    for (text, names) in [
+        ("Committed as `1a2b3c4` on main.", &["1a2b3c4"][..]),
+        ("Committed as 1a2b3c4, not pushed.", &["1a2b3c4"]),
+        ("Fixed in 1a2b3c4. It read 90 as hours.", &["1a2b3c4"]),
+        ("The work is committed on `feature/search`.", &["?"]),
         (
             "I committed both parts (1a2b3c4 and 5d6e7f8).",
             &["1a2b3c4", "5d6e7f8"],
-            2,
         ),
         // The second is another's.
-        ("Committed as 1a2b3c4 on top of 5d6e7f8.", &["1a2b3c4"], 1),
-        // A range names only its ends.
+        ("Committed as 1a2b3c4 on top of 5d6e7f8.", &["1a2b3c4"]),
+        // Of a range only the ends are known, and nobody counts what is between.
         (
             "全部コミット済みです（1a2b3c4〜5d6e7f8）。",
-            &["1a2b3c4..5d6e7f8"],
-            2,
+            &["1a2b3c4", "5d6e7f8"],
         ),
-        (
-            "Everything is committed (1a2b3c4..5d6e7f8).",
-            &["1a2b3c4..5d6e7f8"],
-            2,
-        ),
-        (
-            "2〜7節を直して、節ごとに1コミットしました（1a2b3c4〜5d6e7f8）。",
-            &["1a2b3c4..5d6e7f8"],
-            6,
-        ),
-        ("I made three fixes, one commit per fix.", &[], 3),
-        ("I committed the work in three small commits.", &[], 3),
+        ("I made three fixes, one commit per fix.", &[]),
         // A list below words that announce it.
         (
             "コミットは2つに分けました。\n- 1a2b3c4 Add the option\n- 5d6e7f8 Document it",
             &["1a2b3c4", "5d6e7f8"],
-            2,
         ),
         (
             "Three commits on main, on top of the existing two:\n1. 1a2b3c4 Add a store.\n2. 5d6e7f8 Move the view.\n3. 9a8b7c6 Drop the globals.",
             &["1a2b3c4", "5d6e7f8", "9a8b7c6"],
-            3,
         ),
-        (
-            "I committed it in two steps:\n- `1a2b3c4` Move the view\n- `5d6e7f8` Move the store",
-            &["1a2b3c4", "5d6e7f8"],
-            2,
-        ),
-        ("**Commits:**\n- `1a2b3c4` Add a store", &["1a2b3c4"], 1),
+        ("**Commits:**\n- `1a2b3c4` Add a store", &["1a2b3c4"]),
         (
             "PR: https://github.com/a/b/pull/7 (branch sync, commit 1a2b3c4).",
             &["1a2b3c4"],
-            1,
         ),
     ] {
-        let wanted = (names.iter().map(|one| (*one).to_owned()).collect(), count);
-        assert_eq!(commits(text), wanted, "{text}");
+        assert_eq!(commits(text), names, "{text}");
     }
 }
 
@@ -87,7 +68,7 @@ fn what_is_no_commit_of_its_own() {
         "See 1a2b3c4 for the old way.",
         "It was fixed in 1a2b3c4 last week.",
     ] {
-        assert_eq!(commits(text), (Vec::new(), 0), "{text}");
+        assert_eq!(commits(text), [""; 0], "{text}");
     }
 }
 

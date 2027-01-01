@@ -11,7 +11,7 @@ use yebisu_recall::{
     event_code::Cursor,
     extract::{Extractor, Line},
     model::{Entry, Event, Moment, Place, TerminalUid},
-    report::{Known, Source},
+    report::{Known, Repositories, Source, session::Session},
     screen::Screen,
 };
 
@@ -23,6 +23,9 @@ pub struct Tape {
 #[derive(Default)]
 pub struct Tapes {
     pub tapes: Vec<Tape>,
+    /// What the agents' records say, and Git.
+    pub sessions: Vec<Session>,
+    pub git: Repositories,
     /// The screen shown last, for the next place is mostly a later one.
     shown: Option<(TerminalUid, usize, Screen)>,
     /// How often and how long the report asked for screens and lines.
@@ -102,6 +105,14 @@ impl Source for Tapes {
         lines.sort_by_key(|line| line.place);
         self.reading.set(self.reading.get() + began.elapsed());
         Ok(lines)
+    }
+
+    fn sessions(&mut self, _: Moment, _: Moment) -> Vec<Session> {
+        self.sessions.clone()
+    }
+
+    fn repositories(&mut self, _: &[String], _: Moment, _: Moment) -> Repositories {
+        self.git.clone()
     }
 
     fn screen(&mut self, place: Place) -> Option<Vec<String>> {

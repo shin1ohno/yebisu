@@ -17,7 +17,7 @@ fn question(glance: &Glance) -> Option<String> {
 }
 
 fn summary(glance: &Glance) -> Option<String> {
-    glance.said(&[], false).into_iter().next()
+    glance.said(&[], false).said.into_iter().next()
 }
 
 fn not_done(glance: &Glance) -> Option<&str> {

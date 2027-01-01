@@ -31,8 +31,8 @@ pub(super) struct Unwatched {
 }
 
 /// `blind` are the stretches in which the supervisor was not recorded: what it
-/// did then is not known, unless `same` finds its screen unchanged after one. `to`
-/// is the end of the night.
+/// did then is not known, unless `same` finds that it did nothing. `to` is the end
+/// of the night.
 pub(super) fn unwatched(
     supervisor: &History,
     helpers: &[Helper],
@@ -47,14 +47,13 @@ pub(super) fn unwatched(
         for helper in helpers {
             let before = work.len();
             work.extend(
-                helper
-                    .spans
-                    .iter()
-                    .filter(|span| span.0 == State::Working)
-                    .map(|span| (span.1.max(from), span.2.min(until)))
+                at_work(&helper.spans)
+                    .map(|(start, end)| (start.max(from), end.min(until)))
                     .filter(|(start, end)| end > start),
             );
-            if work.len() > before {
+            // One that was done as the silence began is not what ran meanwhile.
+            let long: u64 = work[before..].iter().map(|(a, b)| b.since(*a)).sum();
+            if long >= SETTLE_MS {
                 names.push(helper.name.clone());
             }
         }
@@ -89,6 +88,20 @@ pub(super) fn unwatched(
     found
 }
 
+/// When somebody worked. Who works before a gap and after it did so in between.
+pub(super) fn at_work(spans: &[Span]) -> impl Iterator<Item = (Moment, Moment)> {
+    let works = |at: Option<usize>| {
+        let span = at.and_then(|at| spans.get(at));
+        span.is_some_and(|span| span.0 == State::Working)
+    };
+    let all = spans.iter().enumerate();
+    all.filter(move |(at, span)| {
+        let through = span.0 == State::Gap && works(at.checked_sub(1)) && works(Some(at + 1));
+        through || works(Some(*at))
+    })
+    .map(|(_, span)| (span.1, span.2))
+}
+
 /// Gaps of one terminal after which its screen is looked at.
 const GAPS: u32 = 64;
 /// Rows that may differ between two screens of a program that did nothing: a
@@ -108,8 +121,8 @@ pub(super) fn is_same(before: &[String], after: &[String]) -> bool {
     !before.is_empty() && other(&before, &after) && other(&after, &before)
 }
 
-/// Stretches without anything drawn, as long as they can matter. What was not
-/// recorded of one counts for nothing.
+/// Stretches without anything drawn, as long as they can matter. A gap belongs to
+/// one when nothing happened in it, and ends it otherwise.
 fn silences(
     supervisor: &History,
     blind: &[(Moment, Moment)],
@@ -140,26 +153,17 @@ fn silences(
     let mut left = GAPS;
     for (first, end) in quiet {
         let mut start = first;
-        let mut seen = 0;
-        let mut at = start;
-        let mut keep = |start: Moment, end: Moment, seen: u64| {
-            if seen >= QUIET_MS {
-                found.push((start, end));
-            }
-        };
         for (from, until) in blind.iter().filter(|gap| gap.1 > first && gap.0 < end) {
-            seen += from.since(at);
-            at = (*until).min(end);
             let open = *until >= end || *from <= start || left == 0;
             left = left.saturating_sub(1);
             if open || !same(*from, *until) {
-                keep(start, (*from).max(start), seen);
-                (start, seen) = (at, 0);
+                found.push((start, (*from).max(start)));
+                start = (*until).min(end);
             }
         }
-        seen += end.since(at);
-        keep(start, end, seen);
+        found.push((start, end));
     }
+    found.retain(|(start, end)| end.since(*start) >= QUIET_MS);
     found
 }
 

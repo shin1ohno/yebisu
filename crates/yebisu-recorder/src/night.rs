@@ -1,13 +1,18 @@
 //! What the store holds, as the report and a reader of one screen want it: any
 //! stretch of any terminal, a few segments in memory at a time.
 
+mod git;
+mod records;
 mod tape;
 mod words;
 
 use crate::{
     Error, Result,
+    config::Config,
     core::discover,
+    import::Roots,
     journal::{self, Fact},
+    mask::Rules,
     store::{
         TextInfo,
         reader::{Reader, Recorded},
@@ -25,7 +30,7 @@ use words::Words;
 use yebisu_recall::{
     extract::Line,
     model::{Entry, Event, Gap, GapCause, Moment, Place, Record, TerminalUid},
-    report::{self, Known, Report, Source, Standing},
+    report::{self, FullReport, Known, Repositories, Source, Standing, session::Session},
     segment::Segment,
     sync::FileName,
 };
@@ -66,6 +71,15 @@ pub struct Night {
     sights: Vec<Sight>,
     /// `None` until somebody asks.
     later: Option<HashMap<TerminalUid, Vec<(Moment, Gap)>>>,
+    /// What a report reads beside the recordings; `None` when the settings or the
+    /// masks do not read, for then nobody knows what has to be left out.
+    beside: Option<Beside>,
+}
+
+struct Beside {
+    config: Config,
+    rules: Rules,
+    roots: Roots,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +120,7 @@ impl Night {
             segments: Vec::new(),
             sights: Vec::new(),
             later: None,
+            beside: None,
             reader,
         })
     }
@@ -119,16 +134,17 @@ impl Night {
 
     /// The report from `from` to `to`, and the terminals whose unfinished segment
     /// it points into: an iPad cannot open those places before it is closed.
-    pub fn report(&mut self, from: Moment, to: Moment) -> Result<(Report, Vec<TerminalUid>)> {
+    pub fn report(&mut self, from: Moment, to: Moment) -> Result<(FullReport, Vec<TerminalUid>)> {
         let to = match to.plus(JUST_NOW) >= self.now {
             true => to.max(self.newest()),
             false => to,
         };
         self.asked = (from, to);
+        self.beside = self.read_beside().ok();
         let asked = self.terminals.values().filter(|one| self.is_asked(one));
         let asked: Vec<&Recorded> = asked.collect();
         self.words.read_ahead(&asked, &(from..=to), self.now);
-        let report = report::night(self, from, to)?;
+        let report = report::full(self, from, to)?;
         self.goes_on()?;
         let facts = report.rows.iter().flat_map(|row| &row.facts);
         let mut uids: Vec<TerminalUid> = facts
@@ -142,6 +158,15 @@ impl Night {
         uids.sort_unstable();
         uids.dedup();
         Ok((report, uids))
+    }
+
+    fn read_beside(&self) -> Result<Beside> {
+        let root = self.reader.root();
+        Ok(Beside {
+            config: Config::load(root)?,
+            rules: Rules::load(root.mask_key())?,
+            roots: Roots::here(),
+        })
     }
 
     /// The last moment that anything is recorded under. It is after now when the
@@ -254,7 +279,7 @@ impl Night {
                 gaps.push(*gap);
             }
         }
-        Ok(gaps)
+        Ok(Gap::joined(gaps))
     }
 
     /// Gaps by the journal, and when each was written.
@@ -375,12 +400,14 @@ impl Night {
         if terminal.meta.ended || terminal.meta.lost {
             return Ok(None);
         }
+        let is_looked_at = terminal.meta.aside.is_some();
         let heard = match self.heard.get(&uid) {
             Some(heard) => Some(*heard),
             // Nothing was proven so far; its last entry is all there is.
             None => self.span(uid)?.map(|(_, last, _)| last),
         };
         let cause = match self.reader.root().is_locked() {
+            true if is_looked_at => GapCause::ScreensOnly,
             // Its core is away, or of a version that lets nothing be proven.
             true => GapCause::Unexplained,
             false => GapCause::RecorderDown,
@@ -501,6 +528,42 @@ impl Source for Night {
         }
         gaps.retain(|gap| gap.from <= to && gap.to >= from);
         gaps
+    }
+
+    fn sessions(&mut self, from: Moment, to: Moment) -> Vec<Session> {
+        let Some(beside) = self.beside.as_ref().filter(|one| one.config.import) else {
+            return Vec::new();
+        };
+        // Without the list nobody knows what was forgotten.
+        let host = self.reader.root().host();
+        let Ok(listing) = self.reader.listing() else {
+            return Vec::new();
+        };
+        let wanted = records::Wanted {
+            host,
+            roots: &beside.roots,
+            exclude: &beside.config.exclude,
+            mask: &beside.rules,
+            is_forgotten: &|uid| listing.is_forgotten(uid),
+            times: (from, to),
+            gone: &self.gone,
+        };
+        records::sessions(&wanted).map_or_else(|_| Vec::new(), |(sessions, _)| sessions)
+    }
+
+    fn repositories(&mut self, folders: &[String], from: Moment, to: Moment) -> Repositories {
+        let Some(beside) = &self.beside else {
+            return Repositories::default();
+        };
+        git::repositories(
+            folders,
+            &git::Wanted {
+                exclude: &beside.config.exclude,
+                mask: &|text| beside.rules.mask_text(text),
+                times: (from, to),
+                gone: &self.gone,
+            },
+        )
     }
 
     fn standing(&mut self, known: &Known, at: Moment) -> yebisu_recall::Result<Standing> {

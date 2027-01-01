@@ -1,10 +1,11 @@
-//! The few closing words of an agent that a reader asks for in the morning.
+//! The closing words of an agent that a reader asks for in the morning.
 //!
 //! The first sentence tells what was done, and often only that it is done. What
-//! matters stands further down: that the tests pass, what changes for others,
-//! what was left alone, which way is recommended, why it stopped. Each of these
-//! is told by the form of its sentence, and each is shown in the agent's own
-//! words, in their order.
+//! matters stands further down: what changes for others, what was left alone, which
+//! way is recommended, why it stopped, what was found on the way. Such a sentence is
+//! told by its form or by the heading above it, and comes first; then the others, as
+//! far as there is room. All stand in the agent's own words and in their order, and
+//! how many points were left out is said.
 
 use super::{
     asking::{self, unmarked},
@@ -13,14 +14,19 @@ use super::{
 };
 use unicode_width::UnicodeWidthStr;
 
-/// Sentences besides the first one.
-const MORE: usize = 4;
-/// Items below a heading that are shown.
-const PARTS: usize = 3;
+/// Columns that the closing words of one task may take, fewer beside a question, and
+/// statements.
+const ROOM: usize = 720;
+const ROOM_BESIDE: usize = 480;
+const MOST: usize = 8;
 /// A heading or a remark of fewer letters needs the sentence behind it.
 const SHORT: usize = 48;
-/// A first sentence of fewer columns brings the second one.
-const SHORT_FIRST: usize = 110;
+/// A line of more columns is no heading, and with a colon at its end none of more
+/// than these.
+const HEADING: usize = 48;
+const LONG_HEADING: usize = 110;
+/// The same of an item above other items.
+const LABEL: usize = 16;
 
 /// What a sentence is good for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -31,7 +37,7 @@ pub(super) enum Kind {
     Caution,
     /// The way that the agent recommends.
     Advice,
-    /// What the agent did not do, or left as it was.
+    /// What the agent did not do, or left as it was, or what still fails.
     Undone,
     /// What tests said, in the agent's words.
     Tests,
@@ -43,11 +49,12 @@ pub(super) enum Kind {
     Own,
 }
 
-/// How many sentences of each kind are shown, the most wanted kind first.
+/// How many sentences of each kind come before all others, the most wanted kind
+/// first.
 const WANTED: [(Kind, usize); 8] = [
     (Kind::Todo, 1),
-    (Kind::Caution, 1),
-    (Kind::Advice, 1),
+    (Kind::Caution, 2),
+    (Kind::Advice, 2),
     (Kind::Cause, 1),
     (Kind::Undone, 2),
     (Kind::Tests, 1),
@@ -55,124 +62,196 @@ const WANTED: [(Kind, usize); 8] = [
     (Kind::Own, 1),
 ];
 
-struct Found {
-    /// Its place among all sentences.
-    at: usize,
-    /// The paragraph and its bytes that it takes, when it is a part of one.
-    span: Option<(usize, usize, usize)>,
-    kind: Option<Kind>,
-    text: String,
+/// The closing words that are told, and how many points were left out.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Digest {
+    pub said: Vec<String>,
+    pub left: usize,
 }
 
-/// The closing words in a few sentences, the first that says something in front.
-/// `known` are quoted already; `tests` tells that a run on the screen speaks for
-/// the tests, and `headless` that the first rows of the message are not there.
-pub(super) fn digest(
-    closing: &[String],
-    known: &[&str],
-    tests: bool,
-    headless: bool,
-) -> Vec<String> {
-    let mut found: Vec<Found> = Vec::new();
-    let mut number = 0;
-    // A heading such as `Not included`, and how many parts of it are still wanted.
-    let mut section: Option<(Kind, &str)> = None;
+/// One point: a sentence, or the first one of an item with the heading above it.
+struct Unit {
+    paragraph: usize,
+    /// Its bytes in all paragraphs, one behind the other.
+    from: usize,
+    to: usize,
+    kind: Option<Kind>,
+    item: bool,
+    /// It begins with a heading of its own.
+    headed: bool,
+    chosen: bool,
+}
+
+/// `known` are quoted already; `tests` tells that a run speaks for the tests, and
+/// `headless` that the first rows of the message are not there.
+pub(super) fn digest(closing: &[String], known: &[&str], tests: bool, headless: bool) -> Digest {
+    let whole = closing.join(" ");
+    let (mut units, empty) = units(closing);
+    let mut first = true;
+    units.retain(|unit| {
+        let text = words::passage(&whole[unit.from..unit.to]);
+        let is_first = std::mem::take(&mut first);
+        let told = tests && unit.kind == Some(Kind::Tests) && !is_first;
+        !(known.iter().any(|one| overlap(one, &text)) || told)
+    });
+    let length = |unit: &Unit| whole[unit.from..unit.to].width().min(words::PASSAGE);
+    let mut room = if known.is_empty() { ROOM } else { ROOM_BESIDE };
+    let mut choose = |unit: &mut Unit, always: bool| -> bool {
+        let length = length(unit);
+        if !unit.chosen && (always && room > 0 || length <= room) {
+            unit.chosen = true;
+            room = room.saturating_sub(length);
+            return true;
+        }
+        false
+    };
+    // A sentence from the middle is no beginning.
+    if let Some(first) = units.first_mut().filter(|_| !headless) {
+        choose(first, true);
+    }
+    for (kind, most) in WANTED {
+        let of = units.iter_mut().filter(|unit| unit.kind == Some(kind));
+        for unit in of.filter(|unit| !unit.chosen).take(most) {
+            choose(unit, true);
+        }
+    }
+    if let Some(way) = named_way(closing, &whole, &units) {
+        choose(&mut units[way], true);
+    }
+    // Takes as many of the others as there is room for, and tells whether all fit.
+    let mut rest = |units: &mut Vec<Unit>, classified: bool| -> bool {
+        let mut all = true;
+        let of = units
+            .iter_mut()
+            .filter(|unit| unit.kind.is_some() == classified);
+        for unit in of.filter(|unit| !unit.chosen) {
+            all &= choose(unit, false);
+        }
+        all
+    };
+    rest(&mut units, true);
+    // Beside a question, or without its beginning, a part of a long explanation says
+    // little: all of it or nothing.
+    let before: Vec<bool> = units.iter().map(|unit| unit.chosen).collect();
+    let all = rest(&mut units, false);
+    if headless || !all && !known.is_empty() {
+        for (unit, before) in units.iter_mut().zip(before) {
+            unit.chosen = before;
+        }
+    }
+    let mut said = statements(&whole, &units);
+    while said.len() > MOST {
+        // The first sentence and those with a meaning of their own stay.
+        let plain = units
+            .iter()
+            .skip(1)
+            .rposition(|unit| unit.chosen && unit.kind.is_none());
+        let last = || units.iter().rposition(|unit| unit.chosen);
+        let Some(at) = plain.map(|at| at + 1).or_else(last) else {
+            break;
+        };
+        units[at].chosen = false;
+        said = statements(&whole, &units);
+    }
+    let left = units.iter().filter(|unit| !unit.chosen).count();
+    if said.is_empty() {
+        // `Done.` is better than nothing.
+        said.extend(empty.filter(|one| !known.contains(&one.as_str())));
+    }
+    Digest { said, left }
+}
+
+/// The chosen points as statements: those that stand next to each other are one.
+fn statements(whole: &str, units: &[Unit]) -> Vec<String> {
+    let mut said: Vec<String> = Vec::new();
+    let mut last: Option<(usize, usize, &Unit)> = None;
+    for (at, unit) in units.iter().enumerate().filter(|(_, unit)| unit.chosen) {
+        let joined = last.filter(|(before, from, last)| {
+            before + 1 == at
+                && !unit.headed
+                && (last.paragraph == unit.paragraph || last.item && unit.item)
+                && whole[*from..unit.to].chars().count() <= words::PASSAGE
+        });
+        let from = joined.map_or(unit.from, |(_, from, _)| from);
+        if joined.is_some() {
+            said.pop();
+        }
+        said.push(words::passage(words::without_dash(&whole[from..unit.to])));
+        last = Some((at, from, unit));
+    }
+    said
+}
+
+/// The points of a message, and the first words that only lead to others.
+fn units(closing: &[String]) -> (Vec<Unit>, Option<String>) {
+    let mut units: Vec<Unit> = Vec::new();
+    let mut empty = None;
+    // A heading such as `Not included`: where it begins, and what it says of the
+    // points below it.
+    let mut head: Option<usize> = None;
+    let mut section: Option<Kind> = None;
+    let mut start = 0;
     for (at, paragraph) in closing.iter().enumerate() {
-        let sentences: Vec<&str> = words::sentences(paragraph).collect();
-        if let Some(head) = heading(paragraph).filter(|_| at + 1 < closing.len()) {
-            number += sentences.len();
-            section = Kind::of_section(head).map(|kind| (kind, paragraph.as_str()));
+        let begin = start;
+        start += paragraph.len() + 1;
+        // `- Pros` above an item of its own.
+        let above = closing.get(at + 1).is_some_and(|next| words::is_item(next))
+            && heading(words::without_dash(paragraph)).is_some_and(|text| text.width() <= LABEL);
+        let text = heading(paragraph).or_else(|| above.then_some(""));
+        if let Some(text) = text.filter(|_| at + 1 < closing.len()) {
+            section = Kind::of_section(text);
+            // `Here is what changed:` says nothing about what follows.
+            head = (section.is_some() || above || !is_empty(paragraph)).then_some(begin);
             continue;
         }
-        if let Some((kind, head)) = section.take()
-            && let Some(first) = sentences.first()
-            && let parts = parts(&closing[at..])
-            && !words::is_question(first)
-            // A sentence that says it by itself stands alone.
-            && self::kind(first, paragraph).is_none()
-        {
-            // A heading gives its parts their meaning, so it stands with them.
-            found.push(Found {
-                at: number,
-                span: None,
-                kind: Some(kind),
-                text: words::passage(&format!("{head} {parts}")),
-            });
+        let item = words::is_item(paragraph);
+        if !item && head.is_none() {
+            section = None;
         }
-        for (index, sentence) in sentences.iter().enumerate() {
-            number += 1;
-            let Some(kind) = kind(sentence, paragraph) else {
+        // The number of an item is no sentence, and stays with the first one.
+        let label = words::choice(paragraph).map_or(paragraph.as_str(), |(_, label)| label);
+        let mut sentences = words::sentences(label).peekable();
+        let mut first = true;
+        let mut from = paragraph.len() - label.len();
+        while let Some(sentence) = sentences.next() {
+            from += paragraph[from..].find(sentence).unwrap_or_default();
+            let mut to = from + sentence.len();
+            let own = kind(sentence, paragraph);
+            let is_first = std::mem::take(&mut first);
+            let kind = own.or(section.filter(|_| is_first));
+            let headed = head.take().filter(|_| own.is_none());
+            let leads = is_empty(sentence) && headed.is_none() && own.is_none();
+            if words::is_question(sentence) || leads && !item {
+                empty = empty.or_else(|| leads.then(|| words::passage(sentence)));
+                from = to;
                 continue;
-            };
-            if kind == Kind::Tests && tests {
-                continue;
             }
-            let next = sentences.get(index + 1).copied();
-            let (from, to) = with_next(paragraph, sentence, next, kind);
-            found.push(Found {
-                at: number,
-                span: Some((at, from, to)),
-                kind: Some(kind),
-                text: words::passage(words::without_dash(&paragraph[from..to])),
+            // `My recommendation: C.` says too little by itself.
+            let remark = matches!(
+                own,
+                Some(Kind::Todo | Kind::Caution | Kind::Advice | Kind::Cause)
+            );
+            if remark
+                && sentence.chars().count() <= SHORT
+                && let Some(next) = sentences.next_if(|next| !words::is_question(next))
+            {
+                to += paragraph[to..].find(next).unwrap_or_default() + next.len();
+            }
+            let from_start = if is_first { begin } else { begin + from };
+            units.push(Unit {
+                paragraph: at,
+                headed: headed.is_some(),
+                from: headed.unwrap_or(from_start),
+                to: begin + to,
+                kind,
+                item,
+                chosen: false,
             });
-            if kind == Kind::Advice {
-                found.extend(named_way(closing, at, sentence).map(|text| Found {
-                    at: number,
-                    span: None,
-                    kind: Some(kind),
-                    text,
-                }));
-            }
+            from = to;
         }
+        head = None;
     }
-    let is_known = |text: &str| known.iter().any(|one| overlap(one, text));
-    found.retain(|one| !is_known(&one.text));
-    let mut chosen: Vec<Found> = Vec::new();
-    let first = summary(closing, !found.is_empty())
-        // A sentence from the middle is shown only when there is no other.
-        .filter(|_| !headless || found.is_empty());
-    if let Some((at, from, to)) = first {
-        let text = words::passage(words::without_dash(&closing[at][from..to]));
-        if !is_known(&text) {
-            chosen.push(Found {
-                at: 0,
-                span: first,
-                kind: None,
-                text,
-            });
-        }
-    }
-    let first = chosen.len();
-    for (kind, most) in WANTED {
-        // The heading of the way that is recommended comes with it.
-        let most = most + usize::from(kind == Kind::Advice);
-        let mut taken = 0;
-        for one in &mut found {
-            let new = one.kind == Some(kind)
-                && !chosen
-                    .iter()
-                    .any(|other| overlap(&other.text, &one.text) || other.meets(one));
-            if new && taken < most && chosen.len() < first + MORE {
-                taken += 1;
-                chosen.push(Found {
-                    at: one.at,
-                    span: one.span,
-                    kind: one.kind.take(),
-                    text: std::mem::take(&mut one.text),
-                });
-            }
-        }
-    }
-    chosen.sort_by_key(|one| one.at);
-    chosen.into_iter().map(|one| one.text).collect()
-}
-
-impl Found {
-    /// Whether the two take the same words of the message.
-    fn meets(&self, other: &Self) -> bool {
-        let spans = self.span.zip(other.span);
-        spans.is_some_and(|(one, other)| one.0 == other.0 && one.1 < other.2 && other.1 < one.2)
-    }
+    (units, empty)
 }
 
 /// Whether one holds the other: the same words are not said twice. A word or two
@@ -182,125 +261,17 @@ fn overlap(one: &str, other: &str) -> bool {
     one == other || long && (one.contains(other) || other.contains(one))
 }
 
-/// The first sentence that says something, with the next one when it is short.
-/// `more` tells that other sentences will be shown, so that one that says nothing
-/// can be left out.
-fn summary(closing: &[String], more: bool) -> Option<(usize, usize, usize)> {
-    let only_items = closing.iter().all(|one| words::is_item(one));
-    let mut first = None;
-    let mut announced = false;
-    for (at, paragraph) in closing.iter().enumerate() {
-        if words::is_item(paragraph) && !only_items {
-            // What a list says needs the words before it: `Here is what I did:`.
-            // What follows a list is no summary.
-            if announced {
-                let label = words::choice(paragraph).map(|(_, label)| label);
-                let text = label.unwrap_or(words::without_dash(paragraph));
-                let from = paragraph.len() - text.len();
-                return Some((at, from, paragraph.len()));
-            }
-            if more || first.is_some() {
-                break;
-            }
-            continue;
-        }
-        if heading(paragraph).is_some() && closing.len() > at + 1 {
-            announced |= tells_of_work(paragraph);
-            continue;
-        }
-        let mut from = 0;
-        for sentence in words::sentences(paragraph) {
-            from += paragraph[from..].find(sentence).unwrap_or_default();
-            if !words::is_question(sentence) && !is_empty(sentence) {
-                return Some((at, from, with_second(paragraph, from, sentence)));
-            }
-            announced |= announces_a_list(sentence);
-            first = first.or(Some((at, from, from + sentence.len())));
-            from += sentence.len();
-        }
-        // Behind words that announce something else stand its parts.
-        if more && first.is_some() && !announced {
-            return None;
-        }
-    }
-    let any = || {
-        let paragraph = closing.first()?;
-        Some((0, 0, words::sentences(paragraph).next()?.len()))
-    };
-    first.or_else(any).filter(|_| !more)
-}
-
-/// What stands below a heading: a sentence, or the first items of a list as far
-/// as they fit.
-fn parts(below: &[String]) -> String {
-    let first = |one: &String| {
-        // The number of an item is no sentence.
-        let label = words::choice(one).map_or(one.as_str(), |(_, label)| label);
-        let sentence = words::sentences(label).next().unwrap_or_default();
-        let end = one.find(sentence).unwrap_or_default() + sentence.len();
-        one[..end].to_owned()
-    };
-    let mut all = below.first().map(first).unwrap_or_default();
-    for (before, item) in below.iter().zip(&below[1..]).take(PARTS - 1) {
-        let next = first(item);
-        // Only whole items stand next to each other on the screen.
-        let fits = all.chars().count() + next.chars().count() <= words::PASSAGE * 3 / 4;
-        if !(fits && words::is_item(before) && words::is_item(item) && all.ends_with(before)) {
-            break;
-        }
-        all.push(' ');
-        all.push_str(&next);
-    }
-    all
-}
-
-/// The end of a short first sentence, or of the one behind it: `Fixed in 1a2b3c4. It read the
-/// number as hours.`
-fn with_second(paragraph: &str, from: usize, sentence: &str) -> usize {
-    let end = from + sentence.len();
-    let rest = &paragraph[end..];
-    words::sentences(rest)
-        .next()
-        .filter(|next| sentence.width() <= SHORT_FIRST && !words::is_question(next))
-        .and_then(|next| Some(end + rest.find(next)? + next.len()))
-        .filter(|both| paragraph[from..*both].chars().count() <= words::PASSAGE)
-        .unwrap_or(end)
-}
-
-/// `Here's a summary of what changed:`, `変更点は次のとおりです。`
-fn announces_a_list(sentence: &str) -> bool {
-    is_empty(sentence) && tells_of_work(sentence)
-}
-
-/// Whether a heading stands above what was done.
-fn tells_of_work(heading: &str) -> bool {
-    let text = Text::of(heading);
-    text.any(&[
-        "summary",
-        "changed",
-        "changes",
-        "did",
-        "done",
-        "fixed",
-        "added",
-        "updated",
-        "変更",
-        "対応",
-        "行った",
-        "直した",
-        "やった",
-        "したこと",
-        "まとめ",
-    ]) && Kind::of_section(heading).is_none()
-}
-
 /// A short row without an end, such as `What changed`, `**Not included:**` or
 /// `現状`.
 fn heading(paragraph: &str) -> Option<&str> {
     let text = unmarked(paragraph).trim_end_matches(['*', '_', ' ', '`', ':', '：']);
+    let announces = paragraph
+        .trim_end_matches(['*', '_', ' ', '`'])
+        .ends_with([':', '：']);
+    let most = if announces { LONG_HEADING } else { HEADING };
     let heads = !words::is_item(paragraph)
-        && text.width() <= 48
-        && !text.ends_with(['.', '。', '!', '！', '?', '？', ')', '）'])
+        && text.width() <= most
+        && (announces || !text.ends_with(['.', '。', '!', '！', '?', '？', ')', '）']))
         && !text.contains([':', '：', '。'])
         && !text.contains(". ");
     heads.then_some(text)
@@ -329,26 +300,10 @@ fn is_empty(sentence: &str) -> bool {
         .any(|start| lower.starts_with(start))
 }
 
-/// A sentence, and the next one where it says too little by itself: `My
-/// recommendation: C.`, `Note: results may be lost.`
-fn with_next(paragraph: &str, sentence: &str, next: Option<&str>, kind: Kind) -> (usize, usize) {
-    let start = paragraph.find(sentence).unwrap_or_default();
-    let needs = matches!(
-        kind,
-        Kind::Todo | Kind::Caution | Kind::Advice | Kind::Cause
-    ) && sentence.chars().count() <= SHORT;
-    if needs
-        && let Some(next) = next.filter(|next| !words::is_question(next))
-        && let Some(at) = paragraph[start + sentence.len()..].find(next)
-    {
-        let end = start + sentence.len() + at + next.len();
-        return (start, end);
-    }
-    (start, start + sentence.len())
-}
-
-/// `Option C` or `1` in a recommendation: the words that say what that is.
-fn named_way(closing: &[String], advice: usize, sentence: &str) -> Option<String> {
+/// `Option C` or `1` in a recommendation: the point that says what that is.
+fn named_way(closing: &[String], whole: &str, units: &[Unit]) -> Option<usize> {
+    let advice = units.iter().find(|unit| unit.kind == Some(Kind::Advice))?;
+    let sentence = &whole[advice.from..advice.to];
     let lower = closing::lowered(sentence);
     let names = |name: &str| {
         let at = lower.find(name)?;
@@ -356,8 +311,8 @@ fn named_way(closing: &[String], advice: usize, sentence: &str) -> Option<String
         let ends = after.is_none_or(|c| !c.is_ascii_alphanumeric());
         ends.then_some(at)
     };
-    let above = &closing[..advice];
-    let named = above.iter().filter_map(|paragraph| {
+    let above = &closing[..advice.paragraph];
+    let named = above.iter().enumerate().filter_map(|(index, paragraph)| {
         let (way, sign) = asking::way(paragraph)?;
         let at = [
             format!("{way} {sign}"),
@@ -366,13 +321,15 @@ fn named_way(closing: &[String], advice: usize, sentence: &str) -> Option<String
         ]
         .iter()
         .find_map(|name| names(name))?;
-        Some((at, unmarked(paragraph)))
+        Some((at, index))
     });
-    let first = named.min_by_key(|(at, _)| *at).map(|(_, text)| text);
-    let text = first.or_else(|| {
+    let first = named.min_by_key(|(at, _)| *at).map(|(_, index)| index);
+    let way = first.or_else(|| {
         // `I'd start with 1`, `おすすめは1です`, and not `10 minutes` or `1.5`.
-        let numbers: Vec<(u32, &str)> = above.iter().filter_map(|one| words::choice(one)).collect();
-        let (_, label) = numbers.iter().find(|(number, _)| {
+        let numbers = above.iter().enumerate();
+        let numbers = numbers.filter_map(|(at, one)| Some((words::choice(one)?.0, at)));
+        let numbers: Vec<(u32, usize)> = numbers.collect();
+        let (_, at) = numbers.iter().find(|(number, _)| {
             [" ", "は", "(", "#"].iter().any(|before| {
                 let name = format!("{before}{number}");
                 lower.split_once(&name).is_some_and(|(_, rest)| {
@@ -387,10 +344,9 @@ fn named_way(closing: &[String], advice: usize, sentence: &str) -> Option<String
                 })
             })
         })?;
-        (numbers.len() > 1).then_some(*label)
+        (numbers.len() > 1).then_some(*at)
     })?;
-    let first = words::sentences(text).next().unwrap_or(text);
-    Some(words::passage(first))
+    units.iter().position(|unit| unit.paragraph == way)
 }
 
 /// The kind of a sentence, by its form.
@@ -411,7 +367,7 @@ pub(super) fn kind(sentence: &str, paragraph: &str) -> Option<Kind> {
     if closing::says_passing(sentence) || counts_passing(&text) || closing::is_older(&text) {
         return Some(Kind::Tests);
     }
-    if leaves(&text, sentence) {
+    if leaves(&text, sentence) || closing::admission(unmarked(sentence)).is_some() {
         return Some(Kind::Undone);
     }
     if explains(&text) && !words::is_item(paragraph) || names_cause(&text) {
@@ -571,8 +527,16 @@ impl Kind {
                     "findings",
                     "issues",
                     "problems",
+                    "bug",
+                    "bugs",
+                    "noticed",
+                    "slip",
                     "気になった点",
                     "気になる点",
+                    "見つけた",
+                    "見つかった",
+                    "不具合",
+                    "バグ",
                     "気づいた点",
                     "指摘",
                     "be aware of",

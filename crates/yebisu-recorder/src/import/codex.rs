@@ -78,7 +78,7 @@ pub(super) fn read(
     if !own || !carry.inherit.header_seen {
         return true;
     }
-    out.place.at = carry.step(small(row.timestamp), out.latest);
+    out.place.at = out.moment(carry, small(row.timestamp));
     out.place.seq = offset;
     let Some(payload) = row.payload else {
         return true;
@@ -195,7 +195,7 @@ impl Reading<'_, '_, '_> {
         self.out
             .say(Voice::Assistant, "", Text::plain(&text), &mut watch);
         self.carry.turns.goes_on();
-        let said = self.out.clip_fact(Text::plain(&text));
+        let said = self.out.whole(Text::plain(&text));
         self.out.fact(FactKind::Said { text: said });
         self.out.tell(watch, &mut self.carry.turns, true);
         self.carry.turns.spoke(self.out.place);
@@ -251,7 +251,7 @@ impl Reading<'_, '_, '_> {
             if let Some(words) = command.filter(|_| is_shell).and_then(words) {
                 self.out
                     .say(Voice::ToolInput, "", Text::plain(&words), &mut watch);
-                text = self.out.clip_fact(Text::plain(&words));
+                text = self.out.script(Text::plain(&words));
                 tool::input_beside_command(object, self.out);
             } else {
                 tool::input(object, self.out, &mut watch);
@@ -260,7 +260,7 @@ impl Reading<'_, '_, '_> {
             self.out
                 .say(Voice::ToolInput, "", Text::plain(decoded), &mut watch);
             if is_shell {
-                text = self.out.clip_fact(Text::plain(decoded));
+                text = self.out.script(Text::plain(decoded));
             }
         }
         let mut does = watch.does();
@@ -276,10 +276,10 @@ impl Reading<'_, '_, '_> {
             self.carry.turns.call(Call { id, ..call });
             return;
         }
-        let question = object.and_then(|object| tool::question(name, object, self.out));
-        let asks = question.is_some();
-        if let Some(text) = question {
-            self.out.fact(FactKind::Asked { text });
+        let questions = object.and_then(|object| tool::questions(name, object, self.out));
+        let asks = questions.is_some();
+        if let Some(questions) = questions {
+            self.out.fact(FactKind::Asked { questions });
         }
         if is_shell || asks || does != Does::default() {
             self.carry.turns.call(Call {
@@ -307,20 +307,17 @@ impl Reading<'_, '_, '_> {
         let wrapped = wrapped
             .as_deref()
             .and_then(|text| serde_json::from_str::<&Raw>(text).ok());
-        let head = tool::output(
-            wrapped
-                .and_then(|wrapped| field(wrapped, "output"))
-                .unwrap_or(output),
-            self.out,
-            &mut watch,
-        );
+        let shown = wrapped.and_then(|wrapped| field(wrapped, "output"));
+        let shown = shown.unwrap_or(output);
+        let head = tool::output(shown, self.out, &mut watch);
         let known = self.out.known.take().unwrap_or_default();
         if !is_second {
             self.outputs.keep(id.to_owned(), known);
         }
         let Some(mut call) = call else { return };
         if call.asks {
-            self.out.fact(FactKind::Answered);
+            let text = self.out.clip_fact(Text::plain(&head));
+            self.out.fact(FactKind::Answered { text });
         }
         if let Some(process) = running(&head) {
             call.process = Some(process);
@@ -337,10 +334,11 @@ impl Reading<'_, '_, '_> {
             None if head.starts_with("aborted by user") => Outcome::Interrupted,
             None => Outcome::Unknown,
         };
-        self.ended(call, outcome, watch);
+        let output = tool::tail(shown, self.out);
+        self.ended(call, outcome, output, watch);
     }
 
-    fn ended(&mut self, call: Call, outcome: Outcome, watch: Watch) {
+    fn ended(&mut self, call: Call, outcome: Outcome, output: Vec<String>, watch: Watch) {
         // A tool without exit codes says what it did only in its text.
         let succeeded = matches!(outcome, Outcome::Succeeded)
             || (call.text.is_empty() && outcome == Outcome::Unknown);
@@ -349,6 +347,7 @@ impl Reading<'_, '_, '_> {
                 text: call.text,
                 began: call.began,
                 outcome,
+                output,
             });
         }
         self.out.tell(watch, &mut self.carry.turns, succeeded);
@@ -423,7 +422,7 @@ impl Reading<'_, '_, '_> {
                     .say(Voice::ToolInput, "", Text::plain(&command), &mut does);
             }
             Call {
-                text: self.out.clip_fact(Text::plain(&command)),
+                text: self.out.script(Text::plain(&command)),
                 began: self.out.place.at,
                 does: does.does(),
                 ..Call::default()
@@ -451,7 +450,9 @@ impl Reading<'_, '_, '_> {
             (Some(_), _) | (None, Some("failed")) => Outcome::Failed(code),
             _ => Outcome::Unknown,
         };
-        self.ended(call, outcome, watch);
+        let output = field(item, "aggregated_output");
+        let output = output.map_or_else(Vec::new, |output| tool::tail(output, self.out));
+        self.ended(call, outcome, output, watch);
     }
 }
 

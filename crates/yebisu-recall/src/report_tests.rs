@@ -111,3 +111,94 @@ fn facts_and_spans_keep_their_shape() {
         r#"["waits",1,2]"#
     );
 }
+
+/// What stands beside the rows forgets a terminal as the rows do; what Git tells
+/// stays, for it is from no terminal.
+#[test]
+fn a_forgotten_terminal_leaves_the_lists_beside_the_rows() {
+    let (gone, here) = (TerminalUid([7; 16]), TerminalUid([8; 16]));
+    let answered = |uid| Answered {
+        uid,
+        from: Moment(1),
+        to: Moment(90_000),
+        kind: None,
+        said: "may I?".to_owned(),
+        evidence: Evidence {
+            place: Place {
+                uid,
+                at: Moment(1),
+                seq: 1,
+            },
+            quote: String::new(),
+            by: By::Status,
+        },
+    };
+    let joined = |uid| Joined {
+        record: TerminalUid([1; 16]),
+        folder: "/work".to_owned(),
+        from: Moment(1),
+        to: Moment(2),
+        uid,
+        by_id: false,
+        shown: 2,
+        of: 2,
+    };
+    let commit = |by| Commit {
+        id: "1a2b3c4".to_owned(),
+        by: Some(by),
+        ..Commit::default()
+    };
+    let mut report = Beside {
+        answered: vec![answered(gone), answered(here)],
+        records: vec![joined(Some(gone)), joined(None), joined(Some(here))],
+        repositories: vec![Repository {
+            commits: vec![commit(gone), commit(here)],
+            terminals: vec![gone, here],
+            ..Repository::default()
+        }],
+        ..Beside::default()
+    };
+    report.leave_out(|uid| *uid != gone);
+    assert_eq!(report.answered, [answered(here)]);
+    assert_eq!(report.records, [joined(None), joined(Some(here))]);
+    let one = &report.repositories[0];
+    assert_eq!(one.terminals, [here]);
+    let by: Vec<Option<TerminalUid>> = one.commits.iter().map(|one| one.by).collect();
+    assert_eq!(by, [None, Some(here)]);
+    let json = serde_json::to_string(&report).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!json.contains(&gone.to_string()));
+}
+
+/// A source of facts that an older client does not know is no reason to refuse them.
+#[test]
+fn evidence_from_beside_the_recording_is_read_by_older_clients() {
+    #[derive(Debug, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Older {
+        Screen,
+        #[serde(other)]
+        Other,
+    }
+    for by in [By::Record, By::Git] {
+        let json = serde_json::to_string(&by).unwrap_or_else(|e| panic!("{e}"));
+        let older: Older = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(older, Older::Other, "{json}");
+    }
+    assert_ne!(Older::Screen, Older::Other);
+}
+
+/// A recorder that is older than its reader told several commits in one fact.
+#[test]
+fn commits_of_an_older_recorder_are_a_range() {
+    let mut one = row(Outcome::Finished, 60_000);
+    one.facts[0].fact = Fact::Commit {
+        id: "1a2b3c4..5d6e7f8".to_owned(),
+        subject: String::new(),
+    };
+    let report = Report {
+        rows: vec![one],
+        ..Report::default()
+    };
+    let page = plain::render(&report, 0);
+    assert!(page.contains("committed 1a2b3c4 to 5d6e7f8\n"), "{page}");
+}

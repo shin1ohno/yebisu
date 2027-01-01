@@ -2,19 +2,22 @@
 //! stretches without supervision, and orders the rows.
 
 use super::{
-    By, Counts, Fact, Lane, Missing, NamedBy, Outcome, Report, Row, Span, Supervisor, VERSION,
+    Answered, Beside, By, Counts, Fact, FullReport, Lane, Missing, NamedBy, Outcome, Report, Row,
+    Span, Supervisor, VERSION,
     check::{Draft, Screens},
     family::{self, fold, helpers, in_order, link, needs_a_supervisor},
     fit,
     glance::Glance,
     history::{History, Reader},
+    join::{self, Heard, Sentences},
     lanes,
     marks::{Mark, Marker, What, Writer},
     naming::{self, Hints},
-    plain,
+    plain, repository,
     source::Source,
     supervision::{self, Helper},
     tasks::{self, Cut, Task},
+    told,
     verdict::{
         self, Judged,
         credit::{Credit, Requests, request_key},
@@ -23,7 +26,7 @@ use super::{
 };
 use crate::{
     Error, Result,
-    model::{Gap, GapCause, Moment, Origin, TerminalUid},
+    model::{Gap, GapCause, Moment, Origin, Place, Status, TerminalUid},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -33,6 +36,10 @@ const MAX_MISSING: usize = 24;
 pub(super) const LATE_MS: u64 = 1_000;
 /// The same interruption reaches every terminal within this time.
 pub(super) const TOGETHER_MS: u64 = 5_000;
+/// A shorter wait for an answer held nothing up.
+const WAITED_MS: u64 = 60_000;
+/// Waits of one terminal that are told.
+const MAX_WAITS: usize = 16;
 /// A supervisor hears of the end of its helper within this time.
 const BACK_MS: u64 = 60_000;
 
@@ -50,9 +57,28 @@ pub(super) struct Read {
     pub agent: bool,
     /// It was a command of its parent's: `hc run cargo test`.
     pub folded: bool,
+    /// What it showed of the sessions whose records were read.
+    pub heard: Heard,
+    /// Somewhere on its screens stands that something is committed.
+    pub speaks_of_commits: bool,
 }
 
-pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Result<Report> {
+impl Read {
+    /// Whether it was recorded at a moment, and there.
+    pub fn was_recorded(&self, at: Moment) -> bool {
+        let history = &self.history;
+        history.from <= at
+            && at <= history.to
+            && !self.blind.iter().any(|(from, to)| *from <= at && at <= *to)
+    }
+
+    /// Whether something was at work here from one moment to another.
+    pub fn works(&self, from: Moment, to: Moment) -> bool {
+        supervision::at_work(&self.spans).any(|(start, end)| start <= to && end >= from)
+    }
+}
+
+pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Result<FullReport> {
     if to < from {
         return Err(Error::Invalid("night"));
     }
@@ -66,20 +92,36 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
             ..gap
         })
         .collect();
+    let sessions = source.sessions(from, to);
+    let sentences = Sentences::of(&sessions);
     let mut all = Vec::new();
     for known in source.terminals() {
         // Imported session records are text; there is no screen to show.
         let replays = matches!(known.record.origin, Origin::Core | Origin::Herdr1);
         if replays && known.record.created <= to {
-            all.extend(read(source, known, &host, from, to));
+            all.extend(read(source, known, &sentences, &host, from, to));
         }
     }
     all.sort_by_key(|read| (read.history.from, read.history.known.record.address.clone()));
+    let (records, own) = join::join(&sentences, &all);
+    for (read, own) in all.iter_mut().zip(own) {
+        let own: Vec<_> = own.into_iter().map(|index| &sessions[index]).collect();
+        if !own.is_empty() {
+            read.agent = true;
+            told::tell(&mut read.history, &mut read.marks, &own);
+        }
+        read.spans = lanes::spans(&read.history, &read.blind, to);
+    }
     link(&mut all);
     fold(&mut all);
+    let mut folders: Vec<String> = all.iter().flat_map(repository::folders).collect();
+    folders.sort_unstable();
+    folders.dedup();
+    let mut found = source.repositories(&folders, from, to);
+    found.clean();
+    repository::credit(&mut all, &mut found);
     for read in &mut all {
         read.cut = tasks::cut(&read.history, &read.marks);
-        read.spans = lanes::spans(&read.history, &read.blind, to);
     }
 
     let mut report = Report {
@@ -87,6 +129,11 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
         from,
         to,
         ..Report::default()
+    };
+    let mut beside = Beside {
+        records,
+        unread: found.unread,
+        ..Beside::default()
     };
     let mut screens = Screens::new(source);
     let order_of_age = in_order(&all);
@@ -99,7 +146,11 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
             }
         }
         unwatched(&all, *at, to, &mut screens, &mut report);
+        beside
+            .answered
+            .extend(answered(&all[*at].history, &mut screens));
     }
+    beside.answered.sort_by_key(|one| one.from);
     credit_to_makers(&all, &mut judged);
     for (_, row, _) in judged {
         report.counts.row(&row);
@@ -110,6 +161,11 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
     report.counts.unlisted = all
         .iter()
         .fold(folded, |sum, read| sum.saturating_add(read.cut.unlisted));
+    // Git has them, and nobody that was recorded made them.
+    let all_made = found.all.iter().flat_map(|one| &one.commits);
+    let by_nobody = count(all_made.filter(|one| one.by.is_none()).count());
+    report.counts.commits = report.counts.commits.saturating_add(by_nobody);
+    beside.repositories = found.all;
     order(&all, &mut report.rows);
     report.lanes = order_of_age
         .into_iter()
@@ -118,8 +174,9 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
         .collect();
     report.missing = missing(&all, &host);
     report.supervisors = supervisors(&all, &report.rows);
-    fit::fit(&mut report);
-    Ok(report)
+    let mut full = FullReport { report, beside };
+    fit::fit(&mut full);
+    Ok(full)
 }
 
 /// Counts every commit and pull request once, for who made it: what a supervisor
@@ -138,13 +195,14 @@ fn credit_to_makers(all: &[Read], judged: &mut [(usize, Row, Credit)]) {
         commits.extend(&credit.commits);
         row.commits = count(commits.len() - before).saturating_add(credit.unnamed);
         let requests = families.entry(family::root(all, *at)).or_default();
-        let mut repeated = Vec::new();
+        // By one name, for a screen has the address and gh the number.
+        let mut repeated: HashSet<String> = HashSet::new();
         for name in &credit.requests {
             let (_, new) = requests.add(name);
             if new && (name.starts_with('#') || addresses.insert(request_key(name))) {
                 row.pull_requests = row.pull_requests.saturating_add(1);
             } else {
-                repeated.push(name);
+                repeated.insert(request_key(name));
             }
         }
         // The reason stays, and so does a merge, which is news of its own.
@@ -152,7 +210,7 @@ fn credit_to_makers(all: &[Read], judged: &mut [(usize, Row, Credit)]) {
         row.facts.retain(|statement| {
             std::mem::take(&mut first)
                 || !matches!(&statement.fact, Fact::PullRequest { url, merged: false }
-                    if repeated.contains(&url))
+                    if repeated.contains(&request_key(url)))
         });
     }
 }
@@ -164,6 +222,7 @@ fn count(number: usize) -> u32 {
 fn read(
     source: &mut impl Source,
     known: super::Known,
+    sentences: &Sentences<'_>,
     host: &[Gap],
     from: Moment,
     to: Moment,
@@ -202,8 +261,16 @@ fn read(
         old: history.old,
     };
     let mut marks = Marker::new(writer);
+    let mut heard = Heard::default();
+    let mut speaks_of_commits = false;
     readable &= source
-        .each_line(uid, from, to, &mut |line| marks.take(line))
+        .each_line(uid, from, to, &mut |line| {
+            if !sentences.is_empty() {
+                sentences.hear(&line, &mut heard);
+            }
+            speaks_of_commits |= line.text.contains("ommit") || line.text.contains("コミット");
+            marks.take(line);
+        })
         .is_ok();
     let marks = marks.finish();
     if !readable {
@@ -221,6 +288,8 @@ fn read(
         parent: None,
         agent,
         folded: false,
+        heard,
+        speaks_of_commits,
     })
 }
 
@@ -292,18 +361,30 @@ fn row(
         },
     );
     let mut facts = Vec::with_capacity(judged.facts.len());
+    let mut lost = Vec::new();
     for (at, draft) in judged.facts.into_iter().enumerate() {
+        let fact = draft.fact.clone();
         match screens.prove(draft) {
             Some(statement) => facts.push(statement),
             // Without its reason an outcome is only a claim.
             None if at == 0 => return None,
-            None => {}
+            None => lost.push(fact),
         }
     }
+    let kept = facts.iter_mut().map(|one| &mut one.fact);
+    fit::count_again(kept, lost.iter());
     let program = task
         .command
         .clone()
         .unwrap_or_else(|| naming::program(&record.argv).to_owned());
+    // Under a shell the folder says what was built; the terminal's name does not.
+    let folder = task.run.as_ref().filter(|_| task.program.is_some());
+    let folder = folder.map(|run| run.dir.as_deref().unwrap_or(&record.cwd));
+    let folder = folder.map(words::base_name).filter(|one| !one.is_empty());
+    let program = match folder {
+        Some(folder) => format!("{program}, in {folder}"),
+        None => program,
+    };
     let row = Row {
         outcome: judged.outcome,
         uid: read.history.uid(),
@@ -321,6 +402,48 @@ fn row(
         facts,
     };
     Some((row, judged.credit))
+}
+
+/// The waits for a person that went on, when they took long enough to matter.
+fn answered(history: &History, screens: &mut Screens<'_, impl Source>) -> Vec<Answered> {
+    let mut all = Vec::new();
+    let mut open: Option<(Place, &Status)> = None;
+    for (place, status) in tasks::statuses(history) {
+        let is_same = open.is_some_and(|(_, before)| Some(before) == status);
+        let Some((from, before)) = open.take_if(|_| !is_same) else {
+            if open.is_none() && tasks::word(status) == Some(tasks::Word::Blocked) {
+                open = status.map(|status| (place, status));
+            }
+            continue;
+        };
+        if tasks::word(status) == Some(tasks::Word::Blocked) {
+            open = status.map(|status| (place, status));
+        }
+        if place.at.since(from.at) < WAITED_MS || all.len() >= MAX_WAITS {
+            continue;
+        }
+        let said = words::quote(&before.msg);
+        let wanted = said
+            .split_once(": ")
+            .map_or(said.as_str(), |(_, what)| what);
+        let kind = before.kind.as_deref().map(words::name);
+        let fact = Fact::Blocked {
+            kind: kind.clone(),
+            said: said.clone(),
+        };
+        let draft = Draft::new(fact)
+            .shown(history.settled(from, Some(place.at)), wanted)
+            .by(By::Status, from, None);
+        all.extend(screens.prove(draft).map(|statement| Answered {
+            uid: history.uid(),
+            from: from.at,
+            to: place.at,
+            kind,
+            said,
+            evidence: statement.evidence,
+        }));
+    }
+    all
 }
 
 /// Adds a row for every stretch in which this terminal should have watched its
@@ -344,8 +467,14 @@ fn unwatched(
         return;
     }
     let record = &read.history.known.record;
-    // Nobody saw it in a gap, but what it had on its screen before and after tells.
+    // Nobody saw it in a gap. Its record tells whether it did anything, and so does
+    // what it had on its screen before and after.
     let mut same = |from: Moment, to: Moment| {
+        if let Some(told) = &read.history.told
+            && told.covers(from)
+        {
+            return !told.did(from, to);
+        }
         let mut rows = |at: Moment| screens.at(read.history.place_at(at)?);
         let before = rows(from);
         before

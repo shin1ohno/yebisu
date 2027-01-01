@@ -4,6 +4,7 @@
 use super::{
     naming,
     source::{Known, Standing},
+    told::Told,
     words,
 };
 use crate::model::{
@@ -51,6 +52,10 @@ pub(super) struct History {
     pub shown: Vec<Stretch>,
     /// It existed before the night, or before it was recorded.
     pub standing: Standing,
+    /// What the records of its agents say.
+    pub told: Option<Told>,
+    /// Git tells what was committed here, and nothing else does.
+    pub counted: bool,
     slots: Vec<(Moment, u64)>,
 }
 
@@ -112,6 +117,8 @@ impl Reader {
                 ended: None,
                 shown: Vec::new(),
                 standing,
+                told: None,
+                counted: false,
                 slots: Vec::new(),
             },
             ink: Ink::default(),
@@ -287,7 +294,10 @@ impl Reader {
             last.lines = last.lines.zip(gap.lines).map(|(a, b)| a.saturating_add(b));
             return;
         }
-        gaps.push(Gap { from, to, ..gap });
+        let gap = Gap { from, to, ..gap };
+        if !gaps.last_mut().is_some_and(|last| last.take_in(&gap)) {
+            gaps.push(gap);
+        }
     }
 
     fn slot(&mut self, place: Place) {

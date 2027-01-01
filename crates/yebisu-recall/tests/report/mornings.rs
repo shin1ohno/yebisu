@@ -5,7 +5,7 @@
 use super::built::{MINUTE, NIGHT, Play, START, clock, night, reason, row};
 use yebisu_recall::{
     model::{Event, GapCause, Moment, PaintReason},
-    report::{Fact, Outcome, Report, Row, plain},
+    report::{Fact, FullReport as Report, Outcome, Row, plain},
 };
 
 fn said(row: &Row) -> Vec<&str> {
@@ -287,7 +287,10 @@ fn a_message_longer_than_the_screen_keeps_its_beginning() {
     let report = night(vec![play]);
     assert_eq!(
         said(row(&report, "Sort the lists")),
-        ["Every list is sorted by name now.", "All 14 tests pass."]
+        [
+            "Every list is sorted by name now.",
+            "All 14 tests pass. …+22"
+        ]
     );
 }
 
@@ -384,9 +387,10 @@ fn an_agent_that_ran_once_is_read_by_its_words() {
     assert_eq!(row(&report, "paging").outcome, Outcome::Failed);
 }
 
-/// Claude Code hides the commits of a loop; the words name their ends.
+/// Claude Code hides the commits of a loop. Without Git only the words name two of
+/// them, and the number is no more than that.
 #[test]
-fn a_range_of_commits_is_at_least_two() {
+fn commits_without_git_are_those_that_are_named() {
     let mut play = Play::agent("t1", "guide");
     turn(
         &mut play,
@@ -404,9 +408,9 @@ fn a_range_of_commits_is_at_least_two() {
     has(
         &text(&report),
         &[
-            "At least 3 commits: guide 2 or more, fix 1; none seen from plan\n",
-            ", 2 or more commits\n",
-            "    committed 1a2b3c4 to 5d6e7f8\n",
+            "At least 3 commits: guide 2, fix 1; none seen from plan\n",
+            ", 2 commits\n",
+            "    committed 1a2b3c4; 5d6e7f8\n",
         ],
     );
 }
@@ -451,6 +455,10 @@ fn requests_with_one_number_in_two_projects() {
         [1, 1, 0, 1]
     );
     assert_eq!(report.counts.pull_requests, 3);
+    // The page names it once, for who opened it.
+    let page = text(&report);
+    assert_eq!(page.matches("a/third #7").count(), 1, "{page}");
+    has(&page, &["a/third #7 (third)"]);
 }
 
 #[test]

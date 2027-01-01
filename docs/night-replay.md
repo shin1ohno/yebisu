@@ -81,10 +81,25 @@ when its size is `headless`, or when this core has sized it since it started and
 changed since; then coming and going moves nothing. Cores that offer `size_control`, or from 0.1.23 on,
 may always be observed.
 
-Any other terminal is not attached at all: its screen is read with `terminal.read lines: 0` every 2 to 30
-seconds, and everything in between is a gap, until a `size` event comes or the size equals `headless`.
-A person who returns at the same size after the core restarted sends no event, so that terminal stays
-aside until its size changes or they leave.
+Any other terminal is not attached at all, until a `size` event comes or the size equals `headless`. A person
+who returns at the same size after the core restarted sends no event, so that terminal stays aside until its
+size changes or they leave. Meanwhile its screen is read with `terminal.read lines: 0`, which moves nothing:
+
+- Four times a second while it changes, less often when a look takes the core long (at least 100 times as long is
+  left between two looks at one terminal), and at most every 30 seconds while it stands still. `terminal.wait` with
+  an empty `output` says at once when it prints again. Nobody notices that call, for it names no caller.
+- What it showed between two looks is not recorded. That is a `Gap` of its own cause, `ScreensOnly`, and never one
+  of the restart that came before it. It is no proof of anything that two screens run into each other.
+- It is one gap however many looks there are. It ends when the kernel says that nobody has written to the terminal
+  since the last look (on Linux, 8 to 20 seconds after the last output; macOS does not say), and is written with
+  the last entry of each segment, so that no screen stands in a segment without its gap. Where such gaps touch they
+  are one loss: in the status, the report, `terminals` and the player (`Gap::joined`).
+- Its history is not read. `terminal.read` with lines turns the wheel of a full-screen program that takes the
+  mouse, nothing says beforehand whether one runs, and it could begin between the question and the answer. Nor is it
+  joined as a viewer of the same size: whoever leaves, also by being killed, leaves the headless size behind.
+- Measured on 2027-01-01 with 0.1.13: a look takes the core 0.3 to 4 ms, depending on the history it keeps. A
+  program that printed 1.5 million lines flat out took 1.73 s alone and 1.67 to 1.73 s with four looks a second;
+  one that printed a line a second at 100x30 had every line in some screen.
 
 One case remains: when the owner changes `headless` while a core runs, the end of the recorder applies the
 new size to terminals it observes. `headless` comes from the settings file of the core itself, default
@@ -105,9 +120,11 @@ new size to terminals it observes. `headless` comes from the settings file of th
   its screen, or when its screen is blank and its program has written nothing. Otherwise a
   `BeforeRecording` gap runs from its creation to the attach.
 - While an interruption is open, only its gap may be written; other events wait behind it.
-- One `Output` event holds less than a screen of lines, so that every line stands on the screen of some
-  place. The history in front of the core's drawing after an interruption is output, too: it is stored behind
-  the `Paint`, a screen at a time, at the same moment. What the program printed then is not told by it.
+- One `Output` event holds less than a screen of lines and about 4 KiB at most, so that every line stands on the
+  screen of some place. A drawing is cut in the same way, with the history in front of it: its first part is the
+  `Paint`, and the others are `Output` right behind it, at the same moment. What the program printed then is not
+  told by them. The core's drawing ends with `ESC [ ? 9001 h` or `l` and the states it adds; a screen that was read
+  as text has no such end.
 
 Each of these is a `Gap`. `lines: Some(0)` means that certainly nothing was printed: the kernel says that
 the terminal was not written to, the core shows the same screen, whole, once and with nothing after it,
@@ -126,7 +143,10 @@ open.
 | Newlines counted differ from `printed` in the core's `terminals.json` when a terminal finishes | None: an `Unexplained` gap |
 | The recorder's screen differs from the core's drawing of it, taken by a second attach with history 0 (`terminal.read lines: 0` once it has ended) | None: an `Unexplained` gap and a fresh paint. After a resize, rows that are only cut otherwise are drawn again without a gap |
 
-The last two are audits. They read private or live state, so they may be unavailable; the recording
+The last two are audits. Both screens are drawn by the emulator of the replay, which does as the core's does: where
+they disagree about a sequence, a screen differs and nothing is missing. (A core that came back from a crash has
+a full-screen program on the main screen; what that prints when it leaves was such a case until 2027-01-01.)
+Audits read private or live state, so they may be unavailable; the recording
 then says that it was not audited, never that it is complete. A screen that changes and could not be
 compared for three intervals gets `Compared` with 0 rows.
 
@@ -153,14 +173,18 @@ before it is recorded or in another gap. An audit's gap starts where the screens
   the recorder busy for longer, what the core still knows is next to nothing. When the recorder's own queue is full
   (128 MB of one terminal), the next stream is asked for at once and not after what waits. 250 MB printed in 6 to 8
   seconds cost a gap of 1.2 to 1.6 s (measured on 2027-01-01; 10.5 s before).
-- Nothing is proven of a terminal that is not attached, that is paused, or that has an interruption open.
+- Nothing is proven of a terminal that is not attached, that is paused, or that has an interruption open. Of one
+  that is only looked at, everything up to the last look is recorded or in the gap of the looks. A recorder that is
+  killed has not written that gap yet; the next one does, up to the last screen that is there, and its own
+  `recorder_down` begins behind it.
 - `heard` keeps the moment for the next start. It is replaced every 10 seconds and at the stop, and says only what
   a crash of the host cannot take back: output that waits for the masks or for a sync holds the moment back.
   Each moment comes with the number of entries it needs. A recording that has fewer has lost its end; then, and
   without any word on it, the gap starts one second before the last event (four for Herdr 1). When the clock was
   set back since, the moment goes back as far; one set forward changes nothing.
 - What came after that moment is not known yet. Once it is two minutes old, the report and `terminals` show a gap
-  from there to now: `recorder_down` while no recorder runs, otherwise `unexplained`. The terminal keeps its row:
+  from there to now: `recorder_down` while no recorder runs, `screens_only` while the terminal is only looked at,
+  otherwise `unexplained`. The terminal keeps its row:
   that gap stands at the place of the last entry, whose screen is the evidence.
 - When the recorder itself was held up for more than two seconds, the journal says so (`stood`). What was printed
   then has the moment at which it went on, so a row that only stood then can be missing from the text.
@@ -175,12 +199,16 @@ before it is recorded or in another gap. An audit's gap starts where the screens
 Budget with 20 terminals: at most 2% of one core at 2 KiB/s for each, 200 MB of memory, and no measurable
 change in the programs. Not met yet, measured
 on 2026-12-25 with real screens of agents: 4.0 to 5.5% at 2 KiB/s, 10 to 11% at 8 KiB/s, most of it for the masks. An open
-terminal of 200x120 takes about 3 MB; the service may use a quarter of the host's memory. A program printing flat out runs 19 to 34% longer with any
-viewer attached to 0.1.13, the recorder included (measured, 53 MB of output); at 64 KB/s for each of
-20 terminals the core's extra work was 0.06 CPU seconds in 8 seconds. With the search index, about a quarter of
-the recorder's work, it was 5.1% and 10.2%, and 210 to 240 MB at the most. Faster masks brought that down the
-same day, in runs taken in turns: 3.6 to 2.1% at 2 KiB/s and 7.1 to 3.7% at 8 KiB/s (medians of three runs of 25
-seconds, too short to show the merging of the index). On the disk that is 75 and 250 MB an
+terminal of 200x120 takes about 3 MB; the service may use a quarter of the host's memory. A program printing flat
+out runs 19 to 34% longer with any viewer attached to 0.1.13, the recorder included (measured, 53 MB of output); at
+64 KB/s for each of 20 terminals the core's extra work was 0.06 CPU seconds in 8 seconds. With the search index, about
+a quarter of the recorder's work, it was 5.1% and 10.2%, and 210 to 240 MB at the most. Faster masks brought the
+processor time down the same day, in runs taken in turns: 3.6 to 2.1% at 2 KiB/s and 7.1 to 3.7% at 8 KiB/s (medians of
+three runs of 25 seconds, too short to show the merging of the index). A quarter of the memory was what the allocator of
+GNU/Linux keeps in a heap for each thread; since 2027-01-01 the daemon starts itself once more with one heap, and 22
+agents of a real night take 145 MB instead of 190 to 196, with the same processor time. Most of the rest is the screens,
+up to 4.4 MB for each terminal that is drawing, and what was needed for all of them at once is not given back.
+On the disk that is 75 and 250 MB an
 hour; a simulated night of 8 hours, in which twenty terminals worked for two thirds of the time, took 120 MB, and its
 report 5 seconds.
 
@@ -320,7 +348,7 @@ without the app's dependencies, and runs `install`. Running it again brings a ne
 | --- | --- |
 | `run` | The daemon. |
 | `install [--dry-run]`, `uninstall [--forget-everything]` | The user service, keys and safe defaults; one command, no root. `uninstall` refuses while a recorder still runs. |
-| `status [--json]` | What is recorded, how much is stored, the losses of the last 24 hours. The JSON has `recording` and the daemon's `pid`. |
+| `status [--json]` | What is recorded, how much is stored, the losses of the last 24 hours: gaps of a terminal that run into each other with one cause count once. The JSON has `recording` and the daemon's `pid`. |
 | `pause`, `resume`, `forget` `<terminal>` | One terminal, by address, name or uid. |
 | `terminals [--from T] [--to T] --json` | One line each: uid, record, first and last moment, segments, gaps. `record` has `core`, `address` and `created`; `gaps` is a list of `{cause, from, to, lines}`. A terminal known only by a gap is listed too, and with `state: text` one of which only text is left, session records included. |
 | `report --from T --to T [--json]` | The report, as text or as JSON. |
@@ -420,47 +448,89 @@ file and files merge in the background on the host; the iPad only receives and r
 
 ## Report
 
-`report::night(from, to)` reads events and text and returns rows. A row is
+`report::night(from, to)` reads events and text, asks the agents' own records and Git, and returns rows. A row is
 `(outcome, task, terminal, from, until, facts)`. A fact is structured data with evidence of its own; the
 first fact is the reason for the outcome.
+
+What stands beside the rows is in the same JSON object, and a client that does not know it skips it: `repositories` and `unread` (Git),
+`records`, and `answered`. In the code that is `report::full`, and `report::night` is the same without it. Who takes a forgotten terminal out of a
+report takes it out of these lists too (`Beside::leave_out`).
+
+**What a fact is taken from**, the exact source first. Words on a screen decide only where nothing else exists.
+
+| Source | Tells | When |
+| --- | --- | --- |
+| Events of the recording | exit codes, ends, a program's own status, waits, silence | always |
+| The agent's own record of its session (Claude Code, Codex) | each prompt and its turn, every command and how it ended, pull requests, questions with their answers, interruptions, limits, and all of its closing words | only with `import = true` |
+| Git | commits with id, subject and branch, which id replaced which, what is in the main branch, what is pushed, tags, what is not committed | always, unless the folder is excluded or gone or Git is missing: the report says so |
+| The screen | the same as the record, as far as it was shown | for programs without a record, and without `import` |
+
+- **Records** are read anew when a report is made, from the files of the agents: those that were written to since `from`,
+  from twelve hours before it on, up to the last whole line. So a session that still runs is told up to now. Nothing of that is
+  stored. Masks, exclusions and what was forgotten hold as for the import. An agent's sub-agents belong to its session: what
+  they ran counts as its work.
+- **A record belongs to the terminal that showed its words**: at least half of its sentences, and two or more, at the times
+  at which the record has them; or its id in the arguments or on the screen and a sentence. One sentence is enough only in the same
+  folder. Folder and time alone prove nothing. Where two terminals showed as much, the record belongs to neither. `records` lists
+  every session with its terminal, `by_id`, and how many of how many sentences were `shown`.
+- **Git** is asked about the folders of the night's terminals, of their programs and of their commands: for at most 3 seconds a
+  question and 8 in all, for at most 8 MiB an answer, with fixed arguments. It writes nothing (`--no-optional-locks`), reaches for
+  no network, and runs no program that a repository names (`core.fsmonitor`, hooks, filters, `textconv`, pagers, signing); the owner's own
+  settings are not read either. What is told is the state when the report is made.
+- **A commit** counts when Git's log of its branches says that it was made here in that time and a branch or tag still has it. One that was
+  amended or rebased counts once, with its new id, and `was` has the older ones, for they stand on screens and in what agents said. It is
+  given to the terminal whose command made it. Without a command that commits it is given to an agent that was at work there and
+  speaks of commits, a helper before its supervisor. Otherwise it is counted, and `by` is empty. Where Git cannot be asked, commits
+  count that Git's own words, a line of Claude Code or the agent's words name one by one, and the page says "at least".
 
 | Outcome | From |
 | --- | --- |
 | waits for you | a `blocked` status that was not followed by work; an unanswered dialog on the last screen; closing words that leave a decision to the reader |
-| failed | exit code other than 0 of a program that ended by itself, but not of a shell, which passes on that of its last command; an `error` status; a test or build that failed and that no later run of the same or a wider scope made good, whatever the agent says; an agent's limit message; closing words that say the work is not done |
-| finished | exit code 0 of a command; a `done` status; an `idle` status with closing words or a visible result |
+| failed | exit code other than 0 of a program that ended by itself, but not of a shell, which passes on that of its last command; an `error` status; a test or build that failed and that no later run of the same or a wider scope made good; an agent's limit message; closing words that say the work is not done |
+| finished | exit code 0 of a command; a `done` status; an `idle` status with closing words or a visible result; a build under a shell whose whole output was recorded and has no error, for `make` and its like never fail without a word |
 | stopped | a program ended by a signal; an agent that was interrupted, or closed before its turn was over, also with exit code 0 |
 | ended | a command under a shell gave the prompt back, or an agent went idle, and nothing shows how it went |
 | still working | the rest, up to the last recorded moment; when the recording stopped earlier, the row says since when nothing is known and is counted apart |
 
 A failed run whose repetition was not seen stays failed, unless the agent says that the tests pass; the row
-then shows both. Commits and pull requests count only when a command of the task made them or its agent says
-that it did. What happened inside a gap is given as a range. Of a range of ids `a..b` only the two ends are known:
-the row counts two, and the text says "or more".
+then shows both. Tests that the agent says failed before its work, or that the reader had told it to expect, do not undo the work: the
+run is shown, and the page names it under "Tests that fail at the end". Who admits a slip on the way and says in the same message that
+the tests pass has not failed. Commits and pull requests count only when a command of the task made them or its agent says
+that it did. What happened inside a gap is given as a range.
 
 An agent that stops and asks waits, also when its words say that something is not done; tests that fail on the
-screen are a failure all the same, and the question is shown with it.
+screen are a failure all the same, and the question is shown with it. When the last words only remind of a question, the one that was
+asked before is shown with its ways, as long as no person has typed anything since.
 
+- **Closing words** are told in the agent's own words: the first sentence, then those that matter by their form or the heading above
+  them (what is left to do, warnings, what was found, what is advised, why it stopped, what was not done, tests), then the others as
+  far as there is room. Words that were left out are counted: `…+3` at the end stands for three more points.
+- **Waits that were answered** and took a minute or more are in `answered`, with their beginning, their end and what was wanted.
 - **Supervision**: a terminal that started others is their supervisor. When it shows nothing for 30 minutes
   while one of them works, that stretch is a row of its own, above all others. What it started are agents, and
-  programs that ran on after the turn that started them. A silence goes on across a gap when the screen is the
-  same before and after it; what was not recorded does not count towards the 30 minutes.
+  programs that ran on after the turn that started them. A silence goes on across a gap when the supervisor's record has nothing
+  in it, or its screen is the same before and after it; it is then as long as the clock says, and the page says how much of it was not recorded.
+  A shorter one is no row, but the longest is named.
 - **Recording gaps** are shown in the report, never left out. Gaps of under a second at the start of a
   terminal share one line that says how many there are and how long the longest is.
   A pause that is not over is in no recording yet and is shown all the same.
 - **Evidence** is `(place, quote, by)`. Before a row leaves the host the place is replayed. With `by: screen`
   the quote must be on that screen and must contain the words of the fact. Exit codes, a program's own status
   and silence are on no screen: `by` names that source, and the quote, which may be empty, only shows what
-  stood there. A statement that fails is dropped; a row whose first statement fails is dropped and counted in
+  stood there. `by: record` and `by: git` are facts from beside the recording whose words the screen does not show: the place is the
+  moment at which the turn showed it, or the command made it. A client that does not know a `by` reads it as `other`.
+  A statement that fails is dropped; a row whose first statement fails is dropped and counted in
   the report's foot.
 - **Order**: lines come up to ten minutes late, so what they say is put in the order of its places before it is
   given to a turn. Lines that are much older than what was read before them say nothing about the lines behind them.
   A commit that only its command shows belongs to the group of commands that ended next after it.
 - **Memory**: lines are read one after the other, and at most 64 MB of them are in memory, so a program that
   printed 20 million lines costs time and no memory. Files that the recorder puts together meanwhile are looked up
-  anew.
-- **Size**: at most 60 KiB of JSON. Finished rows go first and rows that wait for a person go last; rows left
-  out are counted in `omitted` and stay in the counts. In the text, rows that wait stand in the order of waiting.
+  anew. Of one session record at most 128 MB are read, and 4 MB of facts are kept, the newest.
+- **Size**: at most 120 KiB of JSON, which a night of 30 terminals does not reach. Quotes get shorter first, then what stands beside the rows, then finished rows, then the others. Finished rows go first and rows that
+  wait for a person go last; rows left out are counted in `omitted` and stay in the counts. In the text, rows that wait stand in the order of waiting.
+- **Cost**, measured on 2027-01-01 on 4 cores with a night of 24 terminals: a report took 0.7 s without these sources and 1.1 to 1.3 s with them;
+  2.1 to 2.4 s and 140 MB of memory with 20 repositories of 20,000 commits each and 20 session records of 68 MB each.
 
 ## Sync
 

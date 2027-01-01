@@ -3,7 +3,7 @@
 //! that were closed. Each night has one answer for a person who saw it all.
 
 use super::built::{MINUTE, NIGHT, Play, clock, night, night_of, reason, row, statement, tapes};
-use yebisu_recall::report::{self, By, Fact, NamedBy, Outcome, Report, Row};
+use yebisu_recall::report::{self, By, Fact, FullReport as Report, NamedBy, Outcome, Row};
 
 const PASS: &str = "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s";
 const FAIL: &str = "test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\nerror: test failed, to rerun pass `--lib`";
@@ -174,7 +174,7 @@ fn words_about_failures_that_are_over() {
         .bash("cargo test", FAIL)
         .bash("cargo test", PASS)
         .done("I fixed the two tests that were still failing. All 12 pass now.");
-    // The screen knows better than the words, and both are shown.
+    // The screen knows better than the words, which are shown as they are.
     let mut known = agent("known");
     known
         .works(1, 20, "known")
@@ -207,7 +207,7 @@ fn words_about_failures_that_are_over() {
     );
     assert!(has(row(&report, "known"), |fact| matches!(
         fact,
-        Fact::SaidNotDone { .. }
+        Fact::Said { text } if text.contains("One test still fails on the old branch.")
     )));
 }
 

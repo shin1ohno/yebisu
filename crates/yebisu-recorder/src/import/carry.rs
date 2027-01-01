@@ -94,6 +94,15 @@ impl Carry {
         self.last
     }
 
+    /// The same, but the line's own moment as it is. Lines are not always written in
+    /// the order of their moments, and a fact is asked when it happened, not where it
+    /// stands.
+    pub(super) fn moment(&mut self, own: Option<Cow<'_, str>>, latest: Moment) -> Moment {
+        let exact = own.as_deref().and_then(super::clock::moment);
+        let stepped = self.step(own, latest);
+        exact.filter(|own| *own <= latest).unwrap_or(stepped)
+    }
+
     /// Follows the directory that a line names. True when it is another one
     /// than before: then the receiver has to be asked.
     pub(super) fn moves(&mut self, to: Option<Cow<'_, str>>, mask: &dyn Mask) -> bool {

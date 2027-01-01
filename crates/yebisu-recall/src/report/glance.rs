@@ -6,7 +6,8 @@
 use super::{
     asking::{self, Question},
     closing::{self, Admission},
-    digest, fold, runs,
+    digest::{self, Digest},
+    fold, runs,
     words::{self, Bullet, bare, bullet, choice, is_item, is_question, is_rule, split_column},
 };
 use unicode_width::UnicodeWidthStr;
@@ -115,7 +116,7 @@ impl Glance {
 
     /// The closing words in a few sentences, without `known`, which are quoted
     /// already. `tests` tells that a run on the screen speaks for the tests.
-    pub fn said(&self, known: &[&str], tests: bool) -> Vec<String> {
+    pub fn said(&self, known: &[&str], tests: bool) -> Digest {
         digest::digest(&self.closing, known, tests, self.headless)
     }
 }
@@ -537,9 +538,20 @@ fn busy(rows: &[&str]) -> bool {
     })
 }
 
+/// The rows of a shell's `time` below the one that says how long it took.
+fn is_cpu_time(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    matches!(words.next(), Some("user" | "sys"))
+        && words
+            .next()
+            .is_some_and(|time| time.ends_with('s') && time.contains('m'))
+        && words.next().is_none()
+}
+
 /// Hints, footers and lines that no one reads as output.
 fn is_chrome(text: &str) -> bool {
     text.is_empty()
+        || is_cpu_time(text)
         || is_rule(text)
         || text.starts_with("? for shortcuts")
         || text.starts_with("⏵⏵")

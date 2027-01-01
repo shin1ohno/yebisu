@@ -6,7 +6,7 @@
 //! helper reported into its supervisor's window counts for neither.
 
 use super::{
-    asking, closing,
+    By, asking, closing,
     command::{Command, Commits},
     fold::{self, Fold},
     glance,
@@ -43,6 +43,8 @@ pub(super) struct Mark {
     pub quote: String,
     /// Where the quote stands, when that is an earlier place.
     pub shown: Option<Place>,
+    /// Who says it, when no screen shows the quote.
+    pub by: By,
     pub what: What,
 }
 
@@ -156,6 +158,65 @@ impl<'a> Marker<'a> {
         }
     }
 
+    /// What was typed by the agent's record: whole, where a screen has its first rows.
+    pub fn typed(&self, text: &str, place: Place) -> Option<Mark> {
+        let text = pasted(text);
+        let what = typed(text, self.reader.writer.parent)?;
+        Some(Mark {
+            place,
+            until: place.at,
+            quote: words::quote(text),
+            shown: None,
+            by: By::Record,
+            what,
+        })
+    }
+
+    /// A command by the record, with the results of tests and builds in its last
+    /// rows. It began at `start`, and `end` is where it was over.
+    pub fn ran(
+        &mut self,
+        text: &str,
+        start: Place,
+        (end, until): (Place, Moment),
+        output: &[String],
+    ) -> Vec<Mark> {
+        let command = Arc::new(Command::read(text, self.reader.writer.cwd));
+        let lines = output.iter().map(|row| Line {
+            place: end,
+            until: end.at,
+            text: row.clone(),
+            joins_next: false,
+        });
+        let lines: Vec<Line> = lines.collect();
+        self.reader.context = Context {
+            now: Some(Arc::clone(&command)),
+            ..Context::default()
+        };
+        self.reader.marks.clear();
+        self.reader.grouped = 0;
+        for at in (0..lines.len()).filter(|_| !command.shows_only) {
+            let (_, text) = words::bullet(words::main_column(&lines[at].text));
+            self.reader.output(&lines, at, text);
+        }
+        let results = std::mem::take(&mut self.reader.marks).into_iter();
+        // What it committed and opened the record says by itself.
+        let results = results.filter(|mark| matches!(mark.what, What::Run(_) | What::Failed(_)));
+        let command = Mark {
+            place: end,
+            until,
+            quote: words::quote(text),
+            shown: Some(start),
+            by: By::Record,
+            what: What::Command(command),
+        };
+        let results = results.map(|mark| Mark {
+            by: By::Record,
+            ..mark
+        });
+        std::iter::once(command).chain(results).collect()
+    }
+
     pub fn finish(mut self) -> Vec<Mark> {
         self.read(1);
         self.reader.group(usize::MAX);
@@ -224,10 +285,9 @@ impl Reader<'_> {
             && note.starts_with([' ', '>'])
         {
             let whole = note_text(&lines[at..]);
-            if let Some(task) = from_parent(&whole, self.writer.parent) {
-                self.push(line, text, What::Instruction(clipped(&task)));
-            } else if let Some(news) = notice(text).filter(|_| agent) {
-                self.push(line, text, What::Notice(news));
+            let what = typed(words::bullet(&whole).1, self.writer.parent);
+            if let Some(what) = what.filter(|what| agent || !matches!(what, What::Notice(_))) {
+                self.push(line, text, what);
             }
             return if note.contains("</hc>") {
                 next
@@ -246,10 +306,8 @@ impl Reader<'_> {
         }
         if agent && bullet == Some(Bullet::Prompt) {
             self.says(line, None, None);
-            if is_service(text) {
-                self.push(line, text, What::Service);
-            } else if is_instruction(text) {
-                self.push(line, text, What::Instruction(clipped(text)));
+            if let Some(what) = typed(text, self.writer.parent) {
+                self.push(line, text, what);
             }
             return next;
         }
@@ -355,6 +413,7 @@ impl Reader<'_> {
                 until: mark.until,
                 quote: words::quote(quote),
                 shown,
+                by: By::Screen,
                 what,
             });
         };
@@ -410,11 +469,11 @@ impl Reader<'_> {
             let quote = url.clone();
             self.push(&lines[at], &quote, What::PullRequest { url, merged: false });
             prose.clear();
-        } else if words::sentences(&prose)
+        } else if let Some(asked) = words::sentences(&prose)
             .last()
-            .is_some_and(asking::asks_for_a_decision)
+            .filter(|one| asking::asks_for_a_decision(one))
         {
-            self.push(&lines[at], text, What::Asked);
+            self.push(&lines[at], asked, What::Asked);
         }
         // Only the sentence that is going on matters.
         if prose.len() > MAX_PROSE {
@@ -497,6 +556,7 @@ impl Reader<'_> {
             until: line.until,
             quote: words::quote(quote),
             shown: None,
+            by: By::Screen,
             what,
         });
     }
@@ -514,6 +574,29 @@ fn thin(marks: &mut Vec<Mark>) {
     if marks.len() > MAX_MARKS / 4 * 3 {
         marks.drain(..MAX_MARKS / 2);
     }
+}
+
+/// What a person, a supervisor or the core typed into an agent.
+fn typed(text: &str, parent: Option<&str>) -> Option<What> {
+    let note = text.strip_prefix("<hc");
+    if let Some(note) = note.filter(|note| note.starts_with([' ', '>'])) {
+        let task = from_parent(note, parent).map(|task| What::Instruction(clipped(&task)));
+        return task.or_else(|| notice(note).map(What::Notice));
+    }
+    if is_service(text) {
+        return Some(What::Service);
+    }
+    is_instruction(text).then(|| What::Instruction(clipped(text)))
+}
+
+/// What was pasted, out of the element in which Claude Code records it.
+fn pasted(text: &str) -> &str {
+    let text = text.trim();
+    let Some(inner) = text.strip_prefix("<pasted_content") else {
+        return text;
+    };
+    let inner = inner.split_once('>').map_or(inner, |(_, inner)| inner);
+    inner.trim_end_matches("</pasted_content>").trim()
 }
 
 fn clipped(text: &str) -> String {

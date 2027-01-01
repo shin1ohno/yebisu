@@ -106,6 +106,14 @@ pub(super) struct Trace {
 }
 
 impl Trace {
+    /// Begins at an offset, and knows nothing of what stands before it.
+    pub(super) fn at(offset: u64) -> Self {
+        Self {
+            offset,
+            ..Self::default()
+        }
+    }
+
     /// Goes on from a position whose head, tail and last block were read again.
     pub(super) fn from(position: &Position, head: Vec<u8>, tail: Vec<u8>, block: &[u8]) -> Self {
         let mut part = Sum::default();
