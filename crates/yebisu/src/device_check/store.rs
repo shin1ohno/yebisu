@@ -279,7 +279,8 @@ impl Disk {
             return Ok((None, None));
         };
         let kept = dir.join(OWNER);
-        let owner = if kept.is_dir() {
+        // Half a copy means that the session had changed nothing yet.
+        let owner = if crate::settings::has_copy(&kept) {
             Some((dir.clone(), crate::settings::load_copy(&kept)?))
         } else {
             None

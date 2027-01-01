@@ -195,6 +195,28 @@ fn the_owners_settings_survive_the_process_until_they_are_given_back() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// The app ended while the copy was being written, so the session had changed
+/// nothing yet. What is there must not be given back: the defaults are not the
+/// owner's settings.
+#[test]
+fn half_a_copy_of_the_owners_settings_is_none() {
+    let root = scratch("store-half-owner");
+    let dir = session(&root, "1", 1, 1);
+    fs::create_dir(dir.join(OWNER)).unwrap_or_else(|error| panic!("{error}"));
+    for rest in [None, Some("{\"version\":1,")] {
+        if let Some(rest) = rest {
+            fs::write(dir.join(OWNER).join("yebisu-settings.pending"), rest)
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        let (_, replies) = start(&root);
+        assert!(
+            matches!(replies.as_slice(), [Reply::Found(Some(_), None)]),
+            "{replies:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
 #[test]
 fn a_disk_that_refuses_is_reported_and_lines_wait_for_it() {
     let root = scratch("store-refused");
