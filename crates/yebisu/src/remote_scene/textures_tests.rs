@@ -1,6 +1,9 @@
 use super::*;
 use yebisu_scene_wire::{Background, Contour, Fix, Op, Segment};
 
+/// Of the surface; textures do not go by it.
+const AREA: u64 = 100 * 100;
+
 /// A spinner turns a mask a little further for every picture.
 #[test]
 fn a_spinner_does_not_fill_the_store() -> Result<(), yebisu_scene_wire::Error> {
@@ -16,7 +19,7 @@ fn a_spinner_does_not_fill_the_store() -> Result<(), yebisu_scene_wire::Error> {
     };
     let clip = Area::window(100, 100);
     for step in 0..2_000 {
-        store.next_picture(vec![1]);
+        store.next_picture(vec![1], AREA);
         let (sin, cos) = (step as f32 / 50.0).sin_cos();
         let matrix = Matrix {
             linear: [cos, -sin, sin, cos],
@@ -74,7 +77,7 @@ fn turning(sizes: &[[u32; 2]]) -> Result<Scene, yebisu_scene_wire::Error> {
 
 /// Paints the turned masks of `scene`; how many were there.
 fn paint(store: &mut Store, scene: &Scene) -> usize {
-    store.next_picture(vec![1]);
+    store.next_picture(vec![1], AREA);
     let turns = scene.ops.iter().filter_map(|op| match op.paint {
         Paint::Mask {
             tile,
@@ -177,7 +180,7 @@ fn outlines_are_filled_by_a_worker_that_gives_up() -> Result<(), yebisu_scene_wi
         });
     }
     let mut store = Store::default();
-    store.next_picture(vec![1]);
+    store.next_picture(vec![1], AREA);
     assert!(store.outline(1, 0).is_none());
     let order = store.order([(&scene, 1)]);
     assert_eq!(order.outlines.len(), 1_000);
@@ -190,7 +193,7 @@ fn outlines_are_filled_by_a_worker_that_gives_up() -> Result<(), yebisu_scene_wi
     assert!(built > 0 && made.outlines.len() == 1_000);
     assert!(took < PATIENCE * 20, "{took:?}");
     store.put(made);
-    store.next_picture(vec![1]);
+    store.next_picture(vec![1], AREA);
     assert!(store.outline(1, 0).is_some());
     assert!(store.outlines.bytes() <= OUTLINE_BYTES);
     if built < 1_000 {
@@ -234,7 +237,7 @@ fn large_tiles_are_left_to_a_worker() -> Result<(), yebisu_scene_wire::Error> {
     };
     scene.tiles.insert(1, Arc::new(tile.clone()));
     let mut store = Store::default();
-    store.next_picture(vec![1]);
+    store.next_picture(vec![1], AREA);
     assert!(store.picture(1, 1, &tile, 128).is_none());
     let order = store.order([(&scene, 1)]);
     assert_eq!(order.flat.len(), 1);
@@ -252,7 +255,7 @@ fn the_number_of_textures_has_an_end() -> Result<(), yebisu_scene_wire::Error> {
     let mut store = Store::default();
     let mut made = 0_u32;
     for picture in 0..16_u32 {
-        store.next_picture(vec![1]);
+        store.next_picture(vec![1], AREA);
         for at in 0..5_000_u32 {
             let [r, g, b, a] = (picture * 5_000 + at).to_le_bytes();
             let color = Rgba::new(r, g, b, a.max(1));

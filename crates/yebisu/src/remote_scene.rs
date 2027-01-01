@@ -512,8 +512,13 @@ impl RemoteSurface {
         };
         let start = Instant::now();
         let layers = self.screen.layers();
-        self.store
-            .next_picture(layers.iter().map(|shown| shown.epoch()).collect());
+        let scale = window.scale_factor();
+        let [wide, high] = [bounds.size.width, bounds.size.height].map(|side| {
+            // Of the surface itself, whatever size a window says it has.
+            (f32::from(side) * scale).round() as u64
+        });
+        let epochs = layers.iter().map(|shown| shown.epoch()).collect();
+        self.store.next_picture(epochs, wide * high);
         self.omitted = 0;
         self.paints += 1;
         for shown in layers {

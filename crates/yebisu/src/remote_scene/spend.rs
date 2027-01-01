@@ -2,13 +2,17 @@
 //!
 //! The wire has such bounds too, but for one window of sixteen, and it cannot
 //! know how many triangles a curve becomes. This counts what is painted, over all
-//! windows of the picture. What does not fit is left out, and smaller operations
-//! after it are still painted.
+//! windows of the picture, and on the surface as it is: the host may state any
+//! size for a window. What does not fit is left out, and smaller operations after
+//! it are still painted, up to the number of them.
 //!
 //! The bounds are above what real pictures need. In 3,567 recorded ones of
 //! gallery entries the most were 171 times the window's area, 218 groups and 288
 //! outlines in 77 groups, whose masks had 102,000 pixels along their edges.
-use yebisu_scene_wire::{Area, Paint, Rect, Scene, limits::MAX_PAINTED_WINDOWS};
+use yebisu_scene_wire::{
+    Area, Paint, Rect,
+    limits::{MAX_OPERATIONS, MAX_PAINTED_WINDOWS},
+};
 
 /// Corners of painted triangles, of 32 bytes each. GPUI copies all of them for
 /// every outline, and keeps two copies.
@@ -23,11 +27,13 @@ const MAX_NEW_TEXTURES: usize = 4096;
 const MAX_NEW_PIXELS: usize = 4 << 20;
 
 /// What is left for one picture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Spend {
-    /// Of the largest window so far.
-    area: u64,
-    painted: u64,
+    /// Device pixels that may still be painted.
+    pixels: u64,
+    /// Of the screen, for one of the window in hand.
+    per_pixel: f64,
+    operations: usize,
     vertices: usize,
     groups: usize,
     outline_groups: usize,
@@ -38,8 +44,9 @@ pub(super) struct Spend {
 impl Default for Spend {
     fn default() -> Self {
         Self {
-            area: 0,
-            painted: 0,
+            pixels: 0,
+            per_pixel: 1.0,
+            operations: MAX_OPERATIONS,
             vertices: MAX_VERTICES,
             groups: MAX_GROUPS,
             outline_groups: MAX_OUTLINE_GROUPS,
@@ -57,18 +64,26 @@ macro_rules! take {
 }
 
 impl Spend {
-    pub(super) fn begin_window(&mut self, scene: &Scene) {
-        let area = u64::from(scene.width) * u64::from(scene.height);
-        self.area = self.area.max(area);
+    /// For a picture on a surface of so many device pixels.
+    pub(super) fn on(area: u64) -> Self {
+        Self {
+            pixels: area.saturating_mul(MAX_PAINTED_WINDOWS),
+            ..Self::default()
+        }
     }
 
+    /// A window comes next whose pixels are so wide on the screen, and that has so
+    /// many operations. Returns how many of them may be looked at.
+    pub(super) fn begin_window(&mut self, width: f32, operations: usize) -> usize {
+        self.per_pixel = f64::from(width).powi(2);
+        let taken = operations.min(self.operations);
+        self.operations -= taken;
+        taken
+    }
+
+    /// Takes so many pixels of the window in hand.
     pub(super) fn pixels(&mut self, pixels: u64) -> bool {
-        let painted = self.painted.saturating_add(pixels);
-        let fits = painted <= self.area * MAX_PAINTED_WINDOWS;
-        if fits {
-            self.painted = painted;
-        }
-        fits
+        take!(self.pixels, (pixels as f64 * self.per_pixel).round() as u64)
     }
 
     pub(super) fn vertices(&mut self, count: usize) -> bool {

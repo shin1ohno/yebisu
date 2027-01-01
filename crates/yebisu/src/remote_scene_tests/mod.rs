@@ -1,5 +1,6 @@
 //! Tests of the surface as a whole: GPUI's test window on one side, a host at the
 //! end of a socket pair on the other.
+mod cost;
 /// Records what GPUI would draw, and draws it without a GPU.
 pub(super) mod easel;
 mod fingers;

@@ -56,7 +56,9 @@ pub(super) fn paint(
     window: &mut Window,
 ) -> usize {
     let whole = bounds_of(place.bounds);
-    store.spend.begin_window(scene);
+    let width = place.per_pixel() * window.scale_factor();
+    let room = store.spend.begin_window(width, scene.ops.len());
+    let (mut rest, beyond) = scene.ops.split_at(room);
     let mut painter = Painter {
         store,
         scene,
@@ -64,13 +66,12 @@ pub(super) fn paint(
         origin: whole.origin,
         unit: place.per_pixel(),
         has_outlines: None,
-        omitted: 0,
+        omitted: beyond.len(),
     };
     // Under a layer of its own, as everything of the host's window is on black.
     window.paint_layer(whole, |window| {
         window.paint_quad(fill(whole, gpui::black()))
     });
-    let mut rest = scene.ops.as_slice();
     while !rest.is_empty() {
         let next = rest.iter().skip(1).position(|op| op.group);
         // What is above the number of layers shares the last one.

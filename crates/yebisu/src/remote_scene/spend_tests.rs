@@ -7,14 +7,6 @@ fn rect(x: i32, y: i32, w: u32, h: u32) -> Rect {
     Rect { x, y, w, h }
 }
 
-fn window(width: u16, height: u16) -> Scene {
-    Scene {
-        width,
-        height,
-        ..Scene::default()
-    }
-}
-
 #[test]
 fn only_what_is_seen_counts() {
     let clip = Area {
@@ -78,19 +70,29 @@ fn only_what_is_seen_counts() {
 
 #[test]
 fn all_windows_share_what_there_is() {
-    let mut spend = Spend::default();
-    spend.begin_window(&window(100, 100));
     let whole = 100 * 100;
+    let mut spend = Spend::on(whole);
+    assert_eq!(spend.begin_window(1.0, 10), 10);
     for at in 0..MAX_PAINTED_WINDOWS {
         assert!(spend.pixels(whole), "{at}");
     }
     assert!(!spend.pixels(1), "nothing is left");
-    // A popup above it brings nothing with it.
-    spend.begin_window(&window(50, 50));
+    // A window above it brings nothing with it.
+    assert_eq!(spend.begin_window(1.0, MAX_OPERATIONS), MAX_OPERATIONS - 10);
     assert!(!spend.pixels(1));
-    spend.begin_window(&window(100, 101));
-    assert!(spend.pixels(100), "a larger one counts for all");
     assert!(spend.pixels(0));
+    assert_eq!(spend.begin_window(1.0, 1), 0);
+}
+
+/// The picture of a window before a resize, or of one that is too large.
+#[test]
+fn a_shrunk_window_costs_what_it_covers() {
+    let mut spend = Spend::on(100 * 100);
+    spend.begin_window(0.5, 1);
+    for at in 0..MAX_PAINTED_WINDOWS {
+        assert!(spend.pixels(200 * 200), "{at}");
+    }
+    assert!(!spend.pixels(2));
 }
 
 #[test]

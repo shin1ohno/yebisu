@@ -49,7 +49,8 @@ impl Render for Picture {
                     this.store.put(order.make(&AtomicBool::new(false)));
                     this.made = start.elapsed();
                     let start = Instant::now();
-                    this.store.next_picture(vec![this.epoch]);
+                    let area = u64::from(this.scene.width) * u64::from(this.scene.height);
+                    this.store.next_picture(vec![this.epoch], area);
                     let store = &mut this.store;
                     this.omitted = paint(&this.scene, this.epoch, &place, store, window);
                     this.more = store.end_picture(window);
@@ -272,7 +273,7 @@ fn recorded_frames_need_few_textures() -> Outcome {
         let (mut most, mut tiles) = (0, HashSet::new());
         let mut slowest = Duration::ZERO;
         for scene in &frames {
-            store.next_picture(vec![1]);
+            store.next_picture(vec![1], 0);
             let (start, mut here) = (Instant::now(), HashSet::new());
             for op in &scene.ops {
                 if let Paint::Mask { tile, color, .. } = op.paint {

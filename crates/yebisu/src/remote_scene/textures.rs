@@ -25,7 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 use yebisu_scene_client::Textures;
-use yebisu_scene_wire::{Area, Matrix, Paint, PathShape, Rect, Rgba, Scene, Tile, TileFormat};
+use yebisu_scene_wire::{
+    Area, Matrix, Paint, PathShape, Rect, Rgba, Scene, Tile, TileFormat, limits::MAX_OPERATIONS,
+};
 
 /// Bytes of all textures, what is on the screen included.
 const TEXTURE_BYTES: usize = 192 << 20;
@@ -258,11 +260,11 @@ impl Store {
 
     /// Call before the windows of one picture are painted. What belongs to
     /// other epochs can never be asked for again.
-    pub(super) fn next_picture(&mut self, epochs: Vec<u32>) {
+    pub(super) fn next_picture(&mut self, epochs: Vec<u32>, area: u64) {
         self.images.next_picture();
         self.turned.next_picture();
         self.outlines.next_picture();
-        self.spend = Spend::default();
+        self.spend = Spend::on(area);
         self.turned_here = TURNED_HERE;
         self.unfinished = false;
         if self.epochs != epochs {
@@ -311,10 +313,15 @@ impl Store {
     /// What painting these pictures needs, is not here, and can take long.
     pub(super) fn order<'a>(&self, pictures: impl IntoIterator<Item = (&'a Scene, u32)>) -> Order {
         let mut order = Order::default();
+        // Those of the new pictures and of the ones on the screen; no more are
+        // painted (`spend.rs`).
+        let mut left = 2 * MAX_OPERATIONS;
         for (scene, epoch) in pictures {
             // Most pictures have no large tile, and then no flat mask is looked up.
             let has_large = scene.tiles.values().any(|tile| size_of_tile(tile) >= LARGE);
-            for op in &scene.ops {
+            let looked_at = scene.ops.len().min(left);
+            left -= looked_at;
+            for op in scene.ops.iter().take(looked_at) {
                 match op.paint {
                     Paint::Path { path, .. } => self.order_outline(&mut order, scene, epoch, path),
                     Paint::Mask {
