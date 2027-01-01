@@ -129,7 +129,7 @@ mod uikit {
         unsafe_code,
         reason = "a gesture recogniser that only looks, through public UIKit methods"
     )]
-    use super::{On, Press};
+    use super::{super::native::point, On, Press};
     use objc2::{
         DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
         rc::{Retained, Weak},
@@ -223,16 +223,19 @@ mod uikit {
         }
 
         fn tell(&self, touches: &NSSet<UITouch>, phase: TouchPhase) {
-            let Some(canvas) = self.ivars().canvas.load() else {
+            let Some((canvas, view)) = self.ivars().canvas.load().zip(self.view()) else {
                 return;
             };
             for touch in touches {
-                // SAFETY: getters of UITouch, and the canvas is a UIView.
+                // SAFETY: getters of UITouch, and the recogniser lies on this UIView.
                 let (at, kind): (NSPoint, isize) = unsafe {
                     (
-                        msg_send![&*touch, locationInView: &*canvas],
+                        msg_send![&*touch, locationInView: &*view],
                         msg_send![&*touch, type],
                     )
+                };
+                let Some(at) = point(&view, &canvas, at) else {
+                    continue;
                 };
                 let place = (at.x as f32, at.y as f32);
                 super::touched(self.ivars().on, phase, super::pointer(kind), place);

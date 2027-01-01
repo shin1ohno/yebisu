@@ -208,6 +208,8 @@ impl State {
 }
 
 #[cfg(target_os = "ios")]
+pub(super) use uikit::point;
+#[cfg(target_os = "ios")]
 use uikit::read;
 
 /// Off iOS a test says what UIKit would answer.
@@ -252,7 +254,7 @@ mod uikit {
         runtime::{AnyClass, AnyObject},
         sel,
     };
-    use objc2_foundation::{NSArray, NSRect, NSSize, NSString};
+    use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
     use yebisu_check::event::{Rect, Size};
 
     /// More views than any of yebisu's windows has.
@@ -284,6 +286,33 @@ mod uikit {
         }
     }
 
+    /// The coordinates of the screen that `canvas` is on.
+    fn space(canvas: &AnyObject) -> Option<View> {
+        // SAFETY: nullable getters of UIView and UIWindow and one of UIScreen, on the
+        // main thread.
+        unsafe {
+            let home: Option<View> = msg_send![canvas, window];
+            let screen: Option<View> = msg_send![&*home?, screen];
+            Some(msg_send![&*screen?, coordinateSpace])
+        }
+    }
+
+    /// The point `at` of `view`, in the points of `canvas`, on the same way as
+    /// [`place`]: between two views UIKit converts only inside one window.
+    pub(in super::super) fn point(
+        view: &AnyObject,
+        canvas: &AnyObject,
+        at: NSPoint,
+    ) -> Option<NSPoint> {
+        let space = space(canvas)?;
+        // SAFETY: both are UIViews on the main thread, and UIKit's conversion takes a
+        // point and a coordinate space.
+        unsafe {
+            let on_screen: NSPoint = msg_send![view, convertPoint: at, toCoordinateSpace: &*space];
+            Some(msg_send![canvas, convertPoint: on_screen, fromCoordinateSpace: &*space])
+        }
+    }
+
     /// Where `view` is, in the points of `canvas`, which fills the app's
     /// window. Through the screen, because the keyboard's views are in a window
     /// of their own. `None` for a view that is in no window or hidden.
@@ -298,9 +327,7 @@ mod uikit {
             if hidden {
                 return None;
             }
-            let home: Option<View> = msg_send![canvas, window];
-            let screen: Option<View> = msg_send![&*home?, screen];
-            let space: View = msg_send![&*screen?, coordinateSpace];
+            let space = space(canvas)?;
             let bounds: NSRect = msg_send![view, bounds];
             let on_screen: NSRect =
                 msg_send![view, convertRect: bounds, toCoordinateSpace: &*space];
