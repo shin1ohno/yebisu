@@ -11,10 +11,15 @@ use crate::{
     link::{HubDevice, Linked, Membership},
     paths::StateDir,
 };
-use std::sync::Arc;
+use std::{
+    io::{self, BufRead, IsTerminal as _, Write as _},
+    sync::Arc,
+};
 use yebisu_bell_core::id::{DeviceId, HostId};
 
 const CONFIG: &str = "config.toml";
+/// Bytes read in search of a join code, which is much shorter.
+const MAX_TYPED: u64 = 4_096;
 const MAY_MOVE: &str = "\
 This hub has only addresses of the local network. When its router gives it another one while
 the other host is away, that host may not find it again. Give it a fixed address there, or use
@@ -39,8 +44,9 @@ pub(super) fn new(state: &StateDir, out: &Out) -> Result<bool> {
                 lifetime_ms,
                 only_local,
             } if !json => out.text(&format!(
-                "Run this on the other host within {} minutes. The code works once.\n\n  \
-                 yebisu-bell join {code}\n\n{}Waiting for it; Ctrl-C makes the code void.\n",
+                "Run `yebisu-bell join -` on the other host within {} minutes and give it this \
+                 code, which works once:\n\n  \
+                 {code}\n\n{}Waiting for it; Ctrl-C makes the code void.\n",
                 lifetime_ms / 60_000,
                 if *only_local { MAY_MOVE } else { "" }
             ))?,
@@ -145,13 +151,31 @@ fn find(links: &[Linked], wanted: &str) -> Result<HostId> {
     }
 }
 
-pub(super) fn join(state: &StateDir, code: &str, out: &Out) -> Result<bool> {
-    let request = Request::Join {
-        code: code.to_owned(),
+/// The first line of `input`. A code in the arguments of a program can be read by
+/// every user of the host, and whoever is faster joins with it.
+fn typed(input: impl BufRead) -> Result<String> {
+    let mut code = String::new();
+    let failed = |_| Error::Stopped("the input");
+    input.take(MAX_TYPED).read_line(&mut code).map_err(failed)?;
+    Ok(code.trim().to_owned())
+}
+
+pub(super) fn join(state: &StateDir, code: Option<String>, out: &Out) -> Result<bool> {
+    let code = match code {
+        Some(code) => code,
+        None => {
+            let input = io::stdin();
+            if input.is_terminal() {
+                let mut hint = io::stderr();
+                let _ = hint.write_all(b"Paste the code and press Enter: ");
+            }
+            typed(input.lock())?
+        }
     };
+    let request = Request::Join { code: code.clone() };
     let (reply, running) = match control(state, &request)? {
         Some(mut client) => (client.reply()?, true),
-        None => (join_here(state, code)?, false),
+        None => (join_here(state, &code)?, false),
     };
     let Reply::Joined { hub, devices } = &reply else {
         return Err(ODD);

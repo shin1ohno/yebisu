@@ -45,7 +45,7 @@ struct QuestionRow: View {
     private var heading: String { item.card?.heading ?? item.brief?.heading ?? Strings.unknownQuestion }
 
     private var summary: String {
-        if case let .ended(reason) = item.standing { return reason.words }
+        if case let .ended(reason) = item.standing { return reason.words(about: item.card) }
         guard let card = item.card else { return item.brief?.body ?? "" }
         let text = card.kind == .choice ? card.parts.first?.text ?? card.body : card.body
         return SafeText.withoutGaps(text.isEmpty ? card.parts.first?.text ?? "" : text)
@@ -61,7 +61,9 @@ struct QuestionRow: View {
         case .undecided: Strings.undecidedMark
         case .incomplete, .ended: nil
         case .open:
-            if item.card?.isAnswerable == false {
+            if item.card?.isHostNotice == true {
+                nil
+            } else if item.card?.isAnswerable == false {
                 Strings.answerAtTerminal
             } else if item.card?.isGrave == true {
                 Strings.needsPerson
@@ -83,7 +85,7 @@ struct QuestionRow: View {
         return switch item.card?.kind {
         case .approval: item.card?.isGrave == true ? "exclamationmark.shield.fill" : "hand.raised.fill"
         case .plan: "list.bullet.clipboard.fill"
-        case .text: "text.bubble.fill"
+        case .text: item.card?.isHostNotice == true ? "exclamationmark.triangle.fill" : "text.bubble.fill"
         case .choice, nil: "questionmark.bubble.fill"
         }
     }

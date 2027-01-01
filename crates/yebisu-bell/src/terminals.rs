@@ -22,8 +22,8 @@ use crate::{
         directory::{Directory, Kind, Server},
         process,
     },
-    origin::{Input, MAX_TEXT, Screen},
-    source::AgentKey,
+    origin::{Input, MAX_TEXT, NO_RIGHT, Screen},
+    source::{AgentKey, Right},
 };
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -80,8 +80,9 @@ impl Terminals {
         }
     }
 
-    /// Types what a person typed in the open app.
-    pub async fn input(&self, key: &AgentKey, input: &Input) -> Result<()> {
+    /// Types what a person typed in the open app, as long as its device has the
+    /// `right` to it.
+    pub async fn input(&self, key: &AgentKey, input: &Input, right: &Right) -> Result<()> {
         match input {
             Input::Keys(names) => {
                 let valid = !names.is_empty()
@@ -100,9 +101,11 @@ impl Terminals {
         }
         let server = self.directory.server_of(key).ok_or(GONE)?;
         match (key, &server.kind) {
-            (AgentKey::Herdr { pane, .. }, Kind::Herdr) => herdr_input(&server, pane, input).await,
+            (AgentKey::Herdr { pane, .. }, Kind::Herdr) => {
+                herdr_input(&server, pane, input, right).await
+            }
             (AgentKey::Core { address, .. }, Kind::Core(_)) => {
-                core_input(&server, address, input).await
+                core_input(&server, address, input, right).await
             }
             _ => Err(GONE),
         }?;
@@ -245,13 +248,14 @@ async fn live(link: &Link<'_>, address: &str) -> Result<Terminal> {
     Ok(terminal)
 }
 
-async fn herdr_input(server: &Server, pane: &str, input: &Input) -> Result<()> {
+async fn herdr_input(server: &Server, pane: &str, input: &Input, right: &Right) -> Result<()> {
     let api = api(server);
     agent_pane(&api, pane).await?;
     // Only this call makes Herdr look whether the agent's process is still
     // there; the pane itself says so up to half a second longer. A key meant
     // for an agent must not reach the shell underneath.
     let press = async |keys: &[String]| {
+        may(right)?;
         api.call(Method::AgentSendKeys, json!({"target": pane, "keys": keys}))
             .await
             .map(drop)
@@ -262,6 +266,7 @@ async fn herdr_input(server: &Server, pane: &str, input: &Input) -> Result<()> {
         Input::Text(text) => {
             // No keys: only the check. The call for text has none.
             press(&[]).await?;
+            may(right)?;
             let params = json!({"pane_id": pane, "text": text, "keys": []});
             let sent = api.call(Method::PaneSendInput, params).await;
             sent.map(drop).map_err(outward)
@@ -269,7 +274,7 @@ async fn herdr_input(server: &Server, pane: &str, input: &Input) -> Result<()> {
     }
 }
 
-async fn core_input(server: &Server, address: &str, input: &Input) -> Result<()> {
+async fn core_input(server: &Server, address: &str, input: &Input, right: &Right) -> Result<()> {
     let strokes = match input {
         Input::Text(_) => Vec::new(),
         // Every name is understood before the first key is pressed.
@@ -283,26 +288,39 @@ async fn core_input(server: &Server, address: &str, input: &Input) -> Result<()>
     let terminal = live(&link, address).await?;
     let size = (terminal.cols, terminal.rows);
     let mut typist = link.typist(address, size).await.map_err(outward)?;
-    if let Input::Text(text) = input {
-        still_live(&terminal).await?;
-        typist.paste(text).await.map_err(outward)?;
-        return typist.close().await.map_err(outward);
-    }
-    let modes = typist.modes();
-    for (number, stroke) in strokes.iter().enumerate() {
-        if number > 0 {
-            tokio::time::sleep(keys::GAP).await;
+    let typed = async {
+        if let Input::Text(text) = input {
+            still_live(&terminal).await?;
+            may(right)?;
+            return typist.paste(text).await.map_err(outward);
         }
-        still_live(&terminal).await?;
-        if let Some(bytes) = stroke.bytes(modes) {
-            typist.send(&bytes).await.map_err(outward)?;
-        } else {
-            let params = json!({"terminal": address, "keys": [stroke.name()]});
-            let pressed = link.call::<Value>("terminal.keys", params).await;
-            pressed.map_err(outward)?;
+        let modes = typist.modes();
+        for (number, stroke) in strokes.iter().enumerate() {
+            if number > 0 {
+                tokio::time::sleep(keys::GAP).await;
+            }
+            still_live(&terminal).await?;
+            may(right)?;
+            if let Some(bytes) = stroke.bytes(modes) {
+                typist.send(&bytes).await.map_err(outward)?;
+            } else {
+                let params = json!({"terminal": address, "keys": [stroke.name()]});
+                let pressed = link.call::<Value>("terminal.keys", params).await;
+                pressed.map_err(outward)?;
+            }
         }
-    }
-    typist.close().await.map_err(outward)
+        Ok(())
+    };
+    let typed = typed.await;
+    // Also when it stopped halfway: only then has the core taken all of it, and
+    // nothing of it is still to come.
+    typist.close().await.map_err(outward)?;
+    typed
+}
+
+/// The last look before anything is typed. Every other one may take a while.
+fn may(right: &Right) -> Result<()> {
+    right.holds().then_some(()).ok_or(NO_RIGHT)
 }
 
 /// Whether the agent that [`live`] found is there at this moment. The core

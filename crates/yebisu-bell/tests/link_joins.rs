@@ -35,7 +35,11 @@ async fn a_host_joins_once_with_a_code_and_leaves_for_good() {
     let (mut linking, code) = link_new(&hub);
     let second = hub.host.run("link new");
     assert!(stderr(&second).contains("another join code is open"));
-    let joined = mini.host.run(&format!("join {code}"));
+    // The code never stands among the arguments of a program. What follows it does
+    // not matter.
+    let nothing = mini.host.run("join -");
+    assert!(!nothing.status.success() && stderr(&nothing).contains("join code"));
+    let joined = mini.host.run_with("join -", &format!(" {code} \nyes\n"));
     let text = String::from_utf8(joined.stdout.clone()).unwrap();
     assert!(
         text.contains("Joined hub") && text.contains("iPhone 1 (phone)"),
@@ -131,8 +135,19 @@ async fn what_makes_no_sense_is_refused_in_words() {
         assert!(stderr(&refused).contains(words), "{}", stderr(&refused));
     }
     assert!(stderr(&mini.host.run("unlink")).contains("not joined"));
-    // Another authority at the same address is another hub.
+    // The hub's own name in other letters. The person hears it here, in words, and
+    // no other place knows the word: neither a record nor a reply to a device.
     let (_linking, code) = link_new(&hub);
+    let twin = Site::new("role = \"satellite\"\nname = \"HUB\"\n");
+    let refused = twin.host.run_with("join -", &code);
+    let complaint = stderr(&refused);
+    assert!(!refused.status.success());
+    assert!(
+        complaint.contains("another host there has this host's name"),
+        "{complaint}"
+    );
+    assert!(!twin.host.state().join("record").exists());
+    // Another authority at the same address is another hub.
     let (token, _) = link_support::raw::open(&code);
     let address = hub.status()["addresses"][0].as_str().unwrap()[8..]
         .parse()

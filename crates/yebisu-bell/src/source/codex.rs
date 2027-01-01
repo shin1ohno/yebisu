@@ -7,6 +7,7 @@
 //!                      │  threads: which wait, joined only as long as they do
 //!                      │  question: one request, from study to outcome
 //!                      └  seats, turns, kept, shown: who shows it
+//!                         told: what the devices have heard of before
 //!                         session_file, outcome: what came of it
 //! ```
 //!
@@ -31,11 +32,13 @@ mod error;
 mod frames;
 mod kept;
 mod outcome;
+mod panes;
 mod question;
 mod seats;
 mod session_file;
 mod shown;
 mod threads;
+mod told;
 mod turns;
 mod wire;
 
@@ -57,6 +60,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tokio::{sync::mpsc, time::sleep};
+use told::Told;
 use turns::{Birth, Turns};
 use yebisu_bell_core::policy::Policy;
 
@@ -85,6 +89,7 @@ pub struct Context {
     pub state: Option<StateDir>,
     pub lifetime_ms: u64,
     kept: Kept,
+    told: Told,
     episodes: Arc<AtomicU64>,
 }
 
@@ -112,6 +117,7 @@ impl Context {
             state: parts.state,
             lifetime_ms: parts.lifetime_ms,
             kept: Kept::default(),
+            told: Told::default(),
             episodes: Arc::new(AtomicU64::new(1)),
         }
     }
@@ -146,7 +152,8 @@ pub async fn run(mut context: Context) {
                 && let Ok((reader, writer)) = frames::connect(&socket).await
             {
                 let messages = wire::read(reader);
-                let turns = Turns::new(birth.before());
+                let (look, kept) = (context.seats.clone(), context.kept.clone());
+                let turns = Turns::new(birth.before(), look, kept);
                 let connection = Connection::new(context.clone(), writer, turns);
                 // Why it ended does not matter: whatever still waits is sent
                 // again after the next connect.

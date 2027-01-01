@@ -146,7 +146,10 @@ impl Phone {
 
     /// Everything a watch sends through its phone to be paired.
     pub async fn vouch(&self, watch: &Self) -> Value {
-        let name = format!("Watch {}", watch.seed);
+        self.vouch_as(watch, &format!("Watch {}", watch.seed)).await
+    }
+
+    pub async fn vouch_as(&self, watch: &Self, name: &str) -> Value {
         let (everyday, seal) = (public(&watch.everyday), public(&watch.seal));
         let mut body = self
             .proof(

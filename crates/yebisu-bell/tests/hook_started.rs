@@ -114,6 +114,55 @@ fn the_start_of_an_equal_call_is_no_sign() {
     one.finish().assert_silent();
 }
 
+/// Two equal calls ask at nearly the same moment, and a key at the terminal lets
+/// one of them run for long. Its card goes away; the other one can be answered.
+#[test]
+fn the_start_of_one_of_two_equal_calls_ends_one_question() {
+    for first in [true, false] {
+        let (state, agent) = (State::new(), Agent::new());
+        let mut daemon = Daemon::start(state.path());
+        let one = agent.asks(state.path(), "t1", "ls");
+        assert_eq!(daemon.line(), "asked 1 once ls");
+        let two = agent.asks(state.path(), "t2", "ls");
+        assert_eq!(daemon.line(), "asked 2 once ls");
+        let (run, ended, number, mut open, other) = if first {
+            ("t1", one, 1, two, 2)
+        } else {
+            ("t2", two, 2, one, 1)
+        };
+        agent.starts(run);
+        assert_eq!(daemon.line(), format!("ended {number} AnsweredAtTerminal"));
+        ended.finish().assert_silent();
+        daemon.quiet_for(Duration::from_millis(1_200));
+        assert!(open.is_running());
+        // What is left is certain now, so its answer has a result.
+        daemon.tell(&format!("answer {other} c1"));
+        assert!(!open.finish().stdout.is_empty());
+        agent.starts(if first { "t2" } else { "t1" });
+        assert_eq!(daemon.line(), format!("settled {other} true Ok(Started)"));
+    }
+}
+
+/// The model asks for the same command twice in one message. Claude Code asks
+/// about the second one only when the first has ended.
+#[test]
+fn a_question_ends_although_an_equal_call_was_not_asked_about_yet() {
+    let (state, agent) = (State::new(), Agent::new());
+    let daemon = Daemon::start(state.path());
+    agent.calls("t1", "ls");
+    agent.calls("t2", "ls");
+    let ask = agent.event("PermissionRequest", "ls");
+    let one = agent.hook(state.path(), &ask);
+    assert_eq!(daemon.line(), "asked 1 once ls");
+    agent.starts("t1");
+    assert_eq!(daemon.line(), "ended 1 AnsweredAtTerminal");
+    one.finish().assert_silent();
+    let mut two = agent.hook(state.path(), &ask);
+    assert_eq!(daemon.line(), "asked 2 once ls");
+    daemon.quiet_for(Duration::from_millis(1_500));
+    assert!(two.is_running());
+}
+
 /// The session ends while the call runs, and nobody is ever named.
 #[test]
 fn a_call_that_never_ends_has_no_proof() {

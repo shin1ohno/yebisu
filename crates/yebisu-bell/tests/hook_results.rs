@@ -70,6 +70,18 @@ fn a_long_call_without_a_record_of_its_start_is_unknown() {
     assert_eq!(daemon.line(), "resumed 1");
 }
 
+/// The device was removed between its accepted answer and the agent.
+#[test]
+fn a_device_removed_before_the_hook_prints_is_not_heard() {
+    let (state, agent) = (State::new(), Agent::new());
+    let mut daemon = Daemon::start(state.path());
+    let hook = agent.asks(state.path(), "t1", "ls");
+    assert_eq!(daemon.line(), "asked 1 once ls");
+    daemon.tell("answer 1 removed:c1");
+    assert_eq!(daemon.line(), "settled 1 true Ok(Unknown)");
+    hook.finish().assert_silent();
+}
+
 /// Another hook of the owner allowed the equal call before the device answered.
 #[test]
 fn an_earlier_decision_proves_no_later_answer() {
@@ -83,7 +95,8 @@ fn an_earlier_decision_proves_no_later_answer() {
     let two = agent.hook(state.path(), &ask);
     assert_eq!(daemon.line(), "asked 2 once ls");
     agent.takes("t1", "allow");
-    daemon.quiet_for(Duration::from_millis(1_300));
+    // Too early for anybody to be sure which question that was about.
+    daemon.quiet_for(Duration::from_millis(300));
     daemon.tell("answer 2 c1");
     assert!(!two.finish().stdout.is_empty());
     agent.ends_by("t2", "user_temporary");
@@ -206,12 +219,11 @@ fn an_earlier_equal_call_does_not_end_a_new_question() {
     agent.starts("t1");
     daemon.quiet_for(Duration::from_millis(400));
     agent.calls("t2", "ls");
-    daemon.quiet_for(Duration::from_millis(1_000));
+    assert_eq!(daemon.line(), "ended 1 AnsweredAtTerminal");
     report(
         &state,
         &with(agent.event("PostToolUse", "ls"), "tool_use_id", "t1"),
     );
-    assert_eq!(daemon.line(), "ended 1 AnsweredAtTerminal");
     one.finish().assert_silent();
     daemon.quiet_for(Duration::from_millis(400));
     assert!(two.is_running());

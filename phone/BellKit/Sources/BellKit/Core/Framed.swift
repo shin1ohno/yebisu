@@ -17,6 +17,8 @@ public struct Framed: Sendable {
         case pair = "yebisu-bell-pair-v1"
         /// The keys of a new device, for the hosts behind the hub.
         case endorse = "yebisu-bell-endorse-v1"
+        /// A watch asks its iPhone for the questions.
+        case watch = "yebisu-bell-watch-v1"
     }
 
     public private(set) var data: Data

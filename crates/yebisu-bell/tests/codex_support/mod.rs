@@ -25,7 +25,7 @@ use yebisu_bell::{
     herdr::directory::Directory,
     paths::StateDir,
     source::{
-        Channel, Episode, HandOff, SourceEvent,
+        Channel, Episode, HandOff, Right, SourceEvent,
         codex::{self, Seat},
         herdr::Claims,
     },
@@ -34,10 +34,13 @@ use yebisu_bell_core::{
     answer::PartAnswer,
     ask::Ask,
     desk::{Closed, Commit, HandOver},
-    id::{DeviceId, QuestionId, RequestId},
+    id::{QuestionId, RequestId},
     policy::Policy,
     trust::Level,
 };
+
+#[path = "../support/rights.rs"]
+pub mod rights;
 
 pub const THREAD: &str = "00000000-0000-4000-8000-000000000001";
 const PATIENCE: Duration = Duration::from_secs(12);
@@ -184,6 +187,8 @@ impl Host {
         server
             .reply(&list, json!({ "data": [], "nextCursor": null }))
             .await;
+        // A terminal that is there begins the thread.
+        server.started(None).await;
         server
     }
 
@@ -209,6 +214,7 @@ impl Host {
             episode,
             ask,
             channel,
+            repeats,
             ..
         } = self.event().await
         else {
@@ -223,6 +229,7 @@ impl Host {
             episode,
             ask: *ask,
             answer,
+            repeats,
         }
     }
 
@@ -250,6 +257,7 @@ pub struct Asked {
     pub episode: Episode,
     pub ask: Ask,
     pub answer: Option<oneshot::Sender<HandOff>>,
+    pub repeats: Option<Episode>,
 }
 
 pub fn picks(choice: &str) -> Vec<PartAnswer> {
@@ -263,16 +271,29 @@ impl Asked {
     /// Hands an accepted answer over, as the origin does. `None` when the
     /// question takes none any more.
     pub fn answer(&mut self, answers: Vec<PartAnswer>) -> Option<oneshot::Receiver<HandOver>> {
+        self.answer_with(answers, rights::lasting())
+    }
+
+    /// The same from a device whose `right` a test can end.
+    pub fn answer_with(
+        &mut self,
+        answers: Vec<PartAnswer>,
+        right: Right,
+    ) -> Option<oneshot::Receiver<HandOver>> {
         let commit = Commit {
             question: QuestionId::from_bytes([1; 16]),
-            device: DeviceId::from_bytes([2; 16]),
+            device: rights::DEVICE,
             request: RequestId::from_bytes([3; 16]),
             level: Level::Presence,
             answers,
             reply: None,
         };
         let (done, result) = oneshot::channel();
-        let hand_off = HandOff { commit, done };
+        let hand_off = HandOff {
+            commit,
+            right,
+            done,
+        };
         self.answer.take()?.send(hand_off).ok()?;
         Some(result)
     }
@@ -378,6 +399,13 @@ impl Server {
     pub async fn idle(&mut self) {
         let params = json!({ "threadId": THREAD, "status": { "type": "idle" } });
         self.notice("thread/status/changed", params).await;
+    }
+
+    /// A new thread, which may be that of a subagent.
+    pub async fn started(&mut self, parent: Option<&str>) {
+        let thread = json!({ "id": THREAD, "parentThreadId": parent });
+        self.notice("thread/started", json!({ "thread": thread }))
+            .await;
     }
 
     /// What every client of a thread hears when one of them opens it.

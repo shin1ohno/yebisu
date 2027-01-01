@@ -259,12 +259,29 @@ async fn a_revocation_counts_although_it_cannot_be_recorded() {
     let card = rig.origin.ask(1, "git push").await;
     let press = phone.press(&card, "c1", Level::Unlocked, 1);
     rig.record.full.store(true, Ordering::SeqCst);
-    assert!(rig.server.revoke(&phone.device).await.is_err());
-    rig.record.full.store(false, Ordering::SeqCst);
+    let removal = rig.server.revoke(&phone.device).await.unwrap();
+    assert_eq!(removal.devices, [phone.device]);
+    assert!(removal.unfinished.is_some());
+    let open = rig.devices.unfinished();
+    assert_eq!(open.len(), 1);
+    assert!(open[0].lasts, "devices.json could be written");
     assert_eq!(phone.answer(&press).await["result"], "unauthorized");
     assert_eq!(rig.client.get("/v1/state", &phone.token).await.status, 401);
     let reloaded = yebisu_bell::devices::Devices::load(state.path()).unwrap();
     assert!(reloaded.list().is_empty());
+    // The record is without the line until there is room, and then gets it once.
+    let revoked = Event::DeviceRevoked {
+        device: phone.device,
+    };
+    assert!(!rig.record.lines().contains(&revoked));
+    rig.record.full.store(false, Ordering::SeqCst);
+    eventually("the line is written", || {
+        rig.devices.unfinished().is_empty()
+    })
+    .await;
+    assert!(rig.server.revoke(&phone.device).await.is_err());
+    let lines = rig.record.lines();
+    assert_eq!(lines.iter().filter(|line| **line == revoked).count(), 1);
 }
 
 /// Everybody presses at once, on every device, for both choices. Exactly one

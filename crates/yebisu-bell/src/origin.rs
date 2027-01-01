@@ -23,9 +23,9 @@ pub mod task;
 pub mod terminal;
 mod typing;
 
-pub(crate) use typing::MAX_TEXT;
+pub(crate) use typing::{MAX_TEXT, NO_RIGHT};
 
-use crate::{Error, Result};
+use crate::{Error, Result, source::Acts};
 use post::{NoResult, Posted, Way};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -142,6 +142,8 @@ pub enum OriginRequest {
         reply: oneshot::Sender<Result<Screen>>,
     },
     Input {
+        /// Who types. No signature covers it: a hub could name any device.
+        device: DeviceId,
         agent: String,
         input: Input,
         reply: oneshot::Sender<Result<()>>,
@@ -164,6 +166,10 @@ pub enum OriginEvent {
         /// Somebody was at the terminal: the devices are to be told only this
         /// much later, if the question is still open then.
         held_ms: u64,
+        /// An earlier question about the very same request, which was withdrawn
+        /// although its agent went on waiting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repeats: Option<QuestionId>,
     },
     Closed {
         question: QuestionId,
@@ -183,6 +189,7 @@ impl OriginEvent {
         Self::Asked {
             card: Box::new(card),
             held_ms: 0,
+            repeats: None,
         }
     }
 }
@@ -192,20 +199,24 @@ impl OriginEvent {
 pub struct OriginHandle {
     pub host: HostId,
     way: Way,
+    /// Of this host. A linked one keeps its own.
+    acts: Acts,
 }
 
 impl OriginHandle {
     pub fn new(host: HostId) -> (Self, mpsc::Receiver<OriginRequest>) {
         let (requests, receiver) = mpsc::channel(REQUESTS);
         let way = Way::Queue(requests);
-        (Self { host, way }, receiver)
+        let acts = Acts::default();
+        (Self { host, way, acts }, receiver)
     }
 
     /// To the owner task of this host, which must begin within `patience`.
     fn local(host: HostId, patience: Duration) -> (Self, mpsc::Receiver<Posted>) {
         let (requests, receiver) = mpsc::channel(REQUESTS);
         let way = Way::Owner { requests, patience };
-        (Self { host, way }, receiver)
+        let acts = Acts::default();
+        (Self { host, way, acts }, receiver)
     }
 
     async fn ask<T>(
@@ -257,8 +268,15 @@ impl OriginHandle {
         .await
     }
 
-    pub async fn input(&self, agent: String, input: Input) -> Result<()> {
+    /// What is being done at the agents of this host for its devices.
+    pub(crate) fn acts(&self) -> &Acts {
+        &self.acts
+    }
+
+    /// `device` must still be one of this host's when the input is typed.
+    pub async fn input(&self, device: DeviceId, agent: String, input: Input) -> Result<()> {
         self.ask(|reply| OriginRequest::Input {
+            device,
             agent,
             input,
             reply,

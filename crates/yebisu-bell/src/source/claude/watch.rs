@@ -44,6 +44,17 @@ impl View {
         self.all(|call| call.seen.settled())
     }
 
+    /// Those of several that nobody is being asked about any more, once the
+    /// question's own is certainly among them.
+    pub fn settled_ones(&self) -> impl Iterator<Item = &Call> {
+        let calls = if self.sure {
+            self.calls.as_slice()
+        } else {
+            &[]
+        };
+        calls.iter().filter(|call| call.seen.settled())
+    }
+
     /// Whether the call was let run, whoever did it.
     pub fn started(&self) -> bool {
         self.all(|call| call.seen.started)

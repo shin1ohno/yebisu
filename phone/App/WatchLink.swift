@@ -3,7 +3,8 @@ import UIKit
 import WatchConnectivity
 
 /// The iPhone's end of the watch app. It carries messages and decides nothing: the
-/// watch signs its answers itself, and the host checks them.
+/// watch signs its answers itself, and the host checks them. Questions go only to a
+/// watch that the hub still has as paired (`HubSession.questions`).
 ///
 /// The watch wakes this app in the background, so everything but enrolling works
 /// without a window. WatchConnectivity calls from a thread of its own.
@@ -49,25 +50,18 @@ final class WatchLink: NSObject, WCSessionDelegate, Sendable {
         case .locked: return .refused(.needsPhone)
         }
         switch request {
-        case .refresh: return await questions(session)
+        case .refresh: return .refused(.notEnrolled)
+        case let .refreshAs(proof):
+            // Behind the scenes the app sleeps between two messages, and its connections
+            // may not have survived that.
+            if await !isInFront() { await Bell.shared.networkChanged() }
+            return await session.questions(for: proof, within: patience)
         case let .answer(envelope):
             return .answered(WatchResult(await AnswerService.carry(envelope), for: envelope.question))
         case let .enrol(name, everyday, seal):
             guard let watch = try? WatchKeys(name: name, everyday: everyday, seal: seal) else { return .refused(.unreadable) }
             return await enrol(watch, session)
         }
-    }
-
-    private static func questions(_ session: HubSession) async -> WatchReply {
-        // Behind the scenes the app sleeps between two messages, and its connections
-        // may not have survived that.
-        if await !isInFront() { await Bell.shared.networkChanged() }
-        let seen = await session.look(within: patience)
-        guard seen.status != .notPaired else { return .refused(.notPaired) }
-        let nowMs = Pace.system.wallMs()
-        return .questions(WatchQuestions(
-            seen.inbox, of: session.paired.hub, hubNowMs: seen.clock?.hubMs(atDevice: nowMs) ?? nowMs
-        ))
     }
 
     @MainActor
@@ -82,6 +76,7 @@ final class WatchLink: NSObject, WCSessionDelegate, Sendable {
         guard await agrees(to: watch.name) else { return .refused(.declined) }
         do {
             let welcome = try await session.client.enrol(watch)
+            await session.enrolled(watch, as: welcome.device)
             return .enrolled(device: welcome.device, hub: session.paired.hub)
         } catch is SigningFailure {
             return .refused(.declined)

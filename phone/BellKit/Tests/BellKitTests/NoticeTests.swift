@@ -126,6 +126,22 @@ struct NoticeTests {
         #expect(journal.waiting == 2)
     }
 
+    /// The host sends a question silently when it was withdrawn and has come back.
+    @Test func aQuestionIsAsLoudAsItsPush() throws {
+        let (delivery, _, _) = try delivery()
+        let alert = Sample.alert(.ask(try Sample.card()), open: 1)
+        let sealed = try #require(try push(alert).sealed)
+        let shown = { (quiet: Bool) in
+            delivery.receive(SealedAlert(push: alert.push, sealed: sealed, isQuiet: quiet), keys: [key], nowMs: start).content
+        }
+        let (loud, quiet) = (shown(false), shown(true))
+        #expect(loud.sound && loud.urgency == .timeSensitive)
+        #expect(!quiet.sound && quiet.urgency == .passive)
+        // Everything else stays, the buttons as well.
+        #expect((quiet.title, quiet.body) == (loud.title, loud.body))
+        #expect((quiet.category, quiet.userInfo) == (loud.category, loud.userInfo))
+    }
+
     @Test func aCoverIsAsLoudAsItsPush() throws {
         let (delivery, _, _) = try delivery()
         let cover = { (aps: [String: Any]) in

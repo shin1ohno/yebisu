@@ -127,12 +127,15 @@ both cannot be told apart from one that alerted once.
 3. `device_revoked`: the device was removed within the limit.
 4. `replaces`: somebody came back to the terminal of a subagent. Its question
    ended there and then for the devices, and the same question, which now only
-   the terminal can answer, took its place. The hub does not alert for it again
-   and says so in the record (`attempt` 0, `skipped`, `replaces`).
+   the terminal can answer, took its place. Or any terminal of Codex was closed,
+   and until it is known again who shows the question, only the terminal can
+   answer it. The hub does not alert for it again and says so in the record
+   (`attempt` 0, `skipped`, `replaces`).
 
 "By itself" means answered (at the terminal or on another device), expired, or
-the agent is gone. It does not include a program that stopped, restarted, or
-missed changes: then the agent may still have waited, and nobody was told. A
+the agent is gone. It does not include a program that stopped, restarted,
+missed changes, or had no place for one more open question (`no_room`): then the
+agent may still have waited, and nobody was told. A
 withdrawn question counts as the program's doing when the program noted a `gap`
 of the same source or of all of them (`sources`) within a second, or stopped
 within the next ten seconds: `stop` is the last line of a run, and before it the
@@ -161,6 +164,7 @@ hub still tells the devices that their questions ended.
 | `not_sent` | the hub sent nothing to this device; `push_reason` says why if it is known, such as `no_token` (`attempt` 0 in the record) |
 | `hub_down`, `link_down` | the same, for a question of a satellite: the hub was not running, or the link was down |
 | `program_stopped` | the program gave the question up within the limit, before Apple had a push |
+| `no_room` | the same, because 256 questions were open; its agent waited on at the terminal |
 | `not_opened` | the device alerted but could not open the question, so the owner saw a notice without content |
 | `only_gone` | only the note that it had ended arrived, and that was after the limit |
 

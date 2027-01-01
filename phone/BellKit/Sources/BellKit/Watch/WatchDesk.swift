@@ -18,15 +18,19 @@ public actor WatchDesk {
     /// Why the phone gave nothing.
     public enum Problem: Error, Hashable, Sendable {
         case phoneUnreachable
+        /// This watch cannot say who it is.
+        case keyUnavailable
         case refused(WatchRefusal)
 
         public var title: String {
             switch self {
             case .phoneUnreachable: "iPhoneに接続できません"
+            case .keyUnavailable: "Apple Watchの鍵を使えません"
             case .refused(.notPaired): "ペアリングされていません"
+            case .refused(.notEnrolled): "登録が必要です"
             case .refused(.needsPhone): "iPhoneで続けてください"
             case .refused(.declined): "登録しませんでした"
-            case .refused(.failed): "登録できませんでした"
+            case .refused(.failed): "ホストを確認できません"
             case .refused(.unreadable): "通信できません"
             }
         }
@@ -34,6 +38,7 @@ public actor WatchDesk {
         public var message: String {
             switch self {
             case .phoneUnreachable: "iPhoneを近くに置いて、もう一度試してください。"
+            case .keyUnavailable: "一度ロックを解除してから、もう一度試してください。"
             case let .refused(refusal): refusal.message
             }
         }
@@ -62,11 +67,20 @@ public actor WatchDesk {
 
     // MARK: Questions
 
-    /// The open questions, as the phone knows them now.
-    public func questions() async throws(Problem) -> WatchQuestions {
+    /// The open questions, as the phone knows them now. `signer` has the keys with which
+    /// this watch was enrolled at `hub`; without them the phone says only what to do.
+    public func questions(
+        from hub: HostId?, signer: (any AnswerSigner)?
+    ) async throws(Problem) -> WatchQuestions {
+        var request = WatchRequest.refresh
+        if let hub, let signer {
+            guard let proof = try? await WatchProof.signed(by: signer, for: hub, nowMs: pace.wallMs())
+            else { throw .keyUnavailable }
+            request = .refreshAs(proof)
+        }
         sent += 1
         let number = sent
-        switch await exchange(.refresh, within: Self.quick) {
+        switch await exchange(request, within: Self.quick) {
         case let .success(.questions(questions)):
             // The phone keeps an answer of unknown end off its list until the hub
             // still names the question. WatchConnectivity delivers in order, so a

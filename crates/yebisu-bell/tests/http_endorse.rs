@@ -10,6 +10,8 @@ use http_support::{
     device::{key, public},
 };
 use serde_json::{Value, json};
+use std::time::Duration;
+use yebisu_bell::http::Limits;
 use yebisu_bell_core::id::{DeviceId, HostId};
 
 const PATH: &str = "/v1/endorse";
@@ -152,6 +154,36 @@ async fn only_a_presence_key_over_the_stored_keys_vouches() {
             .endorsements
             .is_empty()
     );
+}
+
+/// An open app asks every half minute who waits. That is no try of a stranger: all
+/// that its address may still try is there for the others behind the same router.
+#[tokio::test]
+async fn asking_who_waits_uses_up_nothing() {
+    let state = http_support::private_dir();
+    let rig = Rig::with(state.path(), Limits::default()).await;
+    let phone = rig.signed_in(1).await;
+    rig.clock.stop();
+    // What pairing has used is there again.
+    rig.clock.advance(Duration::from_secs(600));
+    let lines = rig.record.lines().len();
+    for _ in 0..300 {
+        let reply = rig.client.get("/v1/endorsements", &phone.token).await.ok();
+        assert_eq!(reply["devices"], json!([]));
+    }
+    assert_eq!(rig.record.lines().len(), lines);
+    let who = json!({ "device": phone.device }).to_string();
+    let forged = Phone::new(7, rig.client.clone()).receipts("[]");
+    for (path, body, allowed) in [
+        ("/v1/session/challenge", who, 20),
+        ("/v1/receipts", forged, 30),
+    ] {
+        for number in 0..=allowed {
+            let reply = rig.client.send("POST", path, None, body.as_bytes()).await;
+            let is_limited = reply.status == 429;
+            assert_eq!(is_limited, number == allowed, "{path} {number}");
+        }
+    }
 }
 
 /// A phone without the second key could never allow what needs presence, nor

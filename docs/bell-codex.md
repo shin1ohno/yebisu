@@ -38,11 +38,19 @@ does not say who shows a thread. A thread can be opened from any folder, with
 a program proves nothing. This program concludes it from the Codex programs with
 a terminal (`shown.rs`, `turns.rs`). A device can answer only while it is sure:
 
-- The server tells every client when a turn begins. The terminal that began it is
-  there at that moment, so as long as **all** Codex terminals of the host are
-  still there, one of them shows the question. From the question on, any of them
-  leaving withdraws the open questions of all Codex threads. Before the question,
-  a terminal that worked in another folder may leave.
+- The server tells every client when a terminal begins a thread, when anybody
+  opens one again (it then repeats the thread's goal), and when a turn begins.
+  The program that came just before the first two signs is the thread's terminal;
+  if none came, it is one of those that run.
+- A turn alone proves nothing: `codex queue --resume` begins one without any
+  terminal. It counts only when the thread's terminal is still there, also over a
+  restart of this program. An opening that no new program explains counts when the
+  turn follows at least two seconds later: the queue takes 7 ms, a person has to
+  write first.
+- As long as **all** Codex terminals that were there at the beginning of such a
+  turn are still there, one of them shows the question. From the question on, any
+  of them leaving withdraws the open questions of all Codex threads. Before the
+  question, a terminal that worked in another folder may leave.
 - After that, a new terminal shows it surely when its command line names the
   thread (`codex resume ID`), or when the server tells the thread's goal once
   more, which 0.180.0 does whenever a client opens a thread. Herdr's integration
@@ -50,12 +58,16 @@ a terminal (`shown.rs`, `turns.rs`). A device can answer only while it is sure:
   seconds in which no Codex came or went.
 - A question that is not surely shown is told about four seconds later as one for
   the terminal, if any Codex terminal is there, and once more, answerable, when a
-  sure sign comes. The agent does wait, so silence would be wrong.
+  sure sign comes. The agent does wait, so silence would be wrong. Each time it
+  says which question it repeats, also over a new connection, and whoever was
+  alerted once gets the repetition without a sound.
 - After a restart of this program or a new connection the server sends open
   requests again. `codex-seats.json` in the state directory says which programs
-  were there when a turn asked (thread, turn, process numbers and start times, no
-  word of the question). Without an entry, or when one of them has left, the
-  question is one for the terminal.
+  were there when a turn asked and which show each thread (thread, turn, process
+  numbers and start times, no word of the question). Without an entry, or when
+  one of them has left, the question is one for the terminal. So the threads of
+  terminals that ran before this program was installed can be answered from a
+  device only after they were opened again.
 
 The programs are looked up every five seconds and once more right before an
 answer leaves. On Linux their arguments come from `/proc`, one by one. macOS only
@@ -65,7 +77,8 @@ too few would let a command run unseen.
 
 What remains: a person who switches to the thread inside a Codex that was started
 in another folder, closes it during the turn, and has another idle Codex in the
-thread's folder.
+thread's folder. The same goes for a queue that begins a turn in a thread which a
+person has left for another one without closing that Codex.
 
 ## Proof of `applied`
 
@@ -88,7 +101,12 @@ as `applied`: the agent did what the device said.
   program.
 
 For all of them the Herdr source still says that an agent waits, without an
-answer.
+answer. It stays silent about a pane only when this program asks for that one:
+the pane that names the thread, or the only Codex of the folder. Among several
+Codex in one folder a question stands for one pane at most, and only for one that
+began to wait within 2.5 s after it. So the same question can be told twice, and
+a neighbour that shows something else in just that moment stays silent until the
+question is over.
 
 ## Side effect
 
@@ -121,14 +139,24 @@ account and no network, on 2026-12-25. These are test numbers.
   `codex resume --last` the question was told again and could be answered. The
   same race as above, 300 times: 11 were over before the thread could be joined,
   and for the other 289 every word agreed with what Codex had done.
+- The same race with commit 877afb4 (2027-01-01), 400 times: 13 were over before
+  the thread could be joined, and a late key for the question before ended 11
+  more before the device answered. In the other 376 the device won 116 and the
+  terminal 260; 16 answers had been sent and lost. No answer reached another
+  request, and every word agreed with what Codex had done.
 - Terminal killed with a question open: noticed at the next look; an answer sent
   50 ms after the kill was not passed on, and the command did not run.
+- A turn begun with `codex queue --resume` after its terminal was closed, beside
+  an idle Codex in another folder (2027-01-01): told as one for the terminal, and
+  the command did not run. Later turns, `codex resume --last`, `/new` and turns
+  after a neighbour in the same folder had closed could be answered.
 - Server killed with a question open: ended after 7 to 9 ms. The next server's
   questions arrived and could be answered.
 - With `thread_unload_delay_secs = 2` the server put the thread away after its
   terminal had left, with and without this program.
 - In a pane of Herdr 0.9.5 with the whole program: one `wait` line per question,
-  none from the Herdr source beside it.
+  none from the Herdr source beside it. The same with two Codex of one folder in
+  two panes that asked five seconds apart (2027-01-01).
 
 Not measured: macOS, a real account or model, other versions of Codex, the
 second question after a failed run in the sandbox, network approvals.

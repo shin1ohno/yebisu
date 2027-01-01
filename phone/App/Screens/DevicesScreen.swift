@@ -6,10 +6,11 @@ import SwiftUI
 ///
 /// The person compares what the new device shows in its own settings. The name comes
 /// from the new device and the number from the hub; only the digits of the keys show
-/// that nobody in between has put in keys of its own.
+/// that nobody in between has put in keys of its own. `DeviceComparison` keeps the
+/// rows still meanwhile.
 struct DevicesScreen: View {
     @Environment(AppState.self) private var state
-    @State private var signing: DeviceId?
+    @State private var signing: DeviceComparison.Row.ID?
     @State private var problem: String?
     @State private var accepted: String?
 
@@ -21,25 +22,33 @@ struct DevicesScreen: View {
             if let problem {
                 Section { Text(verbatim: problem).font(.footnote).foregroundStyle(.red) }
             }
-            ForEach(state.waitingDevices) { device in
-                if device.device == state.ownDevice { own } else { waiting(device) }
+            ForEach(state.comparison.rows) { row in
+                if row.device.device == state.ownDevice { own } else { waiting(row) }
             }
-            if state.waitingDevices.isEmpty {
+            if state.comparison.rows.isEmpty {
                 Section { Text(verbatim: Strings.noWaitingDevices).foregroundStyle(.secondary) }
             }
         }
         .navigationTitle(Strings.waitingDevices)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await state.loadWaitingDevices() }
-        .task { await state.loadWaitingDevices() }
+        .refreshable { await load() }
+        .task { await load() }
+    }
+
+    /// At the person's own wish, so rows may move now, but not once the answer is
+    /// there: by then the person may compare.
+    private func load() async {
+        state.comparison.renew()
+        await state.loadWaitingDevices()
     }
 
     private var own: some View {
         Section { Label(Strings.ownDeviceWaits, systemImage: "hourglass") }
     }
 
-    private func waiting(_ device: WaitingDevice) -> some View {
-        Section {
+    private func waiting(_ row: DeviceComparison.Row) -> some View {
+        let device = row.device
+        return Section {
             LabeledContent(Strings.deviceName) { Text(verbatim: device.name) }
             LabeledContent(Strings.deviceKind, value: Strings.kind(device.kind))
             LabeledContent(Strings.deviceNumber) { Text(verbatim: device.number).font(.body.monospaced()) }
@@ -47,31 +56,39 @@ struct DevicesScreen: View {
             if !device.hosts.isEmpty {
                 LabeledContent(Strings.waitingHosts) { Text(verbatim: device.hosts.joined(separator: "、")) }
             }
-            if let hub = state.hub { KeyCheckRow(digits: device.keys.check(hub: hub)) }
-            Button { accept(device) } label: {
-                HStack {
-                    Text(verbatim: Strings.acceptDevice)
-                    if signing == device.device { ProgressView() }
-                }
+            KeyCheckRow(digits: row.digits)
+            switch row.state {
+            case .waits: acceptButton(row)
+            case .changed: Label(Strings.deviceChanged, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+            case .gone: Text(verbatim: Strings.deviceGone).foregroundStyle(.secondary)
             }
-            .disabled(signing != nil)
-            .accessibilityHint(Text(verbatim: Strings.presenceHint))
-            .accessibilityIdentifier(QA.acceptDevice)
         } footer: {
             Text(verbatim: Strings.compareDevice(device.number))
         }
     }
 
+    private func acceptButton(_ row: DeviceComparison.Row) -> some View {
+        Button { accept(row) } label: {
+            HStack {
+                Text(verbatim: Strings.acceptDevice)
+                if signing == row.id { ProgressView() }
+            }
+        }
+        .disabled(signing != nil)
+        .accessibilityHint(Text(verbatim: Strings.presenceHint))
+        .accessibilityIdentifier(QA.acceptDevice)
+    }
+
     /// Face ID passes as soon as the owner looks at the screen, so the decision is
     /// the press on the button that stands below everything it is about.
-    private func accept(_ device: WaitingDevice) {
-        signing = device.device
+    private func accept(_ row: DeviceComparison.Row) {
+        signing = row.id
         (problem, accepted) = (nil, nil)
         Task {
             defer { signing = nil }
             do {
-                try await state.endorse(device)
-                accepted = device.name
+                try await state.endorse(row)
+                accepted = row.device.name
             } catch {
                 problem = Strings.problem(error)
             }

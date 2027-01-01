@@ -9,7 +9,7 @@
 //! revoked. That is why this host remembers every device that it trusted once:
 //! no signature brings one back, only the owner at this host.
 
-use super::{Accepted, Joined, MAX_GONE, Trusted};
+use super::{Accepted, Joined, MAX_BARRED, MAX_GONE, Trusted};
 use crate::link::wire::Listed;
 use yebisu_bell_core::id::DeviceId;
 
@@ -22,25 +22,52 @@ impl Trusted {
 impl Joined {
     /// Drops who is not on the hub's list any more, or has other keys there.
     pub(super) fn drop_unlisted(&mut self, listed: &[Listed]) {
-        let still = |trusted: &Trusted| listed.iter().any(|listed| trusted.is(listed));
-        let (stay, go) = std::mem::take(&mut self.trusted)
-            .into_iter()
-            .partition(still);
+        let still = |trusted: &Trusted| {
+            let listed = listed.iter().find(|listed| trusted.is(listed));
+            listed.is_some_and(|listed| !self.bars(listed))
+        };
+        let trusted = self.trusted.clone();
+        let (stay, go) = trusted.into_iter().partition(still);
         self.trusted = stay;
         self.forget(go);
+    }
+
+    /// Notes whom the hub's owner has removed. Only the word of the owner at this
+    /// host lets one of them in again.
+    pub(super) fn bar(&mut self, removed: Vec<DeviceId>) {
+        for device in removed {
+            if !self.barred.contains(&device) {
+                self.barred.push(device);
+            }
+        }
+        let many = self.barred.len().saturating_sub(MAX_BARRED);
+        self.barred.drain(..many);
+        self.forgot |= many > 0;
+    }
+
+    pub(super) fn bars(&self, listed: &Listed) -> bool {
+        self.barred.contains(&listed.device)
     }
 
     /// Remembers who lost its right here.
     pub(super) fn forget(&mut self, gone: Vec<Trusted>) {
         self.revoked.extend(gone);
+        self.note_full();
         // The oldest stay; see [`Joined::take_endorsed`].
         self.revoked.truncate(MAX_GONE);
+    }
+
+    /// Before anything is taken out of the list. An older version left no word
+    /// of what it had dropped, so a full one counts as too small.
+    pub(super) fn note_full(&mut self) {
+        self.forgot |= self.revoked.len() >= MAX_GONE;
     }
 
     /// Takes in everybody whom a trusted device has vouched for.
     pub(super) fn take_endorsed(&mut self, all: &[Listed]) -> Vec<Accepted> {
         let mut new = Vec::new();
-        if self.revoked.len() >= MAX_GONE {
+        self.note_full();
+        if self.forgot {
             // Perhaps not all of them are remembered, so from here on only the
             // owner's word at this host lets anybody in.
             return new;
@@ -56,6 +83,7 @@ impl Joined {
                     continue;
                 };
                 if !self.trusts_itself(listed)
+                    && !self.bars(listed)
                     && !self.revoked.iter().any(|gone| gone.is(listed))
                     && signed.holds(
                         &self.hub,

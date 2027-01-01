@@ -46,7 +46,10 @@ async fn ask(rig: &mut Rig, disk: &mut mpsc::Receiver<Append>) -> origin_support
 
 /// What the devices are told when the record cannot be written.
 async fn notice(rig: &mut Rig) -> Card {
-    let OriginEvent::Asked { card, held_ms: 0 } = rig.event().await else {
+    let OriginEvent::Asked {
+        card, held_ms: 0, ..
+    } = rig.event().await
+    else {
         panic!("no notice");
     };
     card.check().unwrap();

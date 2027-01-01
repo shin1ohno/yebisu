@@ -3,18 +3,16 @@
 use super::{
     Context,
     outcome::{Call, Wanted},
+    panes,
     seats::{self, Seat},
     session_file::Mark,
     shown::{Before, Shown},
     turns::Began,
     wire::Id,
 };
-use crate::{
-    herdr::directory::Seen,
-    source::{
-        AgentKey, Channel, Episode, HandOff, SourceEvent, SourceName, claude::presence::Terminal,
-        herdr::Claim,
-    },
+use crate::source::{
+    Act, AgentKey, Channel, Episode, HandOff, Right, SourceEvent, SourceName,
+    claude::presence::Terminal, herdr::Claim,
 };
 use serde_json::Value;
 use std::{
@@ -50,6 +48,8 @@ pub(super) struct Question {
     pub call: Call,
     pub episode: Episode,
     pub seen_mono_ms: u64,
+    /// When the request came. It can be told more than once.
+    pub came: Instant,
     pub stage: Stage,
     /// When the server said that it was answered, by whomever.
     pub resolved: Option<Instant>,
@@ -95,17 +95,22 @@ pub(super) struct Open {
     pub folder: PathBuf,
     /// The terminal that was named for it.
     pub agent: Option<AgentKey>,
-    /// Kept until the question is over.
+    /// When the agent asked, or its terminal got another name.
+    pub asked: Instant,
+    /// Kept until the question is over; see `panes`.
     pub claims: Vec<Claim>,
 }
 
 pub(super) struct Taken {
+    pub right: Right,
+    /// From the moment the answer is sent.
+    pub act: Option<Act>,
     pub done: oneshot::Sender<HandOver>,
     pub result: Value,
     pub wanted: Wanted,
     pub until: Instant,
     /// The prompt is still drawn until the agent has taken the answer.
-    pub _claims: Vec<Claim>,
+    pub claims: Vec<Claim>,
 }
 
 /// A request that was understood, with everything that is asked only once.
@@ -115,7 +120,6 @@ pub(super) struct Study {
     pub shown: Shown,
     pub folder: PathBuf,
     pub agent: Option<AgentKey>,
-    pub claims: Vec<Claim>,
     pub attended: bool,
     pub lifetime_ms: u64,
 }
@@ -153,7 +157,7 @@ pub(super) async fn study(context: Context, request: Arc<Request>, about: About)
     let folder = folder.unwrap_or(home.folder);
     let thread = request.thread.as_str();
     let seats = (context.seats)().await.unwrap_or_default();
-    let panes = panes(&context, thread, &folder);
+    let panes = panes::of(&context.directory.subscribe().borrow(), thread, &folder);
     let mut before: Vec<Before> = match about.again {
         Some(before) => vec![before],
         None => vec![about.began.get().await],
@@ -171,23 +175,19 @@ pub(super) async fn study(context: Context, request: Arc<Request>, about: About)
     let likely = seats::likely(&seats, thread, &folder);
     // Two programs in one folder cannot be told apart from here.
     let agent = match panes.as_slice() {
-        [pane] if pane.session.as_deref() == Some(thread) || likely.len() == 1 => {
-            Some(pane.key.clone())
-        }
+        [pane] if panes::names(pane, thread) || likely.len() == 1 => Some(pane.key.clone()),
         _ => None,
     };
+    // A person at a terminal that may show something else has to be called.
+    let names_it = |seat: &Seat| seat.thread.as_deref() == Some(thread);
     let attended = match likely.as_slice() {
-        [seat] => match Terminal::of(seat.pid).await {
+        [seat] if shown == Shown::Surely || names_it(seat) => match Terminal::of(seat.pid).await {
             Some(terminal) => terminal.is_attended().await,
             None => false,
         },
         _ => false,
     };
-    // Before the question is told: the Herdr source sees the same agents wait
-    // and could only say that they do.
-    let claims = panes.into_iter().map(|pane| context.claims.claim(pane.key));
     Some(Study {
-        claims: claims.collect(),
         prepared: prepared.await.ok()?,
         seats,
         shown,
@@ -200,59 +200,9 @@ pub(super) async fn study(context: Context, request: Arc<Request>, about: About)
 
 /// Whether Herdr names one of its terminals for the thread.
 pub(super) fn is_named(context: &Context, thread: &str) -> bool {
-    let panes = panes(context, thread, Path::new(""));
-    panes
-        .iter()
-        .any(|pane| pane.session.as_deref() == Some(thread))
-}
-
-/// The terminals of Herdr's servers that may show the thread.
-fn panes(context: &Context, thread: &str, folder: &Path) -> Vec<Seen> {
     let servers = context.directory.subscribe();
-    let servers = servers.borrow();
-    let codex = servers
-        .values()
-        .flat_map(|server| &server.agents)
-        .filter(|seen| seen.name == "codex");
-    // Herdr's integration for Codex, where it is installed, names the thread.
-    let named = codex
-        .clone()
-        .find(|seen| seen.session.as_deref() == Some(thread));
-    match named {
-        Some(seen) => vec![seen.clone()],
-        None => codex
-            .filter(|seen| seen.folder.as_deref() == Some(folder))
-            .cloned()
-            .collect(),
-    }
-}
-
-impl Open {
-    /// Follows the terminals of this question when their names have changed: a
-    /// pane was moved, or its server was replaced. Returns the new name of the
-    /// one that was named for it.
-    pub(super) fn follow(&mut self, context: &Context, thread: &str) -> Option<AgentKey> {
-        let panes = panes(context, thread, &self.folder);
-        if panes.is_empty() {
-            // Its server may be back in a moment.
-            return None;
-        }
-        self.claims
-            .retain(|claim| panes.iter().any(|pane| pane.key == *claim.key()));
-        for pane in &panes {
-            if self.claims.iter().all(|claim| *claim.key() != pane.key) {
-                self.claims.push(context.claims.claim(pane.key.clone()));
-            }
-        }
-        let agent = self.agent.as_ref()?;
-        match panes.as_slice() {
-            [only] if only.key != *agent => {
-                self.agent = Some(only.key.clone());
-                self.agent.clone()
-            }
-            _ => None,
-        }
-    }
+    let panes = panes::of(&servers.borrow(), thread, Path::new(""));
+    panes.iter().any(|pane| panes::names(pane, thread))
 }
 
 impl Study {
@@ -264,6 +214,8 @@ impl Study {
         episode: Episode,
         seen_mono_ms: u64,
         folder: PathBuf,
+        repeats: Option<Episode>,
+        came: Instant,
     ) -> ([SourceEvent; 2], Open) {
         let sure = self.shown == Shown::Surely;
         let answerable = self.prepared.responder.is_answerable() && sure;
@@ -282,6 +234,7 @@ impl Study {
             seen_mono_ms,
             lifetime_ms: self.lifetime_ms,
             attended: self.attended,
+            repeats,
         };
         let folder = SourceEvent::Folder {
             source: SOURCE,
@@ -301,7 +254,8 @@ impl Study {
             since: Instant::now(),
             folder: self.folder,
             agent: self.agent,
-            claims: self.claims,
+            asked: came,
+            claims: Vec::new(),
         };
         ([asked, folder], open)
     }

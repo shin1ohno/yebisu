@@ -28,7 +28,7 @@ use yebisu_bell::{
     paths::StateDir,
     random,
     record::{self, Append, Item, RecordHandle, Recovered},
-    source::{AgentKey, Channel, Episode, HandOff, SourceEvent, SourceName},
+    source::{AgentKey, Channel, Episode, HandOff, Right, SourceEvent, SourceName},
 };
 use yebisu_bell_core::{
     answer::{Answer, PartAnswer},
@@ -260,7 +260,7 @@ impl Terminals for FakeTerminals {
         })
     }
 
-    fn input(&self, agent: AgentKey, input: Input) -> Pending<'_, ()> {
+    fn input(&self, agent: AgentKey, input: Input, _: Right) -> Pending<'_, ()> {
         Box::pin(async move {
             tokio::task::yield_now().await;
             self.typed.lock().unwrap().push((agent, input));
@@ -513,6 +513,7 @@ pub fn asked(
         seen_mono_ms: 1_000,
         lifetime_ms: HOUR,
         attended: false,
+        repeats: None,
     }
 }
 
@@ -547,6 +548,7 @@ pub async fn take(question: &mut Question, result: HandOver) -> HandOff {
     done.send(result).expect("nobody waits for the result");
     HandOff {
         commit: hand_off.commit,
+        right: hand_off.right,
         done: unused,
     }
 }

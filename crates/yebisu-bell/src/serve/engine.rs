@@ -13,6 +13,7 @@ use crate::{
     hub::{Hub, SharedRecord},
     link::{Door, DoorParts},
     push::{self, Notices, Pace},
+    source::Acts,
 };
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{
@@ -35,6 +36,7 @@ pub(super) struct Engine {
     /// For the hosts that join this hub.
     pub(super) door: Door,
     pub(super) health: Arc<Health>,
+    pub(super) acts: Acts,
     end_news: oneshot::Sender<()>,
     announcing: JoinHandle<Result<()>>,
     pushing: JoinHandle<()>,
@@ -93,12 +95,14 @@ impl Engine {
             recovered,
             roster,
         });
+        let acts = origin.acts().clone();
         hub.attach(origin, events)?;
         Ok(Self {
             hub,
             home,
             door,
             health,
+            acts,
             end_news,
             announcing,
             pushing: running.task,

@@ -49,7 +49,14 @@ pub(super) async fn announce(
 
 async fn tell(pushes: &Pushes, event: HubEvent) -> Result<()> {
     match event {
-        HubEvent::Asked { card, held } => pushes.asked(Arc::from(card), held).await,
+        HubEvent::Asked {
+            card,
+            held,
+            repeats,
+        } => match repeats {
+            Some(earlier) => pushes.asked_again(Arc::from(card), held, earlier).await,
+            None => pushes.asked(Arc::from(card), held).await,
+        },
         HubEvent::Closed {
             question, reason, ..
         } => pushes.closed(question, reason).await,
@@ -76,7 +83,8 @@ pub enum Reach {
 struct Known {
     /// The last word about a device's alert token, and when.
     alerts: HashMap<DeviceId, (Reach, u64)>,
-    refused: Option<Refused>,
+    /// Where Apple's last word was a refusal of the push itself.
+    refused: HashMap<(DeviceId, TokenKind), Refused>,
 }
 
 /// Apple refuses the pushes themselves.
@@ -107,18 +115,29 @@ impl Health {
             PushNews::TokenUnclear { device, token } => {
                 alert(device, token, Reach::WrongEnvironment);
             }
-            PushNews::Refused { reason } => {
-                known.refused = Some(Refused {
-                    reason,
-                    at_ms: now_ms,
-                });
+            PushNews::Refused {
+                device,
+                token,
+                reason,
+            } => {
+                let at_ms = now_ms;
+                let refused = Refused { reason, at_ms };
+                known.refused.insert((device, token), refused);
+            }
+            PushNews::TakenAgain { device, token } => {
+                known.refused.remove(&(device, token));
             }
         }
     }
 
-    pub(crate) fn refused(&self) -> Option<Refused> {
-        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        known.refused.clone()
+    /// The newest refusal that is still the last word about pushes of its kind to
+    /// one of `devices`.
+    pub(crate) fn refused(&self, devices: &[Device]) -> Option<Refused> {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let paired = |id: &DeviceId| devices.iter().any(|one| &one.device == id);
+        known.refused.retain(|(device, _), _| paired(device));
+        let newest = known.refused.values().max_by_key(|refused| refused.at_ms);
+        newest.cloned()
     }
 
     pub(crate) fn reach(&self, device: &Device) -> Reach {
@@ -152,3 +171,6 @@ pub(super) async fn listen(
         health.heard(news, clock.wall_ms());
     }
 }
+
+#[cfg(test)]
+mod tests;

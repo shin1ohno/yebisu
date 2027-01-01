@@ -22,6 +22,9 @@ const MAX_CHANGES: usize = 8;
 /// has begun, and a reply can be too large to be read.
 const AGAIN: Duration = Duration::from_millis(250);
 const LOST: Duration = Duration::from_secs(5);
+/// How long the goal of a thread may take that this program has joined. Older
+/// servers do not tell it.
+const GOAL: Duration = Duration::from_secs(1);
 
 /// A request as it came.
 #[derive(Debug)]
@@ -36,7 +39,7 @@ enum Joined {
     #[default]
     No,
     Asked(Instant),
-    Yes,
+    Yes(Instant),
 }
 
 #[derive(Debug, Default)]
@@ -127,7 +130,7 @@ impl Threads {
             thread.next_try = Some(Instant::now() + AGAIN);
             return std::mem::take(&mut thread.early);
         };
-        thread.joined = Joined::Yes;
+        thread.joined = Joined::Yes(Instant::now());
         let about = reply.get("thread").unwrap_or(&Value::Null);
         let path = |from: &Value, name: &str| {
             let path = PathBuf::from(from.get(name)?.as_str()?);
@@ -145,8 +148,9 @@ impl Threads {
     /// The thread's goal was told. Returns whether that means that another client
     /// has opened the thread.
     pub(super) fn goal(&mut self, thread: &str) -> bool {
+        // This program joins only what is in here.
         let Some(thread) = self.0.get_mut(thread) else {
-            return false;
+            return true;
         };
         if matches!(thread.joined, Joined::No) || !std::mem::replace(&mut thread.told_goal, true) {
             return false;
@@ -216,12 +220,14 @@ impl Threads {
                     }
                     true
                 }
-                Joined::Yes if !needed => {
+                // Its goal is still to be told for that. Heard later, this would
+                // pass for somebody else who has opened the thread.
+                Joined::Yes(at) if !needed && (thread.told_goal || now >= at + GOAL) => {
                     calls.push((name.clone(), ("thread/unsubscribe", params(None))));
                     false
                 }
                 Joined::No => needed,
-                Joined::Asked(_) | Joined::Yes => true,
+                Joined::Asked(_) | Joined::Yes(_) => true,
             }
         });
         calls
@@ -236,7 +242,7 @@ impl Threads {
     pub(super) fn are_joining(&self) -> bool {
         self.0
             .values()
-            .any(|thread| !matches!(thread.joined, Joined::Yes))
+            .any(|thread| !matches!(thread.joined, Joined::Yes(_)))
     }
 }
 

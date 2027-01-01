@@ -24,11 +24,12 @@ pub use receipts::{REMEMBERED_RECEIPTS, ReceiptKey};
 
 use crate::{
     Error, Result,
+    auth::Age,
     clock::SharedClock,
     origin::{Changes, Input, OriginEvent, OriginHandle, Roster, Screen},
 };
 use answers::{DECISION, Presses};
-use fleet::Fleet;
+use fleet::{Fleet, Now};
 use receipts::Receipts;
 use std::{
     future::Future,
@@ -74,6 +75,8 @@ pub enum HubEvent {
         card: Box<Card>,
         /// How much later than now the devices are to be alerted.
         held: Duration,
+        /// See [`crate::origin::OriginEvent::Asked`].
+        repeats: Option<QuestionId>,
     },
     Closed {
         host: HostId,
@@ -90,6 +93,7 @@ impl HubEvent {
         Self::Asked {
             card: Box::new(card),
             held: Duration::ZERO,
+            repeats: None,
         }
     }
 }
@@ -100,6 +104,8 @@ struct Inner {
     clock: SharedClock,
     record: SharedRecord,
     fleet: Mutex<Fleet>,
+    /// For the limits of linked hosts.
+    age: Mutex<Age>,
     presses: Mutex<Presses>,
     receipts: tokio::sync::Mutex<Receipts>,
     batches: Arc<Semaphore>,
@@ -120,8 +126,8 @@ pub struct Terminal {
 
 impl Terminal {
     /// After an error the keys may have been typed all the same.
-    pub async fn input(self, input: Input) -> Result<()> {
-        within(REPLY, self.origin.input(self.agent, input)).await
+    pub async fn input(self, device: DeviceId, input: Input) -> Result<()> {
+        within(REPLY, self.origin.input(device, self.agent, input)).await
     }
 }
 
@@ -161,6 +167,7 @@ impl Hub {
         let hub = Self(Arc::new(Inner {
             host,
             roster,
+            age: Mutex::new(Age::new(&*clock)),
             clock,
             record,
             fleet: Mutex::new(Fleet::new(host)),
@@ -171,6 +178,14 @@ impl Hub {
             events,
         }));
         (hub, receiver)
+    }
+
+    fn now(&self) -> Now {
+        let clock = &self.0.clock;
+        Now {
+            wall_ms: clock.wall_ms(),
+            age_ms: lock(&self.0.age).now(&**clock),
+        }
     }
 
     pub fn host(&self) -> HostId {
@@ -201,8 +216,8 @@ impl Hub {
         events: mpsc::Receiver<OriginEvent>,
         name: Option<String>,
     ) -> Result<()> {
-        let (host, now_ms) = (handle.host, self.0.clock.wall_ms());
-        let connection = self.change(|fleet| fleet.connect(handle, name, now_ms))?;
+        let (host, now) = (handle.host, self.now());
+        let connection = self.change(|fleet| fleet.connect(handle, name, now))?;
         let hub = self.clone();
         tokio::spawn(async move {
             hub.follow(host, connection, events).await;
@@ -212,8 +227,8 @@ impl Hub {
 
     /// Removes a host for good, when the owner unlinks it. Its questions end.
     pub fn detach(&self, host: &HostId) {
-        let now_ms = self.0.clock.wall_ms();
-        self.change(|fleet| fleet.remove(host, now_ms));
+        let now = self.now();
+        self.change(|fleet| fleet.remove(host, now));
         let hub = self.clone();
         tokio::spawn(async move { hub.tell().await });
     }
@@ -221,25 +236,27 @@ impl Hub {
     /// Keeps a linked host out for a while that wants too much. Its connection
     /// has to end by itself.
     pub(crate) fn put_out(&self, host: &HostId) {
-        lock(&self.0.fleet).put_out(host, self.0.clock.wall_ms());
+        let now = self.now();
+        lock(&self.0.fleet).put_out(host, now);
     }
 
     /// Whether a linked host is kept out at the moment.
     pub(crate) fn is_out(&self, host: &HostId) -> bool {
-        lock(&self.0.fleet).is_out(host, self.0.clock.wall_ms())
+        let now = self.now();
+        lock(&self.0.fleet).is_out(host, now)
     }
 
     async fn follow(&self, host: HostId, connection: u64, mut events: mpsc::Receiver<OriginEvent>) {
         while let Some(event) = events.recv().await {
-            let now_ms = self.0.clock.wall_ms();
-            let applied = self.change(|fleet| fleet.apply(&host, connection, event, now_ms));
+            let now = self.now();
+            let applied = self.change(|fleet| fleet.apply(&host, connection, event, now));
             self.tell().await;
             if applied.is_none() {
                 break;
             }
         }
-        let now_ms = self.0.clock.wall_ms();
-        self.change(|fleet| fleet.disconnect(&host, connection, now_ms));
+        let now = self.now();
+        self.change(|fleet| fleet.disconnect(&host, connection, now));
     }
 
     /// Changes the fleet and lets everybody know who only needs the latest state.
@@ -294,6 +311,17 @@ impl Hub {
             next.now_ms = self.0.clock.wall_ms();
             *current = Arc::new(next);
             true
+        });
+    }
+
+    /// Something that only the replies of some devices show has changed: whoever
+    /// waits for news gets the state once more.
+    pub(crate) fn stir(&self) {
+        self.0.state.send_modify(|current| {
+            let mut next = State::clone(current);
+            next.rev = next.rev.saturating_add(1);
+            next.now_ms = self.0.clock.wall_ms();
+            *current = Arc::new(next);
         });
     }
 

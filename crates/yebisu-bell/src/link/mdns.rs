@@ -3,14 +3,17 @@
 //! whose C library knows no such names. A hub without a tailnet keeps nothing
 //! but this name when its router gives it another address.
 //!
-//! Anybody in the network can answer. The certificate behind the address says
-//! whether it is the hub.
+//! Anybody in the network can answer, also sooner than the hub. So everybody is
+//! heard, and the certificate behind an address says whether it is the hub.
 
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     time::Duration,
 };
-use tokio::{net::UdpSocket, time::timeout};
+use tokio::{
+    net::UdpSocket,
+    time::{Instant, timeout_at},
+};
 
 /// The group that every responder listens to (RFC 6762).
 pub(super) const GROUP: SocketAddr =
@@ -20,7 +23,11 @@ const TRIES: u32 = 2;
 const PATIENCE: Duration = Duration::from_millis(500);
 /// The longest packet a responder may send.
 const MAX_PACKET: usize = 9_000;
+/// Addresses taken from one who answers, and how many of those are heard.
 const MAX_ANSWERS: usize = 8;
+const MAX_SENDERS: usize = 16;
+/// Addresses worth trying in all.
+const MAX_FOUND: usize = 32;
 
 const IPV4: u16 = 1;
 const IPV6: u16 = 28;
@@ -36,26 +43,72 @@ pub(super) async fn look_up(name: &str, group: SocketAddr) -> Vec<IpAddr> {
         return Vec::new();
     };
     let mut packet = vec![0; MAX_PACKET];
+    let mut heard = Heard::default();
     for _ in 0..TRIES {
         if socket.send_to(&question, group).await.is_err() {
-            return Vec::new();
+            break;
         }
-        let heard = timeout(PATIENCE, async {
-            loop {
-                let Ok((length, _)) = socket.recv_from(&mut packet).await else {
-                    return Vec::new();
-                };
-                let found = answers(&packet[..length], name).unwrap_or_default();
-                if !found.is_empty() {
-                    return found;
-                }
-            }
-        });
-        if let Ok(found) = heard.await {
-            return found;
+        let end = Instant::now() + PATIENCE;
+        // Somebody who never stops must not keep this from ending.
+        while Instant::now() < end
+            && let Ok(Ok((length, from))) = timeout_at(end, socket.recv_from(&mut packet)).await
+        {
+            heard.take(
+                from.ip(),
+                answers(&packet[..length], name).unwrap_or_default(),
+            );
+        }
+        if !heard.0.is_empty() {
+            break;
         }
     }
-    Vec::new()
+    heard.in_turn()
+}
+
+/// Who answered, and with which addresses. Nobody can take the places of others.
+#[derive(Default)]
+struct Heard(Vec<(IpAddr, Vec<IpAddr>)>);
+
+impl Heard {
+    fn take(&mut self, sender: IpAddr, found: Vec<IpAddr>) {
+        if found.is_empty() {
+            return;
+        }
+        let known = self.0.iter().position(|(from, _)| *from == sender);
+        let at = known.unwrap_or_else(|| {
+            if self.0.len() < MAX_SENDERS {
+                self.0.push((sender, Vec::new()));
+            }
+            self.0.len() - 1
+        });
+        let Some((_, all)) = self.0.get_mut(at).filter(|(from, _)| *from == sender) else {
+            return;
+        };
+        for address in found {
+            if all.len() < MAX_ANSWERS && !all.contains(&address) {
+                all.push(address);
+            }
+        }
+    }
+
+    /// One address of everybody, then the second ones. A hub answers for itself,
+    /// so the address that an answer came from is the best of it.
+    fn in_turn(mut self) -> Vec<IpAddr> {
+        for (sender, all) in &mut self.0 {
+            all.sort_by_key(|address| address != sender);
+        }
+        let rounds = (0..MAX_ANSWERS).flat_map(|round| {
+            let nth = self.0.iter().filter_map(move |(_, all)| all.get(round));
+            nth.copied()
+        });
+        let mut found = Vec::new();
+        for address in rounds {
+            if found.len() < MAX_FOUND && !found.contains(&address) {
+                found.push(address);
+            }
+        }
+        found
+    }
 }
 
 /// Asks for both kinds of addresses. `None` for what is no such name.

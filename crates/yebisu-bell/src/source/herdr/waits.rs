@@ -350,6 +350,7 @@ impl Waits {
             lifetime_ms: self.timing.lifetime_ms,
             // Neither server says when its terminal was used last.
             attended: false,
+            repeats: None,
         })
     }
 }

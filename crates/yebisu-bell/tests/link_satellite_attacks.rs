@@ -17,6 +17,7 @@ use link_support::{
 };
 use p256::ecdsa::SigningKey;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 use yebisu_bell_core::{
     card::Card,
@@ -269,6 +270,43 @@ fn made_up(card: &Card, key: &SigningKey, number: u8, host_name: &str) -> Card {
     card.host_name = host_name.to_owned();
     card.digest = card.compute_digest();
     card
+}
+
+/// Every open app asks again and again which devices a host does not accept yet.
+/// The hub answers from what it knows: no host hears of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn asking_who_waits_goes_over_no_link() {
+    let attacker = Attacker::new().await;
+    let mine = key(9, 9);
+    let join = |hello: &Value| {
+        let mut proof = proof(&mine, hello);
+        proof["join"] = json!(URL_SAFE_NO_PAD.encode(attacker.token));
+        proof
+    };
+    assert_eq!(attacker.tries(join).await, Ok(()));
+    let mut raw = attacker.link(&mine).await;
+    raw.say(&snapshot(&json!([]))).await.unwrap();
+    let tablet = link_support::paired(&attacker.fleet.hub, 2).await;
+    let refuses = json!({ "refuses": [tablet.device] });
+    raw.say(&refuses).await.unwrap();
+    let phone = &attacker.fleet.phone;
+    let waiting = || async {
+        let reply = phone.client.get("/v1/endorsements", &phone.token).await;
+        reply.ok()["devices"].as_array().unwrap().clone()
+    };
+    let began = Instant::now();
+    while waiting().await.is_empty() {
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+    let quiet = Duration::from_millis(700);
+    while tokio::time::timeout(quiet, raw.hear()).await.is_ok() {}
+    raw.say(&json!("alive")).await.unwrap();
+    for _ in 0..200 {
+        assert_eq!(waiting().await[0]["device"], json!(tablet.device));
+    }
+    while let Ok(heard) = tokio::time::timeout(quiet, raw.hear()).await {
+        assert_eq!(heard.unwrap()["say"], "alive");
+    }
 }
 
 /// The owner knows whose question it is by the host's name.

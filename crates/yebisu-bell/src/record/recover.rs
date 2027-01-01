@@ -38,6 +38,13 @@ pub struct Copied {
     pub proved: bool,
 }
 
+/// The last line about one device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Paired,
+    Revoked,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Recovered {
     /// Oldest first.
@@ -56,6 +63,9 @@ pub struct Recovered {
     /// The newest lines about this host's own questions, oldest first. A
     /// satellite brings its hub those that are missing there.
     pub lines: Vec<Line>,
+    /// The devices of these weeks. An identifier is used once, so one that was
+    /// revoked never comes back.
+    pub devices: HashMap<DeviceId, Standing>,
 }
 
 #[derive(Default)]
@@ -77,6 +87,7 @@ pub(super) struct Recovery {
     receipts: VecDeque<ReceiptKey>,
     asked: Asked,
     lines: VecDeque<Line>,
+    devices: HashMap<DeviceId, Standing>,
 }
 
 /// Questions and their hosts, oldest first.
@@ -125,6 +136,13 @@ impl Recovery {
         }
         match &line.event {
             Event::Start { host, .. } => self.home(*host),
+            Event::DevicePaired { device, .. } => {
+                // It can come after that of a removal at the same moment.
+                self.devices.entry(*device).or_insert(Standing::Paired);
+            }
+            Event::DeviceRevoked { device } => {
+                self.devices.insert(*device, Standing::Revoked);
+            }
             Event::Wait { question, host, .. } => {
                 let open = Unfinished {
                     host: Some(*host),
@@ -290,6 +308,7 @@ impl Recovery {
             receipts: self.receipts.into(),
             copied,
             lines,
+            devices: self.devices,
         }
     }
 }

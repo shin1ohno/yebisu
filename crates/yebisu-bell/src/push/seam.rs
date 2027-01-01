@@ -6,7 +6,7 @@ use yebisu_bell_core::{
     card::Card,
     desk::Closed,
     fleet::{Counts, Host},
-    id::{HostId, PushId},
+    id::{HostId, PushId, QuestionId},
     record::Event,
     trust::PublicKey,
 };
@@ -40,7 +40,8 @@ pub enum ActivityStep {
     Start,
     /// Never carries an alert.
     Update,
-    /// Removes the activity at once, because a new one follows.
+    /// Removes the activity at once, because a new one follows or the device is
+    /// gone.
     End,
 }
 
@@ -108,10 +109,15 @@ pub struct ActivityView {
 /// Builds finished pushes, sealed to the device, with their headers. Called on
 /// an async task, so no IO. Errors must not quote the card.
 pub trait PushBodies: Send + Sync + 'static {
-    fn ask(&self, to: &Addressed<'_>, card: &Card) -> Result<Push>;
+    /// Not `loud` when the device was alerted for the same question before.
+    fn ask(&self, to: &Addressed<'_>, card: &Card, loud: bool) -> Result<Push>;
 
     /// Replaces the notice of `card`, so with the same collapse identifier.
     fn gone(&self, to: &Addressed<'_>, card: &Card, reason: Closed) -> Result<Push>;
+
+    /// Takes the place of the notice of `question` on a device that was removed.
+    /// It must not say anything.
+    fn farewell(&self, to: &Addressed<'_>, question: QuestionId, expires_ms: u64) -> Result<Push>;
 
     /// `urgent` when a question opened or closed. Apple counts urgent pushes.
     fn activity(

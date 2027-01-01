@@ -57,6 +57,7 @@ jobs:
           bell=target/$TARGET/release/yebisu-bell
           target/release/yebisu-bell-trial run --bell "$bell"
           target/release/yebisu-bell-trial generate --seed "$GITHUB_RUN_ID" --count 100 --bell "$bell"
+          target/release/yebisu-bell-trial generate --seed "$GITHUB_RUN_ID" --count 100 --wide --bell "$bell"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: program-${{ matrix.target }}
@@ -97,6 +98,7 @@ jobs:
           bell=target/$TARGET/release/yebisu-bell
           target/release/yebisu-bell-trial run --bell "$bell"
           target/release/yebisu-bell-trial generate --seed "$GITHUB_RUN_ID" --count 100 --bell "$bell"
+          target/release/yebisu-bell-trial generate --seed "$GITHUB_RUN_ID" --count 100 --wide --bell "$bell"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: program-aarch64-apple-darwin

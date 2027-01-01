@@ -29,6 +29,8 @@ pub const CASES: &[(&str, &str)] = cases![
     "dangerous",
     "deceptive-text",
     "deny",
+    "equal-calls-while-cut",
+    "equal-open-calls",
     "evidence",
     "expired-token",
     "expiry",

@@ -1,6 +1,6 @@
 //! An adapter that knows just enough: `tool_input.command` is the question,
 //! `c1` allows, `c2` denies, `bad` has no expression, `long:N` allows with an
-//! echo of N bytes.
+//! echo of N bytes. `removed:c1` comes from a device that was removed since.
 
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -13,9 +13,12 @@ use yebisu_bell_core::{
     ask::Ask,
     card::{Choice, Effect, Kind, Part, Reply},
     desk::{Commit, HandOver},
-    id::{DeviceId, QuestionId, RequestId},
+    id::{QuestionId, RequestId},
     trust::Level,
 };
+
+#[path = "../support/rights.rs"]
+mod rights;
 
 pub struct Fake;
 
@@ -89,9 +92,13 @@ fn line(commit: &Commit) -> Option<String> {
 
 pub fn hand_off(choice: &str) -> (HandOff, oneshot::Receiver<HandOver>) {
     let (done, result) = oneshot::channel();
+    let (choice, right) = match choice.strip_prefix("removed:") {
+        Some(choice) => (choice, rights::removed()),
+        None => (choice, rights::lasting()),
+    };
     let commit = Commit {
         question: QuestionId::from_bytes([1; 16]),
-        device: DeviceId::from_bytes([2; 16]),
+        device: rights::DEVICE,
         request: RequestId::from_bytes([3; 16]),
         level: Level::Unlocked,
         answers: vec![PartAnswer {
@@ -100,5 +107,10 @@ pub fn hand_off(choice: &str) -> (HandOff, oneshot::Receiver<HandOver>) {
         }],
         reply: None,
     };
-    (HandOff { commit, done }, result)
+    let hand_off = HandOff {
+        commit,
+        right,
+        done,
+    };
+    (hand_off, result)
 }

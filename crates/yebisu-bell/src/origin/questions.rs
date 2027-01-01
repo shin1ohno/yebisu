@@ -71,6 +71,8 @@ struct Started {
 pub(super) struct Questions {
     live: Vec<Live>,
     ended: VecDeque<Ended>,
+    /// What the ended ones were asked as. A source can ask again hours later.
+    names: VecDeque<(EpisodeOf, QuestionId)>,
     started: VecDeque<Started>,
 }
 
@@ -116,7 +118,18 @@ impl Questions {
         while self.ended.len() > MAX_ENDED {
             self.ended.pop_front();
         }
+        self.names.push_back((live.episode, *question));
+        if self.names.len() > MAX_ENDED {
+            self.names.pop_front();
+        }
         Some(live)
+    }
+
+    /// The question as which an episode that has ended was asked.
+    pub(super) fn asked_as(&self, episode: EpisodeOf) -> Option<QuestionId> {
+        let mut names = self.names.iter();
+        let found = names.find(|(known, _)| *known == episode)?;
+        Some(found.1)
     }
 
     /// The ended question of an episode, once: an agent resumes only once.

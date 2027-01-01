@@ -36,7 +36,9 @@ public struct Offers: Hashable, Sendable {
     public let note: Note?
 
     public static func of(_ card: Card, on surface: Surface) -> Self {
-        guard card.isAnswerable else { return Self(buttons: [.open], form: false, note: .terminalOnly) }
+        guard card.isAnswerable else {
+            return Self(buttons: [.open], form: false, note: card.isHostNotice ? nil : .terminalOnly)
+        }
         switch surface {
         case .notice, .activity: return quick(card, reply: surface == .notice, most: surface == .notice ? 4 : 3)
         case .watchApp: return full(card, most: .unlocked, open: true)

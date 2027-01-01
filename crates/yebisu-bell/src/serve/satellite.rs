@@ -170,11 +170,20 @@ impl Outpost {
             devices.retain(wanted);
             devices
         };
+        // Each borrow ends with its own line. In the expression below it would last
+        // to the end, and whoever changes the membership waits for the name while
+        // `devices` waits for the membership: this host would never move again.
+        let name = self.membership.name().borrow().clone();
+        let hub = self.hub.borrow().clone();
+        let (open, agents) = {
+            let local = self.local.borrow();
+            (local.cards.len(), local.agents)
+        };
         Status {
             v: 1,
             running: true,
             version: self.config.version(),
-            name: self.membership.name().borrow().clone(),
+            name,
             host: self.identity.host(),
             trial: self.config.trial.is_some(),
             started_ms: self.started_ms,
@@ -188,12 +197,14 @@ impl Outpost {
             push_key: PushKey::AtHub,
             push_refused: None,
             devices: Vec::new(),
-            open: self.local.borrow().cards.len(),
-            agents: self.local.borrow().agents,
+            unfinished: Vec::new(),
+            left_out: Vec::new(),
+            open,
+            agents,
             links: Vec::new(),
             unaccepted: devices(|device| !device.accepted),
             to_check: devices(|device| device.by_revoked),
-            hub: Some(self.hub.borrow().clone()),
+            hub: Some(hub),
         }
     }
 

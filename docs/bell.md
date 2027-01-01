@@ -77,7 +77,7 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 
 | Threat | What stops it | What remains |
 |---|---|---|
-| Lost or stolen phone, locked | allowing needs an unlocked device; dangerous calls need Face ID in the app | it can deny, and pick options of an agent's own question; `yebisu-bell revoke` ends its rights and those of the watches it enrolled |
+| Lost or stolen phone, locked | allowing needs an unlocked device; dangerous calls need Face ID in the app | it can deny, and pick options of an agent's own question; `yebisu-bell revoke` ends its rights and those of the watches it enrolled, but what it already has stays on it ([Removing a device](#removing-a-device)) |
 | Somebody between phone and hub while pairing | the code pins the hub's certificate authority; the six digits cover all keys and are typed at the hub | none known |
 | Stranger who reaches the hub's port | nothing about agents is told without a session, and nothing is done without a signature; tries per address are limited; refused envelopes are counted, not recorded; a full server ends connections of strangers first, and one device keeps 16 at most and none once it is revoked | from behind the owner's own address it can use up that address's connections |
 | Forged push | it does not open with the device's key, or its digest is wrong; the cover shows no text and no buttons | an attacker with the APNs key and a device token can make a cover appear |
@@ -88,7 +88,7 @@ Question text is sealed to each device's key before it leaves the hub for Apple.
 | Dangerous call that no rule recognises | rules raise the need for what they know and for what they cannot read | they help against slips and are no security boundary; a script file is not opened |
 | A key pressed at the terminal just after a device answered | nothing: it reaches the agent's next question, as it does without yebisu-bell whenever a question changes under a person's hands | glance at the terminal before typing when a phone may have answered |
 | Another program of the same user on a host | nothing: it can already type into every terminal of that user | use a separate user for agents you do not trust |
-| Compromised hub | satellites check each signature themselves, against the devices the owner accepted on that host or let in with a known device's Face ID; it cannot add one, bring a revoked one back, or type into their terminals | it can list a key of its own as "iPad" and hope that the owner vouches for it without comparing the sixteen digits; it can hide questions, see their text and terminals, hold back a genuine answer and deliver it later while the question is still open, and keep quiet about a revoked device; `yebisu-bell unlink` on the satellite ends all of it |
+| Compromised hub | satellites check each signature themselves, against the devices the owner accepted on that host or let in with a known device's Face ID; it cannot add one, bring one back on a host where that one had counted, or type into their terminals | it can list a key of its own as "iPad" and hope that the owner vouches for it without comparing the sixteen digits; it can hide questions, see their text and terminals, hold back a genuine answer and deliver it later while the question is still open, and keep quiet about a revoked device, which then still gets in at a host that joined later or was away if a trusted one had vouched for it; `yebisu-bell unlink` on the satellite ends all of it |
 | Compromised satellite | it speaks for itself only, under the name it joined with; how much it may ask and write is limited, and it cannot push others out of what the devices see | it can show made-up questions of its own, and it sees the public keys of the devices |
 | Somebody sees a join code | it works once, for ten minutes, and `link new` names who used it | whoever is faster joins as a host; `yebisu-bell unlink HOST` |
 
@@ -106,12 +106,13 @@ Files, in `$YEBISU_BELL_STATE`, else `$XDG_STATE_HOME/yebisu-bell`, else
 | `identity.key` | this origin's P-256 key; its public half is the host identifier |
 | `tls/` | the hub's own certificate authority and certificates |
 | `devices.json` | paired devices: public keys, push tokens, times |
+| `removed.json` | identifiers of every device that was removed |
 | `links.json` | the hosts that joined this hub |
 | `link.json` | on a satellite: its hub, and the devices it accepts |
 | `apns/AuthKey.p8` | the owner's push key, only on the hub |
 | `apns/config.json` | `{"key_id":"ABC1234567","team_id":"ABC1234567","topic":"com.shin1ohno.yebisu.phone"}` |
 | `record/*.jsonl` | the host record; never question text |
-| `codex-seats.json` | which Codex programs were there when an open question was asked |
+| `codex-seats.json` | which Codex programs show each thread and were there when an open question was asked |
 | `bell.sock`, `control.sock` | private sockets for hooks and for the commands below |
 
 ```toml
@@ -155,9 +156,9 @@ the sandbox. What they cannot read counts as risky, too.
 | `yebisu-bell service install`, `uninstall` | systemd user unit or launch agent |
 | `yebisu-bell hooks install`, `uninstall`, `status` | the entries in Claude Code's user settings |
 | `yebisu-bell pair` | show the QR code, then take the six digits that the device shows |
-| `yebisu-bell devices`, `revoke DEVICE` | list, remove |
+| `yebisu-bell devices`, `revoke DEVICE` | list, [remove](#removing-a-device). `revoke` ends with 1 when the removal is not on disk yet or a connected host has not confirmed it |
 | `yebisu-bell link new`, `links`, `unlink HOST` | on the hub: let another host join, list, take out |
-| `yebisu-bell join CODE`, `unlink` | on the other host: join the hub, forget it |
+| `yebisu-bell join -`, `unlink` | on the other host: join the hub with the code on the standard input, forget it |
 | `yebisu-bell devices accept DEVICE` | on a joined host: a device that was paired after it joined may answer here too. `DEVICE`: its sixteen digits, identifier or name |
 | `yebisu-bell apns check` | ask Apple whether the key, team and topic are accepted |
 | `yebisu-bell ask-test` | a harmless question through the whole path; the report leaves it out |
@@ -176,12 +177,38 @@ change so that this program cannot read it any more, `yebisu-bell status` says s
 and ends with 1. Until this program is updated, Claude Code and Codex are still
 asked for; other agents are silent, and no terminal opens in the app.
 
+### Removing a device
+
+`yebisu-bell revoke DEVICE` on the hub. From then on the device gets nothing new and no new answer of it counts; its
+watches go with it. That is also true of an answer that was accepted before and waits for a slow disk, and of text
+and keys that wait for a slow terminal: a long list of keys stops in the middle. What the command cannot do:
+
+| What remains | What to do |
+|---|---|
+| What the device already received stays readable on it: opened questions, diffs, terminals, notices, the widget and the Live Activity. The app deletes its questions and its keys as soon as the hub has told it that it was removed, which needs a connection to the hub and an app that nobody changed | erase the phone with Apple's "Find My" |
+| A question that waits at Apple for a phone without network. The hub replaces each that it sent in this run by an empty notice, and ends the Live Activity. That is tried once, for about 10 seconds; it does not reach questions from before the hub's last restart, and without a way to Apple nothing is replaced | the same |
+| An answer or typed keys that an agent, its terminal server or another host already had. The command waits up to 5 seconds until nothing of the device is under way, and the other hosts confirm the removal only then. If something does not end in time, it says `NOT OVER on this host` or `NOT CONFIRMED by HOST` and ends with 1, and that may still arrive | look at the agents of the hosts that it names |
+| The same at a host that had just lost its connection to the hub, which the command names under `Not connected`, and at a terminal server or agent that stood still for over ten minutes and then goes on: the command no longer waits for what such a one was given | the same |
+| A watch goes on showing the notices of its iPhone, because iOS mirrors them, and a button pressed there counts as the iPhone's. The watch app itself shows nothing any more after its next contact with the iPhone | unpair the watch in Apple's Watch app, or revoke the iPhone as well |
+| Devices for which the removed one had vouched stay on the joined hosts; `yebisu-bell status` there names them | revoke them, or accept them there by hand |
+
+**When the disk is full**, the command says that the device is revoked until the next restart only. Make room and run it
+again; the program also tries by itself every 3 seconds. `yebisu-bell status` names the device and ends with 1 until the
+removal is on disk.
+
+**After restoring the hub's files from a backup**, run `yebisu-bell devices` and revoke lost devices again. An old
+`devices.json` alone brings nobody back, because `removed.json` and the host record know better, and `status` says whom
+they left out. When all files come from the backup, the hub itself knows nothing of a later removal. Joined hosts that had
+heard of it still refuse the device; the hub's own agents do not.
+
 ### Another host
 
-1. On the hub: `yebisu-bell link new`. It shows a command with a code and waits.
-2. On the other host: run that command. It names the devices that may answer for
-   this host from now on; if one is not yours, run `yebisu-bell unlink`. Without a `config.toml` it also writes
-   `role = "satellite"`.
+1. On the hub: `yebisu-bell link new`. It shows a code and waits.
+2. On the other host: `yebisu-bell join -`, then paste the code and press Enter. It
+   names the devices that may answer for this host from now on; if one is not yours,
+   run `yebisu-bell unlink`. Without a `config.toml` it also writes `role = "satellite"`.
+   `yebisu-bell join CODE` does the same, but every user of that host can read the
+   arguments of a program, and whoever is faster joins with the code.
 3. There: `yebisu-bell service install` and `yebisu-bell hooks install`, then
    `yebisu-bell ask-test`.
 
@@ -214,8 +241,8 @@ On macOS a launch agent may need "Local Network" in the privacy settings before
 it can dial an address of the LAN. This was not tried yet.
 
 The app shows a satellite's terminals and does not type into them. Only the hub
-sees who is typing, so whoever has the hub could run anything here. To allow it
-all the same, add this to the satellite's `config.toml`:
+sees who is typing, so whoever has the hub could run anything here in the name of
+a device that this host accepts. To allow it all the same, add this to the satellite's `config.toml`:
 
 ```toml
 [link]

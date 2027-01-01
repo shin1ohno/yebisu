@@ -239,7 +239,7 @@ async fn a_terminal_is_opened_by_the_identifier_of_its_agent() {
         &rig.origin.screen("w1:p1".to_owned(), None, 0).await
     ));
     let keys = |keys: &[&str]| Input::Keys(keys.iter().map(|&key| key.to_owned()).collect());
-    let refused = rig.origin.input(closed, keys(&["y"])).await;
+    let refused = rig.origin.input(rig.phone.id, closed, keys(&["y"])).await;
     assert!(matches!(refused, Err(Error::Unsupported(_))));
 
     // Presses arrive in their order, however quickly they come.
@@ -247,7 +247,7 @@ async fn a_terminal_is_opened_by_the_identifier_of_its_agent() {
     for number in 0..40 {
         let request = rig
             .origin
-            .input(open.clone(), Input::Text(number.to_string()));
+            .input(rig.phone.id, open.clone(), Input::Text(number.to_string()));
         typing.push(Box::pin(request));
     }
     for request in &mut typing {
@@ -280,7 +280,10 @@ async fn a_terminal_is_opened_by_the_identifier_of_its_agent() {
         Input::Text("\u{1b}[2J".to_owned()),
         Input::Text("x".repeat(4_097)),
     ] {
-        let refused = rig.origin.input(open.clone(), bad.clone()).await;
+        let refused = rig
+            .origin
+            .input(rig.phone.id, open.clone(), bad.clone())
+            .await;
         assert!(matches!(refused, Err(Error::Unsupported(_))), "{bad:?}");
     }
     assert_eq!(rig.terminals.typed.lock().unwrap().len(), 40);

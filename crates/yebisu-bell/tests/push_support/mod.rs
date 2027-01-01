@@ -40,16 +40,32 @@ pub struct OpenBodies {
 }
 
 impl PushBodies for OpenBodies {
-    fn ask(&self, to: &Addressed<'_>, card: &Card) -> Result<Push> {
+    fn ask(&self, to: &Addressed<'_>, card: &Card, loud: bool) -> Result<Push> {
         if self.broken.contains(&card.question) {
             return Err(Error::Unsupported("test"));
         }
-        Ok(alert(to, "ask", card, &card.title))
+        let kind = if loud { "ask" } else { "ask_again" };
+        Ok(alert(to, kind, card, &card.title))
     }
 
     fn gone(&self, to: &Addressed<'_>, card: &Card, reason: Closed) -> Result<Push> {
         let reason = serde_json::to_string(&reason).unwrap();
         Ok(alert(to, "gone", card, &reason))
+    }
+
+    fn farewell(&self, to: &Addressed<'_>, question: QuestionId, expires_ms: u64) -> Result<Push> {
+        let body = json!({
+            "type": "farewell", "seq": to.seq, "push": to.push, "question": question,
+            "open": to.open,
+        });
+        Ok(Push {
+            id: to.push,
+            body: serde_json::to_vec(&body).unwrap(),
+            push_type: PushType::Alert,
+            priority: Priority::Now,
+            collapse_id: Some(question.to_string()),
+            expires_s: expires_ms / 1_000,
+        })
     }
 
     fn activity(

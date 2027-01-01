@@ -9,7 +9,7 @@ use super::{
     terminal::Place,
 };
 use crate::{
-    random,
+    OWN_NOTICE, random,
     record::Disk,
     source::{Episode, SourceName},
 };
@@ -22,8 +22,6 @@ use yebisu_bell_core::{
     report::TEST_SOURCE,
 };
 
-/// The agent's name on a notice of this program.
-const SELF: &str = "yebisu-bell";
 const LOW: &str = "このホストのディスクに空きがありません。質問を届けられるのはあと少しの間だけです。\
                    空きを作ってください。";
 const FAILING: &str = "このホストは記録を書けないため、新しい質問を届けられません。\
@@ -77,10 +75,10 @@ impl Owner {
         let (now, wall) = (self.now(), self.clock.wall_ms());
         let name = self.name.borrow().clone();
         let ask = Ask {
-            agent: SELF.to_owned(),
+            agent: OWN_NOTICE.to_owned(),
             place: String::new(),
             kind: Kind::Text,
-            title: SELF.to_owned(),
+            title: OWN_NOTICE.to_owned(),
             body: text.to_owned(),
             parts: Vec::new(),
             reply: Reply::None,

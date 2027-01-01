@@ -12,7 +12,7 @@ public actor HubSession {
     /// For every answer.
     public nonisolated let answers: AnswerDesk
 
-    private let feed: HubFeed
+    let feed: HubFeed
     private let stores: BellStores
     private let keys: @Sendable () -> [any SealKey]
     private let pace: Pace
@@ -110,6 +110,8 @@ public actor HubSession {
     }
 
     public var snapshot: HubFeed.Snapshot { newest }
+
+    var wallMs: UInt64 { pace.wallMs() }
 
     /// The app came to the front: poll until `deactivate`.
     public func activate() async {

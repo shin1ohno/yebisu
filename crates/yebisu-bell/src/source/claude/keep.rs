@@ -91,6 +91,9 @@ impl Open {
             seen_mono_ms: kept.seen_mono_ms,
             lifetime_ms,
             attended: kept.attended,
+            // What a subagent asks again is asked at its terminal, where somebody
+            // is; the push side knows such a one without a word.
+            repeats: None,
         };
         shared.context.events.send(asked).await.ok()?;
         if let Some(folder) = kept.folder.clone() {
@@ -134,6 +137,11 @@ impl Open {
         view
     }
 
+    /// Whether `view` shows that nobody is being asked this question any more.
+    pub(super) fn is_over(&self, view: &View) -> bool {
+        self.watch.closed(view) || self.page.takes(view.settled_ones())
+    }
+
     /// Waits until the agent shows that nobody is being asked any more, or is
     /// no longer there itself.
     async fn over(&mut self) -> Closed {
@@ -164,7 +172,7 @@ impl Open {
                 sleep(SURE).await;
                 view = self.look().await;
             }
-            if self.watch.closed(&view) {
+            if self.is_over(&view) {
                 return Closed::AnsweredAtTerminal;
             }
             if view.gone {
@@ -232,17 +240,22 @@ pub(super) async fn held(
                 hand_to_terminal(open, ask, seen_mono_ms).await;
             }
         }
-        End::Answer(HandOff { commit, done }) => {
+        End::Answer(HandOff {
+            commit,
+            right,
+            done,
+        }) => {
             let until = Instant::now() + answer::RESULT;
             // It can repeat a question that is megabytes long.
             let line = spawn_blocking(move || {
                 let line = answering(&commit).filter(|line| hook::is_decision(line))?;
-                Some((Wanted::of(&line)?, line))
+                let wanted = Wanted::of(&line)?;
+                Some((line, wanted))
             });
             let line = line.await.ok().flatten();
-            let wanted = line.as_ref().map(|(wanted, _)| *wanted);
+            let wanted = line.as_ref().map(|(_, wanted)| *wanted);
             let result = match line {
-                Some((wanted, line)) => open.give(&mut client, line, wanted, until).await,
+                Some(answer) => open.give(&mut client, answer, &right, until).await,
                 // The agent never got it, and the dialog is still open. There
                 // is no outcome of its own for that; unknown makes a person look.
                 None => HandOver::Unknown,

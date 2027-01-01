@@ -113,6 +113,7 @@ impl Tester<'_> {
             seen_mono_ms: asked_mono_ms,
             lifetime_ms: LIFETIME_MS,
             attended: false,
+            repeats: None,
         };
         let stopped = |_| Error::Stopped("the origin");
         self.sources.send(event).await.map_err(stopped)?;
@@ -135,7 +136,7 @@ impl Tester<'_> {
         hub: Option<String>,
     ) -> Result<Told> {
         let answered = match asked.answer.await {
-            Ok(hand_off) => {
+            Ok(hand_off) if hand_off.right.holds() => {
                 let commit = &hand_off.commit;
                 let pressed = commit.answers.first().and_then(|part| part.choices.first());
                 let answered = Answered {
@@ -155,8 +156,9 @@ impl Tester<'_> {
                     .await;
                 Some(answered)
             }
-            // The origin let go of it: it expired, or the program ends.
-            Err(_) => None,
+            // The origin let go of it: it expired, or the program ends. Or the
+            // device was removed right after its press.
+            Ok(_) | Err(_) => None,
         };
         tokio::time::sleep(RECEIPTS).await;
         let (state, question) = (self.state.clone(), asked.question);

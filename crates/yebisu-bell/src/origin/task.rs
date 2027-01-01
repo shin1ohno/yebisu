@@ -3,7 +3,7 @@
 //! and changes run beside it (docs/bell-contract.md, "How the origin decides").
 
 use super::{
-    OriginEvent, OriginHandle, OriginRequest, Roster,
+    NO_RIGHT, OriginEvent, OriginHandle, OriginRequest, Roster,
     admit::{Admitted, admit},
     agents::{Agents, Asking},
     answers::Presses,
@@ -21,7 +21,7 @@ use crate::{
     clock::SharedClock,
     random,
     record::{RecordHandle, Recovered},
-    source::{AgentKey, Channel, Episode, SourceEvent, SourceName},
+    source::{Acts, AgentKey, Channel, Episode, Right, SourceEvent, SourceName},
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
@@ -124,6 +124,7 @@ pub fn spawn(
         age: Age::new(&*parts.clock),
         clock: parts.clock,
         roster: parts.roster,
+        acts: handle.acts.clone(),
         lifetime_ms: millis(parts.lifetime),
         hold_ms: millis(parts.hold),
         limits: parts.limits,
@@ -154,6 +155,7 @@ pub(super) struct Owner {
     /// says when it ends, and the devices go by that.
     age: Age,
     pub(super) roster: Roster,
+    pub(super) acts: Acts,
     pub(super) lifetime_ms: u64,
     hold_ms: u64,
     pub(super) limits: Limits,
@@ -190,6 +192,7 @@ struct Asked {
     seen_mono_ms: u64,
     lifetime_ms: u64,
     attended: bool,
+    repeats: Option<Episode>,
 }
 
 impl Owner {
@@ -299,6 +302,7 @@ impl Owner {
                 seen_mono_ms,
                 lifetime_ms,
                 attended,
+                repeats,
             } => {
                 let asked = Asked {
                     source,
@@ -309,6 +313,7 @@ impl Owner {
                     seen_mono_ms,
                     lifetime_ms,
                     attended,
+                    repeats,
                 };
                 self.asked(asked).await;
             }
@@ -450,7 +455,13 @@ impl Owner {
             abandoned: false,
         });
         let card = Box::new(card);
-        self.outbox.send(OriginEvent::Asked { card, held_ms });
+        let repeats = asked.repeats;
+        let repeats = repeats.and_then(|earlier| self.questions.asked_as((asked.source, earlier)));
+        self.outbox.send(OriginEvent::Asked {
+            card,
+            held_ms,
+            repeats,
+        });
         self.merge_agents();
     }
 
@@ -655,11 +666,12 @@ impl Owner {
         match request {
             OriginRequest::Answer { answer, reply } => self.answer(*answer, turn, reply).await,
             OriginRequest::Input {
+                device,
                 agent,
                 input,
                 reply,
-            } => match self.terminal(&agent) {
-                Ok(agent) => self.relay.input(agent, input, turn, reply),
+            } => match self.typist(device, &agent) {
+                Ok((right, agent)) => self.relay.input(agent, input, right, turn, reply),
                 Err(error) => {
                     let _ = reply.send(Err(error));
                 }
@@ -694,6 +706,12 @@ impl Owner {
                 }
             },
         }
+    }
+
+    /// The right of `device` to type, and where.
+    fn typist(&self, device: DeviceId, agent: &str) -> Result<(Right, AgentKey)> {
+        let right = Right::of(&self.roster, &self.acts, device).ok_or(NO_RIGHT)?;
+        Ok((right, self.terminal(agent)?))
     }
 
     fn terminal(&self, id: &str) -> Result<AgentKey> {

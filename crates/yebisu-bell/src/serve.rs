@@ -11,6 +11,7 @@
 //! - `engine`: that, the hub and the push side;
 //! - `satellite`: the program of a host that has its hub elsewhere;
 //! - `announce`: from the hub to the push side, and what Apple says back;
+//! - `removal`: ending the rights of a device;
 //! - `ask_test`: the harmless question of `yebisu-bell ask-test`;
 //! - `status`: what the program says about itself.
 
@@ -18,6 +19,7 @@ mod announce;
 mod ask_test;
 mod engine;
 mod home;
+mod removal;
 mod satellite;
 mod status;
 
@@ -38,12 +40,12 @@ use crate::{
     herdr::directory::Directory,
     http::{self, Server},
     hub::Hub,
-    link::{Book, JoinCode},
+    link::{Book, Door, JoinCode},
     origin::signs::Signs,
     paths::StateDir,
     random,
     record::{self, RecordHandle, Recovered},
-    source::SourceEvent,
+    source::{Acts, SourceEvent},
 };
 use announce::Health;
 use ask_test::{Asked, Tester};
@@ -72,7 +74,7 @@ impl Opened {
         let clock = SystemClock::shared();
         let (record, recovered) = record::open(&state, clock.clone(), random::epoch()?)?;
         let identity = Identity::load_or_create(&state)?;
-        let devices = Arc::new(Devices::load(state.path())?);
+        let devices = Arc::new(Devices::load_with(state.path(), &recovered.devices)?);
         let book = Arc::new(Book::load(&state, clock.clone())?);
         let (key, sender) = push_key(&state, &config);
         Ok(Self {
@@ -155,6 +157,7 @@ pub(crate) struct Program {
     pub(crate) hub: Hub,
     pub(crate) book: Arc<Book>,
     pub(crate) server: Server,
+    door: Door,
     pub(crate) sources: mpsc::Sender<SourceEvent>,
     signs: Arc<Signs>,
     /// The terminal servers of this host.
@@ -162,6 +165,8 @@ pub(crate) struct Program {
     pub(crate) sender: Option<Arc<Sender>>,
     key: PushKey,
     health: Arc<Health>,
+    /// What is being done at this host's agents for the devices.
+    acts: Acts,
     started_ms: u64,
 }
 
@@ -310,12 +315,14 @@ async fn serve(
         hub: engine.hub.clone(),
         book: opened.book,
         server,
+        door: engine.door.clone(),
         sources: engine.home.sources.clone(),
         signs: engine.home.signs.clone(),
         terminals: engine.home.terminals(),
         sender: opened.sender,
         key: opened.key,
         health: engine.health.clone(),
+        acts: engine.acts.clone(),
         started_ms,
     });
     ready(&program.status());

@@ -130,7 +130,7 @@ fn a_satellite_without_a_hub_runs_and_says_so() {
     assert!(!well);
     let text = String::from_utf8(host.run("status").stdout).unwrap();
     assert!(
-        text.contains("yebisu-bell join") && !text.contains("push key"),
+        text.contains("yebisu-bell join -") && !text.contains("push key"),
         "{text}"
     );
     assert_eq!(host.json("devices").0, json!([]));
@@ -374,6 +374,7 @@ async fn a_phone_answers_codex_only_while_a_terminal_shows_the_question() {
     let mut server = codex_support::meet(&listener).await;
     let list = server.call("thread/loaded/list").await;
     server.reply(&list, json!({ "data": [] })).await;
+    server.started(None).await;
     server.waits(true).await;
     let resume = server.call("thread/resume").await;
     server.reply(&resume, json!({ "cwd": work })).await;

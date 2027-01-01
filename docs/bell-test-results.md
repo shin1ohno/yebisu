@@ -5,7 +5,7 @@ questions on one Linux machine; Apple and the phone were stand-ins on the same m
 The way through Apple's network, a real iPhone or watch, and the person are not in them.
 The score is the owner's week of normal use ([bell.md](bell.md), "What proves it").
 
-Written by `scripts/bell/e2e.py` on 2026-12-25. Do not edit it by hand; run it again:
+Written by `scripts/bell/e2e.py` on 2027-01-01. Do not edit it by hand; run it again:
 
 ```sh
 cargo build --locked --release -p yebisu-bell
@@ -20,9 +20,9 @@ YEBISU_E2E_CLAUDE=/path/to/claude python3 scripts/bell/e2e.py \
 | Claude Code | 2.1.358 (Claude Code) |
 | Herdr | herdr 0.9.5 |
 | yebisu-bell | yebisu-bell 0.1.1 |
-| Linux | 6.18.44-fc-v5705 |
-| Machine | 4 processors, load 0.5 over the last 5 minutes |
-| Commit of the scripts | cb91552 |
+| Linux | 6.18.44-fc-v5796 |
+| Machine | 4 processors, load 1.1 over the last 5 minutes |
+| Commit of the scripts | 877afb4 |
 
 ## Answers
 
@@ -49,16 +49,16 @@ tool wrote or left alone, not by what yebisu-bell says about itself.
 
 | Milliseconds | n | median | p95 | longest |
 | --- | ---: | ---: | ---: | ---: |
-| The model's question complete -> push at Apple's stand-in | 389 | 33 | 137 | 153 |
-| Question drawn at the terminal -> push at Apple's stand-in | 221 | -66 | 41 | 119 |
-| Answer leaves the phone -> its result is at the model | 294 | 44 | 67 | 79 |
-| Answer in the host record -> its result is at the model | 295 | 43 | 65 | 79 |
-| Answer leaves the phone -> the phone knows the outcome | 354 | 136 | 164 | 190 |
-| Enter at the terminal -> the phone's notice is withdrawn | 20 | 82 | 95 | 95 |
+| The model's question complete -> push at Apple's stand-in | 389 | 29 | 129 | 142 |
+| Question drawn at the terminal -> push at Apple's stand-in | 221 | -71 | 31 | 113 |
+| Answer leaves the phone -> its result is at the model | 294 | 40 | 61 | 87 |
+| Answer in the host record -> its result is at the model | 295 | 40 | 60 | 84 |
+| Answer leaves the phone -> the phone knows the outcome | 354 | 135 | 164 | 196 |
+| Enter at the terminal -> the phone's notice is withdrawn | 20 | 59 | 64 | 67 |
 
 - They run from the last byte of the model's message, from the last look at the screen
   that did not show the dialog yet, and from the first byte of the phone's request on an
-  open connection. A look took 1.2 ms, at most 1.5 ms in 95 of 100 cases.
+  open connection. A look took 0.7 ms, at most 2.2 ms in 95 of 100 cases.
 - A result is at the model after the tool has run, so the small command is included.
 - A negative time means that the push was first. The first question after typing is left
   out there, because Claude Code holds its dialog back for half a second after a key.
@@ -103,8 +103,9 @@ Races, terminal and phone within 40 ms:
 What the phone was told about late answers:
 
 - closed answered: 27
-- closed answered_at_terminal: 32
+- closed answered_at_terminal: 31
 - closed unknown_question: 3
+- lost: 1
 
 `lost` means that yebisu-bell had not heard of the terminal's answer yet, but then saw that
 the agent took that one.
@@ -117,5 +118,7 @@ restarts, lost and repeated pushes, wrong clocks, forged and replayed answers.
 
 | Run | Schedules | right | faults | **wrong** | could not run | questions | answers |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| built-in, attacks included | 53 | 53 | 0 | 0 | 0 | 127 | 206 |
-| random, seed 1225 | 300 | 300 | 0 | 0 | 0 | 1387 | 1431 |
+| built-in, attacks included | 65 | 65 | 0 | 0 | 0 | 173 | 276 |
+| random, sealed, commitment 15368267aaf61416 | 400 | 400 | 0 | 0 | 0 | 1855 | 1925 |
+| random with a linked host, sealed, commitment 86d4d879edd20992 | 200 | 197 | 3 | 0 | 0 | 1240 | 970 |
+| random with waits for an expiry, sealed, commitment 6866fae6654b61b9 | 60 | 60 | 0 | 0 | 0 | 281 | 272 |

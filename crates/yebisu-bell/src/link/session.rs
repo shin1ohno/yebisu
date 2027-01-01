@@ -21,7 +21,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, watch},
     task::JoinSet,
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 use yebisu_bell_core::record::Line;
 
@@ -29,6 +29,8 @@ use yebisu_bell_core::record::Line;
 const AT_ONCE: usize = 256;
 /// Replies on their way out.
 const REPLIES: usize = 32;
+/// Between two tries to write down who counts here.
+const AGAIN: Duration = Duration::from_secs(3);
 /// For the last lines, when this host stops.
 const FAREWELL: Duration = Duration::from_millis(800);
 
@@ -42,6 +44,8 @@ pub(super) struct Session<'a> {
 }
 
 type Answered = (u64, Reply);
+/// The number of one of the hub's lists of devices.
+type Number = Option<u64>;
 
 impl Session<'_> {
     pub(super) async fn run(
@@ -55,9 +59,12 @@ impl Session<'_> {
     ) -> Result<()> {
         let (replies, answered) = mpsc::channel(REPLIES);
         let (took, taken) = watch::channel(0);
+        let (listed, lists) = watch::channel(None);
+        let (holds, held) = watch::channel(None);
         tokio::select! {
-            ended = self.read(reading, transit, age, replies, &took) => ended,
-            ended = self.write(writing, events, mirror, answered, taken) => ended,
+            ended = self.read(reading, transit, age, replies, &took, &listed) => ended,
+            ended = self.write(writing, events, mirror, answered, taken, held) => ended,
+            ended = self.keep(lists, &holds) => ended,
         }
     }
 
@@ -70,6 +77,7 @@ impl Session<'_> {
         age: &mut Age,
         replies: mpsc::Sender<Answered>,
         took: &watch::Sender<u64>,
+        listed: &watch::Sender<Number>,
     ) -> Result<()> {
         let mut asked = JoinSet::new();
         loop {
@@ -81,12 +89,12 @@ impl Session<'_> {
             match message.say {
                 FromHub::Alive => {}
                 FromHub::Known(known) => {
+                    let number = known.number;
                     let news = self.membership.known(*known);
                     // Their lines come before those of their first answers.
                     news.write(self.record).await;
-                    // Beside the reading: the change holds already.
-                    let membership = Arc::clone(self.membership);
-                    asked.spawn(async move { news.keep(&membership).await });
+                    // Written beside the reading: the change holds already.
+                    listed.send_replace(number);
                 }
                 FromHub::Took(seq) => {
                     self.record.copies().taken(seq);
@@ -108,6 +116,25 @@ impl Session<'_> {
         }
     }
 
+    /// Writes each list of devices down, and tells the hub only then that it
+    /// holds: what this host forgot with a restart would be worth nothing. What
+    /// had begun for a device that is no longer on it has to end before, too.
+    async fn keep(
+        &self,
+        mut lists: watch::Receiver<Number>,
+        holds: &watch::Sender<Number>,
+    ) -> Result<()> {
+        loop {
+            lists.changed().await.map_err(|_| Error::Gone)?;
+            let number = *lists.borrow_and_update();
+            while self.membership.keep_up().await.is_err() {
+                sleep(AGAIN).await;
+            }
+            self.origin.acts().rest(&self.membership.roster()).await;
+            holds.send_replace(number);
+        }
+    }
+
     async fn write(
         &self,
         mut writing: ToHubEnd,
@@ -115,6 +142,7 @@ impl Session<'_> {
         mirror: &mut Mirror,
         mut answered: mpsc::Receiver<Answered>,
         mut taken: watch::Receiver<u64>,
+        mut held: watch::Receiver<Number>,
     ) -> Result<()> {
         let mut n = 1;
         let snapshot = match mirror.snapshot() {
@@ -160,6 +188,15 @@ impl Session<'_> {
                     show(self.local, mirror);
                     n += 1;
                     FromSatellite::Event { n, event }
+                }
+                changed = held.changed() => {
+                    changed.map_err(|_| Error::Gone)?;
+                    // A hub of an earlier build counts nothing and could not
+                    // read this.
+                    let Some(number) = *held.borrow_and_update() else {
+                        continue;
+                    };
+                    FromSatellite::Holds(number)
                 }
                 changed = refused.changed() => {
                     changed.map_err(|_| Error::Gone)?;
@@ -244,10 +281,14 @@ async fn answer(origin: &OriginHandle, ask: Ask, typing: bool) -> Reply {
             .screen(agent, since, wait_ms)
             .await
             .map_or_else(failed, Reply::Screen),
-        Ask::Input { .. } if !typing => Reply::Failed(Trouble::Unsupported),
-        Ask::Input { agent, input } => origin
-            .input(agent, input)
+        Ask::Input {
+            device: Some(device),
+            agent,
+            input,
+        } if typing => origin
+            .input(device, agent, input)
             .await
             .map_or_else(failed, |()| Reply::Typed),
+        Ask::Input { .. } => Reply::Failed(Trouble::Unsupported),
     }
 }

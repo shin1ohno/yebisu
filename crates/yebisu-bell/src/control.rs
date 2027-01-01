@@ -17,6 +17,7 @@ pub(crate) use server::{Side, Socket};
 
 use crate::{
     apns::Reply as Apple,
+    devices::Unfinished,
     link::{HubDevice, Linked},
     serve::{DeviceStatus, Status, Told},
 };
@@ -85,10 +86,11 @@ pub enum Reply {
     Status(Box<Status>),
     Devices {
         devices: Vec<DeviceStatus>,
+        /// Removed ones that the disk still has.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unfinished: Vec<Unfinished>,
     },
-    Revoked {
-        devices: Vec<DeviceId>,
-    },
+    Revoked(Revoked),
     /// The pairing is open: show this.
     Code {
         link: String,
@@ -142,6 +144,35 @@ pub enum Reply {
     Failed {
         error: String,
     },
+}
+
+/// What came of a removal. The devices have no right at this host any more.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Revoked {
+    /// The device, and the watches it had enrolled.
+    pub devices: Vec<DeviceId>,
+    /// The disk does not have all of it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<Halfway>,
+    /// An answer or input of it was under way at an agent of this host, and its
+    /// end was not seen in time: it may still arrive.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub busy: bool,
+    /// Linked hosts that were connected and did not confirm the removal in time.
+    /// An answer or input that was on its way there may still take effect.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub silent: Vec<String>,
+    /// Linked hosts that are not connected. No answer counts there until they
+    /// have heard of the removal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Halfway {
+    /// Whether the removal would outlast a restart already now.
+    pub lasts: bool,
+    pub why: String,
 }
 
 /// What Apple said to a push for a token that nobody has.

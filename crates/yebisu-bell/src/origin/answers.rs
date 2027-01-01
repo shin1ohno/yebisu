@@ -5,7 +5,7 @@ use super::{
     questions,
     task::{Owner, resolved},
 };
-use crate::source::HandOff;
+use crate::source::{HandOff, Right};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     time::Duration,
@@ -80,9 +80,10 @@ impl Owner {
         if !turn.take() {
             return;
         }
-        let keys = self.roster.borrow().get(&answer.device).cloned();
-        match self.desk.decide(&answer, keys.as_ref(), now) {
-            Decision::Commit(commit) => self.commit(&answer, commit, turn, reply).await,
+        let right = Right::of(&self.roster, &self.acts, answer.device);
+        let keys = right.as_ref().map(Right::keys);
+        match self.desk.decide(&answer, keys, now) {
+            Decision::Commit(commit) => self.commit(&answer, commit, right, turn, reply).await,
             // The same press again, while its first copy is being handed over.
             Decision::InProgress => self.presses.wait(answer.question, reply),
             Decision::Final(outcome) => {
@@ -107,6 +108,7 @@ impl Owner {
         &mut self,
         answer: &Answer,
         commit: Commit,
+        right: Option<Right>,
         turn: Turn,
         reply: oneshot::Sender<Outcome>,
     ) {
@@ -146,6 +148,9 @@ impl Owner {
         // too late, or for nobody, stays with the agent, which asks at its
         // terminal. The person hears `unknown`, which sends them there.
         let too_late = turn.is_over() || reply.is_closed();
+        // Its device may have been removed during the same wait. The owner was
+        // told that it can answer nothing more.
+        let right = right.filter(|right| !too_late && right.holds());
         self.presses.wait(question, reply);
         let channel = self.questions.get_mut(&question).and_then(|live| {
             live.press = Some(questions::Press {
@@ -153,12 +158,12 @@ impl Owner {
                 request: commit.request,
                 content,
             });
-            if too_late { None } else { live.channel.take() }
+            right.as_ref().and_then(|_| live.channel.take())
         });
-        if too_late {
+        let Some(right) = right else {
             return self.settled(question, HandOver::Unknown).await;
-        }
-        let handing = hand_over(channel, commit, self.limits.hand_over);
+        };
+        let handing = hand_over(channel, commit, right, self.limits.hand_over);
         let id = self.handing.spawn(handing).id();
         self.handing_to.insert(id, question);
     }
@@ -225,13 +230,19 @@ impl Owner {
 async fn hand_over(
     channel: Option<oneshot::Sender<HandOff>>,
     commit: Commit,
+    right: Right,
     limit: Duration,
 ) -> HandOver {
     let Some(channel) = channel else {
         return HandOver::Lost;
     };
     let (done, result) = oneshot::channel();
-    if channel.send(HandOff { commit, done }).is_err() {
+    let hand_off = HandOff {
+        commit,
+        right,
+        done,
+    };
+    if channel.send(hand_off).is_err() {
         // The agent went on before it could see the answer.
         return HandOver::Lost;
     }

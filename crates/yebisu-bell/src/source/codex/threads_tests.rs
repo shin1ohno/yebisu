@@ -42,9 +42,13 @@ async fn a_thread_is_joined_while_it_waits_and_left_when_nothing_is_open() {
     threads.status("t", &busy());
     // What became of an answer is still to be heard.
     assert!(threads.due(&HashSet::from(["t"])).is_empty());
+    // The goal that is told for its own joining would else pass for another's.
+    assert!(threads.due(&none()).is_empty());
+    assert!(!threads.goal("t"));
     let (_, (method, _)) = threads.due(&none()).remove(0);
     assert_eq!(method, "thread/unsubscribe");
     assert!(threads.is_empty());
+    assert!(threads.goal("t"), "somebody else");
 }
 
 #[tokio::test(start_paused = true)]

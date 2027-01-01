@@ -303,6 +303,34 @@ async fn guessing_a_code_is_slowed_down() {
     assert_eq!(again.status, 403);
 }
 
+/// The reply to an approved claim names the hub's addresses and every host, and
+/// it asks for no session.
+#[tokio::test]
+async fn an_old_claim_tells_a_removed_device_nothing() {
+    let state = http_support::private_dir();
+    let rig = Rig::start(state.path()).await;
+    let mut ends = Vec::new();
+    for seed in [1, 2] {
+        let phone = Phone::new(seed, rig.client.clone());
+        let code = rig.server.start_pairing(None).unwrap();
+        let body = phone.claim_body(&link(&code.link).0);
+        let claim = rig.client.post("/v1/pair/claim", &body).await.ok();
+        let digits = claim["code"].as_str().unwrap();
+        let device = rig.server.approve(digits).await.unwrap();
+        let path = format!("/v1/pair/claim/{}", claim["claim"].as_str().unwrap());
+        let told = rig.client.send("GET", &path, None, b"").await.ok();
+        assert_eq!(told["state"], "approved");
+        ends.push((device, path));
+    }
+    rig.server.revoke(&ends[0].0).await.unwrap();
+    let told = rig.client.send("GET", &ends[0].1, None, b"").await.ok();
+    assert_eq!(told, json!({ "v": 1, "state": "denied" }));
+    // Nor does one that is good work for ever.
+    rig.clock.advance(Duration::from_secs(5 * 60));
+    let told = rig.client.send("GET", &ends[1].1, None, b"").await;
+    assert_ne!(told.status, 200);
+}
+
 #[tokio::test]
 async fn an_unknown_claim_says_nothing() {
     let state = http_support::private_dir();

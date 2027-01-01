@@ -1,6 +1,7 @@
 //! Which programs were there when a question was asked, kept in a file. The
 //! server sends an open request again after every connect. Without this, a
-//! restart of this program would forget that its terminal has closed since.
+//! restart of this program would forget that its terminal has closed since. The
+//! same goes for who shows a thread that asks nothing yet.
 
 use super::seats::Seat;
 use crate::paths::StateDir;
@@ -9,9 +10,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::task::JoinHandle;
 
 const FILE: &str = "codex-seats.json";
-const LIMIT: usize = 256 * 1024;
+const LIMIT: usize = 1024 * 1024;
 /// Turns kept at most, the newest ones.
 const MAX_TURNS: usize = 128;
+/// Threads of which is kept who shows them, the last opened ones.
+const MAX_OPENED: usize = 256;
 /// Programs kept for one turn. With more of them nothing is kept, and the
 /// question waits at its terminal after a restart.
 const MAX_SEATS: usize = 64;
@@ -24,9 +27,18 @@ struct Turn {
     seats: Vec<(u32, String)>,
 }
 
+/// A thread and the programs of which one showed it last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Opened {
+    thread: String,
+    seats: Vec<(u32, String)>,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Turns {
     turns: Vec<Turn>,
+    #[serde(default)]
+    opened: Vec<Opened>,
 }
 
 /// Shared by all connections.
@@ -55,24 +67,47 @@ impl Kept {
     pub(super) fn seats(&self, thread: &str, turn: &str) -> Option<Vec<Seat>> {
         let kept = self.lock();
         let found = kept.turns.iter().find(|kept| kept.is(thread, turn))?;
-        let seat = |(pid, started): &(u32, String)| Seat {
-            pid: *pid,
-            started: started.clone(),
-            ..Seat::default()
-        };
-        Some(found.seats.iter().map(seat).collect())
+        Some(seats_of(&found.seats))
+    }
+
+    /// The programs of which one showed this thread last.
+    pub(super) fn openers(&self, thread: &str) -> Option<Vec<Seat>> {
+        let kept = self.lock();
+        let found = kept.opened.iter().find(|kept| kept.thread == thread)?;
+        Some(seats_of(&found.seats))
+    }
+
+    /// Replaces that. `None` when no terminal is known to show it any more.
+    pub(super) fn keep_openers(&self, thread: &str, seats: Option<&[Seat]>) {
+        let new = seats
+            .filter(|seats| seats.len() <= MAX_SEATS)
+            .map(|seats| Opened {
+                thread: thread.to_owned(),
+                seats: names_of(seats),
+            });
+        let _ = self.change(|Turns { opened, .. }| {
+            let old = opened.iter().position(|kept| kept.thread == thread);
+            if old.and_then(|at| opened.get(at)) == new.as_ref() {
+                return false;
+            }
+            opened.retain(|kept| kept.thread != thread);
+            if opened.len() >= MAX_OPENED {
+                opened.remove(0);
+            }
+            opened.extend(new);
+            true
+        });
     }
 
     /// Replaces what is known of a turn, also in the file before this returns:
     /// an older set could hold only programs that never showed it.
     pub(super) async fn keep(&self, thread: &str, turn: &str, seats: &[Seat]) {
-        let seats = seats.iter().map(|seat| (seat.pid, seat.started.clone()));
         let new = Turn {
             thread: thread.to_owned(),
             turn: turn.to_owned(),
-            seats: seats.collect(),
+            seats: names_of(seats),
         };
-        let writing = self.change(|turns| {
+        let writing = self.change(|Turns { turns, .. }| {
             if turns
                 .iter()
                 .any(|kept| kept.is(thread, turn) && kept.seats == new.seats)
@@ -96,15 +131,15 @@ impl Kept {
 
     /// The thread has ended its turn.
     pub(super) fn forget(&self, thread: &str) {
-        let _ = self.change(|turns| {
+        let _ = self.change(|Turns { turns, .. }| {
             let before = turns.len();
             turns.retain(|kept| kept.thread != thread);
             turns.len() != before
         });
     }
 
-    fn change(&self, change: impl FnOnce(&mut Vec<Turn>) -> bool) -> Option<JoinHandle<()>> {
-        let changed = change(&mut self.lock().turns);
+    fn change(&self, change: impl FnOnce(&mut Turns) -> bool) -> Option<JoinHandle<()>> {
+        let changed = change(&mut self.lock());
         let state = self.state.clone().filter(|_| changed)?;
         let kept = self.clone();
         Some(tokio::task::spawn_blocking(move || {
@@ -120,6 +155,20 @@ impl Kept {
     fn lock(&self) -> MutexGuard<'_, Turns> {
         self.turns.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn names_of(seats: &[Seat]) -> Vec<(u32, String)> {
+    let name = |seat: &Seat| (seat.pid, seat.started.clone());
+    seats.iter().map(name).collect()
+}
+
+fn seats_of(names: &[(u32, String)]) -> Vec<Seat> {
+    let seat = |(pid, started): &(u32, String)| Seat {
+        pid: *pid,
+        started: started.clone(),
+        ..Seat::default()
+    };
+    names.iter().map(seat).collect()
 }
 
 impl Turn {

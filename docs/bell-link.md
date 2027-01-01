@@ -6,9 +6,9 @@ in [bell.md](bell.md), "Another host".
 
 ## The join code
 
-`yebisu-bell link new` on the hub shows it, `yebisu-bell join CODE` on the other
-host uses it. It is one word without a character a shell takes for itself, works
-once and for ten minutes, and `link new` names the host that used it.
+`yebisu-bell link new` on the hub shows it, `yebisu-bell join -` on the other host
+reads it from its standard input. It is one word without a character a shell takes for
+itself, works once and for ten minutes, and `link new` names the host that used it.
 
 ```text
 yb1.base64url(token(32) || fingerprint(32) || "HOST:PORT HOST:PORT ...")
@@ -20,8 +20,10 @@ address that was dialled.
 
 The satellite dials, in this order, what its `config.toml` says (`[link] hub`),
 what the hub said last, and the addresses of the join code. Numbers come before
-names. A `.local` name that the system does not know is asked for with one mDNS
-question. Whoever answers there must hold the pinned certificate.
+names. When nothing that the system says of a `.local` name leads to the hub, it is
+asked for with one mDNS question. Anybody can answer that, so for half a second all
+answers are taken, at most 8 addresses each from 16 senders, and tried in turn.
+Whoever is behind one must hold the pinned certificate.
 
 ## Frames
 
@@ -41,19 +43,21 @@ hub        {"v":1,"hub","nonce"}
 satellite  {"v":1,"host","identity","signature","name","join"?}
 hub        {"at","say":{"welcome":KNOWN}}  or  {"at","say":{"refused":WORD}}
 satellite  {"event":{"n":1,"event":{"snapshot":{"name","epoch","cards","agents"}}}}
-           {"event":{"n":2,"event":{"asked":{"card","held_ms"}}}}, also closed, agents
+           {"event":{"n":2,"event":{"asked":{"card","held_ms","repeats"?}}}}, also closed, agents
 hub        {"at","say":{"known":KNOWN}}
 hub        {"at","say":{"ask":{"id","ask":{"answer":ENVELOPE}}}}, also evidence,
-           changes, screen, input
+           changes, screen, {"input":{"device","agent","input"}}
 satellite  {"reply":{"id","reply":{"decided":OUTCOME}}}, also evidence, changes,
            screen, "typed", failed
 satellite  {"refuses":[DEVICE_ID, ...]}
+satellite  {"holds":NUMBER}
 satellite  {"lines":[{"seq","at_ms","ago_ms","event"}, ...]}
 hub        {"at","say":{"took":SEQ}}
 hub        {"at","say":"alive"}
 satellite  "alive"
 
-KNOWN      {"name","called"?,"addresses":["https://HOST:PORT"],"devices":[DEVICE]}
+KNOWN      {"name","called"?,"addresses":["https://HOST:PORT"],"devices":[DEVICE],
+            "number"?,"removed"?:[DEVICE_ID, ...]}
 DEVICE     {"device","name","kind","keys","seal","enrolled_by"?,"voucher"?,"endorsements"?}
 voucher    {"nonce","name","seal","signature"}
 endorsement {"by":DEVICE_ID,"signature"}
@@ -65,6 +69,10 @@ endorsement {"by":DEVICE_ID,"signature"}
   sends the welcome and closes. The satellite stores its hub and dials again.
 - Refusals: `bad_proof`, `not_linked`, `no_such_code`, `name_taken`, `full`,
   `failed`, `other_version`.
+- `number` counts the lists of devices in one connection; the one in `welcome` has none. `holds` repeats it as soon as
+  that list, and nothing older, decides who counts here, `link.json` has it, and no answer or input is under way at an
+  agent for a device that is not on it. A list without a number gets no
+  `holds`, because a hub of an earlier build could not read one.
 - `n` counts from 1 in every connection. A gap, an event before the snapshot, a
   reply that does not fit its request, or anything that cannot be read closes the
   link. The next one starts with a snapshot, which is cheaper than to guess what
@@ -105,9 +113,12 @@ of the other hosts still reach the devices:
 - What never left is `host_unreachable`: it was not and will not be applied.
 - When the link breaks after an answer has left, the hub sends the same envelope
   over the next connection, if that stands within 6 seconds of the press. The
-  satellite decides a press once and tells every copy the same, so this learns the
-  result, or completes it while the person still waits. Later than that, the
+  satellite decides a press once and tells every copy the same, also when the device
+  was revoked in between, so this learns the result, or completes it while the person
+  still waits. The list without a revoked device goes before such a copy, so the copy
+  can only ask and no longer cause anything. Later than that, the
   result is `unknown`.
+- An answer whose device is revoked before it has left does not leave. It is `unauthorized`.
 - A hub that was restarted remembers from its record which presses it had received
   and not seen decided. While their host is away it answers 504 `undecided`, never
   `host_unreachable`.
@@ -137,17 +148,40 @@ count, after the snapshot and whenever that changes; the app of a device that do
 count shows them ([bell-api.md](bell-api.md#vouching-for-a-new-device)).
 
 A device that leaves the list, or comes with other keys, loses its right for good,
-and a voucher with it; the hub cannot bring either back. A signature has no date, so
+and a voucher with it. A signature has no date, so
 the satellite remembers every device that lost its right: only `devices accept` lets
-such a one in again. After 256 of them no signature counts any more. Those that a
+such a one in again. The hub cannot bring it back where it had counted. `removed` has
+the newest 256 devices that the hub's owner revoked, and the satellite remembers 1,024
+of them in the same way, also those that never counted there; so a hub whose files come
+from a backup brings back nobody of whom the satellite has heard. But only an honest hub
+sends them: one that was taken over can keep quiet, and then a device that a trusted one
+had vouched for still gets in at a host that joined later or was away. Once 256 devices that had
+counted have lost their right, or 1,024 were removed at the hub, no signature counts any more
+on this host, also not after the owner has accepted one of them again. Those that a
 revoked device had vouched for stay, and `yebisu-bell status` names them until the
 owner has accepted them on this host. Without a link no device counts, so a satellite that
-was away hears of a revocation before it takes the next answer. Any other device
-gets `unauthorized`, and `yebisu-bell status` on the satellite names it.
+was away hears of a revocation before it takes the next answer.
+
+`yebisu-bell revoke` waits up to 5 seconds until every connected satellite has said
+`holds` for a list without the device, and until nothing of the device is under way at
+the hub's own agents. It names those that did not, and ends with 1: an answer or input
+that was on its way there may still take effect. It also names the satellites that are
+not connected, where nothing new counts.
+
+Whatever reaches an agent for a device is noted first and only then is the device's right
+looked at, so a removal either stops it or waits for it. This holds for an answer, for
+each text and for every single key. What was given to a program that did not say what
+became of it counts as under way for ten minutes more.
+
+Any other device gets `unauthorized`, and `yebisu-bell status` on the satellite names it.
 
 **Typing** from the app into a terminal is not signed by the device; the hub alone
 sees the proof of presence. A satellite refuses `input` unless its own
-`config.toml` has `[link] typing = true`.
+`config.toml` has `[link] typing = true`. `device` says who types, and a satellite takes
+it only from a device that counts there: a removed one types nothing more, whatever
+waited for its turn. Without `device`, from a hub of an earlier build, it is
+`unsupported`. A satellite of an earlier build does not look at `device`; keep both ends
+on the same build.
 
 ## Lines for the hub's record
 

@@ -64,7 +64,7 @@ const HUB: Notices = Notices {
 fn a_question_and_its_end_open_on_the_device() {
     let (phone, card) = (Phone::new(), card());
     let to = phone.addressed();
-    let ask = HUB.ask(&to, &card).unwrap();
+    let ask = HUB.ask(&to, &card, true).unwrap();
     let opened = open_alert(&phone.key, &ask.body).unwrap();
     assert_eq!(opened.kind, AlertType::Ask);
     assert_eq!(opened.card, Some(card.clone()));
@@ -84,8 +84,57 @@ fn a_question_and_its_end_open_on_the_device() {
     assert!(gone.expires_s > ask.expires_s);
 
     // Every push has randomness of its own.
-    assert_ne!(HUB.ask(&to, &card).unwrap().body, ask.body);
+    assert_ne!(HUB.ask(&to, &card, true).unwrap().body, ask.body);
     assert!(open_alert(&Phone::new().key, &ask.body).is_err());
+}
+
+/// The owner has removed the device. What takes the place of the question opens,
+/// so the phone is silent about it, and says nothing.
+#[test]
+fn the_last_word_to_a_removed_device_is_empty() {
+    let (phone, card) = (Phone::new(), card());
+    let to = phone.addressed();
+    let ask = HUB.ask(&to, &card, true).unwrap();
+    // A question can wait at Apple for a week, and what replaces it has to, too.
+    for (expires_ms, expires_s) in [(5_000_000, 2_000 + 86_400), (604_800_000, 604_800)] {
+        let last = HUB.farewell(&to, card.question, expires_ms).unwrap();
+        assert_eq!((last.id, last.expires_s), (to.push, expires_s));
+        assert_eq!(last.collapse_id, ask.collapse_id);
+        let opened = open_alert(&phone.key, &last.body).unwrap();
+        assert_eq!(opened.kind, AlertType::Gone);
+        assert_eq!((opened.card, opened.brief, opened.open), (None, None, 0));
+        let body: serde_json::Value = serde_json::from_slice(&last.body).unwrap();
+        assert!(body["aps"]["sound"].is_null());
+    }
+    let end = HUB
+        .activity(&to, ActivityStep::End, &ActivityView::default(), true)
+        .unwrap();
+    let opened = open_activity(&phone.key, &end.body).unwrap();
+    assert!(opened.card.is_none() && opened.brief.is_none() && opened.hosts.is_empty());
+}
+
+/// The same question for a device that was alerted for it before.
+#[test]
+fn a_question_that_comes_back_makes_no_noise() {
+    let (phone, card) = (Phone::new(), card());
+    let to = phone.addressed();
+    let aps = |loud| {
+        let push = HUB.ask(&to, &card, loud).unwrap();
+        let opened = open_alert(&phone.key, &push.body).unwrap();
+        assert_eq!(
+            (opened.kind, opened.card),
+            (AlertType::Ask, Some(card.clone()))
+        );
+        assert_eq!((push.priority, push.expires_s), (Priority::Now, 5_000));
+        serde_json::from_slice::<serde_json::Value>(&push.body).unwrap()["aps"].take()
+    };
+    let (loud, silent) = (aps(true), aps(false));
+    assert_eq!(loud["interruption-level"], "time-sensitive");
+    assert_eq!(loud["sound"], "default");
+    assert_eq!(silent["interruption-level"], "passive");
+    assert!(silent.get("sound").is_none());
+    assert_eq!(silent["alert"], loud["alert"]);
+    assert_eq!(silent["mutable-content"], 1);
 }
 
 #[test]

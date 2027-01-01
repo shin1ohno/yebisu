@@ -14,7 +14,9 @@ use crate::{
     paths::{self, StateDir},
     push::{PushDevice, PushDevices},
     random,
+    record::Standing,
 };
+use removal::Removals;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -29,9 +31,11 @@ use yebisu_bell_core::{
 
 mod endorsements;
 mod push;
+mod removal;
 
 pub use endorsements::Endorsement;
 pub use push::{PushEnvironment, PushTokens, Registration};
+pub use removal::Unfinished;
 
 const FILE: &str = "devices.json";
 /// Far more than [`MAX_DEVICES`] need, about two kilobytes each.
@@ -139,6 +143,7 @@ struct Live {
     devices: Vec<Device>,
     /// The last contact each device has on disk.
     saved_contact: HashMap<DeviceId, u64>,
+    removals: Removals,
 }
 
 #[derive(Debug)]
@@ -152,6 +157,8 @@ pub struct Devices {
     push: watch::Sender<Arc<Vec<PushDevice>>>,
     /// Counts what linked hosts must hear of and the roster does not show.
     news: watch::Sender<u64>,
+    /// See [`Devices::left_out`].
+    left_out: Vec<String>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -164,9 +171,17 @@ impl Devices {
     /// one is an error: starting without the devices would look like a
     /// revocation of all of them. Blocking.
     pub fn load(state_dir: &Path) -> Result<Self> {
+        Self::load_with(state_dir, &HashMap::new())
+    }
+
+    /// The same with the help of the record, which may know more about removals.
+    pub(crate) fn load_with(
+        state_dir: &Path,
+        record: &HashMap<DeviceId, Standing>,
+    ) -> Result<Self> {
         let state = StateDir::open(state_dir)?;
         let bytes = state.read(FILE, MAX_FILE)?;
-        let devices = match bytes {
+        let mut devices = match bytes {
             None => Vec::new(),
             Some(bytes) => {
                 let stored: Stored = serde_json::from_slice(&bytes)
@@ -178,16 +193,19 @@ impl Devices {
                 stored.devices
             }
         };
+        let (removals, left_out) = Removals::sort_out(&state, &mut devices, record)?;
         let store = Self {
             state,
             live: Mutex::new(Live {
                 saved_contact: contacts(&devices),
                 devices,
+                removals,
             }),
             disk: Mutex::new(()),
             roster: watch::Sender::default(),
             push: watch::Sender::default(),
             news: watch::Sender::default(),
+            left_out,
         };
         store.publish(&lock(&store.live));
         Ok(store)
@@ -246,6 +264,13 @@ impl Devices {
         if again.is_none() && devices.len() >= MAX_DEVICES {
             return Err(Error::Refused("too many paired devices"));
         }
+        if let Some(phone) = new.enrolled_by
+            && devices.iter().all(|known| known.device != phone)
+        {
+            // Removed a moment ago. Nobody may find its watch in the file, for
+            // which the save of that removal may already be over.
+            return Err(Error::NotFound("device"));
+        }
         let device = match again {
             Some(device) => device,
             None => random::device()?,
@@ -255,12 +280,11 @@ impl Devices {
         let mut live = lock(&self.live);
         // The change is made again on what is live now: somebody may have been
         // revoked while the file was written, and that must stay so.
-        if again.is_some() && live.devices.iter().all(|known| known.device != device) {
-            return Err(Error::NotFound("device"));
-        }
-        if let Some(phone) = new.enrolled_by
-            && live.devices.iter().all(|known| known.device != phone)
-        {
+        let is_there = |id: DeviceId| live.devices.iter().any(|known| known.device == id);
+        if !again.is_none_or(is_there) || !new.enrolled_by.is_none_or(is_there) {
+            drop(live);
+            // The file has it already. If this fails, the removal goes on trying.
+            self.write(&self.list())?;
             return Err(Error::NotFound("device"));
         }
         let before = enter(&mut live.devices, &new, device, now_ms);
@@ -293,31 +317,6 @@ impl Devices {
         }
         self.publish(&live);
         self.news.send_modify(|count| *count += 1);
-    }
-
-    /// Takes every right away from `device` and from the watches it enrolled,
-    /// at once and without waiting for the disk. Returns who was forgotten;
-    /// call [`Devices::save`] next.
-    #[must_use]
-    pub fn forget(&self, device: &DeviceId) -> Vec<DeviceId> {
-        let mut live = lock(&self.live);
-        let gone = |known: &Device| &known.device == device || known.enrolled_by == Some(*device);
-        let forgotten: Vec<DeviceId> = live
-            .devices
-            .iter()
-            .filter(|known| gone(known))
-            .map(|known| known.device)
-            .collect();
-        live.devices.retain(|known| !gone(known));
-        for known in &mut live.devices {
-            // No host takes the word of a revoked device any more.
-            known
-                .endorsements
-                .retain(|one| !forgotten.contains(&one.by));
-        }
-        live.saved_contact.retain(|id, _| !forgotten.contains(id));
-        self.publish(&live);
-        forgotten
     }
 
     /// Replaces what `device` registered for pushes; call [`Devices::save`]
@@ -371,13 +370,16 @@ impl Devices {
     }
 
     fn write(&self, devices: &[Device]) -> Result<()> {
+        self.write_removed()?;
         let content = serde_json::to_vec_pretty(&Stored {
             v: 1,
             devices: devices.to_vec(),
         })
         .map_err(|_| yebisu_bell_core::Error::Json)?;
         self.state.write_private(FILE, &content)?;
-        lock(&self.live).saved_contact = contacts(devices);
+        let mut live = lock(&self.live);
+        live.saved_contact = contacts(devices);
+        live.removals.filed(devices);
         Ok(())
     }
 

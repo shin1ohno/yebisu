@@ -1,12 +1,11 @@
 //! Commands that ask the running program.
 
-use super::{NOT_RUNNING, Out, control, local, print, runtime};
+use super::{NOT_RUNNING, Out, control, local, print, removal, runtime};
 use crate::{
     Error, Result,
     control::{Checked, Reply, Request},
     hooks_install,
     paths::StateDir,
-    serve::DeviceStatus,
     service,
 };
 use serde::Serialize;
@@ -20,46 +19,53 @@ fn ask(state: &StateDir, request: &Request) -> Result<Reply> {
     control(state, request)?.ok_or(NOT_RUNNING)?.reply()
 }
 
-fn listed(state: &StateDir) -> Result<Vec<DeviceStatus>> {
-    match ask(state, &Request::Devices)? {
-        Reply::Devices { devices } => Ok(devices),
-        Reply::HubDevices { .. } => Err(Error::Refused(
-            "this host is a satellite; run this command on its hub",
-        )),
-        _ => Err(ODD),
-    }
-}
-
 pub(super) fn devices(state: &StateDir, out: &Out) -> Result<bool> {
-    let devices = match ask(state, &Request::Devices)? {
-        Reply::Devices { devices } => devices,
-        Reply::HubDevices { devices } => return super::link::hub_devices(&devices, out),
+    let reply = ask(state, &Request::Devices)?;
+    let (devices, unfinished) = match &reply {
+        Reply::Devices {
+            devices,
+            unfinished,
+        } => (devices, unfinished),
+        Reply::HubDevices { devices } => return super::link::hub_devices(devices, out),
         _ => return Err(ODD),
     };
-    if !out.json(&devices)? {
-        out.text(&print::devices(&devices))?;
+    if !out.json(devices)? {
+        out.text(&print::devices(devices))?;
+        out.text(&removal::unfinished(unfinished))?;
     }
     Ok(true)
 }
 
 pub(super) fn revoke(state: &StateDir, wanted: &str, out: &Out) -> Result<bool> {
-    let listed = listed(state)?;
-    let names = listed.iter().map(|known| (known.device, &*known.name));
-    let device = find(names, wanted)?;
+    let (devices, unfinished) = match ask(state, &Request::Devices)? {
+        Reply::Devices {
+            devices,
+            unfinished,
+        } => (devices, unfinished),
+        Reply::HubDevices { .. } => {
+            return Err(Error::Refused(
+                "this host is a satellite; run this command on its hub",
+            ));
+        }
+        _ => return Err(ODD),
+    };
+    let names = devices.iter().map(|known| (known.device, &*known.name));
+    // A removal that the disk does not have can be tried once more.
+    let again = unfinished.iter().map(|one| (one.device, &*one.name));
+    let device = match find(names, wanted) {
+        Err(Error::NotFound(_)) => find(again, wanted)?,
+        found => found?,
+    };
     let reply = ask(state, &Request::Revoke { device })?;
-    let Reply::Revoked { devices } = &reply else {
+    let Reply::Revoked(revoked) = &reply else {
         return Err(ODD);
     };
     if !out.json(&reply)? {
-        out.text(&match devices.len() {
-            0 | 1 => "Revoked. It can no longer answer or read anything.\n".to_owned(),
-            all => format!(
-                "Revoked, with {} watch(es) that it had enrolled.\n",
-                all - 1
-            ),
-        })?;
+        let kind = devices.iter().find(|known| known.device == device);
+        let text = removal::revoked(revoked, kind.map(|known| known.kind));
+        out.text(&text)?;
     }
-    Ok(true)
+    Ok(revoked.unfinished.is_none() && !revoked.busy && revoked.silent.is_empty())
 }
 
 /// The device with this identifier, or else the only one of this name. Revoking

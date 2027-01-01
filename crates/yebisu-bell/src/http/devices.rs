@@ -149,7 +149,11 @@ fn welcome(app: &App, device: DeviceId) -> Welcome {
 pub(super) async fn claim_state(State(app): State<Arc<App>>, Path(claim): Path<String>) -> Reply {
     let body = match app.auth.claim_state(&claim)? {
         ClaimState::Waiting => ClaimReply::Waiting,
-        ClaimState::Approved(device) => ClaimReply::Approved(welcome(&app, device)),
+        ClaimState::Approved(device) if app.devices.get(&device).is_some() => {
+            ClaimReply::Approved(welcome(&app, device))
+        }
+        // It was removed since, and a claim needs no session.
+        ClaimState::Approved(_) => ClaimReply::Denied,
         ClaimState::Denied => ClaimReply::Denied,
         ClaimState::Expired => ClaimReply::Expired,
     };
@@ -263,6 +267,11 @@ pub(super) async fn enrol_watch(
 ) -> Reply {
     let work = async {
         let body: WatchBody = app.json(body).await?;
+        // It cannot be cut like another name: the hub keeps it as it was signed,
+        // and a few long ones would make its list too large to be read again.
+        if body.name.len() > MAX_DEVICE_NAME {
+            return Err(Refusal::MALFORMED);
+        }
         let watch = Claimant {
             // Signed as it was sent, and cleaned only then.
             name: body.name,
@@ -292,6 +301,7 @@ pub(super) async fn enrol_watch(
 }
 
 /// `DELETE /v1/devices/self`. Not guarded: the end of the session is its reply.
+/// A full disk is none of the device's business; the hub goes on with that.
 pub(super) async fn unpair(State(app): State<Arc<App>>, session: Session) -> Reply {
     app.revoke(&session.device).await?;
     done(&app)

@@ -5,7 +5,7 @@ use super::{Program, Reach, Refused};
 use crate::{
     apns::{Host, Sender},
     config::Config,
-    devices::DeviceKind,
+    devices::{DeviceKind, Unfinished},
     herdr::directory::{Directory, Unreadable},
     link::{HubDevice, HubLink, Linked},
     origin::task::millis,
@@ -89,9 +89,17 @@ pub struct Status {
     #[serde(default)]
     pub without_room: u64,
     pub push_key: PushKey,
-    /// Apple's last refusal of the pushes themselves in this run.
+    /// Apple's last refusal of the pushes themselves in this run, until it takes
+    /// one again.
     pub push_refused: Option<Refused>,
     pub devices: Vec<DeviceStatus>,
+    /// Removed devices that the disk still has: work that is not finished.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unfinished: Vec<Unfinished>,
+    /// Names of devices that `devices.json` listed at this start although they
+    /// had been removed. They were left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
     /// Open questions on all hosts.
     pub open: usize,
     pub agents: Counts,
@@ -132,6 +140,8 @@ impl Program {
     pub(crate) fn status(&self) -> Status {
         let state = self.hub.state().borrow().clone();
         let counts = state.hosts.iter().map(|host| Counts::of(&host.agents));
+        // Not in the expression below, where the borrow would last to its end.
+        let addresses = self.server.addresses().borrow().to_vec();
         Status {
             v: 1,
             running: true,
@@ -141,15 +151,17 @@ impl Program {
             trial: self.config.trial.is_some(),
             started_ms: self.started_ms,
             now_ms: self.clock.wall_ms(),
-            addresses: self.server.addresses().borrow().to_vec(),
+            addresses,
             without_effect: without_effect(&self.config),
             record_failing: self.record.failing(),
             disk_low: self.record.disk() == Disk::Low,
             unreadable: unreadable(&self.terminals, self.clock.wall_ms()),
             without_room: self.signs.without_room(),
             push_key: self.key.clone(),
-            push_refused: self.health.refused(),
+            push_refused: self.health.refused(&self.devices.list()),
             devices: self.listed(),
+            unfinished: self.devices.unfinished(),
+            left_out: self.devices.left_out().to_vec(),
             open: state.cards.len(),
             agents: counts.fold(Counts::default(), Counts::plus),
             links: self.linked(),
@@ -214,12 +226,14 @@ pub(super) fn without_effect(config: &Config) -> Vec<String> {
 }
 
 impl Status {
-    /// Whether every question reaches a closed app, and answers their agents.
+    /// Whether every question reaches a closed app, and answers their agents, and
+    /// nobody else has a right to them.
     pub fn healthy(&self) -> bool {
         let reaches = match &self.hub {
             Some(hub) => matches!(hub, HubLink::Connected { .. }),
             None => matches!(self.push_key, PushKey::Loaded { .. }),
         };
-        !self.record_failing && self.unreadable.is_empty() && reaches
+        let clean = self.unreadable.is_empty() && self.unfinished.is_empty();
+        !self.record_failing && clean && reaches
     }
 }

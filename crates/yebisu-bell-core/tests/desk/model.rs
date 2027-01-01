@@ -345,13 +345,17 @@ impl Walk {
         if letter.merit == Merit::Refused(Outcome::Malformed) {
             return Expected::Final(Outcome::Malformed);
         }
-        if !self.paired[letter.from] || letter.merit == Merit::Refused(Outcome::Unauthorized) {
-            return Expected::Final(Outcome::Unauthorized);
-        }
         let key = (answer.device, answer.request);
         let content = framed::sha256(&answer.signed_bytes());
         // Newest first: a press that was forgotten and decided again counts anew.
-        if let Some(press) = self.presses.iter().rev().find(|press| press.key == key) {
+        let press = self.presses.iter().rev().find(|press| press.key == key);
+        let is_copy = press.is_some_and(|press| press.content == content);
+        let refused = letter.merit == Merit::Refused(Outcome::Unauthorized);
+        // A device can be revoked after its press; a copy still hears the result.
+        if !is_copy && (refused || !self.paired[letter.from]) {
+            return Expected::Final(Outcome::Unauthorized);
+        }
+        if let Some(press) = press {
             let in_progress = press.result.is_none();
             if in_progress || self.remembered - press.at < MAX_DECIDED - MAX_OPEN {
                 return match press.result {

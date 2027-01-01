@@ -4,7 +4,7 @@
 
 mod codex_support;
 
-use codex_support::{Host, THREAD, meet, picks, question, result, seat};
+use codex_support::{Host, THREAD, meet, picks, question, result, rights, seat};
 use serde_json::json;
 use std::{io::Write as _, path::PathBuf, time::Duration};
 use yebisu_bell::{
@@ -170,6 +170,19 @@ async fn the_thread_s_file_tells_what_a_question_was_answered_with() {
     }
 }
 
+/// It is removed while this program looks whether the prompt is still there.
+#[tokio::test]
+async fn a_device_removed_during_the_last_look_is_not_heard() {
+    let mut host = Host::new();
+    let mut server = host.server().await;
+    host.joined(&mut server).await;
+    server.command(json!(0), "a").await;
+    let mut asked = host.asked().await;
+    let handed = asked.answer_with(picks("c1"), rights::removed()).unwrap();
+    assert_eq!(result(handed).await, HandOver::Unknown);
+    server.silent().await;
+}
+
 /// The server would run the command although nobody sees it.
 #[tokio::test]
 async fn without_the_terminal_that_shows_it_nothing_is_answered() {
@@ -195,6 +208,7 @@ async fn without_the_terminal_that_shows_it_nothing_is_answered() {
     server.idle().await;
     server.call("thread/unsubscribe").await;
     host.sit(&[seat(5, &host.work())]);
+    server.goal().await;
     host.joined(&mut server).await;
     server.command(json!(2), "c").await;
     let mut asked = host.asked().await;
@@ -210,6 +224,7 @@ async fn without_the_terminal_that_shows_it_nothing_is_answered() {
     server.idle().await;
     server.call("thread/unsubscribe").await;
     host.sit(&[seat(6, &host.work())]);
+    server.goal().await;
     host.joined(&mut server).await;
     server.command(json!(3), "d").await;
     let mut asked = host.asked().await;
@@ -260,6 +275,7 @@ async fn a_lost_connection_ends_its_questions_and_the_next_brings_them_again() {
     server.reply(&resume, host.thread()).await;
     let again = host.asked().await;
     assert!(again.episode != open.episode && again.episode != sent.episode);
+    assert_eq!(again.repeats, None);
     assert_eq!(host.events.try_recv().ok().map(|_| ()), None);
 }
 

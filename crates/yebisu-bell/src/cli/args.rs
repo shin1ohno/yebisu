@@ -15,7 +15,8 @@ yebisu-bell - answer waiting agents from the iPhone, the iPad and the Apple Watc
   link new                    let another host join this hub
   links                       list the hosts that joined this hub
   unlink HOST                 take one out; HOST is an identifier or a name
-  join CODE                   connect this host to a hub
+  join -|CODE                 connect this host to a hub; with - it reads the code
+                              from its input, where no other user can see it
   devices accept DEVICE       on a joined host: a device that was paired after it
                               joined may answer here, too; DEVICE is best the 16
                               digits that it shows
@@ -58,18 +59,31 @@ pub enum Command {
     Serve,
     Service(Change),
     Hooks(Hooks),
-    Pair { address: Option<String> },
+    Pair {
+        address: Option<String>,
+    },
     Devices,
-    Revoke { device: String },
+    Revoke {
+        device: String,
+    },
     LinkNew,
     Links,
-    Unlink { host: Option<String> },
-    Join { code: String },
-    Accept { device: String },
+    Unlink {
+        host: Option<String>,
+    },
+    /// Without a code it comes from the standard input.
+    Join {
+        code: Option<String>,
+    },
+    Accept {
+        device: String,
+    },
     ApnsCheck,
     AskTest,
     Status,
-    Report { since: Option<Moment> },
+    Report {
+        since: Option<Moment>,
+    },
 }
 
 /// A command and whether it prints JSON.
@@ -112,7 +126,9 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Line, Wron
             }
             "--help" | "-h" => return Ok(Command::Help.plain()),
             "--version" | "-V" => return Ok(Command::Version.plain()),
-            _ if word.starts_with('-') => return Err(format!("unknown option {name}")),
+            _ if word.starts_with('-') && word != "-" => {
+                return Err(format!("unknown option {name}"));
+            }
             _ => words.push(word),
         }
     }
@@ -149,8 +165,9 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Line, Wron
         ["devices", "accept"] => {
             return Err("accept needs a device; `yebisu-bell devices` lists them".into());
         }
+        ["join", "-"] => Command::Join { code: None },
         ["join", code] => Command::Join {
-            code: (*code).to_owned(),
+            code: Some((*code).to_owned()),
         },
         ["join"] => return Err("join needs the code that `yebisu-bell link new` shows".into()),
         ["apns", "check"] => Command::ApnsCheck,

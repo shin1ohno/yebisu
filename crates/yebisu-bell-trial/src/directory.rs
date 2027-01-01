@@ -4,8 +4,17 @@
 //! the other and the runner waits for each card.
 
 use crate::book::Book;
-use crate::evidence::{Episode, Finding};
+use crate::evidence::{Episode, Evidence, Finding};
 use crate::wire::card::Card;
+
+const AMBIGUOUS: &str = "card_ambiguous";
+
+/// Whether a card was seen that is this question's or that of an equal one.
+pub fn is_ambiguous(evidence: &Evidence, question: &str) -> bool {
+    let mut findings = evidence.findings.iter();
+    findings
+        .any(|finding| finding.code == AMBIGUOUS && finding.question.as_deref() == Some(question))
+}
 
 /// Notes a card, wherever it was seen. Returns the schedule's question name.
 pub fn observe(book: &Book, card: &Card) -> Option<String> {
@@ -49,18 +58,25 @@ pub fn observe(book: &Book, card: &Card) -> Option<String> {
                     && !evidence.episodes.iter().any(|e| e.question == ask.question)
             })
         };
-        let mut fitting = waiting.iter().copied().filter(|ask| on_card(&ask.mark));
-        let marked = fitting.next();
-        if fitting.next().is_some() {
-            // Only after a restart: agents that ask the same came back at the
-            // same time. Guessing would make false accusations.
-            evidence.findings.push(Finding::note(
-                "card_ambiguous",
-                None,
-                "a card fits several waiting agents and is ignored",
-            ));
+        let fitting = waiting.iter().copied().filter(|ask| on_card(&ask.mark));
+        let fitting: Vec<_> = fitting.collect();
+        if fitting.len() > 1 {
+            // After a restart or a cut, when agents that ask the same come back at
+            // the same time. Guessing would make false accusations.
+            let note = |question: &String| {
+                let text = "a card fits this question and others, and is ignored";
+                Finding::note(AMBIGUOUS, Some(question), text)
+            };
+            let new = fitting
+                .iter()
+                .map(|ask| &ask.question)
+                .filter(|question| !is_ambiguous(evidence, question))
+                .map(note);
+            let new: Vec<_> = new.collect();
+            evidence.findings.extend(new);
             return None;
         }
+        let marked = fitting.first().copied();
         let (ask, is_marked) = match (marked.or_else(late), waiting.as_slice()) {
             (Some(ask), _) => (ask, true),
             (None, [only]) => (*only, false),

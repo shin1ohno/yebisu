@@ -56,6 +56,15 @@ impl Host {
         command
     }
 
+    /// Runs a command with something on its standard input.
+    pub fn run_with(&self, line: &str, input: &str) -> Output {
+        let mut command = self.command(line.split(' '));
+        let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+        // One that does not read has ended by itself.
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        child.wait_with_output().unwrap()
+    }
+
     pub fn run(&self, line: &str) -> Output {
         self.command(line.split(' ')).output().unwrap()
     }
@@ -141,6 +150,10 @@ impl Running {
             stderr.read_to_string(&mut text).unwrap();
         }
         text
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     pub fn signal(&self, name: &str) {

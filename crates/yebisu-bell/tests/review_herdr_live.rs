@@ -3,6 +3,8 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/rights.rs"]
+mod rights;
 mod support;
 
 use serde_json::{Value, json};
@@ -72,7 +74,10 @@ async fn commands(host: &Host, source: &HerdrSource, key: &AgentKey) -> Vec<(u12
     for number in 0..10 {
         let trace = host.folder.join(&format!("work/trace{number}"));
         let text = Input::Text(format!("touch {}\n", trace.display()));
-        let typed = source.terminals().input(key, &text).await;
+        let typed = source
+            .terminals()
+            .input(key, &text, &rights::lasting())
+            .await;
         sent.push((begun.elapsed().as_millis(), typed.is_ok(), trace));
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -157,9 +162,15 @@ async fn enter_after_a_text_is_pressed_at_once() {
     let terminals = source.terminals();
     let begun = Instant::now();
     let text = Input::Text("日本語 yes".to_owned());
-    terminals.input(&key, &text).await.unwrap();
+    terminals
+        .input(&key, &text, &rights::lasting())
+        .await
+        .unwrap();
     let names = ["1", "enter"].map(str::to_owned).to_vec();
-    terminals.input(&key, &Input::Keys(names)).await.unwrap();
+    terminals
+        .input(&key, &Input::Keys(names), &rights::lasting())
+        .await
+        .unwrap();
     assert_eq!(host.keys("\r").await, "日本語 yes1\r");
     let took = begun.elapsed();
     println!("text, a key and enter in {} ms", took.as_millis());
@@ -242,7 +253,11 @@ async fn keys_look_as_the_core_would_write_them() {
         for name in &names {
             let before = length();
             let pressed = Input::Keys(vec![name.clone()]);
-            source.terminals().input(&key, &pressed).await.unwrap();
+            source
+                .terminals()
+                .input(&key, &pressed, &rights::lasting())
+                .await
+                .unwrap();
             let ours = got(before).await;
             let before = length();
             let core_name = match name.as_str() {

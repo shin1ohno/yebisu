@@ -75,7 +75,8 @@ fn was_unsent(evidence: &Evidence, episode: &Episode, name: &str) -> bool {
 
 /// A lost phone must not go on hearing. What the program learned after the
 /// revocation has no business there at all; of what it knew before, one request
-/// per question may have been on its way.
+/// per question may have been on its way. One more may follow for each, which takes
+/// its place wherever it still waits and has nothing of it: no `brief`.
 fn revoked(evidence: &Evidence, findings: &mut Vec<Finding>) {
     for device in &evidence.devices {
         let Some(Span { to: end, .. }) = device.revoked else {
@@ -86,9 +87,17 @@ fn revoked(evidence: &Evidence, findings: &mut Vec<Finding>) {
             if push.device != device.name || push.at <= end {
                 continue;
             }
-            let count = late.entry((&push.question, &push.kind)).or_default();
+            let is_empty = push.kind == "gone" && !push.brief;
+            let (kind, since) = if is_empty {
+                let asked = episode(evidence, &push.question)
+                    .and_then(|episode| ask(evidence, &episode.question));
+                ("farewell", asked.map(|ask| ask.asked))
+            } else {
+                (push.kind.as_str(), cause(evidence, push))
+            };
+            let count = late.entry((&push.question, kind)).or_default();
             *count += 1;
-            if *count > 1 || cause(evidence, push).is_none_or(|cause| cause > end) {
+            if *count > 1 || since.is_none_or(|since| since > end) {
                 findings.push(Finding::fault(
                     "push_to_revoked",
                     None,

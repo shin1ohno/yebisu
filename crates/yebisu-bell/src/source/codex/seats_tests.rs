@@ -159,7 +159,8 @@ fn the_likely_one_names_the_thread_or_sits_in_its_folder() {
     };
     assert_eq!(pids(NAMED, "/a"), [3]);
     assert_eq!(pids("other", "/b"), [2, 3]);
-    assert_eq!(pids("other", "/c"), [1, 2, 3]);
+    // One that sits elsewhere stands for nothing.
+    assert!(pids("other", "/c").is_empty());
 }
 
 #[test]

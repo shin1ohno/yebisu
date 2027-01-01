@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use yebisu_bell_core::{
     card::Card,
     fleet::{Agent, AgentState, State},
+    id::DeviceId,
+    trust::DeviceKeys,
 };
 
 /// The newest questions of a host that go before its others: the phone rang for
@@ -18,9 +20,19 @@ const NEWEST: usize = 8;
 struct StateReply<'a> {
     #[serde(flatten)]
     state: &'a State,
+    /// For a phone: the watches it enrolled that are still paired.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watches: Option<&'a [Watch]>,
     /// Something was left out to fit. A question that is missing is still open.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     cut: bool,
+}
+
+/// A watch, as far as its iPhone has to recognise it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Watch {
+    pub(super) device: DeviceId,
+    pub(super) keys: DeviceKeys,
 }
 
 /// How long `value` is as JSON, with the comma that follows it in a list.
@@ -82,9 +94,10 @@ fn share<T: Serialize>(lists: Vec<Vec<T>>, room: &mut usize) -> Result<Vec<Vec<T
 /// each host, then those that have waited longest. Agents have up to a quarter
 /// for themselves, those that wait or work before the rest. What was decided
 /// recently is last. Every host gets as much of the room as the others.
-pub(super) fn state(mut state: State, limit: usize) -> Reply {
+pub(super) fn state(mut state: State, watches: Option<&[Watch]>, limit: usize) -> Reply {
     let whole = StateReply {
         state: &state,
+        watches,
         cut: false,
     };
     if size(&whole)? <= limit {
@@ -114,6 +127,7 @@ pub(super) fn state(mut state: State, limit: usize) -> Reply {
     let mut recent = std::mem::take(&mut state.recent);
     let frame = StateReply {
         state: &state,
+        watches,
         cut: true,
     };
     let mut room = limit.saturating_sub(size(&frame)?);
@@ -141,6 +155,7 @@ pub(super) fn state(mut state: State, limit: usize) -> Reply {
     }
     let reply = StateReply {
         state: &state,
+        watches,
         cut: true,
     };
     json(&reply, limit)

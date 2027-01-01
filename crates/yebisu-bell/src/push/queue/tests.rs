@@ -349,7 +349,7 @@ fn no_schedule_leaves_an_old_question_or_reorders_one() {
             let known = device.entry(question).or_default();
             match notice {
                 Notice::Ask(_) => known.0 = true,
-                Notice::Gone(..) => known.1 = true,
+                Notice::Gone(..) | Notice::Farewell(_) => known.1 = true,
             }
             queue.finish(&question, SENT, now, &pace);
         }

@@ -16,6 +16,7 @@ use super::{
     Context, Error, Result,
     frames::Writer,
     outcome::End,
+    panes::Panes,
     question::{Check, Question, Stage, Study},
     seats::Seat,
     threads::{Raw, Threads},
@@ -88,6 +89,7 @@ pub(super) struct Connection {
     next_call: u64,
     threads: Threads,
     turns: Turns,
+    panes: Panes,
     questions: HashMap<Id, Question>,
     work: JoinSet<Done>,
     next_look: Instant,
@@ -96,6 +98,7 @@ pub(super) struct Connection {
 impl Connection {
     pub(super) fn new(context: Context, writer: Writer, turns: Turns) -> Self {
         Self {
+            panes: Panes::new(&context),
             context,
             writer,
             calls: HashMap::new(),
@@ -255,15 +258,24 @@ impl Connection {
                 self.turns.status(thread, works, &self.context.seats);
                 if !works {
                     self.context.kept.forget(thread);
+                    self.panes.forget(thread);
                 }
                 if self.threads.status(thread, status) {
+                    self.turns.closed(thread);
                     self.close_thread(thread).await;
                 }
+            }
+            "thread/started" => {
+                // A terminal has begun it (0.180.0).
+                let about = params.get("thread").unwrap_or(&Value::Null);
+                let parent = about.get("parentThreadId").and_then(Value::as_str);
+                self.turns.started(text(about, "id"), parent);
             }
             // The server tells the thread's goal to all its clients whenever
             // one of them opens it (0.180.0), which is the only sign of that.
             "thread/goal/cleared" | "thread/goal/updated" => {
                 if self.threads.goal(thread) {
+                    self.turns.opened(thread);
                     // At once: it can close again at any moment.
                     self.next_look = Instant::now();
                     self.look();
@@ -271,6 +283,7 @@ impl Connection {
             }
             "thread/closed" | "thread/deleted" => {
                 self.threads.remove(thread);
+                self.turns.closed(thread);
                 self.close_thread(thread).await;
             }
             "serverRequest/resolved" => {

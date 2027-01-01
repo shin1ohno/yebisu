@@ -50,6 +50,8 @@ const FILE: &str = "link.json";
 const MAX_FILE: usize = 256 * 1024;
 /// Revoked devices that are remembered, and vouchers of revoked watches.
 const MAX_GONE: usize = 256;
+/// More than one list brings. The oldest go first.
+const MAX_BARRED: usize = 1_024;
 const MAX_ADDRESSES: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,9 +94,18 @@ pub struct Joined {
     /// Those that were trusted once and that the hub took back.
     #[serde(default)]
     revoked: Vec<Trusted>,
+    /// Somebody may be missing in `revoked` or `barred` because they were full.
+    /// That stays so, also when there is room again.
+    #[serde(default)]
+    forgot: bool,
     /// The hub had no device when this host joined, so the first one it names is
     /// taken as the owner's. This happens once.
     awaits_first: bool,
+    /// Devices that the hub calls removed, newest last, whether they ever counted
+    /// here or not. The hub's list may come from a backup, and then only the
+    /// hosts beside it know better.
+    #[serde(default)]
+    barred: Vec<DeviceId>,
     /// The vouchers that count now, and the nonces of those that never will again
     /// because their watches were revoked.
     #[serde(default)]
@@ -144,8 +155,6 @@ impl Accepted {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[must_use]
 pub(super) struct News {
-    /// [`Membership::save`] has something to write.
-    pub(super) changed: bool,
     pub(super) accepted: Vec<Accepted>,
 }
 
@@ -156,12 +165,6 @@ impl News {
             let _ = record.append(accepted.line()).await;
         }
     }
-
-    pub(super) async fn keep(&self, membership: &Arc<Membership>) {
-        if self.changed {
-            let _ = membership.keep().await;
-        }
-    }
 }
 
 #[derive(Default)]
@@ -170,6 +173,9 @@ struct Live {
     /// The hub's last list.
     listed: Vec<Listed>,
     online: bool,
+    /// Counts what the hub's lists changed, and how much of it is on disk.
+    changed: u64,
+    written: u64,
 }
 
 pub(crate) struct Membership {
@@ -281,6 +287,8 @@ impl Membership {
             awaits_first: usable.is_empty(),
             trusted: trusted.collect(),
             revoked: Vec::new(),
+            forgot: false,
+            barred: Vec::new(),
             watches: Vec::new(),
             gone: Vec::new(),
         };
@@ -289,7 +297,7 @@ impl Membership {
             *live = Live {
                 joined: Some(joined.clone()),
                 listed: usable,
-                online: false,
+                ..Live::default()
             };
             self.publish(&live);
         }
@@ -320,6 +328,8 @@ impl Membership {
             joined: Some(joined),
             listed,
             online,
+            changed,
+            ..
         } = &mut *live
         else {
             return News::default();
@@ -335,9 +345,11 @@ impl Membership {
         if !addresses.is_empty() {
             joined.addresses = addresses;
         }
+        joined.bar(known.removed);
         joined.drop_unlisted(listed);
         let mut accepted = Vec::new();
-        if let Some(first) = listed.first().filter(|_| joined.awaits_first) {
+        let first = listed.iter().find(|listed| !joined.bars(listed));
+        if let Some(first) = first.filter(|_| joined.awaits_first) {
             joined.accept(first);
             accepted.push(Accepted {
                 device: first.device,
@@ -347,9 +359,11 @@ impl Membership {
         }
         accepted.extend(joined.take_endorsed(listed));
         accepted.extend(joined.look_at_vouchers(listed));
-        let changed = *joined != before;
+        if *joined != before {
+            *changed += 1;
+        }
         self.publish(&live);
-        News { changed, accepted }
+        News { accepted }
     }
 
     /// The link is down: nothing counts until the hub has said who is paired.
@@ -451,6 +465,15 @@ impl Membership {
         }
     }
 
+    /// Writes what the hub's lists changed, if the disk does not have it yet.
+    pub(super) async fn keep_up(self: &Arc<Self>) -> Result<()> {
+        let behind = {
+            let live = lock(&self.live);
+            live.changed != live.written
+        };
+        if behind { self.keep().await } else { Ok(()) }
+    }
+
     /// [`Membership::save`] without blocking.
     pub(super) async fn keep(self: &Arc<Self>) -> Result<()> {
         let membership = Arc::clone(self);
@@ -462,14 +485,22 @@ impl Membership {
     /// Blocks on the disk.
     fn save(&self) -> Result<()> {
         let _order = lock(&self.disk);
-        match self.current() {
+        let (joined, changed) = {
+            let live = lock(&self.live);
+            (live.joined.clone(), live.changed)
+        };
+        match joined {
             Some(joined) => {
                 let bytes =
                     serde_json::to_vec(&joined).map_err(|_| yebisu_bell_core::Error::Json)?;
-                self.state.write_private(FILE, &bytes)
+                self.state.write_private(FILE, &bytes)?;
             }
-            None => self.state.remove(FILE),
+            None => self.state.remove(FILE)?,
         }
+        let mut live = lock(&self.live);
+        // Smaller after the host has joined another hub meanwhile.
+        live.written = changed.min(live.changed);
+        Ok(())
     }
 }
 
@@ -496,6 +527,8 @@ impl Joined {
 
     fn accept(&mut self, listed: &Listed) {
         self.awaits_first = false;
+        self.barred.retain(|device| *device != listed.device);
+        self.note_full();
         self.revoked.retain(|gone| !gone.is(listed));
         // From now on it is the owner's own word, whoever vouched before.
         self.trusted.retain(|trusted| !trusted.is(listed));
@@ -512,10 +545,10 @@ impl Joined {
 
     fn trusts(&self, listed: &Listed) -> bool {
         self.trusts_itself(listed)
-            || listed
-                .voucher
-                .as_ref()
-                .is_some_and(|voucher| self.watches.iter().any(|one| one.nonce == voucher.nonce))
+            || !self.bars(listed)
+                && listed.voucher.as_ref().is_some_and(|voucher| {
+                    self.watches.iter().any(|one| one.nonce == voucher.nonce)
+                })
     }
 
     /// Finds the watches whose vouchers count now, and returns those that are new.
@@ -556,6 +589,7 @@ impl Joined {
             let good = watch.kind == DeviceKind::Watch
                 && watch.keys.presence.is_none()
                 && self.trusts_itself(phone)
+                && !self.bars(watch)
                 && !self.gone.contains(&voucher.nonce)
                 && voucher.holds(&self.hub, &phone.device, presence, &watch.keys.everyday);
             good.then(|| Vouched {

@@ -26,6 +26,7 @@ mod reply;
 mod strangers;
 mod terminal;
 
+pub use app::Removal;
 pub use listener::Peer;
 pub use network::Network;
 pub use places::{Guest, Place};
@@ -154,6 +155,7 @@ impl Server {
             limits: options.limits,
             strangers: strangers::Strangers::default(),
             places: places::Places::default(),
+            removing: tokio::sync::Mutex::default(),
         });
         let front = listener::Front {
             tcp,
@@ -163,11 +165,12 @@ impl Server {
             limits: options.limits,
             places: app.places.clone(),
         };
-        let counting = Arc::clone(&app);
+        let (counting, removing) = (Arc::clone(&app), Arc::clone(&app));
         let tasks = vec![
             tokio::spawn(front.run()),
             tokio::spawn(watcher.run()),
             tokio::spawn(async move { counting.strangers.run(&counting.record).await }),
+            tokio::spawn(async move { removing.keep_finishing().await }),
         ];
         Ok(Self {
             app,
@@ -250,13 +253,13 @@ impl Server {
         if let Some(line) = self.app.strangers.line() {
             let _ = self.app.record.write(vec![line]).await;
         }
+        let _ = self.app.finish_removals().await;
     }
 
     /// Ends every right of `device` and of the watches it enrolled: its
-    /// sessions, long polls, pushes and answers, before the first wait. Returns
-    /// who was revoked. After an error the revocation stands in this process,
-    /// but may not survive a restart.
-    pub async fn revoke(&self, device: &DeviceId) -> Result<Vec<DeviceId>> {
+    /// sessions, long polls, pushes and answers, before the first wait. An error
+    /// means that there was nobody to revoke; see [`Removal`] for a full disk.
+    pub async fn revoke(&self, device: &DeviceId) -> Result<Removal> {
         self.app.revoke(device).await
     }
 }

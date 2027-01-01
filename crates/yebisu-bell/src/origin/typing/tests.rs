@@ -1,7 +1,10 @@
 use super::*;
-use crate::origin::{
-    Changes, Screen,
-    terminal::{Pending, Place},
+use crate::{
+    origin::{
+        Changes, Screen,
+        terminal::{Pending, Place},
+    },
+    testing::Paired,
 };
 use std::{
     sync::{Mutex, PoisonError},
@@ -20,7 +23,7 @@ impl Terminals for Slow {
         Box::pin(async { Err(Error::Unsupported("no screen")) })
     }
 
-    fn input(&self, agent: AgentKey, input: Input) -> Pending<'_, ()> {
+    fn input(&self, agent: AgentKey, input: Input, _: Right) -> Pending<'_, ()> {
         Box::pin(async move {
             if let Ok(go) = self.go.acquire().await {
                 go.forget();
@@ -43,6 +46,7 @@ struct Bench {
     terminals: Arc<dyn Terminals>,
     running: JoinSet<()>,
     typing: Typing,
+    paired: Paired,
 }
 
 type Reply = oneshot::Receiver<Result<()>>;
@@ -58,6 +62,7 @@ impl Bench {
             slow,
             running: JoinSet::new(),
             typing: Typing::default(),
+            paired: Paired::new(),
         }
     }
 
@@ -73,7 +78,7 @@ impl Bench {
             &self.terminals,
             &mut self.running,
             agent,
-            input,
+            (input, self.paired.right(Paired::DEVICE)),
             turn,
             reply,
         );
@@ -204,4 +209,31 @@ async fn only_so_many_terminals_are_typed_into_at_once() {
     settle().await;
     while bench.running.try_join_next().is_some() {}
     assert_eq!(bench.running.len(), 1, "idle workers do not end");
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_typed_for_a_device_that_was_removed() {
+    let mut bench = Bench::new();
+    let typing = bench.press("a", "1");
+    settle().await;
+    let waiting = bench.press("a", "2");
+    bench.paired.remove(Paired::DEVICE);
+    // The one that the terminal already has is not over.
+    assert!(!bench.paired.rests(Duration::from_secs(5)).await);
+    bench.slow.go.add_permits(9);
+    assert_eq!(refusal(typing).await, None);
+    assert!(bench.paired.rests(Duration::from_secs(5)).await);
+    assert_eq!(refusal(waiting).await, Some(NO_RIGHT.to_string()));
+    assert_eq!(bench.typed(), ["a:1"]);
+}
+
+/// The server may have the input and type it when it goes on.
+#[tokio::test(start_paused = true)]
+async fn what_a_terminal_kept_for_too_long_is_not_over() {
+    let mut bench = Bench::new();
+    let stuck = bench.press("a", "1");
+    assert_eq!(refusal(stuck).await, Some(TOO_SLOW.to_string()));
+    assert!(bench.paired.rests(Duration::from_secs(5)).await);
+    bench.paired.remove(Paired::DEVICE);
+    assert!(!bench.paired.rests(Duration::from_secs(5)).await);
 }

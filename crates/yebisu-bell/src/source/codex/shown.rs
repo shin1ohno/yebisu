@@ -6,13 +6,16 @@
 //! for the terminal, and a device can answer it once there is a sure sign.
 
 use super::seats::{Seat, all_there};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 /// The programs at an earlier moment.
 #[derive(Clone, Debug)]
 pub(super) struct Before {
     pub seats: Vec<Seat>,
     pub proof: Proof,
+    /// Who showed the thread before that. When none of them was left by then,
+    /// these here prove nothing.
+    earlier: Option<Arc<Self>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +24,9 @@ pub(super) enum Proof {
     Asking,
     /// One of them began the turn, and may have closed since.
     Beginning,
+    /// One of them has opened the thread, unless that was a program without a
+    /// terminal.
+    Opening,
     /// None is known to have shown it.
     None,
 }
@@ -44,23 +50,34 @@ impl Before {
 
     /// Whoever comes after these may be the one that shows it.
     pub(super) fn unproven(seats: Vec<Seat>) -> Self {
-        Self {
-            seats,
-            proof: Proof::None,
-        }
+        Self::new(seats, Proof::None)
     }
 
     pub(super) fn asking(seats: Vec<Seat>) -> Self {
-        Self {
-            seats,
-            proof: Proof::Asking,
-        }
+        Self::new(seats, Proof::Asking)
     }
 
     pub(super) fn beginning(seats: Vec<Seat>) -> Self {
+        Self::new(seats, Proof::Beginning)
+    }
+
+    pub(super) fn opening(seats: Vec<Seat>) -> Self {
+        Self::new(seats, Proof::Opening)
+    }
+
+    fn new(seats: Vec<Seat>, proof: Proof) -> Self {
         Self {
             seats,
-            proof: Proof::Beginning,
+            proof,
+            earlier: None,
+        }
+    }
+
+    /// The same, if one of `earlier` still showed the thread at that moment.
+    pub(super) fn after(self, earlier: Self) -> Self {
+        Self {
+            earlier: Some(Arc::new(earlier)),
+            ..self
         }
     }
 
@@ -79,11 +96,16 @@ impl Before {
         }
         let sure = match self.proof {
             Proof::Asking => all_there(&self.seats, now),
-            Proof::Beginning => {
+            Proof::Beginning | Proof::Opening => {
                 all_there(&self.seats, now) || self.others_left(thread, folder, now)
             }
             Proof::None => false,
         };
+        let was_shown = |earlier: &Arc<Self>| {
+            let then = earlier.shown(thread, folder, &self.seats);
+            then == Shown::Surely
+        };
+        let sure = sure && self.earlier.as_ref().is_none_or(was_shown);
         // One that was there before may have left the thread it was started
         // with. A new one shows it, and cannot leave an open question behind.
         let came = |seat: &Seat| self.is_new(seat) && seat.thread.as_deref() == Some(thread);

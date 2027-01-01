@@ -58,6 +58,9 @@ pub mod tls;
 pub use error::{Error, Result};
 pub use joints::HostTerminals;
 
+/// The agent's name on a notice of this program itself.
+pub(crate) const OWN_NOTICE: &str = "yebisu-bell";
+
 /// What this build calls itself. A release is told its full version, which ends
 /// in the number of its build (scripts/bell/release.py), so that a host's record
 /// and `status` tell two builds of one source version apart.

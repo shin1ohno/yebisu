@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::{Moment, local, print, remote};
+use super::{Moment, local, print, remote, removal};
 use crate::{
-    control::Checked,
-    devices::DeviceKind,
+    control::{Checked, Halfway, Revoked},
+    devices::{DeviceKind, Unfinished},
     serve::{
         Answered, DeviceStatus, PushKey, Reach, Refused, Status, Told, Trace, UnreadableServer,
     },
@@ -110,6 +110,8 @@ fn status() -> Status {
         },
         push_refused: None,
         devices: vec![device(1, "iPhone", Reach::Ok)],
+        unfinished: Vec::new(),
+        left_out: Vec::new(),
         open: 1,
         agents: Counts::default(),
         links: Vec::new(),
@@ -117,6 +119,57 @@ fn status() -> Status {
         unaccepted: Vec::new(),
         to_check: Vec::new(),
     }
+}
+
+/// A removal that only memory knows is the worst that `status` can hide.
+#[test]
+fn a_removal_that_is_not_on_disk_is_named() {
+    let unfinished = |lasts| Unfinished {
+        device: DeviceId::from_bytes([1; 16]),
+        name: "iPhone 1".to_owned(),
+        lasts,
+    };
+    let mut status = status();
+    status.unfinished = vec![unfinished(false)];
+    assert!(!status.healthy());
+    let text = print::status(&status, None);
+    assert!(text.contains("iPhone 1") && text.contains("UNTIL THE NEXT RESTART ONLY"));
+    status.unfinished = vec![unfinished(true)];
+    assert!(!status.healthy());
+    assert!(!print::status(&status, None).contains("UNTIL THE NEXT"));
+    status.unfinished.clear();
+    status.left_out = vec!["iPad".to_owned()];
+    assert!(status.healthy());
+    assert!(print::status(&status, None).contains("LEFT OUT       iPad"));
+}
+
+/// What was sent is not undone, and the command must not sound as if it were.
+#[test]
+fn the_words_of_a_removal_promise_what_is_true() {
+    let phone = DeviceId::from_bytes([1; 16]);
+    let mut done = Revoked {
+        devices: vec![phone],
+        ..Revoked::default()
+    };
+    let said = removal::revoked(&done, Some(DeviceKind::Phone));
+    assert!(said.contains("What it already received stays on it"));
+    assert!(!said.contains("Watch app") && !said.contains("read anything"));
+    let said = removal::revoked(&done, Some(DeviceKind::Watch));
+    assert!(said.contains("unpair the watch in Apple's Watch app"));
+    done.devices.push(DeviceId::from_bytes([2; 16]));
+    for (lasts, loud) in [(true, false), (false, true)] {
+        done.unfinished = Some(Halfway {
+            lasts,
+            why: "No space left on device".to_owned(),
+        });
+        let said = removal::revoked(&done, Some(DeviceKind::Phone));
+        assert_eq!(said.contains("UNTIL THE NEXT RESTART ONLY"), loud, "{said}");
+        assert!(said.contains("No space left") && said.contains("1 watch(es)"));
+    }
+    assert!(!removal::revoked(&done, None).contains("NOT OVER"));
+    done.busy = true;
+    let said = removal::revoked(&done, None);
+    assert!(said.contains("NOT OVER on this host") && said.contains("look at the agents"));
 }
 
 /// What keeps a question from the owner stands out, whatever else is fine.

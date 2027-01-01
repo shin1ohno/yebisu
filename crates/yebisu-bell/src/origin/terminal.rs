@@ -3,7 +3,10 @@
 //! never delay an answer.
 
 use super::{Changes, Input, Screen, post::Turn, typing::Typing};
-use crate::{Error, Result, source::AgentKey};
+use crate::{
+    Error, Result,
+    source::{AgentKey, Right},
+};
 use std::{path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio::{
     sync::{Semaphore, oneshot},
@@ -39,7 +42,9 @@ pub trait Terminals: Send + Sync + 'static {
 
     /// Types once and never retries. Calls for one agent come one after another,
     /// in the order of the person's presses; those for others run beside them.
-    fn input(&self, agent: AgentKey, input: Input) -> Pending<'_, ()>;
+    /// Stops as soon as `right` is gone: it is looked at before every key and
+    /// right before a text, after every other look.
+    fn input(&self, agent: AgentKey, input: Input, right: Right) -> Pending<'_, ()>;
 
     /// The uncommitted changes of the working tree at `place`.
     fn changes(&self, place: Place) -> Pending<'_, Changes>;
@@ -113,12 +118,13 @@ impl Relay {
         &mut self,
         agent: AgentKey,
         input: Input,
+        right: Right,
         turn: Turn,
         reply: oneshot::Sender<Result<()>>,
     ) {
         while self.running.try_join_next().is_some() {}
         let (terminals, running) = (&self.terminals, &mut self.running);
         self.typing
-            .input(terminals, running, agent, input, turn, reply);
+            .input(terminals, running, agent, (input, right), turn, reply);
     }
 }

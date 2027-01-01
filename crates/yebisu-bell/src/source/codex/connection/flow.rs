@@ -54,6 +54,7 @@ impl Connection {
             call: Call::of(&raw.params),
             episode: self.context.episode(),
             seen_mono_ms: self.context.clock.mono_ms(),
+            came: Instant::now(),
             stage: Stage::Studied,
             resolved: None,
             named: None,
@@ -108,8 +109,15 @@ impl Connection {
             let home = self.threads.get(&question.request.thread);
             let folder = home.map(|thread| thread.home.folder.clone());
             let folder = folder.unwrap_or_default();
-            let (events, open) = study.open(question.episode, question.seen_mono_ms, folder);
+            let told = &self.context.told;
+            let repeats = told.as_episode(&question.id, &question.request, question.episode);
+            let (episode, seen) = (question.episode, question.seen_mono_ms);
+            let (id, came) = (question.id.clone(), question.came);
+            let (events, open) = study.open(episode, seen, folder, repeats, came);
             question.stage = Stage::Open(Box::new(open));
+            // Before it is told: the Herdr source sees the same agent wait and
+            // could only say that it does.
+            let _ = self.claim_pane(&id);
             for event in events {
                 self.tell(event).await;
             }
@@ -124,7 +132,12 @@ impl Connection {
         let Stage::Open(open) = std::mem::replace(&mut question.stage, Stage::Over) else {
             return;
         };
-        let Some(HandOff { commit, done }) = taken else {
+        let Some(HandOff {
+            commit,
+            right,
+            done,
+        }) = taken
+        else {
             return;
         };
         let result = open.responder.respond(&commit).ok();
@@ -138,11 +151,13 @@ impl Connection {
         };
         let Open { seats, claims, .. } = *open;
         question.stage = Stage::Checked(Taken {
+            right,
+            act: None,
             done,
             result,
             wanted,
             until: Instant::now() + RESULT,
-            _claims: claims,
+            claims,
         });
         let about = self.threads.get(&question.request.thread);
         let file = about.and_then(|thread| thread.home.file.clone());
@@ -168,13 +183,19 @@ impl Connection {
             }
             return Ok(());
         }
-        let taken = match std::mem::replace(&mut question.stage, Stage::Over) {
+        let mut taken = match std::mem::replace(&mut question.stage, Stage::Over) {
             Stage::Checked(taken) => taken,
             other => {
                 question.stage = other;
                 return Ok(());
             }
         };
+        // The look at the terminal took a moment.
+        taken.act = taken.right.act();
+        if taken.act.is_none() {
+            let _ = taken.done.send(HandOver::Unknown);
+            return Ok(());
+        }
         let sent = self.writer.answer(&id, &taken.result).await;
         if let (Wanted::Said(answers), Some(mark), Ok(())) = (&taken.wanted, check.mark, &sent) {
             let (item, answers, until) =
@@ -234,6 +255,11 @@ impl Connection {
                 return;
             }
         };
+        if let Some(act) = taken.act
+            && (question.resolved.is_some() || result != HandOver::Unknown)
+        {
+            act.over();
+        }
         let _ = taken.done.send(result);
         // The request is over, so the agent works again, whoever answered it, and
         // has done so since the server said that it is over.

@@ -1,5 +1,6 @@
 //! What the commands print for a person.
 
+use super::removal;
 use crate::{
     control::Checked,
     hooks_install,
@@ -15,8 +16,9 @@ const TRIAL: &str = "TRIAL RUN: the [trial] settings are active. Nothing reaches
 
 /// Appends a line. Writing to a string cannot fail.
 macro_rules! line {
-    ($out:expr, $($text:tt)*) => { let _ = writeln!($out, $($text)*); };
+    ($out:expr, $($text:tt)*) => {{ let _ = writeln!($out, $($text)*); }};
 }
+pub(super) use line;
 
 pub(super) fn started(status: &Status) -> String {
     let mut out = String::new();
@@ -41,7 +43,7 @@ pub(super) fn started(status: &Status) -> String {
 }
 
 const NOT_JOINED: &str = "hub            NONE: run `yebisu-bell link new` on the hub and \
-                          `yebisu-bell join` here\n";
+                          `yebisu-bell join -` here\n";
 
 fn hub(out: &mut String, status: &Status) {
     let since = |ms: &u64| ago(status.now_ms, *ms);
@@ -108,7 +110,7 @@ pub(super) fn hub_devices(devices: &[HubDevice]) -> String {
     out
 }
 
-fn first(device: &DeviceId) -> String {
+pub(super) fn first(device: &DeviceId) -> String {
     device.to_string().chars().take(8).collect()
 }
 
@@ -244,6 +246,8 @@ pub(super) fn status(status: &Status, hooks: Option<&hooks_install::Status>) -> 
             server.why
         );
     }
+    out.push_str(&removal::unfinished(&status.unfinished));
+    out.push_str(&removal::left_out(&status.left_out));
     hub(&mut out, status);
     out.push_str(&hub_devices(&status.unaccepted));
     out.push_str(&hub_devices(&status.to_check));

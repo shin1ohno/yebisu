@@ -18,6 +18,9 @@ pub(super) const TOKEN_TTL_MS: u64 = 60_000;
 pub(super) const APPROVAL_TTL_MS: u64 = 120_000;
 /// Finished claims whose end a device can still ask for.
 const REMEMBERED: usize = 8;
+/// And for how long. A claim is no session: whoever still has an old one should
+/// learn nothing from it.
+const REMEMBERED_MS: u64 = 5 * 60_000;
 /// Label of the bytes the six digits come from.
 pub const MATCHING_LABEL: &str = "yebisu-bell-pair-v1";
 
@@ -90,8 +93,10 @@ type ClaimId = [u8; 16];
 pub(super) struct Pairings {
     phase: Phase,
     token: Option<[u8; 32]>,
-    /// How claims ended, oldest first.
-    ended: VecDeque<(ClaimId, ClaimState)>,
+    /// How claims ended and when, oldest first.
+    ended: VecDeque<(ClaimId, ClaimState, u64)>,
+    /// The time as it was told last.
+    now_ms: u64,
 }
 
 #[derive(Debug, Default)]
@@ -206,8 +211,8 @@ impl Pairings {
                 .ended
                 .iter()
                 .rev()
-                .find(|(ended, _)| *ended == claim)
-                .map(|(_, state)| *state)
+                .find(|(ended, ..)| *ended == claim)
+                .map(|(_, state, _)| *state)
                 .ok_or(Error::UnknownClaim),
         }
     }
@@ -248,6 +253,9 @@ impl Pairings {
     }
 
     pub(super) fn expire(&mut self, now_ms: u64) {
+        self.now_ms = now_ms;
+        self.ended
+            .retain(|(.., ended_ms)| now_ms.saturating_sub(*ended_ms) < REMEMBERED_MS);
         match self.phase {
             Phase::Open { until_ms } if now_ms >= until_ms => self.phase = Phase::Ended(None),
             Phase::Claimed { until_ms, .. } if now_ms >= until_ms => {
@@ -262,7 +270,7 @@ impl Pairings {
             if self.ended.len() >= REMEMBERED {
                 self.ended.pop_front();
             }
-            self.ended.push_back((*claim, state));
+            self.ended.push_back((*claim, state, self.now_ms));
             self.phase = Phase::Ended(Some(state));
         }
     }

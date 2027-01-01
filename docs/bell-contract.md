@@ -71,6 +71,7 @@ u8(x), u64(x)              = the big-endian integer as a field; u8 of a flag is 
 | `yebisu-bell-session-v1` | hub, device, nonce | signature, `everyday`: start a session |
 | `yebisu-bell-session-v1` | hub, device, nonce, `elevate` | signature, `presence`: type into terminals |
 | `yebisu-bell-session-v1` | hub, device, nonce, `watch`, name, everyday point, seal point | signature, `presence`: pair this watch |
+| `yebisu-bell-watch-v1` | hub, watch, u64(`sent_ms`) | signature, `everyday` of a watch: ask its iPhone for the questions |
 | `yebisu-bell-pair-v1` | token, everyday point, presence point or empty, seal point, nonce | SHA-256: the six digits |
 | `yebisu-bell-endorse-v1` | hub, new device, its everyday point, presence point or empty, seal point | signature, `presence` of a known device: vouch for the new one |
 | `yebisu-bell-endorse-v1` | hub, everyday point, presence point or empty, seal point | SHA-256: the sixteen digits that people compare |
@@ -195,14 +196,17 @@ signature over framed("yebisu-bell-answer-v1", host, device, level, question, di
 ### How the origin decides
 
 1. One owner task handles answers one after another. Shape, limits and `v` are right. Otherwise `malformed`.
-2. The device is paired and not revoked, and the signature matches its key for `level`. Otherwise `unauthorized`.
-3. The press (`device`, `request`) was decided before: the same result again, or the result of its first copy as soon as
-   there is one. The same `request` with other signed bytes is `malformed`.
+2. The press (`device`, `request`, the same signed bytes) was decided before: the same result again, or the result of its
+   first copy as soon as there is one, even when the device was revoked since. The hub tells a revoked device nothing.
+3. The device is paired and not revoked, and the signature matches its key for `level`. Otherwise `unauthorized`. The same
+   `request` with other signed bytes is `malformed`.
 4. The question exists in this epoch and is open. Otherwise `closed` with the reason.
 5. `host` and `digest` are those of the open question. Otherwise `changed`.
 6. The answer fits the card. Otherwise `not_offered`, or `needs_more_trust` when only the level is too low.
 7. The question takes no other answer from here on, and the commit is on disk. Only then is the answer handed to the
-   agent, once, over the channel that belongs to this question alone.
+   agent, once, over the channel that belongs to this question alone. Right before that, after every wait, the origin and
+   the channel look once more whether the device still has its right with the same keys. If not, the agent gets nothing
+   and the result is `unknown`.
 8. The result is recorded and never retried by the program.
 
 | `result` | Meaning | The question |
@@ -210,7 +214,7 @@ signature over framed("yebisu-bell-answer-v1", host, device, level, question, di
 | `applied` | the agent itself was seen to have taken this answer | closed, `answered` |
 | `started` | a device allowed a call, and the agent was seen beginning exactly this call afterwards. It says who had allowed it only when the call has ended. Devices show it like `applied` | closed, `answered` |
 | `lost` | the agent certainly did not take this answer: somebody at the terminal was faster, or the agent had already stopped listening for one | closed, `answered_at_terminal` |
-| `unknown` | none of these was seen within 5 s, or the commit could not be recorded in time; look at the terminal | closed, `withdrawn` |
+| `unknown` | none of these was seen within 5 s, the commit could not be recorded in time, or the device was removed before the agent got the answer; look at the terminal | closed, `withdrawn` |
 | `closed` | too late. `detail` is `answered` (also while another press is handed over), `answered_at_terminal` (somebody decided there, or the agent went on by itself), `expired`, `withdrawn` (the agent is gone, or a change may have been missed) or `unknown_question` | closed before |
 | `changed`, `not_offered`, `needs_more_trust` | see above | stays open |
 | `unauthorized`, `malformed` | see above; not remembered, so a stranger cannot use up a number | stays open |
@@ -246,6 +250,9 @@ origin's own clock, which never goes back and counts the time that the host slep
   call has started or was decided, on `PostToolUse`, `PostToolUseFailure`, `Stop`, `SubagentStop`, `Interrupt` or
   `SessionEnd`, and when the agent's process is gone. The last two are `withdrawn`, the others `answered_at_terminal`.
   `UserPromptSubmit` ends no question about a call: the dialog can still be open.
+  Of equal calls that wait side by side, the start or refusal of one ends the question that the order says was about it:
+  a question is about a call that was there when it arrived, an answered one comes before an open one, and an older one
+  before a newer. That only takes a card away. It never says what became of an answer.
 - While a hook waits for a **subagent's** question or an **MCP form**, the terminal does not show it. It is held only
   while nobody is at that terminal, that is, after 60 s without a key (`policy.subagents`). When somebody comes back,
   the question ends as `withdrawn` and the same prompt follows as a new question that only the terminal can answer.
@@ -336,6 +343,18 @@ What the hub sends:
   Apple could be opened at all, the hub looks for one every 1 to 5 s, without a line, and they follow as soon as there is.
 - A question that only the terminal can answer, and that comes within 5 s after one of the same agent and place was
   withdrawn, is not pushed as an alert (`attempt` 0, `skipped`, `replaces`); it changes the state and the Live Activity.
+  A notice of the host itself with other words than the one before is pushed: that nothing can be delivered any more
+  must not pass for the earlier news that the disk is nearly full.
+- A source can withdraw a question although its agent waits on, and tell it again under another number: closing any Codex
+  terminal does that to every open question of Codex on the host, up to twice. It then says which question it repeats.
+  Every device that was alerted for that one, or for those before it, gets the `ask` `passive` and without `sound`, and
+  none at all (`replaces`) while only the terminal can answer. So a question alerts a device once, however often it comes
+  back. A device shows every `ask` as loud as its `aps` says.
+- **A removed device** gets no more news: whatever is under way to it, the Live Activity included, is called back. Each
+  notice of this run that it may have is then replaced once, after everything that had left before, by a `gone` with the
+  same `apns-collapse-id`, `result` `withdrawn`, `open` 0 and no `brief`; it expires like any `gone`. A phone that was
+  switched off so gets that from Apple and not the question. Its activity gets an `end` without a card, without hosts
+  and with zeros. These pushes get the usual attempts and no later ones.
 - After a restart of the hub, the notices of its own earlier questions are not replaced; a press on one gets
   `unknown_question`. Questions of satellites that are still open are pushed again.
 
@@ -392,7 +411,7 @@ other updates. `stale-date` is the earlier of now + 15 min and the expiry of the
   at least 1.2 s after it. The app also ignores a press within one second after the activity changed to another
   question.
 - `start` goes out only beside the alert of a new question, at most once in 7 hours. An activity older than that is
-  ended and replaced with the next question, and `end` is sent for no other reason. Updates never carry an alert.
+  ended and replaced with the next question. Besides that, `end` goes only to a device that was removed. Updates never carry an alert.
 - Updates go out 250 ms after a question opened or ended, else at most every 10 s. While an agent waits or works, one
   follows every 10 minutes at the latest. When none does, the activity becomes stale.
 - A device shows no buttons on a stale activity, for a question it knows to have ended, or when `sealed` does not open;
@@ -448,7 +467,7 @@ the fields of its event. `?`: may be `null`.
 | `resumed` | `question`, `seen_ms` | the agent was seen working again, at `seen_ms` on the wall clock of its host. The line can come later, after those about the result |
 | `receipt` | `push`, `question`?, `device`, `seen` (the receipt's `event`), `device_ms`, `offset_ms`, `error_ms`, `opened`, `surface` | a receipt arrived for the first time |
 | `device_paired` | `device`, `kind` (`phone`, `tablet`, `watch`), `by` (optional) | before the device learns of it. On a satellite: when its answers begin to count there after the host had joined; `by` is the device that vouched for it |
-| `device_revoked` | `device` | a device lost its rights; one line for each |
+| `device_revoked` | `device` | a device lost its rights; one line for each. Its identifier never counts again. On a full disk the line comes later, see "Removals" below |
 | `link_up`, `link_down` | `host` | a satellite connected or went away. A replaced connection writes both |
 | `refused_unsigned` | `count` | at most once an hour, and before `stop`: envelopes since the last such line that were `unauthorized` or `malformed`. They have no line of their own |
 
@@ -467,7 +486,15 @@ when nothing else is left, which is room for some thousand lines. Lines of satel
 MiB; they stay there and come later. When the reserve is in use, and again when it is used up, the origin tells the
 devices once with a card of its own: agent `yebisu-bell`, `kind` `text`, no answer. It is the only card that may be shown
 before its `wait` line is written, which has the source `ask_test`, so the report leaves it out. It ends as soon as there
-is room again.
+is room again. No agent asks and no terminal waits there, so the devices name it a notice of the host and do not send
+anybody to a terminal.
+
+**Removals.** A device loses every right in memory first, and then `devices.json` without it, `removed.json` with its
+identifier and the line `device_revoked` are written. Any one of the three is enough for the next start, which leaves out
+whoever one of them calls removed, and the watches of such a phone. Until all are on disk the removal is unfinished: the
+program tries again every 3 s, a later run goes on with what is missing, and `yebisu-bell status` names the device and
+ends with 1. `lasts` is false there as long as none of the three could be written; only then a restart would give the
+device its rights back.
 
 A new run first ends what an earlier one left open: a `committed` without a result gets `handed_over` and
 `answer_decided` with `unknown`, and every open `wait` its `resolved`. All attempts of a push carry the same number. A
@@ -480,6 +507,24 @@ links and `refused_unsigned`. For a question of a satellite the hub also writes 
 `answer_decided` for each press. It writes both for a press on one of its own questions, too, when the press never
 reached its origin.
 
+## The watch
+
+A watch has no way of its own to the hub. It reads and answers through its iPhone, over WatchConnectivity, and both apps
+are this project's.
+
+- To read, the watch app sends its device identifier, its time `sent_ms` and a signature of its `everyday` key over
+  `framed("yebisu-bell-watch-v1", hub, watch, u64(sent_ms))`, new for every request.
+- The hub tells every phone which of the watches that it enrolled are still paired, and their keys: `watches` in
+  `GET /v1/state`. When one is enrolled or removed, `rev` changes, so a poll that waits ends at once.
+- The phone shows its questions only to a watch on that list whose signature is right and at most 2 minutes old. What the
+  hub said counts for 40 seconds, because pushes bring new questions without a word about watches. Before the hub has
+  said anything, or when it does not say `watches`, the phone shows the watch nothing.
+- A watch that is not on the list is told so. It then removes the questions it shows and says how to enrol it. So a
+  removed watch loses them at its next contact with its phone: its app asks when it is opened and then every 10 seconds.
+- **Not in our hands:** iOS itself mirrors the notices of the iPhone to the watch that is paired with it in Apple's Watch
+  app, enrolled here or not. A button pressed there runs in the iPhone app and counts as the iPhone's. Only unpairing
+  the watch there, or removing the iPhone as well, ends that.
+
 ## Hub and satellites
 
 - A satellite dials `GET /v1/link` over the pinned TLS of [bell-api.md](bell-api.md); the messages are in
@@ -490,10 +535,10 @@ reached its origin.
   cannot give a device a right there: one that is paired later must be accepted on the satellite, be vouched for by an
   accepted device with its `presence` key, or be the watch of an accepted phone.
 - After every connect the satellite sends a snapshot: its name, epoch, open cards and agents. It replaces everything the
-  hub knew; a question that is missing from it ended as `withdrawn`. Then follow the events `asked`, `closed` (question,
-  reason, the press that closed it and whether that press was `started`) and `agents` (the complete list), in order and
-  counted. A gap closes the link, and it starts again with a snapshot. The lines for the hub's record travel beside
-  them.
+  hub knew; a question that is missing from it ended as `withdrawn`. Then follow the events `asked` (the card, and the
+  question that it repeats), `closed` (question, reason, the press that closed it and whether that press was `started`)
+  and `agents` (the complete list), in order and counted. A gap closes the link, and it starts again with a snapshot.
+  The lines for the hub's record travel beside them.
 - A host speaks for itself only. A card with another `host`, a card that breaks a rule, or a question number of another
   host ends the link.
 - Envelopes are passed on unopened. `host_unreachable` is reported only when the envelope certainly did not leave. When

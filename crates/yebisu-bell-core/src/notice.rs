@@ -106,6 +106,22 @@ pub fn collapse_id(question: &QuestionId) -> String {
 /// | 4 questions, 2 to 4 options each | 89 % | 2 % | 0 % |
 /// | 4 questions, 8 options each | 0 % | 0 % | 0 % |
 pub fn ask(to: &Recipient<'_>, card: &Card, open: u32, now_ms: u64) -> Result<Push> {
+    asking(to, &Frame::ask(to.push), card, open, now_ms)
+}
+
+/// The same question for a device that was alerted for it before: it was withdrawn
+/// and has come back under another number. It neither rings nor lights the screen.
+pub fn ask_again(to: &Recipient<'_>, card: &Card, open: u32, now_ms: u64) -> Result<Push> {
+    asking(to, &Frame::ask_again(to.push), card, open, now_ms)
+}
+
+fn asking(
+    to: &Recipient<'_>,
+    frame: &Frame<'_>,
+    card: &Card,
+    open: u32,
+    now_ms: u64,
+) -> Result<Push> {
     let alert = |card: Option<Card>, brief: Option<Brief>, question| Alert {
         v: 1,
         push: to.push,
@@ -118,8 +134,7 @@ pub fn ask(to: &Recipient<'_>, card: &Card, open: u32, now_ms: u64) -> Result<Pu
         open,
         now_ms,
     };
-    let frame = Frame::ask(to.push);
-    let room = room(&frame)?;
+    let room = room(frame)?;
     let complete = json(&alert(Some(card.clone()), None, card.question))?;
     let plaintext = if complete.len() <= room {
         complete
@@ -132,7 +147,7 @@ pub fn ask(to: &Recipient<'_>, card: &Card, open: u32, now_ms: u64) -> Result<Pu
         topic_suffix: "",
         collapse_id: Some(collapse_id(&card.question)),
         expiration_s: Some(card.expires_ms / 1_000),
-        body: finish(to, &frame, seal::ALERT, &plaintext)?,
+        body: finish(to, frame, seal::ALERT, &plaintext)?,
     })
 }
 
@@ -175,6 +190,22 @@ pub fn gone(
         collapse_id: Some(collapse_id(&question)),
         expiration_s: Some(kept_s),
         body: finish(to, &frame, seal::ALERT, &plaintext)?,
+    })
+}
+
+/// The last word to a device that the owner has removed: it takes the place of a
+/// notice that may still wait at Apple or stand on the device until `expires_ms`,
+/// and says nothing, not even how many questions wait.
+pub fn farewell(
+    to: &Recipient<'_>,
+    question: QuestionId,
+    expires_ms: u64,
+    now_ms: u64,
+) -> Result<Push> {
+    let push = gone(to, question, Closed::Withdrawn, None, 0, now_ms)?;
+    Ok(Push {
+        expiration_s: push.expiration_s.max(Some(expires_ms / 1_000)),
+        ..push
     })
 }
 

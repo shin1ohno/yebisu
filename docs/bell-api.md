@@ -53,7 +53,7 @@ it.
 | 408, 413 | `too_slow`, `too_large` | the body took longer than 10 s, or is larger than 64 KiB; the connection closes |
 | 409 | `refused` | two hosts have an agent of this name; too many devices; a key that belongs to another device |
 | 409 | `repeated` | this session has sent an input with this `request` before |
-| 409 | `unsupported` | the host cannot do this, for example type this text or open this terminal |
+| 409 | `unsupported` | the host cannot do this, for example type this text or open this terminal; typing at a linked host that does not accept this device |
 | 429 | `slow_down` | too many tries from this address; `Retry-After` has the seconds |
 | 405, 500 | `not_allowed`, `internal` | another method; the hub's own fault |
 | 502 | `terminal_unavailable`, `changes_unavailable`, `too_large` | the terminal server or Git failed; the reply would be too large |
@@ -89,6 +89,8 @@ person. A second claim of the same token denies both. The device asks for the en
   "hosts": [ { "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145", "name": "pro-dev" } ] }
 ```
 
+The end of a claim can be asked for during 5 minutes. When the device was removed since, it is `denied`.
+
 A device that pairs again with the same `everyday` key keeps its identifier. It registers its Apple tokens anew.
 
 ## Sessions
@@ -106,11 +108,15 @@ purpose ([Framed bytes](bell-contract.md#framed-bytes)) and sends `{"challenge":
 A session lasts 12 hours, in the hub's memory only; after 401 the device signs in again. `addresses` replaces what it
 knew. An elevation belongs to this one session and lasts 5 minutes. Time while the hub sleeps counts.
 
-**Watch.** The iPhone sends the public keys of the watch, signed with its own `presence` key; `name` is signed as sent:
+**Watch.** The iPhone sends the public keys of the watch, signed with its own `presence` key; `name` is signed as sent, and one of more than 64 bytes is `malformed`:
 `{"name":"Apple Watch","keys":{"everyday":"base64url"},"seal":"base64url","challenge":"base64url","signature":"base64url"}`.
 The reply is that of an approved claim without `state`, and `device` is the watch. From then on the watch signs in and
-answers with its own key, over any carrier. Revoking a device ends its sessions, long polls and pushes at once, and
-every later envelope of it is `unauthorized`. The watches it enrolled go with it.
+answers with its own key, over any carrier. Revoking a device ends its sessions and long polls at once, and
+every later envelope of it is `unauthorized`. Of its pushes those that have not left are called back; each notice it may
+have is replaced by an empty one, and its Live Activity ends ([Alerts](bell-contract.md#alerts)). An answer that was
+accepted and has not reached the agent yet is dropped (`unknown`), and so is every text or key that has not been typed
+yet. What is on its way to a linked host stops there, or `yebisu-bell revoke` names the host
+([Devices](bell-link.md#devices)). The watches it enrolled go with it.
 
 ### Vouching for a new device
 
@@ -130,6 +136,8 @@ hub without this call: nobody waits. The watch of a phone that waits is not list
 The app shows sixteen digits, and the person compares them with those on the new device: the first 8 bytes of
 `SHA-256(framed("yebisu-bell-endorse-v1", hub, everyday, presence or empty, seal))` in capital hexadecimal, as
 `1299 5AF0 33A9 30D4`. Only this comparison tells a device of the owner from a key that the hub made up.
+The app keeps the keys that it has shown first. When the hub names others for the same device, the app says so and lets
+nobody vouch for it any more; the signature always covers the keys whose digits were on the screen.
 `yebisu-bell devices` on a linked host shows the same digits. Then the app asks for Face ID and signs
 `framed("yebisu-bell-endorse-v1", hub, device, everyday, presence or empty, seal)`. `POST /v1/endorse` takes
 
@@ -167,6 +175,7 @@ next change or after `wait`, at most 25 s.
       "epoch": "07070707070707070707070707070707", "reachable": true,
       "agents": [ { "id": "5f0c1d2e3a4b5c6d7e8f901234567890", "name": "claude", "place": "yebisu", "state": "waiting",
           "since_ms": 1798104297000, "questions": ["01010101010101010101010101010101"], "terminal": true } ] } ],
+  "watches": [ { "device": "82caed2779b88165098ef5fe6280e546", "keys": { "everyday": "base64url" } } ],
   "recent": [ { "question": "02020202020202020202020202020202", "request": null, "at_ms": 1798104290000,
       "outcome": { "result": "closed", "detail": "expired" }, "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145" } ] }
 ```
@@ -179,6 +188,7 @@ next change or after `wait`, at most 25 s.
 | `questions` | the open questions of this agent, oldest first |
 | `terminal` | whether the app may open the agent's terminal |
 | `recent` | how the newest 32 questions ended, newest first; `request` when a device answered, whose `outcome` is then the result it got |
+| `watches` | the watches that the asking phone or tablet enrolled and that are paired now; left out for a watch. Each comes or goes with another `rev`. The phone shows its questions to no other watch ([The watch](bell-contract.md#the-watch)) |
 | `cut` | optional: `true` when the state did not fit into 64 KiB. It then has the newest 8 questions of each host, then its oldest; agents that wait or work before others, in a quarter of the room; every host as much of it as the others; `recent` last |
 
 A question missing from a state without `cut` has ended, if the device heard of it before it asked for this state. A

@@ -4,7 +4,7 @@ use super::book::*;
 use yebisu_bell_core::{
     desk::Closed,
     record::{EndedBy, Event, PushPurpose, PushStatus, Seen},
-    report::{Class, Ended, Reason, Row, Span, What},
+    report::{Class, Ended, Reason, Row, Span, What, text},
 };
 
 fn judged(row: &Row) -> (Class, Option<Reason>) {
@@ -374,6 +374,40 @@ fn a_hub_that_sends_nothing_for_too_long_is_not_excused() {
     let mut book = Book::hub();
     book.wait(10_000, 1).terminal(20_000, 1);
     assert_eq!(book.row(1).class, Class::NotNeeded);
+}
+
+/// With 256 open questions the next one is never shown, or it takes the place of
+/// one that was. Both agents wait on, and the owner has heard of neither.
+#[test]
+fn a_question_without_room_was_missed() {
+    let mut book = Book::hub();
+    book.wait(10_000, 1)
+        .end(10_001, 1, EndedBy::NoRoom, Closed::Withdrawn)
+        // A stop soon after has nothing to do with it.
+        .stop(10_500);
+    let row = book.row(1);
+    assert_eq!(judged(&row), (Class::Never, Some(Reason::NoRoom)));
+    assert_eq!(row.ended.unwrap().by, Ended::NoRoom);
+    let report = book.report();
+    let ends = &report.totals.answers.ends;
+    assert_eq!((ends.no_room, ends.program), (1, 0));
+    let printed = text(&report);
+    assert!(
+        printed.contains("too many questions were open"),
+        "{printed}"
+    );
+    let mut book = Book::hub();
+    book.wait(10_000, 1)
+        .kept(10_010, 1, 1, PHONE, PushStatus::Skipped, "closed")
+        .end(12_000, 1, EndedBy::NoRoom, Closed::Expired);
+    assert_eq!(judged(&book.row(1)), (Class::Never, Some(Reason::NoRoom)));
+    // Once it was shown in time, nothing was missed.
+    let mut book = Book::hub();
+    book.wait(10_000, 1)
+        .ask(10_200, 1, 1, PHONE)
+        .received(11_000, 1, 1, PHONE)
+        .end(12_000, 1, EndedBy::NoRoom, Closed::Expired);
+    assert_eq!(book.row(1).class, Class::Arrived);
 }
 
 #[test]

@@ -157,6 +157,75 @@ async fn a_revoked_device_stays_revoked() {
     assert_eq!(agent.await.unwrap().is(), Some("deny"));
 }
 
+/// Somebody looks at `yebisu-bell status` while the hub changes its list again and
+/// again. Each waited for what the other held, and this host stood still for ever:
+/// no question left it, and it could not even be stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_at_the_status_does_not_stop_the_host() {
+    let (phone, tablet) = (device(hub_id(), 1), device(hub_id(), 2));
+    let lists = [
+        json!([listed(&phone)]),
+        json!([listed(&phone), listed(&tablet)]),
+    ];
+    let mut lab = Lab::new(SATELLITE, lists[0].clone()).await;
+    let none = json!({ "evidence": QuestionId::from_bytes([9; 16]) });
+    let looks = async {
+        for _ in 0..6 {
+            let look = |_| lab.site.host.command(["status", "--json"]).spawn().unwrap();
+            let mut looks: Vec<_> = (0..12).map(look).collect();
+            while looks
+                .iter_mut()
+                .any(|look| look.try_wait().unwrap().is_none())
+            {
+                for list in lists.iter().cycle().take(20) {
+                    lab.known(list.clone()).await;
+                }
+                // Until it has read them all.
+                assert_eq!(lab.request(none.clone()).await["failed"], "not_found");
+            }
+        }
+    };
+    let limit = Duration::from_secs(30);
+    assert!(
+        tokio::time::timeout(limit, looks).await.is_ok(),
+        "it stands still"
+    );
+    let asking = lab.ask("echo one");
+    let card = lab.card().await;
+    let agent = tokio::spawn(finishing(asking));
+    let answer = press(&phone, &card, "deny", 1);
+    assert_eq!(lab.answer(&answer).await, "applied");
+    agent.await.unwrap();
+}
+
+/// The result of a press got lost with the link, and its phone was revoked before
+/// the hub could ask again. The hub's record must not say that it was refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_can_be_heard_after_the_revocation() {
+    let (phone, tablet) = (device(hub_id(), 1), device(hub_id(), 2));
+    let both = json!([listed(&phone), listed(&tablet)]);
+    let mut lab = Lab::new(SATELLITE, both).await;
+    let asking = lab.ask("echo one");
+    let card = lab.card().await;
+    let answer = press(&phone, &card, "deny", 1);
+    let agent = tokio::spawn(finishing(asking));
+    assert_eq!(lab.answer(&answer).await, "applied");
+    assert_eq!(agent.await.unwrap().is(), Some("deny"));
+
+    let left = json!([listed(&tablet)]);
+    lab.again(&left).await;
+    assert_eq!(lab.answer(&answer).await, "applied");
+    // It can do nothing new.
+    let mut second = lab.ask("echo one");
+    let next = lab.card().await;
+    let more = press(&phone, &next, "deny", 2);
+    assert_eq!(lab.answer(&more).await, "unauthorized");
+    let mut forged = more;
+    forged.request = answer.request;
+    assert_eq!(lab.answer(&forged).await, "unauthorized");
+    assert!(second.waits());
+}
+
 /// A watch that `phone` vouches for, as the hub lists it.
 fn vouched(phone: &Phone, watch: &Phone, nonce: u8) -> Value {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -250,9 +319,28 @@ async fn a_hub_types_only_where_it_may() {
         json!({ "failed": "not_found" })
     );
 
-    let mut lab = Lab::new(&format!("{SATELLITE}[link]\ntyping = true\n"), json!([])).await;
-    // Allowed, but there is no such terminal.
-    assert_eq!(lab.request(input).await, json!({ "failed": "not_found" }));
+    let (phone, stranger) = (device(hub_id(), 1), device(hub_id(), 6));
+    let config = format!("{SATELLITE}[link]\ntyping = true\n");
+    let mut lab = Lab::new(&config, json!([listed(&phone)])).await;
+    lab.known(json!([listed(&phone), listed(&stranger)])).await;
+    // Allowed, but only for a device that counts here; an older hub does not
+    // say for whom.
+    let unsupported = json!({ "failed": "unsupported" });
+    assert_eq!(lab.request(input.clone()).await, unsupported);
+    let by = |phone: &Phone| {
+        let mut input = input.clone();
+        input["input"]["device"] = json!(phone.device);
+        input
+    };
+    let (known, unknown) = (by(&phone), by(&stranger));
+    assert_eq!(lab.request(unknown).await, unsupported);
+    // There is no such terminal.
+    assert_eq!(
+        lab.request(known.clone()).await,
+        json!({ "failed": "not_found" })
+    );
+    lab.known(json!([])).await;
+    assert_eq!(lab.request(known).await, unsupported);
 }
 
 /// What does not follow the rules, or comes too late, ends the link and nothing

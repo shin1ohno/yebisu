@@ -43,7 +43,7 @@ enum Strings {
     // MARK: Enrolment
 
     static let enrol = "このApple Watchを登録"
-    static let enrolReason = "回答するには、このApple WatchをiPhoneから登録します。"
+    static let enrolReason = "質問を見て回答するには、このApple WatchをiPhoneから登録します。"
     static let enrolling = "iPhoneの確認を待っています。"
     static let wristReason = "回答する前に、手首に着けていることを確認します。"
 }

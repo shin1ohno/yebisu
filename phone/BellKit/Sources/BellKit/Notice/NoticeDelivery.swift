@@ -27,7 +27,10 @@ public struct NoticeDelivery: Sendable {
             return (.cover(push: push.push, quiet: push.isQuiet), nil)
         }
         try? journal.finish(alert.push, question: alert.question, opened: true, at: nowMs)
-        return (content(for: alert, hubNowMs: clock?.hubMs(atDevice: nowMs)), alert)
+        var content = content(for: alert, hubNowMs: clock?.hubMs(atDevice: nowMs))
+        // A question that was withdrawn and has come back: the person was alerted.
+        if push.isQuiet { content = content.quietly() }
+        return (content, alert)
     }
 
     /// The notice for an alert, unless a newer push has already said that the

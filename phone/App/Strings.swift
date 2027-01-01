@@ -23,6 +23,7 @@ enum Strings {
             "ホストに接続できません。同じネットワークか VPN につながっているか確認してください。"
         case KeyRing.Failure.noPasscode: "先にこのデバイスのパスコードを設定してください。"
         case BellError.digest: "表示した内容と一致しません。開き直してください。"
+        case is DeviceComparison.Changed: deviceChanged
         case is BellError: "ホストの応答を読めません。アプリとホストの版を確認してください。"
         case HubStore.Failure.stillThere: "登録を削除できませんでした。もう一度試してください。"
         default: "うまくいきませんでした。もう一度試してください。"
@@ -115,6 +116,9 @@ enum Strings {
     static let hostAway = "エージェントのホストに接続できません。つながると回答できます。"
     static let terminalOnly = "この質問はアプリから回答できません。端末で回答してください。"
     static let questionOver = "この質問にはもう回答できません。"
+    static let nothingToAnswer = "回答は必要ありません"
+    static let hostNotice = "エージェントからの質問ではありません。ホストの状態が元に戻ると、自動で終了します。"
+    static let noticeOver = "ホストの状態が変わったため、このお知らせは終わりました。"
     static let addedLine = "追加"
     static let removedLine = "削除"
 
@@ -123,7 +127,7 @@ enum Strings {
 
     // Pairing
     static let pairing = "ペアリング"
-    static let lost = "このデバイスの登録はホスト側で解除されています。もう一度ペアリングしてください。"
+    static let lost = "このデバイスの登録はホスト側で解除されました。保存していた質問と鍵を削除しました。使うには、もう一度ペアリングしてください。"
     static let replacesPairing = "新しくペアリングすると、今の登録は置き換えられます。"
     static let pairIntro = "ホストで「yebisu-bell pair」を実行し、表示されたQRコードを読み取ってください。コードは1分間だけ有効です。"
     static let scan = "カメラで読み取る"
@@ -176,6 +180,8 @@ enum Strings {
     static let pairedAt = "登録した時期"
     static let waitingHosts = "承認を待っているホスト"
     static let acceptDevice = "このデバイスを承認する"
+    static let deviceChanged = "表示したあとで、ホストがこのデバイスの鍵を変えました。承認できません。心当たりがないときは、ホストを確認してください。"
+    static let deviceGone = "このデバイスは、もう承認を待っていません。"
 
     static func devices(_ count: Int) -> String { "\(count)台" }
     static func devicesWait(_ count: Int) -> String { "承認待ちのデバイスが\(count)台あります" }
@@ -195,7 +201,7 @@ enum Strings {
     static let watch = "Apple Watch"
     static let watchNone = "このiPhoneとペアリングされているApple Watchはありません。"
     static let watchNoApp = "Apple Watchにこのアプリが入っていません。iPhoneの「Watch」アプリからインストールしてください。"
-    static let watchReady = "Apple Watchでこのアプリを開くと登録できます。このアプリを開いたまま、iPhoneで本人確認をしてください。"
+    static let watchReady = "Apple Watchでこのアプリを開いて登録すると、質問を見て回答できます。登録するときは、iPhoneでもこのアプリを開いて本人確認をしてください。"
     static let watchUnknown = "Apple Watchの状態を確認できません。"
     static let notices = "通知"
     static let openSettings = "iOSの設定を開く"
@@ -208,7 +214,7 @@ enum Strings {
     static let pleaseCheck = "確認が必要"
     static let previewHint = "ロック画面で質問を読むには、「プレビューを表示」を「常に」にしてください。ほかの設定では、ロックを解除するまで質問が隠れます。「常に」にすると、ロック中の画面を見た人も質問を読めます。"
     static let scheduledHint = "「時刻指定要約」がオンのため、質問が決まった時刻まで届かないことがあります。このアプリを要約の対象から外してください。"
-    static let watchHint = "Apple Watchでは、「タップして通知全体を表示」がオンのとき、タップするまで質問の文が表示されません。iPhoneの「Watch」アプリの「通知」で変更できます。"
+    static let watchHint = "Apple Watchでは、「タップして通知全体を表示」がオンのとき、タップするまで質問の文が表示されません。iPhoneの「Watch」アプリの「通知」で変更できます。通知は、登録していないApple Watchにも表示されます。"
     static let summaryHint = "「設定」→「通知」に「通知を要約」があるときは、このアプリをオフにしてください。要約された文は、エージェントの質問と違う意味になることがあります。"
 
     static func onOff(_ isOn: Bool) -> String { isOn ? "オン" : "オフ" }
@@ -269,7 +275,7 @@ enum Strings {
 
     static let enrolWatch = "Apple Watchを登録しますか？"
     static func enrolWatchMessage(_ name: String) -> String {
-        "「\(name)」から質問に回答できるようになります。自分のApple Watchで登録を始めたときだけ登録してください。"
+        "「\(name)」で質問を見て回答できるようになります。自分のApple Watchで登録を始めたときだけ登録してください。"
     }
     static let enrol = "登録"
     static let doNotEnrol = "登録しない"
@@ -290,6 +296,9 @@ enum Strings {
     static let copy = "コピー"
     static let selectAll = "すべて選択"
     static let showQuestion = "質問を見る"
+
+    /// The host leaves out what stands above or to the right of what it sends.
+    static let cutScreen = "画面が大きいため、上端か右端を省略しています。全体はホストの端末で確認してください。"
 
     static func openQuestions(_ count: Int) -> String { "回答待ちの質問が\(count)件あります。回答は質問の画面から送ってください。" }
 

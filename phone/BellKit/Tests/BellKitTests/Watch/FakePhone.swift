@@ -65,7 +65,8 @@ final class FakePhone: PhoneLink {
         return state.withLock { state in
             state.arrived.append(message)
             switch request {
-            case .refresh:
+            case .refresh: return .refused(.notEnrolled)
+            case .refreshAs:
                 var inbox = QuestionInbox()
                 inbox.take(Sample.state(state.open), askedAt: inbox.ask())
                 return .questions(WatchQuestions(inbox, of: Sample.host, hubNowMs: start))

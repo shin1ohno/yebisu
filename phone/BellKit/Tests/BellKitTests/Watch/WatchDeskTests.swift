@@ -77,14 +77,14 @@ struct WatchDeskTests {
         let phone = FakePhone(time, .works(.seconds(4)), .losesReply, .works(.zero), open: [card])
         let desk = WatchDesk(link: phone, pace: time.pace)
         let time = time
-        let early = Task { try await desk.questions() }
+        let early = Task { try await desk.questions(from: Sample.host, signer: signer) }
         while await desk.sent == 0 { await Task.yield() }
         let result = try await answer(desk)
         #expect(result.mayAskAgain)
         #expect(try await early.value.entries.map(\.card) == [card])
         #expect(try await answer(desk).mayAskAgain, "the list was asked for before")
         #expect(try envelopes(phone).count == 1)
-        _ = try await time.run { try await desk.questions() }
+        _ = try await time.run { try await desk.questions(from: Sample.host, signer: signer) }
         #expect(await desk.askAgain(byte(1)) == nil)
         #expect(try await answer(desk).succeeded == false, "the host knows that it was answered")
         #expect(try envelopes(phone).count == 2)
@@ -99,7 +99,7 @@ struct WatchDeskTests {
         let (result, list) = try await time.run { [signer, time] in
             async let result = desk.answer(content, to: card, gate: .unlockedWatch, signer: signer)
             try await time.sleep(.seconds(15))
-            let list = try await desk.questions()
+            let list = try await desk.questions(from: Sample.host, signer: signer)
             return (await result, list)
         }
         #expect(result.mayAskAgain && list.entries.map(\.card) == [card])
@@ -201,14 +201,14 @@ struct WatchDeskTests {
 
     @Test func theSampleBehavesLikeAPhone() async throws {
         let desk = WatchDesk(link: SamplePhone(try SampleHub(.list)))
-        let questions = try await desk.questions()
+        let questions = try await desk.questions(from: Sample.host, signer: signer)
         #expect(questions.entries.count >= 5 && questions.hub == SamplePhone.pairing.hub)
         #expect(questions.entries.contains { $0.hostUnreachable })
         let card = try #require(questions.entries.map(\.card).first { $0.question == SampleScene.approval.question })
         let content = try #require(card.answer(picking: "c1"))
         #expect(await desk.answer(content, to: card, gate: .unlockedWatch, signer: SampleHub.signer()).succeeded)
-        #expect(try await desk.questions().entries.map(\.id).contains(card.question) == false)
+        #expect(try await desk.questions(from: Sample.host, signer: signer).entries.map(\.id).contains(card.question) == false)
         let away = WatchDesk(link: SamplePhone(try SampleHub(.offline)))
-        await #expect(throws: WatchDesk.Problem.phoneUnreachable) { try await away.questions() }
+        await #expect(throws: WatchDesk.Problem.phoneUnreachable) { try await away.questions(from: Sample.host, signer: signer) }
     }
 }

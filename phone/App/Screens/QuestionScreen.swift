@@ -31,7 +31,7 @@ struct QuestionScreen: View {
     var body: some View {
         let page = page
         layout(page)
-            .navigationTitle(page.card?.kind.label ?? Strings.unknownQuestion)
+            .navigationTitle(page.card?.pageName ?? Strings.unknownQuestion)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // At the top: a second tap must not hit an answer to the next question.

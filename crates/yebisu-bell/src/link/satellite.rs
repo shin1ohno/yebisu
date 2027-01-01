@@ -213,7 +213,8 @@ impl Link {
     ) -> Result<()> {
         let news = self.membership.known(line.known);
         news.write(&self.record).await;
-        news.keep(&self.membership).await;
+        // On a full disk the session tries again.
+        let _ = self.membership.keep_up().await;
         let copies = self.record.copies();
         // A question from before this membership is none of its hub's business.
         copies.forget_before(joined.joined_ms);

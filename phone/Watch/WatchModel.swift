@@ -23,10 +23,12 @@ final class WatchModel {
     /// Why the last question to the iPhone brought nothing.
     private(set) var problem: WatchDesk.Problem?
 
-    /// Who this watch is at the hub. Without it questions can be read, not answered.
+    /// Who this watch is at the hub. Without it the iPhone shows it nothing.
     private(set) var pairing: WatchPairing?
     /// Whether `pairing` has been read. Until then nobody is asked to enrol.
     private var isLoaded = false
+    /// The iPhone said that the hub does not know this watch, or not any more.
+    private var isUnknown = false
     /// Why this watch is not enrolled yet, while its page is open.
     private(set) var enrolmentProblem: WatchDesk.Problem?
     var showsEnrolment = false
@@ -91,22 +93,36 @@ final class WatchModel {
         opening.appeared()
         while !Task.isCancelled {
             await refresh()
-            try? await Task.sleep(for: .seconds(problem == nil ? 10 : 3))
+            // Somebody has to do something before an enrolment, and each try wakes the iPhone.
+            let isCalm = problem == nil || problem == .refused(.notEnrolled)
+            try? await Task.sleep(for: .seconds(isCalm ? 10 : 3))
         }
     }
 
     func refresh() async {
-        let now = Date()
+        await loading?.value
+        let (now, pairing) = (Date(), pairing)
         do {
-            let news = try await desk.questions()
+            let news = try await desk.questions(from: pairing?.hub, signer: pairing.map { signer($0) })
             guard now >= askedAt else { return }
-            (questions, askedAt, problem) = (news, now, nil)
+            (questions, askedAt, problem, isUnknown) = (news, now, nil, false)
             openWanted(news)
             openOnly(news)
         } catch {
             // Closing the app ends the question too, and that is no problem.
-            if !Task.isCancelled { problem = error }
+            // Enrolled in the meantime: what was said of the watch before is over.
+            guard !Task.isCancelled, pairing == self.pairing else { return }
+            problem = error
+            // The owner has removed this watch or its iPhone, perhaps because it is lost.
+            // The keys stay: should the hub know the watch after all, the next list brings
+            // everything back.
+            guard [.refused(.notEnrolled), .refused(.notPaired)].contains(error) else { return }
+            (questions, path, wanted, isUnknown) = (nil, [], nil, error == .refused(.notEnrolled))
         }
+    }
+
+    private func signer(_ pairing: WatchPairing) -> any AnswerSigner {
+        sample == nil ? DeviceSigner(device: pairing.device) : SampleHub.signer()
     }
 
     /// Opens a question from a notice. The notice carries the card when it can be
@@ -158,7 +174,7 @@ final class WatchModel {
     /// The keys of this watch belong to one hub. The iPhone may have another by now.
     var needsEnrolment: Bool {
         guard let pairing else { return isLoaded }
-        return questions.map { $0.hub != pairing.hub } ?? false
+        return isUnknown || questions.map { $0.hub != pairing.hub } ?? false
     }
 
     /// Has the iPhone vouch for this watch. It waits until the owner has opened the
@@ -171,8 +187,9 @@ final class WatchModel {
                 let name = WKInterfaceDevice.current().name
                 let pairing = try await desk.enrol(try keys.announced(name: name, kind: .watch))
                 if sample == nil { try await WatchKeyring.save(keys, for: pairing) }
-                (self.pairing, newKeys, showsEnrolment) = (pairing, nil, false)
+                (self.pairing, newKeys, showsEnrolment, isUnknown) = (pairing, nil, false, false)
                 WKInterfaceDevice.current().play(.success)
+                Task { await refresh() }
                 return
             } catch let problem as WatchDesk.Problem {
                 guard !Task.isCancelled else { return }
@@ -208,10 +225,9 @@ final class WatchModel {
                 (sending, showsEnrolment) = (nil, true)
                 return
             }
-            let signer: any AnswerSigner = sample == nil ? DeviceSigner(device: pairing.device) : SampleHub.signer()
             // Refusing works on any watch, so nothing may stand in its way.
             let gate: Gate = (try? content.need(for: card)) == .locked ? .none : await Wrist.gate()
-            show(await desk.answer(content, to: card, gate: gate, signer: signer))
+            show(await desk.answer(content, to: card, gate: gate, signer: signer(pairing)))
         }
     }
 

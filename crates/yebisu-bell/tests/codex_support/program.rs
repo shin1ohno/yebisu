@@ -17,10 +17,13 @@ use yebisu_bell::{
 use yebisu_bell_core::{
     answer::PartAnswer,
     desk::Commit,
-    id::{DeviceId, QuestionId, RequestId},
+    id::{QuestionId, RequestId},
     policy::Policy,
     trust::Level,
 };
+
+#[path = "../support/rights.rs"]
+mod rights;
 
 type Open = HashMap<u64, oneshot::Sender<HandOff>>;
 
@@ -98,14 +101,19 @@ fn answer(line: &str, open: &mut Open) {
         .collect();
     let commit = Commit {
         question: QuestionId::from_bytes([1; 16]),
-        device: DeviceId::from_bytes([2; 16]),
+        device: rights::DEVICE,
         request: RequestId::from_bytes([3; 16]),
         level: Level::Presence,
         answers,
         reply: None,
     };
     let (done, result) = oneshot::channel();
-    if channel.send(HandOff { commit, done }).is_err() {
+    let hand_off = HandOff {
+        commit,
+        right: rights::lasting(),
+        done,
+    };
+    if channel.send(hand_off).is_err() {
         return say(json!({"ev": "handed", "episode": episode, "result": "gone"}));
     }
     tokio::spawn(async move {

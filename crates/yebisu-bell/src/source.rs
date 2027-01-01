@@ -6,6 +6,9 @@ pub mod claude;
 pub mod claude_adapter;
 pub mod codex;
 pub mod herdr;
+mod right;
+
+pub use right::{Act, Acts, Right};
 
 use std::path::PathBuf;
 use tokio::sync::oneshot;
@@ -38,6 +41,9 @@ pub enum SourceName {
 #[derive(Debug)]
 pub struct HandOff {
     pub commit: Commit,
+    /// Looked at once more right before the agent gets the answer, after every
+    /// other look. When it is gone, the agent gets nothing and the end is unknown.
+    pub right: Right,
     pub done: oneshot::Sender<HandOver>,
 }
 
@@ -95,6 +101,10 @@ pub enum SourceEvent {
         lifetime_ms: u64,
         /// Somebody has just used the agent's terminal and probably sees it.
         attended: bool,
+        /// An earlier episode of this source about the very same request, which
+        /// was withdrawn although the agent went on waiting. Who was alerted for
+        /// that one hears no second alarm.
+        repeats: Option<Episode>,
     },
     /// The episode ended without a device.
     Ended {
