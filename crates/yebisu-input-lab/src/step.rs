@@ -161,6 +161,13 @@ impl Key {
     pub fn is_letter(self) -> bool {
         matches!(self, Self::Letter | Self::Second | Self::Quote)
     }
+
+    /// Whether both are the same key of the keyboard, e with one modifier or
+    /// another, and cannot be down together.
+    pub fn is_on(self, other: Self) -> bool {
+        let e = |key| matches!(key, Self::Command | Self::Control);
+        self == other || e(self) && e(other)
+    }
 }
 
 impl Step {

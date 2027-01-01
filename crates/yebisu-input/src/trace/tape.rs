@@ -423,6 +423,8 @@ impl<T: Clone + PartialEq> Core<T> {
             ending: _,
             ended,
             rest,
+            // It is about a composition that is open.
+            zhuyin: _,
             given,
             word: _,
             took,

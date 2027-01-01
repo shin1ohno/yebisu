@@ -90,6 +90,72 @@ const FOUND: &[(Timing, &str)] = &[
         Timing::Pad,
         "switch-source press:letter tap-paste resign acquire paste-failed",
     ),
+    // Found by random runs: each takes more kinds of events than one search.
+    (
+        Timing::Pad,
+        "switch-source open:hosts press:letter turn repeat job lift:letter job-done press:delete",
+    ),
+    (
+        Timing::Queued,
+        "open:hosts press:quote turn job repeat turn turn job-done press:delete",
+    ),
+    (
+        Timing::Pad,
+        "switch-source press:letter popup popup-gone quiet turn repeat",
+    ),
+    (
+        Timing::Pad,
+        "switch-source press:letter turn press:delete turn repeat open:settings drop",
+    ),
+    (
+        Timing::Pad,
+        "switch-source press:letter press:delete switch-tab:B resign answer-failed lift:letter acquire repeat",
+    ),
+    (
+        Timing::Queued,
+        "switch-source press:letter turn press:delete turn repeat remote-focus:B",
+    ),
+    (
+        Timing::Queued,
+        "switch-source press:letter turn repeat turn press:delete turn abandon",
+    ),
+    (
+        Timing::Queued,
+        "press:quote remote-focus:B turn switch-source repeat turn press:space",
+    ),
+    (
+        Timing::Queued,
+        "switch-tab:B press:quote answer turn switch-tab:A answer-failed turn repeat turn",
+    ),
+    // Korean with an accent, a job, a menu or a lost connection.
+    (
+        Timing::Pad,
+        "switch-korean press:letter turn lift:letter switch-source press:accent lift:accent soft-delete",
+    ),
+    (
+        Timing::Pad,
+        "switch-korean soft-letter soft-letter soft-delete switch-source press:accent lift:accent switch-korean press:letter lift:letter soft-letter",
+    ),
+    (
+        Timing::Fast,
+        "switch-korean press:letter turn detach switch-source attach press:delete press:accent tap-paste",
+    ),
+    (
+        Timing::Fast,
+        "switch-korean resize soft-letter soft-letter soft-letter soft-delete menu soft-delete",
+    ),
+    (
+        Timing::Queued,
+        "switch-korean open:hosts press:letter detach turn attach job tap-paste turn close press:letter",
+    ),
+    (
+        Timing::Queued,
+        "switch-korean press:letter detach drop turn redial attach press:letter lift:letter turn acquire frame press:letter turn turn",
+    ),
+    (
+        Timing::Queued,
+        "switch-korean open:find press:letter lift:letter turn switch-source press:accent turn press:delete lift:delete turn press:quote lift:quote turn press:option",
+    ),
 ];
 
 /// Steps of UIKit's and the app's own: they name a moment, and not every
@@ -99,7 +165,8 @@ const OWN: [&str; 3] = ["turn", "quiet", "told:forgets"];
 #[test]
 fn orders_that_failed_once_arrive() {
     for (found, order) in FOUND {
-        let played = [Timing::Pad, Timing::Queued, Timing::Stalled]
+        let timings = [Timing::Pad, Timing::Queued, Timing::Stalled, Timing::Fast];
+        let played = timings
             .into_iter()
             .filter(|timing| play(*timing, order))
             .count();

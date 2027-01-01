@@ -36,23 +36,31 @@ fn combinations(size: usize) -> Vec<Vec<Group>> {
     }
     all.retain(|picked| picked.len() == size);
     if size == 2 {
-        all.extend(TRIPLES.iter().map(|triple| triple.to_vec()));
+        all.extend(NAMED.iter().map(|named| named.to_vec()));
     }
     all
 }
 
-/// Three groups in which a fault was found that no two of them show.
-const TRIPLES: &[[Group; 3]] = &[
-    [Group::Prefix, Group::Compose, Group::Host],
-    [Group::Keys, Group::Compose, Group::Host],
-    [Group::Keys, Group::Compose, Group::Responder],
-    [Group::Held, Group::Keys, Group::Compose],
-    [Group::Held, Group::Compose, Group::Connection],
-    [Group::Compose, Group::Soft, Group::Connection],
-    [Group::Keys, Group::Korean, Group::Host],
-    [Group::Soft, Group::Band, Group::Host],
-    [Group::Option, Group::Soft, Group::Host],
-    [Group::Compose, Group::Responder, Group::Paste],
+/// Three or four groups in which a fault was found that no two of them show.
+/// They go with the pairs.
+const NAMED: &[&[Group]] = &[
+    &[Group::Prefix, Group::Compose, Group::Host],
+    &[Group::Keys, Group::Compose, Group::Host],
+    &[Group::Keys, Group::Compose, Group::Responder],
+    &[Group::Held, Group::Keys, Group::Compose],
+    &[Group::Held, Group::Compose, Group::Connection],
+    &[Group::Compose, Group::Soft, Group::Connection],
+    &[Group::Keys, Group::Korean, Group::Host],
+    &[Group::Soft, Group::Band, Group::Host],
+    &[Group::Option, Group::Soft, Group::Host],
+    &[Group::Compose, Group::Responder, Group::Paste],
+    &[Group::Accent, Group::Held, Group::Compose],
+    &[Group::Accent, Group::Held, Group::Host],
+    &[Group::Job, Group::Paste, Group::Korean],
+    &[Group::Korean, Group::Soft, Group::Host],
+    &[Group::Korean, Group::Soft, Group::Switch],
+    &[Group::Accent, Group::Compose, Group::Korean, Group::Soft],
+    &[Group::Accent, Group::Compose, Group::Korean, Group::Keys],
 ];
 
 fn main() {
@@ -82,14 +90,11 @@ fn run<M: Machine + Sync>(past_faults: bool) {
     let seconds = word(4).parse().unwrap_or(55);
     let mut scopes = Vec::new();
     for groups in combinations(size) {
-        // One language at a time.
-        let tongues = [Group::Compose, Group::Pinyin, Group::Zhuyin];
-        if groups
-            .iter()
-            .filter(|group| tongues.contains(group))
-            .count()
-            > 1
-        {
+        // One language at a time, and Option is Alt or not.
+        let tongues: &[Group] = &[Group::Compose, Group::Pinyin, Group::Zhuyin];
+        let options = &[Group::Option, Group::Symbol];
+        let twice = |one: &[Group]| groups.iter().filter(|group| one.contains(group)).count() > 1;
+        if twice(tongues) || twice(options) {
             continue;
         }
         for surface in Surface::ALL {

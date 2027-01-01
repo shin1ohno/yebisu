@@ -172,12 +172,12 @@ outside them has not been tried.
 |---|---|---|
 | L1 | More than two characters on their way to one place, more than two keys whose text is late, more than two keys down | The states grow too many. `fast` takes three and four of the first two |
 | L2 | A second key that types nothing while the first has not arrived | The same. Two letters and one such key are searched |
-| L3 | More than two groups of events in one search, but for ten triples. The ten triples that are searched have one surface, without Settings over it | The same. The triples (`sweep.rs`) are those in which a fault was found that no pair shows |
+| L3 | More than two groups of events in one search, but for 15 sets of three and two of four (`NAMED` in `sweep.rs`). Those have one surface, without Settings over it | The same. They are those in which a fault was found that no pair shows |
 | L4 | A popup, or a change by another client, before a switch is answered | The states grow too many. A second switch before the first answer is searched |
 | L5 | A touch, or anything else done by hand, while something is on the main queue or the app's block is to run | The block comes before it (A4), so it is the same as the block and then the touch. `stall` has both as one step |
 | L6 | On a Mac, more from the host once the place changed with something on the main queue | More than that does not fit in one turn of the queue |
 | L7 | Typing on the software keyboard with a hardware key down, and on a Mac at all | A3; a Mac has none |
-| L8 | Option with a letter in a composition, or while text is late | What an input source makes of it is not recorded |
+| L8 | Option with a letter in a composition, or while text is late. Where Option is not Alt, also with any input source that composes | What an input source makes of it is not recorded |
 | L9 | A plain quote or a dead key with an input source that composes, and the accent key behind the prefix key. On a Mac also, behind a dead key: a change of the source, a lost first responder, a detached keyboard, Space and comma | Not recorded |
 | L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched. That a program gets the lost release as the key is pressed again is a test of the core (`lost_release.rs`) |
 | L12 | UIKit committing a composition when it is told, on an iPad | Never seen there (F7). Searched on a Mac |
@@ -204,13 +204,14 @@ that are missing here were such, and are judged now.
 | | Not judged | Why |
 |---|---|---|
 | E3 | A letter that a Delete took back before it arrived at a terminal | It may arrive all the same. Then the Delete has to follow it, in its place, and that is judged |
-| E4 | A held letter that repeats just as its place changes, and Return, Escape or Delete right behind such a repeat. And once a Delete or another key of the input source was pressed in a composition while a repeat was on its way: until that composition is over, a Return, Escape, arrow, Tab, function or Control key | The app is not told of repeats, so the core can count one Delete too few or too many. The key may act on the composition or by itself, or do nothing. The letters are judged all the same |
-| E5 | The character of an accent key that is pressed with no first responder | What it would have typed is not known |
+| E4 | A held letter or Delete that repeats just as its place changes, or after its place was left and is back. An accent typed while a held Delete repeats. Return, Escape or Delete right behind such a repeat. And once a Delete or another key of the input source was pressed in a composition while a repeat was on its way: until that composition is over, a Return, Escape, arrow, Tab, function or Control key | The app is not told of repeats, so the core can count one Delete too few or too many. The key may act on the composition or by itself, or do nothing. The letters are judged all the same |
+| E5 | The character of an accent key that is pressed with no first responder, and whether it is refused aloud | What it would have typed is not known |
 | E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
-| E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
+| E7 | The key or the touch after a prefix key that waited, when its place was left and came back, and the repeats of that key | A command or a letter |
 | E8 | A shortcut that waited while its place was left | The core does nothing with it, and refuses the keys behind it aloud. The record would take it as well if it acted |
 | E11 | In Pinyin, a Space behind letters that are on their way and a comma or a Delete that ends their word. And an arrow, Tab, function or Control key behind such a comma | UIKit drops the Space and the arrow itself, in its own text field too (F90, F91), and the app never hears of it: **one Space, or one arrow, can be lost**. Tab arrives as text behind the sign (F90), and is the key again in the core. Function and Control keys were not recorded: the core does not know which key UIKit got first, so it takes the comma for a letter and lets UIKit have the key |
 | E12 | After UIKit dropped a Space (F86), until the block made it deliver: what a Return, Escape, arrow, Tab, function or Control key for the composition does | The core still counts the Space, so it keeps the key until the block, which ends the composition with its text. An arrow goes to the program or moves in the field then. The letters are judged all the same |
+| E13 | A Space behind an accent that waits, if the input source was changed or the keyboard went away since its dead key | The dead key is over then (F70), and nobody tells the app. It takes the Space for the key that types the accent alone: **one Space can be lost**. With the dead key still open `characters` of that Space is the accent (F69), but herdr-uikit gives the app a space for every Space. Passing `characters` on would cure it |
 
 ## What a device reports
 

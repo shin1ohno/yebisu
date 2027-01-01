@@ -719,7 +719,9 @@ impl<M: Machine> Sim<M> {
                 if let Some(name) = app.older.take().or_else(|| app.asked.take()) {
                     let term = app.term(name);
                     self.ghost.answered(term);
-                    for spot in [&mut self.uikit.accent_spot, &mut self.uikit.word_spot] {
+                    let uikit = &mut self.uikit;
+                    let keys = uikit.down.iter_mut().map(|down| &mut down.began);
+                    for spot in keys.chain([&mut uikit.accent_spot, &mut uikit.word_spot]) {
                         if *spot == Some(Spot::Switch(term)) {
                             *spot = Some(Spot::Terminal(term));
                         }

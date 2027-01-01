@@ -170,7 +170,7 @@ SPECS = (
            "        Some(match stroke.plain_text(option_is_alt && latched.has(Mods::ALT)) {\n"),)),
     # What the model learned from the recordings.
     Spec("zhuyin-loses-its-word-to-escape", "find zhuyin,keys 20000 ipad", ("lost",),
-         ((PRESS, '"escape" if plain && !is_zhuyin(self.front_text()) => self.drop_composition(),',
+         ((PRESS, '"escape" if plain && !self.zhuyin => self.drop_composition(),',
            '"escape" if plain => self.drop_composition(),'),)),
     Spec("pinyin-keeps-its-gaps", "find pinyin 20000 ipad", ("doubled",),
          ((CORE, '        let text = &text.replace(GAP, "");\n        match place {\n', "        let text = &text.to_owned();\n        match place {\n"),)),

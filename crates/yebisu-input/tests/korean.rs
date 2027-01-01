@@ -200,3 +200,58 @@ fn a_syllable_that_outlived_a_tell_does_not_go_along_to_the_next_place() {
     core.sync(world(None), &mut NoKeys);
     assert!(block(&mut core), "or it writes the syllable again");
 }
+
+/// Escape on the key band closes the field, and the window has no room for a
+/// terminal beside the keyboard: no place follows.
+#[test]
+fn uikit_hears_of_a_field_that_closed_with_nothing_behind_it() {
+    let (mut core, mut line) = (Core::default(), String::new());
+    let world = |open: bool| World::<&'static str> {
+        layers: open
+            .then(|| Layer::with_field(LayerId(1), Field::line(FieldId(1), 64)))
+            .into_iter()
+            .collect(),
+        ..World::default()
+    };
+    core.sync(world(true), &mut NoKeys);
+    uikit(&mut core, &mut line, &["ㄱ"]);
+    core.tap(&Stroke::new("escape", Mods::NONE), &mut NoKeys);
+    core.drains();
+    core.quiet(&mut NoKeys);
+    core.sync(world(false), &mut NoKeys);
+    assert!(core.tells(), "or a Delete writes what is left of it");
+}
+
+/// On a Mac a letter can still come once the text view gave up first
+/// responder. UIKit begins a word with it, for nobody.
+#[test]
+fn a_syllable_that_came_after_the_view_resigned_is_not_forgotten() {
+    let (mut core, mut line) = (core(), String::new());
+    let world = |dest| World {
+        dest,
+        reach: vec!["a", "b"],
+        ..World::default()
+    };
+    let see = |core: &mut Core<&'static str>, responder, keys_down| {
+        core.observe::<()>(Native {
+            responder,
+            keys_down,
+        });
+    };
+    core.sync(world(Dest::Gone), &mut NoKeys);
+    see(&mut core, false, 0);
+    uikit(&mut core, &mut line, &["ㄱ"]);
+    // The next key is refused behind it, and then nothing is left to come.
+    see(&mut core, false, 1);
+    core.key_down(&Stroke::typing("x", "x"), false, &mut NoKeys);
+    core.key_up::<()>("x");
+    see(&mut core, false, 0);
+    core.drains();
+    core.quiet(&mut NoKeys);
+    core.tells();
+    see(&mut core, true, 0);
+    core.sync(world(Dest::Live("b")), &mut NoKeys);
+    core.drains();
+    core.quiet(&mut NoKeys);
+    assert!(core.tells(), "or it goes on with the letter at b");
+}

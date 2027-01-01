@@ -10,7 +10,7 @@ use crate::{
     ghost::Fault,
     machine::Machine,
     sim::{Event, Sim},
-    step::{Key, Source, Step},
+    step::{Key, Step},
     uikit::Timing,
 };
 
@@ -138,17 +138,6 @@ impl<M: Machine> Run<M> {
     }
 }
 
-/// The steps that can happen now, without one that the lab does not know the
-/// outcome of (docs/input-core.md, L8): what an input source types for Option
-/// and a letter.
-fn steps<M: Machine>(sim: &Sim<M>) -> Vec<Step> {
-    let mut steps = sim.steps();
-    if !sim.app.option_is_alt && sim.uikit.source != Source::Plain {
-        steps.retain(|step| *step != Step::Press(Key::Option));
-    }
-    steps
-}
-
 /// Between two looks at what is on its way.
 const LOOK: usize = 10;
 
@@ -181,7 +170,7 @@ pub fn random<M: Machine>(seed: u64, timing: Timing, length: usize, probed: bool
                 None => 1,
             },
         };
-        let steps = steps(&run.sim);
+        let steps = run.sim.steps();
         let all: usize = steps.iter().map(weight).sum();
         if all == 0 {
             break;
@@ -209,7 +198,7 @@ pub fn random<M: Machine>(seed: u64, timing: Timing, length: usize, probed: bool
 pub fn play<M: Machine>(start: &Start, steps: &[Step]) -> Run<M> {
     let mut run = Run::new(start.clone());
     for step in steps {
-        if self::steps(&run.sim).contains(step) {
+        if run.sim.steps().contains(step) {
             run.apply(*step);
         }
         if run.fault.is_some() {

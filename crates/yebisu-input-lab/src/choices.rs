@@ -221,7 +221,7 @@ impl<M: Machine> Sim<M> {
         let keys_waiting = waiting > 0;
         let composing = !self.uikit.marked.is_empty();
         if app.hardware && self.uikit.down.len() < 2 {
-            let free = |key: Key| !self.uikit.down.iter().any(|down| down.key == key);
+            let free = |key: Key| !self.uikit.down.iter().any(|down| down.key.is_on(key));
             if room && free(Key::Letter) {
                 steps.push(Step::Press(Key::Letter));
             } else if room && free(Key::Second) {
@@ -340,7 +340,7 @@ impl<M: Machine> Sim<M> {
 
     /// Keys that the port of 2c5fd08 does not know.
     fn new_keys(&self, room: bool, idle: bool, steps: &mut Vec<Step>) {
-        let free = |key: Key| !self.uikit.down.iter().any(|down| down.key == key);
+        let free = |key: Key| !self.uikit.down.iter().any(|down| down.key.is_on(key));
         let typed = |char: char| {
             let mut tokens = self.ghost.tokens.iter();
             tokens.any(|token| token.what == What::Char(char))
@@ -364,10 +364,11 @@ impl<M: Machine> Sim<M> {
         let marked = !self.uikit.marked.is_empty() || self.uikit.accent.is_some();
         let alone = !marked && !self.uikit.types();
         let symbol = SYMBOL.chars().any(typed);
-        if idle && alone && (plain || at_terminal) && free(Key::Option) && !symbol {
+        let alt = at_terminal && self.app.option_is_alt;
+        if idle && alone && (plain || alt) && free(Key::Option) && !symbol {
             steps.push(Step::Press(Key::Option));
         }
-        let used = at_terminal && self.app.option_is_alt && !self.uikit.dead;
+        let used = alt && !self.uikit.dead;
         // What becomes of the accent in a composing source is not recorded.
         if idle && alone && used && plain && free(Key::AltDead) {
             steps.push(Step::Press(Key::AltDead));

@@ -543,14 +543,15 @@ impl Ghost {
         }
     }
 
-    /// What was recorded last may happen, and may not.
     /// A letter that was typed at `spot` is still on its way there.
     pub fn waits_at(&self, spot: Option<Spot>) -> bool {
         let char = |what| matches!(what, What::Char(_));
         let mut tokens = self.tokens.iter();
-        tokens.any(|token| token.spot == spot && token.state == State::Open && char(token.what))
+        let may = |state| matches!(state, State::Open | State::Loose);
+        tokens.any(|token| token.spot == spot && may(token.state) && char(token.what))
     }
 
+    /// What was recorded last may happen, and may not.
     pub fn loosen_last(&mut self) {
         if let Some(token) = self.tokens.last_mut() {
             token.state = State::Loose;
@@ -814,7 +815,13 @@ impl Ghost {
                 // `check_field` decided on these.
                 (What::Char(_), State::Landed) => true,
                 (What::Char(char), State::Void | State::Loose) => {
-                    let landed = shows(fields, token.spot, char);
+                    // Another one that stands there says nothing of one that a
+                    // busy field was asked for.
+                    let landed = if token.asks {
+                        free
+                    } else {
+                        shows(fields, token.spot, char)
+                    };
                     if token.asks && free && token.state == State::Loose {
                         // The job is done, and the letter is one like any other.
                         token.asks = false;
