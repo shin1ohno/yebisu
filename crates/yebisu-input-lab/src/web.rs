@@ -314,7 +314,6 @@ impl<M: Machine> Side<M> {
         if step.is_uikits() {
             return None;
         }
-        let press = matches!(step, Step::Press(_));
         if uikit.timing.is_mac() {
             let waits = uikit.types() || (step.is_by_hand() && !uikit.queue.is_empty());
             return waits.then_some(Step::Turn);
@@ -337,8 +336,8 @@ impl<M: Machine> Side<M> {
         if uikit.types() && (itself || source) {
             return Some(Step::Turn);
         }
-        // After a stall the next key does not wait.
-        let person = step.is_by_hand() && !(press && uikit.stalled);
+        // After a stall it is the key or the touch itself that brings the block.
+        let person = step.is_by_hand();
         if uikit.queue.contains(&Job::Marker) && (person || uikit.told_early) {
             return Some(Step::Quiet);
         }

@@ -126,19 +126,8 @@ CASES = (
          "            Place::Field(_) => Some(&self.scratch),\n"
          "            // UIKit goes on with what it had in the place that is gone.\n"),
     )),
-    # The place UIKit works on follows the person with the next key, before the late text has come.
-    Case("F15", 0, (
-        (CORE, "    fn follow(&mut self) {\n",
-         "    pub(crate) fn follow(&mut self) {\n"),
-        (PRESS, "        let mut stroke = stroke.clone();\n"
-         "        if !pressed {\n",
-         "        if self.front != self.place {\n"
-         "            self.finish(out);\n"
-         "            self.follow();\n"
-         "        }\n"
-         "        let mut stroke = stroke.clone();\n"
-         "        if !pressed {\n"),
-    )),
+    # The place UIKit works on follows the person at once, and the word it has goes along.
+    Case("F15", 0, ((CORE, "        if self.moving || self.is_clean() {\n", "        if true {\n"),)),
     Case("F15", 1, (
         *FENCE,
         (CORE, "            self.let_go(&old);\n",

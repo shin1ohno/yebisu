@@ -6,7 +6,6 @@ use yebisu_input::{Answer, Mods};
 
 use crate::{
     app::Spot,
-    behind::is_sources,
     ghost::{Fault, PASTED, State, Token, What},
     letters::{COMMA, converted},
     machine::{Did, Machine, Out},
@@ -46,8 +45,6 @@ impl<M: Machine> Sim<M> {
     }
 
     pub(crate) fn press(&mut self, key: Key, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
-        // The composition is what it is for, also once UIKit marked all of it.
-        let for_it = self.settle_behind(key);
         let cursor = self.place_to_be();
         // Before this key closes something.
         let top = self.has_top();
@@ -87,7 +84,6 @@ impl<M: Machine> Sim<M> {
             String::new()
         };
         let left = self.composition_left(cursor);
-        let coming = if for_it { left.clone() } else { coming };
         // A Delete that is on its way ends the composition as well. What is
         // pressed behind it waits for that and is no key of the input source.
         let app_marked = marked && !(composes && left.is_empty());
@@ -165,18 +161,13 @@ impl<M: Machine> Sim<M> {
                 let digits = matches!(cursor, Some(Spot::Field(surface, _)) if surface.digits());
                 let source = self.uikit.source == Source::Composing && !digits;
                 let free = self.uikit.responder && !self.latched;
-                // For a place that a shortcut is still to open it may come as
-                // it is typed: UIKit works on the old one.
-                let shown = cursor.is_some() && cursor == self.app.cursor();
-                // After a stall it can come before UIKit was told.
-                let told = !self.uikit.queue.contains(&Job::Marker);
+                let shown = cursor.is_some();
                 let held = self.ghost.held.is_some();
                 let korean = self.uikit.source == Source::Syllables && !digits && !held;
-                if korean && free && shown && told {
+                if korean && free && shown {
                     self.ghost.joins();
                 }
-                self.uikit.by_key = self.uikit.source == Source::Composing;
-                if source && free && shown && told {
+                if source && free && shown {
                     self.ghost.composes();
                 }
             }
@@ -198,6 +189,17 @@ impl<M: Machine> Sim<M> {
             Key::Accent => {
                 self.uikit.accent_spot = takes_accent(cursor);
                 self.uikit.accent_astray = false;
+            }
+            // A held Delete can have emptied the composition by then, and the
+            // app is not told of repeats (E4).
+            Key::Return | Key::Escape | Key::Arrow | Key::Tab | Key::Function | Key::Control
+                if composes && self.uikit.queue.contains(&Job::Again) =>
+            {
+                let name = crate::ghost::name(&stroke.key);
+                let control = control || key == Key::Control;
+                self.either(|sim| sim.expect_key(name, cursor, control));
+                let word = self.uikit.marked.clone();
+                self.ghost.loosen(&word);
             }
             // With marked text these are the input source's; it uses them up.
             Key::Return if app_marked && self.accent_open() && !self.uikit.types() => {
@@ -247,10 +249,6 @@ impl<M: Machine> Sim<M> {
             Key::Escape => self.expect_key("escape", cursor, control),
             Key::Delete => {
                 self.expect_delete(cursor, control);
-                if for_it {
-                    // UIKit does not hear of it.
-                    self.uikit.ended.extend(left.chars().next_back());
-                }
             }
             Key::Arrow => self.expect_key("left", cursor, control),
             Key::Tab => self.expect_key("tab", cursor, control),
@@ -298,9 +296,6 @@ impl<M: Machine> Sim<M> {
             _ => false,
         };
         accepts |= chord && !sources;
-        if composes && is_sources(key, cursor) && !(app_marked || waits || self.latched) {
-            self.uikit.behind.clone_from(&left);
-        }
         for char in left.chars().filter(|_| accepts) {
             // It ended the composition before it.
             if !self.uikit.ended.contains(char) {
@@ -414,6 +409,7 @@ impl<M: Machine> Sim<M> {
 
     /// UIKit's text system gets a press.
     fn type_key(&mut self, key: Key, char: char, events: &mut Vec<Event>, faults: &mut Vec<Fault>) {
+        self.uikit.by_key |= key.is_letter();
         let job = match key {
             Key::Letter | Key::Second | Key::Quote => Job::Letter(char),
             Key::Accent => Job::Accent(char),
@@ -508,6 +504,7 @@ impl<M: Machine> Sim<M> {
                     }
                     self.uikit.queue.push_back(Job::Again);
                 } else {
+                    self.uikit.repeated = down.key.is_letter();
                     self.type_key(down.key, down.char, events, faults);
                 }
             }
@@ -576,6 +573,12 @@ impl<M: Machine> Sim<M> {
             }
             Job::ChordUp(key) => self.input.key_up(&self.app, &stroke(key, ' ').key),
             Job::Letter(char) if self.uikit.source == Source::Composing => {
+                if std::mem::take(&mut self.uikit.repeated) {
+                    // With its key up, or for another place, nothing tells it
+                    // from a touch (L20).
+                    let mut down = self.uikit.down.iter();
+                    self.uikit.by_key = down.any(|down| down.char == char && down.spot.is_some());
+                }
                 self.uikit.marked.push(char);
                 self.ghost.composed(char);
                 self.uikit.whole = false;

@@ -150,11 +150,11 @@ by the counters below and by the owner's session.
 | A1 | On an iPad the text of a press comes later, after 13 ms in the middle and 440 ms at most, from a queue of UIKit's own, after blocks on the main queue, in the order typed. At once come: Return, Escape and Space (Japanese, Pinyin) that end or convert a composition, and the accent of a dead key. Delete does not, nor a Return outside a composition | F1 to F6 |
 | A2 | Telling UIKit of a change delivers the text of every pending press before it returns. With nothing pending it ends the composition; with something pending the composition survives, so the core has it told until nothing comes. In Korean it closes the syllable only if the text before the cursor changed or a key was pending | F7 to F13 |
 | A3 | Nobody types on the software keyboard while a hardware key is down | |
-| A4 | The app's block runs before the next key event | F2 for normal typing; after a stalled main thread not recorded, and searched without it as `stall` |
+| A4 | The app's block runs before the next key event or touch is handed on, also after a stall of the main thread | By construction: `run_before_next_input` in herdr-uikit ([herdr-uikit-hook.md](herdr-uikit-hook.md)). Searched as `stall` |
 | A5 | On a Mac the text of a press comes from a block on the main queue, in the order typed, and telling works as in A2 | herdr-uikit `key_queue.rs`; an iPad app on a Mac cannot be recorded in the Simulator |
 | A6 | A key held down repeats only while it is the last one pressed. UIKit repeats letters in a Japanese or Chinese composition only; a plain letter that the app took from its press is repeated by herdr-uikit | F37, F38, herdr-uikit `keys.rs` |
-| A7 | On a Mac the main queue runs between two key events. After a stall it does not, and a key UIKit types or repeats without asking the app cannot be told from the next one | needs herdr-uikit to say when it hands UIKit such a press; not searched on a Mac |
-| A8 | While text is marked, herdr-uikit gives every key but Command and Control chords to UIKit without asking the app | `key_routing.rs` |
+| A7 | On a Mac the main queue runs between two key events. After a stall it does not, and then a key can be taken for the one behind it | Not searched on a Mac |
+| A8 | The app is asked about every key that is pressed, also while text is marked, and not about the repeats of a key that UIKit has | `key_routing.rs`; the app answers that nothing is marked while a press is routed |
 | A9 | A change of input source ends a composition as Return does, when Control is released (Korean: without a callback). Caps Lock changes nothing. Escape drops a Japanese or Pinyin composition and commits a Zhuyin one | F20, F47, F48 |
 
 ## What the search leaves out
@@ -168,12 +168,11 @@ outside them has not been tried.
 | L2 | A second key that types nothing while the first has not arrived | The same. Two letters and one such key are searched |
 | L3 | More than two groups of events in one search, but for nine triples | The same. The triples (`sweep.rs`) are those in which a fault was found that no pair shows |
 | L4 | A popup, or a change by another client, before a switch is answered | The states grow too many. A second switch before the first answer is searched |
-| L5 | A touch, or anything else done by hand, while something is on the main queue or the app's block is to run | A touch gets a turn of its own (A4); key presses are searched there as `stall` |
+| L5 | A touch, or anything else done by hand, while something is on the main queue or the app's block is to run | The block comes before it (A4), so it is the same as the block and then the touch. `stall` has both as one step |
 | L6 | On a Mac, more from the host once the place changed with something on the main queue | More than that does not fit in one turn of the queue |
 | L7 | Typing on the software keyboard with a hardware key down, and on a Mac at all | A3; a Mac has none |
 | L8 | Option with a letter in a composition, or while text is late | What an input source makes of it is not recorded |
-| L9 | A plain quote or a dead key with an input source that composes, and the accent key behind the prefix key | Not recorded |
-| L10 | The prefix key after a stall (`stall`) | The letter is given to UIKit before the shortcuts have seen the prefix key: a known fault, which the fork would have to mend |
+| L9 | A plain quote or a dead key with an input source that composes, and the accent key behind the prefix key. On a Mac also, behind a dead key: a change of the source, a lost first responder, a detached keyboard, Space and comma | Not recorded |
 | L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched |
 | L12 | UIKit committing a composition when it is told, on an iPad | Never seen there (F7). Searched on a Mac |
 | L13 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
@@ -182,8 +181,9 @@ outside them has not been tried.
 | L16 | The full stop for two spaces | F36: not at a terminal, nor where the view types the space |
 | L17 | A Korean Delete that reaches from one syllable into the one before it with a letter left over | It needs four letters in one place (F50) |
 | L18 | More than one syllable of a Korean word before the open one | UIKit remembers all of them; without a bound no search closes |
-| L19 | A key press after a stall while a shortcut waits whose place was left | The shortcut may act or not (E8), so nobody can say what the key is for |
 | L20 | UIKit marking a word once more (F78) that a repeat ended whose letter was up before its text came | The core cannot tell that text from a touch on the software keyboard, and takes the word for a new one |
+| L21 | A job that ends while something is on the main queue | It talks to another computer, which takes longer than the letters that were on their way |
+| L22 | The same word typed by a touch right behind the one that keys typed | UIKit can mark that word once more by itself (F78), and nothing tells the two apart |
 
 `cargo run --release -p yebisu-input-lab --bin roam -- SECONDS THREADS` is for
 L3. It plays random runs of 40 to 200 steps with every group at once and every
@@ -191,21 +191,18 @@ timing, within the other limits, and prints a short order for each kind of
 fault it meets. What it does not meet proves nothing.
 
 The search takes these orders, but its record (`ghost.rs`) reports no fault in
-them. E1, E2 and E9 are real losses that are known. In the others either outcome
-is accepted, because it is not settled which one is right.
+them: either outcome is accepted, because nobody can say which one is right. No
+loss is among them that the core or herdr-uikit could still mend; the numbers
+that are missing here were such, and are judged now.
 
 | | Not judged | Why |
 |---|---|---|
-| E1 | Escape, an arrow, Tab or a function key behind a Delete that empties the composition | **Lost.** UIKit still counts the composition as open and uses the key up, and herdr-uikit tells nobody |
-| E2 | A Delete in a composition whose place is left before its turn comes | **It may do nothing.** UIKit has the key, and the app is not told of it |
 | E3 | A letter that a Delete took back before it arrived at a terminal | It may arrive all the same. Then the Delete has to follow it, in its place, and that is judged |
-| E4 | A held letter that repeats just as its place changes, and Return, Escape or Delete right behind such a repeat | Before or after the change: nobody can tell. So the key may end the composition the repeat began, or act by itself |
+| E4 | A held letter that repeats just as its place changes, and Return, Escape or Delete right behind such a repeat. Return, Escape, an arrow, Tab, a function key or a Control key behind the repeat of a Delete that is held in a composition | The app is not told of repeats. So the key may end the composition, or act by itself once the repeat has emptied it. No text is lost there |
 | E5 | The character of an accent key that is pressed with no first responder | What it would have typed is not known |
 | E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
 | E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
 | E8 | A shortcut that waited while its place was left | The core does nothing with it, and refuses the keys behind it aloud. The record would take it as well if it acted |
-| E10 | Whether a letter is composed that is typed after a stall, before UIKit was told or for a surface that is still to open | UIKit works on the old place then. It has to arrive, and in the right place |
-| E9 | A held Delete in a composition, once the text the app shows is gone | **It may do nothing.** herdr-uikit finds nothing to delete and tells nobody |
 
 ## What a device reports
 

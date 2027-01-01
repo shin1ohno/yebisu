@@ -390,6 +390,12 @@ impl Ghost {
     /// not change until it is done.
     pub fn hold(&mut self, surface: Surface, texts: Vec<String>) {
         self.held = Some((surface, texts));
+        // A Delete on its way was for a letter that the field refuses, or
+        // comes too late for the text the job reads.
+        self.tokens.retain(|token| {
+            let there = matches!(token.spot, Some(Spot::Field(of, _)) if of == surface);
+            !(there && token.what == What::Erase)
+        });
         for token in &mut self.tokens {
             let there = matches!(token.spot, Some(Spot::Field(of, _)) if of == surface);
             if there && token.state == State::Open && matches!(token.what, What::Char(_)) {
@@ -403,6 +409,13 @@ impl Ghost {
     pub fn is_held(&self, spot: Option<Spot>) -> bool {
         let of = |(held, _): &(Surface, Vec<String>)| matches!(spot, Some(Spot::Field(surface, _)) if surface == *held);
         self.held.as_ref().is_some_and(of)
+    }
+
+    /// The letter must not arrive any more.
+    pub fn is_void(&self, char: char) -> bool {
+        let it = |token: &&Token| token.what == What::Char(char);
+        let token = self.tokens.iter().find(it);
+        token.is_some_and(|token| token.state == State::Void)
     }
 
     /// What `text` names is not judged, and can still arrive.

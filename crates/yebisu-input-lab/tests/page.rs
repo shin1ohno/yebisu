@@ -265,19 +265,6 @@ fn a_delete_takes_letters_of_any_width() {
 }
 
 #[test]
-fn only_a_stalled_app_gets_keys_before_its_block_runs() {
-    for (timing, quiet) in [("ipad", true), ("stall", false)] {
-        let mut page = hand(timing);
-        page.step("switch-source");
-        page.type_all("k");
-        page.tap("open:find");
-        page.step("press:letter=a");
-        let log = page.answer["fresh"]["log"].to_string();
-        assert_eq!(log.contains("\"quiet\""), quiet, "{timing}: {log}");
-    }
-}
-
-#[test]
 fn a_mac_types_korean_too() {
     let mut page = hand("mac");
     page.step("switch-korean");
@@ -335,7 +322,7 @@ fn every_other_key_leaves_the_accent_behind() {
 
 #[test]
 fn letters_after_a_stalled_shortcut_go_where_it_leads() {
-    // By a shortcut or a tap: the letters are only not converted.
+    // By a shortcut or a tap, and they are composed there.
     for tapped in [false, true] {
         let mut page = hand("stall");
         page.step("switch-source");
@@ -350,13 +337,13 @@ fn letters_after_a_stalled_shortcut_go_where_it_leads() {
         assert_eq!(page.arrived(), "A:ka");
         let field = &page.state()["open"][0]["fields"][0];
         assert_eq!(page.spell(field.as_str().unwrap_or_default()), "ki");
-        assert_eq!(page.state()["marked"], "");
+        assert_ne!(page.state()["marked"], "");
+        page.is_clean();
     }
 }
 
 #[test]
-fn a_held_delete_stops_where_the_composition_ends() {
-    // The page tells the owner so.
+fn a_held_delete_goes_on_where_the_composition_ends() {
     let mut page = hand("ipad");
     page.type_all("ls");
     page.step("switch-source");
@@ -367,7 +354,8 @@ fn a_held_delete_stops_where_the_composition_ends() {
     page.step("repeat");
     page.step("rest");
     page.step("lift:delete");
-    assert_eq!(page.arrived(), "A:l A:s");
+    assert_eq!(page.arrived(), "A:l A:s A:<backspace>");
+    page.is_clean();
 }
 
 #[test]
