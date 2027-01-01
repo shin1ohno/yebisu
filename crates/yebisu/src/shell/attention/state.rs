@@ -2,9 +2,9 @@
 //! stands since when, and the answers that are not on their way yet.
 //!
 //! A card types into someone's agent, so a tap must mean what its finger
-//! aimed at. Two rules keep it so: a card that moved or changed takes no tap
-//! until it stood still for `guard`, and nothing moves while a finger is
-//! down.
+//! aimed at. Two rules keep it so: a card that came, moved or changed takes
+//! no tap until it stood still in sight for `guard`, and nothing moves while a
+//! finger is down.
 use super::{
     Waiting,
     fitting::{Below, Hidden},
@@ -94,6 +94,8 @@ pub(crate) struct AttentionState {
     counter: u64,
     arrivals: u64,
     drawn: Vec<Placed>,
+    /// The frame that is built, or the last one until then, drew them.
+    in_sight: bool,
     chosen: BTreeMap<AgentIdentity, Chosen>,
     pub(super) expanded: BTreeSet<AgentIdentity>,
     pub(super) reading: Reading,
@@ -160,9 +162,18 @@ impl AttentionState {
         }
     }
 
+    /// A frame is built. The cards that the last one left out come back as new
+    /// ones: a finger on its way meant what was in their place.
+    pub(crate) fn begin_frame(&mut self) {
+        if !std::mem::take(&mut self.in_sight) {
+            self.drawn.clear();
+        }
+    }
+
     /// Notes what this frame draws, top to bottom. A card that is new, or
     /// that anything above it moved, stands there since now. Whether any does.
     pub(super) fn draws(&mut self, cards: Vec<(AgentIdentity, u64)>, now: Instant) -> bool {
+        self.in_sight = true;
         let mut stands = true;
         let place = |(index, (id, print)): (usize, (AgentIdentity, u64))| {
             let before = self.drawn.get(index);

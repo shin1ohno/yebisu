@@ -420,6 +420,8 @@ impl Smoke {
         let pad = agent.as_ref().filter(|_| reads && waits && !passing);
         let pad = pad.and_then(|id| self.pad_shows(id));
         let choices_gone = pad.as_ref().map(|pad| pad.question.choices.is_empty());
+        let covered = self.covers_cards();
+        self.shell.pad.lies_under(covered, now);
         self.shell.pad.shows(pad, now);
 
         let state = &mut self.shell.advance;

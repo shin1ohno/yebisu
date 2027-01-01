@@ -429,6 +429,7 @@ impl Render for Smoke {
 }
 impl Smoke {
     fn render_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.shell.attention.begin_frame();
         if self.terminal.open {
             return self.render_terminal(window, cx);
         }

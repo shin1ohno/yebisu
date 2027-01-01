@@ -82,6 +82,25 @@ fn a_card_takes_no_tap_right_after_it_came_moved_or_changed() {
 }
 
 #[test]
+fn a_card_that_was_out_of_sight_comes_as_a_new_one() {
+    let mut state = AttentionState::default();
+    let start = Instant::now();
+    let card = || vec![(agent("a"), 1)];
+    state.begin_frame();
+    assert!(state.draws(card(), start));
+    let later = start + GUARD;
+    state.begin_frame();
+    assert!(!state.draws(card(), later));
+    assert!(state.stands(&agent("a"), GUARD, later));
+    // A frame without it: somebody writes where it stood.
+    state.begin_frame();
+    state.begin_frame();
+    assert!(state.draws(card(), later));
+    assert!(!state.stands(&agent("a"), GUARD, later));
+    assert!(state.stands(&agent("a"), GUARD, later + GUARD));
+}
+
+#[test]
 fn rows_stay_in_place_under_a_finger() {
     let mut state = AttentionState::default();
     let now = Instant::now();

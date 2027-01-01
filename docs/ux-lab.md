@@ -556,10 +556,11 @@ fields of `shell/design.rs`; the others are described there.
 | `next_bar`, `counts` | who is next, and how many, at every width |
 
 These hold for every design, so no score can buy them away: an answer is typed
-only into the question it was read with; a card that has just moved or changed
-takes no tap; nothing moves under a finger; an answer that outlives its question
-says so on its button. `cut_answers` alone switches a rule off, to measure what
-it costs: answers stand only beside a question that was shown whole.
+only into the question it was read with; a card that has just come, moved or
+changed, or that a sheet or a menu covered until now, takes no tap; nothing
+moves under a finger; an answer that outlives its question says so on its
+button. `cut_answers` alone switches a rule off, to measure what it costs:
+answers stand only beside a question that was shown whole.
 
 - What a card leaves out it counts, and it offers "Show all to answer". Then a
   card in a list has every line. In the dock the name, the verb and the mark

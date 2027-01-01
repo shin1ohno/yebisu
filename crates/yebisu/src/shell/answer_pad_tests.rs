@@ -109,6 +109,26 @@ fn buttons_that_mean_something_else_now_are_off_for_a_moment() {
 }
 
 #[test]
+fn what_covered_the_pad_leaves_it_off_for_a_moment() {
+    let now = Instant::now();
+    let mut pad = PadState::default();
+    let question = || Some(shown("a", screen(CARGO)));
+    for (at, covered, guarded) in [
+        (0, false, true), // it has just come
+        (2, false, false),
+        (3, true, true),
+        (5, true, false),
+        (6, false, true), // the sheet went
+        (8, false, false),
+    ] {
+        let now = now + GUARD * at;
+        pad.lies_under(covered, now);
+        pad.shows(question(), now);
+        assert_eq!(pad.guarded(now), guarded, "{at}");
+    }
+}
+
+#[test]
 fn questions_that_end_alike_are_two() {
     // Claude Code warns of both in the same words, with the same answers.
     let first = include_str!("../core/ask/prompts/claude-clean.txt");
