@@ -27,6 +27,8 @@ mod person;
 mod screen;
 mod search_view;
 mod sight;
+#[cfg(not(ux_lab_plain))]
+mod switch;
 mod tasks;
 mod trace;
 #[cfg(ux_web)]

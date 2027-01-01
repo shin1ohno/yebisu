@@ -82,6 +82,25 @@ fn a_card_takes_no_tap_right_after_it_came_moved_or_changed() {
 }
 
 #[test]
+fn a_card_that_was_out_of_sight_comes_as_a_new_one() {
+    let mut state = AttentionState::default();
+    let start = Instant::now();
+    let card = || vec![(agent("a"), 1)];
+    state.begin_frame();
+    assert!(state.draws(card(), start));
+    let later = start + GUARD;
+    state.begin_frame();
+    assert!(!state.draws(card(), later));
+    assert!(state.stands(&agent("a"), GUARD, later));
+    // A frame without it: somebody writes where it stood.
+    state.begin_frame();
+    state.begin_frame();
+    assert!(state.draws(card(), later));
+    assert!(!state.stands(&agent("a"), GUARD, later));
+    assert!(state.stands(&agent("a"), GUARD, later + GUARD));
+}
+
+#[test]
 fn rows_stay_in_place_under_a_finger() {
     let mut state = AttentionState::default();
     let now = Instant::now();
@@ -133,6 +152,39 @@ fn an_answer_waits_for_its_undo_and_is_typed_once() {
     assert!(!state.undo(&agent("b")), "too late");
     state.prune(due, |_| false);
     assert!(state.chosen(&agent("b")).is_none());
+}
+
+#[test]
+fn another_design_starts_over_and_gives_the_terminal_its_keys_back() {
+    let mut state = AttentionState::default();
+    let now = Instant::now();
+    state.arrive(&[agent("a"), agent("b")], now);
+    state.draws(vec![(agent("a"), 1)], now);
+    state.choose(Chosen {
+        key: "1".into(),
+        to: waiting("a"),
+        rank: 1,
+        held: Some(now + Duration::from_secs(9)),
+        lingers: now,
+        failed: None,
+    });
+    state.ask_for_list();
+    state.covers = Some((1, Some("a".into())));
+    state.dock_room = 200.;
+    state.typed(now);
+    // What was answered with an Undo left is typed, not forgotten.
+    state.end_undo(now);
+    let typed = state.due(now);
+    assert_eq!(typed.len(), 1);
+    assert!(state.due(now).is_empty(), "once");
+
+    state.start_over();
+    assert!(state.chosen(&agent("a")).is_none() && state.first(&agent("a")).is_none());
+    assert!(!state.is_asked_for() && state.dock_room == 0.);
+    assert!(!state.stands(&agent("a"), Duration::ZERO, now));
+    // The next frame uncovers the terminal (`sync_inbox`), and nobody's words
+    // are interrupted.
+    assert!(state.covers.is_some() && state.is_typing(now));
 }
 
 #[test]

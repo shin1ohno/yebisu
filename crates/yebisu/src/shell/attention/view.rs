@@ -199,6 +199,18 @@ impl Smoke {
         }
     }
 
+    /// Whether something lies over the cards that takes their taps and goes
+    /// with one: a sheet, the palette, the search, a menu or the panel of a
+    /// narrow window. A double tap beside it closes it and lands on a card.
+    pub(in crate::shell) fn covers_cards(&self) -> bool {
+        self.input_modal()
+            || self.actions.palette.is_open()
+            || self.search_open()
+            || self.shell.frame.overflow_open
+            || self.shell.rail.menu_open()
+            || self.compact_panel_open()
+    }
+
     /// Cards below each other in `width` points, noting where each stands.
     pub(super) fn draw_cards(
         &mut self,
@@ -219,13 +231,15 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let now = Instant::now();
+        let covered = self.covers_cards();
         let attention = &mut self.shell.attention;
         let placed = cards.iter().map(|card| {
             let expanded = attention.expanded.contains(card.id());
             // The answers of a long question come when its end was read.
-            let print = card.print(expanded);
-            let print = print ^ u64::from(attention.reads_on(card.id()));
-            (card.id().clone(), print)
+            let reads_on = attention.reads_on(card.id());
+            let mut hasher = DefaultHasher::new();
+            (card.print(expanded), reads_on, covered).hash(&mut hasher);
+            (card.id().clone(), hasher.finish())
         });
         let placed = placed.collect();
         let guard = Duration::from_millis(design.guard_ms);

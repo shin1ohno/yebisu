@@ -443,7 +443,7 @@ fn answered(asks: &Asks, at: Instant) {
         to: read(PERMISSION),
         at,
     };
-    asks.lock().entry("a".into()).or_default().answer = Some(answer);
+    asks.lock().of.entry("a".into()).or_default().answer = Some(answer);
 }
 
 #[test]
@@ -471,4 +471,55 @@ fn an_agent_that_waits_long_after_its_answer_comes_back() {
     assert_eq!(asks.sent("a"), Some(Sent::Delivered));
     asks.note("a", read(PERMISSION), now + STILL);
     assert_eq!(asks.sent("a"), None);
+}
+
+#[test]
+fn a_design_without_questions_ends_their_reader() {
+    let asks = Asks::default();
+    let now = Instant::now();
+    let over = Arc::new(AtomicBool::new(false));
+    asks.lock().reader = Some(over.clone());
+    answered(&asks, now);
+    asks.note("b", read(PERMISSION), now);
+    asks.note("c", read(PERMISSION), now);
+    let sending = Answer {
+        sent: Sent::Sending,
+        to: read(PERMISSION),
+        at: now,
+    };
+    asks.lock().of.entry("c".into()).or_default().answer = Some(sending);
+    // The screen as before is drawn.
+    let ended = asks.follow_design(|| panic!("nothing to read"));
+    assert!(ended.is_ok() && over.load(Ordering::Acquire));
+    assert!(asks.lock().reader.is_none());
+    for address in ["a", "b", "c"] {
+        assert_eq!(asks.get(address), None, "{address}");
+    }
+    assert_eq!(asks.sent("a"), None);
+    assert_eq!(asks.sent("c"), Some(Sent::Sending), "it is on its way");
+    // What it was just reading comes too late.
+    assert!(!asks.note_of(&over, "b", read(PERMISSION)));
+    assert_eq!(asks.get("b"), None);
+}
+
+#[test]
+fn a_connection_that_does_not_stand_yet_is_looked_at_again() {
+    use crate::{
+        settings::screen_design::ScreenDesign,
+        shell::design::switch::{screen, set},
+    };
+    let asks = Asks::default();
+    let looks = std::cell::Cell::new(0);
+    let link = || {
+        looks.set(looks.get() + 1);
+        None
+    };
+    assert!(asks.follow_design(link).is_ok());
+    assert_eq!(looks.get(), 0, "the screen as before reads nothing");
+    set(ScreenDesign::New);
+    assert!(asks.follow_design(link).is_ok() && asks.lock().reader.is_none());
+    assert!(asks.follow_design(link).is_ok());
+    assert_eq!(looks.get(), 2);
+    set(ScreenDesign::AsBefore);
+    assert_eq!(screen(), ScreenDesign::AsBefore);
 }

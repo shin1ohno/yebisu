@@ -157,15 +157,16 @@ enum Outcome {
 #[derive(Clone, Default)]
 pub(crate) struct DocMailbox(
     Arc<Mutex<(u64, Option<DocSnapshot>)>>,
-    /// Set when an event says that a terminal's status changed.
+    /// Set when an event says that a terminal's status changed, while the
+    /// design that is drawn wants to know at once.
     Option<Arc<AtomicBool>>,
 );
 
 impl DocMailbox {
     /// Its reader passes on that a status changed, by setting `news`: the
     /// events are those of the one subscription.
-    pub(crate) fn telling(news: Option<Arc<AtomicBool>>) -> Self {
-        Self(Arc::default(), news)
+    pub(crate) fn telling(news: Arc<AtomicBool>) -> Self {
+        Self(Arc::default(), Some(news))
     }
 
     fn tell(&self, notices: &[Notice]) {
@@ -173,7 +174,9 @@ impl DocMailbox {
             matches!(notice, Notice::Event(event)
                 if matches!(event.change, TerminalChange::Status { .. } | TerminalChange::Turn { .. }))
         };
-        if let Some(news) = self.1.as_ref().filter(|_| notices.iter().any(status)) {
+        if let Some(news) = self.1.as_ref().filter(|_| notices.iter().any(status))
+            && crate::shell::design::current().status_events
+        {
             news.store(true, Ordering::Release);
         }
     }

@@ -276,6 +276,15 @@ impl Smoke {
         .detach();
     }
 
+    /// Types the answers that still have an Undo.
+    pub(crate) fn type_held_answers(&mut self) {
+        let now = Instant::now();
+        self.shell.attention.end_undo(now);
+        for chosen in self.shell.attention.due(now) {
+            self.type_answer(&chosen.to, &chosen.key);
+        }
+    }
+
     /// The terminal shown belongs to this agent.
     pub(crate) fn shows_agent(&self, id: &AgentIdentity) -> bool {
         let (_, address) = split_pane_identity(&id.pane);

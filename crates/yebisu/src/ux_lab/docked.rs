@@ -10,7 +10,7 @@ use super::{
     whole::{alone, answers, boot, in_front, steps},
 };
 use crate::shell::design::{Design, choose};
-use gpui::{Bounds, Pixels, point, px};
+use gpui::{Bounds, Pixels, Point, point, px};
 use std::time::Duration;
 
 const FORCE: &str = "git push --force origin main";
@@ -648,4 +648,82 @@ fn a_change_of_spaces_alone_can_be_seen() {
         at.push(places[1]);
     }
     assert!(at[1] - at[0] > 60., "{at:?}");
+}
+
+/// Opens what lies over the docked card and goes with a tap beside it.
+fn cover(screen: &mut Screen, by: &str) {
+    if by != "palette" {
+        return press(screen, by, 1.0);
+    }
+    let opened = screen.app(|this, window, cx| this.toggle_palette(window, cx));
+    let opened = opened.unwrap_or_else(|e| panic!("{e}"));
+    opened.unwrap_or_else(|e| panic!("{e}"));
+    screen.hands.wait(Duration::from_secs(1));
+}
+
+/// Where a tap closes what was opened, though one of `answers` is below it.
+fn beside(screen: &mut Screen, answers: &[Bounds<Pixels>]) -> Option<Point<Pixels>> {
+    let parts = (0..answers.len() * 40).map(|n| (&answers[n / 40], (n % 40) as f32 / 40.));
+    let mut points = parts.map(|(at, x)| point(at.left() + at.size.width * x, at.center().y));
+    points.find(|at| {
+        let over = screen.control_at(*at);
+        over.is_some_and(|name| name.ends_with("backdrop") || name == "search-outside")
+    })
+}
+
+/// A double tap beside what `by` opens closes it and lands on the card below
+/// it, whose question nobody could read: the second tap types nothing.
+fn closes_over_the_dock(device: &str, by: &str) {
+    choose(shipped());
+    let named = match device {
+        // A narrow window of iPadOS.
+        "narrow" => Device {
+            name: device.into(),
+            width: 320.,
+            height: 1210.,
+            ..Device::default()
+        },
+        name => Device::named(name).unwrap_or_else(|| panic!("no {name}")),
+    };
+    let keys = Device {
+        hardware_keyboard: true,
+        ..named
+    };
+    let screen = Screen::boot(&alone(run(FORCE, None)), keys);
+    let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+    screen.hands.wait(Duration::from_secs(4));
+    let answers = places(&mut screen, "attention-answer");
+    for (gap, reaches) in [(40, 0), (350, 0), (900, 1)] {
+        cover(&mut screen, by);
+        shot(&mut screen, &format!("{by} over the dock of {device}"));
+        let at = beside(&mut screen, &answers);
+        let at = at.unwrap_or_else(|| panic!("{device}, {by}: no answer beside it"));
+        screen.hands.tap(at, Duration::from_millis(60));
+        screen.hands.wait(Duration::from_millis(gap));
+        // The card stands there again, and the tap is for it.
+        let under = screen.control_at(at).unwrap_or_default();
+        assert!(under.starts_with("attention-answer"), "{device}: {under}");
+        screen.hands.tap(at, Duration::from_millis(60));
+        screen.hands.wait(Duration::from_millis(1500));
+        // Who looks first still answers with one tap.
+        let sent = reached(&screen);
+        assert_eq!(sent.len(), reaches, "{device}, {by}, {gap} ms: {sent:?}");
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn the_tap_that_closes_settings_is_not_half_an_answer() {
+    for device in ["mini-portrait", "pro11-portrait", "pro13-portrait"] {
+        closes_over_the_dock(device, "shell-footer-settings");
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn the_tap_that_closes_a_menu_is_not_half_an_answer() {
+    closes_over_the_dock("pro11-portrait", "palette");
+    closes_over_the_dock("pro11", "sidebar-search");
+    closes_over_the_dock("pro11", "shell-more");
+    closes_over_the_dock("narrow", "shell-compact-tab-switcher");
 }

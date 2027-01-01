@@ -1,6 +1,7 @@
 use crate::{
     app::Smoke,
-    settings::{SettingsHost, sidebar_density::SidebarDensity},
+    settings::{SettingsHost, screen_design::ScreenDesign, sidebar_density::SidebarDensity},
+    shell::design::{Design, current},
 };
 use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, point, px, size};
 use std::{
@@ -163,6 +164,67 @@ fn density_chosen_before_load_survives_a_saved_roomy(cx: &mut TestAppContext) {
         );
         assert_eq!(this.shell.sidebar.density, SidebarDensity::Dense);
     });
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[gpui::test]
+fn sidebar_page_draws_the_screen_at_once_in_both_directions(cx: &mut TestAppContext) {
+    let root = store("screen");
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    wait_for_save(&view, cx);
+    press(cx, "settings-page-sidebar");
+    // Below the density, with the same segments.
+    let density = bounds(cx, "settings-sidebar-Roomy");
+    let before = bounds(cx, "settings-screen-as-before");
+    let new = bounds(cx, "settings-screen-new");
+    assert_eq!(before.size.height, px(40.));
+    assert_eq!(before.right(), new.left());
+    assert_eq!(new.right(), density.right());
+    assert!(new.top() >= density.bottom());
+
+    assert_eq!(current(), Design::default());
+    press(cx, "settings-screen-new");
+    assert_eq!(current(), Design::new_screen());
+    wait_for_save(&view, cx);
+    assert_eq!(document(&root)["screen_design"], "new");
+    let density = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |this, _| this.shell.sidebar.density)
+    };
+    assert_eq!(density(&view, cx), SidebarDensity::Dense);
+
+    press(cx, "settings-screen-as-before");
+    assert_eq!(current(), Design::default());
+    wait_for_save(&view, cx);
+    assert_eq!(document(&root).get("screen_design"), None);
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[gpui::test]
+fn screen_chosen_before_load_survives_a_saved_new(cx: &mut TestAppContext) {
+    let root = store("screen-before-load");
+    std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("{error}"));
+    let file = serde_json::json!({
+        "version": 1, "language": "en-US", "compact": false, "terminal_priority": false,
+        "board_hidden": false, "screen_design": "new",
+    });
+    std::fs::write(root.join("yebisu-settings.json"), file.to_string())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let host = SettingsHost::open(root.clone()).unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_sheet(cx, Some(host));
+    assert!(!view.read_with(cx, |this, _| {
+        this.settings.as_ref().is_some_and(SettingsHost::ready)
+    }));
+    press(cx, "settings-page-sidebar");
+    press(cx, "settings-screen-as-before");
+    wait_for_save(&view, cx);
+    assert_eq!(document(&root).get("screen_design"), None);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.settings_values().screen_design, ScreenDesign::AsBefore);
+    });
+    assert_eq!(current(), Design::default());
     drop(view);
     std::fs::remove_dir_all(root).unwrap_or_else(|error| panic!("{error}"));
 }

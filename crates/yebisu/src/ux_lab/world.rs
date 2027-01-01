@@ -467,6 +467,11 @@ impl World {
         self.lock().said.clone()
     }
 
+    /// How often a terminal was attached to so far, to show or to read it.
+    pub(crate) fn attached(&self) -> u64 {
+        self.lock().next_viewer
+    }
+
     /// Types to an agent at its own machine, past the app.
     pub(crate) fn type_to(&self, host: &str, address: &str, bytes: &[u8]) {
         self.with(host, |machine, now| machine.input(address, bytes, now));

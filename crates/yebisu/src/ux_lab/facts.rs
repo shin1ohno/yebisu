@@ -300,6 +300,59 @@ fn the_dock_steps_aside_while_its_owner_writes() {
     assert_eq!(reached(&screen), ["t1 22", "t1 1"]);
 }
 
+/// The dock stands where the keyboard was: a finger that still types there
+/// answers nothing, though the dock asks what it asked before it went.
+#[test]
+#[ignore = "UX lab"]
+fn a_dock_that_comes_back_takes_no_tap_at_once() {
+    let words = Question {
+        kind: "question".into(),
+        msg: "Claude is waiting for your input".into(),
+        screen: vec![String::new(), "● Which Node version should CI use?".into()],
+        text: Some("22".into()),
+        ..Question::default()
+    };
+    let answer = "attention-answer-mini-t1-1";
+    for writes in [true, false] {
+        choose(Design {
+            guard_ms: 600,
+            ..dock()
+        });
+        let ask = run("cargo test", Some("cargo test"));
+        let asks = vec![(1.0, words.clone()), (1.5, ask)];
+        let screen = Screen::boot(&later(asks), Device::default());
+        let mut screen = screen.unwrap_or_else(|e| panic!("{e}"));
+        screen.hands.wait(Duration::from_secs(4));
+        assert!(screen.hands.hide_key());
+        screen.hands.wait(Duration::from_secs(2));
+        assert!(!names(&mut screen, answer).is_empty(), "the other one asks");
+        press(&mut screen, "terminal-input", 2.0);
+        assert!(screen.hands.keyboard.is_up());
+        assert!(names(&mut screen, answer).is_empty(), "its owner writes");
+        let sent: &[&str] = match writes {
+            true => {
+                screen.hands.insert("22");
+                screen.hands.wait(Duration::from_millis(300));
+                screen.hands.return_key();
+                &["t1 22"]
+            }
+            false => {
+                assert!(screen.hands.hide_key());
+                &[]
+            }
+        };
+        until(&mut screen, |screen| !names(screen, answer).is_empty());
+        // It comes down with the keyboard, and then it stands.
+        screen.hands.wait(Duration::from_millis(200));
+        let at = middle(&mut screen, answer);
+        screen.hands.tap(at, Duration::from_millis(60));
+        screen.hands.wait(Duration::from_secs(1));
+        assert_eq!(reached(&screen), sent, "writes {writes}");
+        press(&mut screen, answer, 1.0);
+        assert_eq!(reached(&screen), [sent, &["t1 1"]].concat());
+    }
+}
+
 #[test]
 #[ignore = "UX lab"]
 fn what_takes_a_tap_comes_before_what_takes_words() {

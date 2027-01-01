@@ -420,6 +420,8 @@ impl Smoke {
         let pad = agent.as_ref().filter(|_| reads && waits && !passing);
         let pad = pad.and_then(|id| self.pad_shows(id));
         let choices_gone = pad.as_ref().map(|pad| pad.question.choices.is_empty());
+        let covered = self.covers_cards();
+        self.shell.pad.lies_under(covered, now);
         self.shell.pad.shows(pad, now);
 
         let state = &mut self.shell.advance;
@@ -587,6 +589,23 @@ impl Smoke {
         {
             window.dismiss_virtual_keyboard();
         }
+    }
+
+    /// `keep_keyboard_down` for a terminal that gets its focus back now. The
+    /// keyboard comes with the focus, which the platform learns of at the end
+    /// of the next frame: told before, it would forget to stay away.
+    pub(crate) fn keep_keyboard_down_after_focus(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |this, window, _| {
+                if this.opens_quietly() {
+                    this.keep_keyboard_down(window);
+                }
+            });
+        });
     }
 
     /// Says something in the status line until the next key.

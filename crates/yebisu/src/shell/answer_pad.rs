@@ -67,6 +67,8 @@ pub(crate) struct PadState {
     shown: Option<Shown>,
     /// Since when the buttons mean what they mean now.
     changed: Option<Instant>,
+    /// Something lay over it and took its taps (`Smoke::covers_cards`).
+    covered: bool,
     sent: Option<Sent>,
     /// The room the pad took last; it is kept while a screen is awaited.
     height: f32,
@@ -123,6 +125,13 @@ impl PadState {
             }
         }
         self.shown = next;
+    }
+
+    /// A tap that closes what covers the buttons may be the first of two.
+    pub(super) fn lies_under(&mut self, covered: bool, now: Instant) {
+        if std::mem::replace(&mut self.covered, covered) != covered {
+            self.changed = Some(now);
+        }
     }
 
     fn guarded(&self, now: Instant) -> bool {

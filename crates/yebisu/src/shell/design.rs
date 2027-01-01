@@ -5,8 +5,16 @@
 //! at run time, so that a thousand whole-app designs need one build. A
 //! design never changes what is sent to a host, only what is drawn, where,
 //! and which checked action a control starts.
+//!
+//! In the app two designs can be drawn, the default and `new_screen`;
+//! Settings › Sidebar chooses, and `switch` changes them at run time.
+use crate::settings::screen_design::ScreenDesign;
 use gpui::{div, prelude::*, px};
+#[cfg(test)]
 use std::sync::{Mutex, PoisonError};
+
+pub(crate) mod new_screen;
+pub(crate) mod switch;
 
 /// Where the waiting agents' questions are shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -360,15 +368,37 @@ impl Design {
     }
 }
 
-static CURRENT: Mutex<Option<Design>> = Mutex::new(None);
+/// The design the lab chose; then Settings changes nothing.
+#[cfg(test)]
+static CHOSEN: Mutex<Option<Design>> = Mutex::new(None);
 
-pub(crate) fn current() -> Design {
-    let current = CURRENT.lock().unwrap_or_else(PoisonError::into_inner);
-    current.clone().unwrap_or_default()
+#[cfg(test)]
+fn chosen() -> Option<Design> {
+    let chosen = CHOSEN.lock().unwrap_or_else(PoisonError::into_inner);
+    chosen.clone()
 }
 
-/// The lab chooses a design before the app starts.
+#[cfg(not(test))]
+const fn chosen() -> Option<Design> {
+    None
+}
+
+/// The design that is drawn now.
+pub(crate) fn current() -> Design {
+    chosen().unwrap_or_else(|| match switch::screen() {
+        ScreenDesign::AsBefore => Design::default(),
+        ScreenDesign::New => Design::new_screen(),
+    })
+}
+
+/// Whether Settings decides what is drawn.
+pub(crate) fn follows_settings() -> bool {
+    chosen().is_none()
+}
+
+/// The lab chooses a design before the app starts, or leaves it to Settings
+/// with `None`.
 #[cfg(test)]
-pub(crate) fn choose(design: Design) {
-    *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(design);
+pub(crate) fn choose(design: impl Into<Option<Design>>) {
+    *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner) = design.into();
 }

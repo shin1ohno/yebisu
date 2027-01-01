@@ -589,17 +589,16 @@ impl Session {
                     // (stopped, joined within status::JOIN_BOUND) when the
                     // worker returns.
                     let period = poll.period;
-                    let design = crate::shell::design::current();
-                    let news = design.status_events.then(|| mailbox.news());
-                    if design.reads_questions()
-                        && let Err(error) = ask::start(
-                            backend.clone(),
-                            read_asks,
-                            mailbox.clone(),
-                            shared.clone(),
-                            stopped.clone(),
-                        )
-                    {
+                    let news = mailbox.news();
+                    let link = || {
+                        Some(ask::Link {
+                            backend: backend.clone(),
+                            statuses: mailbox.clone(),
+                            inbox: shared.clone(),
+                            stop: stopped.clone(),
+                        })
+                    };
+                    if let Err(error) = read_asks.follow_design(link) {
                         tracing::warn!(%error, "Herdr 2 questions");
                     }
                     let _statuses = poll.listing(&backend, &mailbox).and_then(|list| {

@@ -86,29 +86,24 @@ struct Slot {
     answer: Option<Answer>,
 }
 
-/// The questions of one session, latest state only.
-#[derive(Clone, Default)]
-pub(crate) struct Asks(Arc<Mutex<BTreeMap<String, Slot>>>);
-
-impl Asks {
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Slot>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+impl Slot {
+    fn is_sending(&self) -> bool {
+        let answer = self.answer.as_ref();
+        answer.is_some_and(|answer| answer.sent == Sent::Sending)
     }
+}
 
-    pub(crate) fn get(&self, address: &str) -> Option<Ask> {
-        let slots = self.lock();
-        slots.get(address)?.ask.as_ref().map(|(ask, _)| ask.clone())
-    }
+#[derive(Default)]
+struct Slots {
+    of: BTreeMap<String, Slot>,
+    /// The thread that reads the questions, while the design that is drawn
+    /// shows any. Set, it ends.
+    reader: Option<Arc<AtomicBool>>,
+}
 
-    pub(crate) fn sent(&self, address: &str) -> Option<Sent> {
-        let slots = self.lock();
-        slots.get(address)?.answer.as_ref().map(|a| a.sent.clone())
-    }
-
-    /// Notes a screen just read; whether anything a card shows changed.
-    fn note(&self, address: &str, ask: Ask, now: Instant) -> bool {
-        let mut slots = self.lock();
-        let slot = slots.entry(address.to_owned()).or_default();
+impl Slots {
+    fn note(&mut self, address: &str, ask: Ask, now: Instant) -> bool {
+        let slot = self.of.entry(address.to_owned()).or_default();
         // Answered, and it waits again: with another question, or with the
         // same one for so long that the answer cannot be on its way.
         let again = slot.answer.as_ref().is_some_and(|answer| {
@@ -122,18 +117,77 @@ impl Asks {
         let known = slot.ask.replace((ask.clone(), now));
         again || known.is_none_or(|(known, _)| known != ask)
     }
+}
+
+/// The questions of one session, latest state only.
+#[derive(Clone, Default)]
+pub(crate) struct Asks(Arc<Mutex<Slots>>);
+
+impl Asks {
+    fn lock(&self) -> MutexGuard<'_, Slots> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn get(&self, address: &str) -> Option<Ask> {
+        let slots = self.lock();
+        let slot = slots.of.get(address)?;
+        slot.ask.as_ref().map(|(ask, _)| ask.clone())
+    }
+
+    pub(crate) fn sent(&self, address: &str) -> Option<Sent> {
+        let slots = self.lock();
+        let slot = slots.of.get(address)?;
+        slot.answer.as_ref().map(|a| a.sent.clone())
+    }
+
+    /// Reads the questions on a live connection while the design that is
+    /// drawn shows them, and stops when it does not. Called once the
+    /// connection stands and when another design is drawn, on two threads:
+    /// both look at the design and at the connection under the lock, so the
+    /// later of the two has seen what the earlier did. `link` is `None` before
+    /// the connection stands.
+    ///
+    /// Nothing that was read before stays: it was read for cards that are
+    /// gone. Only an answer on its way goes on, whoever draws its agent.
+    pub(super) fn follow_design(&self, link: impl FnOnce() -> Option<Link>) -> std::io::Result<()> {
+        let mut slots = self.lock();
+        let wanted = crate::shell::design::current().reads_questions();
+        if wanted == slots.reader.is_some() {
+            return Ok(());
+        }
+        slots.of.retain(|_, slot| {
+            slot.ask = None;
+            slot.is_sending()
+        });
+        if let Some(over) = slots.reader.take() {
+            over.store(true, Ordering::Release);
+            return Ok(());
+        }
+        let Some(link) = link() else {
+            return Ok(());
+        };
+        let over = Arc::new(AtomicBool::new(false));
+        start(link, self.clone(), over.clone())?;
+        slots.reader = Some(over);
+        Ok(())
+    }
+
+    /// Notes a screen just read; whether anything a card shows changed.
+    fn note(&self, address: &str, ask: Ask, now: Instant) -> bool {
+        self.lock().note(address, ask, now)
+    }
+
+    /// `note`, unless the reader that read it is over by now.
+    fn note_of(&self, over: &AtomicBool, address: &str, ask: Ask) -> bool {
+        let mut slots = self.lock();
+        !over.load(Ordering::Acquire) && slots.note(address, ask, Instant::now())
+    }
 
     /// The terminal to read next: one never read, then one answered a moment
     /// ago, then the one read longest ago. Forgets who waits no more.
     fn next(&self, blocked: &[String], now: Instant) -> Option<String> {
-        let mut slots = self.lock();
-        slots.retain(|address, slot| {
-            let sending = slot
-                .answer
-                .as_ref()
-                .is_some_and(|a| a.sent == Sent::Sending);
-            sending || blocked.contains(address)
-        });
+        let slots = &mut self.lock().of;
+        slots.retain(|address, slot| slot.is_sending() || blocked.contains(address));
         let read = |address: &String| slots.get(address)?.ask.as_ref().map(|(_, at)| *at);
         if let Some(unread) = blocked.iter().find(|address| read(address).is_none()) {
             return Some(unread.clone());
@@ -156,7 +210,9 @@ impl Asks {
     }
 
     fn settle(&self, address: &str, sent: Sent) {
-        if let Some(answer) = self.lock().get_mut(address).and_then(|s| s.answer.as_mut()) {
+        let mut slots = self.lock();
+        let slot = slots.of.get_mut(address);
+        if let Some(answer) = slot.and_then(|slot| slot.answer.as_mut()) {
             answer.sent = sent;
             answer.at = Instant::now();
         }
@@ -173,12 +229,8 @@ impl Asks {
     ) -> std::io::Result<()> {
         {
             let mut slots = self.lock();
-            let slot = slots.entry(address.clone()).or_default();
-            if slot
-                .answer
-                .as_ref()
-                .is_some_and(|a| a.sent == Sent::Sending)
-            {
+            let slot = slots.of.entry(address.clone()).or_default();
+            if slot.is_sending() {
                 return Ok(());
             }
             slot.answer = Some(Answer {
@@ -410,18 +462,27 @@ pub(super) fn rows(frame: &FrameData) -> Vec<String> {
     lines
 }
 
+/// What a reader needs of its session.
+pub(super) struct Link {
+    pub(super) backend: CoreBackend,
+    pub(super) statuses: StatusMailbox,
+    pub(super) inbox: Arc<Mutex<Live>>,
+    /// The session ends.
+    pub(super) stop: Arc<AtomicBool>,
+}
+
 /// Reads the questions of the agents `statuses` reports as blocked, until
-/// `stop` is set. The guard-free thread ends with the session: every call it
-/// makes fails once the worker has disconnected.
-pub(super) fn start(
-    backend: CoreBackend,
-    asks: Asks,
-    statuses: StatusMailbox,
-    inbox: Arc<Mutex<Live>>,
-    stop: Arc<AtomicBool>,
-) -> std::io::Result<()> {
+/// `stop` or `over` is set. The guard-free thread ends with the session:
+/// every call it makes fails once the worker has disconnected.
+fn start(link: Link, asks: Asks, over: Arc<AtomicBool>) -> std::io::Result<()> {
+    let Link {
+        backend,
+        statuses,
+        inbox,
+        stop,
+    } = link;
     let look = move || {
-        while !stop.load(Ordering::Acquire) {
+        while !stop.load(Ordering::Acquire) && !over.load(Ordering::Acquire) {
             let blocked = |status: &sheprd_core_client::CoreStatus| {
                 let state = status.status.as_ref().map(|status| status.state);
                 state == Some(StatusState::Blocked)
@@ -436,7 +497,7 @@ pub(super) fn start(
                 .and_then(|mut terminal| follow(&mut terminal, &mut Screen::default(), PAINT));
             match read {
                 Ok(Some(ask)) => {
-                    if asks.note(&address, ask, Instant::now()) {
+                    if asks.note_of(&over, &address, ask) {
                         mark(&inbox);
                     }
                 }
@@ -452,6 +513,23 @@ pub(super) fn start(
 }
 
 impl super::Session {
+    /// Another design is drawn: what only it needs of this connection begins
+    /// or ends, and the connection stays. One that is still being dialed
+    /// looks itself once it stands.
+    pub(crate) fn follow_design(&self) {
+        let link = || {
+            Some(Link {
+                backend: self.connection.get()?.clone(),
+                statuses: self.statuses.clone(),
+                inbox: self.inbox.clone(),
+                stop: self.stop.clone(),
+            })
+        };
+        if let Err(error) = self.asks.follow_design(link) {
+            tracing::warn!(%error, "Herdr 2 questions");
+        }
+    }
+
     /// What the waiting agent at `address` asks, once it was read.
     pub(crate) fn ask(&self, address: &str) -> Option<Ask> {
         self.asks.get(address)
