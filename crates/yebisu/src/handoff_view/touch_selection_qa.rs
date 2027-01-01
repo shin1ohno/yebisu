@@ -5,8 +5,7 @@ use sha2::{Digest, Sha256};
 impl Smoke {
     pub(crate) fn touch_selection_qa(&self) -> Value {
         let selection = self.handoff.selection.as_ref();
-        let text =
-            selection.and_then(|s| s.surface_text(self.terminal.live.surface.as_ref()?, false));
+        let text = selection.and_then(|s| s.surface_text(self.terminal.live.surface.as_ref()?));
         json!({
             "owned": self.handoff.touch_owner.is_some(),
             "anchor": selection.map(|s| s.anchor),

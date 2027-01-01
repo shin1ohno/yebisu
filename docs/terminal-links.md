@@ -159,6 +159,12 @@ Differences from the fork:
   On Herdr 2 the spacer carries the wrap mark, which proves the row goes on;
   a blank without it is a real line end. A wide glyph that fills the row
   carries the mark on its second (`skip`) cell, where alacritty puts it.
+  Copy as One Line reads rows the same way (`handoff.rs`): on Herdr 2 the mark
+  alone joins two rows, and a space in a wrapped row's last cell stays. On
+  Herdr 1 a row that is full, or has such a blank, is joined with the next, so
+  a line that really ended there is joined too, and one that wrapped at a space
+  is not. A space of the text in the last cell, above a wide glyph, looks like
+  that blank on both and is left out.
 - The fork opens files and some other schemes on the machine that runs the
   pane. The iPad does not run the pane, so yebisu refuses them.
 

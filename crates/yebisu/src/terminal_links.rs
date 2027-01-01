@@ -23,7 +23,7 @@ mod plain;
 pub(crate) mod qa;
 pub(crate) mod resolve;
 pub(crate) mod touch;
-mod wrap;
+pub(crate) mod wrap;
 
 use crate::handoff::cells::continuations;
 pub(crate) use hover::Hover;
