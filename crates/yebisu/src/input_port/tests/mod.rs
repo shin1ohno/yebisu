@@ -2,9 +2,11 @@
 //! private Herdr 1 peer. Host tests: they show what the app does with each
 //! callback, not which callbacks UIKit makes.
 mod access;
+mod band;
 mod fields;
 mod gaps;
 mod keys;
+mod korean;
 mod lab;
 mod native;
 mod past;

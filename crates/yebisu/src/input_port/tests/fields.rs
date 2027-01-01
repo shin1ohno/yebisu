@@ -11,7 +11,7 @@ use gpui::{ClipboardItem, EntityInputHandler, TestAppContext, point, px};
 const FIELD: &str = "target-field";
 
 /// Add host over a connected terminal; its field has the cursor.
-fn add_host(cx: &mut TestAppContext) -> Desk<'_> {
+pub(super) fn add_host(cx: &mut TestAppContext) -> Desk<'_> {
     let mut desk = terminal(cx);
     desk.update(|this, _, cx| {
         this.setup.busy = false;
@@ -94,6 +94,34 @@ fn a_tap_places_the_caret_where_the_text_is_drawn(cx: &mut TestAppContext) {
     desk.mark("ん");
     let marked = at(&mut desk, 7);
     assert!(marked.origin.x > at(&mut desk, 6).origin.x);
+}
+
+/// Each half of the last letter is the side of it that the caret goes to, as
+/// with every other letter. All of it was the end of the text.
+#[gpui::test]
+fn a_tap_before_the_last_letter_puts_the_caret_there(cx: &mut TestAppContext) {
+    let mut desk = add_host(cx);
+    desk.insert("me@boxm");
+    let drawn = desk
+        .cx
+        .debug_bounds(FIELD)
+        .unwrap_or_else(|| panic!("field"));
+    let (start, end) = desk.update(|this, window, cx| {
+        let mut left = |offset: usize| {
+            this.bounds_for_range(offset..offset, drawn, window, cx)
+                .unwrap_or_else(|| panic!("no bounds at {offset}"))
+                .left()
+        };
+        (left(6), left(7))
+    });
+    for (part, caret) in [(0.2, 6), (0.8, 7)] {
+        desk.click(point(start + (end - start) * part, drawn.center().y));
+        let at = desk.update(|this, window, cx| {
+            this.selected_text_range(false, window, cx)
+                .map(|selection| selection.range)
+        });
+        assert_eq!(at, Some(caret..caret), "a finger at {part} of it");
+    }
 }
 
 #[gpui::test]

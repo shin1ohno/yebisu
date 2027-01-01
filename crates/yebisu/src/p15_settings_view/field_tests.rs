@@ -41,9 +41,15 @@ impl Drop for Root {
     }
 }
 
-/// Settings › Appearance of a saved host over its terminal, the path field
-/// tapped.
+/// As `editor`, with the path field tapped.
 fn path_field(cx: &mut TestAppContext) -> (Desk<'_>, Root) {
+    let (mut desk, root) = editor(cx);
+    desk.click_on(PATH);
+    (desk, root)
+}
+
+/// Settings › Appearance of a saved host over its terminal.
+fn editor(cx: &mut TestAppContext) -> (Desk<'_>, Root) {
     let root = std::env::temp_dir().join(format!("p15-path-field-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let store = Store { root: root.clone() };
@@ -58,7 +64,6 @@ fn path_field(cx: &mut TestAppContext) -> (Desk<'_>, Root) {
         this.settings_page = Page::Appearance;
         this.begin_settings_modal(window, cx);
     });
-    desk.click_on(PATH);
     (desk, Root(root))
 }
 
@@ -85,6 +90,45 @@ fn typing_edits_the_draft_and_escape_keeps_settings(cx: &mut TestAppContext) {
         assert_eq!(this.host_entry_path(), "/tmp/a  b-xyc");
         assert!(!this.host_entry_invalid);
     });
+}
+
+/// The editor opens with Settings, and with the page that has it. The field
+/// has no cursor before it is tapped: the software keyboard would come up over
+/// the sheet, a key would change the path, and Escape would not close Settings.
+#[gpui::test]
+fn the_cursor_waits_for_a_tap_on_the_path(cx: &mut TestAppContext) {
+    if !alone("the_cursor_waits_for_a_tap_on_the_path") {
+        return;
+    }
+    let (mut desk, _root) = editor(cx);
+    let untouched = |desk: &mut Desk<'_>, what: &str| {
+        desk.frames();
+        assert!(desk.cx.debug_bounds(PATH).is_some(), "{what}: no editor");
+        assert!(!desk.accepts(), "{what}: the keyboard comes up");
+        desk.press("q");
+        desk.insert("q");
+        assert_eq!(text(desk).as_deref(), Some(""), "{what}");
+        desk.update(|this, _, _| {
+            assert!(!this.field_has_cursor(field::SETTINGS_PATH), "{what}");
+        });
+    };
+    untouched(&mut desk, "with Settings");
+    desk.press("escape");
+    assert!(!desk.update(|this, _, _| this.settings_modal));
+    desk.update(|this, window, cx| {
+        this.settings_page = Page::General;
+        this.begin_settings_modal(window, cx);
+    });
+    desk.update(|this, _, cx| {
+        this.settings_page = Page::Appearance;
+        cx.notify();
+    });
+    untouched(&mut desk, "with its page");
+    desk.click_on(PATH);
+    assert!(desk.accepts());
+    desk.press("q");
+    assert_eq!(text(&mut desk).as_deref(), Some("q"));
+    assert_eq!(desk.received(), [""; 0]);
 }
 
 /// Nothing is saved or read from half a composition, and its offsets are

@@ -158,6 +158,40 @@ fn a_repeat_with_its_release_right_behind_it_types_nothing(cx: &mut TestAppConte
     assert_eq!(desk.received(), ["w1:p1:a", "w1:p1:a", "w1:p1:a"]);
 }
 
+/// The timer of a held key fires, and text comes from elsewhere before the
+/// frame that the repeat waits for: what the person sees behind it is the
+/// text, and the letter does not come once more.
+#[gpui::test]
+fn a_repeat_with_text_right_behind_it_types_nothing(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    let held = |desk: &mut Desk<'_>| {
+        desk.cx.update(|window, cx| {
+            let keystroke = gpui::Keystroke::parse("x").unwrap_or_else(|e| panic!("{e}"));
+            let event = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.with_simulated_ime(),
+                is_held: true,
+                prefer_character_input: false,
+            });
+            window.dispatch_event(event, cx);
+        });
+    };
+    desk.down("x");
+    held(&mut desk);
+    desk.insert("b");
+    repeat_counts(desk.cx);
+    assert_eq!(desk.received(), ["w1:p1:x", "w1:p1:b"]);
+    // The end of a composition is text as well.
+    held(&mut desk);
+    desk.mark("か");
+    desk.insert("蚊");
+    repeat_counts(desk.cx);
+    assert_eq!(desk.received(), ["w1:p1:蚊"]);
+    // The key is still down, and the next repeat counts.
+    held(&mut desk);
+    repeat_counts(desk.cx);
+    assert_eq!(desk.received(), ["w1:p1:x"]);
+}
+
 /// UIKit marks no Korean. It inserts a syllable and rewrites it: a selection
 /// over it, `deleteBackward`, `insertText` (F23). The program gets each
 /// syllable once, and the open one is drawn at the cursor meanwhile, where

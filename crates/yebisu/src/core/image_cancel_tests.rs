@@ -409,3 +409,33 @@ fn a_host_that_is_left_gets_the_rest_and_the_next_one_nothing_of_it(cx: &mut Tes
         }));
     }
 }
+
+/// The connection is given up while the image is on its way, and the person is
+/// told that the paste is lost. The worker can hear of that later than the
+/// person, or not at all, as here: the path, which nobody waits for any more,
+/// is not typed in front of what is typed then.
+#[gpui::test]
+fn a_path_nobody_waits_for_any_more_is_not_typed(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = Probe::default();
+    probe.lock().replies.push_back(None);
+    connect(&view, cx, probe.clone(), Control::default(), "given-up");
+    clipboard(cx, false);
+    admit(&view, cx, true);
+    key(&view, cx, "lost");
+    wait(&view, cx, |_| probe.lock().puts.len() == 1);
+    view.update(cx, |this, cx| {
+        this.terminal.live.connected = false;
+        this.sync_input(None, cx);
+        assert!(!this.typing_waits(), "it waits for a terminal that is gone");
+        assert!(this.actions.key_status.is_some(), "nobody was told");
+        this.poll_input_transport(Instant::now(), cx);
+        this.terminal.live.connected = true;
+        this.sync_input(None, cx);
+    });
+    release(&probe, 0);
+    wait(&view, cx, |this| this.input_port.pastes.running == 0);
+    type_when_ready(&view, cx, "fresh");
+    wait(&view, cx, |_| !inputs(&probe).is_empty());
+    assert_eq!(inputs(&probe), [b"fresh".to_vec()]);
+}
