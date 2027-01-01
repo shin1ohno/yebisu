@@ -753,6 +753,12 @@ checks changes its state because of it.** It says whether the session itself wor
   where XCUITest has no way: a held key, the emoji picker, and every question about the candidate
   window. Japanese is composed as in the input mode check (T-IM-S4); when nothing composes, those
   gestures are closed the same way. Answers come from the rows that were drawn, never from what was typed.
+  XCUITest's `typeKey` brings letters, arrows and Control chords to the app, but not Backspace, Return or
+  Escape (run 53139560115: no press, no text, nothing at the host). Those three go through `typeText`, as
+  the software keyboard would send them, so their claims about a hardware key stay open or fail here.
+- **First run** (53139560115, 8b4fcc5): all 14 gestures in order, the card beside what it asks to look
+  at, the text input kept through rotation, Home and a relaunch, 2,430 events without a hole. Nothing
+  composed: the Simulator had started before it was given its Japanese keyboard, so it is now restarted.
 - **Reading a failure.** `NOT SHOWN` means that the run did not come that far: read the first `FAIL`,
   then the step before it in `steps/`. `seq` of that step leads to its place in `events.jsonl`.
 - **Unlike the iPad.** A launch with a `YEBISU_` variable restores no host and holds no link in the

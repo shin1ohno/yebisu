@@ -89,15 +89,13 @@ extension SmokeQA {
             try hand.visitHome(gesture)
             return false
         case "keys.arrow_held":
-            // A short press: XCUITest cannot hold a key.
+            // A short press: XCUITest cannot hold a key. The claims stay open, because yebisu did nothing wrong.
             hand.strike(.upArrow, as: "up")
-            _ = hand.look("the short press is judged", timeout: 5) { $0.turn == "failed" }
             hand.note("keys.arrow_held-typed")
             return false
         case "keys.ctrl_held":
             hand.strike("g", .control, as: "ctrl-g")
             hand.strike("j", as: "j")
-            _ = hand.look("the short press is judged", timeout: 5) { $0.turn == "failed" }
             hand.note("keys.ctrl_held-typed")
             return false
         case "keys.cat": return try cat(hand)
@@ -116,8 +114,8 @@ extension SmokeQA {
         hand.type("printf ")
         try hand.handleCard("keys.printf")
         hand.type("'M1-once\\n'z")
-        hand.strike(.delete, as: "backspace")
-        hand.strike(.return, as: "enter")
+        hand.typeSpecial(.delete, as: "backspace")
+        hand.typeSpecial(.return, as: "enter")
         let card = hand.look("the prompt after the command") { $0.rows.count >= 3 && $0.rows.last == Self.prompt }
         hand.note("keys.printf-typed")
         let rows = card?.rows ?? []
@@ -157,8 +155,8 @@ extension SmokeQA {
 
     private func cat(_ hand: DeviceSessionHand) throws -> Bool {
         hand.type("nekox")
-        hand.strike(.delete, as: "backspace")
-        hand.strike(.return, as: "enter")
+        hand.typeSpecial(.delete, as: "backspace")
+        hand.typeSpecial(.return, as: "enter")
         for (key, name) in [(XCUIKeyboardKey.leftArrow, "left"), (.rightArrow, "right"), (.upArrow, "up"), (.downArrow, "down")] {
             hand.strike(key, as: name)
         }
@@ -176,7 +174,7 @@ extension SmokeQA {
 
     private func escape(_ hand: DeviceSessionHand) throws -> Bool {
         hand.type("ik")
-        hand.strike(.escape, as: "escape")
+        hand.typeSpecial(.escape, as: "escape")
         func shows(_ card: SessionCard?, _ mode: String) -> Bool { card?.rows.contains { $0.contains(mode) } ?? false }
         let card = hand.look("the editor's mode") { shows($0, "NORMAL") }
         hand.note("keys.escape-typed")
@@ -206,10 +204,10 @@ extension SmokeQA {
             hand.type("kesitekudasai")
             try hand.qa.waitState("\(gesture): the reading is composed", timeout: 8) { !hand.marked($0).isEmpty }
             hand.note("\(gesture)-typed")
-            hand.strike(.escape, as: "escape")
+            hand.typeSpecial(.escape, as: "escape")
             _ = try? hand.qa.waitState("\(gesture): the first Esc", timeout: 3) { hand.marked($0).isEmpty }
             hand.note("\(gesture)-first")
-            hand.strike(.escape, as: "escape")
+            hand.typeSpecial(.escape, as: "escape")
             hand.note("\(gesture)-second")
         case "ime.pane_switch":
             try hand.compose(gesture, "furuikiroku")
