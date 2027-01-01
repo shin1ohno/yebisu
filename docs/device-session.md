@@ -90,8 +90,9 @@ Parts of `drawn`:
   `selection` is withheld too: they tell how long it is. yebisu lets no clause
   stand out: one line runs under the whole composition, so there is no part
   `clause`;
-- around it `status_bar` (the whole bar), `status_line`, `status_detail`, `status_selection` ("Typing is
-  paused"), `reconnect`, `hardware_keyboard`, `too_small`, `pager`, `edit_bar`,
+- around it `status_bar` (the whole bar), `status_line`, `status_more` (the mark behind the line
+  that there is more to read, with that text, such as "Text input paused · tap terminal to type"),
+  `status_detail` (the same once it is open), `status_selection` ("Typing is paused"), `reconnect`, `hardware_keyboard`, `too_small`, `pager`, `edit_bar`,
   `find`, `key_row` with `:KEY` (UIKit's row above the keyboard, or yebisu's own
   in a narrow window, by the same names, such as `ctrl`; UIKit's row has one key
   `arrows` for the four; `text` is the word on the key, and `whole` is false when
@@ -595,7 +596,7 @@ with a pass or a failure, and are open while there is none.
 | `host_hello:h1`, `host_search:h1`, `host_prefix:h1=ctrl-a` | the host named its version and protocol; it offers `pane.copy_search`; yebisu applies the prefix of the host's own file |
 | `reports_follow:h1` | the app followed each switch of the key reports, and a key it sent gave a release only while they were on |
 | `delays:h1/p1=10` | each of ten changes of the agent was painted within 5 s; the detail has all of them |
-| `quiet:h1,h2` | each new session stood for a second, two seconds after it was painted, without a status that asks for a tap |
+| `quiet:h1,h2` | each of these sessions is new and stood for a second, two seconds after it was painted, without a status that asks for a tap, in the bar or behind its mark. A host test fails: only UIKit gives the input back after the Hosts sheet |
 | `image_read:WxH`, `image_sent:WxH` | yebisu read a picture between 16 and 128 MiB; one of at most 16 MiB and fewer pixels arrived |
 | `key_row:LOOK` | `on_keyboard`, `pager`, `no_gap`, `status`, and for an iPad mini with the English keyboard `mini_on_keyboard`, `mini_widths`, `mini_apart`, `mini_whole`, `mini_ctrl`: 15 keys, edges that touch within 1 pt. Open without a docked software keyboard, in landscape or on another iPad |
 

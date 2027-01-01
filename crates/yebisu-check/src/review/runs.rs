@@ -2,7 +2,7 @@
 //! reports that are switched, a large image that is pasted, sessions that are
 //! opened one after the other.
 use super::{Attempt, Files, Finding, Found, bad, open, rows};
-use crate::event::{Event, KeyPhase, Received};
+use crate::event::{Event, KeyPhase, LinkState, Received, Stamped};
 
 /// The attempt that runs, or why there is none to look at.
 fn running<'a>(files: &Files<'a>) -> Result<Attempt<'a>, Finding> {
@@ -184,6 +184,36 @@ pub(super) fn are_hosts(of: &str) -> bool {
     !of.is_empty() && of.split(',').all(is_host)
 }
 
+/// Where the bar says it: the line, the mark that there is more to read, and what
+/// it opens.
+const STATUS: [&str; 4] = [
+    "status_line",
+    "status_more",
+    "status_detail",
+    "status_selection",
+];
+
+/// Where the session of `host` is painted first after `from`. It has to be new: one
+/// that was connected before shows nothing of how a session begins.
+fn opened(turn: &[Stamped], from: usize, host: &str) -> Result<usize, Finding> {
+    let shown = turn[from..].iter().position(
+        |event| matches!(&event.event, Event::Frame { host: at, kept: false, .. } if at == host),
+    );
+    let Some(shown) = shown else {
+        return open(format!("{host} was not on the screen yet"));
+    };
+    let connected = turn.iter().any(|event| {
+        matches!(&event.event, Event::Link { host: at, state: LinkState::Connected, .. }
+            if at == host)
+    });
+    if !connected {
+        return open(format!(
+            "{host} was connected before, so its session is not new"
+        ));
+    }
+    Ok(from + shown)
+}
+
 /// No status of a session that was just opened asks for a tap.
 pub(super) fn quiet(files: &Files<'_>, of: &str) -> Finding {
     Finding::of(running(files).and_then(|running| {
@@ -194,49 +224,62 @@ pub(super) fn quiet(files: &Files<'_>, of: &str) -> Finding {
             _ => false,
         });
         if let Some(refused) = refused {
-            return open(format!("something was composed or refused (event {})", refused.seq));
+            return open(format!(
+                "something was composed or refused (event {})",
+                refused.seq
+            ));
         }
         let mut from = 0;
         let hosts: Vec<&str> = of.split(',').collect();
         let mut begun = Vec::new();
         for host in &hosts {
-            let shown = turn[from..].iter().position(|event| {
-                matches!(&event.event, Event::Frame { host: at, kept: false, .. } if at == host)
-            });
-            let Some(shown) = shown else {
-                return open(format!("{host} was not on the screen yet"));
-            };
-            from += shown;
+            from = opened(turn, from, host)?;
             begun.push(from);
         }
         for (number, (host, at)) in hosts.iter().zip(&begun).enumerate() {
             let ready = turn[*at].ms + READY_MS;
-            let next = begun.get(number + 1).copied();
             // What is painted while the next one opens is the next one's.
-            let end = next.map_or(turn.len(), |next| {
-                turn[..next].iter().rposition(|e| matches!(&e.event, Event::Screen { key, .. } if key == "dialed.practice")).unwrap_or(next)
+            let end = begun.get(number + 1).map_or(turn.len(), |next| {
+                let dialed = |event: &Stamped| matches!(&event.event, Event::Screen { key, .. } if key == "dialed.practice");
+                turn[..*next].iter().rposition(dialed).unwrap_or(*next)
             });
             let last = turn[..end].last().map_or(0, |event| event.ms);
             if last < ready + LOOKED_MS {
                 return open(format!("{host} was not on the screen for long enough"));
             }
-            for part in ["status_line", "status_detail", "status_selection"] {
-                let told = running.before.iter().chain(&turn[..end]);
-                let mut told = told.filter_map(|event| match &event.event {
-                    Event::Drawn { part: named, text, .. } if named == part => {
-                        Some((event.ms, text.as_deref().unwrap_or_default().to_lowercase()))
-                    }
-                    _ => None,
-                }).peekable();
-                // What stood there when it was ready, and all that came after.
-                while let Some((_, text)) = told.next() {
-                    let replaced = told.peek().is_some_and(|(next, _)| *next <= ready);
-                    if !replaced && let Some(warning) = WARNINGS.iter().find(|w| text.contains(**w)) {
-                        return bad(format!("{host}: the status says {warning:?}"));
-                    }
-                }
+            let told = running.before.iter().chain(&turn[..end]);
+            if let Some(warning) = warning(told, ready) {
+                return bad(format!("{host}: the status says {warning:?}"));
             }
         }
         Ok(format!("{} new sessions without a warning", hosts.len()))
     }))
+}
+
+/// A warning that stood in the status bar at the moment `ready` or came later.
+fn warning<'a>(
+    told: impl Iterator<Item = &'a Stamped> + Clone,
+    ready: u64,
+) -> Option<&'static str> {
+    STATUS.iter().find_map(|part| {
+        let mut said = told
+            .clone()
+            .filter_map(|event| match &event.event {
+                Event::Drawn {
+                    part: named, text, ..
+                } if named == part => {
+                    Some((event.ms, text.as_deref().unwrap_or_default().to_lowercase()))
+                }
+                _ => None,
+            })
+            .peekable();
+        while let Some((_, text)) = said.next() {
+            let replaced = said.peek().is_some_and(|(next, _)| *next <= ready);
+            let warning = WARNINGS.iter().find(|warning| text.contains(**warning));
+            if let Some(warning) = warning.filter(|_| !replaced) {
+                return Some(*warning);
+            }
+        }
+        None
+    })
 }

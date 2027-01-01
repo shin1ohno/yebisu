@@ -297,7 +297,15 @@ impl Smoke {
                                         .flex_none()
                                         .text_color(rgb(color::MUTED))
                                         .debug_selector(|| "shell-status-detail-mark".into())
-                                        .child(if show_details { "▾" } else { "▸" }),
+                                        .child(if show_details { "▾" } else { "▸" })
+                                        .children(check_part!(
+                                            "status_more",
+                                            of(
+                                                &self.terminal.reconnect.target,
+                                                detail.clone().unwrap_or_default()
+                                            ),
+                                            None
+                                        )),
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.shell.shortcuts.status_detail_open =

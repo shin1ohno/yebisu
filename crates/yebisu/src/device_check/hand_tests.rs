@@ -170,7 +170,6 @@ const ALONE_HERE: &[&str] = &[
     "pal/record.6",
     "s156/hw-1.1",
     "s156/hw-3.1",
-    "s156/hw-9.6",
     "scroll/row-3.1",
     // keep-sorted end
 ];
@@ -362,6 +361,34 @@ print(ingest.file_name(kept), kept["date"], len(kept["items"]))
         "{}",
         String::from_utf8_lossy(&taken.stderr)
     );
+}
+
+/// yebisu holds the keys of a session that was just opened. The status bar shows
+/// only that there is more to read, and nobody opens it.
+#[gpui::test]
+fn a_new_session_that_wants_a_tap_is_noticed(cx: &mut TestAppContext) {
+    if !alone(concat!(
+        module_path!(),
+        "::a_new_session_that_wants_a_tap_is_noticed"
+    )) {
+        return;
+    }
+    let catalog = shipped().select(|gesture| gesture.id == "alone.quiet");
+    let mut hand = Hand::begin(catalog, Player::default(), cx);
+    let gesture = hand.turn().unwrap_or_else(|| panic!("no gesture"));
+    hand.ipad.until(|ipad| {
+        ipad.app(|this, _, _| {
+            let h2 = crate::device_check::practice::address("h2");
+            this.terminal.reconnect.target == h2 && this.terminal.live.connected
+        })
+    });
+    faults::refuse(&mut hand.ipad);
+    hand.watch();
+    hand.close(&gesture);
+    let results = hand.results();
+    let claim = &results.claims[0];
+    assert_eq!(claim.status, Status::Fail, "{claim:?}\n{}", results.log());
+    assert!(claim.why.contains("h2"), "{claim:?}");
 }
 
 /// Plays all gestures of the hand in one session.

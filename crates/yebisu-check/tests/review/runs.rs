@@ -426,29 +426,42 @@ fn a_large_picture_is_made_smaller() {
     );
 }
 
-/// Two sessions, each looked at for five seconds.
+/// Two sessions, each looked at for five seconds. The bar has only a mark for what
+/// more there is to read; `first` and `late` stand behind it on the first host.
 fn sessions(first: &str, late: &str) -> Story {
-    let line = |text: &str| json!({"k": "drawn", "part": "status_line", "text": text, "rect": {"x": 0, "y": 0, "w": 90, "h": 20}});
+    let said = |part: &str, text: &str| json!({"k": "drawn", "part": part, "text": text, "rect": {"x": 0, "y": 0, "w": 90, "h": 20}});
+    let line = |text: &str| said("status_line", text);
+    let link =
+        |host: &str| json!({"k": "link", "host": host, "state": "connected", "generation": 4});
     let frame = |host: &str| json!({"k": "frame", "host": host, "generation": 4, "columns": 80, "rows": 24});
     let dials = |count: u32| json!({"k": "screen", "key": "dialed.practice", "value": count});
-    running(&[dials(2), line("connecting"), frame("h1")])
-        .after(500, line(first))
-        .after(4500, line(late))
+    running(&[dials(2), line("connecting"), link("h1"), frame("h1")])
+        .after(500, said("status_more", first))
+        .after(4500, said("status_more", late))
         .after(500, dials(3))
-        .with(&[line("connecting"), frame("h2")])
+        .with(&[
+            json!({"k": "drawn", "part": "status_more"}),
+            line("connecting"),
+            frame("h2"),
+            link("h2"),
+        ])
         .after(500, line("h2 · Connected"))
         .after(4500, line("h2 · Connected · 9 ms"))
 }
 
 #[test]
 fn a_new_session_asks_for_no_tap() {
-    let right = || sessions("h1 · Connected", "h1 · Connected · 9 ms");
+    let right = || sessions("Paste queued", "Paste queued");
+    let linked = |host: &'static str| move |event: &Event| matches!(event, Event::Link { host: at, .. } if at == host);
     table("quiet:h1,h2", vec![
         ("quiet", Want::Good, "2 new sessions", right()),
-        ("a warning that stays", Want::Bad, "h1: the status says \"tap terminal\"", sessions("Tap terminal to type", "Connected")),
-        ("a late one", Want::Bad, "input paused", sessions("h1", "Text input paused · retiring")),
+        ("a warning that stays", Want::Bad, "h1: the status says \"tap terminal\"", sessions("Text refused · tap terminal to type", "Paste queued")),
+        ("a late one", Want::Bad, "input paused", sessions("Paste queued", "Text input paused · retiring")),
+        ("in the line itself", Want::Bad, "input paused", right().change(
+            |e| matches!(e, Event::Drawn { part, text: Some(text), .. } if part == "status_line" && text.contains("h2")), json!({"text": "Input paused"}))),
+        ("connected before", Want::Open, "h2 was connected before", right().without(linked("h2"))),
         ("a text was composed", Want::Open, "composed or refused", right().with(&[json!({"k": "mark", "field": "terminal", "text": "a", "selected": null, "accepted": true})])),
         ("one is missing", Want::Open, "h2 was not on the screen", right().without(|e| matches!(e, Event::Frame { host, .. } if host == "h2"))),
-        ("looked away", Want::Open, "long enough", running(&[json!({"k": "frame", "host": "h1", "generation": 4, "columns": 8, "rows": 2}), json!({"k": "frame", "host": "h2", "generation": 4, "columns": 8, "rows": 2})])),
+        ("looked away", Want::Open, "long enough", right().without(|e| matches!(e, Event::Drawn { .. } | Event::Screen { .. }))),
     ]);
 }
