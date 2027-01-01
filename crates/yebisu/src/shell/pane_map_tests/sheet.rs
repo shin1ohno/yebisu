@@ -346,7 +346,6 @@ fn a_helper_in_no_tab_is_peeked_before_it_is_opened(cx: &mut TestAppContext) {
     assert!(live.contains(&spawned));
     live.push("t50".into());
     host.set_live(&live.iter().map(String::as_str).collect::<Vec<_>>());
-    let before = host.viewers().attaches().len();
     let tabs = view.read_with(cx, |this, _| this.core_tabs().len());
     let opened =
         cx.update(|window, cx| view.update(cx, |this, cx| this.peek_terminal("t50", window, cx)));
@@ -358,7 +357,11 @@ fn a_helper_in_no_tab_is_peeked_before_it_is_opened(cx: &mut TestAppContext) {
             .as_ref()
             .is_some_and(|core| core.previews().latest().screens.contains_key("t50"))
     });
-    let attaches = host.viewers().attaches().split_off(before);
+    // Only the helper's: on a busy machine the hidden tab is given its width
+    // meanwhile, as `given` says.
+    let mut attaches = host.viewers().attaches();
+    attaches.retain(|viewer| viewer.terminal == "t50");
+    assert!(!attaches.is_empty(), "the peek is live");
     assert!(attaches.iter().all(|viewer| viewer.observe), "{attaches:?}");
     assert_eq!(
         view.read_with(cx, |this, _| this.core_tabs().len()),
