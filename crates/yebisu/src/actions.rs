@@ -38,7 +38,8 @@ pub(crate) struct Actions {
 pub(crate) struct KeyStatus {
     pub text: String,
     host: String,
-    generation: u64,
+    /// `None` once the text outlives its connection.
+    generation: Option<u64>,
     selection: u64,
 }
 
@@ -47,14 +48,25 @@ impl KeyStatus {
         Self {
             text,
             host: terminal.reconnect.target.clone(),
-            generation: terminal.link.generation,
+            generation: Some(terminal.link.generation),
             selection,
         }
     }
 
+    /// The app is leaving the front, where the text cannot be read, and may
+    /// end the connection meanwhile: the text waits for the return, also on a
+    /// connection dialed again. Until one is up, the line says why not.
+    pub(crate) fn outlive_connection(&mut self) {
+        self.generation = None;
+    }
+
     pub(crate) fn current(&self, terminal: &TerminalView, selection: u64) -> bool {
         self.host == terminal.reconnect.target
-            && self.generation == terminal.link.generation
+            && self
+                .generation
+                .map_or(terminal.live.connected, |generation| {
+                    generation == terminal.link.generation
+                })
             && self.selection == selection
     }
 }
