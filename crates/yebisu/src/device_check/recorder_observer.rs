@@ -131,7 +131,8 @@ mod uikit {
     )]
     use super::{On, Press};
     use objc2::{
-        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
+        DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+        rc::{Retained, Weak},
         runtime::AnyObject,
     };
     use objc2_foundation::{NSObjectProtocol, NSPoint, NSSet};
@@ -142,8 +143,9 @@ mod uikit {
 
     struct Ivars {
         on: On,
-        /// The view whose points the record uses.
-        canvas: Retained<AnyObject>,
+        /// The view whose points the record uses. Weak: the key row, which has an
+        /// observer, belongs to a view inside it, and a closed window must go.
+        canvas: Weak<AnyObject>,
     }
 
     define_class!(
@@ -198,7 +200,8 @@ mod uikit {
     );
 
     impl Observer {
-        fn new(on: On, canvas: Retained<AnyObject>, mtm: MainThreadMarker) -> Retained<Self> {
+        fn new(on: On, canvas: &Retained<AnyObject>, mtm: MainThreadMarker) -> Retained<Self> {
+            let canvas = Weak::from_retained(canvas);
             let this = Self::alloc(mtm).set_ivars(Ivars { on, canvas });
             // SAFETY: the designated initialiser of UIGestureRecognizer; without a
             // target nothing is called when it changes its state, which it does not.
@@ -220,12 +223,14 @@ mod uikit {
         }
 
         fn tell(&self, touches: &NSSet<UITouch>, phase: TouchPhase) {
+            let Some(canvas) = self.ivars().canvas.load() else {
+                return;
+            };
             for touch in touches {
-                // SAFETY: getters of UITouch, and the canvas is a UIView that
-                // outlives its window's recognisers.
+                // SAFETY: getters of UITouch, and the canvas is a UIView.
                 let (at, kind): (NSPoint, isize) = unsafe {
                     (
-                        msg_send![&*touch, locationInView: &*self.ivars().canvas],
+                        msg_send![&*touch, locationInView: &*canvas],
                         msg_send![&*touch, type],
                     )
                 };
@@ -259,7 +264,7 @@ mod uikit {
         if known.is_some_and(|known| known.iter().any(|one| one.class().name() == name)) {
             return;
         }
-        let observer = Observer::new(on, canvas.clone(), mtm);
+        let observer = Observer::new(on, canvas, mtm);
         // SAFETY: a UIView takes and retains the recogniser.
         let () = unsafe { msg_send![view, addGestureRecognizer: &*observer] };
     }
