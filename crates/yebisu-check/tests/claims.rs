@@ -502,6 +502,16 @@ fn a_state_as_a_condition_starts_no_clock() {
     passes(&claim, &asks_for_a_tab(reading));
 }
 
+/// What yebisu painted is a condition, but no act of the hand either.
+#[test]
+fn a_picture_as_a_condition_starts_no_clock() {
+    let card = json!({"is":"drawn","part":"link_card"});
+    let claim = claim(json!([seen(&card)]), json!([seen(&tab())]));
+    let shown = start().part("link_card", "", support::rect(1.0, 1.0, 9.0, 9.0));
+    stays_open(&claim, &shown.clone().wait(SETTLE + 1));
+    passes(&claim, &asks_for_a_tab(shown));
+}
+
 /// Nothing is decided over a hole, also not by silence.
 #[test]
 fn silence_over_a_hole_says_nothing() {

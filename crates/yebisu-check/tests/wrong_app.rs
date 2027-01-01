@@ -303,6 +303,60 @@ fn a_place_is_judged_by_both_sides() {
     ]);
 }
 
+/// Names that say whose event it is: the pane under the finger, the host that
+/// counted a connection, who scrolled.
+#[test]
+fn what_another_one_did_does_not_count() {
+    let once = |what: Value| json!({"check":"seen","what":what,"times":{"exactly":1}});
+    let tap = start().on_cell(Pointer::Finger, Began, 5, 1);
+    let scroll = |by: By, host: &str| {
+        start().add(Event::Scrolled {
+            at: support::at(&format!("{host}/p1")),
+            by,
+            lines: Some(1.0),
+            top: Some(1.0),
+        })
+    };
+    let told = json!({"is":"scrolled","by":"host","host":"h1"});
+    let came = |host: &str| {
+        start()
+            .add(Event::Received {
+                at: support::at(&format!("{host}/p1")),
+                what: Received::Text("a".into()),
+                bytes: None,
+                link: Some(4),
+            })
+            .host("popup")
+    };
+    let counted = json!({"check":"is","fact":{"connection":"h1"},"value":4,
+        "given":{"is":"host","did":"popup"}});
+    run(&[
+        table(
+            once(json!({"is":"touched","on":"pane:p1"})),
+            vec![("its own cell", Pass, tap.clone())],
+        ),
+        table(
+            once(json!({"is":"touched","on":"pane:p2"})),
+            vec![("the cell of another pane", Pending, tap)],
+        ),
+        table(
+            once(told),
+            vec![
+                ("this host", Pass, scroll(By::Host, "h1")),
+                ("the other host", Pending, scroll(By::Host, "h2")),
+                ("the app", Pending, scroll(By::App, "h1")),
+            ],
+        ),
+        table(
+            counted,
+            vec![
+                ("this host", Pass, came("h1")),
+                ("the other host", Pending, came("h2")),
+            ],
+        ),
+    ]);
+}
+
 /// The text lags behind: too early to say whether it follows.
 #[test]
 fn a_pan_is_judged_once_its_last_step_had_time() {

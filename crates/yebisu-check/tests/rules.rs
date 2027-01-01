@@ -247,6 +247,16 @@ fn checks_with_arguments_that_say_nothing_are_refused() {
         ),
         (
             "counts to zero",
+            json!({"check":"during","from":key,"times":{"exactly":0},
+                "checks":[{"check":"lands_in","at":"h1/p1"}]}),
+        ),
+        (
+            "before anybody did anything",
+            json!({"check":"during","from":{"is":"start"},"checks":[
+                {"check":"never","what":{"is":"any_input"},"given":{"is":"start"}}]}),
+        ),
+        (
+            "counts to zero",
             json!({"check":"placed","part":"x","given":key}),
         ),
         (
@@ -264,6 +274,10 @@ fn checks_with_arguments_that_say_nothing_are_refused() {
             Err(error) => assert!(error.contains(why), "{check}: {error}"),
         }
     }
+    // A part from the beginning on is fine when something has to come in it.
+    let during = json!([{"check":"during","from":{"is":"start"},
+        "checks":[{"check":"lands_in","at":"h1/p1"}]}]);
+    assert!(parse(json!([]), during, None).is_ok());
     // With an act among the conditions a state from the start is a claim.
     let placed = json!([{"check":"placed","part":"x","inside":"window","given":{"is":"start"}}]);
     assert!(parse(json!([seen(key)]), placed, None).is_ok());
