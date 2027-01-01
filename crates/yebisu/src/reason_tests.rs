@@ -5,6 +5,8 @@ use gpui::{Entity, VisualTestContext};
 
 #[path = "reason_tests/hosts.rs"]
 mod hosts;
+#[path = "reason_tests/orders.rs"]
+mod orders;
 
 /// Whether the status line draws exactly `text` by itself: nothing here
 /// touches the screen.

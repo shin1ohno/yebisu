@@ -14,22 +14,22 @@ use crate::{
 use gpui::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext, point, px, size};
 use sheprd_client::protocol::ClientMessage;
 
-const MARK: &str = "shell-status-detail-mark";
-const PANEL: &str = "shell-status-detail";
+pub(super) const MARK: &str = "shell-status-detail-mark";
+pub(super) const PANEL: &str = "shell-status-detail";
 const DENIED: &str = r#"Navigation rejected: {"code":"denied","message":"the pane is busy"}"#;
 
 fn denied() -> serde_json::Value {
     serde_json::json!({"code": "denied", "message": "the pane is busy"})
 }
 
-fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
+pub(super) fn window(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     cx.simulate_resize(size(px(1200.), px(1000.)));
     activate(&view, cx);
     (view, cx)
 }
 
-fn options() -> Options {
+pub(super) fn options() -> Options {
     Options {
         resizes: true,
         panes: true,
@@ -37,12 +37,12 @@ fn options() -> Options {
     }
 }
 
-fn tap(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn tap(cx: &mut VisualTestContext, selector: &'static str) {
     let at = centre(cx, selector);
     finger(cx, at);
 }
 
-fn tap_terminal(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn tap_terminal(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let grid = view.read_with(cx, |this, _| this.terminal.geometry.grid);
     finger(cx, grid.center());
 }

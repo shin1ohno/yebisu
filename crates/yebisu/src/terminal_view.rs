@@ -82,6 +82,9 @@ impl TerminalView {
         window.invalidate_character_coordinates();
     }
 
+    /// Every paint asks again until the size is sent. A size that cannot be
+    /// sent is no news: its error would replace why the link ended, which is
+    /// what the status line has to say.
     pub(crate) fn resize_if_ready(&mut self, options: ConnectOptions) {
         if self.navigating.is_some() || self.size == Some(options) {
             return;
@@ -90,18 +93,16 @@ impl TerminalView {
             if let Ok(size) =
                 sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
             {
-                match core.send(crate::core::Command::Resize(size)) {
-                    Ok(()) => self.size = Some(options),
-                    Err(e) => self.live.status = e.to_string(),
+                if core.send(crate::core::Command::Resize(size)).is_ok() {
+                    self.size = Some(options);
                 }
             }
             return;
         }
-        if let (Some(handle), Some(snapshot)) = (&self.link.handle, &self.live.snapshot) {
-            match handle.resize(&snapshot.boot_id, options) {
-                Ok(()) => self.size = Some(options),
-                Err(e) => self.live.status = e.to_string(),
-            }
+        if let (Some(handle), Some(snapshot)) = (&self.link.handle, &self.live.snapshot)
+            && handle.resize(&snapshot.boot_id, options).is_ok()
+        {
+            self.size = Some(options);
         }
     }
     pub(crate) fn restore_stop_reason(&mut self) {
