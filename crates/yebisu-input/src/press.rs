@@ -264,7 +264,6 @@ impl<T: Clone + PartialEq> Core<T> {
         self.owed = None;
         self.deaf = false;
         self.ending = Ending::No;
-        self.done.clear();
         self.took.clear();
         self.busy = true;
         self.awaits_one_more();

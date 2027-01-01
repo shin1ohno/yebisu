@@ -239,9 +239,10 @@ impl<T: Clone + PartialEq> Core<T> {
         self.coming.pop_front_if(|one| *one == Coming::Delete);
     }
 
-    /// UIKit has a press that types.
+    /// UIKit has a press that types. The word before it does not come again.
     pub(crate) fn awaits_one_more(&mut self) {
         self.same = 0;
+        self.done.clear();
         self.coming.push_back(Coming::Text);
     }
 
