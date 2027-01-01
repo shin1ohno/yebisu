@@ -42,7 +42,9 @@ pub(crate) struct Window {
     pub(crate) to: Option<usize>,
     pub(crate) standing: Standing,
     /// The hand did its motion, whatever came of it.
-    reached: bool,
+    pub(crate) reached: bool,
+    /// The owner said that nothing came of what the hand did.
+    pub(crate) gave_up: bool,
     /// The app may go on to the next round.
     pub(crate) through: bool,
 }
@@ -194,6 +196,7 @@ fn every(seen: &Seen<'_>, cycle: &Cycle) -> Vec<Window> {
                 to,
                 standing,
                 reached,
+                gave_up: part.events.iter().any(|e| e.event == Event::NothingHappened),
                 through,
             })
         });
@@ -697,7 +700,7 @@ pub(super) fn in_round(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Verdict
 }
 
 /// What is missing. The hand that went from mark to mark and finds no Copy to press
-/// did its part.
+/// did its part, once the owner says so: until then it may still be on its way there.
 pub(super) fn lack(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Lack {
     let (part, ended) = match part(seen, name) {
         Some(part) => (part, true),
@@ -706,12 +709,22 @@ pub(super) fn lack(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Lack {
             None => return Lack::Hand,
         },
     };
+    let last = seen.events.last().map(|last| &last.event);
+    let on_its_way = !ended && last != Some(&Event::NothingHappened);
     let part = part.closed();
-    let pending = checks
-        .iter()
-        .filter(|check| check.judge(&part) == Verdict::Pending);
+    let checks = checks.iter().map(|check| match check {
+        Check::Selects { pointer, block, .. } if on_its_way => Cow::Owned(Check::Selects {
+            pointer: *pointer,
+            block: block.clone(),
+            clipboard: None,
+        }),
+        check => Cow::Borrowed(check),
+    });
+    let pending: Vec<Cow<'_, Check>> = checks
+        .filter(|check| check.judge(&part) == Verdict::Pending)
+        .collect();
     let mut found = Lack::Unknown;
-    for lack in pending.map(|check| check.lack(&part)) {
+    for lack in pending.iter().map(|check| check.lack(&part)) {
         match lack {
             Lack::Hand if ended => return Lack::Hand,
             Lack::Effect(_) if found == Lack::Unknown => found = lack,

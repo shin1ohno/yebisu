@@ -6,7 +6,10 @@ use crate::{
         Act,
         cycle::{Cycle, KEY_REPORTS, Round, State, holds},
     },
-    checks::cycle::{Standing, glyphs_of, missing, windows},
+    checks::{
+        Check, Seen, Verdict,
+        cycle::{Standing, Window, glyphs_of, missing, windows},
+    },
     event::{Event, Pointer, Spot, Stamped},
 };
 use serde_json::Value;
@@ -84,10 +87,9 @@ impl Session {
             // The app was started again between two rounds.
             Some((step, true)) => self.next_round(cycle, Some(step)),
             Some((step, false)) => {
-                let over = windows(&seen, cycle)
-                    .last()
-                    .is_some_and(|last| last.through);
-                if !over {
+                let rounds = windows(&seen, cycle);
+                let over = |last: &Window| last.through || self.is_stuck(&seen, last);
+                if !rounds.last().is_some_and(over) {
                     return turned;
                 }
                 let rounds = cycle.rounds();
@@ -121,21 +123,66 @@ impl Session {
         self.push(round, self.ms)
     }
 
-    /// The rounds that nothing was decided about yet.
-    fn undone(&self, cycle: &Cycle) -> Vec<usize> {
+    /// A round that does not end by itself must not cost the owner the rest: iPadOS kept
+    /// the key for itself, and the owner says so, or yebisu did nothing and a claim has
+    /// failed for that.
+    fn is_stuck(&self, seen: &Seen<'_>, last: &Window) -> bool {
+        if last.gave_up {
+            return true;
+        }
+        let Some(gesture) = self.gesture().filter(|_| last.reached) else {
+            return false;
+        };
+        let rounds = gesture.cycle.as_ref().map(Cycle::rounds);
+        let Some(name) = rounds.as_ref().and_then(|all| all.get(last.step)) else {
+            return false;
+        };
+        let moved = seen.events.iter().rev().find(|e| !e.event.is_passive());
+        let silent = moved.is_some_and(|moved| self.ms > moved.ms + gesture.settle_ms);
+        let about = |check: &Check| matches!(check, Check::InRound { round, .. } if round == name.name());
+        silent
+            && gesture.claims.iter().any(|claim| {
+                claim.checks.iter().any(about)
+                    && matches!(claim.judge(seen, gesture.settle_ms), Verdict::Fail { .. })
+            })
+    }
+
+    /// The rounds that nothing was decided about yet, each with how often the owner said
+    /// that nothing came of it.
+    fn open_rounds(&self, cycle: &Cycle) -> Vec<(usize, usize)> {
         let Some(gesture) = self.gesture() else {
             return Vec::new();
         };
         let windows = windows(&self.seen(gesture), cycle);
-        let done = |step: &usize| {
-            windows.iter().any(|window| {
-                window.step == *step
-                    && matches!(window.standing, Standing::Clean | Standing::Wrong { .. })
-            })
+        let of = |step: usize| windows.iter().filter(move |window| window.step == step);
+        let done = |window: &Window| {
+            let silent = window.reached && window.standing == Standing::Open;
+            matches!(window.standing, Standing::Clean | Standing::Wrong { .. })
+                || silent && window.to.is_some()
         };
+        // The card asked, the owner said so, and the record agrees.
+        let nothing =
+            |window: &&Window| window.to.is_some() && window.gave_up && !window.reached;
         (0..cycle.rounds().len())
-            .filter(|step| !done(step))
+            .filter(|step| !of(*step).any(done))
+            .map(|step| (step, of(step).filter(nothing).count()))
             .collect()
+    }
+
+    /// Those that the card may still ask for. One that gave nothing comes once more.
+    fn undone(&self, cycle: &Cycle) -> Vec<(usize, usize)> {
+        let mut open = self.open_rounds(cycle);
+        open.retain(|(_, nothing)| *nothing < 2);
+        open
+    }
+
+    /// The cycle is over, and the record has nothing of some rounds.
+    pub(super) fn has_lost_rounds(&self) -> bool {
+        let cycle = self.gesture().and_then(|gesture| gesture.cycle.as_ref());
+        cycle.is_some_and(|cycle| {
+            let open = self.open_rounds(cycle);
+            !open.is_empty() && open.iter().all(|(_, nothing)| *nothing >= 2)
+        })
     }
 
     fn left(&self, cycle: &Cycle) -> usize {
@@ -143,16 +190,17 @@ impl Session {
     }
 
     /// The round behind `last`. What the hand missed comes again: a key when all the
-    /// others were asked for, marks at once, because they lie where the hand is.
+    /// others were asked for, marks at once, because they lie where the hand is. What
+    /// gave nothing at all comes behind everything else.
     fn next_round(&self, cycle: &Cycle, last: Option<usize>) -> Option<usize> {
-        let undone = self.undone(cycle);
-        let Some(last) = last else {
-            return undone.first().copied();
+        let from = match last {
+            Some(last) if cycle.keys.is_empty() => last,
+            Some(last) => last + 1,
+            None => 0,
         };
-        let again = cycle.keys.is_empty();
-        let from = if again { last } else { last + 1 };
-        let ahead = undone.iter().copied().find(|step| *step >= from);
-        ahead.or_else(|| undone.first().copied())
+        let undone = self.undone(cycle).into_iter();
+        let next = undone.min_by_key(|(step, nothing)| (*nothing, *step < from, *step));
+        next.map(|(step, _)| step)
     }
 
     /// What brings the settings of a round about, and its text.

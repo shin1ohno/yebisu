@@ -20,6 +20,8 @@ pub enum Unsettled {
     Nothing,
     /// The owner did it all, and so the record says. Only an answer is missing.
     Unanswered,
+    /// A cycle is over, and the record has nothing of some of its rounds.
+    Rounds,
 }
 
 impl Session {
@@ -47,6 +49,13 @@ impl Session {
             |question: &Question| is_over(&seen, question) && self.answered(&question.id).is_none();
         if gesture.questions.iter().any(missed) {
             return Some(Unsettled::Missed);
+        }
+        if self.has_lost_rounds() {
+            return Some(Unsettled::Rounds);
+        }
+        if self.asked_round().is_some() {
+            // The card asks for the next one.
+            return None;
         }
         // What the hand does after it said so is another try.
         let last = self.record[self.start..].iter().rev();
