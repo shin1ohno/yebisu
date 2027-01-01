@@ -12,8 +12,9 @@ buttons explicitly clear a custom size. Selection defaults remain Drag/Manual.
 The accepted SH1-157 sheet contract uses fully_visible_bounds once, a16-point
 inset and1000x760 maximum. Categories move above the content below760 points;
 both categories and content scroll. Proposal280x206 terminal floors, M2 priority
-and corner policy are not adopted by this settings change. Native keyboard,
-VoiceOver/FKA and extreme-size reachability need receiving-device evidence.
+and corner policy are not adopted by this settings change. Native keyboard and
+extreme-size reachability need receiving-device evidence. VoiceOver and Full
+Keyboard Access are not supported yet (owner, 2027-01-01; TODO.md).
 
 Key operations follow security-plan-2.md SHA256
 7e86115b30ae0b3eb680982a443ea9d75827aeae61ab1554d9dd5a6bd1c85efb,
