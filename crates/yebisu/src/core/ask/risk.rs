@@ -62,12 +62,13 @@ fn stands(wanted: &str, word: &str) -> bool {
 
 /// Whether `words` hold those of `pattern` in its order, from a word that
 /// can be a program on: behind `sudo` or `xargs` it is not the first one.
-fn matches(pattern: &str, words: &[&str]) -> bool {
+/// `names` are the words without their folders.
+fn matches(pattern: &str, words: &[&str], names: &[&str]) -> bool {
     let mut wanted = pattern.split(' ');
     let Some(name) = wanted.next() else {
         return false;
     };
-    let Some(at) = words.iter().position(|word| program(word) == name) else {
+    let Some(at) = names.iter().position(|word| *word == name) else {
         return false;
     };
     let mut rest = words[at + 1..].iter();
@@ -94,9 +95,17 @@ fn pushes(words: &[&str]) -> Option<Risk> {
     names.filter_map(of).max()
 }
 
+/// No program and no task has a longer name: what is longer is a text, and a
+/// screen can hold thousands of them in each other.
+const NAME: usize = 200;
+
 /// What the name of a script or a task tells: `deploy-prod.sh`, `db:reset`.
 fn told_by_name(name: &str) -> Option<Risk> {
-    let name = program(name).to_lowercase();
+    let name = program(name);
+    if name.len() > NAME {
+        return None;
+    }
+    let name = name.to_lowercase();
     let parts: Vec<&str> = name.split([':', '-', '_', '.']).collect();
     let has = |words: &[&str]| parts.iter().any(|part| words.contains(part));
     let starts = |start: &str| parts.iter().any(|part| part.starts_with(start));
@@ -123,14 +132,28 @@ fn told_by_name(name: &str) -> Option<Risk> {
     }
 }
 
-/// Whether `text` holds this call, and not the end of another name:
+/// Whether `text` holds one of these calls, and not the end of another name:
 /// `confirm(` is no `rm(`.
-fn calls(text: &str, call: &str) -> bool {
-    let named = call.starts_with(char::is_alphanumeric);
-    text.match_indices(call).any(|(at, _)| {
-        let before = text[..at].chars().next_back();
-        !named || !before.is_some_and(char::is_alphanumeric)
-    })
+fn calls(text: &str, list: &[&str]) -> bool {
+    let whole = |before: &str, call: &str| {
+        let named = call.starts_with(char::is_alphanumeric);
+        !named || !before.ends_with(char::is_alphanumeric)
+    };
+    // A text may have thousands of brackets and no call: each is looked at
+    // once.
+    let bracket = |(at, _): (usize, &str)| {
+        let call = list.iter().find_map(|call| {
+            let before = text[..=at].strip_suffix(call)?;
+            whole(before, call).then_some(())
+        });
+        call.is_some()
+    };
+    let words = list.iter().filter(|call| !call.ends_with('('));
+    text.match_indices('(').any(bracket)
+        || words.into_iter().any(|call| {
+            let mut found = text.match_indices(call);
+            found.any(|(at, _)| whole(&text[..at], call))
+        })
 }
 
 /// Whether a text for a database, or code, deletes data.
@@ -143,8 +166,8 @@ fn deletes_data(text: &str, database: bool) -> bool {
         pair[0] == "drop" && DROPPED.contains(&pair[1]) || database && pair[0] == "truncate"
     };
     let alters = words.windows(2).position(|pair| pair == ["alter", "table"]);
-    CALLS.iter().any(|call| calls(&line, call))
-        || database && DATA_CALLS.iter().any(|call| calls(&line, call))
+    calls(&line, CALLS)
+        || database && calls(&line, DATA_CALLS)
         || words.windows(2).any(drops)
         || alters.is_some_and(|at| words[at..].contains(&"drop"))
 }
@@ -212,15 +235,21 @@ fn of_all(text: &str, mut flow: Flow, depth: usize) -> Option<Risk> {
     let risks = commands
         .iter()
         .map(|command| of_one(command, &mut flow, depth));
-    let fetched = runs_fetched(text).then_some(RunsDownload);
-    risks.max().flatten().max(fetched)
+    let found = risks.max().flatten();
+    // Once for all that is nested in it.
+    let fetched = (depth == 0 && runs_fetched(text)).then_some(RunsDownload);
+    found.max(fetched)
 }
 
 /// A cmdlet where a program stands; in PowerShell also behind a `=`, and by
 /// its short name.
 fn cmdlet(words: &[&str], powershell: bool) -> Option<Risk> {
     let named = |word: &str, list: &[(&str, Risk)]| {
-        let word = program(word).to_lowercase();
+        let word = program(word);
+        if word.len() > NAME {
+            return None;
+        }
+        let word = word.to_lowercase();
         let named = list.iter().filter(|(name, _)| stands(name, &word));
         named.map(|(_, risk)| *risk).max()
     };
@@ -283,9 +312,10 @@ fn of_one(command: &Simple, flow: &mut Flow, depth: usize) -> Option<Risk> {
     let packages = first.is_some_and(|word| NOT_TASKS.contains(word));
     // `npm install rimraf` deletes nothing.
     let installs = packages && (RUNNERS.contains(&head) || INSTALLERS.contains(&head));
+    let programs: Vec<&str> = words.iter().map(|word| program(word)).collect();
     let listed = COMMANDS.iter().filter(|(pattern, _)| {
         let own = pattern.split(' ').next() == Some(head);
-        (own || !installs) && matches(pattern, &words)
+        (own || !installs) && matches(pattern, &words, &programs)
     });
     found.extend(listed.map(|(_, risk)| *risk));
     found.extend(pushes(&given));
@@ -399,8 +429,9 @@ fn of_text(text: &str) -> Option<Risk> {
             .take_while(|word| WRAPPERS.contains(word))
             .count();
         let name = program(words.get(at)?);
+        let programs: Vec<&str> = words.iter().map(|word| program(word)).collect();
         let mine = |(pattern, _): &&(&str, Risk)| {
-            pattern.split(' ').next() == Some(name) && matches(pattern, &words)
+            pattern.split(' ').next() == Some(name) && matches(pattern, &words, &programs)
         };
         let found = COMMANDS.iter().filter(mine).map(|(_, risk)| *risk).max();
         found.max(pushes(&words))
