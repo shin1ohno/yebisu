@@ -73,6 +73,8 @@ pub(super) struct Ipad<'a> {
     /// How long the hand waits for something to show.
     pub(super) patience: Duration,
     pub(super) bends: Bends,
+    /// The window of the upright iPad, in the app's points.
+    pub(super) screen: (f32, f32),
     /// UIKit keeps to itself what it types, or does not ask for places.
     pub(super) mute: bool,
     pub(super) deaf: bool,
@@ -95,6 +97,7 @@ impl<'a> Ipad<'a> {
             // A fault often keeps what the hand waits for from ever coming.
             patience: Duration::from_secs(if bends.is_empty() { 20 } else { 2 }),
             bends,
+            screen: UPRIGHT,
             mute: false,
             deaf: false,
             busy: false,
@@ -261,7 +264,7 @@ impl<'a> Ipad<'a> {
     }
 
     pub(super) fn upright(&mut self) {
-        let (width, height) = UPRIGHT;
+        let (width, height) = self.screen;
         self.cx.simulate_resize(size(px(width), px(height)));
         self.cx.run_until_parked();
     }

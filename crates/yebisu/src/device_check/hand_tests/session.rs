@@ -7,6 +7,7 @@ use super::{
 use crate::{
     app::Smoke,
     device_check::{
+        auto::changed,
         bench_tests::{json, scratch},
         runner_step::Phase,
         store::{EVENTS, RESULTS},
@@ -33,6 +34,11 @@ pub(super) struct Player {
     pub(super) bends: Bends,
     /// How iPadOS hands over what it composed.
     pub(super) confirms: Confirms,
+    /// Another iPad, upright, in points.
+    pub(super) screen: Option<(f32, f32)>,
+    /// The owner changed every setting that the app has, and types `\` with
+    /// Option and the key `¥`.
+    pub(super) own_ways: bool,
 }
 
 pub(super) struct Hand<'a> {
@@ -66,6 +72,16 @@ impl<'a> Hand<'a> {
         ipad.keyboard.synthetic = player.synthetic;
         ipad.keyboard.confirms = player.confirms;
         ipad.ledger();
+        ipad.keyboard.yen = player.own_ways;
+        ipad.screen = player.screen.unwrap_or(ipad.screen);
+        if player.own_ways {
+            let values = changed();
+            let zoom = values.text_scale.window_factor();
+            ipad.screen = (ipad.screen.0 / zoom, ipad.screen.1 / zoom);
+            ipad.app(|this, _, _| this.text_scale.platform = zoom);
+            crate::settings::save_copy(&root.join("state"), &values)
+                .unwrap_or_else(|error| panic!("settings: {error}"));
+        }
         ipad.upright();
         let settings = SettingsHost::open(root.join("state"))
             .unwrap_or_else(|error| panic!("settings: {error}"));

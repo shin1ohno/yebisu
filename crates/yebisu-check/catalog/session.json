@@ -65,7 +65,10 @@
         "Return を1回押します。"
       ],
       "text": "printf 'M1-once\\n'", "seconds": 50,
-      "prepare": [{ "do": "open", "host": "h1" }],
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "set", "option": "option_key", "value": "native" }
+      ],
       "claims": [
         {
           "items": ["dc-p4/2.3"],
@@ -421,7 +424,10 @@
         "Return を1回押して確定します。"
       ],
       "text": "きょうはにほんごをにゅうりょくする", "seconds": 60,
-      "prepare": [{ "do": "open", "host": "h1" }],
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "set", "option": "japanese_candidates", "value": "clause" }
+      ],
       "claims": [
         {
           "items": ["dc-p4/5.1"],
@@ -512,7 +518,10 @@
         "Return を1回押して確定します。"
       ],
       "text": "あしたはとうきょうへしゅっちょうする", "seconds": 85,
-      "prepare": [{ "do": "open", "host": "h1" }],
+      "prepare": [
+        { "do": "open", "host": "h1" },
+        { "do": "set", "option": "japanese_candidates", "value": "clause" }
+      ],
       "claims": [
         {
           "items": ["dc-p4/6.1"],
@@ -847,7 +856,10 @@
         "Return を1回押して確定します。"
       ],
       "text": "みぎはしまでながいぶんをへんかんしてみる", "seconds": 65,
-      "prepare": [{ "do": "open", "host": "h1" }, { "do": "indent", "host": "h1", "left": 24 }],
+      "prepare": [
+        { "do": "open", "host": "h1" }, { "do": "indent", "host": "h1", "left": 24 },
+        { "do": "set", "option": "japanese_candidates", "value": "clause" }
+      ],
       "claims": [
         {
           "items": ["dc-p4/5.9"],

@@ -48,6 +48,8 @@ pub(super) struct Keyboard {
     pub(super) synthetic: bool,
     /// The Japanese input source is on.
     pub(super) japanese: bool,
+    /// The layout has no `\`; Option and `¥` type it.
+    pub(super) yen: bool,
     pub(super) confirms: Confirms,
     /// Keys that are down, as the SDK's press ledger counts them.
     down: Vec<String>,
@@ -82,6 +84,7 @@ fn keystroke(name: &str, held: Modifiers) -> Keystroke {
     let key_char = match name {
         "space" => Some(" ".to_owned()),
         "enter" => Some("\n".to_owned()),
+        "¥" if held.alt => Some("\\".to_owned()),
         _ => letter.map(String::from),
     };
     if letter.is_some_and(|one| !one.is_ascii_alphabetic()) {
@@ -188,18 +191,26 @@ impl Ipad<'_> {
     pub(super) fn type_text(&mut self, text: &str) {
         for letter in text.chars() {
             let shift = letter.is_ascii_uppercase() || SHIFTED.contains(letter);
+            let option = letter == '\\' && self.keyboard.yen;
             let name = match letter {
                 ' ' => "space".to_owned(),
+                _ if option => "¥".to_owned(),
                 letter => letter.to_string(),
             };
             if shift {
                 self.press("shift");
+            }
+            if option {
+                self.press("alt");
             }
             self.press(&name);
             self.wait(40);
             self.lift(&name);
             if shift {
                 self.lift("shift");
+            }
+            if option {
+                self.lift("alt");
             }
             self.wait(30);
         }

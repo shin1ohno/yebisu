@@ -359,7 +359,7 @@ fn round_trip(scratch: &Path) -> Result<String> {
 
 /// Values that differ from the default in every option the file stores by
 /// name, so a field that is not written shows.
-fn changed() -> Values {
+pub(super) fn changed() -> Values {
     let mut values = Values {
         compact: true,
         terminal_priority: true,

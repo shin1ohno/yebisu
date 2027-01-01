@@ -241,6 +241,44 @@ print(ingest.file_name(kept), kept["date"], len(kept["items"]))
     );
 }
 
+/// Plays the whole session and returns what did not pass although it should.
+fn whole(player: Player, cx: &mut TestAppContext) {
+    let catalog = gestures();
+    let ids: Vec<&str> = catalog.iter().map(|gesture| gesture.id.as_str()).collect();
+    holds(&play(&ids, player, cx), &[], &[]);
+}
+
+/// The owner uses yebisu in another way than it is installed: no option is at
+/// its default, the app is zoomed, and the keyboard is a Japanese one.
+#[gpui::test]
+fn the_owners_own_settings_spoil_no_gesture(cx: &mut TestAppContext) {
+    if alone(concat!(
+        module_path!(),
+        "::the_owners_own_settings_spoil_no_gesture"
+    )) {
+        let player = Player {
+            own_ways: true,
+            ..Player::default()
+        };
+        whole(player, cx);
+    }
+}
+
+/// On an 11-inch iPad the card takes a larger share of the screen.
+#[gpui::test]
+fn the_card_hides_nothing_on_a_smaller_ipad(cx: &mut TestAppContext) {
+    if alone(concat!(
+        module_path!(),
+        "::the_card_hides_nothing_on_a_smaller_ipad"
+    )) {
+        let player = Player {
+            screen: Some((834., 1210.)),
+            ..Player::default()
+        };
+        whole(player, cx);
+    }
+}
+
 /// The card stays as long as it was planned, and nobody touches anything.
 #[gpui::test]
 fn a_hand_that_does_nothing_leaves_no_pass(cx: &mut TestAppContext) {
