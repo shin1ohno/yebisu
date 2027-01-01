@@ -24,7 +24,9 @@ pub(crate) struct Desk<'a> {
 /// A window with the peer's terminal in it, drawn at its size.
 pub(crate) fn terminal(cx: &mut TestAppContext) -> Desk<'_> {
     let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
-    terminal_on(cx, client, wire)
+    let mut desk = terminal_on(cx, client, wire);
+    desk.wait_for_sizes(1, 2);
+    desk
 }
 
 /// As `terminal`, with a connection the test made.
@@ -117,6 +119,17 @@ impl Desk<'_> {
     }
     pub(crate) fn fit(&mut self) {
         fit(&self.view, self.cx);
+    }
+    /// The peer answers every size it is asked for with a frame. One that
+    /// comes late would undo what a test does to the state (`both`), so this
+    /// waits for the last. `first`: the revision of the peer's first frame, and
+    /// `step`: what it adds for each size.
+    pub(crate) fn wait_for_sizes(&mut self, first: u64, step: u64) {
+        let (_, sizes) = self.read_wire();
+        self.until("a frame for every size", |this| {
+            let surface = this.terminal.live.surface.as_ref();
+            surface.is_some_and(|surface| surface.surface_revision >= first + step * sizes)
+        });
     }
     /// The peer the shown view dials next; its wire is read from then on.
     pub(crate) fn next_peer(&mut self) -> Client {
@@ -372,6 +385,11 @@ impl Desk<'_> {
 
     /// Everything the peer got since the last call, as `pane:what`.
     pub(crate) fn received(&mut self) -> Vec<String> {
+        self.read_wire().0
+    }
+
+    /// What `received` says, and how many sizes the peer was asked for.
+    fn read_wire(&mut self) -> (Vec<String>, u64) {
         const END: &str = "input-port-end";
         self.view.update(self.cx, |this, _| {
             let snapshot = this
@@ -392,13 +410,13 @@ impl Desk<'_> {
                 )
                 .unwrap_or_else(|e| panic!("end marker: {e}"));
         });
-        let mut all = Vec::new();
+        let (mut all, mut sizes) = (Vec::new(), 0);
         loop {
             match self.wire.recv_timeout(Duration::from_secs(5)) {
                 Ok(ClientMessage::ClientShellPaneInput { pane_id, events }) => {
                     for event in events {
                         if event == ClientPaneInputEvent::TextCommit(END.into()) {
-                            return all;
+                            return (all, sizes);
                         }
                         all.push(format!("{pane_id}:{}", describe(&event)));
                     }
@@ -411,6 +429,7 @@ impl Desk<'_> {
                         .iter()
                         .map(|event| format!("{terminal_id}:{}", describe(event))),
                 ),
+                Ok(ClientMessage::ClientShellResize { .. }) => sizes += 1,
                 Ok(_) => {}
                 Err(error) => panic!("the peer stopped at {all:?}: {error}"),
             }

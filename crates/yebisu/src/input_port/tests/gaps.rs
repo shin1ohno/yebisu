@@ -12,13 +12,9 @@ fn w1(events: &[&str]) -> Vec<String> {
 /// The frame of the shown terminal is behind its snapshot, or there again.
 fn behind(desk: &mut Desk<'_>, behind: bool) {
     desk.both(|live| {
-        if let Some(surface) = live.surface.as_mut() {
-            let revision = &mut Arc::make_mut(surface).projection_revision;
-            *revision = if behind {
-                *revision + 100
-            } else {
-                *revision - 100
-            };
+        if let (Some(surface), Some(snapshot)) = (live.surface.as_mut(), &live.snapshot) {
+            let revision = snapshot.revision + if behind { 100 } else { 0 };
+            Arc::make_mut(surface).projection_revision = revision;
         }
     });
 }

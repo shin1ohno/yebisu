@@ -13,7 +13,9 @@ fn w1(events: &[&str]) -> Vec<String> {
 /// A terminal of a host that can search.
 fn searchable(cx: &mut TestAppContext) -> Desk<'_> {
     let (client, wire) = crate::find::peer::connect().unwrap_or_else(|e| panic!("peer: {e}"));
-    terminal_on(cx, client, wire)
+    let mut desk = terminal_on(cx, client, wire);
+    desk.wait_for_sizes(1, 1);
+    desk
 }
 
 /// Opens `surface` the way its button does.
