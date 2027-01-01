@@ -110,7 +110,11 @@ fn a_key_that_ipados_keeps_costs_no_other_key() {
     assert_eq!(standing, Standing::Open);
     assert_eq!(session.unsettled(&standing), Some(Unsettled::Rounds));
     // The second time it came through.
-    let copied = tape().wait(90).down("cmd-c").clipboard(2, "abc").up("cmd-c");
+    let copied = tape()
+        .wait(90)
+        .down("cmd-c")
+        .clipboard(2, "abc")
+        .up("cmd-c");
     feed(&mut pressed, copied);
     polls(&mut pressed, 100);
     assert_eq!(verdicts(&pressed), ["pass", "pass", "pass"]);
@@ -154,9 +158,9 @@ fn texts() -> Value {
 
 fn drag(tape: Tape, to: u16, selects: bool) -> Tape {
     let pad = Pointer::Trackpad;
-    let tape = tape
-        .on_cell(pad, TouchPhase::Began, 4, 10)
-        .on_cell(pad, TouchPhase::Moved, 4, 10 + to);
+    let tape =
+        tape.on_cell(pad, TouchPhase::Began, 4, 10)
+            .on_cell(pad, TouchPhase::Moved, 4, 10 + to);
     let tape = if selects {
         let text = TEXT.chars().take(usize::from(to) + 1).collect();
         tape.add(Event::Selection {

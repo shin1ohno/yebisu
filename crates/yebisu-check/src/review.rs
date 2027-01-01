@@ -92,6 +92,7 @@ const CHECKS: &[(&str, Judge, Reads)] = &[
     ("devices", |files, of| rows::each(files, of, told::devices), items),
     ("empty_start", |files, of| rows::each(files, of, rows::empty_start), items),
     ("facts", told::facts, told::reads),
+    ("first_screen", told::first_screen, told::is_launch),
     ("herdr2", |files, of| rows::each(files, of, rows::herdr2), items),
     ("hold_kind", |files, of| rows::each(files, of, rows::hold_kind), items),
     ("hold_size", |files, of| rows::each(files, of, rows::hold_size), items),

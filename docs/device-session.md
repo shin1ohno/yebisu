@@ -892,6 +892,7 @@ with a pass or a failure, and are open while there is none.
 | `hold_kind:`, `hold_size:ITEMS` | the host's kind, and the size of the painted pane under the finger, for each finger that was held for half a second, with a menu or without |
 | `copies:`, `devices:`, `destinations:ITEMS` | every copy of yebisu's has its text in the record; which pointers and which keys took part; every input has its host and pane, with their numbers. Each is open for an attempt in which nothing of the kind happened |
 | `facts:KEY+KEY@ITEMS` | each attempt has these facts, known before the turn or in it, such as `facts:mode.status+layout.pane@s156/d1-`. What they were is the detail |
+| `first_screen:launch` | writes down what yebisu painted first after this launch: the last terminal, the Hosts sheet or the screen with the hosts |
 | `receipts:`, `whole_to:ITEMS` | every receipt lies inside the events that the results name; nothing was lost up to `after-156` |
 | `trip_kind:`, `trip_phases:`, `trip_times:`, `trip_policy:`, `trip_links:`, `trip_log:ITEMS` | each trip away is inactive only or in the background, and has its times by the wall clock, the Return policy, the links before and after, its log lines. `trip_times` is open until a Return went to the terminal after the last trip |
 | `restored:`, `settings_state:ITEMS` | density, shortcut priority and sidebar are the same after a relaunch; the settings file was saved, or failed, on each return, as this process says it |

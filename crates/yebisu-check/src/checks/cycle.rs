@@ -196,7 +196,10 @@ fn every(seen: &Seen<'_>, cycle: &Cycle) -> Vec<Window> {
                 to,
                 standing,
                 reached,
-                gave_up: part.events.iter().any(|e| e.event == Event::NothingHappened),
+                gave_up: part
+                    .events
+                    .iter()
+                    .any(|e| e.event == Event::NothingHappened),
                 through,
             })
         });

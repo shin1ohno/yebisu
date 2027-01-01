@@ -155,3 +155,46 @@ fn a_fact_is_known_when_the_turn_begins_or_in_it() {
         );
     }
 }
+
+#[test]
+fn the_first_screen_is_the_one_that_was_painted_first() {
+    let launch = json!({"k": "launch", "pid": 8});
+    let sheet = |part: &str, high: u32| json!({"k": "drawn", "part": part, "rect": {"x": 1, "y": 1, "w": 9, "h": high}});
+    let frame = json!({"k": "frame", "host": "saved", "generation": 1, "columns": 1, "rows": 1});
+    table(
+        "first_screen:launch",
+        vec![
+            (
+                "a terminal",
+                Want::Good,
+                "the last terminal",
+                done(plain().with(&[launch.clone(), frame.clone(), sheet("dialog:hosts", 9)])),
+            ),
+            (
+                "the sheet",
+                Want::Good,
+                "the Hosts sheet",
+                done(plain().with(&[
+                    launch.clone(),
+                    sheet("sidebar", 9),
+                    // Scrolled out of its list, or cut off: nobody saw it.
+                    sheet("hosts_screen.settings", 0),
+                    sheet("dialog:add_host", 9),
+                    frame,
+                ])),
+            ),
+            (
+                "the screen with the hosts",
+                Want::Good,
+                "the screen with the hosts",
+                done(plain().with(&[launch.clone(), sheet("hosts_screen.settings", 9)])),
+            ),
+            (
+                "nothing in this process",
+                Want::Open,
+                "were painted yet",
+                done(plain().with(&[launch])),
+            ),
+        ],
+    );
+}

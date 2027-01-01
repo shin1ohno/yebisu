@@ -139,7 +139,8 @@ impl Session {
         };
         let moved = seen.events.iter().rev().find(|e| !e.event.is_passive());
         let silent = moved.is_some_and(|moved| self.ms > moved.ms + gesture.settle_ms);
-        let about = |check: &Check| matches!(check, Check::InRound { round, .. } if round == name.name());
+        let about =
+            |check: &Check| matches!(check, Check::InRound { round, .. } if round == name.name());
         silent
             && gesture.claims.iter().any(|claim| {
                 claim.checks.iter().any(about)
@@ -161,8 +162,7 @@ impl Session {
                 || silent && window.to.is_some()
         };
         // The card asked, the owner said so, and the record agrees.
-        let nothing =
-            |window: &&Window| window.to.is_some() && window.gave_up && !window.reached;
+        let nothing = |window: &&Window| window.to.is_some() && window.gave_up && !window.reached;
         (0..cycle.rounds().len())
             .filter(|step| !of(*step).any(done))
             .map(|step| (step, of(step).filter(nothing).count()))

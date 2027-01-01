@@ -142,6 +142,38 @@ pub(super) fn facts(files: &Files<'_>, of: &str) -> Finding {
     })
 }
 
+/// Only the launch of this process can be asked about.
+pub(super) fn is_launch(of: &str) -> bool {
+    of == "launch"
+}
+
+/// What yebisu showed first after this launch, as it was painted: its own start page
+/// lies over it and is no part.
+pub(super) fn first_screen(files: &Files<'_>, _: &str) -> Finding {
+    let shown = super::of_one_process(files.events)
+        .iter()
+        .find_map(|event| {
+            let what = match &event.event {
+                Event::Frame { .. } => "the last terminal",
+                Event::Drawn {
+                    part,
+                    rect: Some(rect),
+                    ..
+                } if !rect.is_empty() => match part.as_str() {
+                    "dialog:hosts" | "dialog:add_host" => "the Hosts sheet",
+                    "hosts_screen.settings" => "the screen with the hosts",
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            Some(format!("{what} (event {})", event.seq))
+        });
+    shown.map_or_else(
+        || Finding::Open("neither a terminal nor the hosts were painted yet".into()),
+        Finding::Good,
+    )
+}
+
 /// A value as it fits into a line.
 fn short(value: &Value) -> String {
     const LONGEST: usize = 120;

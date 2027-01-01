@@ -86,9 +86,13 @@ fn copies() -> Vec<Table> {
                 (
                     "with a Paste behind it, which reads",
                     Pass,
-                    read(chord(tape().round(1, "ctrl-c", false)).wait(90).down("cmd-v"))
-                        .up("cmd-v")
-                        .wait(250),
+                    read(
+                        chord(tape().round(1, "ctrl-c", false))
+                            .wait(90)
+                            .down("cmd-v"),
+                    )
+                    .up("cmd-v")
+                    .wait(250),
                 ),
                 (
                     "it copies by itself",
