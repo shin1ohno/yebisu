@@ -195,6 +195,7 @@ impl<M: Machine> Sim<M> {
         }
         self.observe(&mut events, &mut faults);
         self.act(step, &mut events, &mut faults);
+        self.uikit.unsure &= !self.uikit.marked.is_empty() || self.uikit.types();
         if self.uikit.queue.is_empty() {
             self.ghost.tokens.retain(|token| {
                 let key = matches!(token.what, What::Key(_));
@@ -264,6 +265,9 @@ impl<M: Machine> Sim<M> {
         if self.uikit.queue.is_empty() {
             self.prefix_waits = None;
         }
+        // The letters behind it are none.
+        self.uikit.repeated &= self.uikit.types();
+        self.uikit.again &= self.uikit.repeated;
         if std::mem::take(&mut self.uikit.again) {
             if self.uikit.types() && stays(before) {
                 self.uikit.again = true;

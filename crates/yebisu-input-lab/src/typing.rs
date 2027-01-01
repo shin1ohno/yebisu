@@ -96,6 +96,10 @@ impl<M: Machine> Sim<M> {
         let control = self.latched && !app_marked;
         let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
         let back = cursor.is_some() && self.maybe_armed == cursor;
+        // The app is not told of repeats, so behind one the core can have
+        // another count of what is on its way.
+        let repeats = self.uikit.repeated || self.uikit.queue.contains(&Job::Again);
+        self.uikit.unsure |= composes && repeats;
         // Whether it accepts the composition before it.
         let mut accepts = false;
         let zhuyin = self.app.tongue == Tongue::Zhuyin;
@@ -190,16 +194,18 @@ impl<M: Machine> Sim<M> {
                 self.uikit.accent_spot = takes_accent(cursor);
                 self.uikit.accent_astray = false;
             }
-            // A held Delete can have emptied the composition by then, and the
-            // app is not told of repeats (E4).
+            // Whether it finds the composition nobody can say (E4).
             Key::Return | Key::Escape | Key::Arrow | Key::Tab | Key::Function | Key::Control
-                if composes && self.uikit.queue.contains(&Job::Again) =>
+                if self.uikit.unsure =>
             {
                 let name = crate::ghost::name(&stroke.key);
                 let control = control || key == Key::Control;
                 self.either(|sim| sim.expect_key(name, cursor, control));
-                let word = self.uikit.marked.clone();
-                self.ghost.loosen(&word);
+                if key == Key::Escape {
+                    // It may take back all of it.
+                    let word = self.uikit.marked.clone() + &coming;
+                    self.ghost.loosen(&word);
+                }
             }
             // With marked text these are the input source's; it uses them up.
             Key::Return if app_marked && self.accent_open() && !self.uikit.types() => {
@@ -537,6 +543,7 @@ impl<M: Machine> Sim<M> {
         };
         let digits = matches!(typed_in, Some(Spot::Field(surface, _)) if surface.digits());
         let composing = !self.uikit.marked.is_empty();
+        let repeated = matches!(job, Job::Letter(_)) && std::mem::take(&mut self.uikit.repeated);
         if job == Job::Tapped {
             let control = std::mem::take(&mut self.latched);
             self.expect_delete(cursor, control);
@@ -573,7 +580,7 @@ impl<M: Machine> Sim<M> {
             }
             Job::ChordUp(key) => self.input.key_up(&self.app, &stroke(key, ' ').key),
             Job::Letter(char) if self.uikit.source == Source::Composing => {
-                if std::mem::take(&mut self.uikit.repeated) {
+                if repeated {
                     // With its key up, or for another place, nothing tells it
                     // from a touch (L20).
                     let mut down = self.uikit.down.iter();

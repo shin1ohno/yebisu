@@ -111,6 +111,9 @@ pub struct UiKit {
     pub renewed_early: bool,
     /// A key typed the last letter of the composition, and no touch.
     pub by_key: bool,
+    /// A repeat was on its way when a key was pressed that edits or ends the
+    /// composition. Until that is over, what such a key does is not judged.
+    pub unsure: bool,
     /// The text on its way is a repeat's.
     pub repeated: bool,
     /// The Korean syllable it inserted last and still works on.
@@ -185,6 +188,7 @@ impl UiKit {
             renews: false,
             renewed_early: false,
             by_key: false,
+            unsure: false,
             repeated: false,
             open: String::new(),
             word: Vec::new(),

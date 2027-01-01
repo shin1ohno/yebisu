@@ -7,6 +7,7 @@ the specification was blind to them.
 from dataclasses import dataclass
 
 from input_mutation_cases import (
+    ACCENT,
     AT_REST,
     CORE,
     FIELD_RS,
@@ -91,6 +92,8 @@ SPECS = (
     Spec("nothing-is-ever-refused-aloud", "find connection 20000 ipad", ("silent",),
          ((OUTBOX, "        out.push(Effect::Refused(why));\n", "        let _ = why;\n"),)),
     Spec("a-composition-goes-with-its-terminal", "find compose,connection 20000 mac", ("silent",),
+         ((CORE, "                refuse(why, out);\n                self.refused = ", "                let _ = why;\n                self.refused = "),)),
+    Spec("an-accent-goes-with-its-terminal", "find accent,connection 20000 ipad", ("lost",),
          ((CORE, "            refuse(why, out);\n        }\n", "            let _ = why;\n        }\n"),)),
     Spec("a-failed-switch-takes-its-text-along", "find switch 20000 ipad", ("silent",),
          ((OUTBOX, "Slot::Expected(_) => Some(Why::SwitchFailed),", "Slot::Expected(_) => { continue; }"),)),
@@ -147,9 +150,9 @@ SPECS = (
            "Stroke::from_text(text).filter(|_| !self.latch.is_empty())"),)),
     Spec("a-chord-outlives-its-place", "find prefix,switch 20000 ipad", ("lost",),
          ((CORE, "        keys.disarm();\n", ""),)),
-    Spec("a-plain-quote-waits-for-uikit", "find accent,keys 20000 mac", ("lost", "overtaken"),
-         ((PRESS, "        if stroke.mods.has(Mods::CONTROL) && self.world.options.arrival == Arrival::NextTurn {\n",
-           "        if self.world.options.arrival == Arrival::NextTurn {\n"),)),
+    Spec("a-plain-quote-waits-for-uikit", "find accent,keys 20000 ipad", ("lost", "overtaken"),
+         ((ACCENT, "        self.world.options.arrival == Arrival::NextTurn\n            && self.place.is_text()\n",
+           "        self.place.is_text()\n"),)),
     Spec("an-input-source-takes-alt-b", "find option,compose 20000 ipad", ("lost",),
          ((PRESS, "        if alt_key\n            || digits\n", "        if digits\n"),)),
     Spec("option-types-its-symbol-at-the-terminal", "find option 20000 ipad", ("lost", "doubled"),
@@ -167,7 +170,8 @@ SPECS = (
          ((PRESS, "        if options.command_is_control && stroke.mods.has(Mods::COMMAND) {\n", "        if false {\n"),)),
     Spec("a-job-reads-another-text", "hosts job,compose 20000 ipad", ("misrouted", "lost", "doubled"),
          ((CORE, "        self.end_in_a_busy_field(&mut out);\n", ""),)),
-    Spec("a-syllable-falls-apart", "find korean 20000 fast", ("raw",),
-         ((CORE, "            || self.has_idle_delete()\n", "            || self.has_idle_delete()\n            || self.syllable\n"),
-          (CORE, "        !self.marker && (self.must_deliver()", "        !self.marker && (self.must_deliver() || self.syllable"))),
+    # UIKit is told while the next letter is still to come.
+    Spec("a-syllable-falls-apart", "find korean 40000 fast", ("raw",),
+         ((CORE, "            || self.has_idle_delete()\n",
+           "            || self.has_idle_delete()\n            || (self.syllable && self.awaits_text())\n"),)),
 )
