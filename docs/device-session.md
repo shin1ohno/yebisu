@@ -170,13 +170,15 @@ card does not show), and
 `dialed.practice`, `dialed.prepared` and `dialed.other`: how many links yebisu dialed
 since the recording began. An address of the owner's is only counted.
 
-Facts that iPadOS makes: `system.wifi` (its Wi-Fi has an address; looked at twice a
-second), `system.locked` (its protected files are closed: about ten seconds after a
-lock with a passcode, and never for Home). `text_client.requested`, `.completed` and
-`.refused` count the replacements of the text client after yebisu threw a composition
-away, `.old` is the client that has to go, and `.behind` is more than 0 when an older
-request ended the pause than the newest one. `key_kept` says that the owner touched
-"Confirm replacement", which does nothing while a session records.
+Facts that iPadOS makes, so that a claim may rest on them: `system.wifi` (its Wi-Fi has
+an address; looked at twice a second), `system.locked` (its protected files are closed:
+about ten seconds after a lock with a passcode, and never for Home). yebisu's own count
+of the text clients that it had replaced after it threw a composition away is
+`text_client.requested`, `.completed` and `.refused`; `.old` is the client that has to go,
+and `.behind` is more than 0 when an older request ended the pause than the newest one.
+`key_kept` says that the owner touched "Confirm replacement", which does nothing while a
+session records. A pattern compares a fact whole (`{"is":"screen","key":"form.name.query",
+"value":"x momo"}`), so name each text that the hand may leave, with `any_of`.
 
 UIKit's views are read at every poll while a finger is down, and ten times a second
 otherwise, so a menu that flashes under it is in `native_menus`.
@@ -278,10 +280,10 @@ a Simulator, and then on an iPad, has to confirm each of these in `events.jsonl`
 14. Touch the terminal with a Pencil and then with a finger: `pointer` is `pencil` and
     then `finger`. Hold the arrow key of the row and slide: `touch` events from its
     place, and the arrows still come out.
-15. Press C and Control-C on a hardware keyboard: `usage` is 6 both times, and
+15. Press C, Control-C and ! on a hardware keyboard: `usage` is 6, 6 and 30, and
     `characters` has what UIKit says. Without them the recogniser gets no presses.
 16. `run hide_keyboard`, and then the keyboard's own hide key: the same `keyboard` and
-    `focus` events.
+    `focus` events. In a free window a finger on a key of the row lies on `key_row:KEY`.
 17. `call_back` with 5 s, then Home: the notification comes, and opening yebisu with it
     changes nothing on the screen.
 18. Turn Wi-Fi off in Control Center: `system.wifi` is false within a second. Lock the
@@ -291,7 +293,7 @@ a Simulator, and then on an iPad, has to confirm each of these in `events.jsonl`
 20. In a free window `drawn window_controls` lies over iPadOS's three buttons; in full
     screen there is none.
 21. Attach a hardware keyboard: `mode.assistant.items` falls to 0 or to what the keyboard
-    shows; `search.style` is `page_sheet` under 352 pt.
+    shows; `search.style` is `page_sheet` under 352 pt and `popover` above.
 
 ## A gesture
 
@@ -454,8 +456,9 @@ fn drag(hand: &mut Hand<'_>) {
 
 `glass.rs` has `finger_drag`, `hold_and_drag`, `hover`, `click`, `secondary_click`,
 `pointer_scroll`, `finger_on_part`, `chord("ctrl-shift-c", 600)` and
-`soft_keyboard(Soft::Docked(400.))`; `ipad.rs` has `leave`, `come_back`, `turn` and
-`idle`. `hand.cycle(|ipad, name| …)` goes through every round by itself and asks the
+`soft_keyboard(Soft::Docked(400.))`, `pencil`, `key_row(400., &["ctrl", "arrows"])` and
+`pull_key("arrows", 1000, 60.)`; `ipad.rs` has `leave`, `come_back`, `turn`, `idle`,
+`lock(27_000)` and `wifi(false)`. `hand.cycle(|ipad, name| …)` goes through every round by itself and asks the
 play only for what no card can tell it, such as the lock. `moves.rs` shows each.
 
 ### Conditions and silence
@@ -542,21 +545,22 @@ What a gesture begins with can be arranged without a hand:
 
 | Act | Does | Example |
 |---|---|---|
-| `run` `settings:PAGE`, `settings_end` | opens the settings at a page, or turns it; scrolls it to its end | `{"do":"run","command":"settings:input"}` |
+| `run` `settings:PAGE`, `settings_end` | opens the settings at a page (`fonts`, `appearance`, `sidebar`, `keyboard`, `ipad-key`, `general`, `notifications`, `input`, `connection`), or turns it; scrolls it to its end | `{"do":"run","command":"settings:input"}` |
 | `run` `hosts`, `close_hosts`, `hosts_screen` | the Hosts sheet; the screen without a terminal | `{"do":"run","command":"hosts"}` |
-| `run` `show_host:HOST` | puts a host in front that was opened before, as a tap on its row does, and dials nothing | `{"do":"run","command":"show_host:h1b"}` |
+| `run` `show_host:HOST` | puts a host in front that was opened before, as a tap on its row does, and dials nothing; also `x1` and `x2` | `{"do":"run","command":"show_host:h1b"}` |
 | `run` `select_text_on`, `select_text_off` | Select text, whatever it was | `{"do":"run","command":"select_text_on"}` |
-| `run` `hide_keyboard` | the software keyboard goes and the terminal keeps the focus, as with its own hide key; `release_focus` takes the focus too | `{"do":"run","command":"hide_keyboard"}` |
+| `run` `hide_keyboard` | the software keyboard goes and the terminal keeps the focus, as with its own hide key, and stays away until a tap, also in the next gesture on that host; `release_focus` takes the focus too | `{"do":"run","command":"hide_keyboard"}` |
 | `run` `link_card` | the card of the practice address that was printed last; after a pick give it some 800 ms | `{"do":"run","command":"link_card","after_ms":800}` |
 | `run` `toggle_split_direction`, `close_search` | the entry of the … menu; the search panel goes | |
 | `fill` | a text in Find, the palette or the form of a host (`find`, `palette`, `form_host`, `form_name`, `form_ssh_options`), with the focus and the caret at its end. `@x1` is the address of the prepared host | `{"do":"fill","field":"find","text":"pre:"}` |
 | `select` | all of a printed text, as a pointer that was let go | `{"do":"select","host":"h1","text":"日本語 ABC"}` |
-| `call_back` | once yebisu is in the background iPadOS counts the time and shows a notification | `{"do":"call_back","after_ms":25000}` |
-| `stay_here` | in this gesture an address is recorded (`opened` with `accepted: false`) and not opened | `{"do":"stay_here"}` |
+| `call_back` | once yebisu is in the background iPadOS counts the time and shows a notification. Without the owner's permission for yebisu's notifications the act fails before he leaves | `{"do":"call_back","after_ms":25000}` |
+| `stay_here` | in this gesture an address, also of a forward, is recorded (`opened` with `accepted: false`) and not opened | `{"do":"stay_here"}` |
 
 All of it is recorded as the synthetic key `run` with its name, a filled text is no
-`commit`, and everything is undone with the gesture, when it is repeated, and by a new
-launch. The `asks` of a cycle name one control of the
+`commit`, and all but the hidden keyboard is undone with the gesture, when it is repeated,
+and by a new launch. In a chain `stay_here` and `call_back` hold for the gestures that name
+them in their own `prepare`. The `asks` of a cycle name one control of the
 settings after the other; what turns the page is `run settings:PAGE` in their `before`.
 
 `open` also lets a text input go on that the gesture before left paused, and closes an
@@ -605,7 +609,7 @@ app run, also during the 20 s grace; that has not been tried on an iPad.
 | `shell`, `print` | runs a line in the practice shell or prints a text, in front or in `pane` |
 | `agent` | an agent takes the state `idle`, `working`, `blocked` or `done`; a pane without one gets one |
 | `fault` | `slow_dial` holds every dial back (at most a minute), also over a `restart`, until the next `open` or the end of the session, which also let a dial go on that still waits. On Herdr 1, for the next command only: `snapshot_first` shows the change at once and sends only the reply after the `delay`, `burst` sends the snapshot, the reply and the next snapshot with its surface (the focus on the pane after) in one write, `ack_only` answers and changes nothing |
-| `let_go` | what `slow_dial` and `delay` hold back goes on, and nothing is held back any more. As a cue on the hand, such as the first letter typed under "Connecting…" |
+| `let_go` | what `slow_dial` and `delay` hold back goes on, and nothing is held back any more. As a cue on the hand, such as the first letter typed under "Connecting…". A `drop` refuses every dial until `restore`, so a link that is lost and comes back late is three cues of one moment: `drop`, `slow_dial`, `restore` |
 | `delay`, `refuse`, `drop`, `restore`, `restart`, `incompatible`, `report_keys`, `indent`, `focus_pane`, `popup` | as `crates/yebisu-check/src/catalog/act.rs` says |
 
 The two Herdrs have different commands, requests, arguments and receipts.
@@ -636,8 +640,8 @@ TEXT; a column is `left`, `centre` or `right`. The screen is cleared and the tex
 selected. With `"keep": true` the screen and the text to be selected stay, for marks
 beside it or other words over a row.
 
-`arrange` takes `names`: `{"s2": "プロ", "t1": "mikan", "p3": "mikan momo"}` (a pane
-has a name on Herdr 1 only). `cat` shows Option as a terminal does, `^[p`.
+`arrange` takes `names`: `{"s2": "プロ", "t1": "mikan", "p3": "mikan momo"}`, which count
+as given by a hand (a pane has a name on Herdr 1 only). `cat` shows Option as a terminal does, `^[p`.
 
 Faults besides those of an answer's order: `slow_dial` and, on Herdr 2, `hold_upload`
 hold a dial or the answer to the next image back for up to a minute, or until `let_go`;
@@ -694,8 +698,8 @@ output unused, loses its own link and no other.
 | Changed | Back |
 |---|---|
 | The practice host | with the next `open`, and at the end of the session, when its thread stops |
-| The app's tab, pane and zoom on a Herdr 2 host | with the next `open`: the host is then opened as for the first time |
-| Settings, command palette, Find, rename, search, the host sheets, the forward sheet, New space, the menus of a row, iPadOS's edit menu, the link card, Resize panes, Select text | with the next `open`, after a gesture with `run`, `fill` or `select`, and at the end |
+| The app's tab, pane, zoom and split direction on a Herdr 2 host | with the next `open`: the host is then opened as for the first time |
+| Settings, command palette, Find, rename, search, the host sheets, the forward sheet, New space, the menus of a row, iPadOS's edit menu, the link card, Resize panes, Select text, a selection | with the next `open`, after a gesture with `run`, `fill` or `select`, and at the end |
 | The focus that `release_focus` or the hand took from the terminal | with the next `open` |
 | A setting that a command of `run` changed | before the next gesture is arranged |
 | The tabs of a Herdr 2 practice host, which the app writes into its container like those of any other (`core-…-default.json`), and agents pinned on a practice host | at the end or a pause of the session, and at the next launch when the app was killed in the middle; the pins also with the next `open` |
@@ -815,6 +819,7 @@ stopped.
 | `results.json` | `build` (with the commits of herdr-uikit and of the Herdr fork), `session` (the start time in UTC), `started` (the same where the iPad is, with its offset), `catalog` (the session by its name in `index.json`), `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached") and `items` (an item that a gesture ahead names too has not passed yet) |
 | `old-key.pub` | the old app's public key, once the owner copied it. It stays in `target/` |
 | `key.pub` | this installation's own (`key_file`). It stays in `target/` |
+| `hosts.secret` | makes the mark of the saved hosts one that nobody can try out |
 | `host_log.json`, `host_keys` | added on the Mac by `host.sh log --into` ("The prepared host") |
 | `mac.json` | added on the Mac ("What the Mac settles") |
 | `owner/` | the owner's settings while the session changes them; removed when they are back, never collected. Half a copy counts as none: nothing is changed before the whole one is there |
@@ -957,12 +962,13 @@ and are not used.
 `just ipad-session-host` makes a throw-away host on the Mac (`scripts/device_check/host.sh
 prepare`), tells the iPad about it and starts yebisu anew; `just ipad-session-host-end`
 keeps what it received beside the newest collected session and takes all of it away. So
-collect the session first. The same script runs on Linux.
+collect the session first: one that never dialed the host is refused, and the host stays.
+The same script runs on Linux.
 
 - Two private sshds behind ports 4722 (`x1`, offers a Herdr 1) and 4723 (`x2`, a Herdr
   2), each with a host key and a home directory of its own below `/private/tmp/yb`. The
   programs are copies, and no command sees the owner's `~/.ssh`, his Herdr or its
-  sockets. It asks for no password: only the keys that were given may sign in, by
+  sockets: the runtime and the temporary directory are in the home too. It asks for no password: only the keys that were given may sign in, by
   default the newest `key.pub` and `old-key.pub` of the collected sessions.
 - A relay counts what comes in over each connection (`received.jsonl`: time, number,
   bytes). The shell of `x1` shows what is typed and writes every piece of it down with
