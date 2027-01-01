@@ -413,7 +413,7 @@ impl Smoke {
             }
             OverflowItem::CloseTab => self.run_action(Command::CloseTab),
             OverflowItem::Detach => {
-                self.detach_core_and_blur(window, cx);
+                self.detach_core_in(window, cx);
                 Ok(())
             }
             OverflowItem::NewTab => self.run_action(Command::Tab),

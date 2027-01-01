@@ -134,9 +134,10 @@ fn local(command: Command) -> bool {
 }
 // Shared command context, independent of whether a command needs an RPC.
 // Focus/scene and keyboard priority remain entry-point policy, not transport state.
+/// Whether the terminal's own commands may run at all. A host is not asked
+/// for: with none, lost or detached, the local ones still act.
 pub(crate) fn catalog_context_available(terminal: &TerminalView) -> bool {
     terminal.open
-        && (!terminal.core_mode || terminal.core.is_some())
         && terminal
             .live
             .surface

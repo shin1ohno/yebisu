@@ -314,6 +314,30 @@ fn the_apps_own_keys_work_after_every_cover_while_the_host_is_away(cx: &mut Test
     }
 }
 
+/// Detach leaves the app without a host as a lost link does: its own keys and
+/// menus act at once (docs/p7-actions.md), what is typed goes nowhere, and
+/// Reconnect gives the keys back to the terminal.
+#[gpui::test]
+fn the_apps_own_keys_work_after_detach(cx: &mut TestAppContext) {
+    for way in OWN_KEYS {
+        let case = format!("Detach, then {way}");
+        let mut rig = Rig::on(cx, true);
+        rig.click_on("shell-more");
+        rig.click_on("shell-overflow-item-Detach (keeps terminals running)");
+        rig.view.read_with(rig.cx, |this, _| {
+            assert!(!this.terminal.live.connected, "{case}: still connected");
+            assert!(this.terminal.core.is_none(), "{case}: a session is left");
+        });
+        assert_own_command(&mut rig, way, &case);
+        rig.cx.simulate_input("lost");
+        let _left = rig.host_returns();
+        rig.click_on("shell-more");
+        rig.click_on("shell-overflow-item-Reconnect");
+        let typed = rig.received_until_now().typed;
+        assert_eq!(typed, "", "{case}: kept for the next connection");
+    }
+}
+
 /// Records the app's requests for the terminal's keyboard from now on.
 fn keyboard_requests(rig: &mut Rig) -> impl Fn() -> usize + use<> {
     let (send, records) = sync_channel(1 << 16);
