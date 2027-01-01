@@ -394,10 +394,20 @@ class InstallFacts(unittest.TestCase):
         self.assertEqual((joined["install"]["exit"], joined["install"]["commit"]), (0, commit))
         self.assertTrue(joined["apps_now"]["old"])
 
-    @unittest.skipUnless(shutil.which("ssh-keygen"), "no ssh-keygen here")
     def test_the_old_key_has_the_fingerprint_that_ssh_keygen_prints(self):
+        """Without an ssh-keygen here, one that prints what OpenSSH's does."""
         key = self.root / "key"
-        subprocess.run(["ssh-keygen", "-q", "-t", "ecdsa", "-b", "256", "-N", "", "-C", "old app", "-f", str(key)], check=True)
+        if shutil.which("ssh-keygen"):
+            subprocess.run(["ssh-keygen", "-q", "-t", "ecdsa", "-b", "256", "-N", "", "-C", "old app", "-f", str(key)], check=True)
+        else:
+            (self.root / "key.pub").write_text("ecdsa-sha2-nistp256 AAAA old app\n")
+            tool = self.root / "ssh-keygen"
+            tool.write_text('#!/bin/sh\ngrep -q "^ecdsa" "$2" || exit 255\n'
+                            f"echo '256 SHA256:{'a' * 43} old app (ECDSA)'\n")
+            tool.chmod(0o755)
+            path = os.environ["PATH"]
+            os.environ["PATH"] = f"{self.root}{os.pathsep}{path}"
+            self.addCleanup(os.environ.__setitem__, "PATH", path)
         found = device_session.fingerprint(self.root / "key.pub")
         self.assertRegex(found, r"SHA256:[A-Za-z0-9+/]{43}\Z")
         (self.root / "bad.pub").write_text("no key\n")
