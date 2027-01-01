@@ -810,8 +810,20 @@ impl Ghost {
             .filter(|token| token.undone == Undone::Last && token.state != State::Void)
             .map(|token| token.spot)
             .collect();
+        // A letter that may be gone stays in the record while a Delete behind it
+        // is not settled: it can be what that took (`check_field`).
+        let erases = |token: &Token| token.what == What::Erase && token.state != State::Void;
+        let mut behind: Vec<_> = self
+            .tokens
+            .iter()
+            .filter(|one| erases(one))
+            .map(|one| one.spot)
+            .collect();
         let mut kept = Vec::new();
         for mut token in std::mem::take(&mut self.tokens) {
+            if erases(&token) {
+                behind.remove(0);
+            }
             let keep = match (token.what, token.state) {
                 _ if token.is_a_place() => taken.contains(&token.spot),
                 // Keys and pastes are either sent or in the input code; the
@@ -831,7 +843,7 @@ impl Ghost {
                     if token.asks && !there && !declined && token.state == State::Loose {
                         faults.push(Fault::Silent);
                     }
-                    there
+                    there || (!token.asks && behind.contains(&token.spot))
                 }
                 (What::Char(char), State::Open) => {
                     let held = way.held.contains(char) || (char == PASTED && !way.quiet);
