@@ -119,7 +119,7 @@ fn keep(generation: u64, change: impl FnOnce(&mut Slot)) {
 }
 
 /// A host that greets like this, for tests.
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) fn pretend(generation: u64, greeting: Greeting) {
     keep(generation, |slot| slot.greeting = Some(greeting));
 }
