@@ -284,7 +284,8 @@ impl Smoke {
                 // A wrapped address is shown whole: no row of the screen
                 // shows it so.
                 let joined = resolved.joined.then_some(resolved.url.as_str());
-                self.open_web_link(&resolved.url, joined, cx);
+                // Only Herdr 1 is asked, whose terminals are the host's own.
+                self.open_web_link(&resolved.url, joined, None, cx);
             }
             (Purpose::CommandOpen, Err(reason)) => self.refuse_link(&reason),
             (Purpose::CardPreview(token), resolved) => self.url_card_resolved(token, resolved),

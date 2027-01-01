@@ -68,6 +68,14 @@ fn a_moved_caret_begins_a_step_and_the_same_caret_does_not() -> Result<()> {
     e.select(0..0, false);
     typed(&mut e, "x")?;
     assert_eq!(back(&mut e), ["xabcd", "abcd", "abc", ""]);
+
+    // A run of deletions ends there too.
+    let mut e = Editor::with_text("abcd")?;
+    e.key(EditKey::Backspace, false);
+    e.key(EditKey::Left, false);
+    e.key(EditKey::Right, false);
+    e.key(EditKey::Backspace, false);
+    assert_eq!(back(&mut e), ["ab", "abc", "abcd"]);
     Ok(())
 }
 
@@ -364,6 +372,33 @@ fn a_message_that_may_be_sent_comes_back_as_one() -> Result<()> {
     }
     assert!(sheet.view().text.starts_with("a "));
     assert_eq!(maybe(&sheet), (false, false));
+    Ok(())
+}
+
+/// The old message is deleted, and the new one is a photo: it was never sent,
+/// whatever Undo and Redo find to do.
+#[test]
+fn a_photo_after_the_old_message_is_a_new_one() -> Result<()> {
+    let mut desk = Desk::default();
+    let mut sheet = desk.open(&key(), true)?;
+    insert(&mut sheet, "ship it");
+    sheet.update(Msg::Send);
+    let id = desk.send(&mut sheet, target(), 0)?.id;
+    assert!(matches!(desk.step(1, Some(&target())), Step::Paste(_)));
+    desk.report(id, 2, Report::Failed(SendFailure::MaybeSent));
+    desk.step(3, Some(&target()));
+    let mut sheet = desk.open(&key(), true)?;
+    sheet.update(Msg::SelectAll);
+    sheet.update(Msg::Key {
+        key: EditKey::Backspace,
+        extend: false,
+    });
+    sheet.update(Msg::AttachLoading(AttachmentId(9), "a.png".into()));
+    sheet.update(Msg::Redo);
+    assert_eq!(sheet.view().failure, None);
+    sheet.update(Msg::Undo);
+    assert_eq!(sheet.view().text, "ship it");
+    assert!(sheet.view().failure.is_some());
     Ok(())
 }
 

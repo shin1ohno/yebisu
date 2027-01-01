@@ -903,7 +903,9 @@ Watch the computer's window during every step: nothing there may change its size
 | KE7 | Key editor: type a label, then in turn Escape on a hardware keyboard, Cancel, a tap beside the sheet, another page | `This key is not saved.` under the title each time, above the keyboard; the same again or Discard goes on, Keep editing keeps the text |
 | KE8 | The same with nothing typed | It closes at once |
 | SW1 | … menu, Swipe for arrow keys, at a question of Claude Code: swipe up, down, and hold a swipe for two seconds; then tap, and touch and hold a word | One arrow for each swipe and a repeat while held, nothing scrolls or coasts; the tap raises the keyboard and the held finger selects, as before |
-| SW2 | Tap `Swipe: arrows ✕` in the status bar and swipe | It scrolls again; the mode is also off after a restart of the app |
+| SW2 | At a question again: a quick flick down and a tap on ⏎ in the status bar at once, also in the narrowest window (`Arrows ✕`) | The arrow and then Return: the tap is not lost, and ⏎ is whole on the screen |
+| SW3 | Hold a swipe, open Settings with ⌘, on a hardware keyboard, lift, close Settings | The arrow does not go on |
+| SW4 | Tap `Swipe: arrows ✕` in the status bar and swipe | It scrolls again; the mode is also off after a restart of the app |
 
 ## SH1-152
 

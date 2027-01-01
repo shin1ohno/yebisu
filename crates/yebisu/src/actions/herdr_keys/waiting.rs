@@ -60,7 +60,9 @@ impl Smoke {
                 .debug_selector(|| "prefix-pending".into())
                 .role(gpui::Role::Status)
                 .aria_label(label.clone())
-                .flex_none()
+                // It comes for a moment: the keys beside it stay where they are.
+                .min_w_0()
+                .truncate()
                 .px(px(metric::SMALL_INSET))
                 .rounded(radius::of(radius::CONTROL))
                 .bg(rgb(color::RAISED))

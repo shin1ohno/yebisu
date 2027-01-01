@@ -116,7 +116,7 @@ pub(crate) fn status_detail(model: &StatusBarModel, detail: &str) -> Option<Stri
     (!detail.is_empty() && !detail.eq_ignore_ascii_case(&model.state)).then_some(detail)
 }
 
-fn chip_width(label: &str) -> f32 {
+pub(super) fn chip_width(label: &str) -> f32 {
     label.chars().count() as f32 * CHIP_CHAR_WIDTH + CHIP_PADDING
 }
 
@@ -247,11 +247,30 @@ impl Smoke {
         let mods = self.mods_words(self.shell.frame.withdrawn);
         let layout = self.frame_layout(window);
         let software_keyboard = self.key_surface_now(window) != super::key_band::bar::Surface::None;
-        // The quick keys (below) are more use than the name of the button.
-        let named = layout.status_bar.width - always_shown_width(&model, mods.as_deref());
+        // The quick keys (below) are more use than a long chip for the swipes,
+        // and than the name of the button.
         let all_keys = key_rows::quick_width(&key_rows::quick_keys(f32::MAX, &[]));
+        let stay = always_shown_width(&model, mods.as_deref()) + STATUS_GAP + all_keys;
+        let short_chip = layout.status_bar.width - self.swipe_chip_room(false) < stay;
+        let bar_width = layout.status_bar.width - self.swipe_chip_room(short_chip);
+        let named = bar_width - always_shown_width(&model, mods.as_deref());
         model.compose_icon = model.show_compose && named - STATUS_GAP < all_keys;
-        let available_for_sidebar = layout.status_bar.width
+        // In the narrowest bars that chip and Enter have no room beside
+        // Shortcuts, which is Command palette in the … menu.
+        let shortcuts = chip_width(SHORTCUTS);
+        let enter = always_shown_width(&model, mods.as_deref()) - MIN_LINE_WIDTH - shortcuts
+            + SHORTCUTS_WIDTH
+            + STATUS_GAP
+            + key_rows::Quick::Enter.width();
+        let crowded = self.swipe_chip_room(short_chip) > 0.0
+            && bar_width < enter
+            && !self.quick_keys_now(f32::MAX, &[], window).is_empty();
+        let bar_width = if crowded {
+            bar_width + STATUS_GAP + shortcuts
+        } else {
+            bar_width
+        };
+        let available_for_sidebar = bar_width
             - BAR_PADDING
             - MIN_LINE_WIDTH
             - DOT_WIDTH
@@ -272,8 +291,7 @@ impl Smoke {
         }
         // Issue 1168: the keys for a finger while the keyboard is down. They
         // are more use then than the optional items, which give way.
-        let room =
-            layout.status_bar.width - always_shown_width(&model, mods.as_deref()) - STATUS_GAP;
+        let room = bar_width - always_shown_width(&model, mods.as_deref()) - STATUS_GAP;
         // The narrowest bars: Enter before half of the connection's name, and
         // with Compose beside it, before the whole name.
         let quick_keys = [0.0, MIN_LINE_WIDTH / 2.0, MIN_LINE_WIDTH]
@@ -287,7 +305,7 @@ impl Smoke {
             key_rows::quick_width(&quick_keys) + STATUS_GAP
         };
         let details = status_bar_details(
-            layout.status_bar.width - quick_width,
+            bar_width - quick_width,
             &model,
             mods.as_deref(),
             layout.m5.width,
@@ -381,7 +399,7 @@ impl Smoke {
                     )
                 })
                 .children(self.render_prefix_chip())
-                .children(self.render_swipe_chip(cx))
+                .children(self.render_swipe_chip(short_chip, cx))
                 .children(self.render_key_hint())
                 .when_some(detail.filter(|_| show_details), |bar, detail| {
                     bar.child(deferred(
@@ -451,7 +469,7 @@ impl Smoke {
                         .show_compose
                         .then(|| self.compose_button(model.compose_icon, cx)),
                 )
-                .when(!software_keyboard, |view| {
+                .when(!software_keyboard && !crowded, |view| {
                     view.child(
                         chip("shell-status-shortcuts", SHORTCUTS, Some(Icon::Keyboard))
                             .children(crate::qa_ax::mark(

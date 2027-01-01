@@ -104,6 +104,7 @@ fn review_14713472104_a_fold_and_unfold_keeps_the_link_and_the_size(cx: &mut Tes
     let mut sent = Vec::new();
     for (width, narrow) in [(1024., false), (340., true), (1024., false)] {
         cx.simulate_resize(size(px(width), px(834.)));
+        crate::terminal_view::settle::settled(cx);
         for _ in 0..5 {
             view.update(cx, |this, cx| {
                 this.poll_terminal(cx);

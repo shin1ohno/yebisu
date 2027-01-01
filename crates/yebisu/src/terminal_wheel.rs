@@ -44,10 +44,12 @@ impl Smoke {
                 let (moved, released) = (entity.clone(), entity.clone());
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     // An occluding sheet or popover in front takes the scroll.
-                    if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
-                        return;
-                    }
-                    let _ = entity.update(cx, |this, cx| this.terminal_wheel(event, window, cx));
+                    let here = hitbox.should_handle_scroll(window);
+                    let _ = entity.update(cx, |this, cx| match phase {
+                        DispatchPhase::Capture => this.end_covered_swipe(event, here, window, cx),
+                        DispatchPhase::Bubble if here => this.terminal_wheel(event, window, cx),
+                        DispatchPhase::Bubble => {}
+                    });
                 });
                 Smoke::follow_drag_outside(dragged, dragged_from, window);
                 // A dragged scroll thumb follows outside the terminal too.
@@ -84,7 +86,6 @@ impl Smoke {
         // A scroll outside an open link card closes it, then scrolls once.
         self.url_card_outside_scroll(cx);
         if self.swipe_for_arrows(event, window, cx) {
-            cx.stop_propagation();
             return;
         }
         if self.find.is_some()
