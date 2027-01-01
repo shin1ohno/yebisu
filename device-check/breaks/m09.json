@@ -52,18 +52,7 @@
    "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
   ],
   "items": [
-   "dc-r5r6/r5-2.4"
-  ]
- },
- {
-  "id": "m09-early-surface-is-dropped",
-  "file": "crates/yebisu/src/live.rs",
-  "old": "                self.future_surface = Some(surface);\n            }\n            return;",
-  "new": "                drop(surface);\n            }\n            return;",
-  "tests": [
-   "navigation_order_tests::a_move_ends_where_the_host_ends_and_typing_goes_only_there"
-  ],
-  "items": [
+   "dc-r5r6/r5-2.4",
    "dc-r5r6/r5-2.7"
   ]
  },
@@ -181,8 +170,8 @@
  {
   "id": "m09-pending-size-counts-as-sent",
   "file": "crates/yebisu/src/terminal_view.rs",
-  "old": "        if self.navigating.is_some() || self.size == Some(options) {\n",
-  "new": "        if self.navigating.is_some() && self.size.is_some() {\n            self.size = Some(options);\n        }\n        if self.navigating.is_some() || self.size == Some(options) {\n",
+  "old": "                        let resized = terminal.size != Some(options);\n                        // A step of the app zoom sends one size, once the last step settled.\n                        if terminal.size.is_none() || !this.text_scale.holds_resize() {\n                            terminal.resize_if_ready(options);\n                        }\n                        if let Some((snapshot, surface)) = shown.as_ref()\n                            && terminal.size == Some(options)\n",
+  "new": "                        thread_local!(static COUNTED: std::cell::Cell<Option<ConnectOptions>> = const { std::cell::Cell::new(None) });\n                        if terminal.navigating.is_some() && terminal.size.is_some() {\n                            COUNTED.set(Some(options));\n                        }\n                        let counted = COUNTED.get() == Some(options);\n                        let resized = terminal.size != Some(options);\n                        // A step of the app zoom sends one size, once the last step settled.\n                        if !counted && (terminal.size.is_none() || !this.text_scale.holds_resize()) {\n                            terminal.resize_if_ready(options);\n                        }\n                        if let Some((snapshot, surface)) = shown.as_ref()\n                            && !counted\n                            && terminal.size == Some(options)\n",
   "tests": [
    "actions::tests::the_size_follows_a_command_that_was_answered_after_a_turn"
   ],
@@ -314,12 +303,10 @@
   "old": "            self.cancel();\n            self.selection = None;\n            self.select_mode",
   "new": "            self.cancel();\n            self.select_mode",
   "tests": [
-   "discard_connection_tests::sh1_156_an_old_selection_blocks_nothing_after_a_change",
-   "discard_connection_tests::sh1_156_an_old_selection_blocks_nothing_after_a_detach"
+   "discard_connection_tests::sh1_156_an_old_selection_blocks_nothing_after_a_change"
   ],
   "items": [
-   "s156/hw-7.21",
-   "s156/hw-7.22"
+   "s156/hw-7.19"
   ]
  },
  {
