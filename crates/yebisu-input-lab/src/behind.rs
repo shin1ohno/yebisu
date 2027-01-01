@@ -20,16 +20,16 @@ pub(crate) fn is_sources(key: Key, cursor: Option<Spot>) -> bool {
 }
 
 impl<M: Machine> Sim<M> {
-    /// `key` goes down. Whether it is for the composition that the keys before
-    /// it wait for.
-    pub(crate) fn settle_behind(&mut self, key: Key) -> bool {
+    /// `key` goes down. The letters it is for, if it is for the composition
+    /// that the keys before it wait for.
+    pub(crate) fn settle_behind(&mut self, key: Key) -> Option<String> {
         let letters = std::mem::take(&mut self.uikit.behind);
         if letters.is_empty() {
-            return false;
+            return None;
         }
         if is_sources(key, self.place_to_be()) && !self.latched {
             self.uikit.behind = letters;
-            return false;
+            return None;
         }
         let edits = matches!(key, Key::Return | Key::Escape | Key::Delete);
         if !edits || self.latched {
@@ -38,7 +38,7 @@ impl<M: Machine> Sim<M> {
                     self.uikit.ended.push(char);
                 }
             }
-            return false;
+            return None;
         }
         let letter = |what| matches!(what, What::Char(char) if letters.contains(char));
         let mut tokens = self.ghost.tokens.iter();
@@ -52,6 +52,6 @@ impl<M: Machine> Sim<M> {
         self.ghost
             .due
             .retain(|due| !matches!(due.did, Did::Focus(..)));
-        true
+        Some(letters)
     }
 }

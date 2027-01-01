@@ -240,8 +240,15 @@ impl<M: Machine> Sim<M> {
                 self.ghost.loosen(&self.uikit.holds());
             }
         }
+        // Behind a shortcut that waits it belongs to where that leads.
+        let to_be = self.place_to_be();
         for down in &mut self.uikit.down {
-            down.spot = cursor.filter(|_| stays(down.spot));
+            let ahead = to_be != cursor && down.spot == to_be;
+            down.spot = if ahead {
+                to_be
+            } else {
+                cursor.filter(|_| stays(down.spot))
+            };
         }
         let fields = self.fields();
         let mut held = self.input.holds();

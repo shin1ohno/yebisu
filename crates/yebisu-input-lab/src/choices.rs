@@ -105,6 +105,10 @@ impl<M: Machine> Sim<M> {
                 )
             });
         }
+        if self.ghost.due.len() > 1 {
+            // Two that wait behind each other are searched.
+            steps.retain(|step| !matches!(step, Step::Press(Key::Open(_))));
+        }
         if self.uikit.told_early {
             // What the host says comes over the main queue as well, behind
             // the block.

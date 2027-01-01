@@ -86,8 +86,17 @@ impl<M: Machine> Sim<M> {
         } else {
             String::new()
         };
-        let left = self.composition_left(cursor);
-        let coming = if for_it { left.clone() } else { coming };
+        let for_it = for_it.filter(|letters| self.ghost.waits_for(letters));
+        let mut left = self.composition_left(cursor);
+        if let Some(letters) = for_it.as_ref().filter(|_| left.is_empty()) {
+            // UIKit has none of it any more once first responder was lost.
+            left.clone_from(letters);
+        }
+        let coming = if for_it.is_some() {
+            left.clone()
+        } else {
+            coming
+        };
         // A Delete that is on its way ends the composition as well. What is
         // pressed behind it waits for that and is no key of the input source.
         let app_marked = marked && !(composes && left.is_empty());
@@ -247,7 +256,7 @@ impl<M: Machine> Sim<M> {
             Key::Escape => self.expect_key("escape", cursor, control),
             Key::Delete => {
                 self.expect_delete(cursor, control);
-                if for_it {
+                if for_it.is_some() {
                     // UIKit does not hear of it.
                     self.uikit.ended.extend(left.chars().next_back());
                 }
@@ -336,8 +345,7 @@ impl<M: Machine> Sim<M> {
             key,
             char,
             route,
-            // For a surface that is still to open it does not repeat.
-            spot: cursor.filter(|_| !chorded && cursor == self.app.cursor()),
+            spot: cursor.filter(|_| !chorded),
             control,
             accented,
         });
