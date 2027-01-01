@@ -1,10 +1,13 @@
 """deck-check.py and deck_oracle.py: the nights they make, and that each wrong answer fails the run."""
+import contextlib
 import copy
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
 import unittest
+import unittest.mock
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location('deck_check', HERE / 'deck-check.py')
@@ -81,6 +84,13 @@ class AnswerTests(unittest.TestCase):
         self.assertTrue(self.judge(wanted=[self.MEANT[0], {**self.MEANT[1], 'version': 2}]))
         self.assertTrue(self.judge(wanted=[self.MEANT[0], {**self.MEANT[1], 'options': [[1]]}]))
         self.assertTrue(self.judge(wanted=self.MEANT[:1]))
+
+    def test_a_run_without_a_test_is_judged_by_what_was_drawn(self):
+        self.assertEqual(ORACLE.judge_answers(numbered(self.LINES), None), [])
+        self.assertEqual(ORACLE.judge_answers(numbered(self.LINES[:3]), None), ['no answer arrived'])
+        wrong = copy.deepcopy(numbered(self.LINES))
+        wrong[9].update(shown_digest='other')
+        self.assertTrue(ORACLE.judge_answers(wrong, None))
 
     def test_words_that_were_not_sent_are_caught(self):
         lines = [front(FIRST), down(FIRST, 'text'), result(FIRST, 'text'), answer(FIRST, choice='tell')]
@@ -172,9 +182,43 @@ class NightTests(unittest.TestCase):
         self.assertLess(max(entry['value']['card']['created_ms'] for entry in NIGHT['slots']), NOW - 1_000_000_000, 'the file is untouched')
 
 
+class KeyTests(unittest.TestCase):
+    """deck_keys.answer against a deck that is only its lines."""
+
+    def answer(self, replies):
+        """Presses on a deck where each key adds `replies[key]`, one list for each time it is pressed."""
+        lines, pressed = [front(FIRST)], []
+
+        def press(name):
+            pressed.append(name)
+            lines.extend(replies[name].pop(0))
+
+        deck = CHECK.deck_keys.Deck('unused')
+        deck.lines = lambda: numbered(lines)
+        with unittest.mock.patch.object(CHECK.deck_keys.time, 'sleep'), contextlib.redirect_stdout(io.StringIO()):
+            used = CHECK.deck_keys.answer(deck, press)
+        self.assertEqual(used, pressed)
+        return used
+
+    KEY = {'kind': 'key', 'key': 'enter'}
+
+    def test_return_alone_answers_where_one_step_is_enough(self):
+        self.assertEqual(self.answer({'return': [[self.KEY, down(FIRST), result(FIRST), front(SECOND)]]}), ['return'])
+
+    def test_the_number_comes_first_where_it_takes_two_steps(self):
+        refused, armed = result(FIRST, came='two_steps'), result(FIRST, came='armed')
+        self.assertEqual(self.answer({'return': [[self.KEY, refused], [self.KEY, result(FIRST)]], '1': [[self.KEY, armed]]}),
+                         ['return', '1', 'return'])
+
+    def test_a_key_that_never_comes_is_named(self):
+        with unittest.mock.patch.object(CHECK.deck_keys.time, 'monotonic', side_effect=range(100)):
+            with self.assertRaisesRegex(CHECK.deck_keys.NoKeys, 'return never reached the deck'):
+                self.answer({'return': [[]]})
+
+
 class DriverTests(unittest.TestCase):
     def test_every_test_and_picture_of_the_swift_file_is_run_and_judged(self):
-        run = {test for _, tests in CHECK.DEVICES.values() for test in tests} | {test for tests in CHECK.PROBES.values() for test in tests}
+        run = {test for _, tests in CHECK.DEVICES.values() for test in tests}
         self.assertEqual(run, set(re.findall(r'func (test\w+)\(', SWIFT)))
         for name in {log for _, tests in CHECK.DEVICES.values() for log in tests.values() if not log.startswith('shots-')}:
             self.assertIn(f'launch("{name}"', SWIFT)

@@ -3,7 +3,7 @@
 
 Builds the XCTest bundle first (a mistake there shows in minutes), then the Simulator app, and for each
 device of DEVICES makes a Simulator of its own, runs that device's DeckQA tests on it, stops the app and
-only then reads what it wrote. deck_oracle.py judges the lines: every answer went to the question and
+only then reads what it wrote. One of them is played once more with this Mac's own keys. deck_oracle.py judges the lines: every answer went to the question and
 version that was drawn when it was pressed, arrived once and as the test meant it; and a card replaced
 under a resting finger got none. Writes into --out: shots/<device>-<orientation>-<state>.png, for each
 device the xcodebuild log, the result bundle and the app's lines, and summary.json. Deletes only the
@@ -24,6 +24,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import crash_reports  # noqa: E402
+import deck_keys  # noqa: E402
 import deck_oracle  # noqa: E402
 import resend_budget  # noqa: E402
 import sim_ready  # noqa: E402
@@ -42,8 +43,8 @@ DEVICES = {
         'testDeckShotsLandscape': 'shots-landscape', 'testDeckShotsPortrait': 'shots-portrait',
         'testDeckShotsCompact': 'shots-compact', 'testDeckNightKeys': 'night-keys'}),
 }
-# Run and kept, never judged.
-PROBES = {'ipad-small': ('testDeckKeyProbe',)}
+# The device whose night is played once more with the keys of this Mac (deck_keys.py).
+KEYS = 'ipad-small'
 SHOWN = ('DECK ', 'QA-RESEND', 'QAAX touch-ready', 'Test Case', 'Test case', '** ')
 
 
@@ -121,6 +122,25 @@ def judge(label, output, directory, names):
     return verdicts
 
 
+def play_keys(device, documents, directory):
+    """The problems of the night that is answered with this Mac's keys."""
+    try:
+        taken = deck_keys.night(device, BUNDLE_ID, documents)
+        print(f'DECK KEYS answered {len(taken)} cards', flush=True)
+        problems = []
+    except (deck_keys.NoKeys, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+        problems = [f'{type(error).__name__}: {error}']
+    subprocess.run(['xcrun', 'simctl', 'io', device, 'screenshot', str(directory / 'keys.png')], text=True, capture_output=True)
+    subprocess.run(['xcrun', 'simctl', 'terminate', device, BUNDLE_ID], text=True, capture_output=True)
+    try:
+        lines = deck_oracle.read_lines((documents / deck_keys.LOG).read_text())
+    except (OSError, ValueError) as error:
+        return [*problems, f'the lines of the app: {error!r}']
+    if not any(line['kind'] == 'key' and line['key'] == 'enter' for line in lines):
+        problems.append('no Return reached the deck')
+    return problems + deck_oracle.judge_answers(lines, None)
+
+
 def check(label, app, derived, out):
     """Runs one device's tests on a Simulator of its own and judges them."""
     listing = subprocess.check_output(['xcrun', 'simctl', 'list', '--json', 'devices', 'available'], text=True)
@@ -131,7 +151,7 @@ def check(label, app, derived, out):
     device = subprocess.check_output(['xcrun', 'simctl', 'create', f'yebisu deck {label}', device_type, runtime], text=True).strip()
     print(f'DECK simulator={device} {name} {runtime}', flush=True)
     started = time.time()
-    output, names = '', set()
+    output, names, keys = '', set(), None
     try:
         run('bash', '-c', 'source scripts/ios/lib.sh; ios_sim_boot "$1"', 'boot', device, cwd=ROOT)
         run('xcrun', 'simctl', 'install', device, app)
@@ -140,7 +160,7 @@ def check(label, app, derived, out):
         command = ['xcodebuild', 'test-without-building', '-project', str(SPEC / 'SmokeOracle.xcodeproj'), '-scheme', 'SmokeOracle',
                    '-destination', 'id=' + device, '-derivedDataPath', str(derived), '-resultBundlePath', str(result),
                    '-test-timeouts-enabled', 'YES', 'CODE_SIGNING_ALLOWED=NO']
-        command += [f'-only-testing:SmokeOracle/DeckQA/{test}' for test in (*DEVICES[label][1], *PROBES.get(label, ()))]
+        command += [f'-only-testing:SmokeOracle/DeckQA/{test}' for test in DEVICES[label][1]]
         environment = {**os.environ, 'TEST_RUNNER_DECK_NIGHTS': str(out / 'nights')}
         tested = sim_ready.run_test(command, lambda: subprocess.run(command, text=True, capture_output=True, env=environment))
         output = tested.stdout
@@ -151,7 +171,10 @@ def check(label, app, derived, out):
         # The app is stopped before its lines are read.
         subprocess.run(['xcrun', 'simctl', 'terminate', device, BUNDLE_ID], text=True, capture_output=True)
         container = subprocess.check_output(['xcrun', 'simctl', 'get_app_container', device, BUNDLE_ID, 'data'], text=True).strip()
-        for path in [*(Path(container) / 'Documents').glob('deck-*.jsonl'), Path(container) / 'Documents/app-stderr.log']:
+        documents = Path(container) / 'Documents'
+        if label == KEYS:
+            keys = play_keys(device, documents, directory)
+        for path in [*documents.glob('deck-*.jsonl'), documents / 'app-stderr.log']:
             if path.is_file():
                 shutil.copyfile(path, directory / path.name)
         names = attachments(result, (out / 'shots', label))
@@ -161,8 +184,10 @@ def check(label, app, derived, out):
         shutdown = subprocess.run(['xcrun', 'simctl', 'shutdown', device], check=False)
         subprocess.run(['xcrun', 'simctl', 'delete', device], check=True)
         print(f'DECK cleanup simulator={device} shutdown_exit={shutdown.returncode} deleted', flush=True)
-    return {'device': name, 'runtime': runtime, 'seconds': round(time.time() - started),
-            'pictures': sorted(names), 'tests': judge(label, output, directory, names)}
+    tests = judge(label, output, directory, names)
+    if keys is not None:
+        tests['the keys of this Mac'] = keys
+    return {'device': name, 'runtime': runtime, 'seconds': round(time.time() - started), 'pictures': sorted(names), 'tests': tests}
 
 
 def main():
