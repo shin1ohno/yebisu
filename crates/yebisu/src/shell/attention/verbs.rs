@@ -27,7 +27,7 @@ const SCOPE_ROWS: usize = 2;
 /// The line of a word, and between an answer for once and one that lasts:
 /// a finger that misses the one must not land on the other.
 const WORD_LINE: f32 = 18.;
-const APART: f32 = metric::GAP;
+pub(super) const APART: f32 = metric::GAP;
 
 /// The word on an answer's button, and what the word leaves out.
 pub(in crate::shell) type Words = (String, String);
@@ -146,7 +146,8 @@ impl Smoke {
         design: &Design,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (button, lit) = self.answer_button(card, index, design, cx);
+        let choice = &card.choices()[index];
+        let (button, lit) = self.answer_button(card, choice, design, cx);
         let ink = if lit { color::MUTED } else { color::DISABLED };
         button
             .min_h(px(height(design)))

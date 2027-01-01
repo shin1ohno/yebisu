@@ -10,7 +10,7 @@ use super::{
     dialog::{Dialog, Layout, Lines, find},
     rows::{self, Written, columns, mend, squashed},
 };
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 /// Lines of the screen kept above the choices: more than any terminal has.
 const LINES: usize = 200;
@@ -98,6 +98,11 @@ pub(crate) struct Ask {
     pub(super) input: Option<usize>,
     /// What its command may do that cannot be taken back.
     pub(crate) risk: Option<super::Risk>,
+    /// What it has in common with the same question of another agent, if an
+    /// answer may be for both.
+    pub(crate) together: Option<Arc<super::Together>>,
+    /// Where its program runs, as its host tells.
+    pub(crate) folder: Option<String>,
     /// The width of its terminal.
     pub(crate) columns: usize,
 }
@@ -231,7 +236,7 @@ impl Ask {
         rows::write(&self.lines, &indents, (range, &self.about(), &self.gaps))
     }
 
-    fn written(&self, from: usize) -> Written {
+    pub(super) fn written(&self, from: usize) -> Written {
         Written {
             rows: self.rows(from..self.lines.len()),
             width: self.columns,
@@ -770,11 +775,13 @@ pub(crate) fn parse(screen: &[String], columns: usize) -> Ask {
         let mut ask = above(&rows, screen, rows.len(), false);
         (ask.choices, ask.columns) = (choices, columns);
         ask.risk = ask.find_risk();
+        ask.together = ask.find_together().map(Arc::new);
         return ask;
     };
     let mut ask = above(&rows, screen, end, true);
     (ask.choices, ask.columns) = (choices, columns);
     ask.hidden |= rows[end..].iter().any(hides);
     ask.risk = ask.find_risk();
+    ask.together = ask.find_together().map(Arc::new);
     ask
 }

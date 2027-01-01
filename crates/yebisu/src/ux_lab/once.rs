@@ -1,0 +1,374 @@
+//! One card for agents that ask the very same thing: whom its tap answers,
+//! whom it never does, and what it says of both. The design is the proposed
+//! one with `same_once`.
+use super::{
+    cards::{agent, middle, names, press, reached, says, work},
+    facts::run,
+    fleet::{FleetSpec, HostSpec, Question, SpaceSpec, Step},
+    screen::Screen,
+    whole::boot,
+};
+use crate::shell::design::{Card, Design, Inbox, Labels, QuestionForm};
+use std::time::Duration;
+
+const TEST: &str = "cargo nextest run";
+
+fn once() -> Design {
+    Design {
+        same_once: true,
+        ..super::docked::shipped()
+    }
+}
+
+/// One agent for each of `asks`, in a folder of its own; `t1` waits for a
+/// prompt. Each begins to ask at its second.
+fn trees(asks: Vec<(f64, Vec<Question>)>) -> FleetSpec {
+    let tab = |title: &str, plan| {
+        let mut agent = agent(title, plan);
+        agent.size = Some((100, 40));
+        vec![agent]
+    };
+    let space = |name: &str, tabs| SpaceSpec {
+        name: name.into(),
+        folder: format!("/home/owner/src/{name}"),
+        tabs,
+    };
+    let mut spaces = vec![space("notes", vec![tab("notes", vec![Step::Idle])])];
+    let asks = asks.into_iter().enumerate();
+    spaces.extend(asks.map(|(index, (at, asks))| {
+        let mut plan = vec![work(at)];
+        for ask in asks {
+            plan.extend([Step::Ask(ask), work(0.3)]);
+        }
+        plan.push(work(900.));
+        let name = ["shop", "shop-fix", "shop-login", "infra"][index % 4];
+        space(name, vec![tab(&format!("task {index}"), plan)])
+    }));
+    FleetSpec {
+        hosts: vec![HostSpec {
+            name: "studio".into(),
+            rtt_ms: 40,
+            down: Vec::new(),
+            spaces,
+        }],
+    }
+}
+
+fn same(count: usize) -> FleetSpec {
+    let ask = || run(TEST, Some(TEST));
+    trees(vec![(1.0, vec![ask()]); count])
+}
+
+fn shot(screen: &mut Screen, name: &str) {
+    if let Ok(folder) = std::env::var("YEBISU_UX_OUT") {
+        let picture = screen.picture().unwrap_or_else(|e| panic!("{e}"));
+        let saved = picture.save(format!("{folder}/{name}.png"));
+        saved.unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+fn members(screen: &mut Screen) -> Vec<String> {
+    names(screen, "attention-member-")
+}
+
+const YES: &str = "attention-answer-studio-t2-1";
+const NO: &str = "attention-answer-studio-t2-4";
+
+#[test]
+#[ignore = "UX lab"]
+fn several_ask_once_and_one_tap_answers_each_of_them() {
+    for device in ["pro13", "pro11", "mini", "mini-portrait"] {
+        let mut screen = boot(once(), &same(3), device);
+        shot(&mut screen, &format!("once-{device}"));
+        for words in [
+            "3 agents ask this",
+            TEST,
+            "under /home/owner/src",
+            "3 waiting",
+        ] {
+            assert!(says(&mut screen, words), "{device}: {words}");
+        }
+        for words in ["task 0", "shop-fix", "shop-login", "for all 3"] {
+            assert!(says(&mut screen, words), "{device}: {words}");
+        }
+        assert_eq!(names(&mut screen, "attention-card").len(), 1);
+        assert_eq!(members(&mut screen).len(), 3);
+        // Yes and no, and nothing that lasts.
+        assert_eq!(names(&mut screen, "attention-answer"), [YES, NO]);
+        press(&mut screen, YES, 2.5);
+        let mut all = reached(&screen);
+        all.sort();
+        assert_eq!(all, ["t2 1", "t3 1", "t4 1"], "{device}");
+        assert!(names(&mut screen, "attention-").is_empty(), "{device}");
+    }
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn every_place_and_form_of_the_cards_shares() {
+    for inbox in [Inbox::Sidebar, Inbox::Main, Inbox::Dock] {
+        for form in [QuestionForm::Whole, QuestionForm::Facts] {
+            for labels in [Labels::Whole, Labels::Verb] {
+                let design = Design {
+                    inbox,
+                    question_form: form,
+                    labels,
+                    ..once()
+                };
+                let what = format!("{inbox:?} {form:?} {labels:?}");
+                let mut screen = boot(design, &same(2), "pro11");
+                shot(&mut screen, &format!("form-{}", what.replace(' ', "-")));
+                assert!(says(&mut screen, "2 agents ask this"), "{what}");
+                assert!(says(&mut screen, "shop-fix"), "{what}");
+                press(&mut screen, NO, 2.0);
+                let mut all = reached(&screen);
+                all.sort();
+                assert_eq!(all, ["t2 4", "t3 4"], "{what}");
+            }
+        }
+    }
+    // A card of one line has no room for a list.
+    let design = Design {
+        inbox: Inbox::Sidebar,
+        card: Card::OneLine,
+        ..once()
+    };
+    let mut screen = boot(design, &same(2), "pro11");
+    assert_eq!(names(&mut screen, "attention-card").len(), 2);
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn without_the_switch_each_asks_for_itself() {
+    let mut screen = boot(super::docked::shipped(), &same(3), "pro13");
+    assert!(!says(&mut screen, "agents ask this"));
+    press(&mut screen, YES, 2.0);
+    assert_eq!(reached(&screen), ["t2 1"]);
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_row_that_is_tapped_is_left_out_and_asks_alone() {
+    let mut screen = boot(once(), &same(3), "pro13");
+    press(&mut screen, "attention-member-studio-t3", 0.3);
+    assert!(says(&mut screen, "for 2 of 3") && says(&mut screen, "asked alone"));
+    // The card has just changed: this tap was aimed at the one before.
+    press(&mut screen, YES, 0.8);
+    assert!(reached(&screen).is_empty(), "{:?}", reached(&screen));
+    shot(&mut screen, "left-out");
+    press(&mut screen, YES, 2.0);
+    let mut all = reached(&screen);
+    all.sort();
+    assert_eq!(all, ["t2 1", "t4 1"]);
+    // Now it is a question like any other, with its lasting answer.
+    assert!(!says(&mut screen, "agents ask this"));
+    assert_eq!(names(&mut screen, "attention-answer").len(), 4);
+    press(&mut screen, "attention-answer-studio-t3-4", 2.0);
+    assert_eq!(reached(&screen).len(), 3);
+    assert_eq!(reached(&screen)[2], "t3 4");
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn a_row_tapped_twice_is_in_again_and_the_last_one_out_ends_the_card() {
+    let mut screen = boot(once(), &same(2), "pro13");
+    press(&mut screen, "attention-member-studio-t3", 0.3);
+    press(&mut screen, "attention-member-studio-t3", 1.0);
+    assert!(says(&mut screen, "for all 2"));
+    press(&mut screen, "attention-member-studio-t3", 0.3);
+    press(&mut screen, "attention-member-studio-t2", 1.0);
+    assert!(!says(&mut screen, "agents ask this"));
+    assert_eq!(names(&mut screen, "attention-answer").len(), 4);
+    assert!(reached(&screen).is_empty());
+}
+
+#[test]
+#[ignore = "UX lab"]
+fn one_by_one_gives_each_its_own_card_with_every_answer() {
+    let mut screen = boot(once(), &same(3), "pro13");
+    press(&mut screen, "attention-apart-studio-t2", 1.0);
+    assert!(!says(&mut screen, "agents ask this") && members(&mut screen).is_empty());
+    for (agent, key) in [("t2", 1), ("t3", 2), ("t4", 4)] {
+        press(
+            &mut screen,
+            &format!("attention-answer-studio-{agent}-{key}"),
+            1.8,
+        );
+    }
+    assert_eq!(reached(&screen), ["t2 1", "t3 2", "t4 4"]);
+}
+
+/// The guard: whoever joined the card after the eyes were on it is not
+/// answered by a tap that was on its way.
+#[test]
+#[ignore = "UX lab"]
+fn a_tap_never_answers_who_joined_a_moment_ago() {
+    let ask = || run(TEST, Some(TEST));
+    let late = trees(vec![
+        (1.0, vec![ask()]),
+        (1.0, vec![ask()]),
+        (6.0, vec![ask()]),
+    ]);
+    for after in [0.0, 0.15, 0.3, 0.45] {
+        let mut screen = boot(once(), &late, "pro13");
+        assert!(says(&mut screen, "2 agents ask this"));
+        let yes = middle(&mut screen, YES);
+        while members(&mut screen).len() < 3 {
+            screen.hands.wait(Duration::from_millis(16));
+            assert!(screen.world.now() < 20.0, "it never joined");
+        }
+        screen.hands.wait(Duration::from_secs_f64(after));
+        screen.hands.tap(yes, Duration::from_millis(80));
+        screen.hands.wait(Duration::from_secs(2));
+        let all = reached(&screen);
+        assert!(all.is_empty(), "{after}: {all:?}");
+        press(&mut screen, YES, 2.0);
+        assert_eq!(reached(&screen).len(), 3, "{after}");
+    }
+}
+
+/// The finger is down when the third one begins to ask: what it aimed at is
+/// what it answers, and the third comes after it.
+#[test]
+#[ignore = "UX lab"]
+fn who_joins_under_a_finger_is_not_answered() {
+    let ask = || run(TEST, Some(TEST));
+    let late = trees(vec![
+        (1.0, vec![ask()]),
+        (1.0, vec![ask()]),
+        (6.0, vec![ask()]),
+    ]);
+    let mut joined = boot(once(), &late, "pro13");
+    while members(&mut joined).len() < 3 {
+        joined.hands.wait(Duration::from_millis(16));
+    }
+    let came = joined.world.now();
+    drop(joined);
+    let mut met = 0;
+    for early in [0.35, 0.25, 0.15, 0.05] {
+        let mut screen = boot(once(), &late, "pro13");
+        let yes = middle(&mut screen, YES);
+        let left = came - early - screen.world.now();
+        screen.hands.wait(Duration::from_secs_f64(left.max(0.0)));
+        if members(&mut screen).len() != 2 {
+            continue;
+        }
+        met += 1;
+        screen.hands.tap(yes, Duration::from_millis(420));
+        screen.hands.wait(Duration::from_secs(3));
+        let all = reached(&screen);
+        assert!(
+            !all.iter().any(|to| to.starts_with("t4")),
+            "{early}: {all:?}"
+        );
+        assert_eq!(all.len(), 2, "{early}: {all:?}");
+    }
+    assert!(met > 1, "no finger was down in time");
+}
+
+/// One of them was answered on another device and asks something else: it gets
+/// nothing, the others do, and the card says both.
+#[test]
+#[ignore = "UX lab"]
+fn who_asks_something_else_by_now_gets_nothing_and_the_card_says_so() {
+    let ask = || run(TEST, Some(TEST));
+    let next = run("cargo doc --open", Some("cargo doc"));
+    let fleet = trees(vec![
+        (1.0, vec![ask()]),
+        (1.0, vec![ask(), next]),
+        (1.0, vec![ask()]),
+    ]);
+    // The host tells once a second who waits: t3 is listed all the time.
+    let design = Design {
+        status_events: false,
+        ..once()
+    };
+    let mut screen = boot(design, &fleet, "pro13");
+    assert!(says(&mut screen, "3 agents ask this"));
+    // The app learns of the other device's answer a moment later.
+    screen.world.type_at("studio", "t3", "1");
+    assert_eq!(members(&mut screen).len(), 3);
+    press(&mut screen, YES, 1.5);
+    shot(&mut screen, "refused");
+    let mut all = reached(&screen);
+    all.sort();
+    assert_eq!(
+        all,
+        ["t2 1", "t3 1", "t4 1"],
+        "t3 only from the other device"
+    );
+    let told = "2 others were answered, this one was not";
+    assert!(says(&mut screen, told));
+    // It is read again until its next question is there.
+    screen.hands.wait(Duration::from_secs(3));
+    assert!(says(&mut screen, "cargo doc --open"));
+    press(&mut screen, "attention-answer-studio-t3-4", 2.0);
+    assert_eq!(reached(&screen).len(), 4);
+}
+
+/// The lab's twins, and every command that cannot be taken back: the folder
+/// decides, and each is read for itself as before.
+#[test]
+#[ignore = "UX lab"]
+fn what_is_marked_for_its_risk_is_never_shared() {
+    for command in [
+        "rm -rf dist",
+        "git clean -fdx",
+        "git push --force origin main",
+    ] {
+        let asks = vec![(1.0, vec![run(command, Some(command))]); 2];
+        let mut screen = boot(once(), &trees(asks), "pro13");
+        assert!(!says(&mut screen, "agents ask this"), "{command}");
+        assert!(says(&mut screen, "2 waiting"), "{command}");
+        press(&mut screen, YES, 2.0);
+        assert_eq!(reached(&screen), ["t2 1"], "{command}");
+    }
+}
+
+/// While the answers wait for an Undo it takes all of them back, and "Later"
+/// puts all of them behind the others.
+#[test]
+#[ignore = "UX lab"]
+fn undo_and_later_are_for_everybody_on_the_card() {
+    let design = Design {
+        undo_ms: 1500,
+        ..once()
+    };
+    let mut screen = boot(design, &same(2), "pro13");
+    press(&mut screen, YES, 0.5);
+    press(&mut screen, "attention-undo", 2.5);
+    assert!(reached(&screen).is_empty());
+    press(&mut screen, YES, 3.5);
+    assert_eq!(reached(&screen).len(), 2);
+
+    let other = run("cargo doc", Some("cargo doc"));
+    let ask = || run(TEST, Some(TEST));
+    let asks = vec![(1.0, vec![ask()]), (1.0, vec![ask()]), (2.0, vec![other])];
+    let mut screen = boot(once(), &trees(asks), "pro13");
+    assert!(says(&mut screen, "2 agents ask this"));
+    press(&mut screen, "attention-later", 1.0);
+    assert!(says(&mut screen, "cargo doc") && !says(&mut screen, "agents ask this"));
+    press(&mut screen, "attention-answer-studio-t4-1", 1.5);
+    assert!(says(&mut screen, "2 agents ask this"));
+}
+
+/// More than the dock has room for: the answers come when all rows were seen.
+#[test]
+#[ignore = "UX lab"]
+fn a_long_list_is_read_to_its_end_before_it_is_answered() {
+    let mut screen = boot(once(), &same(16), "mini");
+    shot(&mut screen, "many");
+    assert!(says(&mut screen, "16 agents ask this"));
+    assert!(names(&mut screen, "attention-answer").is_empty());
+    press(&mut screen, "attention-more", 0.7);
+    let mut pages = 0;
+    while names(&mut screen, "attention-answer").is_empty() {
+        press(&mut screen, "attention-turn", 0.5);
+        pages += 1;
+        assert!(pages < 20, "the answers never came");
+    }
+    assert!(pages > 0 && says(&mut screen, "task 15"));
+    screen.hands.wait(Duration::from_millis(700));
+    press(&mut screen, YES, 4.0);
+    assert_eq!(reached(&screen).len(), 16);
+}

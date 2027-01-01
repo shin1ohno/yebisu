@@ -21,6 +21,8 @@ mod hands;
 mod host;
 mod mind;
 #[cfg(not(ux_lab_plain))]
+mod once;
+#[cfg(not(ux_lab_plain))]
 mod pane_tests;
 #[allow(dead_code)]
 mod person;

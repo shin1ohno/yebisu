@@ -219,6 +219,9 @@ pub(crate) struct Design {
     /// An agent opened from a list shows its whole tab with its pane focused,
     /// not that pane alone.
     pub(crate) whole_tab: bool,
+    /// Agents that ask the very same thing share a card, and one tap answers
+    /// those it lists (`attention/together.rs`).
+    pub(crate) same_once: bool,
     /// The card of a link in a terminal stays while its pane shows that link,
     /// and not only until any pane changes (`terminal_links/steady.rs`).
     pub(crate) steady_link: bool,
@@ -296,6 +299,7 @@ impl Default for Design {
             alert: Alert::None,
             status_events: false,
             whole_tab: false,
+            same_once: false,
             steady_link: false,
             by_need: false,
             host_list: HostList::Full,

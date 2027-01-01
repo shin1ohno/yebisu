@@ -120,6 +120,7 @@ impl Smoke {
         }
         let cards = self.listed_cards();
         let count = open(&cards);
+        let cards = self.share(cards);
         let cards = self.draw_cards(&cards, SIDEBAR_WIDTH - 2. * metric::INLINE_GAP, cx);
         if cards.is_empty() {
             return None;
@@ -177,6 +178,7 @@ impl Smoke {
         // The terminal is covered, so its agent has no other place here.
         let cards = self.attention_cards();
         let count = open(&cards);
+        let cards = self.share(cards);
         let gap = metric::INLINE_GAP;
         let two = design::current().two_columns && width >= 2. * COLUMN_WIDTH + 3. * gap;
         let columns = if two { 2. } else { 1. };
@@ -420,6 +422,7 @@ impl Smoke {
             // It has its words, and the others wait for a tap.
             window.dismiss_virtual_keyboard();
         }
+        let cards = self.share(cards);
         let held = cards
             .iter()
             .rfind(|card| matches!(card.phase, Phase::Held(_)));
@@ -431,7 +434,7 @@ impl Smoke {
         let asks = |card: &CardOf| card.phase == Phase::Open;
         let shown = cards
             .iter()
-            .position(|card| asks(card) && self.shows_agent(card.id()));
+            .position(|card| asks(card) && card.is_of(|id| self.shows_agent(id)));
         // First what takes a tap, then what takes the keyboard: it comes up
         // once and not between two taps.
         let quick = |card: &CardOf| asks(card) && !(facts && wants_terminal(&card.to, up));
@@ -478,7 +481,12 @@ impl Smoke {
             up,
         };
         let look = self.look(card, &design, space, window, cx);
-        if look.below == Below::Terminal && facts && !up && self.shows_agent(&id) {
+        if look.below == Below::Terminal
+            && facts
+            && !up
+            && self.shows_agent(&id)
+            && !card.is_shared()
+        {
             // It stands above, and is read and answered there.
             self.shell.attention.too_long = Some(id);
             self.shell.attention.reads_nothing();
@@ -488,13 +496,15 @@ impl Smoke {
             // It rises again once nobody types.
             self.wake_attention(super::state::TYPING, cx);
         }
+        let all_here = card.all().count();
+        let all: Vec<AgentIdentity> = card.all().map(|to| to.line.row.identity.clone()).collect();
         let only = std::slice::from_ref(card);
         let cards = self.draw_cards_as(&design, only, (width, Some(look)), cx);
         let later = div()
             .id("attention-later")
             .debug_selector(|| "attention-later".into())
             .role(Role::Button)
-            .aria_label(format!("Ask me later about {}", card.to.line.shown))
+            .aria_label(format!("Ask me later about {}", card.title()))
             .h(px(metric::TOUCH))
             .px(px(metric::INSET))
             .when(sides && !folds, |later| later.mt(px(gap)))
@@ -506,7 +516,9 @@ impl Smoke {
             .child("Later")
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.shell.attention.finger_up();
-                this.shell.attention.put_last(&id);
+                for id in &all {
+                    this.shell.attention.put_last(id);
+                }
                 cx.notify();
             }));
         let row = div()
@@ -533,7 +545,7 @@ impl Smoke {
                     .child(self.waiting_count(count, cx))
                     .children(undo),
             )
-            .when(count > 1, |row| row.child(later));
+            .when(count > all_here, |row| row.child(later));
         let (head, aside) = match sides {
             true => (None, Some(row)),
             false => (Some(row), None),

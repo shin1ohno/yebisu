@@ -18,7 +18,10 @@ use crate::live::Live;
 use gpui::{KeyDownEvent, Keystroke, Modifiers};
 use sheprd_backend::{Backend as _, FrameData, Role, Size, Terminal as _, TerminalId};
 use sheprd_client::{protocol::ClientPaneInputEvent, text::safe_text};
-use sheprd_core_client::{CoreBackend, CoreTerminal, wire::StatusState};
+use sheprd_core_client::{
+    CoreBackend, CoreTerminal,
+    wire::{StatusState, Terminal},
+};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -35,11 +38,13 @@ mod risk;
 mod rows;
 mod shell;
 mod short;
+mod together;
 pub(crate) use facts::{Facts, Note};
 pub(crate) use parse::{Ask, Choice, Press, Shown, names_a_tool, parse as parse_screen};
 pub(crate) use risk::Risk;
 pub(crate) use rows::Written;
 pub(crate) use short::without_hint;
+pub(crate) use together::Together;
 
 /// The most characters read of one row, or of one wrapped line.
 const COLUMNS: usize = 1000;
@@ -223,17 +228,30 @@ pub(super) fn mark(inbox: &Mutex<Live>) {
     }
 }
 
+/// The terminal at `address`, and the folder its program runs in.
 pub(super) fn attach(
     backend: &CoreBackend,
     address: &str,
     role: Role,
-) -> crate::Result<CoreTerminal> {
+) -> crate::Result<(CoreTerminal, Option<String>)> {
     // Its own size, so that the program is never made to draw again, and
     // only its screen: the 10,000 lines above it are not part of a question.
     let terminal = backend.core().get(address)?;
     let size = Size::new(terminal.cols.max(1), terminal.rows.max(1))?;
+    let folder = folder(&terminal);
     let backend = backend.clone().with_attach_history(0);
-    Ok(backend.attach(&TerminalId::new(address)?, size, role)?)
+    let terminal = backend.attach(&TerminalId::new(address)?, size, role)?;
+    Ok((terminal, folder))
+}
+
+/// The folder of the program that runs in a terminal, or of the shell it was
+/// started from. A path that cannot be shown as it is counts as none.
+fn folder(terminal: &Terminal) -> Option<String> {
+    let program = terminal.foreground.as_ref().map(|program| &program.cwd);
+    let folder = program.filter(|folder| !folder.is_empty());
+    let folder = folder.unwrap_or(&terminal.cwd);
+    let shown = safe_text(folder, COLUMNS);
+    (folder.starts_with('/') && shown == *folder).then_some(shown)
 }
 
 /// Follows the terminal until its screen rests, at most `limit` for the
@@ -304,11 +322,11 @@ fn type_answer(
     (read, choice): (&Ask, &Choice),
     delivered: impl Fn(),
 ) -> crate::Result<Typed> {
-    let mut terminal = attach(backend, address, Role::Active)?;
+    let (mut terminal, folder) = attach(backend, address, Role::Active)?;
     let mut screen = Screen::default();
     let now = follow(&mut terminal, &mut screen, PAINT)?.ok_or(crate::Error::CoreState)?;
     if !read.same(&now) {
-        return Ok(Typed::Changed(now));
+        return Ok(Typed::Changed(Ask { folder, ..now }));
     }
     let text = || Some(ClientPaneInputEvent::TextCommit(choice.key.clone()));
     let event = match choice.press {
@@ -432,8 +450,11 @@ pub(super) fn start(
                 std::thread::sleep(LOOK);
                 continue;
             };
-            let read = attach(&backend, &address, Role::Observer)
-                .and_then(|mut terminal| follow(&mut terminal, &mut Screen::default(), PAINT));
+            let read =
+                attach(&backend, &address, Role::Observer).and_then(|(mut terminal, folder)| {
+                    let ask = follow(&mut terminal, &mut Screen::default(), PAINT)?;
+                    Ok(ask.map(|ask| Ask { folder, ..ask }))
+                });
             match read {
                 Ok(Some(ask)) => {
                     if asks.note(&address, ask, Instant::now()) {

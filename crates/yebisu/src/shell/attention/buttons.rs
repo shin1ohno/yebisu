@@ -188,7 +188,7 @@ impl Smoke {
             .id(gpui::ElementId::Name(name.into()))
             .debug_selector(move || selector.clone())
             .role(Role::Button)
-            .aria_label(format!("Show all of {}: {words}", card.to.line.shown))
+            .aria_label(format!("Show all of {}: {words}", card.title()))
             .flex()
             .flex_none()
             .items_center()
@@ -262,6 +262,8 @@ impl Smoke {
         };
         let all: Vec<usize> = (0..choices.len()).collect();
         let (fits, words) = inline(choices, &labels, (room, facts::button(design), least));
+        // One line has no room for a list of agents.
+        let covered = covered || card.is_shared();
         let cut = covered || dense(&card.to, facts::small(design), words).1;
         match if cut && !design.cut_answers {
             Inline::None
@@ -357,6 +359,10 @@ impl Smoke {
             Phase::Held(key) => Some(self.undo(card, key, design, cx).absolute().inset_0()),
             _ => None,
         };
+        if card.is_shared() {
+            let row = self.shared_answers(card, design, room, cx)?;
+            return Some(row.children(undo).into_any_element());
+        }
         if verbs::placed(design) && verbs::known(&card.to) {
             let row = self.verb_answers(card, choices, design, room, cx);
             return Some(row.children(undo).into_any_element());
@@ -475,8 +481,8 @@ impl Smoke {
         (design, look): (&Design, Look),
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let choice = &card.to.ask.as_ref().map_or(&[][..], |ask| &ask.choices)[index];
-        let (button, lit) = self.answer_button(card, index, design, cx);
+        let choice = &card.choices()[index];
+        let (button, lit) = self.answer_button(card, choice, design, cx);
         // A finger needs no key; its number is one word more to read.
         let numbered = design.question_form == QuestionForm::Whole
             && (design.card != Card::OneLine || look.expanded);
@@ -511,12 +517,10 @@ impl Smoke {
     pub(super) fn answer_button(
         &self,
         card: &CardOf,
-        index: usize,
+        choice: &Choice,
         design: &Design,
         cx: &mut Context<Self>,
     ) -> (Stateful<Div>, bool) {
-        let to = &card.to;
-        let choice = &to.ask.as_ref().map_or(&[][..], |ask| &ask.choices)[index];
         let name = format!("attention-answer-{}-{}", control(card.id()), choice.key);
         let selector = name.clone();
         let guard = Duration::from_millis(design.guard_ms);
@@ -530,12 +534,12 @@ impl Smoke {
         } else {
             color::DISABLED
         };
-        let (answered, pressed) = (to.clone(), choice.key.clone());
+        let (answered, pressed) = (card.clone(), choice.key.clone());
         let button = div()
             .id(gpui::ElementId::Name(name.into()))
             .debug_selector(move || selector.clone())
             .role(Role::Button)
-            .aria_label(format!("Answer {}: {}", to.line.shown, choice.label))
+            .aria_label(format!("Answer {}: {}", card.title(), choice.label))
             .flex()
             .items_center()
             .gap(px(metric::TIGHT_GAP))
@@ -567,7 +571,10 @@ impl Smoke {
             .children(design.dead_edges(design.button_height))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.answer_waiting(&answered, &pressed, cx);
+                match answered.is_shared() {
+                    true => this.answer_together(&answered, &pressed, cx),
+                    false => this.answer_waiting(&answered.to, &pressed, cx),
+                }
             }));
         (button, ready || chosen)
     }
@@ -619,12 +626,12 @@ impl Smoke {
         let chosen = choices.filter(|choice| choice.key == key);
         let words = chosen.map(|choice| choice.label.replace('\n', " ")).next();
         let words = words.unwrap_or_default();
-        let id = card.id().clone();
+        let all: Vec<_> = card.all().map(|to| to.line.row.identity.clone()).collect();
         div()
             .id(gpui::ElementId::Name(name.into()))
             .debug_selector(move || selector.clone())
             .role(Role::Button)
-            .aria_label(format!("Undo {words} for {}", card.to.line.shown))
+            .aria_label(format!("Undo {words} for {}", card.title()))
             .flex()
             .items_center()
             .justify_center()
@@ -653,7 +660,9 @@ impl Smoke {
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.shell.attention.finger_up();
-                this.shell.attention.undo(&id);
+                for id in &all {
+                    this.shell.attention.undo(id);
+                }
                 cx.notify();
             }))
     }

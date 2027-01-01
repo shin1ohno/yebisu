@@ -18,7 +18,7 @@ const WARNING: &str = "This command changes directory before running a version-c
                        which can pick up untrusted hooks or repository configuration from the \
                        target directory. Approve only if you trust it.";
 
-fn shipped() -> Design {
+pub(super) fn shipped() -> Design {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/ux-lab/designs");
     let file = std::fs::read_to_string(format!("{folder}/facts-at-one-place.json"));
     let file = file.unwrap_or_else(|e| panic!("{e}"));

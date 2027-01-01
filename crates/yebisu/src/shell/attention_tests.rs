@@ -120,6 +120,7 @@ fn an_answer_waits_for_its_undo_and_is_typed_once() {
         held: Some(due),
         lingers: due,
         failed: None,
+        round: None,
     };
     state.arrive(&[agent("a"), agent("b")], now);
     state.choose(chosen("a"));

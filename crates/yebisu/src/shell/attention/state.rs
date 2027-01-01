@@ -42,6 +42,8 @@ pub(super) struct Chosen {
     pub(super) lingers: Instant,
     /// Why it never left this device.
     pub(super) failed: Option<String>,
+    /// The tap that answered others as well (`together.rs`).
+    pub(super) round: Option<u64>,
 }
 
 /// The inbox over the terminal, put aside.
@@ -96,6 +98,7 @@ pub(crate) struct AttentionState {
     drawn: Vec<Placed>,
     chosen: BTreeMap<AgentIdentity, Chosen>,
     pub(super) expanded: BTreeSet<AgentIdentity>,
+    pub(super) sharing: super::together::Sharing,
     pub(super) reading: Reading,
     aside: Option<Aside>,
     /// The user asked for the list, whatever the design does by itself.
@@ -123,6 +126,7 @@ impl AttentionState {
     pub(super) fn arrive(&mut self, waiting: &[AgentIdentity], now: Instant) {
         self.first.retain(|id, _| waiting.contains(id));
         self.expanded.retain(|id| waiting.contains(id));
+        self.sharing.retain(waiting);
         for id in waiting {
             if !self.first.contains_key(id) {
                 self.counter += 1;
@@ -227,6 +231,9 @@ impl AttentionState {
 
     pub(super) fn choose(&mut self, chosen: Chosen) {
         let id = chosen.to.line.row.identity.clone();
+        if chosen.round.is_none() {
+            self.sharing.leaves_round(&id);
+        }
         self.chosen.insert(id, chosen);
     }
 
@@ -265,15 +272,21 @@ impl AttentionState {
     /// on their way.
     pub(super) fn prune(&mut self, now: Instant, sending: impl Fn(&AgentIdentity) -> bool) {
         let first = &self.first;
+        self.sharing.goes_on(&sending);
+        let sharing = &self.sharing;
         self.chosen.retain(|id, chosen| {
             let failed = chosen.failed.is_some() && first.contains_key(id);
-            chosen.held.is_some() || chosen.lingers > now || failed || sending(id)
+            let waits = failed || sending(id) || sharing.is_busy(chosen.round);
+            chosen.held.is_some() || chosen.lingers > now || waits
         });
     }
 
-    /// Answered cards that keep their place though their agent went on.
+    /// Answered cards that keep their place though their agent went on: for a
+    /// time, or until the others of their card have their answer too.
     pub(super) fn lingering(&self, now: Instant) -> impl Iterator<Item = &Chosen> {
-        let stays = move |chosen: &&Chosen| chosen.held.is_none() && chosen.lingers > now;
+        let stays = move |chosen: &&Chosen| {
+            chosen.held.is_none() && (chosen.lingers > now || self.sharing.is_busy(chosen.round))
+        };
         self.chosen.values().filter(stays)
     }
 
