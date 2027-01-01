@@ -70,6 +70,13 @@ pub(super) fn named(class: &str) -> &'static str {
         .map_or("other", |(_, name)| name)
 }
 
+/// Whether a view of this class is part of UIKit's edit menu. The Simulator's QA
+/// has the same test (`edit_menu_trace`), which no build for an iPad has.
+#[cfg(any(test, target_os = "ios"))]
+pub(super) fn is_edit_menu(class: &str) -> bool {
+    class.starts_with("_UIEditMenu")
+}
+
 #[derive(Default)]
 pub(super) struct Native {
     pub(super) last: Sample,
@@ -319,7 +326,7 @@ mod uikit {
             edit_menus: Some(
                 views
                     .iter()
-                    .filter(|(name, _)| crate::edit_menu_trace::is_edit_menu_view(name))
+                    .filter(|(name, _)| super::is_edit_menu(name))
                     .count(),
             ),
             ..Sample::default()

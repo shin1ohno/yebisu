@@ -184,6 +184,11 @@ fn the_keys_owner_and_the_language_are_uikits(cx: &mut TestAppContext) {
     pretend::uikit(None);
     assert_eq!(native::named("UISearchBarTextField"), "other");
     assert_eq!(native::named("HerdrNativeSearchField"), "search");
+    // The Simulator's QA counts the same views.
+    for class in ["_UIEditMenuListView", "_UIEditMenuContainerView", "UIView"] {
+        let menu = crate::edit_menu_trace::is_edit_menu_view(class);
+        assert_eq!(native::is_edit_menu(class), menu, "{class}");
+    }
 }
 
 #[gpui::test]
