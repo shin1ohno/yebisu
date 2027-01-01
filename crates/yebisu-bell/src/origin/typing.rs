@@ -36,7 +36,7 @@ const BEHIND_A_LOST_ONE: Error =
     Error::Unsupported("not typed, because an input before it did not arrive");
 
 /// What a device gets that was removed here, or never had a right here.
-pub(crate) const NO_RIGHT: Error = Error::Refused("this device may not type here");
+pub(crate) const NO_RIGHT: Error = Error::Unsupported("this device may not type here");
 
 /// One input, checked when it is typed: a refused one is a lost one.
 struct Typed {

@@ -333,14 +333,14 @@ async fn a_hub_types_only_where_it_may() {
         input
     };
     let (known, unknown) = (by(&phone), by(&stranger));
-    assert_eq!(lab.request(unknown).await, json!({ "failed": "refused" }));
+    assert_eq!(lab.request(unknown).await, unsupported);
     // There is no such terminal.
     assert_eq!(
         lab.request(known.clone()).await,
         json!({ "failed": "not_found" })
     );
     lab.known(json!([])).await;
-    assert_eq!(lab.request(known).await, json!({ "failed": "refused" }));
+    assert_eq!(lab.request(known).await, unsupported);
 }
 
 /// What does not follow the rules, or comes too late, ends the link and nothing

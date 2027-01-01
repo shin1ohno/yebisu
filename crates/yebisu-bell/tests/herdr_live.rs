@@ -10,6 +10,8 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/rights.rs"]
+mod rights;
 mod support;
 
 use serde_json::{Value, json};
@@ -17,7 +19,7 @@ use std::time::{Duration, Instant};
 use support::{
     Events,
     live::{Host, answers, core, herdr},
-    rights, start,
+    start,
 };
 use yebisu_bell::{
     Error,

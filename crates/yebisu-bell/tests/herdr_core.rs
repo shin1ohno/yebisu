@@ -1,6 +1,8 @@
 //! herdr-core against a server that answers with recorded traffic.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/rights.rs"]
+mod rights;
 mod support;
 
 use serde_json::json;
@@ -9,7 +11,7 @@ use support::{
     Events, Folder,
     core::{Core, TERMINAL},
     herdr1::{Herdr1, PANE},
-    recorded, rights, settings, start,
+    recorded, settings, start,
 };
 use yebisu_bell::{
     Error,

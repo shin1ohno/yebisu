@@ -51,9 +51,9 @@ it.
 | 403, 410, 409 | `pairing_invalid`, `pairing_expired`, `pairing_used` | the token is not the one shown now; its minute is over; somebody has claimed it |
 | 404 | `not_found` | no such path, claim, open question, agent or terminal (any more) |
 | 408, 413 | `too_slow`, `too_large` | the body took longer than 10 s, or is larger than 64 KiB; the connection closes |
-| 409 | `refused` | two hosts have an agent of this name; too many devices; a key that belongs to another device; typing at a linked host that does not accept this device |
+| 409 | `refused` | two hosts have an agent of this name; too many devices; a key that belongs to another device |
 | 409 | `repeated` | this session has sent an input with this `request` before |
-| 409 | `unsupported` | the host cannot do this, for example type this text or open this terminal |
+| 409 | `unsupported` | the host cannot do this, for example type this text or open this terminal; typing at a linked host that does not accept this device |
 | 429 | `slow_down` | too many tries from this address; `Retry-After` has the seconds |
 | 405, 500 | `not_allowed`, `internal` | another method; the hub's own fault |
 | 502 | `terminal_unavailable`, `changes_unavailable`, `too_large` | the terminal server or Git failed; the reply would be too large |

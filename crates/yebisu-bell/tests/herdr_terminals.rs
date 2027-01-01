@@ -1,6 +1,8 @@
 //! Screens, typing and names of terminals, against recorded traffic.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/rights.rs"]
+mod rights;
 mod support;
 
 use serde_json::json;
@@ -8,7 +10,7 @@ use std::time::{Duration, Instant};
 use support::{
     Folder,
     herdr1::{Herdr1, PANE},
-    rights, settings, start,
+    settings, start,
 };
 use yebisu_bell::{
     Error,
