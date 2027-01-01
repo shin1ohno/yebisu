@@ -21,6 +21,7 @@ fn printed() -> Tape {
             row: 5,
             column: 20,
             columns: 10,
+            text: None,
         }),
     });
     tape.begin().wait(300)

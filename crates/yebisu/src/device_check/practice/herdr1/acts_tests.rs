@@ -472,7 +472,8 @@ fn a_block_is_told_with_its_place_and_again_when_that_changes() {
             pane: "p2".into(),
             row: inner.y + 5,
             column: inner.x,
-            columns: inner.width
+            columns: inner.width,
+            text: first[0].text.clone(),
         }]
     );
     // The place is where the picture has it.

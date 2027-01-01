@@ -8,7 +8,7 @@ use super::{
 };
 use std::collections::BTreeSet;
 use yebisu_check::{
-    catalog::{self, Act, Catalog, Gesture, Need, Source},
+    catalog::{self, Act, Catalog, Gesture, Need, Planned, Source},
     checks::{Check, Note, OWNER_SAW, Verdict},
     result::{ClaimResult, ItemResult, NOT_REACHED, Status, failures, items},
     session::{ClaimProgress, Session, Standing, Unsettled},
@@ -30,7 +30,17 @@ pub(crate) struct Start {
     /// Whether the buttons that begin a session work yet.
     pub(super) ready: bool,
     pub(super) about: String,
+    /// Further sessions for this device.
+    pub(super) others: Vec<Offer>,
     pub(super) unfinished: Option<Rest>,
+}
+
+/// A session with a button of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Offer {
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) about: String,
 }
 
 /// An unfinished session on the start page.
@@ -227,37 +237,46 @@ pub(super) struct Left<'a> {
 fn copies(catalog: &Catalog) -> bool {
     let mut gestures = catalog.gestures.iter();
     gestures.any(|gesture| {
-        let cued = gesture.cues.iter().map(|cue| &cue.act);
-        let mut acts = gesture.prepare.iter().chain(cued);
+        let mut acts = gesture.acts();
         acts.any(|act| matches!(act, Act::CopyText { .. } | Act::CopyImage { .. }))
     })
 }
 
 impl Start {
-    pub(super) fn new(
-        catalog: Option<&Catalog>,
-        unfinished: Option<Left<'_>>,
-        ready: bool,
-    ) -> Self {
-        let (gestures, seconds) = catalog.map_or((0, 0), |catalog| {
-            (catalog.gestures.len(), catalog.seconds())
-        });
-        let about = if gestures == 0 {
-            "このビルドには確認の手順が入っていません。".to_owned()
-        } else {
-            // iPadOS would ask before yebisu could keep what is there.
-            let copies = if catalog.is_some_and(copies) {
-                "クリップボードの中身は入れ替わり、元に戻りません。"
-            } else {
-                ""
-            };
-            format!(
-                "全部で{gestures}個の操作、約{}分です。途中でやめても続きから再開できます。{copies}",
-                minutes(seconds)
-            )
+    /// `offered` are the sessions for this device.
+    pub(super) fn new(offered: &[&Planned], unfinished: Option<Left<'_>>, ready: bool) -> Self {
+        let long = |catalog: &Catalog| {
+            let (gestures, minutes) = (catalog.gestures.len(), minutes(catalog.seconds()));
+            format!("{gestures}個の操作、約{minutes}分です。")
         };
+        let about = match offered {
+            [] => "このビルドには、この機器の確認の手順が入っていません。".to_owned(),
+            [first, others @ ..] => {
+                // iPadOS would ask before yebisu could keep what is there.
+                let copies = if offered.iter().any(|one| copies(&one.catalog)) {
+                    "クリップボードの中身は入れ替わり、元に戻りません。"
+                } else {
+                    ""
+                };
+                let which = if others.is_empty() {
+                    "全部で".to_owned()
+                } else {
+                    format!("「{}」は", first.title)
+                };
+                format!(
+                    "{which}{}途中でやめても続きから再開できます。{copies}",
+                    long(&first.catalog)
+                )
+            }
+        };
+        let others = offered.iter().skip(1).map(|one| Offer {
+            id: one.catalog.id.clone(),
+            title: one.title.clone(),
+            about: long(&one.catalog),
+        });
         Self {
             ready,
+            others: others.collect(),
             about,
             unfinished: unfinished.map(Rest::new),
         }
@@ -473,7 +492,7 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         stage,
         title: gesture.title.clone(),
         needs: gesture.needs.iter().copied().map(need).collect(),
-        steps: gesture.steps.clone(),
+        steps: gesture.steps.iter().map(|step| step.say.clone()).collect(),
         text: gesture.text.clone(),
         claims,
         questions,

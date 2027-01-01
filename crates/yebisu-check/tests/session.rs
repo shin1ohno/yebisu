@@ -118,10 +118,10 @@ fn a_gesture_closes_only_after_its_quiet_time() {
     assert_eq!(session.standing(), Standing::Open);
     let end = type_word(&mut session, "neko", 1000);
     assert_eq!(session.standing(), Standing::Settled);
-    assert!(!session.tick(end + 899));
+    assert!(!session.tick(end + 499));
     // The drawing goes on without the hand and does not hold the gesture.
-    session.push(Event::Stall { ms: 40 }, end + 899);
-    assert!(session.tick(end + 900));
+    session.push(Event::Stall { ms: 40 }, end + 499);
+    assert!(session.tick(end + 500));
     assert_eq!(running(&session), "two");
     assert_eq!(statuses(&session), [("one", 1, Status::Pass)]);
     assert_eq!(session.position(), (1, 3));
@@ -676,4 +676,48 @@ fn progress_names_every_claim_with_its_verdict() {
     assert_eq!(progress.len(), 1);
     assert_eq!(progress[0].say, "one");
     assert_eq!(progress[0].verdict, Verdict::Pending);
+}
+
+/// It is as short as the claims allow: what a host receives later fails the gesture
+/// anyhow, and anything else that must not come has to be waited for.
+#[test]
+fn the_quiet_time_depends_on_what_the_claims_say() {
+    let quiet = |checks: Value, more: &str| {
+        let text = format!(
+            r#"{{"id":"g","title":"g","steps":["."],"seconds":5,"claims":[
+            {{"items":["i/1"],"say":"x","source":"hand","checks":{checks}}}]{more}}}"#
+        );
+        let gesture: yebisu_check::catalog::Gesture =
+            serde_json::from_str(&text).unwrap_or_else(|error| panic!("{text}: {error}"));
+        gesture.quiet()
+    };
+    let typed = serde_json::json!({"check":"receives","stream":"a"});
+    let pressed = serde_json::json!({"is":"any_key","origin":"hardware"});
+    let never = serde_json::json!({"check":"never","what":{"is":"rotated"},"given":pressed});
+    for (checks, more, ms) in [
+        (serde_json::json!([typed]), "", 500),
+        (serde_json::json!([typed, never]), "", 900),
+        (
+            serde_json::json!([{"check":"during","from":pressed,"checks":[never]}]),
+            "",
+            900,
+        ),
+        (
+            serde_json::json!([typed, never]),
+            r#","quiet_ms":1500"#,
+            1500,
+        ),
+        (
+            serde_json::json!([{"check":"auto","name":"a"}]),
+            r#","alone":true"#,
+            0,
+        ),
+        (
+            serde_json::json!([{"check":"key_cycle"}]),
+            r#","cycle":{"host":"h1","keys":[{"press":"a","gives":[{"input":"a"}]}]}"#,
+            1000,
+        ),
+    ] {
+        assert_eq!(quiet(checks.clone(), more), ms, "{checks}{more}");
+    }
 }

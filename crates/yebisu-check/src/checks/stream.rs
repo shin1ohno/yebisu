@@ -14,6 +14,8 @@
 //! - `{repeats}`: any number of repeats of the key right before it, also none:
 //!   a hand that lets go early gets none, and `repeats_until_release` judges a
 //!   key that was held and gave none;
+//! - `{one}`: any one character, where only the layout knows which;
+//! - `{last_commit}`: the text that the input method confirmed last;
 //! - `{maybe:LINE}`: LINE or nothing.
 use super::{Connection, Fact, LOST_MS, Pattern, Seen, Verdict, facts::before, seen::RACE_MS};
 use crate::event::{At, Event, Field, KeyPhase, Received, Stamped, base, chord};
@@ -138,6 +140,10 @@ enum Want {
     Unit(String),
     /// Any number of these.
     Any(String),
+    /// Any one character.
+    One,
+    /// One of the two: a host that is not told of repeats takes one for a press.
+    Either(String, String),
     /// What follows may be left out, this many steps.
     Optional(usize),
     /// A confirmation that did not come yet; nothing can stand here.
@@ -207,10 +213,24 @@ fn steps(expected: &str, commits: &mut std::vec::IntoIter<&str>) -> Vec<Want> {
             }
             wanted.extend(all.into_iter().flat_map(text));
             rest = after;
+        } else if let Some(after) = rest.strip_prefix("{last_commit}") {
+            match commits.as_slice().last() {
+                Some(commit) => wanted.extend(text(commit)),
+                None => wanted.push(Want::Missing),
+            }
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{one}") {
+            wanted.push(Want::One);
+            rest = after;
         } else if let Some(after) = rest.strip_prefix("{repeats}")
             && let Some(Want::Unit(key)) = wanted.last()
         {
-            let repeat = spelled(&key.replace('>', ":repeat>"));
+            // A letter that is repeated is the letter again.
+            let repeat = if key.ends_with('>') && key != "<lt>" {
+                spelled(&key.replace('>', ":repeat>"))
+            } else {
+                key.clone()
+            };
             wanted.push(Want::Any(repeat));
             rest = after;
         } else if let Some((inside, after)) = rest
@@ -273,12 +293,54 @@ fn follow(wanted: &[Want], got: &[String]) -> BTreeSet<usize> {
             match wanted.get(place) {
                 Some(Want::Unit(want)) if want == unit => reach(wanted, place + 1, &mut next),
                 Some(Want::Any(want)) if want == unit => reach(wanted, place, &mut next),
+                Some(Want::One) if is_character(unit) => reach(wanted, place + 1, &mut next),
+                Some(Want::Either(one, other)) if one == unit || other == unit => {
+                    reach(wanted, place + 1, &mut next);
+                }
                 _ => {}
             }
         }
         places = next;
     }
     places
+}
+
+/// Whether a received unit is a character and not a key or a paste.
+fn is_character(unit: &str) -> bool {
+    unit == "<lt>" || unit.chars().count() == 1
+}
+
+/// How much of what it has to give a press gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Gave {
+    All,
+    /// The beginning of it.
+    Some,
+    /// Something else, or more.
+    Not,
+}
+
+/// What `events` brought against `expected`, in which `{repeats}` stands for exactly
+/// this many.
+pub(super) fn gave(events: &[Stamped], expected: &str, repeats: usize) -> Gave {
+    let mut wanted: Vec<Want> = Vec::new();
+    for want in steps(expected, &mut Vec::new().into_iter()) {
+        match (want, wanted.last()) {
+            (Want::Any(repeat), Some(Want::Unit(press))) => {
+                let one = Want::Either(press.clone(), repeat);
+                wanted.extend(std::iter::repeat_n(one, repeats));
+            }
+            (want, _) => wanted.push(want),
+        }
+    }
+    let places = follow(&wanted, &all_units(events, true));
+    if places.contains(&wanted.len()) {
+        Gave::All
+    } else if places.is_empty() {
+        Gave::Not
+    } else {
+        Gave::Some
+    }
 }
 
 pub(super) fn receives(

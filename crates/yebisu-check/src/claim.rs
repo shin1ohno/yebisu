@@ -48,7 +48,10 @@ impl Claim {
     /// Whether it names an act after which silence is yebisu's.
     pub(crate) fn names_an_act(&self) -> bool {
         self.only_if.iter().any(Check::is_act)
-            || self.checks.iter().any(|check| check.stimulus().is_some())
+            || self
+                .checks
+                .iter()
+                .any(|check| check.stimulus().is_some() || check.is_a_round())
     }
 
     /// Silence is a failure: an app that does nothing after the hand did its
@@ -93,7 +96,7 @@ impl Claim {
             match check.lack(seen) {
                 // The hand is not through.
                 Lack::Hand => return None,
-                Lack::Effect(why) if acted || check.stimulus().is_some() => {
+                Lack::Effect(why) if acted || check.stimulus().is_some() || check.is_a_round() => {
                     missing.get_or_insert(why);
                 }
                 Lack::Effect(_) | Lack::Unknown => {}

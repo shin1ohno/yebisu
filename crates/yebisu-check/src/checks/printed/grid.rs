@@ -2,27 +2,27 @@
 
 /// One character as the terminal draws it, in its columns.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Glyph {
-    pub(super) text: String,
-    pub(super) column: u16,
-    pub(super) width: u16,
+pub(in crate::checks) struct Glyph {
+    pub(in crate::checks) text: String,
+    pub(in crate::checks) column: u16,
+    pub(in crate::checks) width: u16,
 }
 
 impl Glyph {
-    pub(super) fn last(&self) -> u16 {
+    pub(in crate::checks) fn last(&self) -> u16 {
         self.column + self.width.saturating_sub(1)
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Row {
-    pub(super) glyphs: Vec<Glyph>,
+pub(in crate::checks) struct Row {
+    pub(in crate::checks) glyphs: Vec<Glyph>,
     /// The line goes on in the next row.
-    pub(super) wrapped: bool,
+    pub(in crate::checks) wrapped: bool,
 }
 
 /// Lays `block` out in a pane that is `columns` wide.
-pub(super) fn rows(block: &str, columns: u16) -> Vec<Row> {
+pub(in crate::checks) fn rows(block: &str, columns: u16) -> Vec<Row> {
     let mut rows = Vec::new();
     for line in block.trim_end_matches('\n').split('\n') {
         let mut row = Row::default();

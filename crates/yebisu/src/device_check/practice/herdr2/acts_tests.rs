@@ -252,6 +252,7 @@ fn a_block_is_told_where_the_app_lays_its_pane_out() {
         row: 16 + 5,
         column: 41,
         columns: 39,
+        text: spot.as_ref().and_then(|spot| spot.text.clone()),
     };
     assert_eq!(spot, Some(wanted));
     lower.wait("the block", |app| app.lines()[5].starts_with("日本語 ABC"));

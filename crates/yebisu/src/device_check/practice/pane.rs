@@ -49,6 +49,11 @@ impl Pane {
         (told.replace(place) != Some(place)).then_some(place)
     }
 
+    /// What the block says.
+    pub(super) fn block_text(&self) -> Option<String> {
+        self.block.as_ref().map(|(text, _)| text.clone())
+    }
+
     /// `bytes` is what `what` came as, where it came as bytes.
     pub(super) fn input(&mut self, what: &Received, bytes: Option<&[u8]>) -> Vec<u8> {
         self.start = None;

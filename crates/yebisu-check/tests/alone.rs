@@ -2,7 +2,7 @@
 //! found, and what was measured goes into the result.
 use serde_json::{Value, json};
 use yebisu_check::{
-    catalog::Catalog,
+    catalog::{Catalog, Program},
     event::{Event, Placement, Rect},
     result::{ClaimResult, Status, items},
     session::{Session, Standing},
@@ -54,8 +54,7 @@ fn it_ends_by_itself_with_whatever_was_found() {
     assert!(!session.tick(5000), "one check has not answered");
     session.push(auto("three", false, true), 6000);
     assert_eq!(session.standing(), Standing::Failed);
-    assert!(!session.tick(6500), "the quiet time is not over");
-    assert!(session.tick(7000));
+    assert!(session.tick(6001), "every check has its answer");
     assert_eq!(
         statuses(&session),
         [Status::Pass, Status::Fail, Status::NotObserved],
@@ -201,8 +200,14 @@ fn every_shipped_claim_rests_on_all_its_checks() {
 /// planned time says it.
 #[test]
 fn what_never_came_is_a_failure() {
-    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
+    let program = Program::shipped().unwrap_or_else(|error| panic!("{error}"));
+    let [hour, mac] = ["hour", "mac"].map(|id| {
+        let session = program.session(id).map(|one| one.catalog.clone());
+        session.unwrap_or_else(|| panic!("no session {id}"))
+    });
     let status_of = |id: &str, late: u64, answered: bool| {
+        // What is about the Mac is in its own session only.
+        let catalog = if id == "alone.returns" { &mac } else { &hour };
         let of = catalog.select(|one| one.id == id);
         let gesture = of.gestures[0].clone();
         let mut session = Session::new(of, 0);

@@ -7,12 +7,15 @@ use crate::event::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+mod dragged;
 mod elapsed;
+mod keyboard;
 mod needs;
 mod plain;
 mod touched;
 
 pub(crate) use needs::Need;
+pub(super) use touched::named;
 
 /// Which side of the window is the longer one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +37,9 @@ pub enum Pattern {
         field: Option<Field>,
         #[serde(default)]
         contains: Option<String>,
+        /// It is exactly this.
+        #[serde(default)]
+        text: Option<String>,
         /// UIKit handed it over, whether yebisu took it or not: as a condition
         /// it must not depend on yebisu.
         #[serde(default)]
@@ -61,6 +67,7 @@ pub enum Pattern {
         #[serde(default)]
         field: Option<Field>,
     },
+    /// A `*` for the key stands for any: `alt-*` is every key with Option alone.
     Key {
         chord: String,
         #[serde(default)]
@@ -81,6 +88,18 @@ pub enum Pattern {
         origin: Origin,
         #[serde(default)]
         phase: Option<KeyPhase>,
+    },
+    /// The modifier keys of the hardware keyboard changed, and these are held now
+    /// (`true`) or not (`false`).
+    Modifiers {
+        #[serde(default)]
+        ctrl: Option<bool>,
+        #[serde(default)]
+        alt: Option<bool>,
+        #[serde(default)]
+        shift: Option<bool>,
+        #[serde(default)]
+        cmd: Option<bool>,
     },
     /// A practice host received input (text, key, paste, image).
     AnyInput,
@@ -146,6 +165,15 @@ pub enum Pattern {
         hardware: Option<bool>,
         #[serde(default)]
         language: Option<String>,
+        /// As wide as the window, which a floating one is not.
+        #[serde(default)]
+        wide: Option<bool>,
+        /// Its bottom is more than this far above the window's, in points.
+        #[serde(default)]
+        raised_over: Option<f32>,
+        /// And at most this far.
+        #[serde(default)]
+        raised_up_to: Option<f32>,
     },
     /// The window changed between portrait and landscape.
     Rotated,
@@ -169,6 +197,14 @@ pub enum Pattern {
     },
     /// The app was started again.
     Relaunched,
+    /// The window was closed, and the same process opened another.
+    Reopened,
+    /// The card asks for this round of a cycle; with `over`, it is done.
+    Round {
+        what: String,
+        #[serde(default)]
+        over: bool,
+    },
     /// A range of cells was selected.
     Selected,
     Deselected,
@@ -196,13 +232,17 @@ pub enum Pattern {
         #[serde(default)]
         phase: Option<TouchPhase>,
         /// It lay on this part, where it was painted last and could be seen:
-        /// a part of `drawn`, `terminal`, `pane:ID` or `card`. With `ended_on`
-        /// it began there.
+        /// a part of `drawn`, `terminal`, `pane:ID` or `card`, or `text:TEXT` for
+        /// the cells of TEXT in what a practice host printed last. With `ended_on`
+        /// or `ended_off` it began there.
         #[serde(default)]
         on: Option<String>,
         /// The contact ended on this part.
         #[serde(default)]
         ended_on: Option<String>,
+        /// It ended beside this part.
+        #[serde(default)]
+        ended_off: Option<String>,
         #[serde(default)]
         button: Option<Button>,
     },
@@ -259,6 +299,7 @@ pub enum Pattern {
         #[serde(default)]
         own: Option<bool>,
     },
+    /// A `*` at the end of `code` stands for any ending.
     Log {
         code: String,
     },
@@ -268,6 +309,35 @@ pub enum Pattern {
         /// This part was painted at that moment.
         #[serde(default)]
         part: Option<String>,
+    },
+    /// A contact that moved: the moment when it was this far from where it began,
+    /// in points, if it never was farther than `at_most` until its end.
+    Dragged {
+        #[serde(default)]
+        pointer: Option<Pointer>,
+        /// It began on this part (see `touched`).
+        #[serde(default)]
+        on: Option<String>,
+        at_least: f32,
+        #[serde(default)]
+        at_most: Option<f32>,
+        /// It was that far within this many milliseconds.
+        #[serde(default)]
+        within: Option<u64>,
+    },
+    /// The second of two contacts as iPadOS takes them for a double tap: both are
+    /// `of`, began this close to each other and lie as close.
+    Twice {
+        of: Box<Pattern>,
+        #[serde(default = "double_tap")]
+        within: u64,
+        #[serde(default = "finger_wide")]
+        near: f32,
+    },
+    /// The `n`-th time it happened, counted from 1.
+    Nth {
+        n: usize,
+        of: Box<Pattern>,
     },
     /// Any of these.
     AnyOf {
@@ -291,7 +361,35 @@ pub enum Pattern {
     },
 }
 
+/// Two taps of a finger are one double tap up to here (`UITapGestureRecognizer`
+/// takes about as long).
+fn double_tap() -> u64 {
+    400
+}
+
+fn finger_wide() -> f32 {
+    44.0
+}
+
 impl Pattern {
+    /// Whether one event alone does not answer it.
+    pub(crate) fn is_a_sequence(&self) -> bool {
+        match self {
+            Self::AnyOf { of } => of.iter().any(Self::is_a_sequence),
+            Self::After { .. }
+            | Self::Lasted { .. }
+            | Self::Nth { .. }
+            | Self::Twice { .. }
+            | Self::Dragged { .. } => true,
+            Self::Touched {
+                ended_on,
+                ended_off,
+                ..
+            } => ended_on.is_some() || ended_off.is_some(),
+            _ => false,
+        }
+    }
+
     /// Whether it is there as soon as the gesture is on the screen, so it
     /// shows nothing that anybody did.
     pub(crate) fn is_start(&self) -> bool {
@@ -325,6 +423,11 @@ fn hits_after(seen: &Seen<'_>, pattern: &Pattern, from: Option<usize>) -> Vec<us
             .first()
             .map(|first| hits_after(seen, then, Some(*first)))
             .unwrap_or_default(),
+        Pattern::Nth { n, of } => {
+            let all = hits_after(seen, of, from);
+            let nth = n.checked_sub(1).and_then(|index| all.get(index));
+            nth.copied().into_iter().collect()
+        }
         // A part has no event of its own for that.
         Pattern::Start if seen.is_part() => (from.is_none() && !seen.events.is_empty())
             .then_some(0)
@@ -333,6 +436,8 @@ fn hits_after(seen: &Seen<'_>, pattern: &Pattern, from: Option<usize>) -> Vec<us
         _ => {
             let mut found = match pattern {
                 Pattern::Touched { .. } => touched::hits(seen, pattern),
+                Pattern::Dragged { .. } => dragged::dragged(seen, pattern),
+                Pattern::Twice { of, within, near } => dragged::twice(seen, of, *within, *near),
                 Pattern::Lasted {
                     from,
                     to,
@@ -340,6 +445,7 @@ fn hits_after(seen: &Seen<'_>, pattern: &Pattern, from: Option<usize>) -> Vec<us
                     at_most,
                 } => elapsed::hits(seen, from, to, *at_least, *at_most),
                 Pattern::Frame { current, .. } => plain::frames(seen, pattern, *current),
+                Pattern::Keyboard { .. } => keyboard::hits(seen, pattern),
                 _ => matches(seen, pattern),
             };
             found.retain(|hit| from.is_none_or(|from| *hit > from));

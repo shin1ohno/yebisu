@@ -114,7 +114,7 @@ impl DeviceCheck {
             crashed: crashed(found),
             paused,
         });
-        let start = Start::new(self.catalog.as_deref(), left, false);
+        let start = Start::new(&offers(self.program.as_deref(), self.device), left, false);
         self.mode = Mode::Start(Box::new(Page {
             found: found.map(|(found, _)| found),
             start,
@@ -149,10 +149,12 @@ impl DeviceCheck {
         }
         let done = match (std::mem::take(&mut self.mode), press) {
             (Mode::Start(page), press) => match (page.found, press) {
-                (None, Press::Begin) => self.begin(app, None, now, cx),
-                (Some(found), Press::Begin) => self
+                (None, press @ (Press::Begin | Press::BeginOther(_))) => {
+                    self.begin_anew(app, &press, now, cx)
+                }
+                (Some(found), press @ (Press::Begin | Press::BeginOther(_))) => self
                     .end_found(&found, now)
-                    .and_then(|_| self.begin(app, None, now, cx)),
+                    .and_then(|_| self.begin_anew(app, &press, now, cx)),
                 (Some(found), Press::End) => self.end_found(&found, now).map(|run| {
                     self.ended(Box::new(run));
                 }),
@@ -163,7 +165,7 @@ impl DeviceCheck {
                 // at the gesture where the old one stopped.
                 (Some(found), Press::GoOn) => self
                     .end_found(&found, now)
-                    .and_then(|_| self.begin(app, Some(found.saved), now, cx)),
+                    .and_then(|_| self.begin_where(app, found.saved, now, cx)),
                 (Some(found), Press::Redo(gesture)) if is_ours(&found) => {
                     self.go_on(app, found, Some(gesture), now, cx)
                 }
@@ -204,20 +206,29 @@ impl DeviceCheck {
             saved.ms = last.ms;
             saved.record.extend(found.tail.iter().cloned());
         }
-        Ok(Session::resume(self.catalog()?.clone(), saved)?)
+        Ok(Session::resume(
+            self.catalog(&saved.catalog)?.clone(),
+            saved,
+        )?)
     }
 
-    pub(super) fn catalog(&self) -> Result<&Catalog> {
-        self.catalog.as_deref().ok_or_else(no_catalog)
+    /// The session `id`, also one for another device: its record may have come here
+    /// with a backup.
+    fn catalog(&self, id: &str) -> Result<&Catalog> {
+        let program = self.program.as_deref();
+        program
+            .and_then(|program| program.session(id))
+            .map(|session| &session.catalog)
+            .ok_or_else(no_catalog)
     }
 
-    fn kit(&self, now: Instant, base: u64) -> Result<Kit> {
+    fn kit(&self, catalog: &Catalog, now: Instant, base: u64) -> Result<Kit> {
         let start = self.start_hosts.unwrap_or(start_hosts);
         Ok(Kit {
             hosts: start()?,
             build: auto::build(),
             dir: self.dir.clone(),
-            catalog: self.catalog.clone().ok_or_else(no_catalog)?,
+            catalog: Arc::new(catalog.clone()),
             clock: Clock { origin: now, base },
             pid: self.pid,
         })
@@ -227,7 +238,7 @@ impl DeviceCheck {
     fn go_on_inside(&mut self, app: &mut Smoke, found: &Unfinished, now: Instant) -> Result<()> {
         let session = self.session_of(found)?;
         self.dir.clone_from(&found.dir);
-        let kit = self.kit(now, base_after(&session, found))?;
+        let kit = self.kit(session.catalog(), now, base_after(&session, found))?;
         let Some(store) = &mut self.store else {
             return Ok(());
         };
@@ -242,41 +253,54 @@ impl DeviceCheck {
         Ok(())
     }
 
-    /// A new record, from the first gesture or where `saved` stopped.
-    fn begin(
+    /// A new record of the session that the button names, from its first gesture.
+    fn begin_anew(
         &mut self,
         app: &mut Smoke,
-        saved: Option<Saved>,
+        press: &Press,
         now: Instant,
         cx: &mut Context<Smoke>,
     ) -> Result<()> {
-        let catalog = self.catalog()?.clone();
-        let session = match saved {
-            None => Session::new(catalog, 0),
-            Some(saved) => {
-                // One that it went back to was done; the hour stopped elsewhere.
-                // After its end only that one is left.
-                let (stopped, after) = match saved.after {
-                    Some(after) if after.gesture.is_none() => (None, Some(after)),
-                    after => (after.and_then(|after| after.gesture), None),
-                };
-                Session::resume(
-                    catalog,
-                    Saved {
-                        gesture: stopped.unwrap_or(saved.gesture),
-                        attempt: 1,
-                        next_seq: 1,
-                        ms: 0,
-                        results: Vec::new(),
-                        record: Vec::new(),
-                        start: 0,
-                        void: None,
-                        after,
-                        ..saved
-                    },
-                )?
-            }
+        let mut offered = offers(self.program.as_deref(), self.device).into_iter();
+        let wanted = match press {
+            Press::BeginOther(id) => offered.find(|one| one.catalog.id == *id),
+            _ => offered.next(),
         };
+        let catalog = wanted.ok_or_else(no_catalog)?.catalog.clone();
+        self.start(app, Way::new(Session::new(catalog, 0)), now, cx)
+    }
+
+    /// A new record from where `saved` stopped.
+    fn begin_where(
+        &mut self,
+        app: &mut Smoke,
+        saved: Saved,
+        now: Instant,
+        cx: &mut Context<Smoke>,
+    ) -> Result<()> {
+        let catalog = self.catalog(&saved.catalog)?.clone();
+        // One that it went back to was done; the hour stopped elsewhere. After its end
+        // only that one is left.
+        let (stopped, after) = match saved.after {
+            Some(after) if after.gesture.is_none() => (None, Some(after)),
+            after => (after.and_then(|after| after.gesture), None),
+        };
+        let session = Session::resume(
+            catalog,
+            Saved {
+                gesture: stopped.unwrap_or(saved.gesture),
+                attempt: 1,
+                next_seq: 1,
+                ms: 0,
+                results: Vec::new(),
+                record: Vec::new(),
+                start: 0,
+                void: None,
+                after,
+                kept: Vec::new(),
+                ..saved
+            },
+        )?;
         self.start(app, Way::new(session), now, cx)
     }
 
@@ -315,7 +339,7 @@ impl DeviceCheck {
             Files::Kept(dir, _) => self.dir.clone_from(dir),
             Files::Open => {}
         }
-        let kit = self.kit(now, way.base)?;
+        let kit = self.kit(way.session.catalog(), now, way.base)?;
         let Some(store) = &mut self.store else {
             return Ok(());
         };
@@ -356,7 +380,7 @@ impl DeviceCheck {
             hosts: Box::new(Nobody),
             build: found.build.clone().unwrap_or_else(auto::build),
             dir: found.dir.clone(),
-            catalog: self.catalog.clone().ok_or_else(no_catalog)?,
+            catalog: Arc::new(session.catalog().clone()),
             clock: Clock {
                 origin: now,
                 base: base_after(&session, found),
@@ -381,9 +405,7 @@ impl DeviceCheck {
             && self.store.is_some()
             && app.setup.loaded
             && app.settings.as_ref().is_some_and(|host| host.loaded())
-            && self
-                .catalog()
-                .is_ok_and(|catalog| !catalog.gestures.is_empty())
+            && !offers(self.program.as_deref(), self.device).is_empty()
     }
 }
 
