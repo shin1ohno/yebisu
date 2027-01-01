@@ -334,9 +334,10 @@ pub(super) fn unable(act: &Act) -> Option<Error> {
         // The app itself owns the focus and the panes of a Herdr 2 host.
         Act::FocusPane { host, .. } if herdr2(host) => "pane focus",
         Act::Popup { host, .. } if herdr2(host) => "popup",
-        Act::Fault { kind, .. } if matches!(kind, FaultKind::SlowDial(ms) if *ms > SLOWEST) => {
-            return Some(Error::SlowDial);
-        }
+        Act::Fault {
+            kind: FaultKind::SlowDial(ms),
+            ..
+        } if *ms > SLOWEST => return Some(Error::SlowDial),
         // It tells its viewers what changed by events, in no order that an
         // answer depends on.
         Act::Fault { host, kind } if herdr2(host) && !matches!(kind, FaultKind::SlowDial(_)) => {
@@ -406,6 +407,9 @@ fn switched(name: &str, on: bool) -> String {
 #[cfg(test)]
 #[path = "practice/app_tests.rs"]
 mod app_tests;
+#[cfg(test)]
+#[path = "practice/block_tests.rs"]
+mod block_tests;
 #[cfg(test)]
 #[path = "practice/practice_tests.rs"]
 pub(super) mod tests;

@@ -127,7 +127,7 @@ fn a_host_with_its_own_prefix_runs_commands_by_it(cx: &mut TestAppContext) {
         wait(&view, cx, "the prefix", |this| row(this).0 == "ctrl+a");
         let from = view.update(cx, |this, _| row(this).1);
         assert!(from.contains("Herdr config"), "{from}");
-        wait(&view, cx, "the terminal", |this| has_destination(this));
+        wait(&view, cx, "the terminal", has_destination);
         press(&view, cx, "ctrl-a");
         press(&view, cx, "c");
         stage.rig.wait(method, |events| {
@@ -214,7 +214,7 @@ fn a_sheet_the_app_opened_is_closed_again(cx: &mut TestAppContext) {
     let stage = Stage::new();
     let (view, cx) = launch(cx);
     stage.act(&view, cx, r#"{"do":"open","host":"h1"}"#);
-    wait(&view, cx, "the terminal", |this| has_destination(this));
+    wait(&view, cx, "the terminal", has_destination);
     let open = |this: &Smoke| -> Vec<&str> {
         let sheet = this.shell.hosts_sheet.add.as_ref();
         [
@@ -242,7 +242,7 @@ fn a_sheet_the_app_opened_is_closed_again(cx: &mut TestAppContext) {
         "find",
     ] {
         stage.act(&view, cx, r#"{"do":"run","command":"focus_terminal"}"#);
-        wait(&view, cx, "the terminal", |this| has_destination(this));
+        wait(&view, cx, "the terminal", has_destination);
         stage.act(
             &view,
             cx,
@@ -330,7 +330,7 @@ fn hosts_outlive_a_window_until_the_session_ends(cx: &mut TestAppContext) {
         this.select_host_kind(&practice::address("h1"), HerdrKind::Herdr1);
         this.start_herdr1_connection(practice::address("h1"), cx);
     });
-    wait(&view, cx, "the host", |this| has_destination(this));
+    wait(&view, cx, "the host", has_destination);
     let typed = Act::Shell {
         host: "h1".into(),
         line: "cat".into(),

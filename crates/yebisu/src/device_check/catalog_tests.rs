@@ -1,6 +1,6 @@
 //! The shipped catalog against what the app can do: a name nobody knows would
 //! only show on the iPad, as a gesture that could not be arranged.
-use super::{acts, auto};
+use super::{acts, auto, practice};
 use crate::settings::Values;
 use yebisu_check::{
     catalog::{Act, Catalog, Claim, Gesture},
@@ -13,11 +13,9 @@ const NOT_RECORDED: &[&str] = &[
     // keep-sorted start
     "cell",
     "client",
-    "connection",
     "drawn",
     "frame",
     "full_screen",
-    "host_size",
     "language",
     "log",
     "opened",
@@ -26,8 +24,10 @@ const NOT_RECORDED: &[&str] = &[
     "picture",
     "placed",
     "responder",
+    // Herdr 1 records what it was told; on Herdr 2 only the app knows.
     "scrolled",
     "scrolls",
+    // The host says where the text lies, and nobody yet what is highlighted.
     "selects",
     // keep-sorted end
 ];
@@ -36,15 +36,11 @@ const NOT_RECORDED: &[&str] = &[
 /// fits none, and "never by an old client" would be true of every app.
 const EMPTY_FIELDS: &[&str] = &[
     // keep-sorted start
-    "args",
     "button",
-    "bytes",
     "characters",
     "ended",
     "ended_on",
     "language",
-    "link",
-    "over",
     "own",
     "picked",
     "responder",
@@ -187,6 +183,17 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
     for claim in &gesture.claims {
         found.extend(unrecorded(claim));
     }
+    let acts = gesture.prepare.iter();
+    let acts: Vec<&Act> = acts
+        .chain(gesture.cues.iter().map(|cue| &cue.act))
+        .collect();
+    for check in gesture.claims.iter().flat_map(Claim::every_check) {
+        if let Check::Selects { block, .. } = check
+            && !acts.iter().any(|act| prints(act, block))
+        {
+            found.push(format!("no host prints {block:?} to be selected"));
+        }
+    }
     for check in gesture.claims.iter().flat_map(Claim::every_check) {
         if let Check::Auto { name } = check
             && !run.contains(&name.as_str())
@@ -195,6 +202,18 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
         }
     }
     found
+}
+
+/// Whether `act` has a host print `text` and say where it lies.
+fn prints(act: &Act, text: &str) -> bool {
+    match act {
+        Act::Print { text: printed, .. } => printed == text,
+        Act::Shell { line, .. } => {
+            let name = line.strip_prefix("block ");
+            name.and_then(practice::block).as_deref() == Some(text)
+        }
+        _ => false,
+    }
 }
 
 #[test]
@@ -243,6 +262,27 @@ fn an_act_nobody_can_do_is_named() {
         with_acts(r#"{"do": "copy_image", "width": 6, "height": 4}, {"do": "open", "host": "h2"}"#),
         Vec::<String>::new()
     );
+}
+
+/// A drag over a text that no host printed would be open for good.
+#[test]
+fn a_text_to_be_selected_has_to_be_printed() {
+    let of = |act: &str, block: &str| {
+        let text = serde_json::json!({"id": "m",
+            "stages": [{"id": "s", "title": "s", "setup": []}],
+            "gestures": [{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5,
+                "prepare": [serde_json::from_str::<serde_json::Value>(act).ok()],
+                "claims": [{"items": ["m/1"], "say": "x", "source": "auto",
+                    "checks": [{"check": "selects", "pointer": "finger", "block": block}]}]}]});
+        let catalog = Catalog::parse(&text.to_string()).unwrap_or_else(|error| panic!("{error}"));
+        let found = mistakes(&catalog).into_iter();
+        found.filter(|line| line.contains("no host prints")).count()
+    };
+    let path = practice::block("path").unwrap_or_default();
+    let named = r#"{"do": "shell", "host": "h1", "line": "block path"}"#;
+    assert_eq!((of(named, &path), of(named, "another")), (0, 1));
+    let own = r#"{"do": "print", "host": "h2", "text": "my own words"}"#;
+    assert_eq!((of(own, "my own words"), of(own, &path)), (0, 1));
 }
 
 #[test]
@@ -303,10 +343,6 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
             "the wall clock, asked for",
         ),
         (
-            serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1", "over": "new"}),
-            "over, asked for",
-        ),
-        (
             serde_json::json!({"check": "candidate_on_clause", "range": "empty"}),
             "range, asked for",
         ),
@@ -318,6 +354,12 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
         serde_json::json!({"check": "never", "given": given, "what": {"is": "marked", "field": "terminal"}}),
         serde_json::json!({"check": "never", "given": given, "what": {"is": "touched", "on": "terminal"}}),
         serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1"}),
+        serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1", "over": "new"}),
+        serde_json::json!({"check": "is", "fact": {"host_size": "h1"}, "same_as": "size", "given": given}),
+        serde_json::json!({"check": "seen", "given": given, "times": {"exactly": 1},
+            "what": {"is": "request", "method": "pane.split", "args": {"direction": "right"}}}),
+        serde_json::json!({"check": "seen", "given": given, "times": {"exactly": 1},
+            "what": {"is": "received", "bytes": "1b5b31333b3575"}}),
         serde_json::json!({"check": "kept", "fact": {"screen": "selecting"}, "across": given}),
         serde_json::json!({"check": "candidate_on_clause", "after": given}),
     ] {

@@ -4,10 +4,7 @@ use super::{
     super::super::tests::{Rig, Viewer, commit, hosts_record, press, rows},
     *,
 };
-use crate::{
-    board::snapshot,
-    device_check::tap::{Tape, tests::turn},
-};
+use crate::board::snapshot;
 use sheprd_client::{ClientEvent, Method, protocol::ClientKeyCode};
 use std::time::Duration;
 use yebisu_check::event::{By, Event};
@@ -243,6 +240,7 @@ fn a_slow_dial_takes_its_time_until_the_next_gesture() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_burst_is_one_write() {
+    use crate::device_check::tap::{Tape, tests::turn};
     use std::os::{fd::OwnedFd, unix::net::UnixDatagram};
     let _turn = turn();
     let _tape = Tape::start();
