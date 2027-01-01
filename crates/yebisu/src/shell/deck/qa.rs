@@ -13,9 +13,10 @@
 //! while a finger is down on the slot's question (`on_down`: `true`, or the
 //! button by its `press` name), or once that question was on the screen for a
 //! while (`after_shown_ms`). A slot whose
-//! `helper` is `absent` never has its answer taken. `blocked` gives a mock
+//! `helper` is `absent` never has its answer taken, and where it is `terminal`
+//! the terminal had decided before the answer came. `blocked` gives a mock
 //! terminal a status of its own, which makes a notice.
-use super::{tap::Tap, view::Class};
+use super::{decision::alerts, tap::Tap, view::Class};
 use crate::{
     app::Smoke,
     ask::{
@@ -111,6 +112,8 @@ pub(crate) struct Night {
     events: Vec<Event>,
     /// The slots whose answers nobody takes.
     absent: BTreeSet<u8>,
+    /// Those that the terminal had decided before.
+    decided: BTreeSet<u8>,
     /// Terminals of the mock core with the status they report.
     blocked: Vec<(String, Value)>,
     watch: Watch,
@@ -144,11 +147,14 @@ impl Night {
         let night = serde_json::from_str::<Value>(text)?;
         let list = |name: &str| night[name].as_array().cloned().unwrap_or_default();
         let entries = |name: &str| list(name).iter().map(entry).collect::<Result<Vec<_>, _>>();
-        let absent = list("slots")
-            .iter()
-            .filter(|slot| slot["helper"] == "absent")
-            .filter_map(|slot| ask::slot_number(slot["slot"].as_str()?))
-            .collect();
+        let helped = |by: &str| {
+            let slots = list("slots")
+                .into_iter()
+                .filter(|slot| slot["helper"] == by);
+            slots
+                .filter_map(|slot| ask::slot_number(slot["slot"].as_str()?))
+                .collect()
+        };
         let blocked = list("blocked")
             .iter()
             .filter_map(|one| Some((one["terminal"].as_str()?.to_owned(), one["status"].clone())))
@@ -156,7 +162,8 @@ impl Night {
         Ok(Self {
             slots: entries("slots")?,
             events: entries("events")?,
-            absent,
+            absent: helped("absent"),
+            decided: helped("terminal"),
             blocked,
             watch: Watch::default(),
         })
@@ -230,6 +237,14 @@ impl Night {
             for slot in 0..ask::SLOTS {
                 let name = ask::slot_name(slot);
                 let (value, version) = host.doc().named(&name);
+                // The deck writes an open question again as it was, to stop
+                // an answer of an earlier run.
+                if value["state"] == "open"
+                    && let Some(asked) = open.get_mut(&slot)
+                    && asked.version != version
+                {
+                    *asked = Asked::of(version, &value);
+                }
                 if value["state"] != "answered" {
                     continue;
                 }
@@ -247,6 +262,13 @@ impl Night {
                     "at_ms": ask::now_ms(), "answer_id": value["answer_id"],
                     "choice": value["answer"]["choice"], "from": value["from"],
                     "shown_digest": value["shown_digest"]});
+                if self.decided.contains(&slot) {
+                    settled["state"] = "superseded".into();
+                    settled["why"] = "terminal".into();
+                    host.doc().set_named(&name, settled);
+                    last = Instant::now();
+                    continue;
+                }
                 host.doc().set_named(&name, settled.clone());
                 settled["state"] = "applied".into();
                 last = Instant::now();
@@ -383,6 +405,16 @@ impl Smoke {
         self.shell.deck.qa.down(by, name, id);
     }
 
+    /// A key went down while the deck has the keys, whatever it does.
+    pub(super) fn note_deck_key_down(&self, event: &gpui::KeyDownEvent, window: &gpui::Window) {
+        let visit = self.shell.deck.visit.as_ref();
+        let on_card = visit.is_some_and(|visit| visit.focus.is_focused(window));
+        self.shell.deck.qa.note(
+            "key",
+            json!({"key": event.keystroke.key, "held": event.is_held, "on_card": on_card}),
+        );
+    }
+
     /// `qa.state`'s `deck`: what a smoke test waits for.
     pub(super) fn report_answer_deck(&self, class: Class) {
         let front = self.shell.deck.deck.front();
@@ -429,6 +461,9 @@ impl Smoke {
             "changed_lines": card.map(|card| card.changed_lines()),
             "back": front.is_some_and(|front| front.item.flag.is_some()),
             "choices": buttons,
+            "notes": deck.record().notes().len(),
+            "alerts": card.map_or(0, |card| alerts(card).len()),
+            "aside": visit.and_then(|visit| visit.aside).map(|aside| format!("{aside:?}")),
             "page": deck.page(),
             "ask": deck.draft().active,
             "ticks": question.and_then(|front| Some(ticks(front.item.card()?, deck.draft()))),
@@ -450,7 +485,7 @@ impl Smoke {
 }
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
-pub(crate) use simulator::{connect, enabled, launch};
+pub(crate) use simulator::{connect, enabled, journal_root, launch};
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod simulator {
@@ -495,6 +530,16 @@ mod simulator {
             }
             (host, watch)
         })
+    }
+
+    /// A record of its own for every launch: what an earlier night left
+    /// unfinished would be a note on this one.
+    pub(crate) fn journal_root() -> Option<PathBuf> {
+        let root = std::env::temp_dir().join(format!("yebisu-deck-{}", std::process::id()));
+        std::fs::create_dir_all(&root)
+            .inspect_err(|error| eprintln!("yebisu deck QA record: {error}"))
+            .ok()?;
+        Some(root)
     }
 
     pub(crate) fn connect() -> crate::Result<CoreBackend> {

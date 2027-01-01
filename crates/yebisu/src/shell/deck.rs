@@ -133,6 +133,10 @@ impl std::fmt::Debug for AnswerDeckState {
 fn journal_root() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "ios")]
     {
+        #[cfg(target_abi = "sim")]
+        if qa::enabled() {
+            return qa::journal_root();
+        }
         crate::p15_settings_view::settings_root()
     }
     #[cfg(not(target_os = "ios"))]

@@ -102,6 +102,40 @@ fn an_absent_helper_takes_no_answer_and_every_answer_leaves_a_line() {
 }
 
 #[test]
+fn a_question_written_again_is_the_one_an_answer_is_compared_with() {
+    let mut decided = slot("00", 1);
+    decided["helper"] = "terminal".into();
+    let night = night(&json!({"slots": [decided]}));
+    let log = std::env::temp_dir().join(format!("yebisu-deck-qa-again-{}", std::process::id()));
+    let watch = Watch::new(Some(log.clone()), None).unwrap_or_else(|error| panic!("{error}"));
+    let host = Host::default();
+    night
+        .watched(watch)
+        .play(&host, Duration::from_secs(5))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let name = ask::slot_name(0);
+    // As the deck does to stop an answer of an earlier run.
+    let (open, _) = host.doc().named(&name);
+    let version = host.doc().set_named(&name, open);
+    std::thread::sleep(Duration::from_millis(500));
+    answer(&host, &name, "mine");
+    until("the terminal's decision", || {
+        host.doc().named(&name).0["state"] == "superseded"
+    });
+    assert_eq!(host.doc().named(&name).0["why"], "terminal");
+    let line = || {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        serde_json::from_str::<Value>(text.lines().next()?).ok()
+    };
+    until("line", || line().is_some());
+    assert_eq!(
+        line().map(|line| line["asked_version"].clone()),
+        Some(version.into())
+    );
+    let _ = std::fs::remove_file(&log);
+}
+
+#[test]
 fn an_event_says_when_it_is_due() {
     let when = |value: Value| When::read(&value);
     assert_eq!(when(json!({})), When::Answers(0));

@@ -41,9 +41,11 @@ impl Smoke {
     pub(super) fn note_deck_key(
         &mut self,
         event: &KeyDownEvent,
-        _: &mut Window,
+        _window: &mut Window,
         _: &mut Context<Self>,
     ) {
+        #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
+        self.note_deck_key_down(event, _window);
         if let Some(visit) = &mut self.shell.deck.visit {
             visit.keys.insert(event.keystroke.key.clone());
         }

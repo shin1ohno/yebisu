@@ -2,6 +2,7 @@
 //! the whole of it was on what is drawn now, for long enough, and what began
 //! on the deck ends there.
 use super::*;
+use crate::ask::deck::{Content, Item};
 use gpui::{
     ScrollDelta, ScrollEvent, ScrollSource,
     TouchPhase::{Ended, Moved, Started},
@@ -187,7 +188,9 @@ fn a_press_that_was_called_off_stays_off(cx: &mut TestAppContext) {
     test.wait("the odd card alone", |this| {
         let front = this.shell.deck.deck.front();
         let ended = front.is_some_and(|front| front.standing != Standing::Live);
-        ended && this.answer_deck_waiting() == 1
+        // Not the second card, which can be read as gone a moment later.
+        let odd = |item: &Item| matches!(item.content, Content::Unreadable { .. });
+        ended && this.shell.deck.deck.items().all(odd) && this.answer_deck_waiting() == 1
     });
     test.pass();
     test.keys("enter");
