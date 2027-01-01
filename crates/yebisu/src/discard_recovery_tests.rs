@@ -243,13 +243,27 @@ fn sh1_156_selection_new_press_resumes_without_discarded_commit(cx: &mut TestApp
         ("s156/hw-7.3 hw-7.4 hw-7.13", Start::Range),
         ("s156/hw-7.5 hw-7.6 hw-7.15", Start::Drag),
     ] {
-        for (first, report) in [("ctrl-a", false), ("ctrl-a", true), ("left", false)] {
-            let what = format!("{items} {start:?}, first key {first}, report={report}");
+        for (first, report, composed) in [
+            ("ctrl-a", false, true),
+            ("ctrl-a", true, true),
+            ("left", false, true),
+            // The step as written has no composition, so no discard fence.
+            ("ctrl-a", false, false),
+            ("left", false, false),
+        ] {
+            let what = format!(
+                "{items} {start:?}, first key {first}, report={report}, composed={composed}"
+            );
             let mut bench = bench(cx, &[]);
             bench.say(&[Say::ReportAll(report)]);
             bench.poll();
-            bench.mark("discarded");
+            if composed {
+                bench.mark("discarded");
+            }
             start.begin(&bench.view, bench.cx);
+            bench.with(|this, _, _| {
+                assert_eq!(this.terminal.input.requires_gesture(), composed, "{what}");
+            });
             bench.commit("discarded");
             // A repeat from an earlier press must neither exit selection nor leak.
             bench.key_down("ctrl-a", true);
@@ -263,19 +277,28 @@ fn sh1_156_selection_new_press_resumes_without_discarded_commit(cx: &mut TestApp
                 });
             }
             bench.key_down(first, false);
+            // Before any poll, which would draw the window again by itself.
+            assert_eq!(
+                bench.highlights_on_screen(),
+                0,
+                "{what}: the key left the highlight on the screen"
+            );
             bench.with(|this, _, _| {
                 assert!(!this.handoff.select_mode, "{what}: Select stayed on");
                 assert!(this.handoff.selection.is_none(), "{what}: a range is left");
                 assert!(!this.handoff.blocks_input(), "{what}: typing is blocked");
             });
             assert_eq!(bench.highlights(), 0, "{what}: a highlight is painted");
-            bench.commit("discarded");
+            if composed {
+                bench.commit("discarded");
+            }
             bench.key_up(first);
             bench.key_down("ctrl-e", false);
             bench.key_up("ctrl-e");
             bench.with(|this, _, _| {
-                assert!(
+                assert_eq!(
                     this.terminal.input.requires_gesture(),
+                    composed,
                     "{what}: key retired no native IME session"
                 );
             });

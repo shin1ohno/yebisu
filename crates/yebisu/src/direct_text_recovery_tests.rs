@@ -444,3 +444,57 @@ fn sh1_156_no_release_is_sent_after_report_all_ends(cx: &mut TestAppContext) {
         "s156/hw-7.30: a release was reported with report-all off"
     );
 }
+
+/// The same on Herdr 2, where the mode is read from the program's own output.
+#[gpui::test]
+fn sh1_156_no_release_is_sent_after_report_all_ends_on_herdr2(cx: &mut TestAppContext) {
+    let host = crate::core_mock::Host::default();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (backend, wire) = host.recorded(true).unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, cx| {
+        this.select_host("private-core");
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    let mode = |on: bool| {
+        move |this: &Smoke| has_destination(this) && this.terminal.live.keyboard_report_all == on
+    };
+    wait_frame(&view, cx, mode(true));
+    let pane = cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            prepare(this, window, cx);
+            key(this, "left", false, window, cx);
+            release(this, "left", window, cx);
+            key(this, "right", false, window, cx);
+            let snapshot = crate::board::snapshot(&this.terminal.live);
+            snapshot.and_then(|s| s.focused_pane_id.clone())
+        })
+    });
+    let pane = pane.unwrap_or_else(|| panic!("no pane"));
+    host.history().deliver_fixture(&pane, b"\x1b[<u");
+    wait_frame(&view, cx, mode(false));
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            prepare(this, window, cx);
+            release(this, "right", window, cx);
+            key(this, "left", false, window, cx);
+            release(this, "left", window, cx);
+            this.replace_text_in_range(None, "END", window, cx);
+        })
+    });
+    let mut received = Vec::new();
+    while !received.ends_with(b"END") {
+        let (_, bytes) = wire
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|e| panic!("wire: {e}"));
+        received.extend(bytes);
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&received),
+        // Left, its release, Right; the mode ends; Left.
+        "\u{1b}[D\u{1b}[1;1:3D\u{1b}[C\u{1b}[DEND",
+        "s156/hw-7.30 on Herdr 2: a release was reported with report-all off"
+    );
+    view.update(cx, |this, _| {
+        this.terminal.core.take();
+    });
+}

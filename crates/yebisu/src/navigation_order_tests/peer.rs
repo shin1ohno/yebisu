@@ -480,9 +480,15 @@ impl Bench<'_> {
         self.with(|this, window, cx| this.replace_text_in_range(None, text, window, cx));
     }
 
-    /// How many painted fills have the colour of selected terminal text.
+    /// How many painted fills have the colour of selected terminal text, after
+    /// one more poll.
     pub fn highlights(&mut self) -> usize {
         self.poll();
+        self.highlights_on_screen()
+    }
+
+    /// The same in the picture as it is, without asking for a new one.
+    pub fn highlights_on_screen(&mut self) -> usize {
         self.with(|this, window, _| {
             let color = crate::shell::style::Tint {
                 rgb: crate::theme::Theme::from_palette(this.local_theme).primary(),
