@@ -11,6 +11,7 @@
 //! - `engine`: that, the hub and the push side;
 //! - `satellite`: the program of a host that has its hub elsewhere;
 //! - `announce`: from the hub to the push side, and what Apple says back;
+//! - `removal`: ending the rights of a device;
 //! - `ask_test`: the harmless question of `yebisu-bell ask-test`;
 //! - `status`: what the program says about itself.
 
@@ -18,6 +19,7 @@ mod announce;
 mod ask_test;
 mod engine;
 mod home;
+mod removal;
 mod satellite;
 mod status;
 
@@ -32,7 +34,7 @@ use crate::{
     auth::{self, Rate},
     clock::{SharedClock, SystemClock},
     config::{Config, Identity, Role},
-    control::{Halfway, Revoked, Side, Socket},
+    control::{Side, Socket},
     descriptors,
     devices::Devices,
     herdr::directory::Directory,
@@ -43,14 +45,14 @@ use crate::{
     paths::StateDir,
     random,
     record::{self, RecordHandle, Recovered},
-    source::SourceEvent,
+    source::{Acts, SourceEvent},
 };
 use announce::Health;
 use ask_test::{Asked, Tester};
 use engine::{Engine, gone, until};
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, task::JoinSet, time::timeout};
-use yebisu_bell_core::id::{DeviceId, HostId};
+use yebisu_bell_core::id::HostId;
 
 /// What the disk holds at the start.
 struct Opened {
@@ -163,6 +165,8 @@ pub(crate) struct Program {
     pub(crate) sender: Option<Arc<Sender>>,
     key: PushKey,
     health: Arc<Health>,
+    /// What is being done at this host's agents for the devices.
+    acts: Acts,
     started_ms: u64,
 }
 
@@ -193,33 +197,6 @@ impl Program {
         let removed = blocking(move || book.remove(&host)).await;
         self.hub.detach(&host);
         removed
-    }
-
-    /// Ends every right of a device and of its watches.
-    pub(crate) async fn revoke(&self, device: &DeviceId) -> Result<Revoked> {
-        // Its watches go with it.
-        let known = self.devices.list().into_iter();
-        let mut gone: Vec<DeviceId> = known
-            .filter(|one| one.enrolled_by == Some(*device))
-            .map(|one| one.device)
-            .collect();
-        gone.push(*device);
-        let (removal, heard) = tokio::join!(self.server.revoke(device), self.door.heard(&gone));
-        let removal = removal?;
-        let unfinished = removal.unfinished.map(|why| {
-            let open = self.devices.unfinished();
-            let mut ours = open
-                .iter()
-                .filter(|one| removal.devices.contains(&one.device));
-            let lasts = ours.all(|one| one.lasts);
-            Halfway { lasts, why }
-        });
-        Ok(Revoked {
-            devices: removal.devices,
-            unfinished,
-            silent: heard.silent,
-            away: heard.away,
-        })
     }
 
     fn tester(&self) -> Tester<'_> {
@@ -345,6 +322,7 @@ async fn serve(
         sender: opened.sender,
         key: opened.key,
         health: engine.health.clone(),
+        acts: engine.acts.clone(),
         started_ms,
     });
     ready(&program.status());

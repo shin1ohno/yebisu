@@ -11,7 +11,7 @@ use super::{
     wire::Id,
 };
 use crate::source::{
-    AgentKey, Channel, Episode, HandOff, Right, SourceEvent, SourceName,
+    Act, AgentKey, Channel, Episode, HandOff, Right, SourceEvent, SourceName,
     claude::presence::Terminal, herdr::Claim,
 };
 use serde_json::Value;
@@ -103,6 +103,8 @@ pub(super) struct Open {
 
 pub(super) struct Taken {
     pub right: Right,
+    /// From the moment the answer is sent.
+    pub act: Option<Act>,
     pub done: oneshot::Sender<HandOver>,
     pub result: Value,
     pub wanted: Wanted,

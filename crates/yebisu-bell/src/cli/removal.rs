@@ -31,11 +31,19 @@ pub(super) fn revoked(revoked: &Revoked, kind: Option<DeviceKind>) -> String {
             half.why
         ),
     }
+    if revoked.busy {
+        line!(
+            out,
+            "NOT OVER on this host: an answer or keys of it had already begun to reach an agent \
+             here, which has not said that they arrived. They may still do so; look at the agents \
+             of this host."
+        );
+    }
     if !revoked.silent.is_empty() {
         line!(
             out,
-            "NOT CONFIRMED by {}: an answer that was already on its way there may still take \
-             effect. Look at `yebisu-bell links` here and at `yebisu-bell status` there; once the \
+            "NOT CONFIRMED by {}: an answer or keys that were already on their way there may still \
+             take effect. Look at `yebisu-bell links` here and at `yebisu-bell status` there; once the \
              host is connected it has heard of this.",
             revoked.silent.join(", ")
         );

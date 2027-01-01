@@ -3,10 +3,11 @@
 //! not arrive, one terminal is stuck, or nobody waits any more.
 
 mod origin_support;
+#[path = "support/rights.rs"]
+mod rights;
 
 use origin_support::{FakeClock, HOST, Temp, WALL, pane, soon};
 use std::{
-    collections::HashMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -22,7 +23,7 @@ use yebisu_bell::{
         terminal::{Pending, Place, Terminals},
     },
     random, record,
-    source::{AgentKey, Observed, SourceEvent, SourceName},
+    source::{AgentKey, Observed, Right, SourceEvent, SourceName},
 };
 use yebisu_bell_core::fleet::AgentState;
 
@@ -42,7 +43,7 @@ impl Terminals for Faulty {
         Box::pin(async { Err(Error::Unsupported("no screen")) })
     }
 
-    fn input(&self, agent: AgentKey, input: Input) -> Pending<'_, ()> {
+    fn input(&self, agent: AgentKey, input: Input, _: Right) -> Pending<'_, ()> {
         Box::pin(async move {
             if agent == pane(STUCK) {
                 std::future::pending::<()>().await;
@@ -83,7 +84,7 @@ async fn start(lost: &'static str, panics: bool) -> Typing {
     let clock = FakeClock::at(WALL);
     let epoch = random::epoch().unwrap();
     let (record, recovered) = record::open(&temp.state(), clock.clone(), epoch).unwrap();
-    let (_roster, roster) = watch::channel(Arc::new(HashMap::new()));
+    let roster = rights::removable().0.subscribe();
     let (stop, stop_now) = watch::channel(false);
     let (sources, source_events) = mpsc::channel(8);
     let (typed, go) = (Arc::default(), Arc::new(Semaphore::new(0)));
@@ -149,7 +150,7 @@ impl Typing {
     async fn press_in(&self, agent: &str, key: &str) -> JoinHandle<Result<()>> {
         let (origin, agent) = (self.origin.clone(), agent.to_owned());
         let keys = Input::Keys(vec![key.to_owned()]);
-        let pressing = tokio::spawn(async move { origin.input(agent, keys).await });
+        let pressing = tokio::spawn(async move { origin.input(rights::DEVICE, agent, keys).await });
         tokio::time::sleep(Duration::from_millis(50)).await;
         pressing
     }

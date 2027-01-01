@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
@@ -29,6 +30,10 @@ pub struct State {
     pub asked: Vec<(String, Value)>,
     /// Sent instead of the next answers.
     pub garbage: Option<Vec<u8>>,
+    /// How long it takes for the methods whose names begin so.
+    pub slow: (&'static str, Duration),
+    /// What reached the terminal, and when.
+    pub typed: Vec<(Instant, Value)>,
 }
 
 pub struct Herdr1 {
@@ -55,6 +60,8 @@ impl Herdr1 {
             other: None,
             asked: Vec::new(),
             garbage: None,
+            slow: ("pane.", Duration::ZERO),
+            typed: Vec::new(),
         }));
         let (events, _) = broadcast::channel(64);
         let task = tokio::spawn(serve(listener, Arc::clone(&state), events.clone()));
@@ -157,11 +164,21 @@ async fn connection(
     let request: Value = serde_json::from_str(&line).unwrap();
     let method = request["method"].as_str().unwrap().to_owned();
     let params = request["params"].clone();
-    let garbage = {
+    let (garbage, slow) = {
         let mut state = state.lock().unwrap();
         state.asked.push((method.clone(), params.clone()));
-        state.garbage.clone()
+        (state.garbage.clone(), state.slow)
     };
+    if method.starts_with(slow.0) {
+        // It goes on with what it has begun, whoever still waits for that.
+        tokio::time::sleep(slow.1).await;
+    }
+    for typed in [&params["text"], &params["keys"]] {
+        if typed.as_str().is_some() || typed.get(0).is_some() {
+            let now = Instant::now();
+            state.lock().unwrap().typed.push((now, typed.clone()));
+        }
+    }
     if let Some(garbage) = garbage {
         let _ = write.write_all(&garbage).await;
         return;

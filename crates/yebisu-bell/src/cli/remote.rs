@@ -65,7 +65,7 @@ pub(super) fn revoke(state: &StateDir, wanted: &str, out: &Out) -> Result<bool> 
         let text = removal::revoked(revoked, kind.map(|known| known.kind));
         out.text(&text)?;
     }
-    Ok(revoked.unfinished.is_none() && revoked.silent.is_empty())
+    Ok(revoked.unfinished.is_none() && !revoked.busy && revoked.silent.is_empty())
 }
 
 /// The device with this identifier, or else the only one of this name. Revoking

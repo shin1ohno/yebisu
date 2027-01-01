@@ -105,7 +105,7 @@ pub(super) async fn input(
         if request.is_some_and(|request| !app.auth.first_input(&session, request)) {
             return Err(Refusal::REPEATED);
         }
-        terminal.input(input).await?;
+        terminal.input(session.device, input).await?;
         let reply = Done {
             v: 1,
             now_ms: app.clock.wall_ms(),

@@ -7,9 +7,9 @@ use std::{collections::HashMap, time::Duration};
 use tokio::{sync::watch, time::timeout};
 use yebisu_bell_core::id::{DeviceId, HostId};
 
-/// How long a removal waits for the other hosts. A link that stands still is
-/// found dead only later.
-const MOMENT: Duration = Duration::from_secs(5);
+/// How long a removal waits for what had begun before it, here and at the other
+/// hosts. A link that stands still is found dead only later.
+pub(crate) const MOMENT: Duration = Duration::from_secs(5);
 
 /// The lists that went over one connection.
 #[derive(Clone, Debug, Default)]

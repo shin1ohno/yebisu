@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use support::{
     Events,
     live::{Host, answers, core, herdr},
-    start,
+    rights, start,
 };
 use yebisu_bell::{
     Error,
@@ -94,11 +94,18 @@ async fn answer_in_the_app(host: &Host, source: &HerdrSource, events: &mut Event
     assert_eq!(bold.unwrap().text, "Bash");
 
     let typed = Input::Text("日本語 と\nABC".to_owned());
-    terminals.input(&waiting.key, &typed).await.unwrap();
+    terminals
+        .input(&waiting.key, &typed, &rights::lasting())
+        .await
+        .unwrap();
     assert!(host.keys("ABC").await.contains("日本語 と\nABC"));
     let keys = ["1", "enter"].map(str::to_owned);
     terminals
-        .input(&waiting.key, &Input::Keys(keys.to_vec()))
+        .input(
+            &waiting.key,
+            &Input::Keys(keys.to_vec()),
+            &rights::lasting(),
+        )
         .await
         .unwrap();
     assert!(host.keys("ABC1\r").await.ends_with("ABC1\r"));
@@ -174,7 +181,10 @@ async fn herdr_1() {
     );
     assert_ne!(again.key, key);
     let stale = Input::Keys(vec!["1".to_owned()]);
-    let refused = source.terminals().input(&key, &stale).await;
+    let refused = source
+        .terminals()
+        .input(&key, &stale, &rights::lasting())
+        .await;
     assert!(
         matches!(refused, Err(Error::NotFound("terminal"))),
         "{refused:?}"
@@ -187,7 +197,10 @@ async fn herdr_1() {
     tokio::time::sleep(Duration::from_millis(60)).await;
     let trace = host.folder.join("work/trace");
     let text = Input::Text(format!("touch {}\n", trace.display()));
-    let refused = source.terminals().input(&again.key, &text).await;
+    let refused = source
+        .terminals()
+        .input(&again.key, &text, &rights::lasting())
+        .await;
     assert!(
         matches!(refused, Err(Error::NotFound("terminal"))),
         "{refused:?}"

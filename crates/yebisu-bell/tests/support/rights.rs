@@ -4,7 +4,7 @@
 use p256::ecdsa::SigningKey;
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::watch;
-use yebisu_bell::source::Right;
+use yebisu_bell::source::{Acts, Right};
 use yebisu_bell_core::{
     id::DeviceId,
     trust::{DeviceKeys, PublicKey},
@@ -23,7 +23,7 @@ pub fn removable() -> (Paired, Right) {
         presence: None,
     };
     let paired = watch::Sender::new(Arc::new(HashMap::from([(DEVICE, keys)])));
-    let right = Right::of(&paired.subscribe(), DEVICE).unwrap();
+    let right = Right::of(&paired.subscribe(), &Acts::default(), DEVICE).unwrap();
     (paired, right)
 }
 

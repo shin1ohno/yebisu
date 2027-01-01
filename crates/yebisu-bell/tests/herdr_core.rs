@@ -9,7 +9,7 @@ use support::{
     Events, Folder,
     core::{Core, TERMINAL},
     herdr1::{Herdr1, PANE},
-    recorded, settings, start,
+    recorded, rights, settings, start,
 };
 use yebisu_bell::{
     Error,
@@ -170,7 +170,11 @@ async fn typed(
         state.paint = recorded("core", "paint").as_str().unwrap().to_owned();
         state.paint = state.paint.replace(end, &format!("{modes}{end}"));
     }
-    source.terminals().input(key, &input).await.unwrap();
+    source
+        .terminals()
+        .input(key, &input, &rights::lasting())
+        .await
+        .unwrap();
     String::from_utf8(std::mem::take(&mut server.state().typed)).unwrap()
 }
 
@@ -201,7 +205,10 @@ async fn keys_are_pressed_and_text_is_pasted_as_the_program_wants_it() {
     let before = server.state().asked.len();
     let unknown = keys(&["enter", "ctrl+é"]);
     assert!(matches!(
-        source.terminals().input(&key, &unknown).await,
+        source
+            .terminals()
+            .input(&key, &unknown, &rights::lasting())
+            .await,
         Err(Error::Unsupported(_))
     ));
     assert_eq!(server.state().asked.len(), before);
@@ -221,14 +228,20 @@ async fn nothing_is_typed_for_an_agent_that_the_server_only_believes_in() {
         keys(&["f5"]),
     ];
     for input in &inputs {
-        let refused = source.terminals().input(&key, input).await;
+        let refused = source
+            .terminals()
+            .input(&key, input, &rights::lasting())
+            .await;
         assert!(matches!(refused, Err(Error::NotFound("terminal"))));
     }
     server.front.signal("CONT");
     server.front.signal("KILL");
     tokio::time::sleep(Duration::from_millis(50)).await;
     for input in &inputs {
-        let refused = source.terminals().input(&key, input).await;
+        let refused = source
+            .terminals()
+            .input(&key, input, &rights::lasting())
+            .await;
         assert!(matches!(refused, Err(Error::NotFound("terminal"))));
     }
     assert!(server.state().typed.is_empty());
@@ -243,7 +256,7 @@ async fn a_finished_terminal_takes_nothing() {
     let input = Input::Keys(vec!["1".to_owned()]);
     for _ in 0..2 {
         assert!(matches!(
-            terminals.input(&key, &input).await,
+            terminals.input(&key, &input, &rights::lasting()).await,
             Err(Error::NotFound("terminal"))
         ));
         server.state().get = recorded("core", "not_found");
@@ -258,7 +271,7 @@ async fn a_finished_terminal_takes_nothing() {
     shell["result"]["foreground"] = json!({"argv": ["bash"], "name": "bash", "pid": 1});
     server.state().get = shell;
     assert!(matches!(
-        terminals.input(&key, &input).await,
+        terminals.input(&key, &input, &rights::lasting()).await,
         Err(Error::NotFound("terminal"))
     ));
     let state = server.state();

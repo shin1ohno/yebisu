@@ -6,6 +6,7 @@ pub mod core;
 pub mod front;
 pub mod herdr1;
 pub mod live;
+pub mod rights;
 
 use serde_json::Value;
 use std::{

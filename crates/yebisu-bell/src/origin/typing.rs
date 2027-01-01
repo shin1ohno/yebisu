@@ -11,7 +11,10 @@ use super::{
     post::Turn,
     terminal::{ANSWER_IN, TOO_MANY, TOO_SLOW, Terminals},
 };
-use crate::{Error, Result, source::AgentKey};
+use crate::{
+    Error, Result,
+    source::{AgentKey, Right},
+};
 use std::{collections::HashMap, sync::Arc};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -32,9 +35,13 @@ const NOT_PLAIN: Error = Error::Unsupported("this input is empty, too long or no
 const BEHIND_A_LOST_ONE: Error =
     Error::Unsupported("not typed, because an input before it did not arrive");
 
+/// What a device gets that was removed here, or never had a right here.
+pub(crate) const NO_RIGHT: Error = Error::Refused("this device may not type here");
+
 /// One input, checked when it is typed: a refused one is a lost one.
 struct Typed {
     input: Input,
+    right: Right,
     turn: Turn,
     reply: oneshot::Sender<Result<()>>,
     _busy: Arc<()>,
@@ -61,7 +68,7 @@ impl Typing {
         terminals: &Arc<dyn Terminals>,
         running: &mut JoinSet<()>,
         agent: AgentKey,
-        input: Input,
+        (input, right): (Input, Right),
         turn: Turn,
         reply: oneshot::Sender<Result<()>>,
     ) {
@@ -75,6 +82,7 @@ impl Typing {
         }
         let typed = Typed {
             input,
+            right,
             turn,
             reply,
             _busy: Arc::clone(&typist.busy),
@@ -146,9 +154,7 @@ async fn type_in_order(
             continue;
         }
         let result = match next.input.fits() {
-            true => timeout(ANSWER_IN, terminals.input(agent.clone(), next.input))
-                .await
-                .unwrap_or(Err(TOO_SLOW)),
+            true => act(&*terminals, agent.clone(), next.input, next.right).await,
             false => Err(NOT_PLAIN),
         };
         if result.is_err() {
@@ -156,6 +162,19 @@ async fn type_in_order(
         }
         let _ = next.reply.send(result);
     }
+}
+
+/// Types one input. Whoever removes its device waits until it is over.
+async fn act(terminals: &dyn Terminals, agent: AgentKey, input: Input, right: Right) -> Result<()> {
+    let act = right.act().ok_or(NO_RIGHT)?;
+    let Ok(result) = timeout(ANSWER_IN, terminals.input(agent, input, right)).await else {
+        return Err(TOO_SLOW);
+    };
+    // A server that took it and did not say so may still be about to type.
+    if !matches!(result, Err(Error::Herdr(_))) {
+        act.over();
+    }
+    result
 }
 
 impl Input {

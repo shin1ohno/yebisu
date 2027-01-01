@@ -117,7 +117,8 @@ impl Session<'_> {
     }
 
     /// Writes each list of devices down, and tells the hub only then that it
-    /// holds: what this host forgot with a restart would be worth nothing.
+    /// holds: what this host forgot with a restart would be worth nothing. What
+    /// had begun for a device that is no longer on it has to end before, too.
     async fn keep(
         &self,
         mut lists: watch::Receiver<Number>,
@@ -129,6 +130,7 @@ impl Session<'_> {
             while self.membership.keep_up().await.is_err() {
                 sleep(AGAIN).await;
             }
+            self.origin.acts().rest(&self.membership.roster()).await;
             holds.send_replace(number);
         }
     }
@@ -279,10 +281,14 @@ async fn answer(origin: &OriginHandle, ask: Ask, typing: bool) -> Reply {
             .screen(agent, since, wait_ms)
             .await
             .map_or_else(failed, Reply::Screen),
-        Ask::Input { .. } if !typing => Reply::Failed(Trouble::Unsupported),
-        Ask::Input { agent, input } => origin
-            .input(agent, input)
+        Ask::Input {
+            device: Some(device),
+            agent,
+            input,
+        } if typing => origin
+            .input(device, agent, input)
             .await
             .map_or_else(failed, |()| Reply::Typed),
+        Ask::Input { .. } => Reply::Failed(Trouble::Unsupported),
     }
 }

@@ -80,7 +80,7 @@ impl Owner {
         if !turn.take() {
             return;
         }
-        let right = Right::of(&self.roster, answer.device);
+        let right = Right::of(&self.roster, &self.acts, answer.device);
         let keys = right.as_ref().map(Right::keys);
         match self.desk.decide(&answer, keys, now) {
             Decision::Commit(commit) => self.commit(&answer, commit, right, turn, reply).await,

@@ -319,9 +319,28 @@ async fn a_hub_types_only_where_it_may() {
         json!({ "failed": "not_found" })
     );
 
-    let mut lab = Lab::new(&format!("{SATELLITE}[link]\ntyping = true\n"), json!([])).await;
-    // Allowed, but there is no such terminal.
-    assert_eq!(lab.request(input).await, json!({ "failed": "not_found" }));
+    let (phone, stranger) = (device(hub_id(), 1), device(hub_id(), 6));
+    let config = format!("{SATELLITE}[link]\ntyping = true\n");
+    let mut lab = Lab::new(&config, json!([listed(&phone)])).await;
+    lab.known(json!([listed(&phone), listed(&stranger)])).await;
+    // Allowed, but only for a device that counts here; an older hub does not
+    // say for whom.
+    let unsupported = json!({ "failed": "unsupported" });
+    assert_eq!(lab.request(input.clone()).await, unsupported);
+    let by = |phone: &Phone| {
+        let mut input = input.clone();
+        input["input"]["device"] = json!(phone.device);
+        input
+    };
+    let (known, unknown) = (by(&phone), by(&stranger));
+    assert_eq!(lab.request(unknown).await, json!({ "failed": "refused" }));
+    // There is no such terminal.
+    assert_eq!(
+        lab.request(known.clone()).await,
+        json!({ "failed": "not_found" })
+    );
+    lab.known(json!([])).await;
+    assert_eq!(lab.request(known).await, json!({ "failed": "refused" }));
 }
 
 /// What does not follow the rules, or comes too late, ends the link and nothing

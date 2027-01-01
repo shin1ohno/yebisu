@@ -182,6 +182,9 @@ pub(super) enum Ask {
         wait_ms: u64,
     },
     Input {
+        /// Who types. An older hub did not say, and then nothing is typed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<DeviceId>,
         agent: String,
         input: Input,
     },

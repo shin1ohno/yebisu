@@ -249,17 +249,16 @@ pub(super) async fn held(
             // It can repeat a question that is megabytes long.
             let line = spawn_blocking(move || {
                 let line = answering(&commit).filter(|line| hook::is_decision(line))?;
-                Some((Wanted::of(&line)?, line))
+                let wanted = Wanted::of(&line)?;
+                Some((line, wanted))
             });
             let line = line.await.ok().flatten();
-            let wanted = line.as_ref().map(|(wanted, _)| *wanted);
+            let wanted = line.as_ref().map(|(_, wanted)| *wanted);
             let result = match line {
-                Some((wanted, line)) if right.holds() => {
-                    open.give(&mut client, line, wanted, until).await
-                }
+                Some(answer) => open.give(&mut client, answer, &right, until).await,
                 // The agent never got it, and the dialog is still open. There
                 // is no outcome of its own for that; unknown makes a person look.
-                _ => HandOver::Unknown,
+                None => HandOver::Unknown,
             };
             if !matches!(result, HandOver::Applied | HandOver::Started) {
                 client.order(&Order::Release).await;

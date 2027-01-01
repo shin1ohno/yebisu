@@ -8,7 +8,10 @@ use super::{
     transcript::Call,
     watch::{View, Wanted},
 };
-use crate::hook::wire::{Note, Order};
+use crate::{
+    hook::wire::{Note, Order},
+    source::Right,
+};
 use std::time::Duration;
 use tokio::time::{Instant, sleep, sleep_until, timeout_at};
 use yebisu_bell_core::{desk::HandOver, record::Proof};
@@ -32,12 +35,13 @@ const RESUME_LOOK: Duration = Duration::from_millis(100);
 const RESUME_FAST_LOOKS: u32 = 100;
 
 impl Open {
-    /// Hands `line` over and finds out what the agent did with it.
+    /// Hands `line` over, if its device still has the `right` to it, and finds
+    /// out what the agent did with it.
     pub(super) async fn give(
         &mut self,
         client: &mut Client,
-        line: String,
-        wanted: Wanted,
+        (line, wanted): (String, Wanted),
+        right: &Right,
         until: Instant,
     ) -> HandOver {
         // The last look before the answer leaves: is it already too late?
@@ -50,8 +54,16 @@ impl Open {
         if self.is_over(&before) {
             return HandOver::Lost;
         }
+        // That look waits for the disk, for as long as the disk likes.
+        let Some(act) = right.act() else {
+            return HandOver::Unknown;
+        };
         self.page.answered();
-        match deliver(client, line, until).await {
+        let delivered = deliver(client, line, until).await;
+        if delivered != HandOver::Unknown {
+            act.over();
+        }
+        match delivered {
             HandOver::Applied => {
                 let result = self.prove(&before, wanted, until).await;
                 self.given = (result == HandOver::Started).then_some((before, wanted));

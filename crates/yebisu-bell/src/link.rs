@@ -45,6 +45,7 @@ pub use satellite::HubLink;
 pub(crate) use book::{Book, CODE_LIFETIME};
 pub(crate) use dial::target;
 pub(crate) use door::{Door, DoorParts};
+pub(crate) use held::MOMENT;
 pub(crate) use membership::Membership;
 pub(crate) use satellite::{Link, Local};
 pub(crate) use wire::Why;

@@ -10,7 +10,7 @@ use crate::{
     },
     push::PushRecord,
     record::RecordHandle,
-    source::AgentKey,
+    source::{AgentKey, Right},
     terminals::Terminals,
 };
 use std::time::Duration;
@@ -40,8 +40,8 @@ impl terminal::Terminals for HostTerminals {
         Box::pin(async move { self.0.screen(&agent, since, wait).await })
     }
 
-    fn input(&self, agent: AgentKey, input: Input) -> Pending<'_, ()> {
-        Box::pin(async move { self.0.input(&agent, &input).await })
+    fn input(&self, agent: AgentKey, input: Input, right: Right) -> Pending<'_, ()> {
+        Box::pin(async move { self.0.input(&agent, &input, &right).await })
     }
 
     fn changes(&self, place: Place) -> Pending<'_, Changes> {

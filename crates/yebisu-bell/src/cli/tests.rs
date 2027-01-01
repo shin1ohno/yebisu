@@ -166,6 +166,10 @@ fn the_words_of_a_removal_promise_what_is_true() {
         assert_eq!(said.contains("UNTIL THE NEXT RESTART ONLY"), loud, "{said}");
         assert!(said.contains("No space left") && said.contains("1 watch(es)"));
     }
+    assert!(!removal::revoked(&done, None).contains("NOT OVER"));
+    done.busy = true;
+    let said = removal::revoked(&done, None);
+    assert!(said.contains("NOT OVER on this host") && said.contains("look at the agents"));
 }
 
 /// What keeps a question from the owner stands out, whatever else is fine.

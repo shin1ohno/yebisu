@@ -154,8 +154,12 @@ pub struct Revoked {
     /// The disk does not have all of it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfinished: Option<Halfway>,
+    /// An answer or input of it was under way at an agent of this host, and its
+    /// end was not seen in time: it may still arrive.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub busy: bool,
     /// Linked hosts that were connected and did not confirm the removal in time.
-    /// An answer that was on its way there may still take effect.
+    /// An answer or input that was on its way there may still take effect.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub silent: Vec<String>,
     /// Linked hosts that are not connected. No answer counts there until they

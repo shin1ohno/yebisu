@@ -152,6 +152,7 @@ impl Connection {
         let Open { seats, claims, .. } = *open;
         question.stage = Stage::Checked(Taken {
             right,
+            act: None,
             done,
             result,
             wanted,
@@ -182,7 +183,7 @@ impl Connection {
             }
             return Ok(());
         }
-        let taken = match std::mem::replace(&mut question.stage, Stage::Over) {
+        let mut taken = match std::mem::replace(&mut question.stage, Stage::Over) {
             Stage::Checked(taken) => taken,
             other => {
                 question.stage = other;
@@ -190,7 +191,8 @@ impl Connection {
             }
         };
         // The look at the terminal took a moment.
-        if !taken.right.holds() {
+        taken.act = taken.right.act();
+        if taken.act.is_none() {
             let _ = taken.done.send(HandOver::Unknown);
             return Ok(());
         }
@@ -253,6 +255,11 @@ impl Connection {
                 return;
             }
         };
+        if let Some(act) = taken.act
+            && (question.resolved.is_some() || result != HandOver::Unknown)
+        {
+            act.over();
+        }
         let _ = taken.done.send(result);
         // The request is over, so the agent works again, whoever answered it, and
         // has done so since the server said that it is over.

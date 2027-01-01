@@ -294,10 +294,18 @@ impl Connection<'_> {
                 (Waiting::Screen(reply), ask)
             }
             OriginRequest::Input {
+                device,
                 agent,
                 input,
                 reply,
-            } => (Waiting::Input(reply), Ask::Input { agent, input }),
+            } => {
+                let ask = Ask::Input {
+                    device: Some(device),
+                    agent,
+                    input,
+                };
+                (Waiting::Input(reply), ask)
+            }
         };
         if waiting.is_over() {
             return None;

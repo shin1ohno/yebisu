@@ -6,17 +6,17 @@ pub mod claude;
 pub mod claude_adapter;
 pub mod codex;
 pub mod herdr;
+mod right;
 
-use crate::origin::Roster;
+pub use right::{Act, Acts, Right};
+
 use std::path::PathBuf;
 use tokio::sync::oneshot;
 use yebisu_bell_core::{
     ask::Ask,
     desk::{Closed, Commit, HandOver},
     fleet::AgentState,
-    id::DeviceId,
     record::Proof,
-    trust::DeviceKeys,
 };
 
 /// A source's own name for one waiting episode; never shown and never reused.
@@ -41,42 +41,10 @@ pub enum SourceName {
 #[derive(Debug)]
 pub struct HandOff {
     pub commit: Commit,
-    /// Looked at once more right before the agent gets the answer. When it is
-    /// gone, the agent gets nothing and the end is unknown.
+    /// Looked at once more right before the agent gets the answer, after every
+    /// other look. When it is gone, the agent gets nothing and the end is unknown.
     pub right: Right,
     pub done: oneshot::Sender<HandOver>,
-}
-
-/// The right of the device whose answer was accepted. An answer waits for the
-/// disk and for looks at the agent, and the owner may remove the device
-/// meanwhile. They are then told that nothing of it counts any more, so that
-/// must be true of an answer that was accepted before, too.
-#[derive(Debug)]
-pub struct Right {
-    roster: Roster,
-    device: DeviceId,
-    keys: Box<DeviceKeys>,
-}
-
-impl Right {
-    /// The right that `device` has now, if it has one.
-    pub fn of(roster: &Roster, device: DeviceId) -> Option<Self> {
-        let keys = roster.borrow().get(&device).cloned()?;
-        Some(Self {
-            roster: roster.clone(),
-            device,
-            keys: Box::new(keys),
-        })
-    }
-
-    pub fn keys(&self) -> &DeviceKeys {
-        &self.keys
-    }
-
-    /// Whether the device still has it, with the same keys.
-    pub fn holds(&self) -> bool {
-        self.roster.borrow().get(&self.device) == Some(&*self.keys)
-    }
 }
 
 /// How a device may answer an episode.

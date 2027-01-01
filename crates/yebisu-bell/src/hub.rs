@@ -126,8 +126,8 @@ pub struct Terminal {
 
 impl Terminal {
     /// After an error the keys may have been typed all the same.
-    pub async fn input(self, input: Input) -> Result<()> {
-        within(REPLY, self.origin.input(self.agent, input)).await
+    pub async fn input(self, device: DeviceId, input: Input) -> Result<()> {
+        within(REPLY, self.origin.input(device, self.agent, input)).await
     }
 }
 

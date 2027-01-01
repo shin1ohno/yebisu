@@ -213,6 +213,7 @@ async fn serve(
                 drop(reply.send(screen));
             }
             OriginRequest::Input {
+                device: _,
                 agent,
                 input,
                 reply,
