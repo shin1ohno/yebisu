@@ -143,7 +143,8 @@ Whole-operation-tail support remains an SDK-owned dependency. Queued OS input
 retarget/loss and physical IME/hardware behavior remain separate obligations.
 
 The Escape press that closes search stays with the UI until it ends
-(`find/closing_press.rs`). The replacement native view carries no press or
+(`find/closing_press.rs`), and so does the Escape or Return that closes the
+palette or a sheet. The replacement native view carries no press or
 repeat state and a `KeyDownEvent` has no press identity, so a KeyDown of the
 still-held press can arrive with `is_held == false`. On device (step 18 of
 the 2026-11-17 check) one did, and reached zsh. The latch ends on a KeyUp of

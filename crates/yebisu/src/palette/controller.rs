@@ -254,8 +254,16 @@ impl Smoke {
                     }
                 }
                 Event::Navigate(backward) => this.navigate_palette(*backward, cx),
-                Event::Activate => this.activate_palette(window, cx),
+                Event::Activate => {
+                    this.activate_palette(window, cx);
+                    if !this.actions.palette.is_open() {
+                        this.keep_closing_press("enter", window);
+                    }
+                }
                 Event::Close(key) => {
+                    if key == "escape" {
+                        this.keep_closing_press(key, window);
+                    }
                     this.actions.consumed.insert(key.clone());
                     check_tap!(@closing("palette", key));
                     this.close_palette_for(window, cx, "keyboard");

@@ -1,4 +1,5 @@
-//! The Escape press that closed search belongs to the UI until it ends.
+//! The Escape press that closed search belongs to the UI until it ends, and so
+//! does the Escape or Return that closed the palette or a sheet.
 //!
 //! Closing search retires the native text view: herdr-uikit 99d7928 installs
 //! a new view without the old one's press or repeat state
@@ -24,7 +25,7 @@
 //! held since before the close, makes the next press of the key look like the
 //! closing one; that press is swallowed until its own KeyUp or a deactivation.
 use crate::app::Smoke;
-use gpui::{AnyWindowHandle, KeyDownEvent};
+use gpui::{AnyWindowHandle, KeyDownEvent, Window};
 use std::time::{Duration, Instant};
 
 pub(crate) struct ClosingPress {
@@ -70,6 +71,13 @@ pub(crate) fn oldest_hold(_: AnyWindowHandle) -> Option<Duration> {
 }
 
 impl Smoke {
+    /// The press of `key` closed the palette or a sheet, which retires the
+    /// native text view as closing search does. Not for a chord with Command:
+    /// where its release is not reported, the latch would take every later
+    /// press of that key, a typed letter too.
+    pub(crate) fn keep_closing_press(&mut self, key: &str, window: &Window) {
+        self.find_handoff.closing_press = Some(ClosingPress::new(key, window.window_handle()));
+    }
     /// Whether this KeyDown belongs to the closing press, so the caller
     /// swallows it. A new press of the key ends the latch and is not owned.
     pub(crate) fn closing_press_owns(&mut self, event: &KeyDownEvent) -> bool {
