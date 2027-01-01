@@ -26,8 +26,9 @@ impl<M: Machine> Sim<M> {
         self.take(out, events, faults);
         if self.input.tells() {
             // Right behind one that delivered text, a second one does not end
-            // the composition of an unchanged document (F73).
-            let goes_on = delivered && self.document() == document;
+            // a composition that the document shows unchanged (F73).
+            let shows = !document.1.is_empty();
+            let goes_on = delivered && shows && self.document() == document;
             if !(goes_on && self.app.tongue == Tongue::Japanese) {
                 self.tell(events, faults);
             }

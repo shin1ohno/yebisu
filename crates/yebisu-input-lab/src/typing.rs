@@ -476,8 +476,9 @@ impl<M: Machine> Sim<M> {
             cursor = takes_accent(cursor);
         }
         let stroke = stroke(down.key, down.char);
-        // Only the place the key went down in gets its repeats.
-        let expected = down.spot.is_some();
+        // Only the place the key went down in gets its repeats, and not while
+        // a job holds it.
+        let expected = down.spot.is_some() && !self.ghost.is_held(cursor);
         match down.route {
             Route::App => {
                 // A repeat may not pass text that is still being composed.

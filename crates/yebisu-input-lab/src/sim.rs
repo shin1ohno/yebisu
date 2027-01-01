@@ -246,6 +246,11 @@ impl<M: Machine> Sim<M> {
         let fields = self.fields();
         let mut held = self.input.holds();
         held.push_str(&self.uikit.holds());
+        if self.uikit.queue.contains(&Job::Marker) && self.ghost.may_come(ACCENT) {
+            // An accent key with no first responder waits for the block, and
+            // has no text to show.
+            held.push_str(ACCENT);
+        }
         let down: Vec<_> = self
             .uikit
             .down

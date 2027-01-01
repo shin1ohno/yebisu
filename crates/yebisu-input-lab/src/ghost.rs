@@ -400,9 +400,16 @@ impl Ghost {
         self.word = Word::Unknown;
     }
 
-    fn is_held(&self, spot: Option<Spot>) -> bool {
+    pub fn is_held(&self, spot: Option<Spot>) -> bool {
         let of = |(held, _): &(Surface, Vec<String>)| matches!(spot, Some(Spot::Field(surface, _)) if surface == *held);
         self.held.as_ref().is_some_and(of)
+    }
+
+    /// What `text` names is not judged, and can still arrive.
+    pub fn may_come(&self, text: &str) -> bool {
+        let named = |what| matches!(what, What::Char(char) if text.contains(char));
+        let mut tokens = self.tokens.iter();
+        tokens.any(|token| token.state == State::Loose && !token.asks && named(token.what))
     }
 
     /// The person takes back what `text` names.
