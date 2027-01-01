@@ -1,0 +1,294 @@
+//! The shell through the terminal it prints on, as the owner sees it.
+use super::super::{pane::Pane, screen::Screen};
+use super::*;
+
+fn key(chord: &str) -> Received {
+    Received::Key {
+        chord: chord.to_owned(),
+        phase: KeyPhase::Down,
+    }
+}
+
+struct Typist(Pane);
+
+impl Typist {
+    fn new(cols: u16, rows: u16) -> Self {
+        let mut typist = Self(Pane::new("h/p", cols, rows));
+        typist.run("clear");
+        typist
+    }
+    fn text(&mut self, text: &str) -> &mut Self {
+        self.0.input(&Received::Text(text.to_owned()));
+        self
+    }
+    fn keys(&mut self, chords: &[&str]) -> &mut Self {
+        for chord in chords {
+            self.0.input(&key(chord));
+        }
+        self
+    }
+    fn run(&mut self, line: &str) -> &mut Self {
+        self.text(line).keys(&["enter"])
+    }
+    /// The lines that are not empty.
+    fn lines(&self) -> Vec<String> {
+        let mut text = self.0.screen.text();
+        text.retain(|line| !line.is_empty());
+        text
+    }
+    fn cursor(&self) -> (u16, u16) {
+        let cursor = self.0.screen.cursor().unwrap_or_else(|| panic!("cursor"));
+        (cursor.x, cursor.y)
+    }
+}
+
+#[test]
+fn a_line_runs_once_and_prints_once() {
+    let mut shell = Typist::new(80, 24);
+    shell.run("printf 'M1-once\\n'").run("echo a  'b  c'");
+    assert_eq!(
+        shell.lines(),
+        [
+            "h/p $ printf 'M1-once\\n'",
+            "M1-once",
+            "h/p $ echo a  'b  c'",
+            "a b  c",
+            "h/p $"
+        ]
+    );
+}
+
+#[test]
+fn printf_knows_the_escapes() {
+    let mut shell = Typist::new(80, 24);
+    shell
+        .run(r"printf '\x41\u3042\xe3\x81\x84\U0001f600 %s-%s%%\n' x y")
+        .run(r"printf 'no end'")
+        .run(r"printf '\x1b[31mred\033[0m\n'");
+    let lines = shell.lines();
+    assert_eq!(lines[1], "Aあい😀 x-y%");
+    // Output without a line end stays, and the prompt starts below it.
+    assert_eq!(lines[3], "no end");
+    assert!(lines[4].starts_with("h/p $ printf"), "{lines:?}");
+    assert_eq!(lines[5], "red");
+    let cells = shell.0.screen.cells(&mut Vec::new());
+    assert!(cells.iter().any(|cell| cell.symbol == "r" && cell.fg == 2));
+}
+
+#[test]
+fn the_line_is_edited_in_place_across_rows_and_wide_characters() {
+    let mut shell = Typist::new(20, 6);
+    // 6 columns of prompt: the text wraps, and a wide character that does not
+    // fit on the first row starts the second.
+    shell.text("echo あいうえおかきくけこ");
+    let typed = shell.0.screen.text();
+    shell.keys(&["left", "left", "home", "end"]);
+    assert_eq!(shell.0.screen.text(), typed, "moving changes nothing");
+    let end = shell.cursor();
+    shell.keys(&["left", "backspace"]).text("X").keys(&["end"]);
+    let lines = shell.lines().concat().replace(' ', "");
+    assert_eq!(lines, "h/p$echoあいうえおかきくXこ");
+    assert_eq!(shell.cursor().1, end.1);
+    shell
+        .keys(&["ctrl-a", "ctrl-k"])
+        .text("echo ok")
+        .keys(&["enter"]);
+    assert!(shell.lines().iter().any(|line| line == "ok"));
+    // Up brings a line back, Ctrl-C leaves it.
+    shell.keys(&["up", "up", "down", "ctrl-c"]).text("x");
+    assert_eq!(shell.lines().last().map(String::as_str), Some("h/p $ x"));
+}
+
+#[test]
+fn a_paste_of_lines_waits_for_return() {
+    let mut shell = Typist::new(80, 24);
+    let paste = Received::Paste("echo one\necho two\n".to_owned());
+    shell.0.input(&paste);
+    assert_eq!(shell.lines(), ["h/p $ echo one^Jecho two^J"]);
+    shell.keys(&["enter"]);
+    assert_eq!(shell.lines()[1..], ["one", "two", "h/p $"]);
+}
+
+#[test]
+fn cat_gives_lines_back_and_ends_on_control_d_or_c() {
+    let mut shell = Typist::new(80, 24);
+    shell.run("cat").text("abあ").keys(&["backspace"]).text("c");
+    shell.keys(&["left", "enter"]);
+    assert_eq!(shell.lines()[1..], ["abc^[[D", "abc"]);
+    shell.text("日本").keys(&["enter", "ctrl-d"]);
+    assert_eq!(shell.lines()[3..], ["日本", "日本", "h/p $"]);
+    shell.run("cat").keys(&["ctrl-c"]).run("echo back");
+    let lines = shell.lines();
+    assert_eq!(
+        lines[lines.len() - 4..],
+        ["^C", "h/p $ echo back", "back", "h/p $"]
+    );
+}
+
+#[test]
+fn edit_has_two_modes_and_leaves_the_screen_as_it_was() {
+    let mut shell = Typist::new(40, 8);
+    let last = |shell: &Typist| shell.0.screen.text().pop().unwrap_or_default();
+    shell.run("edit");
+    assert!(shell.0.screen.alternate());
+    assert!(last(&shell).starts_with("NORMAL"));
+    // Letters are commands until i.
+    shell.text("zzz").text("i");
+    assert_eq!(last(&shell), "-- INSERT --");
+    shell
+        .text("かな")
+        .keys(&["enter"])
+        .text("q")
+        .keys(&["left"])
+        .text("a");
+    assert_eq!(shell.0.screen.text()[..2], ["かな", "aq"]);
+    shell.keys(&["escape"]);
+    assert!(last(&shell).starts_with("NORMAL"));
+    shell.text(":q!");
+    assert_eq!(last(&shell), ":q!");
+    shell.keys(&["enter"]);
+    assert!(!shell.0.screen.alternate());
+    assert_eq!(shell.lines(), ["h/p $ edit", "h/p $"]);
+    // A long line keeps the cursor on the screen.
+    shell.run("edit").text("i").text(&"あ".repeat(50));
+    assert!(shell.cursor().0 < 40);
+    // A long paste into one line draws at once, not once per character.
+    let paste = Received::Paste("0123456789".repeat(20_000));
+    shell.0.input(&paste);
+    assert_eq!(shell.cursor().0, 38);
+    // Leaving with q as well.
+    shell.keys(&["escape"]).text("q").run("echo x");
+    assert!(shell.lines().contains(&"x".to_owned()));
+}
+
+#[test]
+fn keys_that_share_a_byte_do_the_same_unless_reported() {
+    let mut shell = Typist::new(80, 24);
+    shell.text("echo a").keys(&["shift-enter"]);
+    shell.text("echo bx").keys(&["ctrl-backspace", "ctrl-m"]);
+    assert_eq!(
+        shell.lines(),
+        ["h/p $ echo a", "a", "h/p $ echo b", "b", "h/p $"]
+    );
+    // Ctrl-[ leaves insert mode as Escape does.
+    shell.run("edit").text("i").keys(&["ctrl-["]).text("q");
+    assert!(!shell.0.screen.alternate());
+    shell.run("cat").keys(&["ctrl-shift-c"]);
+    assert_eq!(shell.0.program(), "zsh");
+    shell.run("clear").run("keys").keys(&["shift-enter"]);
+    assert_eq!(
+        shell.lines().last().map(String::as_str),
+        Some("press   shift-enter")
+    );
+}
+
+#[test]
+fn keys_shows_every_phase_and_ends_after_q() {
+    let mut shell = Typist::new(80, 24);
+    shell.run("keys");
+    assert!(shell.0.screen.reports_keys());
+    for phase in [KeyPhase::Down, KeyPhase::Repeat, KeyPhase::Up] {
+        shell.0.input(&Received::Key {
+            chord: "ctrl-a".into(),
+            phase,
+        });
+    }
+    // Return's release came after the mode went on; q ends it as text too.
+    shell.keys(&["ctrl-c", "enter"]).text("あ").text("q");
+    assert!(!shell.0.screen.reports_keys());
+    assert_eq!(
+        shell.lines()[2..],
+        [
+            "press   ctrl-a",
+            "repeat  ctrl-a",
+            "release ctrl-a",
+            "press   ctrl-c",
+            "press   enter",
+            "text    あ",
+            "text    q",
+            "h/p $"
+        ]
+    );
+    // The release of that q arrives at the prompt and types nothing.
+    shell.0.input(&Received::Key {
+        chord: "q".into(),
+        phase: KeyPhase::Up,
+    });
+    assert_eq!(shell.lines().last().map(String::as_str), Some("h/p $"));
+}
+
+#[test]
+fn flood_prints_every_line_in_steps_and_stops_on_control_c() {
+    let mut shell = Typist::new(40, 10);
+    shell.run("flood 200");
+    let mut steps = 0;
+    while let Some(due) = shell.0.due() {
+        assert!(!shell.0.step(due).is_empty());
+        steps += 1;
+    }
+    assert_eq!(steps, 200_u64.div_ceil(FLOOD_LINES));
+    let lines = shell.lines();
+    let printed = lines
+        .iter()
+        .filter(|line| line.contains("flood\u{0}") || line.starts_with("0000"));
+    assert_eq!(printed.count(), 200);
+    assert_eq!(lines.last().map(String::as_str), Some("h/p $"));
+    shell.run("flood 1000000");
+    let due = shell.0.due().unwrap_or_else(|| panic!("no flood"));
+    shell.0.step(due);
+    shell.text("ignored").keys(&["ctrl-c"]);
+    assert_eq!(shell.0.due(), None);
+    assert_eq!(shell.lines().last().map(String::as_str), Some("h/p $"));
+}
+
+#[test]
+fn glyphs_show_the_characters_fonts_get_wrong() {
+    let mut shell = Typist::new(80, 40);
+    shell.run("glyphs");
+    let mut screen = Screen::new(80, 40);
+    // The view shows what the cells hold, zero-width characters included.
+    screen.feed(b"");
+    let cells = shell.0.screen.cells(&mut Vec::new());
+    let shown: String = cells.iter().map(|cell| cell.symbol.as_str()).collect();
+    for part in [
+        "日本語",
+        "┌",
+        "\u{f120}",
+        "\u{e0b0}",
+        "\u{f013}",
+        "e\u{301}",
+        "か\u{3099}",
+        "👩\u{200d}💻",
+    ] {
+        assert!(shown.contains(part), "{part}");
+    }
+    let has = |bit: u16| cells.iter().any(|cell| cell.modifier & bit != 0);
+    for bit in [
+        crate::terminal::BOLD,
+        crate::terminal::ITALIC,
+        crate::terminal::UNDERLINE,
+        crate::terminal::REVERSED,
+    ] {
+        assert!(has(bit), "{bit}");
+    }
+}
+
+#[test]
+fn the_hosts_side_types_and_prints_without_losing_the_line() {
+    let mut shell = Typist::new(80, 24);
+    shell.text("half typed");
+    shell.0.print("from a job");
+    assert_eq!(shell.lines(), ["from a job", "h/p $ half typed"]);
+    shell.0.run_from_host("echo hi");
+    assert_eq!(
+        shell.lines(),
+        ["from a job", "h/p $ echo hi", "hi", "h/p $"]
+    );
+    // Whatever runs ends first.
+    shell.run("edit");
+    shell.0.run_from_host("cat");
+    assert!(!shell.0.screen.alternate());
+    assert_eq!(shell.0.program(), "cat");
+    shell.0.run_from_host("exit");
+    assert!(shell.0.exited());
+}

@@ -73,6 +73,10 @@ pub enum Error {
     Et(#[from] yebisu_et::Error),
     #[error(transparent)]
     Forward(#[from] herdr_ssh::forward::Error),
+    /// A practice host of the device session (`device_check/practice.rs`).
+    #[cfg(any(test, all(target_os = "ios", feature = "device-check")))]
+    #[error(transparent)]
+    Practice(#[from] crate::device_check::practice::Error),
     #[error("could not open the GPUI window: {0}")]
     Window(String),
 }

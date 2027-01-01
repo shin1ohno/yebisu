@@ -185,6 +185,10 @@ impl Smoke {
             if let Some(client) = test_client {
                 return Ok(client);
             }
+            #[cfg(any(test, feature = "device-check"))]
+            if let Some(name) = crate::device_check::practice::name(&target) {
+                return crate::device_check::practice::dial_herdr1(name);
+            }
             #[cfg(all(target_os = "ios", target_abi = "sim"))]
             if std::env::var_os("YEBISU_TERMINAL_QA").is_some() {
                 return if std::env::var_os("YEBISU_BOARD_QA").is_some() {
