@@ -34,8 +34,9 @@ impl Folder {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
-        // Short, because a socket's path may have about a hundred bytes.
-        let path = std::env::temp_dir().join(name);
+        // A socket's path may have about a hundred bytes, and the temporary folder of
+        // a Mac takes half of them.
+        let path = std::path::Path::new("/tmp").join(name);
         std::fs::create_dir_all(&path).unwrap();
         Self(path.canonicalize().unwrap())
     }
