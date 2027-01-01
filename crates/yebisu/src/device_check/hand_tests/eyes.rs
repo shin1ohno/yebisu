@@ -8,7 +8,6 @@
 //! the frame the painter was given.
 use super::{ipad::Ipad, keyboard::utf16};
 use gpui::{Bounds, Pixels, point, px, size};
-use unicode_width::UnicodeWidthStr;
 
 /// How much of the marked text was on the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -134,48 +133,14 @@ impl Ipad<'_> {
     /// row, as it was drawn last. A row under the session's card is not seen.
     pub(super) fn rows(&mut self) -> Vec<String> {
         let card = self.card();
-        self.app(|this, _, _| {
-            let geometry = this.terminal.geometry;
-            let covered = |row: u16| {
-                let top = geometry.grid.top() + px(geometry.cell_height * f32::from(row));
-                let bottom = top + px(geometry.cell_height);
-                card.is_some_and(|card| card.top() < bottom && card.bottom() > top)
-            };
-            let Some((_, surface)) = this.terminal.coherent_frame() else {
-                return Vec::new();
-            };
-            let (frame, area) = match &surface.popup {
-                Some(popup) => (&popup.frame, None),
-                None => {
-                    let pane = surface.panes.iter().find(|pane| pane.focused);
-                    (&surface.frame, pane.map(|pane| pane.inner_rect))
-                }
-            };
-            let (left, top, width, height) = area.map_or((0, 0, frame.width, frame.height), |r| {
-                (r.x, r.y, r.width, r.height)
-            });
-            (top..top + height)
-                .map(|row| {
-                    if area.is_some() && covered(row) {
-                        return String::new();
-                    }
-                    let from = usize::from(row) * usize::from(frame.width) + usize::from(left);
-                    let cells = frame.cells.get(from..from + usize::from(width));
-                    let mut text = String::new();
-                    let mut skip = 0;
-                    for cell in cells.unwrap_or_default() {
-                        // A wide character covers the cell behind it.
-                        if skip > 0 {
-                            skip -= 1;
-                            continue;
-                        }
-                        text.push_str(&cell.symbol);
-                        skip = cell.symbol.width().saturating_sub(1);
-                    }
-                    text.trim_end().to_owned()
-                })
-                .collect()
-        })
+        let rows = self.app(|this, _, _| crate::device_check::view::rows(this));
+        rows.into_iter()
+            .map(|(row, text)| {
+                let covered =
+                    card.is_some_and(|card| card.top() < row.end && card.bottom() > row.start);
+                if covered { String::new() } else { text }
+            })
+            .collect()
     }
 
     /// The last row with text: the prompt, while a shell waits.
