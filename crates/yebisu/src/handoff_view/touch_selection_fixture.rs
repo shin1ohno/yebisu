@@ -221,14 +221,17 @@ pub(crate) fn received(
     cx: &mut VisualTestContext,
     wire: &Wire,
 ) -> Vec<ClientPaneInputEvent> {
+    // A long run before it can still fill the connection's queue.
+    let until = Instant::now() + Duration::from_secs(5);
     view.update(cx, |this, _| {
-        this.terminal
-            .link
-            .handle
-            .as_ref()
-            .unwrap_or_else(|| panic!("handle"))
-            .send_input("boot-v1", PANE, [ClientPaneInputEvent::Paste(END.into())])
-            .unwrap_or_else(|e| panic!("sentinel: {e}"));
+        let handle = this.terminal.link.handle.as_ref();
+        let handle = handle.unwrap_or_else(|| panic!("handle"));
+        let end = || [ClientPaneInputEvent::Paste(END.into())];
+        while let Err(error) = handle.send_input("boot-v1", PANE, end()) {
+            let full = error.to_string().contains("queue is full");
+            assert!(full && Instant::now() < until, "sentinel: {error}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     });
     let mut events = Vec::new();
     loop {

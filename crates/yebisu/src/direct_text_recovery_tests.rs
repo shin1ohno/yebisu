@@ -3,7 +3,7 @@
 use crate::{app::Smoke, discard_recovery_tests::*, mock_peer};
 use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, TestAppContext, Window};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn printable(this: &mut Smoke, text: &str, window: &mut Window, cx: &mut Context<Smoke>) {
     this.terminal_key_down(
@@ -131,13 +131,18 @@ fn barrier(cx: &mut TestAppContext, marked_before: bool, marked_during: bool) {
             if marked_before {
                 this.replace_and_mark_text_in_range(None, "discarded", None, window, cx);
             }
-            this.navigate_board(
+            // The reader may be publishing at this moment: the person taps again.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Err(error) = this.navigate_board(
                 "sandbox",
                 crate::board::Target::Agent("w2:p2".into()),
                 "boot-v1",
                 this.terminal.link.generation,
-            )
-            .unwrap_or_else(|e| panic!("navigate: {e}"));
+            ) {
+                let busy = error.to_string().contains("tap again");
+                assert!(busy && Instant::now() < deadline, "navigate: {error}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
             if marked_during {
                 this.replace_and_mark_text_in_range(None, "discarded", None, window, cx);
             }
