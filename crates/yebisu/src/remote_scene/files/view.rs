@@ -24,16 +24,18 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Render,
-    Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, div,
+    Role, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window, div,
     prelude::*, px, rgb, uniform_list,
 };
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 use yebisu_scene_client::Uplink;
 use yebisu_scene_wire::{FolderPage, Pick};
 
 const SEARCH: &str = "Search this folder";
 const NAME: &str = "Name of the file";
 const UP: &str = "Up";
+/// A folder on a slow disk can take long, but not without a word.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// What the person decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +62,9 @@ pub(in crate::remote_scene) struct FilesSheet {
     thumb: ScrollIndicator,
     around: Around,
     gate: Gate,
+    /// The host has not answered for so long that the person has to know.
+    is_slow: bool,
+    patience: Option<Task<()>>,
 }
 
 impl EventEmitter<FilesEvent> for FilesSheet {}
@@ -116,15 +121,25 @@ impl FilesSheet {
             thumb,
             around: Around::default(),
             gate,
+            is_slow: false,
+            patience: None,
         };
-        this.ask();
+        this.ask(cx);
         this.focus.focus(window, cx);
         this
     }
 
-    fn ask(&mut self) {
+    fn ask(&mut self, cx: &mut Context<Self>) {
         if let Some(question) = self.files.next() {
             sent(self.uplink.send(question));
+            self.is_slow = false;
+            self.patience = Some(cx.spawn(async move |weak, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                let _closed = weak.update(cx, |this, cx| {
+                    this.is_slow = this.files.is_waiting();
+                    cx.notify();
+                });
+            }));
         }
     }
 
@@ -132,17 +147,18 @@ impl FilesSheet {
     pub(in crate::remote_scene) fn follow(&mut self, uplink: Uplink, cx: &mut Context<Self>) {
         self.uplink = uplink;
         self.files.ask_again();
-        self.ask();
+        self.ask(cx);
         cx.notify();
     }
 
     pub(in crate::remote_scene) fn hear(&mut self, page: FolderPage, cx: &mut Context<Self>) {
         let before = self.files.folder.path.clone();
         self.files.hear(page);
+        self.is_slow = self.is_slow && self.files.is_waiting();
         if self.files.folder.path != before {
             self.rows.scroll_to_item_strict(0, ScrollStrategy::Top);
         }
-        self.ask();
+        self.ask(cx);
         self.list(cx);
         // What the host wants to be seen may be far down.
         if let Purpose::Look { marked: Some(_) } = self.files.purpose {
@@ -209,7 +225,7 @@ impl FilesSheet {
     fn entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |search, cx| search.set_text("", window, cx));
-        self.ask();
+        self.ask(cx);
     }
 
     fn enter(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -413,6 +429,11 @@ impl FilesSheet {
             ))
         } else if count > 0 {
             None
+        } else if self.files.is_waiting() && self.is_slow {
+            Some(format!(
+                "{} does not answer. Its yebisu-modhost may be too old to show folders.",
+                self.host
+            ))
         } else if self.files.is_waiting() {
             Some(format!("Asking {}…", self.host))
         } else if folder.rows.is_empty() {
@@ -679,5 +700,9 @@ impl Asks for FilesSheet {
 impl FilesSheet {
     pub(in crate::remote_scene) const fn files(&self) -> &Files {
         &self.files
+    }
+
+    pub(in crate::remote_scene) const fn is_slow(&self) -> bool {
+        self.is_slow
     }
 }

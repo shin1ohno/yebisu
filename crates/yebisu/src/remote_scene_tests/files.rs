@@ -287,3 +287,21 @@ fn a_mouse_reaches_nothing_under_the_sheet() -> Outcome {
     stage.cx.simulate_keystrokes("x");
     stage.silence()
 }
+
+/// An older host answers no `browse` without a `pick`.
+#[test]
+fn a_host_that_does_not_answer_is_said_to() -> Outcome {
+    let mut app = app();
+    let mut stage = Stage::new(&mut app)?;
+    let pick = only_files();
+    stage.host.say(&HostControl::Pick { id: 8, pick })?;
+    stage.until("the sheet", |this| this.files_are_shown())?;
+    stage.wait(Duration::from_secs(9));
+    assert!(!stage.act(|this, _, cx| this.files_are_slow(cx)));
+    stage.wait(Duration::from_secs(2));
+    assert!(stage.act(|this, _, cx| this.files_are_slow(cx)));
+    assert_eq!(stage.said()?, browse(8, ""));
+    show(&mut stage, 8, "/home", &["a"])?;
+    assert!(!stage.act(|this, _, cx| this.files_are_slow(cx)));
+    Ok(())
+}

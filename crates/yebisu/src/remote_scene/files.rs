@@ -150,4 +150,10 @@ impl RemoteSurface {
         let open = self.files.as_ref()?;
         Some(open.sheet.read(cx).files().folder.path.clone())
     }
+
+    /// The sheet says that the host does not answer.
+    pub(super) fn files_are_slow(&self, cx: &gpui::App) -> bool {
+        let sheet = self.files.as_ref().map(|open| open.sheet.read(cx));
+        sheet.is_some_and(FilesSheet::is_slow)
+    }
 }
