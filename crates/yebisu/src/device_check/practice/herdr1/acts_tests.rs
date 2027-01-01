@@ -675,6 +675,18 @@ fn an_arrangement_has_the_names_of_the_gesture() {
                 && (board.panes.iter()).any(|pane| pane.label.as_deref() == Some("mikan momo"))
         })
     });
+    // A name that somebody gave is no automatic one: its field does not open empty.
+    let live = &app.live;
+    let board = snapshot(live).unwrap_or_else(|| panic!("no board"));
+    let own = |label: &str| {
+        let spaces = (board.workspaces.iter()).map(|space| (&space.label, space.custom_label));
+        let tabs = board.tabs.iter().map(|tab| (&tab.label, tab.custom_label));
+        spaces.chain(tabs).find(|(name, _)| *name == label)
+    };
+    for name in ["プロ", "mikan"] {
+        assert_eq!(own(name).map(|(_, own)| own), Some(true), "{name}");
+    }
+    assert_eq!(own("t2").map(|(_, own)| own), Some(false));
 }
 
 /// A gesture about a host that yebisu never reached finds it away, and it comes back

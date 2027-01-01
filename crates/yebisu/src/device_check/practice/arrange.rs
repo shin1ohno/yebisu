@@ -41,6 +41,8 @@ pub(super) struct Plan {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Space {
     pub(super) name: String,
+    /// The gesture named it, as a hand does: it is no automatic name.
+    pub(super) own: bool,
     pub(super) tabs: Vec<Tab>,
 }
 
@@ -49,6 +51,8 @@ pub(super) struct Tab {
     /// `t1`.
     pub(super) id: String,
     pub(super) name: String,
+    /// As of a space.
+    pub(super) own: bool,
     pub(super) panes: Vec<String>,
 }
 
@@ -108,7 +112,7 @@ impl Plan {
             Some(Ok(number)) => {
                 let space = number.checked_sub(1);
                 let space = space.and_then(|index| self.spaces.get_mut(index));
-                space.map(|space| &mut space.name)
+                space.map(|space| (&mut space.name, &mut space.own))
             }
             _ if id.starts_with('p') && tabs.any(|tab| tab.panes.iter().any(|pane| pane == id)) => {
                 self.pane_names.insert(id.to_owned(), name.to_owned());
@@ -117,9 +121,14 @@ impl Plan {
             _ => (self.spaces.iter_mut())
                 .flat_map(|space| &mut space.tabs)
                 .find(|tab| tab.id == id)
-                .map(|tab| &mut tab.name),
+                .map(|tab| (&mut tab.name, &mut tab.own)),
         };
-        found.map(|old| name.clone_into(old)).is_some()
+        found
+            .map(|(old, own)| {
+                name.clone_into(old);
+                *own = true;
+            })
+            .is_some()
     }
 
     fn new(spaces: u8, tabs: u8, panes: u8, agents: u8, lines: u32) -> Self {
@@ -129,6 +138,7 @@ impl Plan {
             Tab {
                 id: format!("t{tab}"),
                 name: format!("t{tab}"),
+                own: false,
                 panes: (0..panes)
                     .map(|_| {
                         pane += 1;
@@ -144,6 +154,7 @@ impl Plan {
                 } else {
                     format!("練習 {number} 端まで入りきらない長い名前のスペース")
                 },
+                own: false,
                 tabs: if number == 1 {
                     (1..=tabs)
                         .map(|tab| next_tab(if tab == 1 { panes } else { 1 }))

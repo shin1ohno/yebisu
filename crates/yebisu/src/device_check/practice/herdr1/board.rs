@@ -114,20 +114,20 @@ impl Board {
             count(tabs.sum()),
             count(plan.spaces.len()),
         ];
-        let automatic = |text: &str| Name {
+        let name = |text: &str, own: bool| Name {
             text: text.to_owned(),
-            own: false,
+            own,
         };
         let tab = |tab: &super::super::arrange::Tab| Tab {
             id: tab.id.clone(),
-            name: automatic(&tab.name),
+            name: name(&tab.name, tab.own),
             root: Node::arranged(&tab.panes),
             focused: tab.panes.first().cloned().unwrap_or_default(),
             zoomed: false,
         };
         let spaces = plan.spaces.iter().zip(1..).map(|(space, number)| Space {
             id: format!("w{number}"),
-            name: automatic(&space.name),
+            name: name(&space.name, space.own),
             tabs: space.tabs.iter().map(tab).collect(),
             active: 0,
         });
