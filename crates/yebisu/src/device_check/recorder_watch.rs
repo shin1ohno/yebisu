@@ -3,8 +3,8 @@
 use super::{keys, state, tap, with};
 use crate::app::Smoke;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, DispatchPhase, LongPressEvent, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, TouchDragEvent,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, LongPressEvent,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, TouchDragEvent,
     TouchPhase as GpuiPhase, Window, canvas, div, prelude::*,
 };
 use std::time::{Duration, Instant};
@@ -50,6 +50,7 @@ pub(crate) fn frame_begins(app: &Smoke, window: &mut Window, cx: &mut Context<Sm
     }
     state::snapshot(app, window);
     state::next_frame();
+    with(|state| state.card = None);
 }
 
 /// Wraps the app's root while a tape runs, so the recorder sees keys before
@@ -71,6 +72,17 @@ pub(crate) fn watch(root: AnyElement) -> AnyElement {
         )
         .child(root)
         .into_any_element()
+}
+
+/// The session's card is drawn at `bounds`, over everything. A finger on it is
+/// not one on the app: no gesture asks for it, and it must not pass for a tap on
+/// the terminal.
+pub(crate) fn card(bounds: Bounds<Pixels>) {
+    with(|state| state.card = Some(bounds));
+}
+
+fn on_the_card(at: Point<Pixels>) -> bool {
+    with(|state| state.card.is_some_and(|card| card.contains(&at))).unwrap_or(false)
 }
 
 /// GPUI turns UIKit's touches into gestures before a view sees them: a tap is
@@ -149,6 +161,7 @@ fn contact(phase: GpuiPhase, at: Point<Pixels>, window: &Window) {
         let phase = match phase {
             // The offered drag turned out to be a tap or a hold.
             GpuiPhase::Started if open.is_some() => return,
+            GpuiPhase::Started if state.card.is_some_and(|card| card.contains(&at)) => return,
             GpuiPhase::Started => {
                 state.contact.pointer = Some(pointer);
                 TouchPhase::Began
@@ -183,7 +196,7 @@ fn scrolled(event: &ScrollEvent, window: &Window) {
     let open = with(|state| state.contact.pointer.is_some()).unwrap_or(false);
     if open {
         contact(event.touch_phase, event.position, window);
-    } else if !window.last_input_was_touch() {
+    } else if !window.last_input_was_touch() && !on_the_card(event.position) {
         with(|state| {
             let last = state.contact.moved;
             if last.is_none_or(|last| tap::now().duration_since(last) >= MOVES) {

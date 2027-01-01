@@ -529,6 +529,42 @@ fn no_touch_goes_through_the_start_page_to_an_open_terminal(cx: &mut TestAppCont
     assert_ne!(mode(&view, cx), full);
 }
 
+/// A claim may want a tap on the terminal; one on the card must not do for it.
+#[gpui::test]
+fn a_finger_on_the_card_is_not_recorded_as_one_on_the_app(cx: &mut TestAppContext) {
+    let bench = Bench::new("view-touch");
+    let (view, cx, _wire) = composing(&bench, "type", cx);
+    let touches = |cx: &mut VisualTestContext| {
+        draw(&view, cx);
+        let record = view.update(cx, |this, _| {
+            let run = this.device_check.run();
+            run.and_then(|run| run.session.saved())
+                .map_or_else(Vec::new, |saved| saved.record[saved.start..].to_vec())
+        });
+        let touches = record.iter();
+        touches
+            .filter(|event| matches!(event.event, Event::Touch { .. }))
+            .count()
+    };
+    for control in [
+        "device-check-prompt",
+        "device-check-move",
+        "device-check-card",
+    ] {
+        finger(cx, control);
+        assert_eq!(touches(cx), 0, "{control}");
+    }
+    finger(cx, "device-check-shrink");
+    draw(&view, cx);
+    finger(cx, "device-check-pill");
+    assert_eq!(touches(cx), 0);
+    let card = bounds(cx, "device-check-card");
+    let beside = point(card.center().x, card.top() - px(40.));
+    touch(cx, TouchPhase::Started, beside);
+    touch(cx, TouchPhase::Ended, beside);
+    assert_eq!(touches(cx), 2, "the terminal's own are still there");
+}
+
 /// The view asks for no focus and no keyboard, so nothing in it can close one.
 #[test]
 fn the_card_has_no_way_to_move_the_focus_or_the_keyboard() {

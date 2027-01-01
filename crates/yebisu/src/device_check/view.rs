@@ -272,7 +272,18 @@ fn card_layer(
     };
     layer
         .child(front_layer(content, app.front_layers.clone()))
+        .child(no_touch_of_the_app())
         .into_any_element()
+}
+
+/// Tells the recorder where the card is: what touches it is not the app's.
+fn no_touch_of_the_app() -> impl IntoElement {
+    canvas(
+        |bounds, _, _| super::recorder::card(bounds),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn panel(id: &'static str) -> Stateful<gpui::Div> {
@@ -429,6 +440,7 @@ fn sheet(app: &Smoke, page: AnyElement, warning: Option<String>, window: &Window
         .flex()
         .items_center()
         .justify_center()
+        .child(no_touch_of_the_app())
         .child(
             panel("device-check-sheet")
                 .w(px(width))

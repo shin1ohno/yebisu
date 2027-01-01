@@ -62,7 +62,7 @@ pub(crate) use state::{
 pub(crate) use text::{
     because, copying, destination_change, discarded, dropped, marked, marking, typed, typing,
 };
-pub(crate) use watch::{frame_begins, watch};
+pub(crate) use watch::{card, frame_begins, watch};
 
 /// What the recorder remembers between two taps. GPUI and its input callbacks
 /// run on one thread, so the state is that thread's; a new tape starts it anew.
@@ -96,6 +96,8 @@ struct State {
     resized: bool,
     last_place: Option<&'static str>,
     contact: watch::Contact,
+    /// Where the session's own card is on the screen.
+    card: Option<gpui::Bounds<gpui::Pixels>>,
     last: state::Last,
 }
 
@@ -119,6 +121,7 @@ impl State {
             resized: false,
             last_place: None,
             contact: watch::Contact::default(),
+            card: None,
             last: state::Last::default(),
         }
     }
