@@ -319,6 +319,7 @@ impl Render for Smoke {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         check_tap!(@frame_begins(self, window, cx));
         let screen = self.render_app(window, cx);
+        let screen = self.hear_presses(screen, cx).into_any_element();
         // The recorder hears the touches of the app, not those of the device
         // session's card, which lies over every sheet.
         #[cfg(any(test, feature = "device-check"))]

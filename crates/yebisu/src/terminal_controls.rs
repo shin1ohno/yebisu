@@ -538,11 +538,7 @@ impl Smoke {
             return;
         }
         if !event.is_held {
-            let key = event.keystroke.key.clone();
-            match self.terminal.input.destination.clone() {
-                Some(here) => self.actions.pressed.insert(key, here),
-                None => self.actions.pressed.remove(&key),
-            };
+            self.claim_press(&event.keystroke.key);
         }
         let input = self
             .terminal
@@ -584,15 +580,6 @@ impl Smoke {
                         == Some(sheprd_commands::Command::ToggleSidebar))
     }
 
-    /// Whether this key went down while another pane, popup or host was typed
-    /// into. A key without a known press (an IME took it) is not held back.
-    fn pressed_elsewhere(&self, event: &KeyDownEvent) -> bool {
-        self.actions
-            .pressed
-            .get(&event.keystroke.key)
-            .zip(self.terminal.input.destination.as_ref())
-            .is_some_and(|(pressed, here)| !pressed.same_target(here))
-    }
     fn herdr_prefix_context(&self) -> bool {
         self.actions.herdr_prefix
             && self.terminal.live.connected
