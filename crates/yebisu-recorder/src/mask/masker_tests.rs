@@ -259,3 +259,131 @@ fn a_masker_that_rested_knows_its_screen() {
         "{out:?}"
     );
 }
+
+/// Plays writes and sizes at their moments, and returns what is stored as text.
+fn told(cols: u16, rows: u16, events: Vec<(u64, Event)>) -> String {
+    let mut masker = Masker::new(rules(), cols, rows);
+    let mut out = Vec::new();
+    let mut keep = |_, event| {
+        if let Event::Output(bytes) = event {
+            out.extend(bytes);
+        }
+    };
+    let mut now = 0;
+    for (at, event) in events {
+        while now + 250 < at {
+            now += 250;
+            masker.poll(Moment(now), &mut keep);
+        }
+        now = at;
+        masker.push(Moment(now), event);
+        masker.poll(Moment(now), &mut keep);
+    }
+    masker.finish(&mut keep);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn output_of(text: String) -> Event {
+    Event::Output(text.into_bytes())
+}
+
+/// The cell that says that its row goes on can come to stand inside of the row:
+/// where characters are taken out before it, and on the alternate screen where the
+/// terminal gets wider. Erased from right behind that cell, the row ends there.
+#[test]
+fn a_row_that_was_cut_behind_its_old_end_does_not_go_on() {
+    let value = layouts::RANDOM;
+    let taken_out = vec![
+        (0, output_of(format!("{}tail", "x".repeat(60)))),
+        (
+            300,
+            output_of(format!(
+                "\x1b[1;3H\x1b[2P\x1b[1;59H\x1b[K\x1b[2;1H\x1b[Kpassword={value}\r\n"
+            )),
+        ),
+    ];
+    let wider = vec![
+        (
+            0,
+            output_of(format!("\x1b[?1049h\x1b[H{}tail", "x".repeat(60))),
+        ),
+        (300, Event::Size { cols: 90, rows: 12 }),
+        (
+            600,
+            output_of(format!(
+                "\x1b[1;61H\x1b[K\x1b[2;1H\x1b[Kpassword={value}\r\n"
+            )),
+        ),
+    ];
+    for events in [taken_out, wider] {
+        let stored = told(60, 12, events);
+        assert!(!stored.contains(value), "{stored:?}");
+    }
+}
+
+/// While the cursor stands at the start of its row nothing is being typed there;
+/// one line down the same place is the end of the value.
+#[test]
+fn a_value_waits_for_its_end_wherever_the_cursor_went() {
+    let value = "Tr7mQ9xLw3Kd8Vz2Np5RtY6h";
+    for late in [0, 130, 260, 390] {
+        let events = vec![
+            (0, output_of("\x1b[2J\x1b[H$ run\r\n".to_owned())),
+            (
+                1_050 + late,
+                output_of(format!("\u{2502} {}\r", &value[..18])),
+            ),
+            (
+                1_650 + late,
+                output_of("\n\x1b7\x1b[10;1Hstatus: 3 files\x1b8".to_owned()),
+            ),
+            (
+                4_950 + late,
+                output_of(format!("\x1b[A\x1b[20C{}\r\n", &value[18..])),
+            ),
+        ];
+        let stored = told(60, 12, events);
+        assert!(!stored.contains(&value[..8]), "{late}: {stored:?}");
+    }
+}
+
+/// A folder can have a name like a secret. Only that name is covered: the path
+/// above it is that of everything else in the project.
+#[test]
+fn a_folder_named_like_a_token_hides_nothing_but_itself() {
+    let random = "Zq3vK8sWn1TbYx6LrD0mPf5HcJ7uAe2GiO9kQw";
+    let github = format!("ghp_{}", &random[..36]);
+    let cached = format!("_cacache-{random}");
+    let others = "mika/work is mine, /srv/mika/work/lemon-tree/src/main.rs, \
+                  projects/lemon-tree is fine, _cacache-old/index\r\n";
+    for name in [random, &github, &cached] {
+        for path in [
+            format!("/srv/mika/work/lemon-tree/{name}"),
+            format!("/srv/mika/work/lemon-tree/{name}/src"),
+            format!("projects/lemon-tree/{name}"),
+            format!("token: /srv/mika/work/lemon-tree/{name}"),
+        ] {
+            let stored = told(
+                200,
+                24,
+                vec![
+                    (0, output_of(format!("{path}\r\n"))),
+                    (10, Event::Title(path.clone())),
+                    (20, output_of(others.to_owned())),
+                ],
+            );
+            assert!(stored.ends_with(others), "{path}: {stored}");
+            // Two folders and a word before the letters are too much of a sentence for a
+            // value that nothing names.
+            let is_found = name != cached || !path.starts_with("projects");
+            assert!(
+                !is_found || !stored.contains(&random[..12]),
+                "{path}: {stored}"
+            );
+            if !path.starts_with("token") {
+                let above = path.split(name).next().unwrap_or_default();
+                assert!(stored.starts_with(above), "{path}: {stored}");
+            }
+        }
+    }
+}

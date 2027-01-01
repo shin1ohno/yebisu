@@ -18,6 +18,7 @@ fn is_plain(character: char) -> bool {
 
 /// One row.
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) struct Sight {
     /// What was looked at, and whether blanks at the end counted.
     of: Option<(Mark, bool)>,
@@ -80,8 +81,10 @@ impl Sight {
     pub(super) fn look(&mut self, cells: &[Cell], printed: usize, blanks: bool) {
         self.text.clear();
         self.runs.clear();
-        let cells = cells.get(..printed).unwrap_or(cells);
+        // The cell that says it is the last one of the whole row. One that said it
+        // before can stand at the end of what is printed.
         self.wraps = page::wraps(cells);
+        let cells = cells.get(..printed).unwrap_or(cells);
         let ink = cells.iter().rposition(|cell| !page::is_blank(cell));
         self.is_empty = ink.is_none();
         let ink = if self.wraps {
@@ -198,8 +201,12 @@ impl Sight {
     fn check(&self, cells: &[Cell], blanks: bool, line: i32) {
         let mut now = Self::default();
         now.look(cells, usize::MAX, blanks);
-        assert_eq!(now.fingerprint, self.fingerprint, "row {line}");
-        assert_eq!(now.text, self.text, "row {line}");
-        assert_eq!(now.wraps, self.wraps, "row {line}");
+        now.hash = self.hash;
+        now.of = self.of;
+        assert_eq!(&now, self, "row {line}");
     }
 }
+
+#[cfg(test)]
+#[path = "sight_tests.rs"]
+mod tests;

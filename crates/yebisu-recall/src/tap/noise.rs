@@ -249,6 +249,30 @@ impl Noise {
         out
     }
 
+    /// Rows that go on below, and what moves their last cells or erases behind
+    /// them.
+    pub fn wrapped(&mut self, cols: usize, rows: usize, out: &mut Vec<u8>) {
+        let row = 1 + self.below(rows);
+        let near = |noise: &mut Self| (cols + 2).saturating_sub(noise.below(5)).max(1);
+        let letter = b'a' + self.below(26) as u8;
+        let _ = write!(out, "\x1b[{row};1H");
+        out.extend(std::iter::repeat_n(letter, cols + self.below(cols)));
+        for _ in 0..=self.below(3) {
+            let (column, count) = (near(self), 1 + self.below(4));
+            let (left, last) = (1 + self.below(cols), b"P@XKKKJ"[self.below(7)]);
+            let column = if last == b'P' { left } else { column };
+            let count = if last == b'K' || last == b'J' {
+                0
+            } else {
+                count
+            };
+            let _ = write!(out, "\x1b[{row};{column}H\x1b[{count}{}", char::from(last));
+        }
+        if self.chance(50) {
+            out.extend(self.pick(&WORDS));
+        }
+    }
+
     /// Cuts `bytes` into pieces of random sizes, inside sequences too.
     pub fn pieces<'a>(&mut self, bytes: &'a [u8], longest: usize) -> Vec<&'a [u8]> {
         let mut rest = bytes;

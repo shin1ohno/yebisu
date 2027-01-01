@@ -3,7 +3,7 @@
 
 use super::scenarios::{ANT, GH, List, PEM, base64, boxed, pem};
 
-const RANDOM: &str = "Tr7mQ9xLw3Kd8Vz2Np5R";
+pub(super) const RANDOM: &str = "Tr7mQ9xLw3Kd8Vz2Np5R";
 const PASSWORD: &str = "hunter2hunter2";
 /// A clock at the right end of the first row, drawn before the rest of it.
 const CLOCK: &str = "\x1b[1;90H12:00:01\x1b[1;1H";

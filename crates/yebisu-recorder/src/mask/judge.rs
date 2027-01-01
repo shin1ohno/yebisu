@@ -11,7 +11,7 @@ use super::{
     rules::{CONTEXT, KEY_BLOCK, Rules, Shape, Span, Wants},
     scan::{COLOURFUL, Scanner},
     shape,
-    t1::{lone_secret, public_prefix},
+    t1::{lone_secrets, public_prefix},
     taint::Draft,
 };
 use std::ops::Range;
@@ -110,16 +110,22 @@ fn lessons(kind: &'static str, shape: Shape, value: &str) -> Vec<(Zeroizing<Stri
     } else {
         0
     };
-    let is_worth = if by_form {
-        value.get(public..).is_some_and(shape::is_no_word)
-    } else {
-        shape::is_random(value)
-    };
-    if is_worth {
+    if !by_form {
+        return worth(value);
+    }
+    if value.get(public..).is_some_and(shape::is_no_word) {
         vec![(Zeroizing::new(value.to_owned()), public)]
     } else {
         Vec::new()
     }
+}
+
+/// The same of a value that only its place gave away.
+fn worth(value: &str) -> Vec<(Zeroizing<String>, usize)> {
+    let parts = shape::random_parts(value).into_iter();
+    parts
+        .map(|part| (Zeroizing::new(part.to_owned()), shape::word_before(part)))
+        .collect()
 }
 
 /// Judges `page`. `before` says whether a private key began on an earlier one.
@@ -350,7 +356,7 @@ fn lines(
         if page.prose {
             // A notification or a title that is nothing else.
             let start = line.rfind([';', ' ']).map_or(0, |at| at + 1);
-            if let Some(range) = lone_secret(&line[start..]) {
+            for range in lone_secrets(&line[start..]) {
                 let range = start + range.start..start + range.end;
                 verdict.finds.push(alone(page, shift(&range)));
             }
@@ -420,7 +426,9 @@ fn other_readings(
 #[derive(Default)]
 struct Column {
     values: Vec<Range<usize>>,
+    /// Lines, and those of them that have a value.
     words: usize,
+    secret: usize,
     is_public: bool,
 }
 
@@ -429,22 +437,24 @@ const MAX_COLUMN: usize = 4;
 
 impl Column {
     fn push(&mut self, line: &str, start: usize, found: &mut impl FnMut(Range<usize>)) {
-        let value = lone_secret(line);
-        if value.is_none() && !shape::is_long_word(line) {
+        let values = lone_secrets(line);
+        if values.is_empty() && !shape::is_long_word(line) {
             self.end(found);
             self.is_public = line.contains("-----BEGIN ");
             return;
         }
         self.words += 1;
         if self.words <= MAX_COLUMN {
+            self.secret += usize::from(!values.is_empty());
+            let values = values.into_iter();
             self.values
-                .extend(value.map(|value| start + value.start..start + value.end));
+                .extend(values.map(|value| start + value.start..start + value.end));
         }
     }
 
     fn end(&mut self, found: &mut impl FnMut(Range<usize>)) {
         let column = std::mem::take(self);
-        if column.words == column.values.len() && !column.is_public {
+        if column.words == column.secret && !column.is_public {
             column.values.into_iter().for_each(found);
         }
     }
@@ -452,8 +462,9 @@ impl Column {
 
 fn alone(page: &Page, place: Range<usize>) -> Find {
     let value = page.text[place.clone()].to_owned();
+    let word = shape::word_before(&value);
     Find {
-        lessons: vec![(Zeroizing::new(value), 0)],
+        lessons: vec![(Zeroizing::new(value), word)],
         ..Find::known("isolated-random", place)
     }
 }
@@ -462,9 +473,8 @@ fn alone(page: &Page, place: Range<usize>) -> Find {
 /// looks like nothing else.
 fn named_elsewhere(page: &Page, place: Range<usize>) -> Find {
     let value = &page.text[place.clone()];
-    let learned = shape::is_random(value).then(|| (Zeroizing::new(value.to_owned()), 0));
     Find {
-        lessons: learned.into_iter().collect(),
+        lessons: worth(value),
         ..Find::known("named-elsewhere", place)
     }
 }

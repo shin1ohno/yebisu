@@ -72,6 +72,11 @@ fn a_row_with_the_same_mark_is_the_same() {
             match noise.below(40) {
                 0 => tap.resize(2 + noise.below(30) as u16, 1 + noise.below(9) as u16),
                 1 => tap.restart(),
+                2..=9 => {
+                    let mut out = Vec::new();
+                    noise.wrapped(usize::from(cols), usize::from(rows), &mut out);
+                    tap.feed(&out);
+                }
                 _ => tap.feed(&noise.stream(usize::from(cols), usize::from(rows), 12)),
             }
             let when = format!("seed {seed}, step {step}");

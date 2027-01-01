@@ -21,7 +21,8 @@ const PAGE_BYTES: usize = 32 << 10;
 const MAX_REACH: i32 = 100;
 /// Bytes of pages made since the last look at the screen, above which only the
 /// nearest rows are taken along: this much, and this many times the output. A
-/// program can ask for a page of the whole screen with every few bytes.
+/// program can ask for a page of the whole screen with every few bytes. Of the
+/// rows that are lost then, only those that were not judged yet are taken, too.
 const BUSY: usize = 256 << 10;
 const BUSY_TIMES: usize = 8;
 const SEEN: usize = 1 << 11;
@@ -41,6 +42,7 @@ pub(super) struct Watch {
     judged: usize,
     /// With them, whether they were on the screen when they were taken.
     ready: Vec<(Page, bool)>,
+    ready_bytes: usize,
     /// Pages that nobody needs any more, for their memory.
     spare: Vec<Page>,
     /// Bytes they have room for.
@@ -144,14 +146,20 @@ impl Watch {
             .is_some_and(|(mark, _)| self.seen.get(mark as usize % SEEN) != Some(&mark))
     }
 
+    /// Every few bytes ask for many rows.
+    pub fn is_busy(&self) -> bool {
+        self.made > BUSY + BUSY_TIMES * self.fed
+    }
+
+    /// Bytes of pages that nobody has judged yet.
+    pub fn weight(&self) -> usize {
+        self.ready_bytes
+    }
+
     /// `rows` and those around them that can share a value with them.
     fn reach(&mut self, rows: Range<i32>, screen: Screen<'_>) -> Range<i32> {
         let last = screen.rows();
-        let limit = if self.made > BUSY + BUSY_TIMES * self.fed {
-            1
-        } else {
-            MAX_REACH
-        };
+        let limit = if self.is_busy() { 1 } else { MAX_REACH };
         let (mut top, mut bottom) = (rows.start, rows.end);
         // One row more than those that surely belong together.
         let mut blanks = 0;
@@ -186,6 +194,8 @@ impl Watch {
 
     fn take(&mut self, rows: Range<i32>, screen: Screen<'_>) -> Page {
         let mut page = if rows.start == 0 && !self.alternate && !self.scrolled.rows.is_empty() {
+            // Whole also while every few bytes ask for it: a private key can have begun
+            // there.
             self.scrolled.tail()
         } else {
             let page = self.spare.pop().unwrap_or_default();
@@ -206,8 +216,30 @@ impl Watch {
         page
     }
 
+    /// Takes `rows` before they are lost, if anything around them is new.
+    fn before_loss(&mut self, rows: Range<i32>, screen: Screen<'_>) {
+        if self.is_busy() {
+            let reach = self.reach(rows, screen);
+            self.take_fresh(reach, screen, 0);
+            return;
+        }
+        let mut fresh = false;
+        for line in rows.clone() {
+            fresh |= self.is_fresh(line, screen, 0);
+        }
+        // A row that was judged takes its meaning along: what goes on from it
+        // in the next one has to be judged while both are here.
+        let reach = self.reach(rows, screen);
+        if fresh || reach.clone().any(|line| self.looks_fresh(line, screen)) {
+            self.judged_within(&reach, screen);
+            let page = self.take(reach, screen);
+            self.keep(page, true);
+        }
+    }
+
     fn keep(&mut self, page: Page, drawn: bool) {
         self.made += page.weight();
+        self.ready_bytes += page.weight();
         self.ready.push((page, drawn));
     }
 
@@ -225,6 +257,7 @@ impl Watch {
 
     /// The pages that were taken since the last call.
     pub fn ready(&mut self) -> Vec<(Page, bool)> {
+        self.ready_bytes = 0;
         std::mem::take(&mut self.ready)
     }
 
@@ -233,19 +266,24 @@ impl Watch {
     pub fn settle(&mut self, screen: Screen<'_>, since: u64) {
         (self.made, self.fed) = (0, 0);
         self.turn();
-        let rows = screen.rows();
-        let mut line = 0;
-        while line < rows {
+        self.take_fresh(0..screen.rows(), screen, since);
+    }
+
+    /// Takes those of `rows` that were not judged yet and were drawn by a byte
+    /// from `since` on, with their neighbours.
+    fn take_fresh(&mut self, rows: Range<i32>, screen: Screen<'_>, since: u64) {
+        let mut line = rows.start;
+        while line < rows.end {
             if self.is_fresh(line, screen, since) {
                 let mut end = line + 1;
                 // Rows drawn together are judged together, blank ones between
                 // them too.
                 loop {
                     let mut next = end;
-                    while next < rows.min(end + BLANKS) && self.row(next, screen).is_empty {
+                    while next < rows.end.min(end + BLANKS) && self.row(next, screen).is_empty {
                         next += 1;
                     }
-                    if next >= rows || !self.is_fresh(next, screen, since) {
+                    if next >= rows.end || !self.is_fresh(next, screen, since) {
                         break;
                     }
                     end = next + 1;
@@ -319,14 +357,18 @@ impl Watch {
             let row = self.row(at, screen);
             let (wraps, bar) = (row.wraps, row.has_bar);
             line = (mix(line.0, row.hash), mix(line.1, u64::from(wraps)));
-            if point.line.0 == at || typed == at {
-                line.1 = mix(line.1, column);
+            // Each of these is another number than the others can be: 0 and 1 say
+            // whether a row goes on.
+            if point.line.0 == at {
+                line.1 = mix(line.1, 1 + column);
+            } else if typed == at {
+                line.1 = mix(line.1, u64::MAX);
             }
             if bar {
                 // Whether it is a frame the rows next to it tell.
                 for near in [at - 1, at + 1] {
                     let near = rows.contains(&near).then(|| self.row(near, screen).hash);
-                    line.1 = mix(line.1, near.unwrap_or(1));
+                    line.1 = mix(line.1, near.unwrap_or(u64::MAX - 1));
                 }
             }
             if !wraps {
@@ -399,18 +441,7 @@ impl Observer for Watch {
             _ => {}
         }
         let rows = rows.start.max(0)..rows.end.min(screen.rows());
-        let mut fresh = false;
-        for line in rows.clone() {
-            fresh |= self.is_fresh(line, screen, 0);
-        }
-        // A row that was judged takes its meaning along: what goes on from it
-        // in the next one has to be judged while both are here.
-        let reach = self.reach(rows, screen);
-        if fresh || reach.clone().any(|line| self.looks_fresh(line, screen)) {
-            self.judged_within(&reach, screen);
-            let page = self.take(reach, screen);
-            self.keep(page, true);
-        }
+        self.before_loss(rows, screen);
         match op {
             Op::AltEnter => self.alternate = true,
             Op::AltLeave | Op::Reset => self.alternate = false,

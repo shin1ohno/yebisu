@@ -101,3 +101,59 @@ fn what_waits_is_not_searched_for_every_few_bytes() {
     assert!(!looks(700));
     assert!(looks(LOOK + 7), "it comes when there is something to see");
 }
+
+/// A few bytes can lose a whole screen, again and again. What is kept of it is
+/// no more than what other output costs, in small writes and in large ones.
+#[test]
+fn a_screen_lost_for_every_letter_takes_no_more_memory() {
+    let wall = "words of a log that fill the whole screen ".repeat(5);
+    let (rows, length) = if cfg!(debug_assertions) {
+        (50, 66 << 10)
+    } else {
+        (400, 100 << 10)
+    };
+    let wall: String = (0..rows)
+        .map(|row| format!("{row} {}\r\n", &wall[..190]))
+        .collect();
+    // Without optimisation a few of them, which shows nothing but that it ends.
+    let many = if cfg!(debug_assertions) { 8 } else { 600 };
+    let dense = format!("{}\r\n", "x".repeat(199)).repeat(many);
+    for (name, before, unit) in [
+        ("cleared", "", "x\x1b[2J"),
+        ("cleared from the top", "", "\x1b[Hx\x1b[J"),
+        (
+            "cleared from the top below rows that go on",
+            &dense,
+            "\x1b[Hx\x1b[J",
+        ),
+        (
+            "turned to the other screen",
+            &wall,
+            "x\x1b[?1049h\x1b[?1049l",
+        ),
+        ("written after in small pieces", "", "x\x1b[K"),
+        ("filled by one sequence", "", "x\x1b[9999b"),
+        ("moved down", &wall, "\x1b[Hx\x1bM"),
+    ] {
+        for write in [200, 64 << 10] {
+            if cfg!(debug_assertions) && write == 200 {
+                continue;
+            }
+            let mut masker = Masker::new(rules(), 200, rows);
+            masker.push(Moment(0), Event::Output(before.as_bytes().to_vec()));
+            let (mut most, start) = (0, Instant::now());
+            let since = busy(start);
+            let all = unit.repeat(length / unit.len());
+            for (at, part) in (1..).zip(all.as_bytes().chunks(write)) {
+                masker.push(Moment(at), Event::Output(part.to_vec()));
+                most = most.max(masker.weight());
+                masker.poll(Moment(at), &mut |_, _| {});
+                most = most.max(masker.weight());
+            }
+            let took = busy(start) - since;
+            assert!(took < LIMIT, "{name}, {write}: {took} seconds");
+            println!("{name}, {write}: {} KiB, {took:.1} s", most >> 10);
+            assert!(most < 32 << 20, "{name}, {write}: {} KiB", most >> 10);
+        }
+    }
+}

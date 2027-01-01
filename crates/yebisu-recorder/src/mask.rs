@@ -73,7 +73,7 @@ use zeroize::Zeroizing;
 
 /// How long output waits when nothing in it looks unfinished. What belongs
 /// together arrives together; this is the time a slow program needs to draw it.
-const SETTLE_MS: u64 = 1_400;
+pub(crate) const SETTLE_MS: u64 = 1_400;
 /// How long output waits for the end of a value that has begun: ten seconds
 /// with the pace below and a poll every 250 ms.
 const HOLD_MS: u64 = 9_250;
@@ -87,11 +87,20 @@ const CROWDED: usize = 4 << 20;
 const FULL: usize = 24 << 20;
 /// Bytes of output between two looks when it comes faster than the pace.
 const LOOK: usize = 256 << 10;
-/// Bytes that wait to be read, at most. They make pages of eight times as much, so
-/// from half of `CROWDED` on nothing waits: the rest is released in time.
+/// Bytes that wait to be read, at most, and none from half of `CROWDED` on. They make
+/// pages of about eight times as much. A program can ask for thousands of times as
+/// much; that ends at `MOST`.
 const UNREAD: u64 = 64 << 10;
-/// Bytes given to the emulator between two looks at what it reported.
+/// Bytes given to the scanner at once; and to the emulator, usually and while
+/// every few bytes ask for many rows, until somebody looks how much it reported.
 const SLICE: usize = 16 << 10;
+const STEP: usize = 512;
+const SHORT_STEP: usize = 32;
+/// Bytes of pages that the emulator reports before they are judged.
+const REPORTED: usize = 1 << 20;
+/// Bytes that may wait while one event is read, which nothing can be released
+/// from. Above it the oldest pages are searched once more and given up.
+const MOST: usize = 28 << 20;
 /// How often waiting pages are searched again because the last search found
 /// more of a value that grew.
 const PASSES: usize = 4;
@@ -135,7 +144,9 @@ struct Judged {
 /// same order with the same moments, as soon as they may be stored.
 ///
 /// Call [`poll`](Self::poll) after every [`push`](Self::push) and at least
-/// every 250 ms; memory stays below 32 MiB only then.
+/// every 250 ms; memory stays below 32 MiB only then. Where several maskers share
+/// their [`Rules`], call [`read_up`](Self::read_up) on all of them before what came
+/// after a value is released: each learns a value only when it reads it.
 pub struct Masker {
     rules: Arc<Rules>,
     tap: Tap<Watch>,
@@ -298,6 +309,15 @@ impl Masker {
         }
     }
 
+    /// Reads what waits if some of it came at `until` or before, so that the values in
+    /// it are known everywhere. Returns since when output waits that is not read.
+    pub fn read_up(&mut self, until: Moment) -> Option<Moment> {
+        if self.held.unread_since().is_some_and(|since| since <= until) {
+            self.catch_up();
+        }
+        self.held.unread_since()
+    }
+
     /// Releases what may be stored at `now`, a moment not before the last
     /// event's. Ordinary output comes out after 1.4 to 2 seconds, output that
     /// ends in the beginning of a secret after 10 at the latest.
@@ -322,6 +342,8 @@ impl Masker {
         self.settled = Some(now);
         self.unseen = 0;
         self.catch_up();
+        // What was just read counts, too.
+        let crowded = self.weight() > CROWDED;
         self.settle();
         let mut open = self.unfinished();
         let mut wait_from = self.waits_from(&open);
@@ -419,7 +441,19 @@ impl Masker {
         self.scan(bytes, offset);
         self.go_on(bytes, offset);
         self.tap.observer_mut().fed += bytes.len();
-        self.tap.feed(bytes);
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let step = match self.tap.observer().is_busy() {
+                true => SHORT_STEP,
+                false => STEP,
+            };
+            let (now, later) = rest.split_at(cut_behind(rest, step));
+            self.tap.feed(now);
+            if self.tap.observer().weight() > REPORTED {
+                self.judge_ready();
+            }
+            rest = later;
+        }
         self.judge_ready();
         self.ends_whole = bytes.last().is_none_or(u8::is_ascii);
     }
@@ -499,6 +533,19 @@ impl Masker {
             memory,
             drafts: 0,
         });
+        if self.weight() > MOST {
+            self.make_room();
+        }
+    }
+
+    /// Gives up the oldest pages, after a last search for what was found since.
+    fn make_room(&mut self) {
+        self.look_at_pages();
+        while self.judged_bytes > FULL / 2
+            && let Some(judged) = self.judged.pop_front()
+        {
+            self.judged_bytes -= judged.page.weight().min(self.judged_bytes);
+        }
     }
 
     /// Remembers whether a private key goes on on the next page.
@@ -600,7 +647,13 @@ impl Masker {
             for (draft, value) in grown {
                 let known = draft.is_known();
                 if self.remember(draft) && known {
-                    self.rules.memory_mut().learn(&value, 0, false);
+                    let parts = match shape::path_parts(&value) {
+                        Some(_) => shape::random_parts(&value),
+                        None => vec![value.as_str()],
+                    };
+                    for part in parts {
+                        self.rules.memory_mut().learn(part, 0, false);
+                    }
                 }
             }
         }
@@ -628,6 +681,11 @@ impl Masker {
     fn settle(&mut self) {
         self.wake();
         self.look_at_screen();
+        self.look_at_pages();
+    }
+
+    /// Looks on all waiting pages for what was found after they were judged.
+    fn look_at_pages(&mut self) {
         let mut judged = std::mem::take(&mut self.judged);
         for _ in 0..PASSES {
             let known = (self.drafts_known, self.rules.memory().generation());
@@ -763,6 +821,19 @@ impl Masker {
             hidden |= self.held.hide_row(&cells);
         }
         hidden
+    }
+}
+
+/// The first place behind `least` bytes where the emulator begins anew in any case:
+/// before a sequence or behind a control character. In the middle of a run of text it
+/// would report the row in a state that no program drew.
+fn cut_behind(bytes: &[u8], least: usize) -> usize {
+    let rest = bytes.get(least..).unwrap_or_default();
+    let next = rest.iter().position(u8::is_ascii_control);
+    match next {
+        Some(at) if rest[at] == 0x1b => least + at,
+        Some(at) => least + at + 1,
+        None => bytes.len(),
     }
 }
 

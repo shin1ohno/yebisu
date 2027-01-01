@@ -9,7 +9,7 @@ use super::{
     page::Page,
     rules::{Rules, Wants},
     shape,
-    t1::lone_secret,
+    t1::lone_secrets,
 };
 use std::ops::Range;
 
@@ -165,7 +165,7 @@ fn may_join(page: &Page, row: usize, clean: &mut Clean, pairs: &mut Pairs) -> bo
 fn says_nothing(page: &Page, rules: &Rules, rows: &Range<usize>) -> bool {
     let bytes = page.bytes_of(rows);
     let line = &page.text[bytes.clone()];
-    if lone_secret(line).is_some() || shape::is_long_word(line) {
+    if !lone_secrets(line).is_empty() || shape::is_long_word(line) {
         return false;
     }
     let from = window(page, bytes.start, rules.reach());

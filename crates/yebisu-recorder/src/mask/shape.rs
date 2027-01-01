@@ -84,6 +84,61 @@ pub(super) fn is_lone_secret(line: &str) -> bool {
         && !encodes_text(line)
 }
 
+/// The parts of a path; `None` for what is none. Base64 has slashes too, but no
+/// words between them.
+pub(super) fn path_parts(value: &str) -> Option<impl Iterator<Item = Range<usize>>> {
+    let parts = || {
+        let mut start = 0;
+        value.split('/').map(move |part| {
+            let at = start..start + part.len();
+            start = at.end + 1;
+            at
+        })
+    };
+    if !value.contains('/') {
+        return None;
+    }
+    let is_word = |part: &str| part.len() >= 3 && wordy(part);
+    let words = parts().map(|at| &value[at]).filter(|part| is_word(part));
+    let (count, length) = words.fold((0, 0), |(count, length), part| {
+        (count + 1, length + part.len())
+    });
+    let is_rooted = ["/", "~/", "./", "../"]
+        .iter()
+        .any(|root| value.starts_with(root));
+    let could_be_named = |part: &str| part.len() <= 4 || is_word(part) || is_lone_secret(part);
+    let is_path = count >= 2 && length >= 8
+        || is_rooted && count >= 1 && parts().all(|at| could_be_named(&value[at]));
+    is_path.then(parts)
+}
+
+/// Bytes at the start of a value that are a word with a sign after it: those of
+/// `cache-` in the name of a folder say nothing about what follows.
+pub(super) fn word_before(value: &str) -> usize {
+    let is_sign = |byte: u8| b"-_.".contains(&byte);
+    let words = value
+        .bytes()
+        .take_while(|byte| byte.is_ascii_lowercase() || is_sign(*byte))
+        .count();
+    let end = value[..words].bytes().rposition(is_sign);
+    let end = end.map_or(0, |at| at + 1);
+    if in_words(&value[..end], 4) > 0 {
+        end
+    } else {
+        0
+    }
+}
+
+/// What of a labelled value is worth looking for elsewhere. Of a path that is
+/// not what other paths have in common with it.
+pub(super) fn random_parts(value: &str) -> Vec<&str> {
+    let parts: Vec<&str> = match path_parts(value) {
+        Some(parts) => parts.map(|at| &value[at]).collect(),
+        None => vec![value],
+    };
+    parts.into_iter().filter(|part| is_random(part)).collect()
+}
+
 /// Whether the start of `token` reads like the rest of a random value that
 /// was cut: used only where nothing else says that two rows belong together.
 pub(super) fn continues_random(token: &str) -> bool {

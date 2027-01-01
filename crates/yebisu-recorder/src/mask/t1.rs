@@ -388,12 +388,24 @@ pub(super) fn is_count(value: &str) -> bool {
         .all(|byte| byte.is_ascii_digit() || b",./".contains(&byte))
 }
 
-/// A value on a line of its own that nothing names.
-pub(super) fn lone_secret(line: &str) -> Option<Range<usize>> {
+/// The value on a line of its own that nothing names. A path can look like one for a
+/// folder in it: then that is the value, and the folders around it are none.
+pub(super) fn lone_secrets(line: &str) -> Vec<Range<usize>> {
     let around =
         |character: char| is_frame(character) || matches!(character, ' ' | '⎿' | '$' | '>');
     let token = line.trim_start_matches(around);
     let start = line.len() - token.len();
     let token = token.trim_end_matches(around);
-    shape::is_lone_secret(token).then(|| start..start + token.len())
+    if !shape::is_lone_secret(token) {
+        return Vec::new();
+    }
+    let is_secret = |at: &Range<usize>| {
+        let part = &token[at.clone()];
+        shape::is_lone_secret(part) || shape::is_random(part)
+    };
+    let place = |at: Range<usize>| start + at.start..start + at.end;
+    match shape::path_parts(token) {
+        Some(parts) => parts.filter(is_secret).map(place).collect(),
+        None => vec![place(0..token.len())],
+    }
 }

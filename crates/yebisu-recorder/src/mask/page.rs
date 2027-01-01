@@ -17,7 +17,7 @@ const ROW: usize = 24;
 
 /// From byte `at` of the text on, each character was drawn by the byte that
 /// follows the one before it, starting at `origin`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Run {
     pub at: usize,
     pub origin: u64,

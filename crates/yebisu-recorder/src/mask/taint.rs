@@ -311,10 +311,13 @@ const TAIL: usize = 4;
 /// Letters that two different words seldom begin with.
 const MIN_START: usize = 4;
 
-/// Eight letters of one word, with a capital at most.
+/// Eight letters of one word, with a capital at most, or of the words in a path.
 fn is_word(window: u64) -> bool {
-    let [first, rest @ ..] = window.to_be_bytes();
+    let all @ [first, rest @ ..] = window.to_be_bytes();
     first.is_ascii_alphabetic() && rest.iter().all(u8::is_ascii_lowercase)
+        || all
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || *byte == b'/')
         || first.is_ascii_uppercase() && rest.iter().all(u8::is_ascii_uppercase)
 }
 
