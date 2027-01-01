@@ -1,0 +1,338 @@
+[
+ {
+  "id": "m05-paste-is-never-given-up",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "    pub fn cancel(&mut self) {\n",
+  "new": "    pub fn cancel(&mut self) {\n        if true {\n            return;\n        }\n",
+  "tests": [
+   "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives",
+   "core::image_tests::cancellations::cancellation_sources_fence_preparation_and_waiting_put"
+  ],
+  "items": [
+   "dc-menu-inactive/153-5.2",
+   "dc-p11-154/154-4.4",
+   "dc-p11-154/154-4.5"
+  ]
+ },
+ {
+  "id": "m05-word-behind-the-paste-is-kept",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "        self.held.clear();\n",
+  "new": "",
+  "tests": [
+   "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+   "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives"
+  ],
+  "items": [
+   "dc-log-p8/p8-6.2",
+   "dc-log-p8/p8-6.4",
+   "dc-log-p8/p8-6.6",
+   "dc-menu-inactive/153-5.3"
+  ]
+ },
+ {
+  "id": "m05-word-goes-along-to-the-next-terminal",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "            self.cancel();\n            self.selection = None;\n            self.select_mode = false; // A selection belongs to one destination.\n            self.passive_highlight = false;\n            self.stamp = stamp;\n        }\n    }\n    pub fn blocks_input(&self) -> bool {\n        self.select_mode || (self.selection.is_some() && !self.passive_highlight)\n    }\n    /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.\n    pub fn resume_typing(&mut self) {\n        self.touch_owner = None;\n        self.hold = None;\n        self.select_mode = false;\n        self.passive_highlight = self.keep_highlight_on_key;\n        if self.keep_highlight_on_key {\n            if let Some(selection) = &mut self.selection {\n                selection.dragging = false;\n            }\n        } else {\n            self.selection = None;\n        }\n    }\n    pub fn cancel(&mut self) {\n        self.touch_owner = None;\n        self.hold = None;\n        if let Some(ticket) = self.core_ticket.take() {\n            ticket.cancel();\n        }\n        if let Some(c) = self.cancellation.take() {\n            c.cancel();\n        }\n        self.serial = self.serial.wrapping_add(1);\n        self.preparing = false;\n        self.refused_tail = false;\n        self.held.clear();\n",
+  "new": "            self.cancel();\n            if let Some(stamp) = &stamp {\n                for event in &mut self.held {\n                    event.destination = stamp.destination.clone();\n                }\n            }\n            self.selection = None;\n            self.select_mode = false; // A selection belongs to one destination.\n            self.passive_highlight = false;\n            self.stamp = stamp;\n        }\n    }\n    pub fn blocks_input(&self) -> bool {\n        self.select_mode || (self.selection.is_some() && !self.passive_highlight)\n    }\n    /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.\n    pub fn resume_typing(&mut self) {\n        self.touch_owner = None;\n        self.hold = None;\n        self.select_mode = false;\n        self.passive_highlight = self.keep_highlight_on_key;\n        if self.keep_highlight_on_key {\n            if let Some(selection) = &mut self.selection {\n                selection.dragging = false;\n            }\n        } else {\n            self.selection = None;\n        }\n    }\n    pub fn cancel(&mut self) {\n        self.touch_owner = None;\n        self.hold = None;\n        if let Some(ticket) = self.core_ticket.take() {\n            ticket.cancel();\n        }\n        if let Some(c) = self.cancellation.take() {\n            c.cancel();\n        }\n        self.serial = self.serial.wrapping_add(1);\n        self.preparing = false;\n        self.refused_tail = false;\n",
+  "tests": [
+   "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere"
+  ],
+  "items": [
+   "dc-log-p8/p8-6.2",
+   "dc-log-p8/p8-6.4",
+   "dc-log-p8/p8-6.6"
+  ]
+ },
+ {
+  "id": "m05-picture-follows-the-view-herdr1",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "            } else {\n                drop(upload);\n",
+  "new": "            } else {\n                drop(upload);\n                let _ = weak.update(cx, |this, _| {\n                    if let Some(stamp) = this.handoff.stamp.clone()\n                        && let crate::terminal::InputTarget::Pane(id) = stamp.destination.target\n                        && let Some(handle) = this.terminal.link.handle.as_ref()\n                        && let Ok(upload) = handle.reserve_clipboard_input(\n                            &stamp.destination.boot,\n                            sheprd_client::protocol::ClientClipboardImageTarget::Pane(id),\n                        )\n                        && let Ok(prepared) = prepared\n                    {\n                        let _ = prepared.publish(upload);\n                    }\n                });\n",
+  "tests": [
+   "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+   "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives"
+  ],
+  "items": [
+   "dc-log-p8/p8-6.1",
+   "dc-log-p8/p8-6.3",
+   "dc-log-p8/p8-6.5",
+   "dc-menu-inactive/153-5.2"
+  ]
+ },
+ {
+  "id": "m05-picture-follows-the-view-herdr2",
+  "file": "crates/yebisu/src/core_paste_view.rs",
+  "old": "                    if this.handoff.serial != serial\n                        || this.handoff.stamp.as_ref() != Some(&stamp)\n                        || !ticket.pending()\n                    {\n                        return Err(\"Paste cancelled: target changed\".into());\n                    }\n",
+  "new": "                    let stamp = this.handoff.stamp.clone().unwrap_or(stamp);\n                    let ticket = if ticket.pending() {\n                        ticket.clone()\n                    } else {\n                        PasteTicket::new(serial)\n                    };\n",
+  "tests": [
+   "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+   "core::image_tests::cancellations::cancellation_sources_fence_preparation_and_waiting_put"
+  ],
+  "items": [
+   "dc-log-p8/p8-6.1",
+   "dc-log-p8/p8-6.3",
+   "dc-log-p8/p8-6.5",
+   "dc-p11-154/154-4.1",
+   "dc-p11-154/154-4.2",
+   "dc-p11-154/154-4.3",
+   "dc-p11-154/154-4.4",
+   "dc-p11-154/154-4.5"
+  ]
+ },
+ {
+  "id": "m05-late-path-is-typed",
+  "file": "crates/yebisu/src/core/paste.rs",
+  "old": "                if stopped || current != Some(&pending.destination) || address != pending.address {\n",
+  "new": "                if !pending.ticket.pending() {\n                    let late = sheprd_backend::ClientPaneInputEvent::Paste(path);\n                    let _ = terminal.input_gated(&late);\n",
+  "tests": [
+   "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+   "core::image_tests::cancellations::cancellation_sources_fence_preparation_and_waiting_put"
+  ],
+  "items": [
+   "dc-p11-154/154-4.1",
+   "dc-p11-154/154-4.2",
+   "dc-p11-154/154-4.3",
+   "dc-p11-154/154-4.4",
+   "dc-p11-154/154-4.5"
+  ]
+ },
+ {
+  "id": "m05-slot-is-never-given-back",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "                this.handoff.workers = this.handoff.workers.saturating_sub(1);\n",
+  "new": "",
+  "tests": [
+   "handoff_switch_tests::a_fresh_text_is_pasted_after_a_reconnect",
+   "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives"
+  ],
+  "items": [
+   "dc-log-p8/p8-6.9",
+   "dc-menu-inactive/153-5.1"
+  ]
+ },
+ {
+  "id": "m05-slot-is-never-given-back-herdr2",
+  "file": "crates/yebisu/src/core_paste_view.rs",
+  "old": "                this.handoff.workers = this.handoff.workers.saturating_sub(1);\n",
+  "new": "",
+  "tests": [
+   "handoff_switch_tests::a_fresh_text_is_pasted_after_a_reconnect"
+  ],
+  "items": [
+   "dc-log-p8/p8-6.9"
+  ]
+ },
+ {
+  "id": "m05-letters-come-backwards",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "                        for event in held {\n",
+  "new": "                        for event in held.into_iter().rev() {\n",
+  "tests": [
+   "handoff_switch_tests::letters_typed_behind_a_large_image_follow_it_in_order"
+  ],
+  "items": [
+   "dc-log-p8/p8-5.4"
+  ]
+ },
+ {
+  "id": "m05-letters-overtake-the-picture",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        if self.handoff.preparing {\n            self.hold_for_paste(event);\n            return;\n        }\n",
+  "new": "",
+  "tests": [
+   "handoff_switch_tests::letters_typed_behind_a_large_image_follow_it_in_order"
+  ],
+  "items": [
+   "dc-log-p8/p8-5.4"
+  ]
+ },
+ {
+  "id": "m05-undecoded-bytes-are-sent",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "                return Err(fail(\"image exceeds 128 MiB\"));\n            }\n",
+  "new": "                return Err(fail(\"image exceeds 128 MiB\"));\n            }\n            if bytes.len() <= limit {\n                return Ok(Prepared::Image(bytes));\n            }\n",
+  "tests": [
+   "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file"
+  ],
+  "items": [
+   "dc-log-p8/p8-5.6",
+   "dc-log-p8/p8-5.8"
+  ]
+ },
+ {
+  "id": "m05-copied-file-is-opened",
+  "file": "crates/yebisu/src/handoff_clipboard.rs",
+  "old": "            gpui::ClipboardEntry::Image(image) => Some(Payload::Image(image.bytes.to_vec())),\n",
+  "new": "            gpui::ClipboardEntry::Image(image) => Some(Payload::Image(image.bytes.to_vec())),\n            gpui::ClipboardEntry::ExternalPaths(paths) => {\n                let file = paths.paths().first().map(std::fs::read);\n                file.and_then(Result::ok).map(Payload::Image)\n            }\n",
+  "tests": [
+   "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file"
+  ],
+  "items": [
+   "dc-log-p8/p8-5.9"
+  ]
+ },
+ {
+  "id": "m05-named-file-is-opened",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "        Payload::Image(bytes) => {\n",
+  "new": "        Payload::Image(bytes) => {\n            let named = std::str::from_utf8(&bytes)\n                .ok()\n                .and_then(|name| std::fs::read(name).ok());\n            let bytes = named.unwrap_or(bytes);\n",
+  "tests": [
+   "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file"
+  ],
+  "items": [
+   "dc-log-p8/p8-5.9"
+  ]
+ },
+ {
+  "id": "m05-paste-is-typed",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "ClientPaneInputEvent::Paste(text)",
+  "new": "ClientPaneInputEvent::TextCommit(text)",
+  "tests": [
+   "handoff_review_tests::device_steps::one_paste_is_one_event_with_the_right_content"
+  ],
+  "items": [
+   "dc-log-p8/p8-3.4"
+  ]
+ },
+ {
+  "id": "m05-paste-image-takes-the-text",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "crate::handoff_clipboard::read(image_only, cx)",
+  "new": "crate::handoff_clipboard::read(false, cx)",
+  "tests": [
+   "handoff_review_tests::device_steps::one_paste_is_one_event_with_the_right_content"
+  ],
+  "items": [
+   "dc-log-p8/p8-4.3"
+  ]
+ },
+ {
+  "id": "m05-paste-prefers-the-picture",
+  "file": "crates/yebisu/src/handoff_clipboard.rs",
+  "old": "    if !image_only && let Some(text) = item.text() {\n",
+  "new": "    let picture = |entry: &gpui::ClipboardEntry| matches!(entry, gpui::ClipboardEntry::Image(_));\n    let picture = item.entries.iter().any(picture);\n    if !image_only && !picture && let Some(text) = item.text() {\n",
+  "tests": [
+   "handoff_review_tests::device_steps::one_paste_is_one_event_with_the_right_content",
+   "core::image_tests::image_clipboard_uses_put_then_one_path_and_text_has_priority"
+  ],
+  "items": [
+   "dc-log-p8/p8-4.2"
+  ]
+ },
+ {
+  "id": "m05-menu-is-not-told",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "                // Cancelled workers also release the slot used by native edit availability.\n                cx.notify();\n",
+  "new": "",
+  "tests": [
+   "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives"
+  ],
+  "items": [
+   "dc-menu-inactive/153-5.1"
+  ]
+ },
+ {
+  "id": "m05-picture-is-webp",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "image::ImageFormat::Png",
+  "new": "image::ImageFormat::WebP",
+  "tests": [
+   "core::image_tests::a_downscaled_image_arrives_as_a_png_within_the_limit"
+  ],
+  "items": [
+   "dc-p9p10/p9-4.33"
+  ]
+ },
+ {
+  "id": "m05-limit-is-not-asked",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "                if bytes.len() <= limit {\n",
+  "new": "                if bytes.len() <= IMAGE_LIMIT {\n",
+  "tests": [
+   "core::image_tests::a_downscaled_image_arrives_as_a_png_within_the_limit",
+   "handoff::tests::large_supported_image_is_resized_under_wire_limit"
+  ],
+  "items": [
+   "dc-p9p10/p9-4.29",
+   "dc-p11-154/154-3.1"
+  ]
+ },
+ {
+  "id": "m05-limit-of-herdr1-for-herdr2",
+  "file": "crates/yebisu/src/core_paste_view.rs",
+  "old": "prepare(payload, CORE_IMAGE_LIMIT)",
+  "new": "prepare(payload, 8 * CORE_IMAGE_LIMIT)",
+  "tests": [
+   "core::image_tests::a_downscaled_image_arrives_as_a_png_within_the_limit"
+  ],
+  "items": [
+   "dc-p9p10/p9-4.29",
+   "dc-p11-154/154-3.1"
+  ]
+ },
+ {
+  "id": "m05-held-drag-keeps-the-paste",
+  "file": "crates/yebisu/src/handoff_view/hold_selection.rs",
+  "old": "            this.handoff.cancel();\n",
+  "new": "",
+  "tests": [
+   "core::image_tests::cancellations::cancellation_sources_fence_preparation_and_waiting_put"
+  ],
+  "items": [
+   "dc-p11-154/154-4.4"
+  ]
+ },
+ {
+  "id": "m05-pointer-drag-keeps-the-paste",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "            self.handoff.cancel();\n            self.terminal.input.detach();\n            let Some(surface)",
+  "new": "            self.terminal.input.detach();\n            let Some(surface)",
+  "tests": [
+   "core::image_tests::cancellations::cancellation_sources_fence_preparation_and_waiting_put",
+   "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives"
+  ],
+  "items": [
+   "dc-p11-154/154-4.4",
+   "dc-menu-inactive/153-5.2"
+  ]
+ },
+ {
+  "id": "m05-select-keeps-the-paste",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "        self.handoff.select_mode ^= true;\n        self.handoff.cancel();\n",
+  "new": "        self.handoff.select_mode ^= true;\n",
+  "tests": [
+   "core::image_tests::cancellations::cancellation_sources_fence_preparation_and_waiting_put"
+  ],
+  "items": [
+   "dc-p11-154/154-4.5"
+  ]
+ },
+ {
+  "id": "m05-second-paste-is-silent",
+  "file": "crates/yebisu/src/handoff_view.rs",
+  "old": "            self.terminal.live.status = \"Paste refused: preparation busy or frame pending\".into();\n",
+  "new": "",
+  "tests": [
+   "handoff_review_tests::device_steps::a_second_paste_during_the_preparation_reports_busy"
+  ],
+  "items": [
+   "dc-log-p8/p8-6.10"
+  ]
+ },
+ {
+  "id": "m05-half-a-picture-is-put",
+  "file": "crates/yebisu/src/core/paste.rs",
+  "old": "put(&address, \"paste.png\", &bytes)",
+  "new": "put(&address, \"paste.png\", &bytes[..bytes.len() / 2])",
+  "tests": [
+   "core::image_tests::image_clipboard_uses_put_then_one_path_and_text_has_priority",
+   "core::image_tests::a_downscaled_image_arrives_as_a_png_within_the_limit"
+  ],
+  "items": [
+   "dc-p9p10/p9-4.28"
+  ]
+ }
+]

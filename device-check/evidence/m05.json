@@ -1,0 +1,628 @@
+{
+ "package": "m05",
+ "records": [
+  {
+   "item": "dc-log-p8/p8-6.1",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+     "shows": "The sidebar row of a second connected host, also one of the other kind of Herdr, is clicked while the picture is prepared (Herdr 1 and Herdr 2) or sent and not yet answered (Herdr 2), also there and back: the paste is given up at the switch, and up to a fresh paste in each terminal the hosts received no old picture and no path."
+    }
+   ],
+   "breaks": [
+    "m05-picture-follows-the-view-herdr1",
+    "m05-picture-follows-the-view-herdr2"
+   ],
+   "review": {
+    "agree": true,
+    "note": "A switch is the sidebar row of a second connected host, also one of the other kind, and both hosts are read up to a fresh paste and a typed word. With the finished picture sent to whatever is shown (m05-picture-follows-the-view) these rows find it at the new host."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-6.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+     "shows": "The sidebar row of a second connected host, also one of the other kind of Herdr, is clicked while the picture is prepared (Herdr 1 and Herdr 2) or sent and not yet answered (Herdr 2), also there and back: held-abc, typed behind the paste, is gone at the switch and in no text field, and up to a fresh text, a fresh picture and a typed word in each terminal no host received it."
+    }
+   ],
+   "breaks": [
+    "m05-word-behind-the-paste-is-kept",
+    "m05-word-goes-along-to-the-next-terminal"
+   ],
+   "review": {
+    "agree": true,
+    "note": "A switch is the sidebar row of a second connected host, also one of the other kind, and both hosts are read up to a fresh paste and a typed word. With the word kept it comes out behind the next paste at the host it was typed for, and with it readdressed (m05-word-goes-along) at the new one; these rows find both."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-6.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+     "shows": "The other pane is focused (Herdr 1: the next-pane command and a sidebar row of a pane in another space; Herdr 2: Pane 2 of the ... menu and the next-pane command), also there and back, during the preparation and, on Herdr 2, with the answer pending: the paste is given up at the switch, and up to a fresh paste in each terminal the hosts received no old picture and no path."
+    }
+   ],
+   "breaks": [
+    "m05-picture-follows-the-view-herdr1",
+    "m05-picture-follows-the-view-herdr2"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Two real panes on both kinds, left by the app's own commands and rows. A tap on a pane moves no focus today (selection_down is all it does), so it is no further way. With the picture sent to whatever is shown these rows find it in the new pane."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-6.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+     "shows": "The other pane is focused (Herdr 1: the next-pane command and a sidebar row of a pane in another space; Herdr 2: Pane 2 of the ... menu and the next-pane command), also there and back, during the preparation and, on Herdr 2, with the answer pending: held-abc, typed behind the paste, is gone at the switch and in no text field, and up to a fresh text, a fresh picture and a typed word in each terminal no host received it."
+    }
+   ],
+   "breaks": [
+    "m05-word-behind-the-paste-is-kept",
+    "m05-word-goes-along-to-the-next-terminal"
+   ],
+   "review": {
+    "agree": true,
+    "note": "As p8-6.3; each pane gets a fresh paste afterwards, which is when a kept word would leave. Both breaks put held-abc into the pane switched to, and these rows find it."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-6.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+     "shows": "Footer Hosts is opened during the preparation (both kinds) or with the answer pending (Herdr 2), and the picture goes on while the sheet is open, after it is closed, or after another host was then chosen in the sidebar: the paste is given up at the switch, and up to a fresh paste in each terminal the hosts received no old picture and no path."
+    }
+   ],
+   "breaks": [
+    "m05-picture-follows-the-view-herdr1",
+    "m05-picture-follows-the-view-herdr2"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The paste is given up while the sheet opens, before any choice in it, so whatever is opened from there cannot get it. The rows with the sheet still open, closed, and followed by another host find the picture when it follows the view."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-6.6",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+     "shows": "Footer Hosts is opened during the preparation (both kinds) or with the answer pending (Herdr 2), and the picture goes on while the sheet is open, after it is closed, or after another host was then chosen in the sidebar: held-abc, typed behind the paste, is gone at the switch and in no text field, and up to a fresh text, a fresh picture and a typed word in each terminal no host received it."
+    }
+   ],
+   "breaks": [
+    "m05-word-behind-the-paste-is-kept",
+    "m05-word-goes-along-to-the-next-terminal"
+   ],
+   "review": {
+    "agree": true,
+    "note": "As p8-6.5: the word is gone when the sheet opens, and a fresh paste in each terminal would bring a kept one out. Both breaks do that in these rows."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-6.9",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::a_fresh_text_is_pasted_after_a_reconnect",
+     "shows": "The host goes away during the paste (Herdr 1 and 2), Reconnect in the status line dials it anew, and after Paste of a newly copied text the new connection received that text exactly once, first, and nothing of the old paste."
+    }
+   ],
+   "breaks": [
+    "m05-slot-is-never-given-back",
+    "m05-slot-is-never-given-back-herdr2"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The link really ends during the paste, the drawn Reconnect dials, and the new connection gets the new text once and first. With the worker's slot never given back every later paste is refused as busy, on both kinds; the test fails because it waits for that slot before it pastes."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p11-154/154-4.1",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+     "shows": "Herdr 2, during the preparation and with the picture sent and its answer held back: the other tab or another space is clicked, also there and back: the paste is given up at the switch, and what both hosts received is exactly the fresh pastes made afterwards in each terminal, so no old path."
+    }
+   ],
+   "breaks": [
+    "m05-picture-follows-the-view-herdr2",
+    "m05-late-path-is-typed"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Another tab and another space are other terminals, left during the preparation and with the answer pending, and the whole input of both hosts is compared. A late path that is typed after all (m05-late-path-is-typed) is found in these rows."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p11-154/154-4.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+     "shows": "Herdr 2, during the preparation and with the picture sent and its answer held back: the other pane of the split is focused from the ... menu or by the next-pane command, also there and back: the paste is given up at the switch, and what both hosts received is exactly the fresh pastes made afterwards in each terminal, so no old path."
+    }
+   ],
+   "breaks": [
+    "m05-picture-follows-the-view-herdr2",
+    "m05-late-path-is-typed"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The other pane is chosen in the ... menu or by the next-pane command, in both phases; a tap on it moves no focus today. Both panes' input is compared, and the late path is found in these rows when it is typed after all."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p11-154/154-4.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
+     "shows": "Herdr 2, during the preparation and with the picture sent and its answer held back: the sidebar row of a second connected host, also one of the other kind of Herdr, is clicked, also there and back: the paste is given up at the switch, and what both hosts received is exactly the fresh pastes made afterwards in each terminal, so no old path."
+    }
+   ],
+   "breaks": [
+    "m05-picture-follows-the-view-herdr2",
+    "m05-late-path-is-typed"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Both hosts are connected, in both phases, the second also a Herdr 1. The whole input of both is compared, and the late path is found in these rows when it is typed after all."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-5.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_switch_tests::letters_typed_behind_a_large_image_follow_it_in_order",
+     "shows": "A PNG of more than 16 MiB is pasted with Paste image and a, b and c are typed before any work on it ran: nothing is sent at each letter, then Herdr 1 received one picture, a, b, c and Herdr 2 one picture, its path, a, b, c, each once and in this order."
+    }
+   ],
+   "breaks": [
+    "m05-letters-come-backwards",
+    "m05-letters-overtake-the-picture"
+   ],
+   "review": {
+    "agree": true,
+    "note": "A picture above 16 MiB, and letters typed before any work on it ran, so there is no race. The order is read at the host on both kinds; letters that overtake the picture or come out backwards fail it."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-5.6",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file",
+     "shows": "Garbage and half a real PNG, GIF and WebP (not half a JPEG, which is pasted), by Paste and by Paste image on both kinds of Herdr: the status line's text is the refusal with its reason, nothing is being prepared any more, and the next paste works."
+    }
+   ],
+   "breaks": [
+    "m05-undecoded-bytes-are-sent"
+   ],
+   "review": {
+    "agree": false,
+    "note": "False in the app for a JPEG that is cut off: its decoder fills the rest with grey (the image crate asks it not to be strict), so half a JPEG is not refused. Put into this test, its rows failed on both kinds of Herdr: the status was \"Paste queued\" on Herdr 1 and the host got a picture. Garbage and half a PNG, GIF or WebP are refused, and the test proves that. Agreed once half a JPEG is refused too or the owner says that a readable part counts as a picture."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-5.8",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file",
+     "shows": "After each of these refusals, up to the next paste, the host received no picture, no path and not the word typed behind the refused paste."
+    }
+   ],
+   "breaks": [
+    "m05-undecoded-bytes-are-sent"
+   ],
+   "review": {
+    "agree": false,
+    "note": "What the test reads is right: after a refusal no picture, path or held word arrives. But half a JPEG is malformed data as well, it is not refused, and on Herdr 2 its path is typed (see p8-5.6). Agreed together with p8-5.6."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-5.9",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file",
+     "shows": "Picture bytes that are the path of a local file, beside a file entry and a file URL for it, in both orders, for a valid PNG and for a named pipe: refused by Paste image, no picture arrives, and a watch on the pipe, shown to notice a reader, saw nobody open it. The iPad's own pasteboard reader is not in a host test."
+    }
+   ],
+   "breaks": [
+    "m05-copied-file-is-opened",
+    "m05-named-file-is-opened"
+   ],
+   "review": {
+    "agree": false,
+    "note": "On the iPad the bytes come from a reader of its own (handoff_clipboard.rs, target_os = ios), which no host test compiles; one that opened the file of a copied file URL would leave this test green, and m05-copied-file-is-opened changes the host's reader only. What follows the reader is proven: bytes that name a file or a pipe are never opened. Missing: the Simulator case of the plan, a broken public.png beside a public.file-url."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-3.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_review_tests::device_steps::one_paste_is_one_event_with_the_right_content",
+     "shows": "A text with line breaks, a tab and Japanese, by the native Paste route and by Command-V: Herdr 1 received exactly one Paste event with the whole text and no key or typed text, Herdr 2 exactly one bracketed block with it."
+    }
+   ],
+   "breaks": [
+    "m05-paste-is-typed"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Both real routes, and the whole text with line breaks, tab and Japanese in exactly one Paste event (Herdr 1) or one bracketed block (Herdr 2), with a typed word as the end of the record. Sent as typed text it fails."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-4.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_review_tests::device_steps::one_paste_is_one_event_with_the_right_content",
+     "shows": "An item with the text shadow and a 24 x 32 PNG, in both orders: Paste image of the ... menu sends one 24 x 32 PNG (on Herdr 2 and its path) and no text, on both kinds of Herdr."
+    },
+    {
+     "kind": "sim-check",
+     "name": "scripts/ios/p9-check.py::testSH154CoreImage",
+     "shows": "In CI, with the real pasteboard and its own reader, on Herdr 2: one item with text and PNG, Paste image raises pasted_images by one and the peer gets one more terminal.put and its path. Read, not run here."
+    }
+   ],
+   "breaks": [
+    "m05-paste-image-takes-the-text"
+   ],
+   "review": {
+    "agree": true,
+    "note": "One item with both, in both orders, through the drawn menu row; the host gets the decoded picture and no text. The iPad's own reader is covered by the Simulator check, where the same row raises pasted_images for such an item. With the flag ignored the text arrives."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-4.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_review_tests::device_steps::one_paste_is_one_event_with_the_right_content",
+     "shows": "The same item: Paste of the ... menu then sends the text shadow once and no second picture, on both kinds of Herdr."
+    },
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::image_clipboard_uses_put_then_one_path_and_text_has_priority",
+     "shows": "Herdr 2: up to a word typed after Paste of an item with text and picture the host received exactly shadow, and no terminal.put."
+    },
+    {
+     "kind": "host-test",
+     "name": "handoff_review_tests::clipboard_shortcuts_honor_all_command_priority_combinations",
+     "shows": "Herdr 1: Command-V sends one Paste event with the copied text, and the image-only paste of a text sends nothing."
+    },
+    {
+     "kind": "sim-check",
+     "name": "scripts/ios/p9-check.py::testSH154CoreImage",
+     "shows": "In CI, with the real pasteboard and its own reader: one item with text and PNG, Paste sends P8-shadow once. Read, not run here."
+    }
+   ],
+   "breaks": [
+    "m05-paste-prefers-the-picture"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The same item through the drawn Paste row on both kinds: the text once and no picture. The Simulator check does it with the real pasteboard and the iPad's own reader. With the picture preferred the host gets a picture."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-menu-inactive/153-5.1",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives",
+     "shows": "Herdr 1, silent host: a picture's paste is given up by dragging over cells; the Edit policy published for UIKit says Paste off while the worker goes on and Paste on once it ended, without a key, a click or host output in between."
+    }
+   ],
+   "breaks": [
+    "m05-slot-is-never-given-back",
+    "m05-menu-is-not-told"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Reads the policy UIKit asks for when the menu opens, off while the worker goes on and on after it, with a silent host and nothing typed. Without the repaint that publishes it (the break the document names) it stays off."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-menu-inactive/153-5.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives",
+     "shows": "After the worker ended the terminal is clicked and a word typed, then clicked again and a fresh text pasted: the host received exactly the word, the fresh text and the last word, so never the picture."
+    }
+   ],
+   "breaks": [
+    "m05-paste-is-never-given-up",
+    "m05-picture-follows-the-view-herdr1",
+    "m05-pointer-drag-keeps-the-paste"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The selection is a real drag over printed cells and the focus comes back by a click; the whole input of the host is compared up to a typed word, twice. With the finished picture sent after all it is found there."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-menu-inactive/153-5.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives",
+     "shows": "x and Control-A were typed behind the picture and wait; after the selection and both clicks the host received neither, also not behind the next paste, which would have let kept keys go."
+    }
+   ],
+   "breaks": [
+    "m05-word-behind-the-paste-is-kept"
+   ],
+   "review": {
+    "agree": true,
+    "note": "A letter and Control-A wait behind the picture. They could only leave behind the next paste, so the test makes one, and with the queue kept they come out there."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p9p10/p9-4.33",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::a_downscaled_image_arrives_as_a_png_within_the_limit",
+     "shows": "A 2732 x 2048 PNG and a JPEG, both too large for the limit: the bytes of terminal.put at the host have the PNG signature and decode as PNG, smaller than the original with its proportions."
+    }
+   ],
+   "breaks": [
+    "m05-picture-is-webp"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The signature of the very bytes the host gets, from a PNG and from a JPEG that both need the downscale. Encoded as WebP it fails."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p9p10/p9-4.29",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::a_downscaled_image_arrives_as_a_png_within_the_limit",
+     "shows": "The bytes of terminal.put at the host are at most 2 MiB for a 2732 x 2048 noise PNG and for a JPEG whose picture needs the downscale."
+    },
+    {
+     "kind": "host-test",
+     "name": "handoff::tests::large_supported_image_is_resized_under_wire_limit",
+     "shows": "A 2200 x 2200 noise PNG of more than 16 MiB comes back from prepare() at most 2 MiB, decodable and smaller."
+    },
+    {
+     "kind": "sim-check",
+     "name": "scripts/ios/p9-check.py::validate_images (SmokeQA testSH154CoreImage)",
+     "shows": "In CI: three pictures from the real pasteboard arrive with more than 0 and at most 2 MiB. Read, not run here."
+    }
+   ],
+   "breaks": [
+    "m05-limit-is-not-asked",
+    "m05-limit-of-herdr1-for-herdr2"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The size of the bytes the host gets, through the real view and the line that picks Herdr 2's limit. A limit that is not asked and Herdr 1's limit both fail it."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p11-154/154-3.1",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::a_downscaled_image_arrives_as_a_png_within_the_limit",
+     "shows": "A pasted 2732 x 2048 noise PNG reaches the host in one terminal.put of at most 2 * 1024 * 1024 bytes that decodes with 4:3 sides, and its path is typed once."
+    }
+   ],
+   "breaks": [
+    "m05-limit-is-not-asked",
+    "m05-limit-of-herdr1-for-herdr2"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The size named in the step, and the limit as a number of its own, read where the host gets the bytes; the host stores these bytes. Both breaks of the limit fail it."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p9p10/p9-4.28",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::image_clipboard_uses_put_then_one_path_and_text_has_priority",
+     "shows": "Each picture pasted into a Herdr 2 terminal, by Paste image and by Paste, makes one terminal.put named paste.png whose bytes decode to the copied 24 x 32 picture, and up to the next typed word the host received its path once and nothing else."
+    },
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::a_downscaled_image_arrives_as_a_png_within_the_limit",
+     "shows": "The same for a picture of 2732 x 2048 and a JPEG that are downscaled first: one terminal.put named paste.png, then its path once."
+    },
+    {
+     "kind": "sim-check",
+     "name": "scripts/ios/p9-check.py::validate_images (SmokeQA testSH154CoreImage)",
+     "shows": "In CI: exactly three terminal.put named paste.png, each followed by its path once in the same terminal. Read, not run here."
+    }
+   ],
+   "breaks": [
+    "m05-half-a-picture-is-put"
+   ],
+   "review": {
+    "agree": true,
+    "note": "One terminal.put per pasted picture whose bytes decode to it, then its path once, by Paste image and by Paste, small and downscaled. With half the bytes put the picture does not arrive and it fails."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p11-154/154-4.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::cancellations::cancellation_sources_fence_preparation_and_waiting_put",
+     "shows": "Herdr 2, during the preparation and with the answer pending: a double click, a finger held and dragged over three cells, and a pointer drag begin a selection; the paste is given up at once, and up to a word typed after Cancel of the selection the host received that word only."
+    }
+   ],
+   "breaks": [
+    "m05-paste-is-never-given-up",
+    "m05-picture-follows-the-view-herdr2",
+    "m05-late-path-is-typed",
+    "m05-held-drag-keeps-the-paste",
+    "m05-pointer-drag-keeps-the-paste"
+   ],
+   "review": {
+    "agree": true,
+    "note": "A double click, a finger held and dragged, and a pointer drag, in both phases; each way has a break of its own or shares the common one, and the path is found at the host in these rows. The terminal stays the same, so there is no other one it could reach."
+   },
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p11-154/154-4.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::cancellations::cancellation_sources_fence_preparation_and_waiting_put",
+     "shows": "The same for Select turned on, and turned on and off: the paste is given up at the toggle, and up to a word typed afterwards the host received that word only."
+    },
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::cancellations::old_completion_cannot_release_the_next_pastes_keys",
+     "shows": "The answer to the given-up paste comes late, then a second picture and two texts are pasted: the host received the second path and the texts, never the first path."
+    },
+    {
+     "kind": "host-test",
+     "name": "core::image_tests::cancellations::queued_cancel_preserves_already_released_keys_and_blocks_next_paste",
+     "shows": "With the path already waiting behind a stopped socket, Select takes it out: the host received only the three texts typed behind it."
+    }
+   ],
+   "breaks": [
+    "m05-paste-is-never-given-up",
+    "m05-picture-follows-the-view-herdr2",
+    "m05-late-path-is-typed",
+    "m05-select-keeps-the-paste"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Select on, and on and off again, in both phases, up to a typed word after it, and a path already queued behind a stopped socket. Without the cancel at the toggle (m05-select-keeps-the-paste) the path arrives in these rows."
+   },
+   "break_result": {
+    "killed": true
+   }
+  }
+ ],
+ "left_out": [
+  {
+   "item": "dc-log-p8/p8-6.10",
+   "why": "The refusal \"Paste refused: preparation busy or frame pending\" is set after every further paste, but the status line draws only its mark by itself and the text after a tap on it. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as reported here is not settled, so it is not claimed. handoff_review_tests::device_steps::a_second_paste_during_the_preparation_reports_busy asserts it on both kinds of Herdr, after Paste and after Paste image: the mark is drawn, a tap on the line shows exactly the text, the clipboard is not read again, only the first paste arrives, and the text is gone afterwards; the break m05-second-paste-is-silent makes it fail."
+  }
+ ],
+ "defects": [
+  {
+   "id": "d27",
+   "real": true,
+   "what_the_user_saw": "On Herdr 1 a refused paste read \"SSH operation failed: Paste refused: invalid image\" in the status line's details, as if the connection had failed. Herdr 2 showed the reason alone.",
+   "fix": "fix(paste): say why a paste was refused without the SSH prefix",
+   "test": "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file"
+  },
+  {
+   "id": "m05-refusal-replaced",
+   "real": true,
+   "what_the_user_saw": "Found by the refusal test, not in the list: the reason of a refused paste is gone as soon as the host prints anything, because every update of the terminal brings its own status (terminal_view.rs, `self.terminal.live = live`). With a program that prints all the time the paste just seems to do nothing. Seen on Herdr 2; on Herdr 1 from the code, which takes the same way.",
+   "fix": "none",
+   "test": "none: the refusal test reads the reason before the next update. Left to the owner of q4's change of the status line, which decides how long such a text stays."
+  },
+  {
+   "id": "m05-half-a-jpeg",
+   "real": true,
+   "what_the_user_saw": "Found by the second reader: half a JPEG on the clipboard is not refused. The app pastes it with the missing part grey, on Herdr 2 with its path, and says nothing; half a PNG, GIF or WebP is refused. docs/p8-contract.md wants malformed images refused visibly.",
+   "fix": "none: handoff::prepare decodes with the image crate, which does not let its JPEG decoder be strict. Refusing it needs a check of its own for a JPEG without an end, or the owner's word that the readable part may be pasted.",
+   "test": "none committed: a row \"half a JPEG\" in handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file failed for p8-5.6 and p8-5.8 on both kinds of Herdr."
+  }
+ ]
+}
