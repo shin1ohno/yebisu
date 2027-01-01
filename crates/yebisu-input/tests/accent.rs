@@ -59,6 +59,7 @@ impl Pad {
                 Effect::Send(to, Item::Key(stroke, Phase::Press)) => {
                     self.line.push(at(to) + &stroke.key);
                 }
+                Effect::Send(to, Item::Paste(_)) => self.line.push(at(to) + "<paste>"),
                 Effect::Refused(why) => self.refused.push(why),
                 _ => {}
             }
@@ -154,6 +155,55 @@ fn a_delete_takes_the_accent_and_nothing_else() {
     assert_eq!(pad.line, Vec::<String>::new());
     pad.press("backspace", None);
     assert_eq!(pad.line, ["backspace"]);
+}
+
+/// UIKit knows nothing of the accent that is shown behind the text. Its Delete
+/// is for the character before it, and that stays. Untold, UIKit takes it for
+/// gone, and the next Delete for the character before that one.
+#[test]
+fn a_delete_on_the_glass_takes_the_accent_and_uikit_is_told() {
+    let mut pad = Pad::on(find());
+    pad.core.set_text(FIND, "ab");
+    pad.dead();
+    assert_eq!(pad.core.accent(), Some("^"));
+    let delete = |pad: &mut Pad, range: std::ops::Range<usize>| {
+        pad.core.select(range.clone());
+        pad.core.insert(Some(range), "", &mut NoKeys)
+    };
+    assert_eq!(delete(&mut pad, 1..2), [Effect::AskQuiet]);
+    assert_eq!((pad.query(), pad.core.accent()), (Some("ab"), None));
+    let selected = pad.core.field(FIND).map(|document| document.selected());
+    assert_eq!(selected, Some(2..2), "nothing stays selected");
+    assert!(pad.core.drains());
+    assert_eq!(pad.core.quiet(&mut NoKeys), []);
+    assert!(pad.core.tells(), "UIKit reads the text again");
+    delete(&mut pad, 1..2);
+    assert_eq!(pad.query(), Some("a"), "the next one is for the text");
+    pad.quiet();
+    // The keyboard still has the accent, and nobody wants it.
+    pad.press("e", Some("\u{ea}"));
+    pad.quiet();
+    assert_eq!(pad.query(), Some("ae"));
+}
+
+/// A menu or a button pastes. The accent was typed first, and the next letter
+/// has none.
+#[test]
+fn a_paste_goes_behind_the_accent_that_waits() {
+    let mut pad = Pad::on(find());
+    pad.dead();
+    let effects = pad.core.paste_text(FIND, "box");
+    pad.take(effects);
+    assert_eq!((pad.query(), pad.core.accent()), (Some("^box"), None));
+    pad.press("e", Some("\u{ea}"));
+    assert_eq!(pad.query(), Some("^boxe"));
+
+    let mut pad = Pad::new();
+    pad.dead();
+    let (_, effects) = pad.core.paste(1, true);
+    pad.take(effects);
+    pad.press("e", Some("\u{ea}"));
+    assert_eq!(pad.line, ["^", "<paste>", "e"]);
 }
 
 #[test]
