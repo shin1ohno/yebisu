@@ -12,11 +12,10 @@ import threading
 import time
 from typing import Any, Callable
 
-from e2e_lab.host import Failed
 
 from . import oracle
 from .agent import Agent, Call, bash, heard, option, question
-from .desk import Desk, Stuck
+from .desk import Desk
 from .host import PhoneHost, digits_of
 
 Json = dict[str, Any]
@@ -207,7 +206,7 @@ def started_again(stage: Stage) -> tuple[list[str], Json]:
     return stage.press(call, asked, mark, {"behavior": "allow"}, tap=ALLOW)
 
 
-def notices(deliver: Callable[[Json], None]) -> Case:
+def notices(deliver: Callable[[Json], bool]) -> Case:
     """Pushes that the running program sealed for this very app, handed to the
     system by ``deliver``. What appears is written down and never a failure."""
     def case(stage: Stage) -> tuple[list[str], Json]:
@@ -225,11 +224,11 @@ def notices(deliver: Callable[[Json], None]) -> Case:
             stage.desk.give("notice")
             # The test looks before the banner comes; it stays for few seconds only.
             time.sleep(1.5)
-            deliver(push["payload"])
+            taken = deliver(push["payload"])
             seen = stage.desk.seen()
             time.sleep(3)
             number = push["payload"]["push"]
-            found[name] = {**seen, "bytes": push["bytes"], **oracle.notice(host.lines(), number)}
+            found[name] = {**seen, "taken": taken, "bytes": push["bytes"], **oracle.notice(host.lines(), number)}
             if name == "ask":
                 call.refuse_there()
         call.wait(15)
@@ -247,7 +246,7 @@ CASES: dict[str, Case] = {
 }
 
 
-def play(host: PhoneHost, desk: Desk, names: list[str], deliver: Callable[[Json], None]) -> list[Json]:
+def play(host: PhoneHost, desk: Desk, names: list[str], deliver: Callable[[Json], bool]) -> list[Json]:
     """Runs the cases and then judges the whole run. A step that could not be done
     ends it: what follows would only repeat the same."""
     stage = Stage(host, desk)
@@ -256,7 +255,7 @@ def play(host: PhoneHost, desk: Desk, names: list[str], deliver: Callable[[Json]
         for name in names:
             stage.run(name, notices(deliver) if name == "notices" else CASES[name])
         desk.ask("end")
-    except (Failed, Stuck, OSError, ValueError, KeyError) as error:
+    except Exception as error:  # noqa: BLE001 - whatever it was, the results so far are kept
         # The UI test would wait for its next order and then fail for that.
         desk.give("end")
         raise Unfinished(stage.results, error) from error

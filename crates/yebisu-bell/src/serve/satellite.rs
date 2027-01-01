@@ -214,10 +214,9 @@ impl Outpost {
     pub(crate) async fn accept(&self, device: DeviceId, check: String) -> Result<()> {
         let membership = Arc::clone(&self.membership);
         let accepted = blocking(move || membership.accept(&device, &check)).await?;
-        for accepted in accepted {
-            self.record.append(accepted.line()).await?;
-        }
-        Ok(())
+        // All or none: half of them would tell another story.
+        let lines = accepted.into_iter().map(|one| one.line()).collect();
+        self.record.append_all(lines).await
     }
 
     pub(crate) async fn join(&self, code: &str) -> Result<(Joined, Vec<HubDevice>)> {
