@@ -7,6 +7,7 @@ RFC 9113 for the frames, RFC 7541 for the headers.
 
 from __future__ import annotations
 
+import contextlib
 import socket
 import threading
 from typing import Callable
@@ -226,7 +227,8 @@ class Server:
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port: int = self.listener.getsockname()[1]
         self.links: set[socket.socket] = set()
-        threading.Thread(target=self._accept, daemon=True).start()
+        self.waiting = threading.Thread(target=self._accept, daemon=True)
+        self.waiting.start()
 
     def _accept(self) -> None:
         while True:
@@ -248,6 +250,9 @@ class Server:
             link.close()
 
     def close(self) -> None:
-        self.listener.close()
-        for link in list(self.links):
-            link.close()
+        # A thread that waits at a socket hears of `shutdown`, not of `close`. It stayed
+        # there, and the servers of later tests in the same process lost connections.
+        for waited in (self.listener, *self.links):
+            with contextlib.suppress(OSError):
+                waited.shutdown(socket.SHUT_RDWR)
+            waited.close()

@@ -51,12 +51,14 @@ class Terminal:
             finally:
                 os._exit(127)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-        threading.Thread(target=self._read, daemon=True).start()
+        self.closing = threading.Event()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
 
     def _read(self) -> None:
-        while True:
+        while not self.closing.is_set():
             try:
-                ready, _, _ = select.select([self.fd], [], [], 0.5)
+                ready, _, _ = select.select([self.fd], [], [], 0.1)
                 data = os.read(self.fd, 65536) if ready else None
             except (OSError, ValueError):
                 return
@@ -117,7 +119,10 @@ class Terminal:
         if self.is_alive():
             os.kill(self.pid, signal.SIGKILL)
             self.wait_end(2)
-        try:
-            os.close(self.fd)
-        except OSError:
-            pass
+        if self.closing.is_set():
+            return
+        # The reader ends first. The system gives the number of a closed file to the
+        # next one that is opened, and the reader would go on and take its data.
+        self.closing.set()
+        self.reader.join()
+        os.close(self.fd)

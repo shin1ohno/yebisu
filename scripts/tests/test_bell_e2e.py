@@ -4,10 +4,12 @@ None of these start Claude Code, Herdr or yebisu-bell.
 """
 
 import json
+import os
 from pathlib import Path
 import socket
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -128,6 +130,29 @@ class Http2Test(unittest.TestCase):
                     status = dict(http2.HeaderReader().read(payload))
         self.assertEqual(got, [({":method": "POST", ":path": "/3/device/ab"}, b"abc")])
         self.assertEqual(status, {":status": "400", "apns-id": "x"})
+
+
+class ClosingTest(unittest.TestCase):
+    """Whoever still waits at a closed file takes what comes to the next one with its number."""
+
+    def test_a_closed_server_leaves_nobody_waiting(self):
+        server = http2.Server(lambda headers, body: (200, {}, b""))
+        with socket.create_connection(("127.0.0.1", server.port)) as link:
+            while not server.links:
+                time.sleep(0.01)
+            server.close()
+            self.assertEqual(link.recv(1), b"")
+        server.waiting.join(5)
+        self.assertFalse(server.waiting.is_alive())
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", server.port)).close()
+
+    def test_a_closed_terminal_reads_no_more(self):
+        shell = terminal.Terminal(["/bin/sh", "-c", "echo there; exec sleep 60"], {"PATH": os.defpath}, "/")
+        self.assertTrue(shell.wait("there"))
+        shell.close()
+        self.assertFalse(shell.reader.is_alive() or shell.is_alive())
+        shell.close()
 
 
 class AppleTest(unittest.TestCase):
