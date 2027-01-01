@@ -83,35 +83,47 @@ Parts of `drawn`:
 - in the terminal `composition`, `caret`, `highlight` (the selection),
   `underline` (a link), `find.match` (the current one), `find.matches`,
   `copy_cursor`. Composition and caret name their field, because the palette and
-  Find have theirs. yebisu lets no clause stand out: one line runs under the
-  whole composition, so there is no part `clause`;
+  Find have theirs. Both are left out with a text that is withheld, and its
+  `selection` is withheld too: they tell how long it is. yebisu lets no clause
+  stand out: one line runs under the whole composition, so there is no part
+  `clause`;
 - around it `status_line`, `status_detail`, `status_selection` ("Typing is
   paused"), `reconnect`, `hardware_keyboard`, `too_small`, `pager`, `edit_bar`,
   `find`, `key_row` with `:KEY` (UIKit's row above the keyboard, or yebisu's own
-  in a narrow window);
+  in a narrow window, by the same names, such as `ctrl`; UIKit's row has one key
+  `arrows` for the four);
 - `sidebar` (text `full` or `rail`) with `row:HOST`, `row:HOST/SPACE` and
   `row:HOST/agent/PANE`, and `tab:HOST/TAB`. The rows of a saved host are not
   recorded at all;
 - `link_card` with `.address .label .open .copy .cancel`, `palette` with `.field
   .row:COMMAND .notice .footer .close`, `search.field`, `settings` with
-  `setting:ID` for each choice (`on` = drawn selected) and `settings.last` (the
+  `setting:ID` for each side of a choice (`on` = drawn selected) and
+  `settings.last` (the
   end of the page), `forward_sheet`, `dialog:NAME` (`hosts`, `add_host`,
   `space_close`, `close_pane`), `menu:NAME` (`tab`, `row`, `agent`, `forward`,
-  `rail`, `overflow`).
+  `rail`, `overflow`). All of these menus but `forward` also have `menu` events
+  with their entries, the pick and the end, as the edit menu of UIKit (`edit`),
+  the edit bar and the link card have.
 
 `covered` means that an opaque panel of yebisu's, painted later, lies over the
 middle of the part. The veil behind a dialog is none, because one can read
 through it, and neither is the session's own card: there another place of the
 part is taken. The edit bar lies over the first rows of the terminal, so a text
-to be selected has to be printed below it. A row that only moves is recorded
+to be selected has to be printed below it. A view of UIKit's is cut off at the
+window like every other part. What only moves with a list or with running output
+(rows, tabs, settings, the matches of Find, `mode.settings.scroll`) is recorded
 every 100 ms and where it rests, every other part at once.
+
+`text` is what yebisu gives the part to show. A name that is too long is drawn
+with `…` and recorded in full, as `whole`.
 
 Text that could name a saved host is `withheld`, which decides nothing: a check
 that would have to know it is undecided, and two withheld texts are not the same.
 
 Groups of `screen` facts: `layout.*` (from the frame that is painted: `spaces`,
 `space`, `tabs`, `tab`, `panes` with id and rectangle, `pane`, `zoomed`,
-`single`, `popup`, `input`), `palette.*`, `find.*`, `search.*`, `rename.*` and
+`single`, `popup`, `input`; the picture of a Herdr 2 host names panes only, and
+its tab and space are those that hold the painted pane), `palette.*`, `find.*`, `search.*`, `rename.*` and
 `form.FIELD.*` (each `open`, `query`, `marked`, `selection`, `rows`, `selected`,
 `reason`, `closed_by`; Find also `match`, counted from 1, and `matches`; the text
 of a form is `other` unless the session named it), `sidebar.filter`,
@@ -150,6 +162,12 @@ and with its text `withheld`. UIKit also calls `unmarkText` when nothing is
 marked, and the trace of a replaced client does not tell that apart; a claim about
 a late confirmation asks for `via: insert`.
 
+UIKit closes its edit menu on a touch beside it, and herdr-uikit's delegate hears
+nothing of that: the token stays `Current`. So the menu has `ended: gone` half a
+second after its last view went, unless a pick came. A menu that ended for a
+reason of the SDK's has that reason (`inactive`, `resigned_outside`, ...), and
+`dismissed` when yebisu took it away.
+
 ### Reads that are missing
 
 | What | Why it stays empty | What would give it |
@@ -157,6 +175,9 @@ a late confirmation asks for `via: insert`.
 | a Pencil (`pointer: pencil`) | herdr-uikit reads `UITouch.type` only to find a trackpad (`window/touch.rs`) | the type in the event it hands GPUI, or a `last_touch_kind(window)` |
 | `usage`, `characters` of a key | they stay inside the text view (`text_input/keys.rs`) | both in `NativeHardwareHold` |
 | a touch on the arrow key of the row | UIKit's own control; only the arrow comes out | a press event when the finger lands |
+| the keys of the keyboard's own shortcuts bar (an iPad mini in landscape) | they are bar button items (`inputAssistantItem`), which have no public view | their rectangles from herdr-uikit, or the owner's answer |
+| theme, font family and size, zoom and the sections in the settings as `setting:ID` | only the sides of a choice have a mark (`settings_sheet/view.rs`) | a `check_part!` on each |
+| a name that was shortened with `…` | GPUI cuts the line inside the element | the painted line from GPUI |
 | whether iPadOS opened an address | the completion handler only warns | the answer as an event; the refusal is traced today |
 | `drawn window_controls` | `window_control_insets` gives a width per side and no height | the rectangle UIKit keeps free |
 | `drawn clause` | yebisu paints none | nothing: no item asks for it |
@@ -185,12 +206,15 @@ a Simulator, and then on an iPad, has to confirm each of these in `events.jsonl`
 5. Float the keyboard and drag it, then undock and split it: `frame` follows and
    lies where the keyboard is seen. Dock it: `frame` rises with the keyboard, and
    `key_row` lies on top of it, also in a window that does not fill the screen.
-6. `key_row:KEY` is there once for each key, and its `on` follows Control.
+6. `key_row:KEY` is there once for each key, under the name yebisu's own band
+   uses (`key_row:ctrl`), and its `on` follows Control. Hide the keyboard: the
+   row goes, and is never seen below the window.
 7. Type Japanese in the search panel: `search.marked` and `search.query` change
    before the word is confirmed, and `drawn search.field` lies over the field.
 8. Open the edit menu by a long press, tap outside, open it again and pick Paste:
-   two `menu` events with different `id`, the first `ended` by iPadOS's reason, the
-   second `picked`. `mode.native_menus` is more than 0 while it shows and 0 after.
+   two `menu` events with different `id`, the first `ended: gone` before the second
+   opens, the second `picked`. `mode.native_menus` is more than 0 while it shows and
+   0 after; if it stays above 0, `gone` never comes.
 9. Take a screenshot: one `picture`, whose `parts` name what was on the screen.
 10. Connect a trackpad: `mode.attached` has `pointer: true`, a secondary click has
     `button: secondary`, and moving the pointer gives `hover`.
