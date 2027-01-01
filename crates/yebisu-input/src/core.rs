@@ -631,7 +631,7 @@ impl<T: Clone + PartialEq> Core<T> {
             }
             // It ended the composition as it resigned, and not for a key
             // before the one that waits.
-            self.ended = false;
+            self.ended &= !self.keeps_a_key();
             // UIKit's composition and its accent went with the responder.
             self.syllable = false;
             self.over.clear();
@@ -652,6 +652,13 @@ impl<T: Clone + PartialEq> Core<T> {
             keys_down: 0,
             ..self.native
         })
+    }
+
+    /// A key waits here, and not only a paste. It can be what UIKit ends a
+    /// composition for.
+    pub(crate) fn keeps_a_key(&self) -> bool {
+        let key = |late: &Late| matches!(late, Late::Key { .. });
+        self.late.iter().any(key)
     }
 
     /// Keeps a place in the terminal's order for a paste the app prepares.
@@ -690,8 +697,13 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn paste_failed<C>(&mut self, id: u64) -> Out<T, C> {
         let mut out = Vec::new();
         self.late.retain(|late| !late.pastes(id));
+        if self.late.is_empty() && self.ended {
+            // Only the paste kept the word here that UIKit has ended.
+            self.finish(&mut out);
+        }
         self.outbox.paste_failed(id);
         self.outbox.flush(&self.world, &mut out);
+        self.ask(&mut out);
         out
     }
 

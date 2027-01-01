@@ -450,8 +450,8 @@ impl<T: Clone + PartialEq> Core<T> {
             return;
         }
         if marked == text && !self.late.is_empty() {
-            // A key waits that can be meant for this composition.
-            self.ended = self.native.responder;
+            // A key waits that can be meant for this composition, or a paste.
+            self.ended = self.native.responder || !self.keeps_a_key();
             return;
         }
         self.coming.pop_front_if(|one| *one == Coming::Hidden);
