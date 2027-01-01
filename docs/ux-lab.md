@@ -501,20 +501,21 @@ counted by what the app did.
 
 | Number | Comes from |
 |---|---|
-| seconds | `times`; for finding back, the recording |
+| seconds | `times`; for finding back, the recording, **by eye on both screens**: from the picture in which the last answer goes to the one in which the agent before is shown again |
 | touches | the recording, counted **by eye on both screens** at half speed: each answer, row, control, scroll and key that did something |
 | mistakes | `x runs` in `times`, or any answer twice; by eye, an agent opened in vain and a question left; the owner says after a round how often a tap did nothing |
 
 `uv run scripts/ux-lab/recording.py VIDEO --from A --to B --out round-1.json`
 reads one round: `watching.py` tells what moved and `touching.py` which of it
-were touches. It writes times and regions, no word and no picture. It gives the
-seconds of finding back (two `changes` of the terminal), says when the dock
-came and went, and checks the count by eye of the screen as before. **Its own
-count must not be compared between the screens**: on films of the lab it found
-48 of 51 touches on the one and none of 11 answers in the dock of the other, so
-it would show a gain that is none. The video is only looked at on the owner's
-Mac and deleted afterwards. What leaves it is `times`, the files of
-`recording.py` after they were read, and the counts.
+were touches. It writes times and regions, no word and no picture. It only
+checks the count by eye of the screen as before and tells where in the video to
+look. **What it finds must not be compared between the screens**: on films of
+the lab it found 48 of 51 touches on the one and none of 11 answers in the dock
+of the other, so it would show a gain that is none. Nor does it give the seconds
+of finding back: of the two changes of the terminal in such a film `changes` has
+none on the screen as before and only the first on New. The video is only looked
+at on the owner's Mac and deleted afterwards. What leaves it is `times`, the
+files of `recording.py` after they were read, and the counts.
 
 **What counts.** For each task and number the ratio of New to As before in each
 pair, and their geometric mean. The limits are judgement, not data; luck alone
