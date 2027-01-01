@@ -14,11 +14,17 @@ pub(crate) const TOUCH_LINK_HINT: &str = "Touch and hold a link to open it";
 impl Smoke {
     pub(crate) fn shortcuts_settings_line(&self) -> String {
         if self.actions.herdr_prefix {
+            // With default keys in use, `shortcut_notice` beside it says so.
             let host = self.setup.host_name(&self.terminal.reconnect.target);
-            return if host.display().is_empty() {
-                "Shortcut style: Herdr prefix".into()
-            } else {
+            let server = self.actions.use_server_keybindings;
+            let from_host = self
+                .actions
+                .host_keys
+                .uses_host_config(&self.terminal, server);
+            return if from_host && !host.display().is_empty() {
                 format!("Shortcut style: Herdr prefix · keys from {host}'s Herdr config")
+            } else {
+                "Shortcut style: Herdr prefix".into()
             };
         }
         let command = if self.terminal.input.options.command_control {
