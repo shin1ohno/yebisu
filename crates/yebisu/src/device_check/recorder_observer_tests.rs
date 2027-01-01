@@ -11,7 +11,7 @@ use super::{
 };
 use gpui::{TestAppContext, TouchEvent, TouchId, TouchPhase as GpuiPhase, point, px};
 use serde_json::{Value, json};
-use yebisu_check::event::Event;
+use yebisu_check::event::{Event, Origin};
 
 /// UIKit's touch as herdr-uikit hands it to GPUI.
 fn drag(rig: &mut Rig<'_>, phase: GpuiPhase, at: (f32, f32)) {
@@ -122,19 +122,30 @@ fn a_key_has_the_usage_of_its_own_press(cx: &mut TestAppContext) {
                 phase,
                 usage,
                 characters,
+                origin,
                 ..
-            } => Some((phase, usage, characters)),
+            } => {
+                assert_eq!(origin, Origin::Hardware);
+                Some((phase, usage, characters))
+            }
             _ => None,
         });
         keys.collect()
     };
-    keys::pretend::ipad(Some(1));
+    // Every key is a new press in the ledger, so each has a hand's origin.
+    let new_press = || {
+        keys::pretend::ipad(Some(0));
+        pulse();
+        keys::pretend::ipad(Some(1));
+    };
+    new_press();
     rig.events();
     press(KeyPhase::Down, 0x06, "\u{3}", "c");
     rig.down("ctrl-c", false);
     press(KeyPhase::Up, 0x06, "\u{3}", "c");
     rig.up("ctrl-c");
     // Another letter than the one that the app hears of.
+    new_press();
     press(KeyPhase::Down, 0x07, "d", "d");
     rig.down("x", false);
     rig.up("x");
@@ -150,6 +161,7 @@ fn a_key_has_the_usage_of_its_own_press(cx: &mut TestAppContext) {
         ]
     );
     // The same key again, long after its press.
+    new_press();
     press(KeyPhase::Down, 0x06, "c", "c");
     with(|state| {
         if let Some((_, at)) = &mut state.observer.press {

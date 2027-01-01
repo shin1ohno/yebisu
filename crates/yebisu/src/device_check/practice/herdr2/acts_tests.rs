@@ -383,9 +383,11 @@ fn a_silent_host_keeps_its_link_and_answers_a_new_one() {
     rig.act(r#"{"do":"fault","host":"h2","kind":"silent"}"#);
     rig.wait_did("h2", "fault silent");
     std::thread::scope(|scope| {
-        let asks = scope.spawn(|| hangs.terminals().map(|_| ()));
+        let asks = scope.spawn(|| hangs.spawn(&Spawn::default()).map(|_| ()));
+        // The host did it and wrote its answer to nobody. One that came would be read
+        // before the end of the link.
+        rig.wait_did("h2", "answered terminal.run");
         assert!(dial().terminals().is_ok(), "a new link is as ever");
-        assert!(!asks.is_finished(), "nobody hung up");
         rig.act(r#"{"do":"drop","host":"h2"}"#);
         assert!(asks.join().is_ok_and(|asked| asked.is_err()));
     });

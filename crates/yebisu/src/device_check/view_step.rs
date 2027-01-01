@@ -155,6 +155,7 @@ pub(super) fn step_card(
             }
             Unsettled::Missed => "質問に答える前に画面が変わりました。もう一度やると答えられます。",
             Unsettled::Unanswered => "操作は記録できています。あとは下の質問に答えてください。",
+            Unsettled::Rounds => "記録に残らなかった回があります。もう一度やると、全部そろいます。",
             Unsettled::Nothing => {
                 "この操作はまだ記録にありません。手順を見て、もう一度操作してください。"
             }
