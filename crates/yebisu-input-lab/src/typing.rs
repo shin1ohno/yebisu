@@ -88,8 +88,8 @@ impl<M: Machine> Sim<M> {
             let typed = stroke.text.take().unwrap_or_default();
             stroke.text = Some(format!("{ACCENT}{typed}"));
         }
-        // The app takes a Space for the accent alone (E13).
-        // Nor can it be said for one that may be the second key of a chord.
+        // The app takes a Space for the accent alone (E13), also one that may be
+        // the second key of a chord.
         let sure = dead && self.ghost.accent_at(takes_accent(cursor));
         let ended = key == Key::Space && !sure && self.accent_ended(cursor);
         if waits && key == Key::Tab && matches!(cursor, Some(Spot::Field(..))) {
