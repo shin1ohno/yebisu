@@ -78,6 +78,8 @@ pub(crate) struct Failure {
     pub(super) title: String,
     /// Each claim with the recorded reason, or the owner's.
     pub(super) lines: Vec<String>,
+    /// The title of an earlier gesture without which this one settles nothing.
+    pub(super) waits_for: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -373,6 +375,7 @@ impl Failures {
                 gesture: gesture.id.clone(),
                 title: gesture.title.clone(),
                 lines,
+                waits_for: session.waits_for(gesture).map(|one| one.title.clone()),
             };
             let mine = || found.iter().filter(|claim| claim.gesture == gesture.id);
             // An earlier attempt often failed for the same.

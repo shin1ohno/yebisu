@@ -217,7 +217,8 @@ fn redo_lists(failures: &Failures, ready: bool, cx: &mut Context<Smoke>) -> AnyE
         listed += some.len();
         (!some.is_empty()).then(|| {
             let rows = some.iter().enumerate().map(|(index, one)| {
-                let redo = failures.redo.then(|| redo(one, first + index, ready, cx));
+                let redo = failures.redo && one.waits_for.is_none();
+                let redo = redo.then(|| self::redo(one, first + index, ready, cx));
                 redo_row(one, redo)
             });
             column()
@@ -260,6 +261,11 @@ fn redo_row(one: &Failure, redo: Option<AnyElement>) -> gpui::Div {
         .flex()
         .items_start()
         .gap(px(metric::INLINE_GAP))
-        .child(text.children(one.lines.iter().cloned().map(muted)))
+        .child(
+            text.children(one.lines.iter().cloned().map(muted))
+                .children(one.waits_for.as_ref().map(|first| {
+                    muted(format!("先に「{first}」をやり直すと、これもやり直せます。"))
+                })),
+        )
         .children(redo)
 }

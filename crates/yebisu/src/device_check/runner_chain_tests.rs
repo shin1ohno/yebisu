@@ -3,7 +3,7 @@
 use super::{hour_tests::*, tests::*, *};
 use crate::device_check::{
     bench_tests::*,
-    view_model::{Step, Turn},
+    view_model::{Step, Summary, Turn},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -465,4 +465,44 @@ fn a_setting_that_the_hand_changed_goes_back(cx: &mut TestAppContext) {
     wait(&view, cx, "the owner's option", |this| {
         !this.settings_values().option_alt
     });
+}
+
+/// The second word rests on the first one, which was skipped: it is passed over, and the
+/// page leads to the first one before it offers the second.
+#[gpui::test]
+fn what_rests_on_another_gesture_comes_behind_it(cx: &mut TestAppContext) {
+    let bench = Bench::new("rests-on");
+    let mut first = word("a");
+    first["keeps"] = json!([{"name": "typed", "what": {"item": "i/a"}}]);
+    let mut second = word("b");
+    second["claims"][0]["only_if"] = json!([{"check": "is", "fact": {"kept": "a/typed"}, "value": "pass",
+        "given": {"is": "start"}}]);
+    let (view, cx) = bench.launch(catalog_of(json!([first, second, word("c")])), cx);
+    press(&view, cx, Press::Begin);
+    owners_turn(&view, cx);
+    press(&view, cx, Press::Cannot("今日は時間がない"));
+    owners_turn(&view, cx);
+    assert_eq!(gesture(&view, cx).0, "c");
+    types(&view, cx, "c");
+    let offers = |summary: &Summary| {
+        let open = summary.failures.open.iter();
+        open.map(|one| (one.gesture.clone(), one.waits_for.clone()))
+            .collect::<Vec<_>>()
+    };
+    let skipped = ("a".to_owned(), None);
+    let waits = ("b".to_owned(), Some("a と打つ".to_owned()));
+    assert_eq!(offers(&summary_of(&view, cx)), [skipped, waits]);
+    press(&view, cx, Press::Redo("a".into()));
+    owners_turn(&view, cx);
+    types(&view, cx, "a");
+    assert_eq!(offers(&summary_of(&view, cx)), [("b".to_owned(), None)]);
+    press(&view, cx, Press::Redo("b".into()));
+    owners_turn(&view, cx);
+    types(&view, cx, "b");
+    assert_eq!(offers(&summary_of(&view, cx)), []);
+    files_written(&view, cx);
+    let passed = ["i/a", "i/b", "i/c"].map(|item| pair(item, "pass"));
+    let mut found = statuses(&bench.results());
+    found.sort();
+    assert_eq!(found, passed);
 }

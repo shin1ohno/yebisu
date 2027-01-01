@@ -2,8 +2,10 @@
 //! item passed.
 use super::{ClaimProgress, Session};
 use crate::{
-    catalog::{Gesture, Keep, Keepable},
-    checks::{Moment, Seen, Verdict, fact_before},
+    catalog::{Claim, Gesture, Keep, Keepable},
+    checks::{Check, Fact, Moment, Seen, Verdict, fact_before, words},
+    event::{Event, Stamped},
+    result::{ClaimResult, Status},
 };
 use serde_json::{Value, json};
 
@@ -26,6 +28,71 @@ impl Session {
         let mine = format!("{}/", gesture.id);
         self.kept.retain(|moment| !moment.name.starts_with(&mine));
         self.kept.extend(new);
+    }
+
+    /// The earlier gesture without which this one can settle nothing: every claim of it
+    /// asks for something that that one did not leave.
+    pub fn waits_for(&self, gesture: &Gesture) -> Option<&Gesture> {
+        let missing: Option<Vec<(&str, String)>> = gesture
+            .claims
+            .iter()
+            .map(|claim| self.not_left(claim))
+            .collect();
+        let name = missing?.first()?.0.rsplit_once('/')?.0;
+        self.catalog.gestures.iter().find(|one| one.id == name)
+    }
+
+    /// What `claim` asks for and no gesture left, with the condition in words.
+    fn not_left<'a>(&self, claim: &'a Claim) -> Option<(&'a str, String)> {
+        let began = [Stamped {
+            ms: 0,
+            seq: 0,
+            event: Event::Gesture {
+                id: String::new(),
+                attempt: 1,
+            },
+        }];
+        let seen = Seen::new(&began, 0).after(&self.kept);
+        claim.only_if.iter().find_map(|check| match check {
+            Check::Is {
+                fact: Fact::Kept(name),
+                given,
+                ..
+            } if given.is_start() && check.judge(&seen) != Verdict::Pass => {
+                Some((name.as_str(), words(check)))
+            }
+            _ => None,
+        })
+    }
+
+    /// Passes over the gestures ahead that wait for one which was skipped or came out
+    /// otherwise: the hand would do them for nothing. They can be done again later.
+    pub(super) fn pass_over(&mut self) {
+        let last = self.next_seq.saturating_sub(1);
+        while let Some(gesture) = self.catalog.gestures.get(self.index)
+            && self.waits_for(gesture).is_some()
+        {
+            let results = gesture.claims.iter().map(|claim| ClaimResult {
+                items: claim.items.clone(),
+                gesture: gesture.id.clone(),
+                instead_of: claim.instead_of.clone(),
+                attempt: 1,
+                say: claim.say.clone(),
+                source: claim.source,
+                status: Status::NotObserved,
+                why: self
+                    .not_left(claim)
+                    .map(|(_, condition)| format!("not given: {condition}"))
+                    .unwrap_or_default(),
+                at: Vec::new(),
+                events: (last, last),
+                ms: self.ms,
+                notes: Vec::new(),
+            });
+            let results: Vec<ClaimResult> = results.collect();
+            self.results.extend(results);
+            self.index += 1;
+        }
     }
 
     /// The event recorded last may end what was kept.
@@ -62,7 +129,7 @@ fn moment(
                 .iter()
                 .position(|event| event.seq == answer.seq)?;
             match &answer.event {
-                crate::event::Event::Answer { choice, .. } => (json!(choice), at),
+                Event::Answer { choice, .. } => (json!(choice), at),
                 _ => return None,
             }
         }

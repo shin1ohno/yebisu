@@ -67,10 +67,13 @@ impl Session {
 
     /// The next gesture, or the one that was interrupted.
     pub(super) fn go_on(&mut self) {
-        let next = (self.index + 1, 1);
         let end = self.catalog.gestures.len();
         (self.index, self.attempt) = match self.after.take() {
-            None => next,
+            None => {
+                self.index += 1;
+                self.pass_over();
+                (self.index, 1)
+            }
             Some(After { gesture, attempt }) => {
                 let place = gesture.and_then(|id| {
                     let mut gestures = self.catalog.gestures.iter();

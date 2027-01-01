@@ -115,12 +115,16 @@ fn a_later_gesture_knows_what_an_earlier_one_left() {
 #[test]
 fn what_was_not_so_then_is_no_condition_now() {
     let open = |session: &mut Session| {
-        feed(session, tape().window(744.0, 1133.0, 40).types("b"));
-        assert!(
-            matches!(verdict(session), Verdict::Undecided { .. }),
-            "{:?}",
-            verdict(session)
-        );
+        if session.gesture().is_some() {
+            feed(session, tape().window(744.0, 1133.0, 40).types("b"));
+            assert!(
+                matches!(verdict(session), Verdict::Undecided { .. }),
+                "{:?}",
+                verdict(session)
+            );
+            session.close(None);
+        }
+        assert_eq!(unseen(session), Some(Status::NotObserved));
     };
     // Another answer, and a claim that failed with it.
     let mut session = first(40, "one");
@@ -160,6 +164,13 @@ fn what_was_not_so_then_is_no_condition_now() {
     assert_eq!(verdict(&session), Verdict::Pass);
 }
 
+/// How the item of the second gesture went.
+fn unseen(session: &Session) -> Option<Status> {
+    let items = items(session.results());
+    let mine = items.iter().find(|item| item.item == "i/3");
+    mine.map(|item| item.status)
+}
+
 /// The last attempt counts, and one that the app could not arrange leaves nothing.
 #[test]
 fn only_the_last_attempt_is_kept() {
@@ -175,8 +186,33 @@ fn only_the_last_attempt_is_kept() {
     let mut session = first(40, "two");
     session.void(true);
     session.close(None);
+    assert_eq!(unseen(&session), Some(Status::NotObserved));
+}
+
+/// The first gesture was skipped, so the second could say nothing. Both are done again from
+/// the last page.
+#[test]
+fn what_is_kept_late_counts_for_a_gesture_done_again() {
+    let mut session = Session::new(catalog(halves()), 0);
+    session.close(Some("今日は時間がない"));
     feed(&mut session, tape().window(744.0, 1133.0, 40).types("b"));
-    assert!(matches!(verdict(&session), Verdict::Undecided { .. }));
+    session.close(None);
+    assert_eq!(session.standing(), Standing::Finished);
+    let went_back = session.go_back("look");
+    assert!(went_back.is_ok(), "{went_back:?}");
+    let tape_of = tape()
+        .window(744.0, 1133.0, 40)
+        .keyboard(Placement::Split)
+        .window(744.0, 1133.0, 20)
+        .types("a");
+    feed(&mut session, tape_of);
+    answer(&mut session, "two");
+    session.close(None);
+    assert_eq!(session.standing(), Standing::Finished);
+    let went_back = session.go_back("use");
+    assert!(went_back.is_ok(), "{went_back:?}");
+    feed(&mut session, tape().window(744.0, 1133.0, 40).types("b"));
+    assert_eq!(verdict(&session), Verdict::Pass);
 }
 
 #[test]
@@ -791,4 +827,71 @@ fn yebisu_owes_nothing_while_a_host_holds_its_dial_back() {
         "{:?}",
         verdict(&session)
     );
+}
+
+/// Nobody does a gesture that an earlier one left nothing for. Once that one is done the
+/// other can be done as well.
+#[test]
+fn a_gesture_that_can_settle_nothing_is_passed_over() {
+    let mut gestures = halves();
+    let mut third = gestures[1].clone();
+    third["id"] = json!("other");
+    third["claims"][0]["items"] = json!(["i/4"]);
+    third["claims"][0]["only_if"] = json!([]);
+    gestures
+        .as_array_mut()
+        .into_iter()
+        .for_each(|all| all.push(third.clone()));
+    let id = |session: &Session| session.gesture().map(|gesture| gesture.id.clone());
+    let waits = |session: &Session| {
+        let gesture = session.catalog().gestures.get(1);
+        let first = gesture.and_then(|gesture| session.waits_for(gesture));
+        first.map(|first| first.id.clone())
+    };
+    let status = |session: &Session, item: &str| {
+        let items = items(session.results());
+        items
+            .iter()
+            .find(|one| one.item == item)
+            .map(|one| one.status)
+    };
+    let mut session = Session::new(catalog(gestures.clone()), 0);
+    assert_eq!(waits(&session).as_deref(), Some("look"));
+    session.close(Some("今日は時間がない"));
+    assert_eq!(id(&session).as_deref(), Some("other"));
+    assert_eq!(status(&session, "i/3"), Some(Status::NotObserved));
+    let why = &session
+        .results()
+        .iter()
+        .find(|claim| claim.gesture == "use")
+        .map(|one| one.why.clone());
+    assert!(
+        why.as_ref().is_some_and(|why| why.contains("look/shape")),
+        "{why:?}"
+    );
+    // The record has no gap for it.
+    let began = session.began().map(|event| event.seq);
+    assert_eq!(began, Some(2));
+    session.close(None);
+    // What the owner saw was another thing: done again that changes nothing.
+    let back = |session: &mut Session, id: &str| {
+        let went_back = session.go_back(id);
+        assert!(went_back.is_ok(), "{went_back:?}");
+    };
+    back(&mut session, "look");
+    feed(&mut session, tape().keyboard(Placement::Split).types("a"));
+    answer(&mut session, "one");
+    session.close(None);
+    assert_eq!(waits(&session).as_deref(), Some("look"));
+    back(&mut session, "look");
+    let split = tape().window(744.0, 1133.0, 40).keyboard(Placement::Split);
+    feed(&mut session, split.types("a"));
+    answer(&mut session, "two");
+    session.close(None);
+    assert_eq!(waits(&session), None);
+    back(&mut session, "use");
+    feed(&mut session, tape().types("b"));
+    session.close(None);
+    assert_eq!(status(&session, "i/3"), Some(Status::Pass));
+    assert_eq!(session.standing(), Standing::Finished);
 }

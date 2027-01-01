@@ -418,9 +418,12 @@ fn a_cycle_goes_on_behind_a_failure(cx: &mut TestAppContext) {
     finger(cx, "device-check-pill");
     draw(&view, cx);
     pressed("down", "down");
-    wait(&view, cx, "the end of the cycle", |this| {
-        matches!(&this.device_check.card, Some(Card::Step(step)) if step.round.is_none())
-    });
+    wait(
+        &view,
+        cx,
+        "the end of the cycle",
+        |this| matches!(&this.device_check.card, Some(Card::Step(step)) if step.round.is_none()),
+    );
     draw(&view, cx);
     assert!(cx.debug_bounds("device-check-keep").is_some());
 }
@@ -455,7 +458,11 @@ fn the_card_leaves_the_control_of_a_round_free(cx: &mut TestAppContext) {
         let card = cx.debug_bounds("device-check-card");
         card.unwrap_or_else(|| bounds(cx, "device-check-pill"))
     };
-    assert!(!place(cx).intersects(&card), "{:?} over {card:?}", place(cx));
+    assert!(
+        !place(cx).intersects(&card),
+        "{:?} over {card:?}",
+        place(cx)
+    );
     // The second one leaves no room beside both. The word stays, off the first.
     let window = cx.update(|window, _| window.viewport_size());
     let all = Rect {
