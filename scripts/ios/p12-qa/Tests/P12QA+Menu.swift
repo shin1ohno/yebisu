@@ -49,4 +49,15 @@ extension P12QA {
         }
     }
 
+    /// Takes the screenshot only when the check that the assertions after it make
+    /// failed, so the failure keeps its picture and a pass takes none.
+    func screenshotOnFailure(_ name: String, _ passed: Bool) {
+        if !passed { screenshot(name) }
+    }
+    func screenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 }
