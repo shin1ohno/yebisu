@@ -41,6 +41,7 @@ impl<T: Clone + PartialEq> Core<T> {
             }
         }
         let text = text.to_owned();
+        self.leave_accent(&mut out);
         let waits = self.busy || self.front_composing();
         if self.front == Place::Field(id) && waits && !self.drained {
             self.late.push_back(Late::Insert(text));

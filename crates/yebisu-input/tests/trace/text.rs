@@ -91,7 +91,7 @@ impl Dice {
         }
     }
     fn word(&mut self) -> Word {
-        match self.roll(40) {
+        match self.roll(39) {
             0 => Word::Dest(Cursor::Gone),
             1 => Word::Dest(Cursor::Expected(self.id())),
             2 => Word::Dest(Cursor::Pending(self.id())),
@@ -136,7 +136,7 @@ impl Dice {
             29 => Word::Drains,
             30 => Word::Quiet,
             31 => Word::Focus(self.id()),
-            32 => Word::Blur,
+            32 => Word::Keeps(self.count()),
             33 => Word::Paste(self.id(), self.flag()),
             34 => match self.flag() {
                 true => Word::PasteReady(self.id()),
@@ -145,7 +145,6 @@ impl Dice {
             35 => Word::PasteText(self.id(), self.said()),
             36 => Word::Fill(self.id(), self.said()),
             37 => Word::Before(self.said()),
-            38 => Word::Keeps(self.count()),
             _ => Word::Lost(self.count()),
         }
     }

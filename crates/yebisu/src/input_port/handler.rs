@@ -62,7 +62,8 @@ impl Smoke {
     /// Copy, Cut and Select All of UIKit over a composition. Its keys are
     /// UIKit's, so the core passes the press on; UIKit answers with this and
     /// has no text of its own to do it to. What is left of the composition
-    /// goes on. Paste is UIKit's: it replaces the composition.
+    /// goes on. Paste is the core's: it ends the composition and goes in
+    /// behind it.
     #[cfg(any(target_os = "ios", test))]
     pub(crate) fn edit_composition(
         &mut self,

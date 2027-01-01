@@ -90,6 +90,7 @@ KINDS = {
     'menu-open': 'メニューを開く',
     'paste-failed': '貼り付けの失敗',
     'paste-ready': '貼り付けの準備完了',
+    'paste-tap': 'メニューやボタンで貼り付け',
     'popup-close': 'ポップアップが消える',
     'popup-open': 'ポップアップが出る',
     'redial': 'つなぎ直し',

@@ -5,7 +5,7 @@ use yebisu_input::{Item, Mods, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
-    ghost::{FILLED, Fault, Ghost, State, Way, What, Word},
+    ghost::{FILLED, Fault, Ghost, PASTED, State, Way, What, Word},
     letters::{GAP, Letters, letters, shown},
     machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
@@ -564,6 +564,14 @@ impl<M: Machine> Sim<M> {
                 self.uikit.responder = false;
                 self.uikit.wanted = false;
                 self.commit_on_resign(events, faults);
+            }
+            Step::TapPaste => {
+                // At a terminal the paste is the app's to tell (`Out::Paste`).
+                if matches!(cursor, Some(Spot::Field(..))) && self.input.strict() {
+                    self.ghost.typed(What::Char(PASTED), cursor);
+                }
+                let out = self.input.tap_paste(&self.app);
+                self.take(out, events, faults);
             }
             Step::PasteReady | Step::PasteFailed => {
                 self.paste = false;

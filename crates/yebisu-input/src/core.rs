@@ -25,7 +25,7 @@ use crate::{
     outbox::{Outbox, refuse},
     press::{Claim, Held},
     syllable::WORD,
-    world::{Arrival, Dest, FieldId, LayerId, Place, Slot, World},
+    world::{Arrival, Dest, FieldId, Layer, LayerId, Place, Slot, World},
 };
 
 /// A press that UIKit was given and whose text is still to come.
@@ -589,31 +589,11 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// The person tapped a field, or the terminal with no surface over it.
     pub fn focus<M: Keymap>(&mut self, field: FieldId, keys: &mut M) -> Out<T, M::Command> {
-        let layer = self
-            .world
-            .layers
-            .iter()
-            .find(|layer| layer.fields.iter().any(|open| open.id == field))
-            .map(|layer| layer.id);
-        self.put_cursor(layer, Some(field), keys)
-    }
-
-    /// Takes the cursor out of the top surface's field, which stays open.
-    pub fn blur<M: Keymap>(&mut self, keys: &mut M) -> Out<T, M::Command> {
-        let layer = self.world.layers.last().map(|layer| layer.id);
-        self.put_cursor(layer, None, keys)
-    }
-
-    pub(crate) fn put_cursor<M: Keymap>(
-        &mut self,
-        layer: Option<LayerId>,
-        field: Option<FieldId>,
-        keys: &mut M,
-    ) -> Out<T, M::Command> {
         let mut out = Vec::new();
-        if let Some(layer) = layer {
+        let has = |layer: &&Layer| layer.fields.iter().any(|open| open.id == field);
+        if let Some(layer) = self.world.layers.iter().find(has).map(|layer| layer.id) {
             self.focus.retain(|(id, _)| *id != layer);
-            self.focus.extend(field.map(|field| (layer, field)));
+            self.focus.push((layer, field));
             self.settle_place(keys);
             self.ask(&mut out);
         }
@@ -651,7 +631,7 @@ impl<T: Clone + PartialEq> Core<T> {
             }
             // It ended the composition as it resigned, and not for a key
             // before the one that waits.
-            self.ended = false;
+            self.ended &= !self.keeps_a_key();
             // UIKit's composition and its accent went with the responder.
             self.syllable = false;
             self.over.clear();
@@ -672,6 +652,13 @@ impl<T: Clone + PartialEq> Core<T> {
             keys_down: 0,
             ..self.native
         })
+    }
+
+    /// A key waits here, and not only a paste. It can be what UIKit ends a
+    /// composition for.
+    pub(crate) fn keeps_a_key(&self) -> bool {
+        let key = |late: &Late| matches!(late, Late::Key { .. });
+        self.late.iter().any(key)
     }
 
     /// Keeps a place in the terminal's order for a paste the app prepares.
@@ -710,8 +697,13 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn paste_failed<C>(&mut self, id: u64) -> Out<T, C> {
         let mut out = Vec::new();
         self.late.retain(|late| !late.pastes(id));
+        if self.late.is_empty() && self.ended {
+            // Only the paste kept the word here that UIKit has ended.
+            self.finish(&mut out);
+        }
         self.outbox.paste_failed(id);
         self.outbox.flush(&self.world, &mut out);
+        self.ask(&mut out);
         out
     }
 
@@ -769,6 +761,8 @@ impl<T: Clone + PartialEq> Core<T> {
     pub fn set_text(&mut self, id: FieldId, text: &str) {
         let front = self.front == Place::Field(id);
         if front && (self.busy || self.syllable || self.front_composing()) {
+            let shown = self.front_text().to_owned();
+            self.can_come_again(&shown);
             self.stale = true;
             self.deaf = true;
         }

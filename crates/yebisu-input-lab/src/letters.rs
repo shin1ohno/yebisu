@@ -292,6 +292,9 @@ impl<M: Machine> Machine for Letters<M> {
     fn told(&mut self, app: &App) -> Vec<Out> {
         named(self.0.told(app))
     }
+    fn tap_paste(&mut self, app: &App) -> Vec<Out> {
+        named(self.0.tap_paste(app))
+    }
     fn paste_done(&mut self, app: &App, ok: bool) -> Vec<Out> {
         named(self.0.paste_done(app, ok))
     }

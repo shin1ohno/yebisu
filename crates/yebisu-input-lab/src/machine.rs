@@ -154,6 +154,10 @@ pub trait Machine: Clone + Eq + Hash + Send {
         Vec::new()
     }
 
+    /// A menu or a button pastes where the cursor is.
+    fn tap_paste(&mut self, _: &App) -> Vec<Out> {
+        Vec::new()
+    }
     /// The answer to `accepts_text_input`.
     fn accepts(&self, app: &App) -> bool;
     /// Whether the app asks for first responder with every frame in which the

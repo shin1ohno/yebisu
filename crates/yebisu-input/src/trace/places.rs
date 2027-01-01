@@ -10,7 +10,7 @@ use crate::{
     core::Core,
     effect::Effect,
     syllable::WORD,
-    world::{Accept, Dest, FieldId, Layer, LayerId, Place, World},
+    world::{Accept, Dest, FieldId, Layer, LayerId, World},
 };
 
 /// The names one kind of place can have at a time. The one that was not
@@ -164,7 +164,14 @@ impl<T: Clone + PartialEq> Places<T> {
         if core.word != WORD {
             words.push(Word::Keeps(Count::new(core.word)));
         }
-        words.extend(self.change(&World::default(), &core.world));
+        // A surface can be without a cursor though it has a field to start in
+        // by now: it had none to start in as it opened.
+        let mut world = core.world.clone();
+        for layer in &mut world.layers {
+            let has = core.focus.iter().any(|(id, _)| *id == layer.id);
+            layer.start = layer.start.filter(|_| has);
+        }
+        words.extend(self.change(&World::default(), &world));
         if core.world != World::default() {
             words.push(Word::Sync);
         }
@@ -187,15 +194,6 @@ impl<T: Clone + PartialEq> Places<T> {
                     words.push(Word::SelectIn(field, Count::new(selected.start), len));
                 }
             }
-        }
-        if core.place == Place::Nowhere
-            && core
-                .world
-                .layers
-                .last()
-                .is_some_and(|top| top.start.is_some())
-        {
-            words.push(Word::Blur);
         }
         let down = Count::new(core.native.keys_down);
         let see = Word::See(core.native.responder, down);

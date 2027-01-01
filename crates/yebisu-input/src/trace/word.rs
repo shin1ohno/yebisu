@@ -375,7 +375,6 @@ pub enum Word {
 
     // The app's own.
     Focus(Id),
-    Blur,
     /// A paste; whether it was ready at once.
     Paste(Id, bool),
     PasteReady(Id),

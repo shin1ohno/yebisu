@@ -236,7 +236,6 @@ fn type_everything(secrets: &Secrets) -> Core {
     core.focus(PORT, keys);
     core.insert(None, secrets.digit, keys);
     core.insert(None, secrets.phrase, keys);
-    core.blur(keys);
     core.sync(open(world(secrets), false), keys);
     core.focus(NAME, keys);
     core.mark(None, secrets.kana, None, keys);
@@ -405,7 +404,6 @@ fn every_call_was_made() {
     let calls = [
         "again",
         "answer",
-        "blur",
         "caret",
         "drains",
         "expected",

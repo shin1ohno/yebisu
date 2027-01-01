@@ -1,6 +1,6 @@
 //! Which entries stay, and what a trace begins with.
 use yebisu_input::{
-    Dest, Field, FieldId, Layer, LayerId, Mods, Native, NoKeys, Recorder, Stroke, World,
+    Dest, Field, FieldId, Layer, LayerId, Mods, Native, NoKeys, Place, Recorder, Stroke, World,
     trace::{
         Record,
         word::{ENTRIES, Word},
@@ -164,6 +164,38 @@ fn a_long_trace_loses_its_oldest_entries_and_begins_at_rest() {
     assert_eq!(start[..shown.len()], shown);
     assert!(start[shown.len()].starts_with("fill:f2:"), "{start:?}");
     assert!(start.last().is_some_and(|word| word.starts_with("see:")));
+}
+
+/// A form that opened while a job ran has no cursor, though it has a field to
+/// start in since. A replay must not put one there.
+#[test]
+fn a_form_without_a_cursor_has_none_as_a_trace_begins() {
+    let form = |start| World {
+        layers: vec![Layer {
+            id: LayerId(7),
+            fields: vec![Field::line(FIND, 64)],
+            start,
+        }],
+        ..live("a")
+    };
+    let mut core = Core::default();
+    core.sync(form(None), &mut NoKeys);
+    core.sync(form(Some(FIND)), &mut NoKeys);
+    for _ in 0..1000 {
+        press(&mut core, "k");
+    }
+    assert_eq!(*core.place(), Place::Nowhere);
+    let mut start = words(&core.trace().record().start);
+    start.retain(|word| !word.starts_with("see:"));
+    let shown = [
+        "live:t1",
+        "reach:t1",
+        "surfaces:0",
+        "surface:s1",
+        "field:f1",
+        "shown",
+    ];
+    assert_eq!(start, shown);
 }
 
 /// A software keyboard types without a press, and nothing ever makes UIKit

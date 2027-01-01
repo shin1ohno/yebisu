@@ -282,6 +282,10 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// UIKit moves the caret in the document it works on.
     pub fn select(&mut self, range: Range<usize>) {
+        if self.deaf {
+            // It counts in a text that is not there any more.
+            return;
+        }
         if let Some(document) = self.front_document_mut() {
             document.select(range);
         }
@@ -446,8 +450,8 @@ impl<T: Clone + PartialEq> Core<T> {
             return;
         }
         if marked == text && !self.late.is_empty() {
-            // A key waits that can be meant for this composition.
-            self.ended = self.native.responder;
+            // A key waits that can be meant for this composition, or a paste.
+            self.ended = self.native.responder || !self.keeps_a_key();
             return;
         }
         self.coming.pop_front_if(|one| *one == Coming::Hidden);
@@ -510,7 +514,7 @@ impl<T: Clone + PartialEq> Core<T> {
 
     /// The app ended what UIKit has marked, or never took it. UIKit is told,
     /// and can mark `text` once more all the same.
-    fn can_come_again(&mut self, text: &str) {
+    pub(crate) fn can_come_again(&mut self, text: &str) {
         if !text.is_empty() {
             self.ends(text);
             self.no_letter_repeats();

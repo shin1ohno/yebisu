@@ -1,8 +1,8 @@
 //! docs/input-core.md, one test per rule. The orders of events are searched
 //! by yebisu-input-lab.
 use yebisu_input::{
-    Answer, Core, Dest, Effect, Field, FieldEvent, FieldId, Item, Layer, LayerId, Mods, Native,
-    NoKeys, Phase, Place, Slot, Stroke, Why, World,
+    Answer, Arrival, Core, Dest, Effect, Field, FieldEvent, FieldId, Item, Layer, LayerId, Mods,
+    Native, NoKeys, Phase, Place, Slot, Stroke, Why, World,
 };
 
 type Effects = Vec<Effect<&'static str, ()>>;
@@ -149,15 +149,45 @@ fn a_paste_keeps_its_turn_and_only_it_is_lost_when_it_fails() {
     assert_eq!(sent(&core.paste_failed(1)), [text("a", "k")]);
 }
 
+/// Control-D ends the input. The program is not to get a word before it that
+/// nobody accepted.
 #[test]
-fn control_c_stops_a_composition_and_the_program() {
-    let mut core = core(Dest::Live("a"));
-    core.mark(None, "か", None, &mut NoKeys);
-    let stop = Stroke::new("c", Mods::CONTROL);
-    press(&mut core, &stop);
-    let effects = quiet(&mut core);
-    assert_eq!(sent(&effects), [("a", Item::Key(stop, Phase::Press))]);
-    assert!(!core.composing());
+fn control_c_and_control_d_stop_a_composition_and_the_program() {
+    for key in ["c", "d"] {
+        for arrival in [Arrival::AnyTime, Arrival::NextTurn] {
+            let mut world = at(Dest::Live("a"));
+            world.options.arrival = arrival;
+            let mut core = Core::default();
+            core.sync(world, &mut NoKeys);
+            core.mark(None, "か", None, &mut NoKeys);
+            let stop = Stroke::new(key, Mods::CONTROL);
+            let (answer, mut effects) = press(&mut core, &stop);
+            assert_eq!(answer, Answer::Taken, "no edit for UIKit: {key}");
+            if arrival == Arrival::AnyTime {
+                // It stops the letters that are on their way as well.
+                assert_eq!(effects, [Effect::AskQuiet], "{key}");
+            }
+            effects.extend(quiet(&mut core));
+            assert_eq!(sent(&effects), [("a", Item::Key(stop, Phase::Press))]);
+            assert!(!core.composing(), "{key} {arrival:?}");
+        }
+    }
+}
+
+/// Every other Control key edits the composition, and so do those two in a
+/// field, where there is no program to stop.
+#[test]
+fn a_control_key_is_for_the_composition_where_it_stops_nothing() {
+    for (find, key) in [(false, "e"), (true, "c"), (true, "d")] {
+        let mut core = core(Dest::Live("a"));
+        if find {
+            core.sync(with_find(at(Dest::Live("a"))), &mut NoKeys);
+        }
+        core.mark(None, "か", None, &mut NoKeys);
+        let (answer, effects) = press(&mut core, &Stroke::new(key, Mods::CONTROL));
+        assert_eq!((answer, effects), (Answer::Pass, Vec::new()), "{key}");
+        assert!(core.composing(), "{key}");
+    }
 }
 
 #[test]

@@ -57,8 +57,10 @@ reaches another; if its target is gone it is refused with a static reason.
    the keys that waited run; what is composed at the front is given to it,
    once; the front follows the place; UIKit is told of the new document. The
    core changes text that UIKit works on only between those two messages. A
-   shortcut, Control-C, Return behind a letter that is on its way, or a paste
-   waits for the block for the same reason. A shortcut that waited may open
+   shortcut, Control-C or Control-D at a terminal, Return behind a letter that
+   is on its way, or a paste waits for the block for the same reason. A paste
+   ends the composition with the text it has and goes in behind it, whether a
+   key, a menu or a button asked for it. A shortcut that waited may open
    something: what waits behind it is for the place it leads to.
 5. Korean is never marked: UIKit inserts a syllable, takes it back and inserts
    a longer one. At a terminal the core keeps the word (32 characters at most)
@@ -111,6 +113,8 @@ of key listeners, all at the root of the window.
   `Core::select_in`; `Core::select` is UIKit's caret.
 - After `Core::set_text` the app calls `Core::sync` at once, so that UIKit is
   told: until then it can only speak of the old text, and is not listened to.
+  A word that was composed in the old text and that UIKit marks once more after
+  that (F78) is not taken either.
 - UIKit reads the document of the place before until the block ran, but its
   candidates go to the cursor that is drawn.
 - What the terminal shows at the cursor is `Core::waiting`: text and its
@@ -168,14 +172,14 @@ outside them has not been tried.
 |---|---|---|
 | L1 | More than two characters on their way to one place, more than two keys whose text is late, more than two keys down | The states grow too many. `fast` takes three and four of the first two |
 | L2 | A second key that types nothing while the first has not arrived | The same. Two letters and one such key are searched |
-| L3 | More than two groups of events in one search, but for nine triples. The nine triples that are searched have one surface, without Settings over it | The same. The triples (`sweep.rs`) are those in which a fault was found that no pair shows |
+| L3 | More than two groups of events in one search, but for ten triples. The ten triples that are searched have one surface, without Settings over it | The same. The triples (`sweep.rs`) are those in which a fault was found that no pair shows |
 | L4 | A popup, or a change by another client, before a switch is answered | The states grow too many. A second switch before the first answer is searched |
 | L5 | A touch, or anything else done by hand, while something is on the main queue or the app's block is to run | The block comes before it (A4), so it is the same as the block and then the touch. `stall` has both as one step |
 | L6 | On a Mac, more from the host once the place changed with something on the main queue | More than that does not fit in one turn of the queue |
 | L7 | Typing on the software keyboard with a hardware key down, and on a Mac at all | A3; a Mac has none |
 | L8 | Option with a letter in a composition, or while text is late | What an input source makes of it is not recorded |
 | L9 | A plain quote or a dead key with an input source that composes, and the accent key behind the prefix key. On a Mac also, behind a dead key: a change of the source, a lost first responder, a detached keyboard, Space and comma | Not recorded |
-| L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched |
+| L11 | A key release that is lost with the keyboard still attached | The lab takes the app's count of keys that are down as right. A keyboard that goes away is searched. That a program gets the lost release as the key is pressed again is a test of the core (`lost_release.rs`) |
 | L12 | UIKit committing a composition when it is told, on an iPad | Never seen there (F7). Searched on a Mac |
 | L13 | A repeat of a letter that UIKit types outside a composition, or of any key while text is late on an iPad | UIKit does not repeat it, and a repeat begins after 0.4 s (F37) |
 | L14 | Two languages that compose in one search | Japanese, Pinyin and Zhuyin differ in what ends a word (F5, F18 to F20), and each has a group |
@@ -266,7 +270,7 @@ ones left out.
 | `insert`, `mark`, `unmark`, `select` | `insert:RANGE:TEXT`, `mark:RANGE:TEXT:SELECTION`, `unmark`, `select:RANGE`. A range is `-`, `marked`, `back2` (before the caret) or `3+2` (start and length) |
 | `observe`, `inactive` | `see:KEYS` and `:away` if not first responder, `inactive`. A look that changes nothing leaves no word |
 | the block of `AskQuiet` | `drains`, `quiet`, `tells`. What UIKit delivers because it is told stands behind the answer that tells it |
-| `focus`, `blur`, pastes, `set_text`, `select_in` | `focus:f1`, `blur`, `paste:p1`, `pasted:p1`, `paste-text:f1:TEXT`, `fill:f1:TEXT`, `caret:f1:3+2` |
+| `focus`, pastes, `set_text`, `select_in` | `focus:f1`, `paste:p1`, `pasted:p1`, `paste-text:f1:TEXT`, `fill:f1:TEXT`, `caret:f1:3+2` |
 
 Terminals, requests, surfaces, fields and pastes are numbered as they appear.
 A class is `letter`, `digit`, `sign`, `space`, `accent` (a sign some layout

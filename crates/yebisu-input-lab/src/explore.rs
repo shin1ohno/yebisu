@@ -127,7 +127,7 @@ impl Group {
             | Step::HideKeyboard => Self::Soft,
             Step::BandControl | Step::BandEscape => Self::Band,
             Step::Resign => Self::Responder,
-            Step::Press(Key::Paste) => Self::Paste,
+            Step::Press(Key::Paste) | Step::TapPaste => Self::Paste,
             Step::Menu | Step::MenuGone => Self::Menu,
             Step::SwitchTab(_) => Self::Switch,
             Step::RemoteFocus(_) | Step::Popup | Step::Resize => Self::Host,

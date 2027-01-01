@@ -107,11 +107,6 @@ impl Stage {
             self.focus.push((layer, field));
         }
     }
-    pub fn blur(&mut self) {
-        if let Some(top) = self.world.layers.last().map(|layer| layer.id) {
-            self.focus.retain(|(id, _)| *id != top);
-        }
-    }
 
     /// Where the cursor is shown.
     pub fn cursor(&self) -> Option<Spot> {

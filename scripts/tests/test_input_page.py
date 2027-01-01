@@ -53,7 +53,7 @@ class InputPageTests(unittest.TestCase):
     def test_the_searches_are_those_of_the_sweep(self):
         only, triples = module.rules()
         self.assertEqual(only, {"Filled": {"search", "hosts", "rename"}, "Job": {"hosts"}})
-        self.assertEqual((len(triples), triples[0]), (9, ("Prefix", "Compose", "Host")))
+        self.assertEqual((len(triples), triples[0]), (10, ("Prefix", "Compose", "Host")))
         keys = module.searches(module.GROUPS, [2], False)
         self.assertEqual(len(keys), len(set(keys)))
         # One language, a job where there is one, three windows for typing on glass, and the triples.

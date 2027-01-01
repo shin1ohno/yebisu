@@ -81,6 +81,15 @@ const FOUND: &[(Timing, &str)] = &[
         "press:accent lift:accent turn press:letter turn turn turn open:settings tap-field:0 repeat \
          lift:letter turn press:accent",
     ),
+    // A word that UIKit ended waited for the paste behind it, which fails.
+    (
+        Timing::Pad,
+        "switch-source press:letter tap-paste resign paste-failed",
+    ),
+    (
+        Timing::Pad,
+        "switch-source press:letter tap-paste resign acquire paste-failed",
+    ),
 ];
 
 /// Steps of UIKit's and the app's own: they name a moment, and not every
