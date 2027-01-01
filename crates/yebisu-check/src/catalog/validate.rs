@@ -1,7 +1,7 @@
 //! What a catalog must not say: a claim that could pass before anybody did
 //! anything, one that could never fail, or one whose condition hides the fault
 //! it is about.
-use super::{Catalog, Claim, Gesture, Source};
+use super::{Act, Catalog, Claim, Gesture, Source};
 use crate::{
     Error, Result,
     checks::{Check, Need, words},
@@ -33,6 +33,16 @@ impl Catalog {
             last_stage = stage;
             if gesture.claims.is_empty() || gesture.steps.is_empty() || gesture.seconds == 0 {
                 return refuse(format!("{id}: needs steps, claims and a planned time"));
+            }
+            // A right app would look dead while it waits for the host.
+            let acts = gesture.cues.iter().map(|cue| &cue.act);
+            let acts = gesture.prepare.iter().chain(acts);
+            let held = acts.map(Act::holds_back).max().unwrap_or_default();
+            if held >= gesture.settle_ms {
+                return refuse(format!(
+                    "{id}: a host answers after {held} ms, and silence fails after {} ms",
+                    gesture.settle_ms
+                ));
             }
             for claim in &gesture.claims {
                 gesture.validate_claim(claim)?;

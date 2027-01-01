@@ -135,7 +135,8 @@ Silence is a failure. A claim names an act of the hand, by `only_if` or by
 `settle_ms` (4 s; the first real session has to confirm it), a check that still
 waits for yebisu fails: "wanted ..., nothing came". An effect that comes later
 does not take that back. The time yebisu is not on the screen does not count, and
-`nothing_happened` ends the wait at once. Nothing fails while the hand is not
+`nothing_happened` ends the wait at once. A host that holds its answer back for
+longer than `settle_ms` needs a longer one, or the catalog is refused. Nothing fails while the hand is not
 through: when a check of the claim waits for the hand, silence says nothing. So
 
 - put an early act into `only_if` and the hand's last one (the Return that

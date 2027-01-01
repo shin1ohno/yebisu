@@ -265,6 +265,41 @@ fn checks_with_arguments_that_say_nothing_are_refused() {
     assert!(parse(json!([seen(key)]), placed, None).is_ok());
 }
 
+/// A right app looks dead while the host keeps it waiting.
+#[test]
+fn a_host_that_answers_after_the_silence_is_refused() {
+    let gesture = |acts: Value, cues: Value, settle: Value| {
+        let text = catalog(json!([seen(json!({"is":"rotated"}))]), input(), None);
+        let mut text: Value = serde_json::from_str(&text).unwrap_or_default();
+        text["gestures"][0]["prepare"] = acts;
+        text["gestures"][0]["cues"] = cues;
+        if !settle.is_null() {
+            text["gestures"][0]["settle_ms"] = settle;
+        }
+        Catalog::parse(&text.to_string()).map_err(|error| error.to_string())
+    };
+    let none = || json!([]);
+    for act in [
+        json!({"do":"delay","host":"h1","ms":5000}),
+        json!({"do":"fault","host":"h1","kind":{"slow_dial":5000}}),
+    ] {
+        let cue = json!([{"when":{"is":"rotated"},"act":act}]);
+        for found in [
+            gesture(json!([act]), none(), Value::Null),
+            gesture(none(), cue.clone(), Value::Null),
+        ] {
+            let error = found.err().unwrap_or_default();
+            assert!(
+                error.contains("silence fails after 4000 ms"),
+                "{act}: {error}"
+            );
+        }
+        assert!(gesture(none(), cue, json!(8000)).is_ok(), "{act}");
+    }
+    let short = json!([{"do":"delay","host":"h1","ms":900}]);
+    assert!(gesture(short, none(), Value::Null).is_ok());
+}
+
 /// A preference has no wrong answer, and is only written down.
 #[test]
 fn a_question_that_is_only_recorded_may_accept_every_choice() {

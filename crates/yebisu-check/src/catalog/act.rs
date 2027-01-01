@@ -94,6 +94,20 @@ pub enum Act {
     },
 }
 
+impl Act {
+    /// How long a host holds its answer back.
+    pub(super) fn holds_back(&self) -> u64 {
+        match self {
+            Self::Delay { ms, .. }
+            | Self::Fault {
+                kind: FaultKind::SlowDial(ms),
+                ..
+            } => *ms,
+            _ => 0,
+        }
+    }
+}
+
 fn one() -> u8 {
     1
 }
