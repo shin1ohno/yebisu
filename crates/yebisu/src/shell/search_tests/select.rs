@@ -282,7 +282,9 @@ fn control_sidebar_tap_then_key_reaches_the_pane(cx: &mut TestAppContext) {
             boot: "boot-v1".into(),
             generation: this.terminal.link.generation,
         };
-        assert!(this.sidebar_tap(tap).is_ok(), "fixture: the tap navigates");
+        if let Err(error) = this.sidebar_tap(tap) {
+            panic!("fixture: the tap navigates: {error}");
+        }
     });
     moved_to(&view, cx, "w2:p2");
     typed_once(&view, &receipts, cx, "w2:p2", "x");

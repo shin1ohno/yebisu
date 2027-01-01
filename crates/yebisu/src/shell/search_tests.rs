@@ -78,6 +78,8 @@ pub(crate) fn connect(view: &Entity<Smoke>, cx: &mut VisualTestContext, host: &s
         this.terminal.live.surface.is_some()
             && !this.row_tabs().is_empty()
             && crate::board::snapshot(&this.terminal.live).is_some()
+            // The peer's last frame: none comes while a test taps.
+            && this.terminal.at_size()
     });
     sent(view, &receipts, cx);
     receipts
