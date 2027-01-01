@@ -163,7 +163,10 @@ class SourceTests(unittest.TestCase):
 
     def test_the_marker_is_used_so_it_is_in_the_program(self):
         text = (ROOT / "crates/yebisu/src/gallery.rs").read_text()
-        self.assertRegex(text, r"\.id\(MARKER\)")
+        self.assertRegex(text, r"\bsheet::behind\(MARKER\)")
+        # What lies behind every sheet takes its name as the id of an element.
+        sheet = (ROOT / "crates/yebisu/src/remote_scene/sheet.rs").read_text()
+        self.assertRegex(sheet, r"fn behind\(id: &'static str\)[^{]*\{\s*div\(\)\s*\.id\(id\)\n")
 
     def test_no_source_of_yebisu_names_the_official_gallery(self):
         named = [path.relative_to(ROOT).as_posix() for path in (ROOT / "crates").rglob("*.rs")
