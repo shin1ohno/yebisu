@@ -23,6 +23,8 @@ struct SessionCard {
     var pill: Bool { raw["pill"] as? Bool ?? false }
     /// The list of reasons is open.
     var reasons: Bool { raw["reasons"] as? Bool ?? false }
+    /// It looks like this for so long that a tap on it counts.
+    var read: Bool { raw["read"] as? Bool ?? false }
 
     /// `card` or `body` (its part that scrolls) in window points.
     func rect(_ key: String) -> CGRect? {
@@ -127,6 +129,7 @@ final class DeviceSessionHand {
 
     /// Presses a control of the card and waits for what it does to the card (nil: no card is left).
     func press(_ id: String, what: String, until: @escaping (SessionCard?) -> Bool) throws {
+        try wait("a card that is read, before \(id)") { $0.read }
         try qa.press(id, effect: 10, what: what) { until(SessionCard($0)) }
     }
 
@@ -222,6 +225,7 @@ final class DeviceSessionHand {
         try press(DeviceSessionIds.shrink, what: "the card is a pill") { $0?.pill == true }
         note("\(gesture)-card-pill")
         try press(DeviceSessionIds.pill, what: "the card is open") { $0?.pill == false }
+        try wait("a card that is read, before it moves") { $0.read }
         try qa.press(DeviceSessionIds.move)
         note("\(gesture)-card-after")
     }

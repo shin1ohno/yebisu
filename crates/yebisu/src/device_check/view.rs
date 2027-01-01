@@ -11,6 +11,8 @@ mod pages;
 mod place;
 #[path = "view_qa.rs"]
 mod qa;
+#[path = "view_read.rs"]
+mod read;
 #[path = "view_step.rs"]
 mod step;
 
@@ -30,13 +32,14 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, HitboxBehavior, MouseButton, Rgba, Role,
+    AnyElement, App, ClickEvent, Context, ElementId, HitboxBehavior, MouseButton, Rgba, Role,
     ScrollHandle, SharedString, Stateful, Window, canvas, div, prelude::*, px, relative, rgb,
 };
 use pages::{start_page, summary_page};
 use place::{Area, Clear, Edge, Placed, Span, Widths, Wish, place};
 #[cfg(test)]
 pub(super) use qa::rows;
+use read::{Read, on_tap};
 use step::{setup_card, step_card};
 
 /// The card's width, or the window's less a margin on each side.
@@ -57,9 +60,16 @@ pub(crate) struct Look {
     /// The owner opened the card although it lies over a part of the gesture.
     over_parts: bool,
     scroll: ScrollHandle,
+    read: Read,
 }
 
 impl Look {
+    /// Whether a tap on the card counts by now.
+    #[cfg(test)]
+    pub(super) fn is_read(&self, now: std::time::Instant) -> bool {
+        self.read.is_over(now)
+    }
+
     /// The owner has to see what the card says now.
     pub(super) fn open(&mut self) {
         self.wish.pill = false;
@@ -123,9 +133,9 @@ fn pressed(
     drawn: &Drawn,
     press: Press,
     cx: &mut Context<Smoke>,
-) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let drawn = drawn.clone();
-    cx.listener(move |this, _, _, cx| {
+    on_tap(cx, move |this, cx| {
         this.press_device_check(drawn.clone(), press.clone(), cx);
     })
 }
@@ -157,10 +167,16 @@ pub(crate) fn over(
     };
     let warning = app.device_check.warning();
     let overlay = match card {
-        Card::Start(start) => sheet(app, start_page(app, &start, cx), warning, window),
-        Card::Summary(summary) => sheet(app, summary_page(&summary, cx), warning, window),
+        Card::Start(start) => {
+            read::drawn(app, None, cx);
+            sheet(app, start_page(app, &start, cx), warning, window)
+        }
+        Card::Summary(summary) => {
+            read::drawn(app, None, cx);
+            sheet(app, summary_page(&summary, cx), warning, window)
+        }
         Card::Paused(line) => {
-            let back = cx.listener(|this, _: &ClickEvent, _, cx| {
+            let back = on_tap(cx, |this, cx| {
                 this.press_device_check(None, Press::Page, cx);
             });
             let wish = Wish {
@@ -168,6 +184,7 @@ pub(crate) fn over(
                 ..app.device_check.look.wish
             };
             let placed = placed(app, wish, window);
+            read::drawn(app, Some(placed), cx);
             let content = pill(line, false).on_click(back).into_any_element();
             layer(app, placed, content, window)
         }
@@ -337,6 +354,7 @@ fn card_layer(
         side: placed.side,
         ..wish
     };
+    read::drawn(app, Some(placed), cx);
     let content = if placed.pill {
         // Where it has no room beside the parts, it opens over them.
         let open = Wish {

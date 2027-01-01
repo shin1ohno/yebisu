@@ -94,8 +94,8 @@ fn asks_first(
     press: Press,
     ready: bool,
     cx: &mut Context<Smoke>,
-) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(move |this, _, _, cx| {
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    on_tap(cx, move |this, cx| {
         this.device_check.look.confirm = ready.then(|| press.clone());
         cx.notify();
     })
@@ -119,7 +119,7 @@ fn confirm_page(rest: &Rest, press: &Press, cx: &mut Context<Smoke>) -> AnyEleme
             row()
                 .child(
                     button("device-check-end-now", yes, Weight::Plain)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(on_tap(cx, move |this, cx| {
                             this.device_check.look.confirm = None;
                             this.press_device_check(None, press.clone(), cx);
                         }))
@@ -127,7 +127,7 @@ fn confirm_page(rest: &Rest, press: &Press, cx: &mut Context<Smoke>) -> AnyEleme
                 )
                 .child(
                     button("device-check-back", BACK, Weight::Primary)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(on_tap(cx, |this, cx| {
                             this.device_check.look.confirm = None;
                             cx.notify();
                         }))

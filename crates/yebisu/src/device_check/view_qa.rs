@@ -87,6 +87,7 @@ pub(super) fn facts(app: &Smoke, placed: Option<Placed>) -> Value {
         "all": progress.map(|place| place.all),
         "warning": check.warning(),
         "reasons": check.look.reasons,
+        "read": check.look.read.was_over(),
         "seq": check.recorded(),
         "pill": placed.map(|placed| placed.pill),
         "edge": placed.map(|placed| match placed.edge {

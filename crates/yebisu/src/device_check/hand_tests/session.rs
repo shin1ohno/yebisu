@@ -148,6 +148,13 @@ impl<'a> Hand<'a> {
     #[track_caller]
     pub(super) fn finger_on(&mut self, control: &str) {
         let control: &'static str = Box::leak(control.to_owned().into_boxed_str());
+        // The card is read before a finger comes down on it.
+        self.ipad.settles("a card that is read", |ipad| {
+            ipad.app(|this, _, cx| {
+                let now = cx.background_executor().now();
+                this.device_check.look.is_read(now)
+            })
+        });
         for _ in 0..40 {
             let at = self.ipad.cx.debug_bounds(control);
             let at = at.unwrap_or_else(|| panic!("{control} is not on the card"));

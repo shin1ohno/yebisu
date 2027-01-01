@@ -57,10 +57,8 @@ pub(super) fn setup_card(
     (body, actions)
 }
 
-fn open_reasons(
-    cx: &mut Context<Smoke>,
-) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(|this, _, _, cx| {
+fn open_reasons(cx: &mut Context<Smoke>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    on_tap(cx, |this, cx| {
         this.device_check.look.reasons = true;
         cx.notify();
     })
@@ -86,7 +84,7 @@ fn reasons(drawn: &Drawn, stage: bool, cx: &mut Context<Smoke>) -> AnyElement {
     }
     list.child(
         button("device-check-back", BACK, Weight::Primary)
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(on_tap(cx, |this, cx| {
                 this.device_check.look.reasons = false;
                 cx.notify();
             }))

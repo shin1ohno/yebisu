@@ -43,7 +43,7 @@ happens and writes the result itself.
 | `crates/yebisu/src/device_check/practice` | Herdr 1 and Herdr 2 hosts inside the app with a small shell; can delay, refuse, switch panes, show a popup or drop on cue | the real client wire | receipts as events | same wire crates as `mock_peer` and `core_mock` |
 | `crates/yebisu/src/device_check/runner`, `runner_step`, `runner_pages` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
 | `crates/yebisu/src/device_check/acts`, `auto` | What the app does itself: open a practice host, set an option, fill the pasteboard, run a check alone | acts | events | the same functions a tap or the settings sheet uses |
-| `crates/yebisu/src/device_check/view`, `view_step`, `view_pages`, `view_place` | The card with the current instruction, the running evidence, the questions and the ways on; the pages before and after; where the card lies | session progress | answers | never takes text focus; never changes the terminal's size |
+| `crates/yebisu/src/device_check/view`, `view_step`, `view_pages`, `view_place`, `view_read` | The card with the current instruction, the running evidence, the questions and the ways on; the pages before and after; where the card lies; from when on a tap counts | session progress | answers | never takes text focus; never changes the terminal's size |
 | `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
 | `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there |
 | `scripts/ios/session-check.py` | Runs the session in the iPad Simulator with an XCUITest, which shows that it works under UIKit and nothing else | a build for the Simulator | a verdict, the record and a picture of each step | dispatch of `ci.yml` with `scope=session`; docs/ci-simulator.md, "Guided device session" |
@@ -384,6 +384,9 @@ On the card:
   that it was right. The last page counts such items apart.
 - A touch on the card is recorded as one on the card (`on: card`), so it never
   passes for one on the app.
+- A tap counts only after the card looked the same for half a second. After a tap
+  another button may lie under the finger, and the second one of a double tap
+  would skip a stage or answer a question that nobody read.
 - ↑ and ↓ move the card to the other edge, － makes it a pill. It leaves the row
   where text is being composed and the parts the gesture is about by itself, and
   becomes a pill when there is no room. A tap on the pill opens it over the parts

@@ -113,8 +113,11 @@ fn touch(cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>)
     });
 }
 
-/// A finger on the control, down and up.
+/// A finger on the control, down and up; on one of the card's once that was read.
 fn finger(cx: &mut VisualTestContext, selector: &'static str) {
+    if selector.starts_with("device-check-") {
+        cx.executor().advance_clock(read::READING);
+    }
     let at = bounds(cx, selector).center();
     touch(cx, TouchPhase::Started, at);
     touch(cx, TouchPhase::Ended, at);
@@ -620,3 +623,5 @@ fn the_card_has_no_way_to_move_the_focus_or_the_keyboard() {
 mod hour;
 #[path = "view_page_tests.rs"]
 mod page;
+#[path = "view_tired_tests.rs"]
+mod tired;
