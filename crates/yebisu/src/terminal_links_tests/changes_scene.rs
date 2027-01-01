@@ -548,9 +548,9 @@ impl<'a> Scene<'a> {
     }
 
     /// Whether the status line names the change: its mark is drawn, and a tap
-    /// on the line shows exactly the text. Whether the line opens some texts
-    /// by itself is the owner's open question q4 (device-check/questions.json),
-    /// so a text already open counts as read.
+    /// on the line shows exactly the text. The owner wants a host's reasons
+    /// drawn without that tap (q4, device-check/questions.json), so a text
+    /// already open counts as read.
     pub(super) fn said(&mut self) -> Result<(), String> {
         self.cx.run_until_parked();
         let status = self.status();
