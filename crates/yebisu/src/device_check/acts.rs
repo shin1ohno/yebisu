@@ -167,6 +167,10 @@ fn open(app: &mut Smoke, host: &str, turn: &Turn, cx: &mut Context<Smoke>) -> Re
     list(app, &address);
     app.shell.hosts_sheet.close();
     acts_run::tidy(cx);
+    acts_run::refocus(cx);
+    // Its panes and its boot have the same names in every gesture, so an agent
+    // would be pinned that nobody pinned.
+    app.forget_sidebar_host(&address, cx);
     // Its config may name another prefix than the last time.
     app.actions.host_keys.read_again();
     // The app never dials a Herdr 1 again that spoke another version. A gesture

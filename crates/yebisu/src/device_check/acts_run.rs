@@ -154,6 +154,23 @@ fn focus_pane(app: &mut Smoke, number: usize) -> Result<()> {
     app.try_core_command(crate::core::Command::Focus(index))
 }
 
+/// Gives the terminal the focus that a gesture took from it, as a switch to its
+/// host does.
+pub(super) fn refocus(cx: &mut Context<Smoke>) {
+    cx.defer(|cx| {
+        let Some(window) = window(cx) else {
+            return;
+        };
+        let _ = window.update(cx, |app, window, cx| {
+            if app.terminal.open && !app.terminal_focus.is_focused(window) {
+                app.terminal.needs_focus = true;
+                app.terminal.restore_keys = true;
+                cx.notify();
+            }
+        });
+    });
+}
+
 /// Closes what a gesture left open over the terminal, once the app has time for
 /// it. iPadOS's own menus and the search field close by the hand only.
 pub(super) fn tidy(cx: &mut Context<Smoke>) {

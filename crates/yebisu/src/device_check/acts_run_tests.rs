@@ -455,6 +455,63 @@ fn a_setting_that_a_command_changed_is_given_back(cx: &mut TestAppContext) {
     });
 }
 
+/// `open` promises a prompt that has the focus.
+#[gpui::test]
+fn a_gesture_begins_with_the_focus_in_the_terminal(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = launch(cx);
+    for host in ["h1", "h2"] {
+        let open = format!(r#"{{"do":"open","host":"{host}"}}"#);
+        stage.act(&view, cx, &open);
+        wait(&view, cx, "the terminal", has_destination);
+        stage.act(&view, cx, r#"{"do":"run","command":"focus_terminal"}"#);
+        stage.act(&view, cx, r#"{"do":"run","command":"release_focus"}"#);
+        let focused = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| view.read(cx).terminal_focus.is_focused(window))
+        };
+        assert!(!focused(cx));
+        stage.act(&view, cx, &open);
+        cx.run_until_parked();
+        assert!(focused(cx), "{host}");
+    }
+}
+
+/// The boot of a practice host and the ids of its panes are the same in every
+/// gesture, so a pin of the gesture before would fit the agent of the next.
+#[gpui::test]
+fn a_gesture_begins_without_pins(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = launch(cx);
+    stage.act(&view, cx, r#"{"do":"open","host":"h1"}"#);
+    pin_first_agent(&view, cx);
+    stage.act(&view, cx, r#"{"do":"open","host":"h1"}"#);
+    assert!(!view.update(cx, |this, _| is_pinned(this)));
+}
+
+fn first_agent() -> crate::shell::sidebar::AgentIdentity {
+    crate::shell::sidebar::AgentIdentity {
+        host: practice::address("h1"),
+        kind: HerdrKind::Herdr1,
+        pane: "p1".into(),
+    }
+}
+
+fn is_pinned(this: &Smoke) -> bool {
+    let sidebar = &this.shell.sidebar;
+    sidebar.is_agent_pinned(&first_agent(), "h1-boot-1")
+}
+
+/// As the agent's menu in the sidebar does it.
+#[track_caller]
+fn pin_first_agent(view: &View, cx: &mut VisualTestContext) {
+    view.update(cx, |this, cx| {
+        let generation = this.terminal.link.generation;
+        let pinned = this.toggle_sidebar_agent_pin(first_agent(), "h1-boot-1", generation, cx);
+        pinned.unwrap_or_else(|e| panic!("{e}"));
+        assert!(is_pinned(this));
+    });
+}
+
 #[test]
 fn only_a_command_of_yebisu_is_known() {
     let catalog = catalog();
