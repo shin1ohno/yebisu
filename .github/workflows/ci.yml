@@ -1094,7 +1094,7 @@ jobs:
   device-session:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'session'
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 52
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -1109,7 +1109,7 @@ jobs:
           fi
       # The run ends by itself before the job's limit: a cancelled job may keep no evidence.
       - name: Set the run's deadline
-        run: echo "DEVICE_SESSION_DEADLINE=$(( $(date +%s) + 36 * 60 ))" >> "$GITHUB_ENV"
+        run: echo "DEVICE_SESSION_DEADLINE=$(( $(date +%s) + 48 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
