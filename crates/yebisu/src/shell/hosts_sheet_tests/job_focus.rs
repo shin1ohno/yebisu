@@ -178,6 +178,28 @@ fn yt_13e_trust_leaves_the_text_input_alone(cx: &mut TestAppContext) {
     assert_eq!(text_input(&view, cx).0, before, "after the reply");
 }
 
+/// Tab away from Host and back changes nothing, so the scanned key can still
+/// be trusted. The button was there and did nothing.
+#[gpui::test]
+fn tab_through_the_fields_keeps_the_scanned_key(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    view.update(cx, |this, cx| {
+        this.shell.hosts_sheet.add = Some(comparing());
+        this.set_host_text(HOST, cx);
+        this.setup.pending = Some((HOST.into(), pending_key()));
+    });
+    cx.run_until_parked();
+    for keys in ["tab", "shift-tab"] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+    view.update(cx, |this, cx| {
+        assert!(this.field_has_cursor(field::HOST));
+        this.hosts_trust(cx);
+        assert!(this.setup.busy, "Trust did nothing");
+    });
+}
+
 /// 13e: Sign in on a saved host (Open) has no field to type in: no text
 /// input is wanted before, during or after the job.
 #[gpui::test]

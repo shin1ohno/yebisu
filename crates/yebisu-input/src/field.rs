@@ -225,7 +225,7 @@ impl<T: Clone + PartialEq> Core<T> {
             "down" => Some(FieldEvent::Down),
             "v" if command && !repeat => Some(FieldEvent::Paste),
             "tab" if !repeat => {
-                self.next_field(id, mods.has(Mods::SHIFT), out);
+                self.next_field(id, mods.has(Mods::SHIFT));
                 None
             }
             key => {
@@ -270,8 +270,9 @@ impl<T: Clone + PartialEq> Core<T> {
         }
     }
 
-    /// Tab goes round the fields of the surface.
-    fn next_field<C>(&mut self, id: FieldId, back: bool, out: &mut Out<T, C>) {
+    /// Tab goes round the fields of the surface. That changes no text, so the
+    /// app is told nothing.
+    fn next_field(&mut self, id: FieldId, back: bool) {
         let Some(layer) = self
             .world
             .layers
@@ -294,7 +295,6 @@ impl<T: Clone + PartialEq> Core<T> {
             if let Some(document) = self.document_mut(next) {
                 document.select_all();
             }
-            out.push(Effect::Field(next, FieldEvent::Changed));
         }
     }
 }
