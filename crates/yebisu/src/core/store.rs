@@ -152,7 +152,7 @@ pub(super) struct Tab {
     pub layout: Saved,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Workspace {
     pub created: u64,
     pub tabs: Vec<Tab>,
@@ -402,7 +402,7 @@ pub(super) fn save_workspace(
 
 /// Whether `workspace` fits the layout file's byte bound: a split asks
 /// before it starts a terminal, so a full file refuses the split instead of
-/// ending the connection at its save.
+/// losing the pane at the next launch.
 pub(super) fn fits(host: &str, session: &str, workspace: &Workspace) -> bool {
     serde_json::to_vec(&workspace_value(host, session, workspace))
         .is_ok_and(|bytes| bytes.len() <= MAX_STATE_BYTES)

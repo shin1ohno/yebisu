@@ -75,6 +75,13 @@ not fit gives its reason the same way.
 | A version that does not fit | It stands for as long as it is so: drawn again each time its host is shown, the app comes back or Reconnect is pressed, and behind the ▸ in between |
 | The app leaves the front | The reason of a closed card waits for the return, also on a new connection |
 
+**Herdr 2: one act and the connection.** A host can refuse what the user does with a
+tab, a pane or a space, or leave it unanswered for ten seconds. That act alone ends
+(`core/worker/acts.rs`): the tabs and panes are those from before, a terminal that was
+started for it is ended again, the reason is said (`Could not split the Herdr 2 pane: …`),
+and what was typed meanwhile reaches the pane that is still there. Only a lost link ends
+the connection. A layout file that cannot be written says so in the same way.
+
 A reason can quote a host, so it is data: one line of at most 300 characters, control
 characters become spaces, characters that reorder text are dropped, and nothing in it can
 be pressed. `crates/yebisu/src/reason.rs` keeps it, one for each terminal view;

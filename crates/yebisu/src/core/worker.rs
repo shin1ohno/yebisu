@@ -24,6 +24,7 @@ use std::{
 };
 
 pub(super) mod active;
+mod acts;
 mod panes;
 pub(crate) use panes::PROTECTED as PROTECTED_LAYOUT;
 #[cfg(test)]
@@ -34,7 +35,8 @@ pub(super) use tab_commands::catalog_sessions;
 use tab_commands::session_info;
 
 pub(super) use active::Active;
-use panes::{Done, Panes};
+use acts::Acts;
+use panes::Done;
 
 pub(super) fn run(
     backend: CoreBackend,
@@ -192,6 +194,13 @@ pub(super) fn run(
     let mut watch = vacate::Watch::default();
     #[cfg(test)]
     let mut publication_probe: Option<Box<super::publication_probe::AfterCompare>> = None;
+    let acts = |size| Acts {
+        backend: &backend,
+        writer: doc_writer.as_ref(),
+        size,
+        column: column.latest(),
+        place: (&host, &name),
+    };
     while !stop.load(Ordering::Acquire) {
         #[cfg(test)]
         pass_timing::pass_begins();
@@ -213,16 +222,31 @@ pub(super) fn run(
         {
             let (before, view) = (doc_tabs::drawn(&workspace), workspace.doc_view.clone());
             let migrated = workspace.migrated;
-            if doc.take(snapshot, &mut workspace) {
-                if before != doc_tabs::drawn(&workspace) {
-                    active = Active::attach(&backend, &mut workspace, size, column.latest())?;
-                    epoch += 1;
-                    changed = true;
+            let what = "Could not show the changed Herdr 2 layout";
+            let taken =
+                acts(size).or_undone(what, &mut workspace, &mut doc, |workspace, doc| {
+                    if !doc.take(snapshot, workspace) {
+                        return Ok(Done::Nothing);
+                    }
+                    if before != doc_tabs::drawn(workspace) {
+                        active = Active::attach(&backend, workspace, size, column.latest())?;
+                        epoch += 1;
+                        changed = true;
+                    }
+                    Ok(Done::Changed)
+                })?;
+            match taken {
+                Done::Changed => {
+                    persist = view != workspace.doc_view || migrated != workspace.migrated;
+                    refresh(&mut sessions, &name, &workspace, &doc);
+                    rows_changed = true;
+                    command_error = doc.notice();
                 }
-                persist = view != workspace.doc_view || migrated != workspace.migrated;
-                refresh(&mut sessions, &name, &workspace, &doc);
-                rows_changed = true;
-                command_error = doc.notice();
+                Done::Refused(error) | Done::Partly(error) => {
+                    changed = true;
+                    command_error = Some(error);
+                }
+                Done::Nothing => {}
             }
         }
         // #144 D5: the iPad's saved `default` tabs move in once.
@@ -380,7 +404,7 @@ pub(super) fn run(
                             reply,
                         );
                     } else {
-                        super::paste::reject(ticket, reply, "Paste cancelled: target changed");
+                        super::paste::reject(ticket, reply, PASTE_TARGET_CHANGED);
                     }
                 }
                 Command::Resize(next) => {
@@ -449,172 +473,63 @@ pub(super) fn run(
                         command_error = Some(error.to_string());
                     }
                 }
-                Command::NewTab => {
-                    active = tab_commands::create(&backend, &mut workspace, size, column.latest())?;
-                    persist = true;
-                    changed = true;
-                    epoch += 1;
-                }
-                Command::SelectTab(id) => {
+                command => {
                     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-                    let previous = workspace
-                        .tabs
-                        .get(workspace.active)
-                        .map(|tab| tab.id.clone());
+                    let to = match &command {
+                        Command::SelectTab(id) => Some(id.clone()),
+                        _ => None,
+                    };
                     #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-                    if let Some(gate) = &mut gate {
-                        let from = previous
+                    let from = drawn_tab(&workspace);
+                    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                    if let (Some(gate), Some(to)) = (&mut gate, &to) {
+                        let from = from
                             .as_deref()
                             .ok_or(crate::Error::HistoryObservation("current tab missing"))?;
-                        if let Err(error) = gate.progress.transition(from, &id) {
+                        if let Err(error) = gate.progress.transition(from, to) {
                             if gate.cancel(&mut active)? {
                                 continue;
                             }
                             return Err(error);
                         }
                     }
-                    if let Some(next) = tab_commands::select(
-                        &backend,
-                        &mut workspace,
-                        &mut doc,
-                        &id,
-                        size,
-                        column.latest(),
-                    )? {
-                        active = next;
-                        persist = true;
-                        changed = true;
-                        epoch += 1;
-                        #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-                        if let Some(qa) = &qa {
-                            qa.record(
-                                serde_json::json!({"kind":"tab-transition", "from":previous,
-                                "to":id, "connection_id":generation, "epoch":epoch}),
-                            )?;
-                        }
-                    } else if qa_active {
-                        return Err(crate::Error::HistoryObservation(
-                            "duplicate or unknown tab selection",
-                        ));
-                    }
-                }
-                Command::SelectDocSpace(space) => {
-                    let before = doc_tabs::drawn(&workspace);
-                    doc.select(space, &mut workspace);
-                    if before != doc_tabs::drawn(&workspace) {
-                        active = Active::attach(&backend, &mut workspace, size, column.latest())?;
-                    }
-                    persist = true;
-                    changed = true;
-                    epoch += 1;
-                }
-                Command::CloseTab(id) => {
-                    let place = (id.as_str(), size, column.latest());
-                    if panes::close_tab(
-                        &backend,
-                        &mut workspace,
-                        &mut active,
-                        place,
-                        &mut command_error,
-                    )? {
-                        epoch += 1;
-                        persist = true;
-                    }
-                }
-                Command::FocusAddress(address) => {
-                    if !tab_commands::focus_address(
-                        &backend,
-                        &mut workspace,
-                        &mut doc,
-                        &mut active,
-                        &address,
-                        size,
-                        column.latest(),
-                    )? {
-                        continue;
-                    }
-                    persist = true;
-                    changed = true;
-                    epoch += 1;
-                }
-                Command::Split
-                | Command::SplitInDirection(_)
-                | Command::ToggleZoom
-                | Command::Orientation
-                | Command::ResizePane(_)
-                | Command::MoveDivider { .. }
-                | Command::ClosePane(_) => {
-                    let panes = Panes {
-                        backend: &backend,
-                        doc: &doc,
-                        writer: doc_writer.as_ref(),
-                        size,
-                        column: column.latest(),
-                        place: (&host, &name),
-                    };
-                    let done = match command.command {
-                        Command::SplitInDirection(vertical) => {
-                            panes.split(&mut workspace, &mut active, Some(vertical))?
-                        }
-                        Command::Split => panes.split(&mut workspace, &mut active, None)?,
-                        Command::ToggleZoom => panes.zoom(&mut workspace),
-                        Command::Orientation => panes.turn(&mut workspace)?,
-                        Command::ResizePane(direction) => panes.resize(&mut workspace, direction),
-                        Command::MoveDivider { path, index, at } => {
-                            panes.drag(&mut workspace, (&path, index, at))
-                        }
-                        Command::ClosePane(address) => {
-                            match panes.close(&mut workspace, &mut active, &address)? {
-                                Some(done) => done,
-                                // The last pane: Close Tab.
-                                None => {
-                                    let Some(tab) = workspace.tabs.get(workspace.active) else {
-                                        continue;
-                                    };
-                                    let place = (tab.id.clone(), size, column.latest());
-                                    let closed = panes::close_tab(
-                                        &backend,
-                                        &mut workspace,
-                                        &mut active,
-                                        (&place.0, place.1, place.2),
-                                        &mut command_error,
-                                    )?;
-                                    if closed { Done::Changed } else { Done::Nothing }
-                                }
-                            }
-                        }
-                        _ => Done::Nothing,
-                    };
-                    match done {
+                    let done = acts(size).run(command, &mut workspace, &mut doc, &mut active)?;
+                    match &done {
                         Done::Nothing => {}
-                        Done::Changed => {
+                        // What was attached before the refusal can have
+                        // given a pane on the screen another size.
+                        Done::Refused(_) => changed = true,
+                        Done::Changed | Done::Partly(_) => {
                             persist = true;
-                            epoch += 1;
                             changed = true;
-                        }
-                        Done::Refused(error) => command_error = Some(error),
-                        // A split whose intent failed still drew its pane.
-                        Done::Partly(error) => {
-                            persist = true;
                             epoch += 1;
-                            changed = true;
-                            command_error = Some(error);
                         }
                     }
+                    #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+                    if let (Some(qa), Some(to)) = (&qa, to) {
+                        if done != Done::Changed {
+                            return Err(crate::Error::HistoryObservation(
+                                "duplicate or unknown tab selection",
+                            ));
+                        }
+                        qa.record(serde_json::json!({"kind":"tab-transition", "from":from,
+                            "to":to, "connection_id":generation, "epoch":epoch}))?;
+                    }
+                    if let Done::Refused(error) | Done::Partly(error) = done {
+                        command_error = Some(error);
+                    }
                 }
-                Command::Focus(index) if index < active.terminals.len() => {
-                    let saved = active_layout_mut(&mut workspace).ok_or(crate::Error::CoreState)?;
-                    active.focus(saved, index)?;
-                    persist = true;
-                    epoch += 1;
-                    changed = true;
-                }
-                _ => {}
             }
         }
         let saving = (root.as_deref(), host.as_str(), name.as_str());
         if persist {
-            if !save(stop, saving, (&workspace, &doc), &mut sessions)? {
+            if !save(
+                stop,
+                saving,
+                (&workspace, &doc),
+                &mut sessions,
+                &mut command_error,
+            ) {
                 return Ok(());
             }
             changed = true;
@@ -669,7 +584,13 @@ pub(super) fn run(
             active.resize(saved, size, column.latest())?;
             epoch += 1;
             changed = true;
-            if !save(stop, saving, (&workspace, &doc), &mut sessions)? {
+            if !save(
+                stop,
+                saving,
+                (&workspace, &doc),
+                &mut sessions,
+                &mut command_error,
+            ) {
                 return Ok(());
             }
         }
@@ -773,6 +694,9 @@ pub(super) fn run(
     }
     Ok(())
 }
+
+/// The pane a paste was made for is no longer the one that takes input.
+const PASTE_TARGET_CHANGED: &str = "Paste cancelled: target changed";
 
 enum Vacated {
     /// A terminal still runs in the space: it stays.
@@ -887,22 +811,27 @@ fn forget_space(
 }
 
 /// Saves the layout and refreshes the session's catalog row. False when the
-/// connection was retired meanwhile: nothing may be saved for it then.
+/// connection was retired meanwhile: nothing may be saved for it then. A file
+/// that cannot be written is the iPad's trouble, not the connection's end.
 fn save(
     stop: &AtomicBool,
     (root, host, name): (Option<&Path>, &str, &str),
     (workspace, doc): (&Workspace, &DocTabs),
     sessions: &mut [SessionInfo],
-) -> crate::Result<bool> {
+    told: &mut Option<String>,
+) -> bool {
     let _storage = store::LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if stop.load(Ordering::Acquire) {
-        return Ok(false);
+        return false;
     }
-    store::save_workspace(root, host, name, &doc.saved(workspace))?;
+    if let Err(error) = store::save_workspace(root, host, name, &doc.saved(workspace)) {
+        tracing::warn!(%error, "Save the Herdr 2 layout");
+        told.get_or_insert_with(|| format!("Layout not saved on this iPad: {error}"));
+    }
     refresh(sessions, name, workspace, doc);
-    Ok(true)
+    true
 }
 
 /// The session's own catalog row, with the document's spaces (#144 D2).
@@ -916,6 +845,14 @@ fn refresh(sessions: &mut [SessionInfo], name: &str, workspace: &Workspace, doc:
     if let Some(entry) = sessions.iter_mut().find(|session| session.name == name) {
         *entry = current_info(name.to_owned(), workspace, doc);
     }
+}
+
+#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
+fn drawn_tab(workspace: &Workspace) -> Option<String> {
+    workspace
+        .tabs
+        .get(workspace.active)
+        .map(|tab| tab.id.clone())
 }
 
 fn active_layout(workspace: &Workspace) -> Option<&Saved> {

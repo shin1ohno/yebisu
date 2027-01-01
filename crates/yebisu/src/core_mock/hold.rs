@@ -42,6 +42,11 @@ impl RunHold {
         self.lock().refused = Some((method, error));
     }
 
+    /// The host says no to nothing any more.
+    pub(crate) fn serve(&self) {
+        self.lock().refused = None;
+    }
+
     /// The peer's side: the error this request is answered with.
     pub(super) fn refusal(&self, method: &str) -> Option<Value> {
         let state = self.lock();

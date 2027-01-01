@@ -374,3 +374,37 @@ fn a_narrow_column_draws_one_pane_and_the_tree_comes_back(cx: &mut TestAppContex
     rig.stop(cx);
     let _ = std::fs::remove_dir_all(&rig.root);
 }
+
+/// The layout file is the iPad's own. When it cannot be written, here because
+/// its folder is gone, the panes and the connection go on and the user hears
+/// of it.
+#[gpui::test]
+fn a_layout_that_cannot_be_saved_ends_no_connection(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let rig = Rig {
+        view: view.clone(),
+        root: root("unsaved"),
+        host: crate::core_mock::Host::default(),
+        column: Mailbox::detached(),
+    };
+    let _receipts = Rig::start(cx, view, &rig);
+    rig.until(cx, "first pane", |live| live.status.contains("1 pane(s)"));
+    std::fs::remove_dir_all(&rig.root).unwrap_or_else(|e| panic!("remove: {e}"));
+    std::fs::write(&rig.root, b"no folder").unwrap_or_else(|e| panic!("write: {e}"));
+    for count in [2, 3] {
+        rig.view.update(cx, |this, _| this.terminal.end_reason());
+        rig.send(cx, Command::SplitInDirection(false));
+        let want = format!("{count} pane(s)");
+        rig.until(cx, &want, |live| live.status.contains(&want));
+        let said = rig.view.read_with(cx, |this, _| {
+            let reason = this.terminal.reason();
+            reason.unwrap_or_default().to_owned()
+        });
+        assert!(
+            said.starts_with("Layout not saved on this iPad: "),
+            "{want}: {said:?}"
+        );
+    }
+    rig.stop(cx);
+    let _ = std::fs::remove_file(&rig.root);
+}

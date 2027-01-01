@@ -30,6 +30,7 @@ pub(crate) const NOT_IN_DOCUMENT: &str = "It is no longer in the herdr-app layou
 /// Why a split is refused: the tree is not one yebisu draws (Design F).
 const NOT_SPLITTABLE: &str = "This tab's herdr-app layout can't be split on the iPad";
 
+#[derive(Clone)]
 enum Taken {
     Readable {
         view: View,
@@ -41,7 +42,7 @@ enum Taken {
 }
 
 /// What the worker last took from the document.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct DocTabs {
     /// `None` before the first answer (and after failed reads only): the
     /// session then draws as if there were no document.

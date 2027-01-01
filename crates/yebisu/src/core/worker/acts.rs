@@ -1,0 +1,151 @@
+//! What the user does with a session's tabs, panes and spaces. The host can
+//! refuse such an act or leave it unanswered. Then that act alone ends: the
+//! layout is the one before it, its reason goes to the status line
+//! (docs/terminal.md), and the connection, the panes on the screen and what
+//! was typed meanwhile are as they were. Only a lost link ends the worker.
+use super::{
+    Active, DocTabs, active_layout_mut,
+    panes::{self, Done, Panes},
+    tab_commands,
+};
+use crate::core::{
+    Command,
+    doc_tabs::drawn,
+    herdr_doc_sync::DocWriter,
+    store::Workspace,
+};
+use crate::shell::single_pane::ColumnMetrics;
+use sheprd_backend::Size;
+use sheprd_core_client::CoreBackend;
+
+pub(super) struct Acts<'a> {
+    pub(super) backend: &'a CoreBackend,
+    pub(super) writer: Option<&'a DocWriter>,
+    pub(super) size: Size,
+    pub(super) column: Option<ColumnMetrics>,
+    /// The host and session whose layout file the iPad keeps.
+    pub(super) place: (&'a str, &'a str),
+}
+
+impl Acts<'_> {
+    /// Runs one act. An `Err` is the end of the connection.
+    pub(super) fn run(
+        &self,
+        command: Command,
+        workspace: &mut Workspace,
+        doc: &mut DocTabs,
+        active: &mut Active,
+    ) -> crate::Result<Done> {
+        let what = refused(&command);
+        self.or_undone(what, workspace, doc, |workspace, doc| {
+            self.act(command, workspace, doc, active)
+        })
+    }
+
+    /// Runs `act`, which changes the panes on the screen last. When it fails
+    /// on a link that stands, the layout is the one before it.
+    pub(super) fn or_undone(
+        &self,
+        what: &str,
+        workspace: &mut Workspace,
+        doc: &mut DocTabs,
+        act: impl FnOnce(&mut Workspace, &mut DocTabs) -> crate::Result<Done>,
+    ) -> crate::Result<Done> {
+        let before = (workspace.clone(), doc.clone());
+        match act(workspace, doc) {
+            Err(error) if !self.backend.core().is_lost() => {
+                tracing::warn!(%error, "{what}");
+                (*workspace, *doc) = before;
+                Ok(Done::Refused(format!("{what}: {error}")))
+            }
+            done => done,
+        }
+    }
+
+    fn act(
+        &self,
+        command: Command,
+        workspace: &mut Workspace,
+        doc: &mut DocTabs,
+        active: &mut Active,
+    ) -> crate::Result<Done> {
+        let (backend, size, column) = (self.backend, self.size, self.column);
+        let panes = |doc| Panes {
+            backend,
+            doc,
+            writer: self.writer,
+            size,
+            column,
+            place: self.place,
+        };
+        match command {
+            Command::NewTab => {
+                *active = tab_commands::create(backend, workspace, size, column)?;
+                Ok(Done::Changed)
+            }
+            Command::SelectTab(id) => {
+                let next = tab_commands::select(backend, workspace, doc, &id, size, column)?;
+                Ok(next.map_or(Done::Nothing, |next| {
+                    *active = next;
+                    Done::Changed
+                }))
+            }
+            Command::SelectDocSpace(space) => {
+                let before = drawn(workspace);
+                doc.select(space, workspace);
+                if before != drawn(workspace) {
+                    *active = Active::attach(backend, workspace, size, column)?;
+                }
+                Ok(Done::Changed)
+            }
+            Command::FocusAddress(address) => {
+                let place = (address.as_str(), size, column);
+                tab_commands::focus_address(backend, workspace, doc, active, place)
+            }
+            Command::Focus(index) if index < active.terminals.len() => {
+                let saved = active_layout_mut(workspace).ok_or(crate::Error::CoreState)?;
+                active.focus(saved, index)?;
+                Ok(Done::Changed)
+            }
+            Command::CloseTab(id) => {
+                panes::close_tab(backend, workspace, active, (id.as_str(), size, column))
+            }
+            Command::Split => panes(doc).split(workspace, active, None),
+            Command::SplitInDirection(vertical) => {
+                panes(doc).split(workspace, active, Some(vertical))
+            }
+            Command::ToggleZoom => Ok(panes(doc).zoom(workspace)),
+            Command::Orientation => Ok(panes(doc).turn(workspace)),
+            Command::ResizePane(direction) => Ok(panes(doc).resize(workspace, direction)),
+            Command::MoveDivider { path, index, at } => {
+                Ok(panes(doc).drag(workspace, (&path, index, at)))
+            }
+            Command::ClosePane(address) => {
+                if let Some(done) = panes(doc).close(workspace, active, &address) {
+                    return Ok(done);
+                }
+                // The last pane: Close Tab.
+                let Some(tab) = workspace.tabs.get(workspace.active) else {
+                    return Ok(Done::Nothing);
+                };
+                let id = tab.id.clone();
+                panes::close_tab(backend, workspace, active, (id.as_str(), size, column))
+            }
+            _ => Ok(Done::Nothing),
+        }
+    }
+}
+
+/// What the status line says before the host's reason.
+fn refused(command: &Command) -> &'static str {
+    match command {
+        Command::NewTab => "Could not open a Herdr 2 tab",
+        Command::SelectTab(_) => "Could not show the Herdr 2 tab",
+        Command::SelectDocSpace(_) => "Could not show the Herdr 2 space",
+        Command::FocusAddress(_) | Command::Focus(_) => "Could not show the Herdr 2 pane",
+        Command::Split | Command::SplitInDirection(_) => "Could not split the Herdr 2 pane",
+        Command::CloseTab(_) => "Could not close Herdr 2 tab",
+        Command::ClosePane(_) => "Could not close Herdr 2 pane",
+        _ => "Could not change the Herdr 2 layout",
+    }
+}
