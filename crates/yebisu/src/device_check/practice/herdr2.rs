@@ -744,9 +744,13 @@ impl Daemon for Herdr2 {
                     self.hang_up();
                 }
             }
-            // `Practice::act` refuses the two a herdr-core cannot do.
+            // `practice::unable` refuses what a herdr-core cannot do.
             Act::FocusPane { .. }
             | Act::Popup { .. }
+            | Act::Arrange { .. }
+            | Act::Fault { .. }
+            | Act::Agent { .. }
+            | Act::Run { .. }
             | Act::Set { .. }
             | Act::CopyText { .. }
             | Act::CopyImage { .. }

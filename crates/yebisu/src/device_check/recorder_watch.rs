@@ -185,6 +185,8 @@ fn contact(phase: GpuiPhase, at: Point<Pixels>, window: &Window) {
             }
             TouchPhase::Began => state.contact.moved = Some(tap::now()),
             TouchPhase::Ended | TouchPhase::Cancelled => state.contact = Contact::default(),
+            // Not recorded yet, and no contact.
+            TouchPhase::Hover => return,
         }
         state.touch(phase, pointer, at);
     });
@@ -215,6 +217,9 @@ impl super::State {
             pointer,
             x: f32::from(at.x) * self.scale,
             y: f32::from(at.y) * self.scale,
+            button: None,
+            cell: None,
+            on: None,
         });
     }
 }

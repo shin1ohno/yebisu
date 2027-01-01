@@ -66,6 +66,19 @@ pub(super) fn kind(host: &str) -> Result<HerdrKind> {
     }
 }
 
+/// Why this build cannot do `act`, whatever the app's state. The vocabulary of
+/// the catalog may be ahead of the app; such an act must never be skipped, or
+/// what was seen would be right for the wrong reason.
+pub(super) fn unable(act: &Act) -> Option<Error> {
+    let what = match act {
+        Act::Run { command, .. } => format!("no command {command} by itself yet"),
+        Act::CopyImage { noise: true, .. } => "no image of noise yet".to_owned(),
+        Act::CopyImage { text: Some(_), .. } => "no text beside an image yet".to_owned(),
+        host => return practice::unable(host).map(Error::from),
+    };
+    Some(Error::DeviceCheck(what))
+}
+
 /// Does `act`, or says why it cannot. An act of a practice host that came
 /// back here is one the host does not know.
 pub(super) fn perform(
@@ -74,8 +87,11 @@ pub(super) fn perform(
     turn: &Turn,
     cx: &mut Context<Smoke>,
 ) -> Result<Option<Copying>> {
+    if let Some(error) = unable(act) {
+        return Err(error);
+    }
     match act {
-        Act::Open { host } => open(app, host, cx)?,
+        Act::Open { host, .. } => open(app, host, cx)?,
         Act::Set { option, value } => {
             let mut values = app.settings_values();
             set(&mut values, option, value)?;
@@ -88,7 +104,7 @@ pub(super) fn perform(
             super::recorder::shows(text);
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         }
-        Act::CopyImage { width, height } => {
+        Act::CopyImage { width, height, .. } => {
             return copy_image(*width, *height, turn.clone(), cx).map(Some);
         }
         Act::Auto { name } => super::auto::start(app, name, turn, cx)?,
@@ -366,4 +382,4 @@ pub(super) fn encode(width: u32, height: u32) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 #[path = "acts_tests.rs"]
-mod tests;
+pub(super) mod tests;

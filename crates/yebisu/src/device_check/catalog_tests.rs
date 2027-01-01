@@ -3,9 +3,152 @@
 use super::{acts, auto};
 use crate::settings::Values;
 use yebisu_check::{
-    catalog::{Act, Catalog, Gesture},
+    catalog::{Act, Catalog, Claim, Gesture},
     checks::Check,
 };
+
+/// What the recorder does not write yet, by the names of patterns, facts and
+/// checks. "It never happened" would be true of each.
+const NOT_RECORDED: &[&str] = &[
+    // keep-sorted start
+    "cell",
+    "client",
+    "connection",
+    "drawn",
+    "frame",
+    "full_screen",
+    "host_size",
+    "language",
+    "log",
+    "opened",
+    "painted_as_marked",
+    "pasteboard_read",
+    "picture",
+    "placed",
+    "responder",
+    "scrolled",
+    "scrolls",
+    "selects",
+    // keep-sorted end
+];
+
+/// Arguments about fields that the recorder leaves empty: an event without them
+/// fits none, and "never by an old client" would be true of every app.
+const EMPTY_FIELDS: &[&str] = &[
+    // keep-sorted start
+    "args",
+    "button",
+    "bytes",
+    "characters",
+    "ended",
+    "ended_on",
+    "language",
+    "link",
+    "over",
+    "own",
+    "picked",
+    "responder",
+    "retired",
+    "shape",
+    "usage",
+    "via",
+    // keep-sorted end
+];
+
+/// Groups of screen facts that nobody writes yet.
+const EMPTY_GROUPS: &[&str] = &[
+    // keep-sorted start
+    "find.", "form.", "layout.", "mode.", "rename.", "search.",
+    // keep-sorted end
+];
+
+/// What an object of a check asks for by its arguments that nobody records.
+fn arguments(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    use serde_json::Value;
+    let named = |name: &str| parts.get(name).and_then(Value::as_str).unwrap_or_default();
+    let mut found: Vec<String> = Vec::new();
+    for (name, part) in parts {
+        let given = match part {
+            Value::Null => false,
+            Value::Object(part) => !part.is_empty(),
+            _ => true,
+        };
+        let empty = match name.as_str() {
+            // Where marked text begins; elsewhere `at` is a pane.
+            "at" => part.is_number(),
+            // A touch on the terminal is known by its place alone.
+            "on" => named("is") == "touched" && part != "terminal",
+            "field" => named("check") == "candidate_on_clause",
+            "range" => part == "empty",
+            name => EMPTY_FIELDS.contains(&name),
+        };
+        if given && empty {
+            found.push(name.clone());
+        }
+    }
+    let between = |end: &str| parts.get(end).is_some_and(|end| end["is"] == "lifecycle");
+    if named("is") == "lasted" && between("from") && between("to") {
+        found.push("the wall clock".into());
+    }
+    let key = match named("is") {
+        "screen" => named("key"),
+        _ => named("screen"),
+    };
+    if EMPTY_GROUPS.iter().any(|group| key.starts_with(group)) {
+        found.push(key.to_owned());
+    }
+    found
+}
+
+/// What of a claim reads something the recorder does not write.
+fn unrecorded(claim: &Claim) -> Vec<String> {
+    fn names(value: &serde_json::Value, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(parts) => {
+                let asked = arguments(parts);
+                found.extend(asked.into_iter().map(|name| format!("{name}, asked for")));
+                for (name, part) in parts {
+                    match (name.as_str(), part.as_str()) {
+                        ("is" | "check" | "fact" | "same_as", Some(named)) => {
+                            found.push(named.to_owned());
+                        }
+                        ("fact" | "same_as", None) => {
+                            let named = part.as_object().and_then(|fact| fact.keys().next());
+                            found.extend(named.cloned());
+                        }
+                        _ => {}
+                    }
+                    names(part, found);
+                }
+            }
+            serde_json::Value::Array(parts) => parts.iter().for_each(|part| names(part, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for check in claim.only_if.iter().chain(&claim.checks) {
+        names(&serde_json::json!(check), &mut found);
+    }
+    found.retain(|name| name.ends_with(", asked for") || NOT_RECORDED.contains(&name.as_str()));
+    found.sort();
+    found.dedup();
+    let named = found.into_iter();
+    named
+        .map(|name| format!("nobody records {name} yet"))
+        .collect()
+}
+
+/// The gesture `{"id":"g",...}` with these acts before it.
+fn with_acts(acts: &str) -> Vec<String> {
+    let text = format!(
+        r#"{{"id": "m", "stages": [{{"id": "s", "title": "s", "setup": []}}], "gestures": [
+         {{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5, "prepare": [{acts}],
+          "claims": [{{"items": ["m/1"], "say": "x", "source": "auto",
+                      "checks": [{{"check": "seen", "what": {{"is": "any_input"}},
+                                  "times": {{"at_least": 1}}}}]}}]}}]}}"#
+    );
+    mistakes(&Catalog::parse(&text).unwrap_or_else(|error| panic!("{error}")))
+}
 
 /// Everything the app would refuse, one line each.
 fn mistakes(catalog: &Catalog) -> Vec<String> {
@@ -26,12 +169,13 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let mut run: Vec<&str> = Vec::new();
     for (act, first) in first.chain(cued) {
+        found.extend(acts::unable(act).map(|error| error.to_string()));
         match act {
             Act::Set { option, value } => {
                 let refused = acts::set(&mut Values::default(), option, value).err();
                 found.extend(refused.map(|error| error.to_string()));
             }
-            Act::Open { host } => found.extend(acts::kind(host).err().map(|e| e.to_string())),
+            Act::Open { host, .. } => found.extend(acts::kind(host).err().map(|e| e.to_string())),
             Act::Auto { name } => {
                 run.push(name);
                 found.extend(auto::misnamed(name, first));
@@ -39,7 +183,10 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
             _ => {}
         }
     }
-    for check in gesture.claims.iter().flat_map(|claim| &claim.checks) {
+    for claim in &gesture.claims {
+        found.extend(unrecorded(claim));
+    }
+    for check in gesture.claims.iter().flat_map(Claim::every_check) {
         if let Check::Auto { name } = check
             && !run.contains(&name.as_str())
         {
@@ -80,4 +227,102 @@ fn every_kind_of_mistake_is_found() {
     for (line, says) in found.iter().zip(says) {
         assert!(line.contains(says), "{line}");
     }
+}
+
+/// The vocabulary is ahead of the app: each act it has no hands for yet is
+/// named here, and refused when it is asked for (`acts_tests`).
+#[test]
+fn an_act_the_app_cannot_do_yet_is_named() {
+    for (act, says) in acts::tests::NOT_YET {
+        let found = with_acts(act);
+        assert_eq!(found.len(), 1, "{act}: {found:?}");
+        assert!(found[0].contains(says), "{act}: {found:?}");
+    }
+    assert_eq!(
+        with_acts(r#"{"do": "copy_image", "width": 6, "height": 4}, {"do": "open", "host": "h2"}"#),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_claim_about_what_nobody_records_yet_is_named() {
+    let of = |check: serde_json::Value| {
+        let claim = serde_json::json!({"items": ["m/1"], "say": "x", "source": "hand",
+            "checks": [check]});
+        let claim: Claim = serde_json::from_value(claim).unwrap_or_else(|error| panic!("{error}"));
+        unrecorded(&claim)
+    };
+    let given = serde_json::json!({"is": "rotated"});
+    for (check, says) in [
+        (
+            serde_json::json!({"check": "never", "what": {"is": "drawn", "part": "x"}, "given": given}),
+            "drawn",
+        ),
+        (
+            serde_json::json!({"check": "kept", "fact": "frame", "across": given}),
+            "frame",
+        ),
+        (
+            serde_json::json!({"check": "changed", "fact": {"drawn": "x"}, "across": given}),
+            "drawn",
+        ),
+        (
+            serde_json::json!({"check": "during", "from": given, "checks": [
+                {"check": "scrolls", "how": "caught"}]}),
+            "scrolls",
+        ),
+        (
+            serde_json::json!({"check": "never", "given": given, "what": {"is": "after",
+                "first": given, "then": {"is": "log", "code": "connecting"}}}),
+            "log",
+        ),
+        (
+            serde_json::json!({"check": "never", "given": given,
+                "what": {"is": "marked", "retired": true}}),
+            "retired, asked for",
+        ),
+        (
+            serde_json::json!({"check": "never", "given": given,
+                "what": {"is": "touched", "on": "edit_bar"}}),
+            "on, asked for",
+        ),
+        (
+            serde_json::json!({"check": "never", "given": given,
+                "what": {"is": "screen", "key": "mode.input_paused", "value": true}}),
+            "mode.input_paused, asked for",
+        ),
+        (
+            serde_json::json!({"check": "kept", "fact": {"screen": "layout.panes"}, "across": given}),
+            "layout.panes, asked for",
+        ),
+        (
+            serde_json::json!({"check": "never", "given": given, "what": {"is": "lasted",
+                "from": {"is": "lifecycle", "phase": "background"},
+                "to": {"is": "lifecycle", "phase": "active"}, "at_least": 20000}}),
+            "the wall clock, asked for",
+        ),
+        (
+            serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1", "over": "new"}),
+            "over, asked for",
+        ),
+        (
+            serde_json::json!({"check": "candidate_on_clause", "range": "empty"}),
+            "range, asked for",
+        ),
+    ] {
+        assert_eq!(of(check), [format!("nobody records {says} yet")]);
+    }
+    // These need nothing of it.
+    for check in [
+        serde_json::json!({"check": "never", "given": given, "what": {"is": "marked", "field": "terminal"}}),
+        serde_json::json!({"check": "never", "given": given, "what": {"is": "touched", "on": "terminal"}}),
+        serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1"}),
+        serde_json::json!({"check": "kept", "fact": {"screen": "selecting"}, "across": given}),
+        serde_json::json!({"check": "candidate_on_clause", "after": given}),
+    ] {
+        assert_eq!(of(check), Vec::<String>::new());
+    }
+    // The app's own check of that name reads the file itself.
+    let own = serde_json::json!({"check": "auto", "name": "log"});
+    assert_eq!(of(own), Vec::<String>::new());
 }

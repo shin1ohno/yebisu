@@ -78,6 +78,9 @@ impl State {
                 text,
                 composing,
                 accepted: kept,
+                client: None,
+                retired: false,
+                via: None,
             },
         );
     }
@@ -144,6 +147,9 @@ pub(crate) fn typed(input: &Input) {
                     text,
                     selected: Some(clause),
                     accepted: true,
+                    at: None,
+                    client: None,
+                    retired: false,
                 },
             ),
             // The input method took its marked text back.
@@ -155,6 +161,9 @@ pub(crate) fn typed(input: &Input) {
                     text: String::new(),
                     selected: None,
                     accepted: true,
+                    at: None,
+                    client: None,
+                    retired: false,
                 },
             ),
             marked => {
@@ -201,6 +210,9 @@ pub(crate) fn marked(input: &Input) {
                 text: edit.text.clone(),
                 selected,
                 accepted,
+                at: None,
+                client: None,
+                retired: false,
             },
         );
     });

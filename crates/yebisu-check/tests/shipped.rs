@@ -8,7 +8,7 @@ use support::{Tape, tape};
 use yebisu_check::{
     catalog::{Act, Catalog, Gesture, Source},
     checks::{Check, Seen, Verdict},
-    event::{Event, KeyPhase, Outcome, Received, Rect},
+    event::{Event, KeyPhase, Outcome, Received, Rect, TouchPhase},
     result::{Status, items},
     session::{Session, Standing},
 };
@@ -132,6 +132,9 @@ fn good(id: &str) -> Tape {
                     offered: shifted(4, 8),
                     painted: Some(shifted(4, 8)),
                     area: support::AREA,
+                    asked_by: yebisu_check::event::Asker::Uikit,
+                    field: None,
+                    shape: None,
                 })
                 .wait(1500)
                 .confirm("右端まで長い文を変換してみる")
@@ -144,17 +147,21 @@ fn good(id: &str) -> Tape {
 
 /// The claims' verdicts once every wait is over.
 fn verdicts(gesture: &Gesture, tape: &Tape) -> Vec<Verdict> {
-    let catalog = Catalog {
-        id: "one".into(),
-        stages: Vec::new(),
-        gestures: vec![gesture.clone()],
-    };
-    let mut session = Session::new(catalog, 0);
+    let mut session = Session::new(alone(gesture), 0);
     for event in tape.events.iter().filter(|e| !is_gesture(&e.event)) {
         session.push(event.event.clone(), event.ms);
     }
     session.due(tape.events.last().map_or(0, |event| event.ms) + 5000);
     session.progress().into_iter().map(|c| c.verdict).collect()
+}
+
+/// A catalog with this gesture only.
+fn alone(gesture: &Gesture) -> Catalog {
+    Catalog {
+        id: "one".into(),
+        stages: Vec::new(),
+        gestures: vec![gesture.clone()],
+    }
 }
 
 fn is_gesture(event: &Event) -> bool {
@@ -218,7 +225,7 @@ fn no_wrong_receipt_lets_a_gesture_pass() {
     for gesture in &shipped().gestures {
         let good = good(&gesture.id);
         for (index, event) in good.events.iter().enumerate() {
-            let Event::Received { at, what } = &event.event else {
+            let Event::Received { at, what, .. } = &event.event else {
                 continue;
             };
             let mut broken: Vec<(&str, Tape)> = Vec::new();
@@ -235,6 +242,8 @@ fn no_wrong_receipt_lets_a_gesture_pass() {
             elsewhere.events[index].event = Event::Received {
                 at: support::at("h1/p3"),
                 what: what.clone(),
+                bytes: None,
+                link: None,
             };
             broken.push(("in another pane", elsewhere));
             if let Received::Text(text) = what {
@@ -243,6 +252,8 @@ fn no_wrong_receipt_lets_a_gesture_pass() {
                 changed.events[index].event = Event::Received {
                     at: at.clone(),
                     what: Received::Text(less),
+                    bytes: None,
+                    link: None,
                 };
                 broken.push(("without its first character", changed));
             }
@@ -313,6 +324,8 @@ fn no_input_too_much_lets_a_gesture_pass() {
                 added.event = Event::Received {
                     at: pane.clone(),
                     what: what.clone(),
+                    bytes: None,
+                    link: None,
                 };
                 tape.events.insert(index + 1, added);
                 assert!(
@@ -677,6 +690,99 @@ fn the_catalog_keeps_its_promises() {
     }
 }
 
+/// An app that takes nothing, or sends nothing, fails every gesture of the hand:
+/// it must not end as something nobody saw.
+#[test]
+fn an_app_that_does_nothing_fails_every_gesture() {
+    let gestures = shipped().gestures;
+    let hand = |gesture: &&Gesture| gesture.claims.iter().any(|c| c.source != Source::Auto);
+    for gesture in gestures.iter().filter(hand) {
+        let silent = good(&gesture.id).without(|event| matches!(event, Event::Received { .. }));
+        let mut refusing = silent.clone();
+        for event in &mut refusing.events {
+            if let Event::Mark { accepted, .. } | Event::Commit { accepted, .. } = &mut event.event
+            {
+                *accepted = false;
+            }
+        }
+        let mut dead = refusing
+            .clone()
+            .without(|event| matches!(event, Event::Candidate { .. } | Event::Discard { .. }));
+        for event in &mut dead.events {
+            if let Event::Key { outcome, .. } = &mut event.event {
+                *outcome = Outcome::Swallowed;
+            }
+        }
+        for (how, tape) in [("silent", silent), ("refusing", refusing), ("dead", dead)] {
+            let verdicts = verdicts(gesture, &tape);
+            assert!(
+                verdicts.iter().any(|v| matches!(v, Verdict::Fail { .. })),
+                "{}, {how}: {verdicts:#?}",
+                gesture.id
+            );
+        }
+    }
+}
+
+/// The hand stops to read before each thing it does, for longer than yebisu has
+/// for its own part. That is no fault of yebisu, at no moment.
+#[test]
+fn a_hand_that_stops_to_read_fails_nothing() {
+    let mut stopped = 0;
+    for gesture in &shipped().gestures {
+        let good = good(&gesture.id).events;
+        let mut held = false;
+        let starts = good.iter().map(|event| match &event.event {
+            Event::Key { phase, .. } => {
+                let starts = !held && *phase == KeyPhase::Down;
+                held = *phase != KeyPhase::Up;
+                starts
+            }
+            Event::Mark { .. }
+            | Event::Commit { .. }
+            | Event::Geometry { .. }
+            | Event::Answer { .. } => !held,
+            Event::Touch { phase, .. } => *phase == TouchPhase::Began,
+            _ => false,
+        });
+        let starts: Vec<usize> = starts
+            .enumerate()
+            .filter_map(|(index, starts)| starts.then_some(index))
+            .collect();
+        for stop in starts {
+            let mut session = Session::new(alone(gesture), 0);
+            let pause = gesture.settle_ms + 1000;
+            for (index, event) in good.iter().enumerate() {
+                if is_gesture(&event.event) {
+                    continue;
+                }
+                let late = if index >= stop { pause } else { 0 };
+                if index == stop {
+                    session.due(event.ms + pause - 1);
+                }
+                let verdicts = |session: &Session| format!("{:#?}", session.progress());
+                assert!(
+                    session.standing() != Standing::Failed,
+                    "{} before event {index}, stopped before {stop}: {}",
+                    gesture.id,
+                    verdicts(&session)
+                );
+                session.push(event.event.clone(), event.ms + late);
+            }
+            session.due(session.ms() + 5000);
+            assert_eq!(
+                session.standing(),
+                Standing::Settled,
+                "{} stopped before event {stop}: {:#?}",
+                gesture.id,
+                session.progress()
+            );
+            stopped += 1;
+        }
+    }
+    assert!(stopped > 100, "only {stopped} pauses");
+}
+
 /// On a Japanese keyboard Option and the `¥` key type the backslash.
 #[test]
 fn a_japanese_keyboard_settles_the_first_line_too() {
@@ -723,6 +829,8 @@ fn a_late_return_in_the_new_pane_fails_only_the_step_that_forbids_it() {
             chord: "enter".into(),
             phase: KeyPhase::Down,
         },
+        bytes: None,
+        link: None,
     };
     tape.events.insert(index + 1, arrived);
     let catalog = shipped();

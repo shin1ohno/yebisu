@@ -21,6 +21,8 @@ fn typed() -> Event {
             pane: "p1".into(),
         },
         what: Received::Text("x".into()),
+        bytes: None,
+        link: None,
     }
 }
 
@@ -70,6 +72,8 @@ fn received(what: Received) -> Event {
             pane: "p1".into(),
         },
         what,
+        bytes: None,
+        link: None,
     }
 }
 

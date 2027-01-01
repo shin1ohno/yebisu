@@ -455,6 +455,9 @@ fn marked(text: &str) {
         text: text.into(),
         selected: None,
         accepted: true,
+        at: None,
+        client: None,
+        retired: false,
     });
 }
 
@@ -609,6 +612,8 @@ fn the_owners_turn_waits_for_the_picture_on_the_pasteboard(cx: &mut TestAppConte
         gesture.prepare = vec![Act::CopyImage {
             width: 6,
             height: 4,
+            noise: false,
+            text: None,
         }];
     }
     let (view, cx) = bench.launch(catalog, cx);
@@ -710,6 +715,8 @@ fn a_last_key_that_never_arrives_is_a_failure(cx: &mut TestAppContext) {
                 chord: "a".into(),
                 origin: Origin::Hardware,
                 outcome: Outcome::Terminal,
+                characters: None,
+                usage: None,
             });
         }
     };

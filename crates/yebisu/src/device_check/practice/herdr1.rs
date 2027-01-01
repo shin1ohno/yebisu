@@ -682,7 +682,15 @@ impl Daemon for Herdr1 {
                 self.start_programs();
                 return self.publish();
             }
-            Act::Set { .. } | Act::CopyText { .. } | Act::CopyImage { .. } | Act::Auto { .. } => {}
+            // The app's own, and what `practice::unable` refuses.
+            Act::Set { .. }
+            | Act::CopyText { .. }
+            | Act::CopyImage { .. }
+            | Act::Auto { .. }
+            | Act::Run { .. }
+            | Act::Arrange { .. }
+            | Act::Fault { .. }
+            | Act::Agent { .. } => {}
         }
         self.dirty = true;
     }

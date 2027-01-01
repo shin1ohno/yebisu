@@ -109,6 +109,7 @@ fn result(gesture: &str, attempt: u32, item: &str, status: Status) -> ClaimResul
         at: Vec::new(),
         events: (0, 0),
         ms: 0,
+        notes: Vec::new(),
     }
 }
 

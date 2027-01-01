@@ -318,6 +318,8 @@ pub(crate) fn key(phase: KeyPhase, chord: &str, outcome: Outcome) -> Event {
         chord: chord.into(),
         origin: Origin::Synthetic,
         outcome,
+        characters: None,
+        usage: None,
     }
 }
 
@@ -327,6 +329,9 @@ pub(crate) fn mark(text: &str, clause: (usize, usize), accepted: bool) -> Event 
         text: text.into(),
         selected: Some(clause),
         accepted,
+        at: None,
+        client: None,
+        retired: false,
     }
 }
 
@@ -336,6 +341,9 @@ pub(crate) fn commit(text: &str, composing: bool, accepted: bool) -> Event {
         text: text.into(),
         composing,
         accepted,
+        client: None,
+        retired: false,
+        via: None,
     }
 }
 

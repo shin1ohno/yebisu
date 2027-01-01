@@ -121,7 +121,7 @@ impl Practice {
     /// Has a host do `act` and returns at once; the host records it as it
     /// takes effect. `false` for an act that is the app's own, or also its own.
     pub(crate) fn act(&self, act: &Act) -> crate::Result<bool> {
-        let (Act::Open { host }
+        let (Act::Open { host, .. }
         | Act::Shell { host, .. }
         | Act::Indent { host, .. }
         | Act::Print { host, .. }
@@ -133,17 +133,15 @@ impl Practice {
         | Act::Restore { host }
         | Act::Restart { host }
         | Act::Incompatible { host, .. }
-        | Act::ReportKeys { host, .. }) = act
+        | Act::ReportKeys { host, .. }
+        | Act::Arrange { host, .. }
+        | Act::Fault { host, .. }
+        | Act::Agent { host, .. }) = act
         else {
             return Ok(false);
         };
-        if HERDR2.contains(&host.as_str()) {
-            // The app itself owns the focus and the panes of a Herdr 2 host.
-            match act {
-                Act::FocusPane { .. } => return Err(Error::Unsupported("pane focus").into()),
-                Act::Popup { .. } => return Err(Error::Unsupported("popup").into()),
-                _ => {}
-            }
+        if let Some(error) = unable(act) {
+            return Err(error.into());
         }
         let known = self.0.get(host.as_str());
         let known = known.ok_or_else(|| Error::Unknown(host.clone()))?;
@@ -161,6 +159,25 @@ impl Practice {
         host.dial()?
             .ok_or_else(|| Error::Unreachable(name.to_owned()))
     }
+}
+
+/// Why the host of `act` cannot do it, if it cannot. Such an act ends the
+/// attempt as one that could not be arranged, and `catalog_tests` names it.
+pub(super) fn unable(act: &Act) -> Option<Error> {
+    let what = match act {
+        // The app itself owns the focus and the panes of a Herdr 2 host.
+        Act::FocusPane { host, .. } if HERDR2.contains(&host.as_str()) => "pane focus",
+        Act::Popup { host, .. } if HERDR2.contains(&host.as_str()) => "popup",
+        // In the catalog's vocabulary, but not built yet.
+        Act::Arrange { .. } => "arrange",
+        Act::Fault { .. } => "fault",
+        Act::Agent { .. } => "agent",
+        Act::Open {
+            prefix: Some(_), ..
+        } => "a prefix of its own",
+        _ => return None,
+    };
+    Some(Error::Unsupported(what))
 }
 
 /// Connects the production Herdr 1 client to a running practice host. Waits

@@ -354,6 +354,9 @@ fn the_card_leaves_the_place_of_a_composition_in_another_field(cx: &mut TestAppC
         offered: under,
         painted: None,
         area: under,
+        asked_by: yebisu_check::event::Asker::Uikit,
+        field: None,
+        shape: None,
     });
     let (moved, _) = card_and_row(&view, cx);
     let row = Bounds::new(
@@ -366,6 +369,9 @@ fn the_card_leaves_the_place_of_a_composition_in_another_field(cx: &mut TestAppC
         text: "日".into(),
         composing: true,
         accepted: true,
+        client: None,
+        retired: false,
+        via: None,
     });
     draw(&view, cx);
     view.update(cx, |this, _| {
@@ -391,6 +397,9 @@ fn the_card_leaves_marked_text_that_moved_since_uikit_asked(cx: &mut TestAppCont
             offered,
             painted: None,
             area: offered,
+            asked_by: yebisu_check::event::Asker::Uikit,
+            field: None,
+            shape: None,
         }
     });
     draw(&view, cx);
@@ -437,6 +446,9 @@ fn the_card_leaves_the_composed_place_also_under_the_app_zoom(cx: &mut TestAppCo
             offered,
             painted: None,
             area: offered,
+            asked_by: yebisu_check::event::Asker::Uikit,
+            field: None,
+            shape: None,
         }
     });
     let (moved, _) = card_and_row(&view, cx);

@@ -296,6 +296,8 @@ pub(super) fn received(text: &str) {
             pane: "p1".into(),
         },
         what: Received::Text(text.into()),
+        bytes: None,
+        link: None,
     });
 }
 
