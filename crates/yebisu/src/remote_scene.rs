@@ -27,6 +27,7 @@ mod chrome;
 pub(crate) mod command;
 #[cfg(any(target_os = "ios", test))]
 pub(crate) mod dial;
+pub(crate) mod files;
 #[cfg(feature = "gallery-list")]
 mod gallery;
 mod gradient;
@@ -34,17 +35,25 @@ mod ime;
 mod keys;
 mod kitchen;
 mod make;
+#[cfg(target_os = "ios")]
+mod native;
 #[cfg(not(feature = "gallery-list"))]
 mod no_gallery;
+mod noise;
 pub(crate) mod notice;
 mod paint;
 mod pointer;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod replay;
+mod share;
+pub(crate) mod sheet;
 mod spend;
 mod textures;
+mod viewer;
+mod voice;
 
 use crate::{
+    notifications::sound::Source,
     question::{self, Gate},
     shell::style::{color, tint},
 };
@@ -96,8 +105,18 @@ impl Around {
 pub(crate) enum SurfaceEvent {
     /// The person wants to go back.
     Close,
-    /// A notification of the host, as plain text.
+    /// A sentence of yebisu for the note, as plain text.
     Notice(String),
+    /// A notification of the host, and its tag.
+    Notify {
+        words: String,
+        tag: String,
+    },
+    NotifyEnd(String),
+    Sound(Source),
+    SoundEnd,
+    /// What the app's icon shows; 0 is nothing.
+    Badge(u32),
 }
 
 pub(crate) struct RemoteSurface {
@@ -152,6 +171,14 @@ pub(crate) struct RemoteSurface {
     notice: notice::Notice,
     /// For the questions in `notice`.
     gate: Gate,
+    files: Option<files::Open>,
+    viewer: viewer::Shelf,
+    noise: noise::Noise,
+    /// As if somebody heard what is made for VoiceOver.
+    #[cfg(test)]
+    test_listens: bool,
+    /// Folders of this host where the person chose something before.
+    pub(crate) places: files::Places,
     #[cfg(feature = "gallery-list")]
     gallery: gallery::Slot,
 }
@@ -205,6 +232,12 @@ impl RemoteSurface {
             ime: ime::Composition::default(),
             notice: notice::Notice::default(),
             gate: Gate::default(),
+            files: None,
+            viewer: viewer::Shelf::default(),
+            noise: noise::Noise::default(),
+            #[cfg(test)]
+            test_listens: false,
+            places: files::Places::default(),
             #[cfg(feature = "gallery-list")]
             gallery: gallery::Slot::default(),
         }
@@ -344,6 +377,9 @@ impl RemoteSurface {
         self.serve(pictures, window, cx);
         self.tell_sight();
         self.forget_words();
+        for event in &events {
+            self.hear_again(event, cx);
+        }
         for event in events {
             self.hear(event, window, cx);
         }
@@ -365,6 +401,9 @@ impl RemoteSurface {
         self.ask_next(window, cx);
         self.follow_front(window, cx);
         self.gallery_follows(cx);
+        self.redraw_files(cx);
+        self.follow_viewer(cx);
+        self.follow_badge(cx);
         cx.notify();
     }
 
@@ -382,7 +421,10 @@ impl RemoteSurface {
 
     /// The window's keys are the surface's now.
     pub(crate) fn take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.gallery_takes_keys(window, cx) {
+        let is_taken = self.viewer_takes_keys(window, cx)
+            || self.files_take_keys(window, cx)
+            || self.gallery_takes_keys(window, cx);
+        if is_taken {
             return;
         }
         self.focus.focus(window, cx);
@@ -394,7 +436,12 @@ impl RemoteSurface {
 
     /// Whether typed text goes to the host now.
     fn takes_text(&self) -> bool {
-        self.keys.wants_keyboard() && !self.gate.is_open() && !self.gallery_is_shown()
+        self.keys.wants_keyboard() && !self.gate.is_open() && !self.sheet_is_shown()
+    }
+
+    /// A sheet over the picture has the keys.
+    fn sheet_is_shown(&self) -> bool {
+        self.files_are_shown() || self.gallery_is_shown()
     }
 
     /// Asks for the software keyboard when it is wanted anew. It goes by itself
@@ -444,6 +491,7 @@ impl RemoteSurface {
         // no finger is left of those that were down.
         self.gate.start_over();
         self.gate.lose_press();
+        self.files_returned(cx);
         cx.notify();
     }
 
@@ -487,6 +535,8 @@ impl RemoteSurface {
         self.link = None;
         self.kitchen = kitchen::Kitchen::default();
         self.store.clear(window);
+        self.files = None;
+        self.drop_viewer(window, cx);
         self.close_gallery(window, cx);
         crate::qa_ax::report("remote", || serde_json::Value::Null);
     }
@@ -632,6 +682,7 @@ impl Render for RemoteSurface {
             .size_full()
             .overflow_scroll()
             .child(div().size_full().child(picture))
+            .children(self.render_voice(window))
             .children(self.picture_mark());
         div()
             .id("remote-window")
@@ -650,6 +701,8 @@ impl Render for RemoteSurface {
             .child(self.render_bar(cx))
             .children(self.render_key_row(window, cx))
             .children(self.render_gallery(cx))
+            .children(self.render_files(cx))
+            .children(self.render_viewer(cx))
             .children(self.render_notice(cx))
     }
 }

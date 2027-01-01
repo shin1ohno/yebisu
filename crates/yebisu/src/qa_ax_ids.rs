@@ -712,6 +712,15 @@ pub(crate) const REMOTE_KEY_ALT: &str = "qa.remote.key.alt";
 pub(crate) const REMOTE_KEY_CMD: &str = "qa.remote.key.cmd";
 pub(crate) const REMOTE_KEY_PASTE: &str = "qa.remote.key.paste";
 pub(crate) const REMOTE_KEY_KEYBOARD: &str = "qa.remote.key.keyboard";
+/// The sheet over the host's files (remote_scene/files/).
+pub(crate) const REMOTE_FILES_CANCEL: &str = "qa.remote.files.cancel";
+pub(crate) const REMOTE_FILES_CHOOSE: &str = "qa.remote.files.choose";
+pub(crate) const REMOTE_FILES_UP: &str = "qa.remote.files.up";
+/// The first row.
+pub(crate) const REMOTE_FILES_ROW: &str = "qa.remote.files.row";
+/// The sheet that shows one file of the host (remote_scene/viewer/).
+pub(crate) const REMOTE_VIEWER_CLOSE: &str = "qa.remote.viewer.close";
+pub(crate) const REMOTE_VIEWER_SHARE: &str = "qa.remote.viewer.share";
 /// The gallery over a remote window (gallery.rs), in builds that have it.
 #[cfg(feature = "gallery-list")]
 pub(crate) const GALLERY_OPEN: &str = "qa.gallery.open";

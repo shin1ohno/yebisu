@@ -2,10 +2,11 @@
 //! picture, and questions of the host. Texts of the host are shown as plain
 //! text, cut short, and named as the host's. How a question is asked and when an
 //! answer counts is one rule for all of them (`question.rs`).
-#[cfg(feature = "gallery-list")]
-pub(crate) use super::address::is_unseen;
-pub(crate) use super::address::{Address, reorders};
-use super::{RemoteSurface, SurfaceEvent, sent};
+pub(crate) use super::address::{Address, is_unseen, reorders};
+use super::{
+    RemoteSurface, SurfaceEvent, files, sent,
+    viewer::{Part, is_place},
+};
 use crate::{
     question::Asks,
     shell::{
@@ -19,7 +20,7 @@ use gpui::{
 };
 use std::collections::VecDeque;
 use yebisu_scene_client::{Event, Status, Uplink};
-use yebisu_scene_wire::{ClientControl, HostControl};
+use yebisu_scene_wire::{ClientControl, HostControl, Pick};
 
 /// Questions that may wait. More are refused as if the person had said no.
 const MAX_QUESTIONS: usize = 4;
@@ -33,9 +34,23 @@ const CLOSE: &str = "Close";
 
 /// The host asks, the person answers.
 #[derive(Clone, Debug)]
-enum Question {
+pub(super) enum Question {
     OpenUrl(Address),
-    ReadClipboard { id: u32, from: Uplink },
+    ReadClipboard {
+        id: u32,
+        from: Uplink,
+    },
+    /// A file, or a folder; with `reveal` the folder that it lies in.
+    ShowPlace {
+        path: String,
+        reveal: bool,
+    },
+    /// A sheet asks this one, not a card (`files.rs`).
+    Pick {
+        id: u32,
+        pick: Pick,
+        from: Uplink,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -46,7 +61,7 @@ pub(super) struct Notice {
     /// The newest picture that had come when it said them.
     pub(super) said_over: Option<(u32, u32)>,
     /// The last words for the app's note that came while a question was there.
-    held: Option<String>,
+    held: Option<SurfaceEvent>,
 }
 
 impl Notice {
@@ -61,16 +76,35 @@ impl Notice {
         self.questions.len()
     }
 
+    /// The first question is answered.
+    pub(super) fn take_first(&mut self) -> Option<Question> {
+        self.questions.pop_front()
+    }
+
     /// Forgets questions that nobody waits for any more. True when the first one
     /// was among them.
-    fn forget_closed(&mut self) -> bool {
+    ///
+    /// A host asks for files again on every link until it is answered. So such a
+    /// question outlives its link, until the next one shows that it does not come
+    /// again (`is_live`).
+    fn forget_closed(&mut self, is_live: bool) -> bool {
         let waits = |question: &Question| match question {
             Question::ReadClipboard { from, .. } => from.is_open(),
-            Question::OpenUrl(_) => true,
+            Question::Pick { from, .. } => from.is_open() || !is_live,
+            Question::OpenUrl(_) | Question::ShowPlace { .. } => true,
         };
         let is_gone = self.questions.front().is_some_and(|first| !waits(first));
         self.questions.retain(waits);
         is_gone
+    }
+
+    /// Whether this is asked already.
+    fn has_pick(&self, new: u32, over: &Uplink) -> bool {
+        let is_it = |question: &Question| match question {
+            Question::Pick { id, from, .. } => *id == new && from.connection() == over.connection(),
+            _ => false,
+        };
+        self.questions.iter().any(is_it)
     }
 
     fn ask(&mut self, question: Question) -> Result<(), Question> {
@@ -127,7 +161,7 @@ impl RemoteSurface {
     /// Gives the app's note these words, once no question is there that the note
     /// would cover. It shows only the last ones.
     pub(super) fn note(&mut self, words: String, cx: &mut Context<Self>) {
-        self.notice.held = Some(words);
+        self.notice.held = Some(SurfaceEvent::Notice(words));
         self.release_note(cx);
     }
 
@@ -135,9 +169,33 @@ impl RemoteSurface {
     pub(super) fn release_note(&mut self, cx: &mut Context<Self>) {
         if !self.notice.asks()
             && !self.gallery_asks(cx)
-            && let Some(words) = self.notice.held.take()
+            && let Some(note) = self.notice.held.take()
         {
-            cx.emit(SurfaceEvent::Notice(words));
+            cx.emit(note);
+        }
+    }
+
+    /// A question that waits already, asked again over another connection.
+    pub(super) fn hear_again(&mut self, event: &Event, cx: &mut Context<Self>) {
+        let HostControl::Pick { id, pick } = &event.control else {
+            return;
+        };
+        for (at, question) in self.notice.questions.iter_mut().enumerate() {
+            if let Question::Pick {
+                id: known,
+                pick: same,
+                from,
+            } = question
+                && *known == *id
+                && *same == *pick
+                && !from.is_open()
+            {
+                *from = event.from.clone();
+                if at == 0 {
+                    self.follow_files(*id, &event.from, cx);
+                }
+                return;
+            }
         }
     }
 
@@ -156,15 +214,57 @@ impl RemoteSurface {
                 self.notice.said_over = self.newest;
                 return;
             }
+            HostControl::Content {
+                id,
+                offset,
+                total,
+                data,
+                error,
+            } => {
+                let (data, error) = (&data, &error);
+                let part = Part {
+                    offset,
+                    total,
+                    data,
+                    error,
+                };
+                self.hear_content(id, &part, window, cx);
+                return;
+            }
+            HostControl::ClipboardFile { path, .. } => {
+                self.take_clip(path, event.from, cx);
+                return;
+            }
             HostControl::ClipboardWrite { text } => {
+                self.forget_clip();
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                 return;
             }
-            HostControl::Notify { title, body, .. } => {
+            HostControl::Sound { name } => {
+                self.hear_sound(name, event.from, cx);
+                return;
+            }
+            HostControl::SoundEnd { name } => {
+                self.end_sound(&name, cx);
+                return;
+            }
+            HostControl::Badge { text } => {
+                self.hear_badge(&text, &event.from, cx);
+                return;
+            }
+            HostControl::NotifyEnd { tag } => {
+                let is_it = |note: &mut SurfaceEvent| matches!(note, SurfaceEvent::Notify { tag: held, .. } if *held == tag);
+                if self.notice.held.take_if(is_it).is_none() {
+                    cx.emit(SurfaceEvent::NotifyEnd(tag));
+                }
+                return;
+            }
+            HostControl::Notify { tag, title, body } => {
                 let words = [shortened(&title), shortened(&body)];
                 let words: Vec<_> = words.into_iter().filter(|text| !text.is_empty()).collect();
                 let words = said_by(&self.host, &words.join(": "));
-                self.note(words, cx);
+                self.notice.held = Some(SurfaceEvent::Notify { words, tag });
+                self.release_note(cx);
                 return;
             }
             HostControl::OpenUrl { url } => {
@@ -179,18 +279,27 @@ impl RemoteSurface {
                 };
                 self.notice.ask(Question::OpenUrl(address))
             }
+            HostControl::OpenFile { path, reveal } => {
+                if !is_place(&path) {
+                    let words = format!("{} wanted to show a file without a place.", self.host);
+                    self.note(words, cx);
+                    return;
+                }
+                self.notice.ask(Question::ShowPlace { path, reveal })
+            }
             HostControl::ClipboardRead { id } => self.notice.ask(Question::ReadClipboard {
                 id,
                 from: event.from,
             }),
-            HostControl::Pick { id, .. } => {
-                // It would wait for ever otherwise.
-                sent(event.from.send(ClientControl::Picked { id, paths: None }));
-                let words = format!(
-                    "{} asked for a file. yebisu cannot choose files there yet.",
-                    self.host
-                );
-                self.note(words, cx);
+            HostControl::Pick { id, pick } => {
+                if self.notice.has_pick(id, &event.from) {
+                    return;
+                }
+                let from = event.from;
+                self.notice.ask(Question::Pick { id, pick, from })
+            }
+            HostControl::Folder { id, page } => {
+                self.hear_folder(id, page, cx);
                 return;
             }
             // Nothing to show for them yet (docs/remote-scene.md).
@@ -206,11 +315,20 @@ impl RemoteSurface {
     /// screen that nobody waits for any more. While one is there the picture takes
     /// no input.
     pub(super) fn ask_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.notice.forget_closed() {
+        if self.notice.forget_closed(self.screen.is_live()) {
             self.gate.close();
+            if !self.files_are_looked_at() {
+                self.close_files(window, cx);
+            }
         }
-        if self.notice.asks() && !self.gate.is_open() && self.gate.open() {
+        // Nothing takes the person away from what they look at.
+        let can_ask = self.notice.asks() && !self.looks();
+        if can_ask && !self.gate.is_open() && self.gate.open() {
             self.let_go(cx);
+            if let Some(Question::Pick { id, pick, from }) = self.notice.questions.front() {
+                let (id, pick, from) = (*id, pick.clone(), from.clone());
+                self.choose_files(id, pick, from, window, cx);
+            }
         }
         self.cover_gallery(self.gate.is_open(), cx);
         self.release_note(cx);
@@ -220,8 +338,12 @@ impl RemoteSurface {
     /// The person pressed a button of the question, or a key.
     fn answered(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.gate.close();
-        if let Some(question) = self.notice.questions.pop_front() {
-            answer(&question, yes, cx);
+        match self.notice.take_first() {
+            Some(Question::ShowPlace { path, reveal }) if yes => {
+                self.show_place(&path, reveal, window, cx);
+            }
+            Some(question) => answer(&question, yes, cx),
+            None => {}
         }
         self.ask_next(window, cx);
         cx.notify();
@@ -284,8 +406,8 @@ impl RemoteSurface {
     pub(super) fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let question = self.notice.questions.front();
         let card = if let Some(question) = question.filter(|_| self.gate.is_open()) {
-            self.question_card(question, cx)
-        } else if self.gallery_is_shown() {
+            self.question_card(question, cx)?
+        } else if self.sheet_is_shown() {
             // The gallery says it in its own place.
             return None;
         } else {
@@ -307,9 +429,20 @@ impl RemoteSurface {
         )
     }
 
-    fn question_card(&self, question: &Question, cx: &mut Context<Self>) -> AnyElement {
+    fn question_card(&self, question: &Question, cx: &mut Context<Self>) -> Option<AnyElement> {
         let host = &self.host;
         let (words, detail, yes, no) = match question {
+            Question::Pick { .. } => return None,
+            Question::ShowPlace { path, reveal } => {
+                let is_folder = *reveal || path.ends_with('/');
+                let what = if is_folder { "a folder" } else { "a file" };
+                (
+                    format!("{host} wants to show {what}."),
+                    Some(place_lines(path)),
+                    "Show",
+                    "Cancel",
+                )
+            }
             Question::OpenUrl(address) => (
                 format!("{host} wants to open a link."),
                 Some(address_lines(address)),
@@ -329,15 +462,15 @@ impl RemoteSurface {
                 cx.listener(move |this, _, window, cx| this.press_answer(yes, window, cx)),
             )
         };
-        card("remote-question")
+        let card = card("remote-question")
             .child(div().font_weight(weight::SEMIBOLD).child(words))
             .children(detail)
             .child(
                 buttons()
                     .child(button("remote-answer-no", no, false).font_weight(weight::SEMIBOLD))
                     .child(button("remote-answer-yes", yes, true)),
-            )
-            .into_any_element()
+            );
+        Some(card.into_any_element())
     }
 
     fn trouble_card(&self, words: SharedString, again: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -369,7 +502,14 @@ impl RemoteSurface {
 fn answer(question: &Question, yes: bool, cx: &mut Context<RemoteSurface>) {
     match question {
         Question::OpenUrl(address) if yes => cx.open_url(address.whole()),
-        Question::OpenUrl(_) => {}
+        Question::OpenUrl(_) | Question::ShowPlace { .. } => {}
+        Question::Pick { id, from, .. } => {
+            // Only its sheet says yes.
+            sent(from.send(ClientControl::Picked {
+                id: *id,
+                paths: None,
+            }));
+        }
         Question::ReadClipboard { id, from } => {
             let text = yes.then(|| cx.read_from_clipboard()?.text());
             // Allowed but empty is an answer too: there is no text.
@@ -408,6 +548,28 @@ fn address_lines(address: &Address) -> AnyElement {
                 .overflow_y_scroll()
                 .text_points(text::SECONDARY)
                 .child(address.whole().to_owned()),
+        )
+        .into_any_element()
+}
+
+/// The name of a file or folder, and below it where it is.
+fn place_lines(path: &str) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(metric::INLINE_GAP))
+        .child(
+            div()
+                .id("remote-question-name")
+                .debug_selector(|| "remote-question-name".into())
+                .line_clamp(3)
+                .child(files::shown(files::last(path))),
+        )
+        .child(
+            div()
+                .text_color(rgb(color::MUTED))
+                .text_points(text::SECONDARY)
+                .child(files::short_path(path)),
         )
         .into_any_element()
 }

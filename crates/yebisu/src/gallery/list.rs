@@ -34,7 +34,9 @@ impl Gallery {
                     .flex_col()
                     .gap(px(metric::INLINE_GAP))
                     .p(px(metric::INSET))
-                    .child(self.search.clone())
+                    .child(div().relative().child(self.search.clone()).children(
+                        crate::qa_ax::mark(crate::qa_ax::ids::GALLERY_SEARCH, super::SEARCH),
+                    ))
                     .child(self.render_kinds(look, cx)),
             )
             .children(self.render_line(look, cx))

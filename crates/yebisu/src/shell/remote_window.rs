@@ -9,13 +9,14 @@
 use crate::{
     app::Smoke,
     layout::Size,
-    remote_scene::{self, Around, Dial, RemoteSurface, SurfaceEvent},
+    remote_scene::{self, Around, Dial, RemoteSurface, SurfaceEvent, files::Places},
     shell::{fit, key_band::bar::Placement},
 };
 use gpui::{
     AnyElement, AnyView, AppLifecyclePhase, Context, Entity, IntoElement, StyleRefinement,
     Styled as _, Subscription, Window,
 };
+use std::collections::HashMap;
 use yebisu_scene_client::Insets;
 
 /// The open remote window.
@@ -32,6 +33,8 @@ type Dialler = Box<dyn Fn(&str) -> Dial>;
 #[derive(Default)]
 pub(crate) struct RemoteWindowState {
     open: Option<Open>,
+    /// Folders of each host where the person chose files, until yebisu ends.
+    places: HashMap<String, Places>,
     /// The person wants none (Settings, Connection).
     pub(crate) is_off: bool,
     /// What dials instead of SSH; tests set their own.
@@ -76,6 +79,14 @@ impl Smoke {
             .map(|open| &open.surface)
     }
 
+    /// yebisu's name of the host of the open remote window.
+    fn remote_window_name(&self) -> String {
+        let open = self.shell.remote_window.open.as_ref();
+        open.map_or_else(String::new, |open| {
+            self.setup.host_name(&open.host).display().to_owned()
+        })
+    }
+
     /// Opens the windows that the saved host `host` runs, on this whole window.
     /// Another sheet or remote window open, a host no longer saved, or Settings
     /// against it, opens nothing.
@@ -111,12 +122,24 @@ impl Smoke {
         self.shell.sidebar.long_press = None;
         self.terminal.report_surface_focus(false);
         let surface = surface(cx);
+        if let Some(places) = self.shell.remote_window.places.get(host) {
+            let places = places.clone();
+            surface.update(cx, |surface, _| surface.places = places);
+        }
         let events = cx.subscribe_in(&surface, window, |this, _, event, window, cx| match event {
             SurfaceEvent::Close => this.close_remote_window(window, cx),
             SurfaceEvent::Notice(text) => {
                 this.notifications.set_status(text.clone());
                 cx.notify();
             }
+            SurfaceEvent::Notify { words, tag } => {
+                let name = this.remote_window_name();
+                this.notify_for_host(&name, words.clone(), tag.clone(), cx);
+            }
+            SurfaceEvent::NotifyEnd(tag) => this.end_notification_of_host(tag, cx),
+            SurfaceEvent::Sound(source) => this.play_for_host(source.clone()),
+            SurfaceEvent::SoundEnd => this.end_host_sound(),
+            SurfaceEvent::Badge(count) => this.show_host_badge(*count),
         });
         self.shell.remote_window.open = Some(Open {
             surface,
@@ -136,6 +159,9 @@ impl Smoke {
         };
         open.surface
             .update(cx, |surface, cx| surface.close(window, cx));
+        self.forget_host_notes();
+        let places = open.surface.read(cx).places.clone();
+        self.shell.remote_window.places.insert(open.host, places);
         crate::diagnostics::record("remote_window_closed");
         self.return_keys_to_terminal(window, cx);
         cx.notify();

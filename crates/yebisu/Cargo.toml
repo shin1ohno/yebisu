@@ -55,15 +55,22 @@ herdr-uikit.workspace = true
 # Polls herdr-uikit's NativeSearchEvents (a futures::Stream) in shell/search.rs;
 # the same version and features herdr-uikit already builds.
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
+# remote_scene/share.rs hands a block that is none to UIKit; the version that
+# herdr-uikit builds.
+block2 = "0.6.2"
+# The UIKit view of a GPUI window: remote_scene/native.rs, and the QA layer
+# (qa_ax_layer.rs, `native_view`); GPUI already builds this version.
+raw-window-handle = "0.6.2"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3", "tracing"] }
 objc2 = "0.6.4"
+# The category of the audio session (notifications/sound.rs) and the badge
+# (notification_view/remote.rs): the versions that cpal and herdr-uikit build.
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = ["AVAudioSession", "AVAudioSessionTypes", "std"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["UNUserNotificationCenter", "block2", "std"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSString", "NSDictionary", "std"] }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UICommand", "UIEditMenuInteraction", "UIMenu", "UIMenuElement", "UIPasteboard", "std"] }
 
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
-# The QA layer finds the UIWindow of the publishing GPUI window from its
-# UIKit view (qa_ax_layer.rs, `native_view`); GPUI already builds this version.
-raw-window-handle = "0.6.2"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["objc2", "std"], optional = true }
 libc = { version = "0.2", optional = true }
 

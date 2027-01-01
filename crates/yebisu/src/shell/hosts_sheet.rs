@@ -34,9 +34,7 @@ mod options_view;
 mod view;
 
 pub(crate) use connect_errors::{connect_error, saved_chain};
-pub(crate) use field_paint::FieldPaint;
-#[cfg(feature = "gallery-list")]
-pub(crate) use field_paint::Ink;
+pub(crate) use field_paint::{FieldPaint, Ink};
 
 /// Developer controls live in the Hosts sheet and only in a Simulator build.
 pub(crate) const fn developer_buttons_allowed(ios: bool, simulator: bool) -> bool {

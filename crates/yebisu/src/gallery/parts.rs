@@ -1,5 +1,4 @@
-//! Buttons, notes and rows that the parts of the gallery share. Every control is
-//! 44 points high and says what it is.
+//! Notes and rows that the parts of the gallery share.
 use super::{look::Look, words};
 use crate::{
     remote_scene::notice::Address,
@@ -11,83 +10,7 @@ use crate::{
 use gpui::{AnyElement, Div, ElementId, Role, SharedString, Stateful, div, prelude::*, px, rgb};
 use yebisu_scene_wire::GalleryFacts;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Tone {
-    /// What the person most likely wants.
-    Main,
-    Usual,
-    Danger,
-}
-
-/// A button; the caller adds what it does unless it is off.
-pub(super) fn button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    tone: Tone,
-    is_on: bool,
-    look: &Look,
-) -> Stateful<Div> {
-    let (id, label) = (id.into(), label.into());
-    let selector = id.to_string();
-    div()
-        .id(id)
-        .debug_selector(move || selector.clone())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .when(!is_on, |button| {
-            button
-                .opacity(0.5)
-                .a11y_synthetic_children(|builder| builder.parent_node().set_disabled())
-        })
-        .relative()
-        .flex_none()
-        .max_w_full()
-        .min_h(px(metric::TOUCH))
-        .min_w(px(metric::TOUCH))
-        .px(px(metric::SIDE))
-        .py(px(metric::TIGHT_GAP))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(radius::CONTROL))
-        .border_1()
-        .font_weight(weight::SEMIBOLD)
-        .map(|button| match tone {
-            Tone::Main => button
-                .bg(rgb(look.accent))
-                .border_color(rgb(look.accent))
-                .text_color(rgb(look.on_accent)),
-            Tone::Usual => button
-                .bg(rgb(look.raised))
-                .border_color(rgb(look.line))
-                .text_color(rgb(look.text)),
-            Tone::Danger => button
-                .bg(rgb(look.surface))
-                .border_color(rgb(look.red))
-                .text_color(rgb(look.red)),
-        })
-        .child(div().min_w_0().child(label))
-}
-
-/// A word that is a button, as in the headers of yebisu's sheets.
-pub(super) fn plain_button(id: &'static str, label: &'static str, look: &Look) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .role(Role::Button)
-        .aria_label(label)
-        .relative()
-        .h(px(metric::TOUCH))
-        .min_w(px(metric::TOUCH))
-        .px(px(metric::SMALL_INSET))
-        .flex()
-        .items_center()
-        .justify_center()
-        .whitespace_nowrap()
-        .font_weight(weight::SEMIBOLD)
-        .text_color(rgb(look.accent))
-        .child(label)
-}
+pub(super) use crate::remote_scene::sheet::parts::{Tone, button, header, plain_button};
 
 /// A heading as in the Settings sheet.
 pub(super) fn heading(words: impl Into<SharedString>, look: &Look) -> AnyElement {

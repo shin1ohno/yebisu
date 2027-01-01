@@ -14,15 +14,14 @@ use crate::{
     remote_scene::{Around, notice::said_by},
     shell::{
         scroll_indicator::ScrollIndicator,
-        style::{metric, radius, shadow, text, tint, weight},
+        style::{metric, text, weight},
         text_size::TextPoints as _,
     },
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, KeyDownEvent, MouseButton, Pixels, RenderImage, Rgba, Role, ScrollStrategy,
-    SharedString, Subscription, UniformListScrollHandle, Window, div, point, prelude::*, px, rgb,
-    size,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyDownEvent, RenderImage, Role, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, div, prelude::*, px, rgb,
 };
 use std::sync::Arc;
 use yebisu_scene_client::{Error, Uplink};
@@ -30,27 +29,28 @@ use yebisu_scene_wire::{ClientControl, GalleryAnswer, HostControl};
 
 mod card;
 mod list;
-mod look;
 mod model;
 mod page;
 mod parts;
 mod picture;
-mod search;
 mod shelf;
 mod words;
 
-use crate::settings_pages::sheet_layout::sheet_frame;
-use look::Look;
+use crate::remote_scene::sheet::{
+    self, Place, look,
+    look::Look,
+    search::{Kind, SearchField, Searched},
+};
 use model::{Effect, Model};
 use parts::Tone;
 use picture::Part;
-use search::{SearchField, Searched};
 use shelf::Wanted;
 
 /// Only this module has it, and every build with this module does.
 pub(crate) const MARKER: &str = "yebisu-gallery-list-is-in-this-build";
 
 const TITLE: &str = "Gallery";
+const SEARCH: &str = "Search the gallery";
 const CLOSE: &str = "Close";
 const BACK: &str = "‹ Gallery";
 const STOP_ALL: &str = "Stop All";
@@ -113,42 +113,9 @@ impl Focusable for Gallery {
     }
 }
 
-/// Where the sheet is in the window.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Place {
-    bounds: Bounds<Pixels>,
-    /// The list is beside the entry, not in its place.
-    is_wide: bool,
-    /// Room for the system's window controls at the ends of the header.
-    leading: f32,
-    trailing: f32,
-}
-
-fn place(window: &Window, around: &Around) -> Place {
-    let safe = around.safe_area;
-    let whole = window.viewport_size();
-    let width = (f32::from(whole.width) - safe.left - safe.right).max(0.0);
-    let foot = safe.bottom.max(around.keyboard);
-    let height = (f32::from(whole.height) - safe.top - foot).max(0.0);
-    let frame = sheet_frame(width, height);
-    let bounds = Bounds::new(
-        point(px(safe.left + frame.left), px(safe.top + frame.top)),
-        size(px(frame.width), px(frame.height)),
-    );
-    // The controls lie in the band at the very top.
-    let is_high = frame.top < crate::layout::SIDEBAR_HEADER_HEIGHT;
-    let past = |reach: f32| if is_high { reach - frame.left } else { 0.0 };
-    Place {
-        bounds,
-        is_wide: !frame.stacked,
-        leading: past(around.leading).max(metric::INLINE_GAP),
-        trailing: past(around.trailing).max(metric::INLINE_GAP),
-    }
-}
-
 impl Gallery {
     pub(crate) fn new(host: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(SearchField::new);
+        let search = cx.new(|cx| SearchField::new(Kind::search("gallery-search", SEARCH), cx));
         let searched = cx.subscribe_in(&search, window, |this, _, Searched(words), _, cx| {
             let filter = this.model.shelf.wanted().filter;
             this.want(
@@ -468,17 +435,7 @@ impl Gallery {
         let close = parts::plain_button("gallery-close", CLOSE, look)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(GalleryEvent::Hide)))
             .children(crate::qa_ax::mark(crate::qa_ax::ids::GALLERY_CLOSE, CLOSE));
-        div()
-            .id("gallery-header")
-            .debug_selector(|| "gallery-header".into())
-            .h(px(metric::SHEET_HEADER))
-            .flex_none()
-            .flex()
-            .items_center()
-            .pl(px(place.leading))
-            .pr(px(place.trailing))
-            .border_b_1()
-            .border_color(rgb(look.line))
+        parts::header("gallery-header", place, look)
             .child(side().children(back))
             .child(
                 div()
@@ -570,7 +527,7 @@ impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.let_go(window);
         let look = Look::of(window);
-        let place = place(window, &self.around);
+        let place = sheet::place(window, &self.around);
         let has_entry = self.model.entry.is_some();
         let list = (place.is_wide || !has_entry).then(|| {
             let list = div().h_full().min_h_0().flex().flex_col();
@@ -585,27 +542,8 @@ impl Render for Gallery {
             list.child(self.render_list(&look, cx))
         });
         let page = (place.is_wide || has_entry).then(|| self.render_page(&place, &look, cx));
-        let panel = div()
-            .id("gallery-panel")
-            .debug_selector(|| "gallery-panel".into())
-            .role(Role::Dialog)
-            .aria_label(format!("{TITLE} on {}", self.host))
-            .absolute()
-            .left(place.bounds.origin.x)
-            .top(place.bounds.origin.y)
-            .w(place.bounds.size.width)
-            .h(place.bounds.size.height)
-            .flex()
-            .flex_col()
-            .bg(rgb(look.surface))
-            .text_color(rgb(look.text))
-            .text_points(text::BASE)
-            .border_1()
-            .border_color(rgb(look.line))
-            .rounded(px(radius::SHEET))
-            .shadow(vec![shadow::SHEET.box_shadow()])
-            .overflow_hidden()
-            .occlude()
+        let title = format!("{TITLE} on {}", self.host);
+        let panel = sheet::panel("gallery-panel", title, &place, &look)
             .child(self.render_header(&place, &look, cx))
             .child(
                 div()
@@ -616,18 +554,10 @@ impl Render for Gallery {
                     .children(page),
             )
             .child(self.render_footer(&look, cx));
-        div()
-            .id(MARKER)
+        sheet::behind(MARKER)
             .debug_selector(|| "gallery".into())
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg::<Rgba>(tint::SHEET_SCRIM.into())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .on_key_up(|_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(question::ear(&cx.entity()))
             .child(panel)
             .children(self.render_card(&place, &look, window, cx))

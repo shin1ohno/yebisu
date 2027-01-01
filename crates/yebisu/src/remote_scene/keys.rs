@@ -54,8 +54,8 @@ impl RemoteSurface {
         cx: &mut Context<Self>,
     ) {
         let asks = self.gate.is_open();
-        if self.gallery_is_shown() && !asks {
-            // It is for the gallery, or typed into its search field.
+        if self.files_are_shown() || (self.gallery_is_shown() && !asks) {
+            // It is for the sheet, or typed into one of its fields.
             return;
         }
         let key = &event.keystroke;
@@ -119,7 +119,7 @@ impl RemoteSurface {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        if self.gallery_is_shown() {
+        if self.sheet_is_shown() {
             return;
         }
         let said = self.keys.set_hardware(mods(event.modifiers));

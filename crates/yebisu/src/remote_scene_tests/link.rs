@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, mpsc},
 };
 use yebisu_scene_client::{Fault, Halves, Status};
-use yebisu_scene_wire::{ClientControl, HostControl, Notes, Pick};
+use yebisu_scene_wire::{ClientControl, HostControl, Notes};
 
 /// Everything the surface asked of the app.
 fn asked(stage: &mut Stage) -> Rc<RefCell<Vec<SurfaceEvent>>> {
@@ -316,28 +316,25 @@ fn links_are_shown_first_and_only_https() -> Outcome {
 }
 
 #[test]
-fn what_yebisu_cannot_do_yet_is_answered_and_said() -> Outcome {
+fn a_notification_of_the_host_is_said_as_its_words() -> Outcome {
     let mut app = app();
     let mut stage = Stage::new(&mut app)?;
     let events = asked(&mut stage);
-    let pick = Pick {
-        files: true,
-        ..Pick::default()
-    };
-    stage.host.say(&HostControl::Pick { id: 8, pick })?;
     stage.host.say(&HostControl::Notify {
         tag: "t".to_owned(),
         title: "Build\u{7}".to_owned(),
         body: "done".to_owned(),
     })?;
     let end = std::time::Instant::now() + support::PATIENCE;
-    while events.borrow().len() < 2 && std::time::Instant::now() < end {
+    while events.borrow().is_empty() && std::time::Instant::now() < end {
         stage.cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    assert_eq!(stage.said()?, ClientControl::Picked { id: 8, paths: None });
-    let notice = SurfaceEvent::Notice("a host: Build: done".to_owned());
-    assert_eq!(events.borrow().last(), Some(&notice));
+    let notify = SurfaceEvent::Notify {
+        words: "a host: Build: done".to_owned(),
+        tag: "t".to_owned(),
+    };
+    assert_eq!(events.borrow().last(), Some(&notify));
     Ok(())
 }
 

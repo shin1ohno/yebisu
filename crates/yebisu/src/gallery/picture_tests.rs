@@ -1,5 +1,7 @@
 use super::*;
-use image::{DynamicImage, ImageFormat, Rgba};
+use crate::remote_scene::sheet::picture::MAX_SIDE;
+use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+use std::io::Cursor;
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

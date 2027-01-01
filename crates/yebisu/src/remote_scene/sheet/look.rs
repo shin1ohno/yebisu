@@ -1,29 +1,29 @@
-//! The gallery's colours. Dark is the look of yebisu's other sheets; light is for
-//! a light system appearance, which the host's window follows as well.
+//! Their colours. Dark is the look of yebisu's other sheets; light is for a light
+//! system appearance, which the host's window follows as well.
 use crate::{remote_scene::is_dark, shell::style::color};
 use gpui::{Rgba, Window, rgb};
 
 /// `0xRRGGBB`, as in `shell::style`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Look {
+pub(crate) struct Look {
     /// Behind text that is typed, and behind a picture.
-    pub(super) field: u32,
+    pub(crate) field: u32,
     /// The sheet.
-    pub(super) surface: u32,
+    pub(crate) surface: u32,
     /// What stands out from it: chips, chosen segments.
-    pub(super) raised: u32,
-    pub(super) line: u32,
-    pub(super) text: u32,
-    pub(super) muted: u32,
-    pub(super) accent: u32,
+    pub(crate) raised: u32,
+    pub(crate) line: u32,
+    pub(crate) text: u32,
+    pub(crate) muted: u32,
+    pub(crate) accent: u32,
     /// Text on the accent or on red.
-    pub(super) on_accent: u32,
-    pub(super) green: u32,
-    pub(super) yellow: u32,
-    pub(super) red: u32,
+    pub(crate) on_accent: u32,
+    pub(crate) green: u32,
+    pub(crate) yellow: u32,
+    pub(crate) red: u32,
 }
 
-pub(super) const DARK: Look = Look {
+pub(crate) const DARK: Look = Look {
     field: color::BACKGROUND,
     surface: color::SURFACE,
     raised: color::RAISED,
@@ -38,7 +38,7 @@ pub(super) const DARK: Look = Look {
     red: 0xd5838b,
 };
 
-pub(super) const LIGHT: Look = Look {
+pub(crate) const LIGHT: Look = Look {
     field: 0xffffff,
     surface: 0xf4f6f9,
     raised: 0xe5e9f0,
@@ -53,12 +53,12 @@ pub(super) const LIGHT: Look = Look {
 };
 
 impl Look {
-    pub(super) fn of(window: &Window) -> Self {
+    pub(crate) fn of(window: &Window) -> Self {
         if is_dark(window) { DARK } else { LIGHT }
     }
 
     /// The fill of a chosen row.
-    pub(super) fn chosen(&self) -> Rgba {
+    pub(crate) fn chosen(&self) -> Rgba {
         Rgba {
             a: 0.22,
             ..rgb(self.accent)

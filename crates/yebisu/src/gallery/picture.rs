@@ -1,20 +1,12 @@
 //! The picture of an entry. It is a file of the host that comes in parts; what
 //! comes is untrusted, so its size is bounded before and after it is unpacked.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use gpui::RenderImage;
-use image::{Frame, ImageReader, Limits, RgbaImage};
-use std::{io::Cursor, sync::Arc};
 use yebisu_scene_wire::ClientControl;
+
+pub(super) use crate::remote_scene::sheet::picture::{texture, unpack};
 
 /// Of the file.
 const MAX_BYTES: usize = 12 * 1024 * 1024;
-/// Of the picture, each way.
-const MAX_SIDE: u32 = 8_192;
-/// What unpacking it may take.
-const MAX_ROOM: u64 = 192 * 1024 * 1024;
-/// It is not kept larger than it can be shown.
-const SHOWN: (u32, u32) = (1_600, 1_200);
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Look {
     /// The host has none.
@@ -123,35 +115,6 @@ impl Picture {
         self.look = Look::Broken;
         self.bytes = Vec::new();
     }
-}
-
-/// Unpacks a file, not on the UI thread. Of a moving picture the first one.
-pub(super) fn unpack(bytes: &[u8]) -> Option<RgbaImage> {
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_ROOM);
-    reader.limits(limits);
-    let picture = reader.decode().ok()?;
-    let (width, height) = SHOWN;
-    let picture = if picture.width() > width || picture.height() > height {
-        picture.thumbnail(width, height)
-    } else {
-        picture
-    };
-    let mut pixels = picture.into_rgba8();
-    for pixel in pixels.pixels_mut() {
-        // GPUI's order of the colours.
-        pixel.0.swap(0, 2);
-    }
-    Some(pixels)
-}
-
-pub(super) fn texture(pixels: RgbaImage) -> Arc<RenderImage> {
-    Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
 }
 
 #[cfg(test)]

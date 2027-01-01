@@ -317,8 +317,38 @@ What it decides:
   are answered with no. `clipboard_write` goes to the iPad's clipboard, `notify` to yebisu's own notice.
 - **An `error` on a link that stays open** means that the window has stopped. The picture is dimmed and the host's words
   are shown with it until a newer picture comes. "Try Again" dials anew, which makes the host start its window again.
-- **Not yet:** choosing files. `pick` is answered with no paths, and the person is told. `open_file`, `badge`, `clipboard_file`,
-  `content` and `sound` are ignored.
+- **Choosing files.** A `pick` brings up a sheet of yebisu's own over the host's files, once no finger is down: folders
+  first, 44-point rows, a search in the folder, the folders of earlier choices, a mark for each thing that may be chosen. A
+  press on a name enters a folder or marks a file; only the button answers, once the sheet could be read, and Cancel
+  always works. Paths are made of the folder that was asked for and the name in the row; a name with a slash, `.` and `..`
+  are no rows. A letter in a name that hides, or turns the ones around it, is shown as a mark. The word that the host wants
+  on the button is shown as the host's word, not on the button. 20,000 entries of a folder are read, 1,000 chosen at most.
+  The sheet stays when the link breaks, and goes when the next link shows a picture without asking again.
+- **A note of yebisu** with words of the host waits while a question is there, and a question under any note is not read.
+- **Showing files.** `open_file` is a question first, with the name and the whole place. Then a folder opens the same sheet,
+  which answers nothing there, and asks with `browse` and the `id` 0, because no `pick` is open. A file opens in a sheet of
+  its own. What it is, is told from its first bytes, never from its name: a text (its first MiB, every letter that hides
+  shown as a mark), a PNG, JPEG, GIF or WebP up to 12 MiB, unpacked on a worker. A PDF and everything else is only handed
+  on: "Share" gives a copy, 32 MiB at most, to the system's share sheet. Nothing is run and there is no web view. Questions
+  of the host wait while the person looks at a file.
+- **`clipboard_file`** is fetched, 12 MiB at most, and goes to the iPad's clipboard as a text or a picture, unless something
+  newer was copied meanwhile or the link has ended.
+- **Sounds** are `done`, `blocked`, or a file of the host that is fetched, 3 MiB at most: WAV or MP3, anything else is the
+  sound for `done`. One at a time, 15 seconds, eight in a minute, as loud as the person has set for yebisu's own, not in
+  quiet hours and not while the app is behind. They are of the kind that silent mode leaves out and that lets music of other
+  apps go on. `sound_end` ends the one that plays.
+- **`notify`** is a note in yebisu with the host's name while the app is in front; a press on it answers `notify_open`. Behind,
+  it goes to iPadOS if the person has chosen notifications of the system, and only until iPadOS suspends the app, which
+  it does within a minute: then nothing is heard from the host before the return. `notify_end` takes either away.
+- **VoiceOver.** While somebody listens (`Window::is_a11y_active`) the front window's lines of text and everything that can be
+  pressed become elements of GPUI with a role, a label and a place, from the notes of the frame on the screen; a press
+  there is an ordinary press on the picture. On iPadOS nobody listens yet. The pinned herdr-uikit (70a6c3a) lacks what
+  GPUI's `PlatformWindow` has for it: `a11y_init`, which takes the callbacks to start, act and stop, `a11y_tree_update`, which
+  gets the tree of AccessKit, and `a11y_update_window_bounds`. It would have to keep `UIAccessibilityElement`s of that tree
+  on its view, tell UIKit when they change, and turn on with `UIAccessibility.isVoiceOverRunning`. Without that VoiceOver
+  reads nothing of yebisu at all, its own sheets included.
+- **`badge`** is the number on yebisu's icon, 1 for any other word, where the person allows badges. It goes when the window
+  is closed, and when a new link shows a picture without having said it again.
 - **Leaving the screen.** While iPadOS lets the links live on, the host hears `visible` off; after that the link ends and
   the last picture stays, dimmed. On the return the link is dialled at once.
 - **The host's program** is looked for by name, then in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin` and

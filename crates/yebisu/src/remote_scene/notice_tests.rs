@@ -33,6 +33,6 @@ fn only_so_many_questions_wait() {
     assert!(more.is_some_and(|question| notice.ask(question).is_err()));
     assert_eq!(notice.questions.len(), MAX_QUESTIONS);
     // A link can be opened after its connection has gone.
-    assert!(!notice.forget_closed());
+    assert!(!notice.forget_closed(true));
     assert!(notice.asks());
 }

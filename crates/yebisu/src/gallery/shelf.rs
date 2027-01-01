@@ -11,8 +11,6 @@ pub(super) const PAGE: usize = 50;
 pub(super) const MAX_ROWS: usize = 50_000;
 /// Pages kept; the ones far from the screen go first.
 const MAX_PAGES: usize = 40;
-/// Letters of a search.
-pub(super) const MAX_WORDS: usize = 200;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Filter {

@@ -592,3 +592,50 @@ fn a_note_of_the_host_stays_small_and_takes_the_fingers_on_it() -> Outcome {
     assert!(heard.iter().any(is_press), "{heard:?}");
     Ok(())
 }
+
+#[test]
+fn a_press_on_a_note_of_the_host_tells_the_host() -> Outcome {
+    let mut cx = TestAppContext::single();
+    let mut app = App::new(&mut cx)?;
+    let mut host = app.open()?;
+    let notify = |tag: &str| HostControl::Notify {
+        tag: tag.to_owned(),
+        title: "The build is done".to_owned(),
+        body: String::new(),
+    };
+    let opened = |tag: &str| ClientControl::NotifyOpen {
+        tag: tag.to_owned(),
+    };
+    host.say(&notify("build"))?;
+    let note = app.drawn("notification-panel")?;
+    app.read_and_tap(note.center());
+    assert!(app.heard(&mut host)?.contains(&opened("build")));
+    assert!(app.cx.debug_bounds("notification-panel").is_none());
+    // It is over, and then another one is true.
+    host.say(&notify("old"))?;
+    app.drawn("notification-panel")?;
+    host.say(&HostControl::NotifyEnd {
+        tag: "old".to_owned(),
+    })?;
+    app.show(&mut host, 2)?;
+    app.act(|_, _, cx| cx.notify());
+    assert!(app.cx.debug_bounds("notification-panel").is_none());
+    // The app is behind: iPadOS has it, if the person wants that.
+    app.act(|this, _, _| {
+        this.notifications.policy.route = crate::notifications::Route::System;
+        this.notifications.active = false;
+    });
+    host.say(&notify("late"))?;
+    app.show(&mut host, 3)?;
+    assert!(app.cx.debug_bounds("notification-panel").is_none());
+    let tag = app.act(|this, _, _| this.posted_for_host().into_iter().next());
+    let tag = tag.ok_or("nothing was posted")?;
+    app.act(|this, _, cx| this.open_notification(&tag, false, cx));
+    assert!(app.heard(&mut host)?.contains(&opened("late")));
+    // With the window everything of it goes.
+    host.say(&notify("gone"))?;
+    app.show(&mut host, 4)?;
+    app.act(|this, window, cx| this.close_remote_window(window, cx));
+    assert!(app.act(|this, _, _| this.posted_for_host()).is_empty());
+    Ok(())
+}

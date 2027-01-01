@@ -1,7 +1,8 @@
-//! The search field: an `Input` with its own focus, as the Hosts sheet's name
-//! field, so typed text and IME callbacks land here. Candidate windows are placed
-//! from what was painted. A composition is not searched for until it is finished.
-use super::{look::Look, shelf::MAX_WORDS};
+//! A field for one line, to search or for a name: an `Input` with its own focus, as
+//! the Hosts sheet's name field, so typed text and IME callbacks land here.
+//! Candidate windows are placed from what was painted. A composition is not told
+//! until it is finished.
+use super::look::Look;
 use crate::{
     input::Input,
     shell::{
@@ -16,13 +17,43 @@ use gpui::{
 };
 use std::ops::Range;
 
-pub(super) const PLACEHOLDER: &str = "Search the gallery";
+/// Characters that fit.
+const MAX_WORDS: usize = 200;
+
+/// What the field is for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Kind {
+    /// Its name in tests.
+    id: &'static str,
+    /// Stands in it while it is empty, and says what it is.
+    hint: &'static str,
+    role: Role,
+}
+
+impl Kind {
+    pub(crate) const fn search(id: &'static str, hint: &'static str) -> Self {
+        Self {
+            id,
+            hint,
+            role: Role::SearchInput,
+        }
+    }
+
+    pub(crate) const fn line(id: &'static str, hint: &'static str) -> Self {
+        Self {
+            id,
+            hint,
+            role: Role::TextInput,
+        }
+    }
+}
 
 /// The finished text is another one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Searched(pub(super) String);
+pub(crate) struct Searched(pub(crate) String);
 
-pub(super) struct SearchField {
+pub(crate) struct SearchField {
+    kind: Kind,
     input: Input,
     focus: FocusHandle,
     painted: FieldPaint,
@@ -39,8 +70,9 @@ impl Focusable for SearchField {
 }
 
 impl SearchField {
-    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(kind: Kind, cx: &mut Context<Self>) -> Self {
         Self {
+            kind,
             input: Input::default(),
             focus: cx.focus_handle(),
             painted: FieldPaint::default(),
@@ -48,17 +80,26 @@ impl SearchField {
         }
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.input.text.is_empty()
     }
 
-    pub(super) fn is_composing(&self) -> bool {
+    pub(crate) fn is_composing(&self) -> bool {
         self.input.marked.is_some()
     }
 
-    pub(super) fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.input = Input::default();
         self.changed(window, cx);
+    }
+
+    /// Puts another text in, and tells nobody: who does it knows.
+    pub(crate) fn set_text(&mut self, text: &str, window: &Window, cx: &mut Context<Self>) {
+        self.input = Input::default();
+        self.input.replace(None, text, false, None);
+        self.said = text.to_owned();
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
     }
 
     fn changed(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -182,12 +223,12 @@ impl Render for SearchField {
             muted: look.muted,
             accent: look.accent,
         };
-        let entity = cx.entity();
+        let (kind, entity) = (self.kind, cx.entity());
         div()
-            .id("gallery-search")
-            .debug_selector(|| "gallery-search".into())
-            .role(Role::SearchInput)
-            .aria_label(PLACEHOLDER)
+            .id(kind.id)
+            .debug_selector(move || kind.id.into())
+            .role(kind.role)
+            .aria_label(kind.hint)
             .aria_value(self.input.text.clone())
             .track_focus(&self.focus)
             .h(px(metric::TOUCH))
@@ -211,7 +252,7 @@ impl Render for SearchField {
                             this.painted = FieldPaint::paint_in(
                                 ink,
                                 &this.input,
-                                PLACEHOLDER,
+                                kind.hint,
                                 is_active,
                                 bounds,
                                 window,
@@ -224,10 +265,6 @@ impl Render for SearchField {
                 )
                 .size_full(),
             )
-            .children(crate::qa_ax::mark(
-                crate::qa_ax::ids::GALLERY_SEARCH,
-                PLACEHOLDER,
-            ))
     }
 }
 

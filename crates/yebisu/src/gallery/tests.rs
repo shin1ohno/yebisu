@@ -13,7 +13,10 @@ use crate::{
     },
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use gpui::{EntityInputHandler as _, Modifiers, ScrollDelta, ScrollEvent, TouchPhase};
+use gpui::{
+    Bounds, EntityInputHandler as _, Modifiers, Pixels, ScrollDelta, ScrollEvent, TouchPhase,
+    point, size,
+};
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use std::{
     cell::RefCell,
@@ -341,7 +344,7 @@ impl<'a> Hall<'a> {
         let said = self.said.borrow();
         let notices = said.iter().filter_map(|event| match event {
             SurfaceEvent::Notice(text) => Some(text.clone()),
-            SurfaceEvent::Close => None,
+            _ => None,
         });
         notices.collect()
     }
