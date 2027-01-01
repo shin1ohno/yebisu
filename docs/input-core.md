@@ -156,6 +156,7 @@ by the counters below and by the owner's session.
 | A7 | On a Mac the main queue runs between two key events. After a stall it does not, and then a key can be taken for the one behind it | Not searched on a Mac |
 | A8 | The app is asked about every key that is pressed, also while text is marked, and not about the repeats of a key that UIKit has | `key_routing.rs`; the app answers that nothing is marked while a press is routed |
 | A9 | A change of input source ends a composition as Return does, when Control is released (Korean: without a callback). Caps Lock changes nothing. Escape drops a Japanese or Pinyin composition and commits a Zhuyin one | F20, F47, F48 |
+| A10 | UIKit loses a Space that is pressed in Pinyin while letters are on their way, and the app is not told. No more than 34 texts are on their way at once | F86. The core does not know which key was lost, so it goes by order: once UIKit took text back or gave a Delete back, all it was given before that Delete is over. What is left over of a lost Space keeps the next Return from UIKit once, until the block has run |
 
 ## What the search leaves out
 
@@ -203,6 +204,7 @@ that are missing here were such, and are judged now.
 | E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
 | E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
 | E8 | A shortcut that waited while its place was left | The core does nothing with it, and refuses the keys behind it aloud. The record would take it as well if it acted |
+| E11 | In Pinyin, a Space behind letters that are on their way and a comma or a Delete that ends their word. And an arrow, Tab, function or Control key behind such a comma | UIKit loses a Space behind letters on their way (F86), and nobody recorded whether a comma between them changes that: **one Space can be lost**, and the app never hears of it. The core does not know which key UIKit got first, so it takes the comma for a letter and lets UIKit have the arrow, which may use it up |
 
 ## What a device reports
 

@@ -16,6 +16,7 @@ from input_mutation_cases import (
     OUTBOX,
     PRESS,
     RELEASED,
+    SYLLABLE,
     TAPE,
 )
 
@@ -174,4 +175,8 @@ SPECS = (
     Spec("a-syllable-falls-apart", "find korean 40000 fast", ("raw",),
          ((CORE, "            || self.has_idle_delete()\n",
            "            || self.has_idle_delete()\n            || (self.syllable && self.awaits_text())\n"),)),
+    # UIKit never tells of it, and what was behind it is taken for undone.
+    Spec("a-lost-space-keeps-its-delete", "find words,pinyin,keys 20000 ipad", ("doubled",),
+         ((SYLLABLE, "        let delete = self.coming.iter().position(|one| *one == Coming::Delete);\n",
+           "        let delete = self.coming.iter().position(|one| *one == Coming::Delete).filter(|at| *at == 0);\n"),)),
 )
