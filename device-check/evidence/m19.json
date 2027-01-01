@@ -1,0 +1,376 @@
+{
+ "package": "m19",
+ "records": [
+  {
+   "item": "dc-r5r6/r5-3.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "reason::tests::hosts::a_rejected_move_says_why_by_itself",
+     "shows": "A finger taps the second tab and the Herdr 1 peer answers the move with an API error. In the next frames, with no touch in between, the panel over the status bar draws exactly `Navigation rejected:` and the error, and still does after the host printed one more frame. A tap on the terminal ends it, and the text typed then reaches w1:p1, the pane that kept the focus."
+    },
+    {
+     "kind": "host-test",
+     "name": "reason::tests::hosts::what_herdr2_refuses_is_said_by_itself",
+     "shows": "Herdr 2 moves between tabs and panes without asking the host, so the host refuses another act on a pane: it answers the end of a pane with an error. The panel draws `Could not close Herdr 2 pane` with the error by itself, still after the host's next output, and the next tap ends it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m19-output-wipes-the-reason",
+    "m19-rejection-is-only-a-state",
+    "m19-herdr2-refusal-is-dropped"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-r5r6/r5-4.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "reason::tests::hosts::a_version_that_does_not_fit_is_said_once_its_host_is_shown",
+     "shows": "Host b speaks another protocol and is hidden behind the compatible host a. Its row is painted as `SSH · Herdr 1 · Version mismatch`, without a word from the host, and host a shows neither a panel nor a mark. When b is shown, by a tap on its row and again by the app's own host switch, the panel draws exactly the reason the client reported, with the host's version, by itself. A tap closes it and the mark stays; Reconnect dials nothing and draws the reason again; back on host a nothing is drawn."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m19-shown-host-keeps-its-version-quiet",
+    "m19-hidden-row-loses-the-short-words"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+     "shows": "Two connected hosts, a card waiting on host a. After a tap on host b's sidebar row host b does not name the card; when host a is shown again, the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-closes-silently"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+     "shows": "A card waits; a tap on the other tab, on Herdr 1 and on Herdr 2. Once the other tab is shown, the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-closes-silently"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.8",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+     "shows": "A card waits in Pane 1 of a Herdr 2 tab; Pane 2 is chosen in the ... menu. Once it has the focus, the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-closes-silently"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.11",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+     "shows": "A card waits and the host prints a line, on Herdr 1 with and without a listed pane and on Herdr 2: the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it. A second line does not wipe it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-closes-silently",
+    "m19-output-wipes-the-reason"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.14",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+     "shows": "A card waits and Find is opened from the ... menu. With the Find bar open, the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-closes-silently"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.17",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+     "shows": "A card waits and Settings is opened from the footer. The text is there under the sheet; once the sheet is closed by its Close button, the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-closes-silently"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.20",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+     "shows": "A card waits and the host opens a popup. With the popup shown, the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-closes-silently"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.23",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so",
+     "shows": "The app goes to the background with a waiting card and comes back, to the same link within the grace and to a link dialed again after it: the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it. While no link is up again the line says why not instead."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-front-closes-silently",
+    "m01-return-hides-the-text"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.26",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+     "shows": "A card waits and the host ends the connection. Before the next one is up, the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it. The new connection does not name the old card."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-closes-silently"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-linkhold/D4.29",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it",
+     "shows": "A card waits and the window gets the size of the iPad turned, from landscape to portrait and back, with and without an answer of the host to the new size: the panel over the status bar draws exactly \"The screen changed; touch and hold the link again\", and nothing touched the screen to open it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m01-closes-silently"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-log-p8/p8-6.10",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "handoff_review_tests::device_steps::a_second_paste_during_the_preparation_reports_busy",
+     "shows": "Herdr 1 and Herdr 2, while a picture is prepared: after Paste, and again after Paste image, the panel over the status bar draws exactly \"Paste refused: preparation busy or frame pending\" by itself, also after the host's next update, and the clipboard is not read again. Only the first paste arrives. The reason is still drawn then, because it tells why there is no second one, and the next typed word ends it."
+    }
+   ],
+   "breaks": [
+    "m19-reason-waits-for-a-tap",
+    "m19-output-wipes-the-reason",
+    "m05-second-paste-is-silent"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-ssh/D5.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "shell::hosts_sheet::tests::known_host::a_key_trusted_under_another_address_is_named_in_the_sheet",
+     "shows": "In the Add sheet, every button tapped: sh1@work-pro.home.local is scanned and trusted, then sh1@100.126.36.47 is scanned with the step's options. The sheet is at the sign-in step and has `Pinned host key verified` painted above it. The words are not there before either Scan, before or right after Trust, nor for a new or a changed key. The keys and the route are checked by the app over a store on disk; the key a host offers is given, no network is used."
+    }
+   ],
+   "breaks": [
+    "m19-known-key-is-not-named",
+    "m19-key-trusted-just-now-is-called-known"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-ssh/D5.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "shell::hosts_sheet::tests::known_host::a_key_trusted_under_another_address_is_named_in_the_sheet",
+     "shows": "Under these words the sheet paints the fingerprint of the trusted key. It is the text that Trust showed for the first address, and the one computed from the key itself."
+    }
+   ],
+   "breaks": [
+    "m19-known-key-without-its-fingerprint"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-ssh/D9.1",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "shell::hosts_sheet::tests::known_host::connect_after_a_new_route_dials_once_over_it",
+     "shows": "A host with its terminal open gets `-J` in its Edit sheet; Scan and Connect are tapped. The scan neither ends the link nor saves anything. Connect saves the route over the jump, the old connection ends, and exactly one dial follows, after the table with the new route was published and before any other. The terminal shows the count the pane's program has reached meanwhile, and neither connection was asked to end or start anything. What the route does on a network is not part of this: the peer is private and the sign-in is given."
+    }
+   ],
+   "breaks": [
+    "m19-new-route-waits-for-the-next-reconnect"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-p5p6/p6-4.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "shell::sidebar::agent_icon::tests::every_agent_of_both_hosts_has_the_icon_of_its_kind",
+     "shows": "The sidebar draws agents of every kind Herdr names and four of an unknown one: a strange name, `omo`, an empty name and none. Each unknown one has the generic icon and no other; each known one has its own and never the generic one."
+    }
+   ],
+   "breaks": [
+    "m19-unknown-kind-borrows-an-icon"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "dc-r3r4/r4-5.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "shell::sidebar::agent_icon::tests::every_agent_of_both_hosts_has_the_icon_of_its_kind",
+     "shows": "Two hosts list the same pane IDs with different kinds. Every AGENTS row of both has the one icon of the kind in its own host's snapshot, an unknown kind the generic one, and no two kinds share a picture."
+    }
+   ],
+   "breaks": [
+    "m19-unknown-kind-borrows-an-icon",
+    "m19-every-row-has-the-first-agents-icon"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "scroll/run.9",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "core::history_tests::cases::the_five_lighter_cases_keep_every_pane_its_rows",
+     "shows": "One, two and four panes at 120 columns and one and two at 200, all panes of a case attached at once and filled past 50,000 rows through the production decoder: every pane keeps exactly 50,000 rows above its screen, and the screens at twenty places from the top to the live end show the very rows that belong there. After a return on a new connection every pane holds the newest 10,000 rows and its screen, each with the text it was printed with."
+    }
+   ],
+   "breaks": [
+    "m19-a-pane-keeps-ten-thousand-rows",
+    "m19-a-fresh-view-gets-no-rows"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  },
+  {
+   "item": "scroll/run.13",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "core::history_tests::cases::the_five_lighter_cases_keep_every_pane_its_rows",
+     "shows": "Each of the five cases begins with a host, a connection and views of its own, and prints another number of rows in each pane, so no row of an earlier view can stand for one of its rows; the return uses a new connection and new views as well, and each pane was attached exactly twice."
+    }
+   ],
+   "breaks": [
+    "m19-a-fresh-view-gets-no-rows"
+   ],
+   "break_result": {
+    "killed": true
+   }
+  }
+ ],
+ "left_out": [],
+ "defects": [
+  {
+   "id": "m19-reconnect-without-a-word",
+   "real": true,
+   "what_the_user_saw": "Reconnect on a host of another version did nothing and said nothing: no dial is made, and the reason was behind the mark.",
+   "fix": "feat(status): say why an act had no effect without a tap",
+   "test": "reason::tests::hosts::a_version_that_does_not_fit_is_said_once_its_host_is_shown"
+  },
+  {
+   "id": "m19-narrow-window-says-nothing",
+   "real": true,
+   "what_the_user_saw": "In the narrowest window the status line had no mark and no text at all: nothing said why an act was refused or why a host did not connect.",
+   "fix": "feat(status): say why an act had no effect without a tap",
+   "test": "reason::tests::hosts::a_reason_fits_every_window_and_waits_under_a_sheet"
+  },
+  {
+   "id": "m19-herdr1-rejection-stays",
+   "real": true,
+   "what_the_user_saw": "On Herdr 1 the text of a rejected move stayed behind the mark until the connection ended, also after moves that worked.",
+   "fix": "feat(status): say why an act had no effect without a tap",
+   "test": "reason::tests::hosts::a_rejected_move_says_why_by_itself"
+  }
+ ]
+}
