@@ -37,6 +37,16 @@ extension SmokeQA {
         save("remote-\(step)")
     }
 
+    /// The software keyboard comes by itself for a window that takes text, and again for a tap on a
+    /// terminal or a field. It leaves the picture no room in its own size, and then no colour of it
+    /// is known.
+    private func putKeyboardAway(_ qa: QAAx, _ why: String) throws {
+        _ = try qa.waitState("remote: \(why) brings the keyboard", timeout: 30) { $0.keyboardUp }
+        try qa.press(QAIds.remoteKeyKeyboard, effect: 10, what: "remote: the keyboard is put away after \(why)") {
+            !$0.keyboardUp
+        }
+    }
+
     func testRemoteScene() throws {
         guard let recording = ProcessInfo.processInfo.environment["REMOTE_SCENE_FILE"] else {
             throw XCTSkip("remote-scene-check.py names the recording")
@@ -56,10 +66,7 @@ extension SmokeQA {
         XCUIDevice.shared.orientation = .landscapeLeft
         app.launch()
         _ = try qa.waitState("remote: the first picture is on the screen", timeout: 60) { self.live($0) }
-        // The recorded window takes text, so the software keyboard comes by itself. It leaves the
-        // picture no room in its own size, and then no colour of it is known.
-        _ = try qa.waitState("remote: a window that takes text brings the keyboard", timeout: 30) { $0.keyboardUp }
-        try qa.press(QAIds.remoteKeyKeyboard, effect: 10, what: "remote: the keyboard is put away") { !$0.keyboardUp }
+        try putKeyboardAway(qa, "a window that takes text")
         _ = try qa.waitState("remote: no note over the picture", timeout: 30) { !self.noted($0) }
         _ = try qa.settled("remote: the first picture")
         record(qa, app, "first")
@@ -69,6 +76,7 @@ extension SmokeQA {
         try qa.press(QAIds.remotePicture, at: CGVector(dx: 0.25, dy: 0.4), what: "remote: a tap shows the next picture") {
             self.live($0) && self.frame($0) > first
         }
+        try putKeyboardAway(qa, "a tap on a terminal")
         _ = try qa.settled("remote: the second picture")
         record(qa, app, "tapped", ["tap": [0.25, 0.4]])
 
@@ -83,6 +91,7 @@ extension SmokeQA {
         try qa.press(QAIds.remoteKeyCtrl)
         try qa.press(QAIds.remotePicture, at: CGVector(dx: 0.5, dy: 0.5))
         record(qa, app, "control")
+        try putKeyboardAway(qa, "another tap on a terminal")
 
         // The software keyboard by hand, and one letter from it.
         try qa.press(QAIds.remoteKeyKeyboard, effect: 10, what: "remote: the software keyboard is up") { $0.keyboardUp }

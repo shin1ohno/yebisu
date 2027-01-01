@@ -710,11 +710,13 @@ and confirmed through `qa.state`'s `remote`.
   shows the terminal; R8 the terminal heard nothing meanwhile; R9 the colours of the first two
   screenshots at the points where the recording says what they must be (text, icons and pictures are not
   compared there; the host tests compare whole frames).
-- The recorded window takes text, so the software keyboard comes by itself; the test puts it away first, and
-  waits until no note of yebisu lies over the picture. A letter arrives as text then, not as a key.
+- The recorded window takes text, so the software keyboard comes by itself, and again with every tap on a
+  terminal of the picture; the test puts it away each time, and waits until no note of yebisu lies over the
+  picture. A letter arrives as text then, not as a key.
 - First run on iPadOS: 2027-01-01, run 53155571159, iPad Pro 13-inch (M5), iOS 27.2. R2, R3 and R4 passed.
   The test did not expect the keyboard, which ended it there. All 1,740 points of three pictures whose
   colour is known had it in the screenshots, though the pictures were shrunk to the room above the keyboard.
+  The second run (53164107314) passed R1 too and ended at the keyboard that the tap had brought.
 - The verdicts come from the test's `REMOTE_OBS` lines, two screenshots, `Documents/p0-smoke.jsonl`
   (`remote-input`) and `Documents/p4-peer.jsonl`.
 - Not shown here: SSH, a real host, a link with delay, real IME, a hardware keyboard, the speed of an iPad.
