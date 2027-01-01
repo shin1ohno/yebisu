@@ -7,7 +7,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
-     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
     }
    ],
    "breaks": [
@@ -20,7 +20,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
-     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
     }
    ],
    "breaks": [
@@ -33,7 +33,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
-     "shows": "Windows of 375x1032, 375x744 and 340x520 pt, 375x1032 pt with a docked keyboard of 420 pt, and 340 pt wide with exactly the 252 pt of height left in which the palette stays open. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+     "shows": "Windows of 375x1032, 375x744 and 340x520 pt, 375x1032 pt with a docked keyboard of 420 pt, and 340 pt wide with exactly the 252 pt of height left in which the palette stays open. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
     }
    ],
    "breaks": [
@@ -46,7 +46,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
-     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
     }
    ],
    "breaks": [
@@ -59,7 +59,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
-     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
     }
    ],
    "breaks": [
@@ -72,7 +72,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
-     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
     }
    ],
    "breaks": [
@@ -85,7 +85,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
-     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
     }
    ],
    "breaks": [
@@ -192,7 +192,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
-     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
     }
    ],
    "breaks": [
@@ -207,7 +207,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
-     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
     }
    ],
    "breaks": [
@@ -222,7 +222,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
-     "shows": "Windows of 375x1032, 375x744 and 340x520 pt, 375x1032 pt with a docked keyboard of 420 pt, and 340 pt wide with exactly the 252 pt of height left in which the palette stays open. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+     "shows": "Windows of 375x1032, 375x744 and 340x520 pt, 375x1032 pt with a docked keyboard of 420 pt, and 340 pt wide with exactly the 252 pt of height left in which the palette stays open. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
     }
    ],
    "breaks": [
@@ -237,7 +237,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
-     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
     }
    ],
    "breaks": [
@@ -252,7 +252,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
-     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
     }
    ],
    "breaks": [
@@ -267,7 +267,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
-     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
     }
    ],
    "breaks": [
@@ -282,7 +282,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
-     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
     }
    ],
    "breaks": [
@@ -297,7 +297,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
-     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings."
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings."
     }
    ],
    "breaks": [
@@ -311,7 +311,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
-     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: the close control is at least 44 x 44 pt, inside the panel and above the keyboard. A tap on its centre removes the panel and its session and gives the terminal the focus."
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: the close control is at least 44 x 44 pt, inside the panel and above the keyboard. A tap on its centre removes the panel and its session and gives the terminal the focus."
     }
    ],
    "breaks": [
@@ -324,7 +324,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
-     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings."
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings."
     }
    ],
    "breaks": [
@@ -337,7 +337,7 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
-     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: the close control is at least 44 x 44 pt, inside the panel and above the keyboard. A tap on its centre removes the panel and its session and gives the terminal the focus."
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: the close control is at least 44 x 44 pt, inside the panel and above the keyboard. A tap on its centre removes the panel and its session and gives the terminal the focus."
     }
    ],
    "breaks": [

@@ -189,7 +189,7 @@ type Items = fn(Group) -> Option<&'static str>;
 
 /// Opens the palette in every window of the table that has one of `items`, and
 /// lets `check` look at it: on Herdr 1 at 100 % app size, and on Herdr 2, whose
-/// reasons are longer, at the largest size that holds the palette there.
+/// reasons are longer, at 200 %, or at 100 % where the palette would not fit.
 fn in_every_window(
     cx: &mut TestAppContext,
     items: Items,
