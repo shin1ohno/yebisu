@@ -165,13 +165,18 @@ class PlayTest(unittest.TestCase):
 
 
 class TwiceTest(unittest.TestCase):
-    def decide(self, *verdicts):
+    def decide(self, *verdicts, steps=(), held=()):
+        """`held`: for how long a key was down in each try, in ms."""
         results = [{"id": "x", "seconds": 1, "problems": [], "arrived": {}, "fields": [], "verdict": verdict}
                    for verdict in verdicts]
         path = Path(self.enterContext(__import__("tempfile").TemporaryDirectory())) / "trace"
         with mock.patch.object(run.play, "play", side_effect=results), mock.patch.object(run, "say"):
-            bench = mock.Mock(callbacks=lambda name: None)
-            return run.play_one(bench, {}, Log(), {"id": "x"}, path)["verdict"]
+            bench = mock.Mock(callbacks=lambda name: name)
+            key = {"usage": 17, "characters": "n", "modifiers": 0}
+            log = iter([[{"event": "down", "keys": [key], "t": 5}, {"event": "up", "keys": [key], "t": 5 + time}]
+                        for time in held or [60] * len(verdicts)])
+            with mock.patch.object(run.callbacks, "read", lambda kept: next(log)):
+                return run.play_one(bench, {}, Log(), {"id": "x", "steps": list(steps)}, path)["verdict"]
 
     def test_only_what_did_not_pass_is_played_again(self):
         self.assertEqual(self.decide("pass"), "pass")
@@ -181,6 +186,14 @@ class TwiceTest(unittest.TestCase):
         self.assertEqual(self.decide("blocked", "fail"), "fail")
         self.assertEqual(self.decide("fail", "blocked"), "fail")
         self.assertEqual(self.decide("blocked", "blocked"), "blocked")
+
+    def test_a_try_does_not_count_if_the_machine_held_a_key_too_long(self):
+        self.assertEqual(self.decide("fail", "pass", held=(900, 60)), "pass")
+        self.assertEqual(self.decide("fail", "fail", "fail", held=(900, 60, 60)), "fail")
+        self.assertEqual(self.decide(*["fail"] * 5, held=[900] * 5), "blocked")
+        self.assertEqual(self.decide("pass", held=(900,)), "pass")
+        # Here the scenario holds the key.
+        self.assertEqual(self.decide("fail", "pass", steps=["press:n"], held=(900, 900)), "unstable")
 
     def test_three_launches_that_fail_are_enough(self):
         def results(*at):

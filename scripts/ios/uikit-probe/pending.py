@@ -154,6 +154,26 @@ def signs():
     return found
 
 
+def candidates():
+    """E34. Keys for the candidates: Space that comes while letters are on their way or right behind the last one, what
+    Return does after the arrows, and Escape after UIKit converted the word by itself. In UIKit's own field as well."""
+    found = []
+    for place, before in (("view", ""), ("native", "@native ")):
+        for turn in (1, 2):
+            for name, mode, word in (("pinyin", PINYIN, "nihao"), ("zhuyin", ZHUYIN, "su3cl3"), ("ja", JA, "nihonn")):
+                found.append((f"E34.{name}.space.stalled.{place}.{turn}", mode,
+                              f"{before}@stall:700 @fast:{word},space @wait:1500 return @wait:600 a return"))
+                found += [(f"E34.{name}.space.{pause}.{place}.{turn}", mode,
+                           f"{before}@paced:60:{word},%{pause},space @wait:1500 return @wait:600 a return")
+                          for pause in (0, 60, 120, 240)]
+            found.append((f"E34.ja.arrows.{place}.{turn}", JA,
+                          f"{before}n i h o n n @wait:800 left right return @wait:500 return @wait:500 a return"))
+            found.append((f"E34.ja.escape.{place}.{turn}", JA,
+                          f"{before}k a k i k u @wait:1000 k e @wait:1000 escape @wait:500 a i return"))
+    return found
+
+
+CANDIDATES = candidates()
 SIGNS = signs()
 RETURNING = returning()
 ECHOES = echoes() + places_with_echo()

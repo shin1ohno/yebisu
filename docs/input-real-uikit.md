@@ -150,11 +150,13 @@ A file is checked completely before anything runs; every mistake is named with i
 |---|---|
 | pass | Everything as expected |
 | **FAIL** | Something was lost, doubled or somewhere else, in both tries |
-| **FAIL** (one of two tries) | It happened once in two tries: the order decides, or the machine stalled |
+| **FAIL** (one of two tries) | It happened once in two tries: the order decides |
 | not driven | A touch found no control, or the app never got as far. It says nothing about the input |
 | not played | The job's time was over |
 
-What did not pass is played a second time, from a fresh start of the app. "A line editor would show it right" means
+What did not pass is played a second time, from a fresh start of the app. A failed try does not count if
+the Simulator left a key down for more than 400 ms that the scenario only typed: UIKit repeats such a letter, and no
+person held it. After five tries of that kind the scenario is not driven. "A line editor would show it right" means
 that the program got wrong characters and then Delete keys that take them back: a shell shows the right word, a program
 that acts on every key does not.
 

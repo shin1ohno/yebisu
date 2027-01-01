@@ -39,6 +39,21 @@ def key_name(key):
     return held + name
 
 
+def held_long(lines, limit=400):
+    """The character keys that were down for more than `limit` ms: UIKit repeats such a letter. No scenario asks for
+    that with a key it only types, so it is the machine that was busy."""
+    found, down = [], {}
+    for line in lines:
+        for key in line.get("keys", []):
+            if line["event"] == "down" and key["usage"] < 224:
+                down[key["usage"]] = line["t"]
+            elif line["event"] == "up" and key["usage"] in down:
+                held = line["t"] - down.pop(key["usage"])
+                if held > limit:
+                    found.append(f"{key_name(key)} was down for {held:.0f} ms")
+    return found
+
+
 def misrouted(lines):
     """What is wrong with the app's answers to "is text marked?", as sentences.
 

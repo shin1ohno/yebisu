@@ -54,11 +54,19 @@ def never_started(results):
                                      for result in results[-3:])
 
 
+TRIES = 5  # Two that count, and up to three that the machine was too slow for.
+
+
+def holds_a_key(scenario):
+    """Whether a key stays down on purpose."""
+    return any(isinstance(step, str) and step.startswith("press:") for step in scenario["steps"])
+
+
 def play_one(bench, machines, log, scenario, trace):
     """The scenario's result. One that did not pass is played once more: a stall of a shared machine must not look
     like a fault of the app, and a fault that comes only sometimes must not look like none."""
-    tries = []
-    for number in (1, 2):
+    tries, slow = [], []
+    for number in range(1, TRIES + 1):
         result = play.play(bench, machines, log, scenario)
         with trace.open("a", encoding="utf-8") as stream:
             for entry in sorted([*log.entries, *log.notes], key=lambda entry: entry["t"]):
@@ -67,11 +75,21 @@ def play_one(bench, machines, log, scenario, trace):
         lines = callbacks.read(kept) if kept else []
         result["marked"] = callbacks.marked_at(lines)
         result["wrong_answers"] = callbacks.misrouted(lines)
-        tries.append(result)
-        say(f"{result['verdict'].upper():7} {scenario['id']} ({result['seconds']} s)", *result["problems"])
+        busy = [] if holds_a_key(scenario) else callbacks.held_long(lines)
+        say(f"{result['verdict'].upper():7} {scenario['id']} ({result['seconds']} s)", *result["problems"], *busy)
         if result["verdict"] == "pass":
+            tries.append(result)
             break
         bench.keep_screen(f"{scenario['id']}-{number}")
+        if result["verdict"] == "fail" and busy:
+            # Nobody typed that: UIKit repeated a letter that the machine could not lift in time.
+            slow.append({**result, "verdict": "blocked", "problems": ["the machine was too slow: " + ", ".join(busy)]})
+            continue
+        tries.append(result)
+        if len(tries) == 2:
+            break
+    if not tries:
+        return slow[-1]
     first, last = tries[0], tries[-1]
     if len(tries) == 1 or {first["verdict"], last["verdict"]} == {"fail"}:
         return first

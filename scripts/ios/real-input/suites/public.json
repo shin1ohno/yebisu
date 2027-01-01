@@ -124,15 +124,17 @@
       "language": "ja",
       "surface": "terminal",
       "pace": "fast",
+      "note": "With no letter on its way UIKit's own Escape only gives the unconverted word back (F82), so the word may stay",
       "steps": ["type:kakikuke", "key:escape", "wait:1500", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
+      "expect": {"terminals": {"A": [{"one-of": ["", "かきくけ", "書きくけ"]}, {"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "ja.terminal.arrow-in-word",
       "about": "Arrows inside an open word move in the word; none reaches the terminal.",
       "language": "ja",
       "surface": "terminal",
-      "steps": ["type:nihonn", "wait:800", "key:left", "key:right", "key:return"],
+      "note": "The first Return only ends the choice of a part that the arrows began",
+      "steps": ["type:nihonn", "wait:800", "key:left", "key:right", "key:return", "wait:400", "key:return"],
       "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}]}}
     },
     {
@@ -190,7 +192,7 @@
       "language": "zh-pinyin",
       "surface": "terminal",
       "pace": "fast",
-      "steps": ["type:women", "key:escape", "wait:1500", "type:nihao", "key:space"],
+      "steps": ["type:women", "key:escape", "wait:1500", "type:nihao", "wait:800", "key:space"],
       "expect": {"terminals": {"A": ["你好"]}}
     },
     {
