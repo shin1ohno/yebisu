@@ -68,7 +68,8 @@ impl Event {
     pub(crate) fn causes_input(&self) -> bool {
         match self {
             Self::Key { phase, .. } => *phase != KeyPhase::Up,
-            Self::Mark { .. } | Self::Commit { .. } | Self::Menu { .. } => true,
+            Self::Mark { .. } | Self::Commit { .. } => !self.is_refused_leftover(),
+            Self::Menu { .. } => true,
             Self::Touch { .. } => !self.is_off_the_app(),
             _ => false,
         }

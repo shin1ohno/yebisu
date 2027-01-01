@@ -1,7 +1,7 @@
 //! How the history moves under a finger.
 use super::{LOST_MS, Scrolling, Seen, Verdict};
 use crate::event::{By, Event, TouchPhase};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The last step of a pan may come this long after the lift.
 const LAST_STEP_MS: u64 = 100;
@@ -106,40 +106,52 @@ struct Step {
     seq: u64,
 }
 
-/// The steps as the host was told, or, when it was told nothing, as they were
-/// painted: Herdr 2 scrolls on the iPad.
+/// The hosts that were told to scroll. Herdr 2 scrolls on the iPad and tells its
+/// host nothing.
+fn told<'a>(seen: &Seen<'a>) -> BTreeSet<&'a str> {
+    let hosts = seen.events.iter().filter_map(|event| match &event.event {
+        Event::Scrolled {
+            at,
+            by: By::Host,
+            lines: Some(_),
+            ..
+        } => Some(at.host.as_str()),
+        _ => None,
+    });
+    hosts.collect()
+}
+
+/// The steps as each host was told, or as they were painted for a host that was
+/// told nothing.
 fn steps(seen: &Seen<'_>) -> Vec<Step> {
-    let mut told = Vec::new();
-    let mut painted = Vec::new();
+    let told = told(seen);
+    let mut steps = Vec::new();
     let mut tops: BTreeMap<String, f64> = BTreeMap::new();
-    let gesture = seen.events.iter().map(|event| (true, event));
-    for (now, event) in seen
-        .before
-        .iter()
-        .map(|event| (false, event))
-        .chain(gesture)
-    {
+    let before = seen.before.iter().map(|event| (false, event));
+    for (now, event) in before.chain(seen.events.iter().map(|event| (true, event))) {
         let Event::Scrolled { at, by, lines, top } = &event.event else {
             continue;
         };
-        let step = |rows| Step {
-            ms: event.ms,
-            rows,
-            seq: event.seq,
-        };
-        match (by, lines, top) {
-            (By::Host, Some(lines), _) if now => told.push(step(*lines)),
+        let rows = match (by, lines, top) {
+            (By::Host, Some(lines), _) => *lines,
             (By::App, _, Some(top)) => {
-                if let Some(old) = tops.insert(at.to_string(), *top)
-                    && now
-                {
-                    painted.push(step(old - top));
-                }
+                let old = tops.insert(at.to_string(), *top);
+                let Some(old) = old.filter(|_| !told.contains(at.host.as_str())) else {
+                    continue;
+                };
+                old - top
             }
-            _ => {}
+            _ => continue,
+        };
+        if now {
+            steps.push(Step {
+                ms: event.ms,
+                rows,
+                seq: event.seq,
+            });
         }
     }
-    if told.is_empty() { painted } else { told }
+    steps
 }
 
 /// Whether the text stands at the end of the history towards which it was
@@ -147,19 +159,19 @@ fn steps(seen: &Seen<'_>) -> Vec<Step> {
 /// a host that is told to scroll is told the whole way. The newest row is the
 /// furthest one that was seen.
 fn is_at_the_end(seen: &Seen<'_>, until: u64, older: bool) -> bool {
+    let told = told(seen);
     let mut tops: BTreeMap<String, (f64, f64)> = BTreeMap::new();
     let mut last = None;
     for event in seen.before.iter().chain(seen.events) {
-        match &event.event {
-            Event::Scrolled { by: By::Host, .. } => return false,
-            Event::Scrolled {
-                at, top: Some(top), ..
-            } if event.ms <= until => {
-                let known = tops.entry(at.to_string()).or_insert((*top, *top));
-                *known = (*top, known.1.max(*top));
-                last = Some(*known);
-            }
-            _ => {}
+        if let Event::Scrolled {
+            at, top: Some(top), ..
+        } = &event.event
+            && event.ms <= until
+            && !told.contains(at.host.as_str())
+        {
+            let known = tops.entry(at.to_string()).or_insert((*top, *top));
+            *known = (*top, known.1.max(*top));
+            last = Some(*known);
         }
     }
     last.is_some_and(|(top, newest)| {

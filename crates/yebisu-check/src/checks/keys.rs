@@ -108,7 +108,9 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
     for event in causal(seen) {
         match &event.event {
             // The input method keeps the presses of a composition to itself.
-            Event::Mark { text, .. } if !text.is_empty() => return Verdict::Pending,
+            Event::Mark { text, .. } if !text.is_empty() && !event.event.is_refused_leftover() => {
+                return Verdict::Pending;
+            }
             Event::Key {
                 phase,
                 chord: name,

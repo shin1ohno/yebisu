@@ -116,6 +116,22 @@ fn a_refused_call_of_an_old_client_changes_nothing() {
     ];
     let wrong: Vec<String> = tables.iter().flat_map(Table::run).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let typed = table(
+        json!({"check":"each_press_once","min":2}),
+        vec![
+            (
+                "between two keys",
+                Pass,
+                old_mark(start().types("a"), "古い").types("b"),
+            ),
+            (
+                "a mark of its own",
+                Pending,
+                start().types("a").mark("あ", (1, 1)).types("b"),
+            ),
+        ],
+    );
+    assert_eq!(typed.run(), Vec::<String>::new());
 }
 
 fn mark_at(tape: Tape, ms: u64, text: &str) -> Tape {
@@ -329,6 +345,43 @@ fn a_finger_that_goes_on_at_the_end_of_the_history_scrolls_nothing() {
     );
     let wrong = table.run();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Herdr 1 is told to scroll, Herdr 2 is told nothing: one gesture may show both.
+#[test]
+fn each_herdr_scrolls_in_its_own_way() {
+    let pan = |tape: Tape, step: &dyn Fn(Tape, f64) -> Tape| {
+        let mut tape = finger(tape, Began, 300.0);
+        for part in 1..=10 {
+            let part = part as f32 / 10.0;
+            tape = finger(tape.wait(95), Moved, 300.0 + 200.0 * part);
+            tape = step(tape, f64::from(part));
+        }
+        finger(tape.wait(200), Ended, 500.0).wait(2000)
+    };
+    let second = |rows: f64| {
+        move |tape: Tape, part: f64| {
+            tape.add(Event::Scrolled {
+                at: At {
+                    host: "h2".into(),
+                    pane: "p1".into(),
+                },
+                by: By::App,
+                lines: None,
+                top: Some(500.0 - rows * part),
+            })
+        }
+    };
+    let first = |tape: Tape, _| scrolled(tape, By::Host, 1.0);
+    let both = |rows: f64| pan(pan(second(0.0)(window(), 0.0), &first), &second(rows));
+    let table = table(
+        json!({"check":"scrolls","how":"follows"}),
+        vec![
+            ("both", Pass, both(10.0)),
+            ("the second one lost it", Fail, both(0.0)),
+        ],
+    );
+    assert_eq!(table.run(), Vec::<String>::new());
 }
 
 /// The finger that caught the text rests, and then pulls it on. Moves are
