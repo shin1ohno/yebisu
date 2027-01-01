@@ -197,14 +197,17 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   no steps. After the approval the host runs the commands once, in order, each with a time limit and a log, and never as
   an administrator. They run in a folder of the entry with a copy of its repository, and `HOME` leads to a folder there,
   so what they install for the user lies beside them and not in the home folder. Programs they made come last in the
-  `PATH` of the window. A command whose program is on the host already is not run.
+  `PATH` of the window. A command whose program is on the host already is not run. The hash covers the text of a
+  command, and not what that loads from the network.
 - **A step that fails** is told in `notes`, with the end of what it said and where the log is, and its `state` is
   `failed`. The entry opens all the same. `install` tries only the failed ones again.
 - **Files of the person.** What has to lie in the home folder is linked or written there when the entry comes in, and
   goes with `stop` and `remove`. A file that is there and would change is shown as a `difference` first and kept whole
   beside the log; it comes back to the last space, unless somebody else changed it since, which `notes` say. What an
-  agent's settings get is taken out of them alone. A script works on copies of the agents' settings: if it changed one,
-  the entry is installed without that, and `install` then answers `approval` with the difference and the state `asks`.
+  agent's settings get is taken out of them alone. A script works on copies of the agents' settings and notes: if it
+  changed one, the entry is installed without that, and `install` then answers `approval` with the difference and the
+  state `asks`. What is added is what the script added, to the file as it is then. Any other file that is there already
+  stays as it is, whatever a script made in its place, and `notes` name both.
 - **`facts.yours`** are lines of the documents about what only the person can do, such as an account or a key;
   `facts.left_out` are commands that are no step, each with the reason.
 - **The files of an entry** are listed once, and reading, hashing, comparing and installing go by that list. Links inside
