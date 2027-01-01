@@ -130,6 +130,11 @@ pub struct Core<T> {
     /// once, also in front of a letter that is on its way (F16); a Space that
     /// changes nothing does it three times (F87).
     pub(crate) same: u8,
+    /// A Delete did its work in front of a text that was typed before it, so
+    /// the count is wrong: a Space was lost (F86), or the Delete is one more of
+    /// a key that is held down. UIKit delivers all it has, and the count begins
+    /// anew.
+    pub(crate) recount: bool,
     /// A key typed the text that came last, and no touch.
     pub(crate) typed: bool,
     /// The composition that ended last, if keys typed it and none came since.
@@ -200,6 +205,7 @@ impl<T> Default for Core<T> {
             over: String::new(),
             ending: Ending::No,
             same: 0,
+            recount: false,
             typed: false,
             done: String::new(),
             done_for_good: false,
@@ -498,7 +504,7 @@ impl<T: Clone + PartialEq> Core<T> {
         self.front != self.place
             || !self.late.is_empty()
             || (self.stale && !self.drained && !self.front_composing())
-            || self.has_idle_delete()
+            || (self.recount && !self.front_composing())
             || (self.deaf && !self.has_own_key())
             // It is to go out at once when its key comes.
             || (self.busy && self.accent_waits() && !self.front_composing())
@@ -530,7 +536,8 @@ impl<T: Clone + PartialEq> Core<T> {
             self.coming
                 .retain(|coming| matches!(coming, Coming::Dead(..) | Coming::Delete));
             self.same = 0;
-            self.idle_deletes(keys, &mut out);
+            self.recount = false;
+            self.forget_deletes();
             let waited = !self.late.is_empty();
             self.run_late(keys, &mut out);
             if self.late.is_empty() && (waited || self.front != self.place) {

@@ -443,7 +443,7 @@ impl<T: Clone + PartialEq> Core<T> {
         out: &mut Out<T, M::Command>,
     ) {
         if stroke.key == "backspace" {
-            self.took_back();
+            self.pop_delete();
             if self.latch.is_empty() && self.deletes_accent() {
                 return;
             }

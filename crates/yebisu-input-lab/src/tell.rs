@@ -15,6 +15,7 @@ impl<M: Machine> Sim<M> {
         let mut delivered = false;
         if self.input.drains() {
             did = Quiet::Delivered;
+            self.uikit.dropped = false;
             delivered = self.uikit.timing == Timing::Pad && self.uikit.types();
             self.tell(events, faults);
         }

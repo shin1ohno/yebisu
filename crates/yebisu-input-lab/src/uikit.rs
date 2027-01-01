@@ -112,6 +112,9 @@ pub struct UiKit {
     /// A repeat was on its way when a key was pressed that edits or ends the
     /// composition. Until that is over, what such a key does is not judged.
     pub unsure: bool,
+    /// UIKit dropped a Space (F86), and the core counts it until its block
+    /// makes UIKit deliver. What a key for the composition does is not judged.
+    pub dropped: bool,
     /// The text of a repeat came behind the press of the next letter, and the
     /// core took it for that letter's: it counts one too few (L20).
     pub short: bool,
@@ -189,6 +192,7 @@ impl UiKit {
             renews: false,
             by_key: false,
             unsure: false,
+            dropped: false,
             short: false,
             repeated: false,
             open: String::new(),

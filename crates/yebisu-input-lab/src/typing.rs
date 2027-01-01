@@ -205,7 +205,9 @@ impl<M: Machine> Sim<M> {
             }
             // Whether it finds the composition nobody can say (E4, E11).
             Key::Return | Key::Escape | Key::Arrow | Key::Tab | Key::Function | Key::Control
-                if self.uikit.unsure || (comma && !matches!(key, Key::Return | Key::Escape)) =>
+                if self.uikit.unsure
+                    || self.uikit.dropped
+                    || (comma && !matches!(key, Key::Return | Key::Escape)) =>
             {
                 let name = crate::ghost::name(&stroke.key);
                 let control = control || key == Key::Control;
@@ -214,6 +216,7 @@ impl<M: Machine> Sim<M> {
                     // It may take back all of it.
                     let word = self.uikit.marked.clone() + &coming;
                     self.ghost.loosen(&word);
+                    self.ghost.loosen_deletes(cursor);
                 }
             }
             // With marked text these are the input source's; it uses them up.
@@ -472,6 +475,7 @@ impl<M: Machine> Sim<M> {
                 }
                 if job == Job::Space && late && self.app.tongue == Tongue::Pinyin {
                     // It chooses nothing, and the letters stay marked (F86).
+                    self.uikit.dropped = true;
                     return;
                 }
                 if job == Job::Return && late && !shown.is_empty() {
@@ -484,6 +488,8 @@ impl<M: Machine> Sim<M> {
                     // of is excused (L20).
                     if missed {
                         self.ghost.loosen(&letters);
+                        // A Delete behind it was for that letter.
+                        self.ghost.loosen_deletes(self.app.cursor());
                     }
                     self.uikit.marked = shown;
                 }

@@ -133,3 +133,23 @@ fn it_keeps_one_return_from_uikit_and_not_the_next() {
     }
     assert_eq!(answers, [Answer::Taken, Answer::Pass]);
 }
+
+/// A Delete did its work in front of the lost Space, so that is over. UIKit
+/// delivers what it has, and nothing is taken for on its way any more.
+#[test]
+fn after_a_delete_the_count_begins_anew() {
+    let mut core = behind_a_letter();
+    core.mark(None, "n", None, &mut NoKeys);
+    let (answer, _) = press(&mut core, "backspace");
+    assert_eq!(answer, Answer::Pass);
+    let range = core.document().and_then(|text| text.marked());
+    let out = core.mark(range, "", None, &mut NoKeys);
+    assert!(out.contains(&Effect::AskQuiet), "{out:?}");
+    assert!(core.drains(), "UIKit has to deliver");
+    core.quiet::<NoKeys>(&mut NoKeys);
+    core.tells();
+    typed(&mut core, "h");
+    core.mark(None, "h", None, &mut NoKeys);
+    let (answer, _) = press(&mut core, "enter");
+    assert_eq!(answer, Answer::Pass, "Return is for the composition");
+}

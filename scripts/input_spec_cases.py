@@ -173,10 +173,6 @@ SPECS = (
          ((CORE, "        self.end_in_a_busy_field(&mut out);\n", ""),)),
     # UIKit is told while the next letter is still to come.
     Spec("a-syllable-falls-apart", "find korean 40000 fast", ("raw",),
-         ((CORE, "            || self.has_idle_delete()\n",
-           "            || self.has_idle_delete()\n            || (self.syllable && self.awaits_text())\n"),)),
-    # UIKit never tells of it, and what was behind it is taken for undone.
-    Spec("a-lost-space-keeps-its-delete", "find words,pinyin,keys 20000 ipad", ("doubled",),
-         ((SYLLABLE, "        let delete = self.coming.iter().position(|one| *one == Coming::Delete);\n",
-           "        let delete = self.coming.iter().position(|one| *one == Coming::Delete).filter(|at| *at == 0);\n"),)),
+         ((CORE, "            || (self.recount && !self.front_composing())\n",
+           "            || (self.recount && !self.front_composing())\n            || (self.syllable && self.awaits_text())\n"),)),
 )

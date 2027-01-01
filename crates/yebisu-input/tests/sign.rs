@@ -38,6 +38,15 @@ fn delete(core: &mut Core<&'static str>) -> Effects {
     out
 }
 
+/// UIKit found nothing to delete, and herdr-uikit hands the key back
+/// (docs/herdr-uikit-hook.md).
+fn comes_back(core: &mut Core<&'static str>) -> Vec<String> {
+    let delete = Stroke::new("backspace", Mods::NONE);
+    let mut all = sent(core.key_down(&delete, false, &mut NoKeys).1);
+    all.extend(sent(core.key_up("backspace")));
+    all
+}
+
 fn composing() -> Core<&'static str> {
     let mut core = Core::default();
     let world = World {
@@ -77,8 +86,8 @@ fn a_delete_behind_the_comma_takes_the_comma() {
     typed(&mut core);
     assert_eq!(sent(delete(&mut core)), Vec::<String>::new());
     assert_eq!(ends(&mut core, "，"), ["你好", "，"]);
-    // UIKit finds nothing to delete and says nothing.
-    assert_eq!(block(&mut core), ["backspace"]);
+    assert_eq!(comes_back(&mut core), ["backspace"]);
+    assert_eq!(block(&mut core), Vec::<String>::new(), "once");
 }
 
 #[test]
@@ -88,8 +97,9 @@ fn a_letter_behind_that_delete_changes_nothing() {
     delete(&mut core);
     typed(&mut core);
     assert_eq!(ends(&mut core, "，"), ["你好", "，"]);
+    assert_eq!(comes_back(&mut core), ["backspace"]);
     let out = core.mark(None, "k", None, &mut NoKeys);
-    assert_eq!(sent(out), ["backspace"]);
+    assert_eq!(sent(out), Vec::<String>::new(), "once");
     assert_eq!(core.document().map(|text| text.marked_text()), Some("k"));
 }
 
@@ -100,6 +110,7 @@ fn a_space_types_nothing_of_its_own() {
     delete(&mut core);
     typed(&mut core);
     assert_eq!(ends(&mut core, ""), ["你好"]);
+    assert_eq!(comes_back(&mut core), ["backspace"]);
     let out = core.insert(None, "x", &mut NoKeys);
-    assert_eq!(sent(out), ["backspace", "x"]);
+    assert_eq!(sent(out), ["x"]);
 }

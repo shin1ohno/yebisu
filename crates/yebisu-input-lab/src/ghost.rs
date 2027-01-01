@@ -606,6 +606,16 @@ impl Ghost {
         }
     }
 
+    /// The Deletes on their way to `spot` are for letters that an Escape behind
+    /// them takes back, or a Return: nobody can say what each of them took.
+    pub fn loosen_deletes(&mut self, spot: Option<Spot>) {
+        for token in &mut self.tokens {
+            if token.what == What::Erase && token.spot == spot && token.state == State::Open {
+                token.state = State::Loose;
+            }
+        }
+    }
+
     /// The paste shortcut went down at a terminal.
     pub fn paste_key(&mut self, spot: Option<Spot>) {
         if matches!(spot, Some(Spot::Terminal(_) | Spot::Switch(_))) {
@@ -928,7 +938,8 @@ impl Ghost {
                     continue;
                 }
                 let before = |token: &Token| here(token) && token.state == State::Landed;
-                if way.strict && !moved && self.tokens[..at].iter().any(before) {
+                let judged = way.strict && !moved && token.state != State::Loose;
+                if judged && self.tokens[..at].iter().any(before) {
                     faults.push(Fault::Lost);
                 }
             }

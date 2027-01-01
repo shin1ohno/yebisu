@@ -156,7 +156,8 @@ by the counters below and by the owner's session.
 | A7 | On a Mac the main queue runs between two key events. After a stall it does not, and then a key can be taken for the one behind it | Not searched on a Mac |
 | A8 | The app is asked about every key that is pressed, also while text is marked, and not about the repeats of a key that UIKit has | `key_routing.rs`; the app answers that nothing is marked while a press is routed |
 | A9 | A change of input source ends a composition as Return does, when Control is released (Korean: without a callback). Caps Lock changes nothing. Escape drops a Japanese or Pinyin composition and commits a Zhuyin one | F20, F47, F48 |
-| A10 | UIKit loses a Space that is pressed in Pinyin while letters are on their way, and the app is not told. No more than 34 texts are on their way at once | F86. The core does not know which key was lost, so it goes by order: once UIKit took text back or gave a Delete back, all it was given before that Delete is over. What is left over of a lost Space keeps the next Return from UIKit once, until the block has run |
+| A10 | UIKit loses a Space that is pressed in Pinyin while letters are on their way, and the app is not told. No more than 34 texts are on their way at once | F86. The core goes on counting it, and only waits too long by that: a Return, Escape or arrow for the composition can wait for the block, which ends the composition with its text. When a Delete did its work before a text that was typed before it, the count is known to be wrong. Then UIKit is made to deliver all it has, once nothing is composed, and the count begins anew |
+| A11 | A Delete that finds nothing to delete comes back as a key | docs/herdr-uikit-hook.md, in the pinned fork. So a Delete that is still counted when later text comes did its work unseen, such as one more of a Delete that is held down, and is forgotten. The core never sends one again |
 
 ## What the search leaves out
 
@@ -205,6 +206,7 @@ that are missing here were such, and are judged now.
 | E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
 | E8 | A shortcut that waited while its place was left | The core does nothing with it, and refuses the keys behind it aloud. The record would take it as well if it acted |
 | E11 | In Pinyin, a Space behind letters that are on their way and a comma or a Delete that ends their word. And an arrow, Tab, function or Control key behind such a comma | UIKit drops the Space and the arrow itself, in its own text field too (F90, F91), and the app never hears of it: **one Space, or one arrow, can be lost**. Tab arrives as text behind the sign (F90), and is the key again in the core. Function and Control keys were not recorded: the core does not know which key UIKit got first, so it takes the comma for a letter and lets UIKit have the key |
+| E12 | After UIKit dropped a Space (F86), until the block made it deliver: what a Return, Escape, arrow, Tab, function or Control key for the composition does | The core still counts the Space, so it keeps the key until the block, which ends the composition with its text. An arrow goes to the program or moves in the field then. The letters are judged all the same |
 
 ## What a device reports
 

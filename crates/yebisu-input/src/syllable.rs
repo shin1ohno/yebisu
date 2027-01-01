@@ -11,7 +11,7 @@ use std::ops::Range;
 use crate::{
     core::{Coming, Core, Out},
     document::Document,
-    effect::{Effect, Item, Keymap},
+    effect::{Effect, Item},
     key::{Mods, Stroke},
     world::{Arrival, Place},
 };
@@ -217,18 +217,6 @@ impl<T: Clone + PartialEq> Core<T> {
         self.coming.contains(&Coming::Delete)
     }
 
-    /// A Delete waits for UIKit, which finds nothing to delete and tells
-    /// nobody.
-    pub(crate) fn has_idle_delete(&self) -> bool {
-        let selected = self
-            .document()
-            .is_some_and(|one| !one.selected().is_empty());
-        self.awaits_delete()
-            && !self.coming.contains(&Coming::Text)
-            && self.before_caret().is_empty()
-            && !selected
-    }
-
     /// UIKit did what a Delete asked for if that is the oldest press. A Korean
     /// letter takes text back as well.
     pub(crate) fn pop_delete(&mut self) {
@@ -237,7 +225,8 @@ impl<T: Clone + PartialEq> Core<T> {
             .pop_front_if(|one| *one == Coming::Hidden)
             .is_some()
         {}
-        self.coming.pop_front_if(|one| *one == Coming::Delete);
+        let did = self.coming.pop_front_if(|one| *one == Coming::Delete);
+        self.recount |= did.is_none() && self.coming.front() == Some(&Coming::Text);
     }
 
     /// UIKit has a press that types. The word before it does not come again.
@@ -255,23 +244,6 @@ impl<T: Clone + PartialEq> Core<T> {
         self.coming.push_back(Coming::Text);
     }
 
-    /// UIKit took text back, or gave a Delete back that found nothing. Only in
-    /// Korean a letter does so as well.
-    pub(crate) fn took_back(&mut self) {
-        if self.syllable && !self.is_marked() {
-            self.pop_delete();
-        } else {
-            self.pop_to_delete();
-        }
-    }
-
-    /// A Delete did what it can. UIKit works in order: what it was given before
-    /// that has come, or never will (F86).
-    pub(crate) fn pop_to_delete(&mut self) {
-        let delete = self.coming.iter().position(|one| *one == Coming::Delete);
-        self.coming.drain(..delete.map_or(0, |at| at + 1));
-    }
-
     /// The text of the oldest press came.
     pub(crate) fn pop_text(&mut self) {
         let came = self.coming.pop_front_if(|one| *one != Coming::Delete);
@@ -282,40 +254,28 @@ impl<T: Clone + PartialEq> Core<T> {
         self.typed = came.is_some() || goes_on || self.letters_down() > 0 || !self.late.is_empty();
     }
 
-    /// Text comes that was typed after these, or UIKit has nothing left, so
-    /// they found nothing to delete. The front still gets them.
-    pub(crate) fn idle_deletes<M: Keymap>(&mut self, keys: &mut M, out: &mut Out<T, M::Command>) {
+    /// Text comes that was typed after these, or UIKit has nothing left. So
+    /// they did their work, and what was counted in front of them hid that: one
+    /// that finds nothing comes back as a key (A11).
+    pub(crate) fn forget_deletes(&mut self) {
         while self
             .coming
             .pop_front_if(|one| *one == Coming::Delete)
             .is_some()
-        {
-            let delete = Stroke::new("backspace", Mods::NONE);
-            if self.front == self.place {
-                self.press(delete, Mods::NONE, false, false, keys, out);
-            } else {
-                self.press_elsewhere(self.front.clone(), &delete, Mods::NONE, keys, out);
-            }
-        }
+        {}
     }
 
     /// One key can take text back in several calls and insert it in several,
     /// what was there before in front of what is new. Whether `text` is only
     /// what was there: it is not the text of a press.
-    pub(crate) fn follows_delete<M: Keymap>(
-        &mut self,
-        range: Option<&Range<usize>>,
-        text: &str,
-        keys: &mut M,
-        out: &mut Out<T, M::Command>,
-    ) -> bool {
+    pub(crate) fn follows_delete(&mut self, range: Option<&Range<usize>>, text: &str) -> bool {
         if text.is_empty() {
             let erased = range.zip(self.document()).map(|(range, document)| {
                 let bytes = document.byte(range.start)..document.byte(range.end);
                 jamo(document.text().get(bytes).unwrap_or_default())
             });
             self.took.insert_str(0, &erased.unwrap_or_default());
-            self.took_back();
+            self.pop_delete();
             return false;
         }
         let took = std::mem::take(&mut self.took);
@@ -325,7 +285,7 @@ impl<T: Clone + PartialEq> Core<T> {
             self.took = rest.into();
             return true;
         }
-        self.idle_deletes(keys, out);
+        self.forget_deletes();
         false
     }
 }

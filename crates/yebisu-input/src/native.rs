@@ -117,7 +117,7 @@ impl<T: Clone + PartialEq> Core<T> {
         let sign = range.is_none() && ending == Ending::Inserted && self.is_its_sign(text);
         self.busy = true;
         self.end_ended(&mut out);
-        let again = !ends && !sign && self.follows_delete(range.as_ref(), text, keys, &mut out);
+        let again = !ends && !sign && self.follows_delete(range.as_ref(), text);
         if ends && ending == Ending::Marked && text == self.front_text() {
             self.ending = Ending::Inserted;
         }
@@ -223,13 +223,11 @@ impl<T: Clone + PartialEq> Core<T> {
             self.marks_a_word();
         } else if marked && deletes && goes_on {
             // A letter that repeated before that Delete went down.
-        } else if marked && is_shorter(text, self.front_text()) {
-            self.pop_to_delete();
-        } else if marked && deletes {
+        } else if marked && (deletes || is_shorter(text, self.front_text())) {
             // What it makes of the rest can be written in another way.
             self.pop_delete();
         } else {
-            self.idle_deletes(keys, &mut out);
+            self.forget_deletes();
             if !text.is_empty() {
                 self.pop_text();
             }
