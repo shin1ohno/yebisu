@@ -6,7 +6,7 @@ use super::{Attempt, Files, Finding, Found, bad, kept, open};
 use crate::{
     catalog::Act,
     checks::stream,
-    event::{Event, Header, Kind, Origin, Outcome, Stamped, TouchPhase},
+    event::{Event, Header, Kind, Origin, Outcome, Rect, Stamped, TouchPhase},
     result::{ClaimResult, Kept},
 };
 use std::collections::BTreeMap;
@@ -419,9 +419,16 @@ pub(super) fn receipts(row: &Row<'_, '_>) -> Found {
     Ok(format!("{} receipts", received.len()))
 }
 
-/// The holds of a finger in the attempt: whether a menu opened while each was
-/// down or right after.
-fn holds(turn: &[Stamped]) -> Vec<bool> {
+/// A finger that was held on the terminal.
+struct Hold {
+    /// The event in the turn with which it came down, and where.
+    from: usize,
+    at: (f32, f32),
+    /// A menu opened while it was down or right after.
+    menu: bool,
+}
+
+fn holds(turn: &[Stamped]) -> Vec<Hold> {
     let mut began = None;
     let mut found = Vec::new();
     for (index, event) in turn.iter().enumerate() {
@@ -429,21 +436,23 @@ fn holds(turn: &[Stamped]) -> Vec<bool> {
             Event::Touch {
                 phase: TouchPhase::Began,
                 on: None,
+                x,
+                y,
                 ..
-            } => began = Some(index),
+            } => began = Some((index, (*x, *y))),
             Event::Touch {
                 phase: TouchPhase::Ended | TouchPhase::Cancelled,
                 on: None,
                 ..
             } => {
-                if let Some(from) = began.take()
+                if let Some((from, at)) = began.take()
                     && event.ms - turn[from].ms >= HOLD_MS
                 {
                     let until = event.ms + HOLD_MS;
                     let menu = turn[from..].iter().take_while(|e| e.ms <= until).any(
                         |e| matches!(&e.event, Event::Menu { items, .. } if !items.is_empty()),
                     );
-                    found.push(menu);
+                    found.push(Hold { from, at, menu });
                 }
             }
             _ => {}
@@ -452,20 +461,36 @@ fn holds(turn: &[Stamped]) -> Vec<bool> {
     found
 }
 
-fn with_holds(row: &Row<'_, '_>, what: &str) -> Found {
+pub(super) fn hold_kind(row: &Row<'_, '_>) -> Found {
+    let kind = kind(row)?;
     let holds = holds(row.attempt.turn);
     if holds.is_empty() {
         return open("no finger was held down");
     }
-    let without = holds.iter().filter(|menu| !**menu).count();
+    let without = holds.iter().filter(|hold| !hold.menu).count();
     Ok(format!(
-        "{what}, {} holds, {without} without a menu",
+        "{kind}, {} holds, {without} without a menu",
         holds.len()
     ))
 }
 
-pub(super) fn hold_kind(row: &Row<'_, '_>) -> Found {
-    with_holds(row, &kind(row)?)
+/// The pane under the finger as it was painted then, in points: the focus may be on
+/// another one.
+fn pressed(row: &Row<'_, '_>, hold: &Hold) -> Option<(String, Rect)> {
+    let seen = row.attempt.before.iter();
+    let seen = seen.chain(&row.attempt.turn[..=hold.from]).rev();
+    let panes = seen
+        .filter_map(|event| match &event.event {
+            Event::Screen { key, value } if key == "layout.panes" => value.as_array(),
+            _ => None,
+        })
+        .next()?;
+    panes.iter().find_map(|pane| {
+        let rect: Rect = serde_json::from_value(pane["rect"].clone()).ok()?;
+        let (x, y) = hold.at;
+        let inside = (rect.x..rect.right()).contains(&x) && (rect.y..rect.bottom()).contains(&y);
+        inside.then(|| (pane["id"].as_str().unwrap_or_default().to_owned(), rect))
+    })
 }
 
 pub(super) fn hold_size(row: &Row<'_, '_>) -> Found {
@@ -475,11 +500,29 @@ pub(super) fn hold_size(row: &Row<'_, '_>) -> Found {
     if pane.columns == 0 || pane.rows == 0 || pane.w <= 0. || pane.h <= 0. {
         return bad("the pane has no size");
     }
-    let size = format!(
-        "{} x {} cells, {:.0} x {:.0} pt",
-        pane.columns, pane.rows, pane.w, pane.h
+    let cell = (
+        pane.w / f32::from(pane.columns),
+        pane.h / f32::from(pane.rows),
     );
-    with_holds(row, &size)
+    let holds = holds(row.attempt.turn);
+    if holds.is_empty() {
+        return open("no finger was held down");
+    }
+    let mut said = Vec::new();
+    for hold in &holds {
+        let Some((id, rect)) = pressed(row, hold) else {
+            return open("nobody knows which pane was under a finger");
+        };
+        said.push(format!(
+            "{id}: {:.0} x {:.0} cells, {:.0} x {:.0} pt, {} a menu",
+            (rect.w / cell.0).round(),
+            (rect.h / cell.1).round(),
+            rect.w,
+            rect.h,
+            if hold.menu { "with" } else { "without" }
+        ));
+    }
+    Ok(said.join("; "))
 }
 
 /// The three settings of the shortcuts, which are what the gesture was prepared

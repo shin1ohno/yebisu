@@ -444,6 +444,23 @@ fn a_hold_has_its_kind_and_the_size_of_the_pane() {
         |phase: &str| json!({"k": "touch", "phase": phase, "pointer": "finger", "x": 9, "y": 9});
     let menu = json!({"k": "menu", "name": "edit", "items": ["Paste"]});
     let held = |ms: u64| plain().with(&[touch("began")]).after(ms, touch("ended"));
+    let layout = |panes: &[(&str, u32, u32, u32, u32)]| {
+        let panes: Vec<Value> = panes
+            .iter()
+            .map(|(id, x, y, w, h)| json!({"id": id, "rect": {"x": x, "y": y, "w": w, "h": h}}))
+            .collect();
+        json!({"k": "screen", "key": "layout.panes", "value": panes})
+    };
+    let one = |ms: u64| {
+        let held = plain().with(&[layout(&[("p1", 0, 0, 800, 480)]), touch("began")]);
+        held.after(ms, touch("ended"))
+    };
+    // The focus, and so the header, is on a pane of the whole size.
+    let beside = || {
+        let at = [("p1", 400, 0, 400, 480), ("p2", 0, 0, 400, 240)];
+        let held = plain().with(&[layout(&at), touch("began")]);
+        held.after(700, touch("ended"))
+    };
     table(
         "hold_kind:x/1.",
         vec![
@@ -474,22 +491,40 @@ fn a_hold_has_its_kind_and_the_size_of_the_pane() {
             (
                 "a size",
                 Want::Good,
-                "80 x 24 cells, 800 x 480 pt",
-                done(held(700)),
+                "p1: 80 x 24 cells, 800 x 480 pt, without a menu",
+                done(one(700)),
+            ),
+            (
+                "the pane under the finger, not the one with the focus",
+                Want::Good,
+                "40 x 12 cells, 400 x 240 pt, without a menu",
+                done(beside()),
+            ),
+            (
+                "another layout since",
+                Want::Good,
+                "p2: 40 x 12 cells",
+                done(beside().with(&[layout(&[("p2", 0, 0, 800, 480)])])),
             ),
             (
                 "no pane",
                 Want::Bad,
                 "missing",
-                done(held(700).header(|h| h.pane = None)),
+                done(one(700).header(|h| h.pane = None)),
             ),
             (
                 "no size",
                 Want::Bad,
                 "no size",
-                done(held(700).header(|h| h.pane = Some(PaneSize::default()))),
+                done(one(700).header(|h| h.pane = Some(PaneSize::default()))),
             ),
-            ("a tap", Want::Open, "no finger was held", done(held(100))),
+            ("a tap", Want::Open, "no finger was held", done(one(100))),
+            (
+                "a pane that nobody saw",
+                Want::Open,
+                "which pane was under",
+                done(held(700)),
+            ),
         ],
     );
 }
