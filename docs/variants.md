@@ -70,7 +70,7 @@ SH1-155 option 1 は 2026-11-11 にオーナーが選択。Inactive（アプリ�
 
 ## P6 status board density
 
-The board has one density (SH1-157 L3 removed the Dense / Roomy toggle, q7): 4 pt vertical row padding and a 180 pt scrolling board under a `HOSTS` heading. It shows the snapshot states and textual harness marks. The board remains above the terminal; scroll it to reach every space and agent on every host. Compare tap accuracy, scan speed and remaining terminal space on M5 and at narrow width.
+The board has one density (SH1-157 L3 removed the Dense / Roomy toggle, q7): 4 pt vertical row padding and a 180 pt scrolling board under a `HOSTS` heading. It shows the snapshot states; the sidebar tells an agent's kind by its icon, an unknown kind by the generic one (owner, 2027-01-01). The board remains above the terminal; scroll it to reach every space and agent on every host. Compare tap accuracy, scan speed and remaining terminal space on M5 and at narrow width.
 
 ## R3 review repairs
 
@@ -208,17 +208,12 @@ per case, and the delegate-level item counts of S2c and E3i are unaffected.
 
 ## SH1-156: highlight after a new terminal key
 
-In the terminal handoff strip, tap **Typing: Clear highlight** to switch to
-**Typing: Keep highlight**, and tap again to return. No rebuild or reconnect is
-needed; restarting the app restores Clear. This does not change saved Drag/Copy
-preferences or any other input options.
-
-- **Clear** (default): a fresh terminal-owned semantic key ends Select and removes
-  its highlight before delivery.
-- **Keep**: the same key ends Select but leaves the highlight copyable and passive.
-  A later frame/destination change removes it. A new selection blocks input again.
-
-Compare Ctrl-A/Left after selection, followed by Copy, with finger and trackpad.
-Both choices preserve the discarded-text fence, paste FIFO and P7/P9 barriers.
+One behavior: a fresh terminal-owned semantic key ends Select and removes its
+highlight before delivery, so nothing is left to copy. The discarded-text fence,
+paste FIFO and P7/P9 barriers stay. The variant that kept the highlight, and its
+switch `Typing: Keep highlight`, were removed on 2027-01-01: the switch had been out
+of reach since the handoff strip left the screen, and the owner chose not to bring it
+back. It was never part of the saved settings, so a file of an older version loads as
+before.
 This switch does not release the discarded-text fence; a tap on the terminal,
 Select off, Paste, or the SDK native retirement does (docs/p8-contract.md).

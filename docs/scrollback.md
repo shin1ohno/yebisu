@@ -114,15 +114,15 @@ fill, then performs exactly 20 away/back pairs (40 tab selections), waiting for 
 completion. Additional physical QA comprises one disconnect/reconnect cycle, touch scrolling
 and Jump to bottom, one extra away/back pair for an actual live editor, one Japanese
 composition/commit and a hardware-keyboard input sequence, plus confirmation of interaction
-feel and candidate/cursor alignment. After the primary gate the helper prepares the other five
-matrix cases: one, two and four panes at 120 columns and one and two panes at 200 columns.
-For each fresh case, after its trace and pre-attach baseline are ready, the owner taps the exact
-allocated host once in the Hosts list: **five additional host taps** in total. QA launch seeds the
-allocated session in memory; the helper does not connect by itself.
-The primary four-pane, 200-column case is the sixth. Only after the primary trace, process
+feel and candidate/cursor alignment. Only this case, four panes at 200 columns, is measured on the
+iPad. The other five cases, one, two and four panes at 120 columns and one and two panes at 200 columns,
+are not run on the iPad (owner, 2027-01-01): by the estimates above they need less memory, and
+a host test, `core::history_tests::cases`, shows that every pane keeps its rows; each case there
+begins with a host, a connection and views of its own. The helper can still prepare them (`matrix-case`).
+QA launch seeds the allocated session in memory; the helper does not connect by itself.
+Only after the primary trace, process
 inspection and crash-report collection are complete may the helper end its own verified app
-process and launch a fresh run for the next case. If the process exit cannot be verified,
-the remaining cases stay unrun; the helper does not force termination or retry. Each case has
+process. It does not force termination or retry. Each case has
 its own run and case identity, and none is a physical result until its evidence is collected.
 The helper records the measurements,
 markers and reports; the owner does not enter metrics by hand.

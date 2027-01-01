@@ -168,9 +168,9 @@ app against the same session while comparing viewport behavior.
    Repeat with `a😀かな` and a long composition near the right edge. Confirm once:
    the remote shell must receive only the confirmed string, exactly once.
 6. While a clause is selected, rotate portrait → landscape → portrait, then
-   show/hide the software keyboard and compare Standard/Compact density.
-   Composition and selected clause must survive; candidate placement and text
-   must agree with the new grid. Commit and check the remote result once.
+   show/hide the software keyboard. Composition and selected clause must survive; candidate
+   placement and text must agree with the new grid. Also compare Standard/Compact density. Set it
+   before the composition: opening Settings ends one (owner, 2027-01-01). Commit and check the remote result once.
 7. Start a composition; from a separate trusted desktop controller switch the
    remote pane. The old marked text must disappear and a delayed confirmation
    must not type into the new pane. Tap the new terminal and type fresh text.
@@ -268,7 +268,7 @@ Worker は実機署名・実機操作を行っていない。下記を実機の�
 1. Unlock the login keychain locally; never give the password to a worker. From this checkout run `/Users/shin1ohno/ManagedProjects/cos-ad147c708b1e42fb-1/tools/just ipad` in an interactive login shell. Use disposable/sandbox Herdr hosts, not existing personal sessions.
 2. Save two already trusted sandbox hosts and open a terminal. Verify both host headings and all spaces/agents appear in the scrolling board. No real authorized_keys changes were made by this phase.
 3. On each sandbox daemon change an agent between working, blocked, done and idle. Record the delay from the daemon snapshot to the board. Repeat for the unselected host, with its rows scrolled out of view. Returning to its rows must show the latest state, without waiting for a new event.
-4. Compare each textual harness mark (for example `[Claude]`) and state against that host's daemon snapshot. Unknown harness/status must remain explicit; terminal text alone must not alter a dot.
+4. Compare each agent's icon, which tells its kind, and state against that host's daemon snapshot. An agent of an unknown kind has the generic icon and no word says so (owner, 2027-01-01); an unknown status must remain explicit; terminal text alone must not alter a dot.
 5. Tap a space, then an agent on each host. Confirm the daemon focuses the requested workspace/pane. Switch hosts while an update is arriving; the terminal must stay on the newly selected host. Compose text before switching and confirm it is discarded, never delivered to the other host.
 6. Check row tap accuracy and terminal room on the board under its `HOSTS` heading (one 180 pt height since SH1-157 L3 removed the Dense / Roomy toggle). Repeat in narrow Split View and both orientations; scroll to the last host/agent and verify labels remain usable. Record device/iPadOS version and any clipping.
 7. Lock/unlock with both hosts connected. With automatic return enabled, both must receive new snapshots. Disconnect one sandbox host: its heading must report disconnection while the other continues updating. Reconnect it; old queued input must not replay.
@@ -352,15 +352,15 @@ Simulator evidence uses the private in-process peer only. The Simulator gate cre
    arriving before the next UI update. Typing must resume at p3, and another
    board move must work. Tap the already focused pane: its matching no-op ack
    must release input. Reject a move with an API error: show the error and allow
-   a fresh gesture on the still focused pane. Repeat with Japanese composition;
+   a fresh gesture on the still focused pane. The status line draws the reason by itself, without a tap (owner, 2027-01-01). Repeat with Japanese composition;
    cancelled marked text must never reach another pane.
 4. Keep Return: Automatic enabled. On the controlled sandbox, hold a version
    mismatch in the old connection's event stream; background then foreground
    the app, and release the mismatch only after foreground return starts.
    Check that the exact mismatch reason remains visible and the sandbox's
    connection counter has not increased. Repeat with this host hidden while
-   another compatible host is selected. Reconnect must also refuse the stopped
-   host; the compatible host must remain usable.
+   another compatible host is selected: its row says only `Version mismatch`, and the exact
+   reason is drawn by itself once the host is shown (owner, 2027-01-01). Reconnect must also refuse the stopped host; the compatible host must remain usable.
 5. Repeat ordinary lock/unlock without mismatch: after the old reader finishes,
    automatic reconnect must recover. Check Tap reconnect as well. Repeat the
    existing P4/P5/P6 physical keyboard, IME, host-switch and no-replay checks.
@@ -775,8 +775,8 @@ and install through the existing `just ipad` workflow. On each supported window
 size, open Settings from Hosts and the terminal, scroll every page, edit font
 family/size, density, shortcut priority, board visibility and selection toggles;
 background/lock/relaunch immediately and compare restored consumers. Check
-native VoiceOver/FKA, keyboard Escape/focus return, floating keyboard and no
-terminal input while the sheet or confirmation is open. Simulator is not this proof.
+keyboard Escape/focus return, floating keyboard and no terminal input while the sheet or confirmation is open.
+VoiceOver and Full Keyboard Access are not supported in Settings yet (owner, 2027-01-01; TODO.md). Simulator is not this proof.
 
 Compare both installed apps' signed entitlement groups. Record the old exact
 public blob before intentionally replacing the yebisu key. Cancel once, then
@@ -836,14 +836,14 @@ keeps text priority, and preserves Herdr 1's 16 MiB image limit.
 - [ ] 4. software / hardware keyboard の両方で、メニューの Paste は1回、キー入力は0件になることを確認します。Command→Control と terminal priority を両方有効にしても同じ結果を確認します。
 - [ ] 5. text clipboard の物理 Command-V は既定設定で Paste が1回、Command→Control と terminal priority を両方有効にすると Ctrl-V が届くことを確認します。image-only の仕様は SH1-154 の対象です。
 - [ ] 6. メニューを開いたまま選択解除、送信先変更、切断、background 遷移を行い、古い Copy/Paste が実行されないことを確認します。
-- [ ] 7. Stage Manager の2ウィンドウで、メニュー位置、Copy の選択、Paste の送信先が各ウィンドウに属することを確認します。
+- [ ] 7. 2ウィンドウの確認は行いません。iPad の yebisu のウィンドウは1つだけです（オーナー決定、2027-01-01）。メニュー位置、Copy の選択、Paste の送信先が各ウィンドウに属することは、シミュレーターの確認で守ります。
 - [ ] 8. 指ドラッグで選択が始まるかを記録します。始まらない場合は別 issue を起票します。確認と必要な issue 起票でこの項目は完了です。
 - [ ] 9. メニューバー Edit の Copy/Paste が従来どおり各1回動くことを確認します。Simulator E7 で UI に到達できなかった場合も、この項目で確認します。
 - [ ] 10. メニューを出したまま Control Center / Notification Center を開いて戻し、古い操作は0回、新しい長押しの操作は1回になることを確認します。inactive-only と Background を区別します。
 - [ ] 11. 設定シートなど端末に重なる UI の上では長押しが端末メニューを開かず、その UI の操作が残ることを確認します。
 - [ ] 12. software keyboard の隠すキーで最小化し、端末をタップして開き直します。restart 到達、acquire の実戻り値、guard 終了時の両 responder の所有状態を記録します。失敗入力が成立したときは古い Paste 0回・clipboard 不変、新しい長押しは1回です。入力を作れなかった場合は未検証とします。hardware keyboard の抜き差しで内部切り替えが成功する場合は、保持メニューが1回動くことも確認します。
 - [ ] 13. 選択なしの長押しでは Paste だけ、選択ありの長押しでは Copy と Paste だけが出ることを確認します。Copy が灰色で残る場合も規則違反として記録します（Simulator は無効な項目を隠すため、この表示は実機でしか確かめられません）。
-- [ ] 14. 項目 6 の送信先変更と項目 7 の2ウィンドウの切り替えそれぞれの直後に、新しい送信先で長押ししてメニューが出ること、Paste がその送信先に1回届くことを確認します。メニューが出ない場合は、Herdr 1/2 の別と pane の大きさを記録します。
+- [ ] 14. 項目 6 の送信先変更の直後に、新しい送信先で長押ししてメニューが出ること、Paste がその送信先に1回届くことを確認します。ウィンドウは1つだけなので、ウィンドウの切り替えでは確認しません（オーナー決定、2027-01-01）。メニューが出ない場合は、Herdr 1/2 の別と pane の大きさを記録します。
 
 14項目が完了するまでは SH1-152 の実機受け入れを未完了とします。
 # P15 candidate: terminal theme and unavailable host settings
@@ -1040,7 +1040,7 @@ do not replace these.
 |---|---|---|---|
 | D1 | Accessories disconnected: open the Command Palette and find the touch help; hold a plain and a dashed OSC 8 address on Herdr 1 and Herdr 2, read the card, lift, tap Open in Browser; include a long, a wide-character and a wrapped address and a link in an unfocused split pane | The card names the exact destination (OSC 8 label beside it); Safari opens that page; back in yebisu the pressed pane did not take focus | Pending owner device QA |
 | D2 | A short tap and a slow reading touch on a link; hold then lift over Open; Cancel; a `mailto:` link; tap Open twice quickly | Nothing opens except one fresh tap on Open; no app switch, keyboard or terminal input otherwise (check the receiving terminal) | Pending owner device QA |
-| D3 | Pan starting on a link; fling and catch; with a card open, pan outside; double tap, Select, drag a range, Copy on Select, Keep highlight; Copy/Paste… on the card; software keyboard shown and hidden | Scrolling and selection as before; the outside pan closes the card and scrolls once; the native menu appears on Copy/Paste… | Pending owner device QA |
+| D3 | Pan starting on a link; fling and catch; with a card open, pan outside; double tap, Select, drag a range, Copy on Select, type a key; Copy/Paste… on the card; software keyboard shown and hidden | Scrolling and selection as before; typing clears the highlight and no option keeps it (owner, 2027-01-01); the outside pan closes the card and scrolls once; the native menu appears on Copy/Paste… | Pending owner device QA |
 | D4 | With a card waiting: switch host/tab/pane, let output change, open Find/settings/a popup, background and return, disconnect/reconnect, rotate | The card closes with "The screen changed…"; an old Open or a late Herdr answer never opens | Pending owner device QA |
 | D5 | Reattach the keyboard and trackpad: Command click and Command + tap, hover underline, ordinary click/drag, secondary and Control-click, stale Command after Safari; repeat the pointer/keyboard rows on the Mac (Designed for iPad) | All as before this change | Pending owner device QA |
 | D6 | Narrow Stage Manager / Split View, rotation, both densities, a long destination scrolled inside the card, Pencil where available | Every card button reachable and at least 44 pt; drawn and hit positions agree | Pending owner device QA (Pencil/Stage Manager unverified if unavailable) |
@@ -1160,8 +1160,8 @@ probe L6.
 8. **D8** Stop sshd on the jump (or cut its network) while a routed terminal is
    open. The message names `sh1@pro-dev.home.local`. After restoring, the host
    reconnects.
-9. **D9** Edit the SSH options of a connected host. The live terminal keeps
-   running, and the next reconnect uses the new route.
+9. **D9** Edit the SSH options of a connected host and press Connect: it connects again at once over the
+   new route (owner, 2027-01-01). Its old connection ends once, the program in the pane goes on, and the next reconnect uses the new route.
    Also press Backspace in the SSH options field: the character before the
    cursor disappears (the CI Simulator did not show this).
 10. **D10** Repeat D1, D4 and D5 on the Mac.

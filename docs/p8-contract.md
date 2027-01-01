@@ -59,7 +59,7 @@ change meaning (a resize, a font or density change, a smooth-scroll slide
 still moving, a new frame or destination), when a front layer appears over the
 start, on window deactivation or an inactive scene, on Cancel or Select off, or
 when a pointer press starts its own selection. A fresh key resumes typing and
-ends the drag as for a pointer selection (Keep highlight keeps it passive).
+ends the drag as for a pointer selection, and the range goes with it.
 While a finger owns the range, pointer moves and releases do not alter it, and
 a second finger cannot take it over. Command held on a keyboard the window
 trusts declines the claim, so a Command tap still opens a link; a stale
@@ -137,10 +137,9 @@ composition cancellation, so later injected discarded commits remain fenced.
 Pending paste is not cancelled by the key. P7 navigation and P9 destination
 checks remain in place; this repair adds no buffering, replay or text comparison.
 
-The handoff strip offers **Typing: Clear highlight** (default) and **Typing: Keep
-highlight**. The latter retains a copyable, passive highlight until its cells or the
-destination change; it does not block keys or weaken the IME fence. New selection
-begins an active input block again. This preference is session-local.
+Typing always clears the highlight. There is no option that keeps it (owner,
+2027-01-01; docs/variants.md, "SH1-156"). Only the one cell a plain tap leaves with
+Start: Drag stays as a copyable, passive highlight; it does not block keys.
 
 Status keeps the P13 texts (the line sits in the toolbar's wrapping row, and a
 longer text shrank the terminal and cleared a selection in the SH1-152 Simulator
