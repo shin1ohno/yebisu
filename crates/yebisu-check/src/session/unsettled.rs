@@ -19,10 +19,11 @@ pub enum Unsettled {
 }
 
 impl Session {
-    /// `None` while the gesture may still pass, and when it failed.
-    pub fn unsettled(&self) -> Option<Unsettled> {
+    /// `None` while the gesture may still pass, and when it failed: `standing` is
+    /// the one it was judged to have now.
+    pub fn unsettled(&self, standing: &Standing) -> Option<Unsettled> {
         let gesture = self.gesture()?;
-        if self.standing() != Standing::Open {
+        if *standing != Standing::Open {
             return None;
         }
         let asked = gesture.claims.iter().flat_map(Claim::every_check);

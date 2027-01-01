@@ -595,6 +595,8 @@ impl Run {
             Some(gesture) => gesture.stage != self.stage,
         };
         if new_stage {
+            // Its page is about nothing that is painted.
+            self.about.clear();
             self.phase = Phase::Setup;
             self.stage = self.gesture().map(|g| g.stage.clone()).unwrap_or_default();
         } else {

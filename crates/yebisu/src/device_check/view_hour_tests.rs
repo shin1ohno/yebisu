@@ -1,7 +1,10 @@
 //! The card of an hour of gestures, by touch: every way on has a button that a
 //! finger reaches, also in a narrow window above a keyboard, and the card keeps
 //! off what the gesture is about.
-use super::*;
+use super::{
+    page::{own_host, types},
+    *,
+};
 use crate::device_check::view_model::{Setup, Turn};
 use serde_json::{Value, json};
 use yebisu_check::{catalog::Catalog, session::Unsettled};
@@ -159,6 +162,7 @@ fn the_bar_shows_the_part_of_the_hour_that_is_done(cx: &mut TestAppContext) {
 fn a_pause_is_one_tap_and_so_is_the_way_back(cx: &mut TestAppContext) {
     let bench = Bench::new("view-pause");
     let (view, cx) = bench.launch(option_catalog(), cx);
+    let wire = own_host(&view, cx);
     first_turn(&view, cx);
     draw(&view, cx);
     finger(cx, "device-check-pause");
@@ -169,16 +173,14 @@ fn a_pause_is_one_tap_and_so_is_the_way_back(cx: &mut TestAppContext) {
         pill.size.height <= px(48.) && pill.size.width <= px(240.),
         "{pill:?}"
     );
-    // The app under it takes touches again.
-    let sidebar = bounds(cx, "shell-sidebar-toggle").center();
-    let mode = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
-        view.update(cx, |this, _| this.sidebar_user_mode())
-    };
-    let full = mode(&view, cx);
-    cx.simulate_click(sidebar, Modifiers::none());
-    assert_ne!(mode(&view, cx), full);
+    // The terminal is the owner's again, after the tap that says so.
+    assert_eq!(types(&view, cx, &wire), 0);
+    finger(cx, "terminal-input");
+    assert!(types(&view, cx, &wire) >= 4);
+    draw(&view, cx);
     finger(cx, "device-check-pill");
     draw(&view, cx);
+    assert_eq!(types(&view, cx, &wire), 0, "under the page");
     on_page(&view, cx, "device-check-continue");
     bounds(cx, "device-check-ready");
 }
@@ -268,10 +270,14 @@ fn the_card_keeps_off_the_parts_that_the_gesture_is_about(cx: &mut TestAppContex
     // No room at all: a pill, which the owner may open all the same.
     part("palette", (0., 60., 1200., 940.));
     draw(&view, cx);
-    bounds(cx, "device-check-pill");
-    finger(cx, "device-check-pill");
-    draw(&view, cx);
-    bounds(cx, "device-check-card");
+    for _ in 0..2 {
+        bounds(cx, "device-check-pill");
+        finger(cx, "device-check-pill");
+        draw(&view, cx);
+        bounds(cx, "device-check-card");
+        finger(cx, "device-check-shrink");
+        draw(&view, cx);
+    }
     // Another gesture is about something else.
     press(&view, cx, Press::Cannot("今日は時間がない"));
     owners_turn(&view, cx);

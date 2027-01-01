@@ -138,13 +138,18 @@ pub(super) fn step_card(
                 "見ていなかったので、まだ決まりません。もう一度やると答えられます。"
             }
             Unsettled::Missed => "質問に答える前に画面が変わりました。もう一度やると答えられます。",
-            Unsettled::Nothing => "操作がまだ記録に届いていません。もう一度操作してください。",
+            Unsettled::Nothing => {
+                "この操作はまだ記録にありません。手順を見て、もう一度操作してください。"
+            }
         })),
         Turn::Failed => Some(muted(
             "記録して次へ進んでも、あとで「中断」からやり直せます。",
         )),
         Turn::Open | Turn::Settled => None,
     };
+    let claims = step.claims.iter();
+    let (wrong, other): (Vec<&Claim>, Vec<&Claim>) =
+        claims.partition(|claim| matches!(claim.state, State::Wrong(_)));
     let mut choice = 0;
     let body = column()
         .gap(px(metric::INLINE_GAP))
@@ -155,6 +160,8 @@ pub(super) fn step_card(
                 .children(attempt),
         )
         .children(notice)
+        // What is wrong comes before what to do: that is done.
+        .children(wrong.into_iter().map(claim_line))
         .children(needs_line(&step.needs))
         .child(
             column()
@@ -173,7 +180,7 @@ pub(super) fn step_card(
             choice += question.choices.len();
             ask(step, question, first, cx)
         }))
-        .children(step.claims.iter().map(claim_line))
+        .children(other.into_iter().map(claim_line))
         .into_any_element();
     let actions = if app.device_check.look.reasons {
         reasons(&step.drawn, false, cx)

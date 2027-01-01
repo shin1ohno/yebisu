@@ -338,10 +338,15 @@ fn card_layer(
         ..wish
     };
     let content = if placed.pill {
-        let open = cx.listener(|this, _: &ClickEvent, _, cx| {
+        // Where it has no room beside the parts, it opens over them.
+        let open = Wish {
+            pill: false,
+            ..wish
+        };
+        let no_room = self::placed(app, open, window).pill;
+        let open = cx.listener(move |this, _: &ClickEvent, _, cx| {
             let look = &mut this.device_check.look;
-            // One that had to shrink opens over the parts it left free.
-            look.over_parts = !look.wish.pill;
+            look.over_parts = no_room;
             look.wish.pill = false;
             cx.notify();
         });

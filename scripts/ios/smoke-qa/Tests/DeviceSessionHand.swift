@@ -11,14 +11,14 @@ struct SessionCard {
         self.raw = raw
     }
 
-    /// `start`, `setup`, `step` or `summary`.
+    /// `start`, `paused`, `setup`, `step` or `summary`.
     var page: String { raw["page"] as? String ?? "" }
     /// Whether the start page's buttons work yet.
     var ready: Bool { raw["ready"] as? Bool ?? false }
     var gesture: String { raw["gesture"] as? String ?? "" }
     /// The stage, which every gesture's id begins with.
     var stage: String { gesture.split(separator: ".").first.map(String.init) ?? "" }
-    /// `preparing`, `open`, `settled`, `failed` or `broken`.
+    /// `preparing`, `open`, `settled`, `failed`, `unsettled` or `broken`.
     var turn: String { raw["turn"] as? String ?? "" }
     var pill: Bool { raw["pill"] as? Bool ?? false }
     /// The list of reasons is open.
@@ -157,7 +157,7 @@ final class DeviceSessionHand {
         }
         guard let card = note("\(gesture)-end"), !moved(card) else { return }
         try unfold()
-        if card.turn == "failed" || card.turn == "broken" {
+        if ["failed", "unsettled", "broken"].contains(card.turn) {
             return try press(DeviceSessionIds.keep, what: "\(gesture) is kept as it is", until: moved)
         }
         try press(DeviceSessionIds.cannot, what: "the reasons are shown") { $0?.reasons == true }

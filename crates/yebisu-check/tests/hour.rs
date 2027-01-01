@@ -213,6 +213,10 @@ fn asked() -> Session {
     )
 }
 
+fn unsettled(session: &Session) -> Option<Unsettled> {
+    session.unsettled(&session.standing())
+}
+
 fn turns(session: &mut Session, phase: Phase, ms: u64) {
     session.push(Event::Lifecycle { phase, utc: None }, ms);
 }
@@ -227,16 +231,16 @@ fn answers(session: &mut Session, question: &str, choice: &str, ms: u64) {
 fn an_answer_that_decides_nothing_is_said() {
     let mut session = asked();
     session.push(got("x"), 100);
-    assert_eq!(session.unsettled(), None, "the hand is not through");
+    assert_eq!(unsettled(&session), None, "the hand is not through");
     answers(&mut session, "plain", "unseen", 200);
     assert_eq!(session.answered("plain"), Some("unseen"));
-    assert_eq!(session.unsettled(), Some(Unsettled::Unseen));
+    assert_eq!(unsettled(&session), Some(Unsettled::Unseen));
     session.again();
     assert_eq!(session.answered("plain"), None);
-    assert_eq!(session.unsettled(), None);
+    assert_eq!(unsettled(&session), None);
     answers(&mut session, "plain", "no", 400);
     assert_eq!(session.standing(), Standing::Failed);
-    assert_eq!(session.unsettled(), None, "that is decided");
+    assert_eq!(unsettled(&session), None, "that is decided");
 }
 
 #[test]
@@ -245,17 +249,17 @@ fn a_moment_that_passed_without_an_answer_is_said() {
     session.push(got("x"), 100);
     answers(&mut session, "plain", "yes", 200);
     turns(&mut session, Phase::Inactive, 300);
-    assert_eq!(session.unsettled(), None);
+    assert_eq!(unsettled(&session), None);
     turns(&mut session, Phase::Active, 400);
-    assert_eq!(session.unsettled(), Some(Unsettled::Missed));
+    assert_eq!(unsettled(&session), Some(Unsettled::Missed));
     // The next moment asks anew.
     turns(&mut session, Phase::Inactive, 500);
-    assert_eq!(session.unsettled(), None);
+    assert_eq!(unsettled(&session), None);
     answers(&mut session, "moment", "yes", 600);
     turns(&mut session, Phase::Active, 700);
     assert_eq!(session.answered("moment"), Some("yes"));
     assert_eq!(session.standing(), Standing::Settled);
-    assert_eq!(session.unsettled(), None);
+    assert_eq!(unsettled(&session), None);
 }
 
 #[test]
@@ -272,8 +276,8 @@ fn an_owner_who_did_it_hears_that_the_record_has_nothing_of_it() {
     };
     session.nothing_happened(100);
     session.push(touch(Some(Over::Card)), 150);
-    assert_eq!(session.unsettled(), Some(Unsettled::Nothing));
+    assert_eq!(unsettled(&session), Some(Unsettled::Nothing));
     // Another try.
     session.push(touch(None), 200);
-    assert_eq!(session.unsettled(), None);
+    assert_eq!(unsettled(&session), None);
 }

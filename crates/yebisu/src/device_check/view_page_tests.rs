@@ -8,6 +8,16 @@ fn the_start_page_covers_the_app_and_begins_by_touch(cx: &mut TestAppContext) {
     let (view, cx) = bench.launch(catalog(), cx);
     draw(&view, cx);
     assert!(cx.debug_bounds("device-check-continue").is_none());
+    // Without a host the first thing under it is a field for one.
+    let typing = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.focus.focus(window, cx);
+                this.accepts_text_input(window, cx)
+            })
+        })
+    };
+    assert!(!typing(&view, cx), "no keyboard over the page");
     // The app under the page takes no touch.
     cx.simulate_click(point(px(5.), px(995.)), Modifiers::none());
     finger(cx, "device-check-begin");
@@ -24,7 +34,10 @@ fn the_start_page_covers_the_app_and_begins_by_touch(cx: &mut TestAppContext) {
 const OWN: &str = "owner@own-host";
 
 /// The owner's own host on the screen, as the launch restore brings it.
-fn own_host(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> mpsc::Receiver<ClientMessage> {
+pub(super) fn own_host(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+) -> mpsc::Receiver<ClientMessage> {
     let (client, wire) =
         crate::mock_peer::connect_recorded(1).unwrap_or_else(|error| panic!("peer: {error}"));
     view.update(cx, |this, cx| {
@@ -45,7 +58,7 @@ fn own_host(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> mpsc::Receiver<
 
 /// Everything a hand can type: a letter UIKit hands over, a composition that is
 /// confirmed, a key and a chord. How much of it reached the host.
-fn types(
+pub(super) fn types(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     wire: &mpsc::Receiver<ClientMessage>,
