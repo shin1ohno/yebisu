@@ -336,8 +336,10 @@ impl<M: Machine> Side<M> {
         if uikit.types() && (itself || source) {
             return Some(Step::Turn);
         }
-        // After a stall it is the key or the touch itself that brings the block.
-        let person = step.is_by_hand();
+        // After a stall the main queue comes behind all keys and touches that
+        // waited. It is herdr-uikit that runs the core's block before each of
+        // them (`Sim::before_input`); 2c5fd08 has nothing like that.
+        let person = step.is_by_hand() && (!uikit.stalled || self.sim.input.strict());
         if uikit.queue.contains(&Job::Marker) && (person || uikit.told_early) {
             return Some(Step::Quiet);
         }

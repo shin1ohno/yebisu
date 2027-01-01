@@ -342,6 +342,22 @@ fn letters_after_a_stalled_shortcut_go_where_it_leads() {
     }
 }
 
+/// The main queue comes behind the keys that waited, and only the new core has
+/// its block run before each of them.
+#[test]
+fn after_a_stall_the_old_version_loses_what_was_typed_into_a_new_field() {
+    let mut page = hand("stall");
+    page.step("switch-source");
+    page.step("open:rename");
+    page.type_all("ka");
+    page.step("rest");
+    let lost = page.faults.get("old").map(Vec::as_slice);
+    assert_eq!(lost, Some(&["lost".to_owned(), "lost".to_owned()][..]));
+    page.is_clean();
+    let field = &page.state()["open"][0]["fields"][0];
+    assert_eq!(page.spell(field.as_str().unwrap_or_default()), "ka");
+}
+
 #[test]
 fn a_held_delete_goes_on_where_the_composition_ends() {
     let mut page = hand("ipad");

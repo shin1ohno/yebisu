@@ -12,6 +12,7 @@ pub mod explore;
 pub mod fresh;
 pub mod ghost;
 mod korean;
+mod layer;
 pub mod legacy;
 pub mod letters;
 pub mod machine;

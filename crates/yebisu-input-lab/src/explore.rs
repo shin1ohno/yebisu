@@ -6,6 +6,7 @@ use crate::{
     app::{App, Surface},
     canon::{Seen, hash},
     ghost::Fault,
+    layer::{Layer, Node},
     machine::Machine,
     sim::{Event, Sim},
     step::{Key, Step, Tongue},
@@ -211,15 +212,10 @@ pub struct Found {
     pub layers: Vec<usize>,
 }
 
-struct Node<M> {
-    sim: Sim<M>,
-    index: usize,
-}
-
-/// One worker's share of a depth.
+/// One worker's share of a batch.
 struct Share<M> {
-    new: Vec<(u64, Sim<M>, usize, Step)>,
-    faults: Vec<(Fault, usize, Option<Step>)>,
+    new: Vec<(u64, Sim<M>, u32, Step)>,
+    faults: Vec<(Fault, u32, Option<Step>)>,
     kinds: HashMap<&'static str, usize>,
     steps: usize,
 }
@@ -233,17 +229,18 @@ fn expand<M: Machine + Sync>(nodes: &[Node<M>], seen: &[Seen], scope: &Scope) ->
     };
     let mut local = Seen::default();
     for node in nodes {
-        let mut steps = node.sim.steps();
-        steps.retain(|step| scope.allows(*step) && scope.has_a_finger(&node.sim, *step));
+        let was = node.sim();
+        let mut steps = was.steps();
+        steps.retain(|step| scope.allows(*step) && scope.has_a_finger(&was, *step));
         // Where time alone leads on, the state it leads to is probed.
-        let on = node.sim.settling();
-        if !on.is_some_and(|step| steps.contains(&step) && leads_on(&node.sim, step)) {
-            for fault in node.sim.probe() {
+        let on = was.settling();
+        if !on.is_some_and(|step| steps.contains(&step) && leads_on(&was, step)) {
+            for fault in was.probe() {
                 share.faults.push((fault, node.index, None));
             }
         }
         for step in steps {
-            let mut sim = node.sim.clone();
+            let mut sim = was.clone();
             share.steps += 1;
             *share.kinds.entry(step.kind()).or_default() += 1;
             let mut faulty = false;
@@ -274,74 +271,97 @@ fn leads_on<M: Machine>(sim: &Sim<M>, step: Step) -> bool {
 }
 
 const SHARDS: usize = 64;
+/// How many states are looked at before what they lead to is sorted out. The
+/// new states are whole until then.
+const BATCH: usize = 50_000;
+
+/// A list of states longer than this has places that no `u32` tells. A depth is
+/// finished before it is looked at, so this leaves room for one.
+const MOST: usize = 1 << 31;
+
+fn last(from: &[(u32, Option<Step>)]) -> u32 {
+    u32::try_from(from.len()).unwrap_or(u32::MAX) - 1
+}
+
+/// What the states lead to, in the order of the states.
+fn shares<M: Machine + Sync>(
+    nodes: &[Node<M>],
+    seen: &[Seen],
+    scope: &Scope,
+    threads: usize,
+) -> Vec<Share<M>> {
+    let size = nodes.len().div_ceil(threads * 4).max(1);
+    let work = Mutex::new(nodes.chunks(size).enumerate());
+    let shares = Mutex::new(Vec::new());
+    std::thread::scope(|scoped| {
+        for _ in 0..threads {
+            scoped.spawn(|| {
+                loop {
+                    let next = match work.lock() {
+                        Ok(mut work) => work.next(),
+                        Err(_) => return,
+                    };
+                    let Some((order, nodes)) = next else {
+                        return;
+                    };
+                    let share = expand(nodes, seen, scope);
+                    if let Ok(mut shares) = shares.lock() {
+                        shares.push((order, share));
+                    }
+                }
+            });
+        }
+    });
+    let mut shares = shares.into_inner().unwrap_or_default();
+    shares.sort_by_key(|(order, _)| *order);
+    shares.into_iter().map(|(_, share)| share).collect()
+}
 
 pub fn explore<M: Machine + Sync>(scope: &Scope, threads: usize) -> Found {
     let mut found = Found::default();
     let mut seen = vec![Seen::default(); SHARDS];
     // Parent and step of every state, to spell out a path.
-    let mut from: Vec<(usize, Option<Step>)> = vec![(0, None)];
+    let mut from: Vec<(u32, Option<Step>)> = vec![(0, None)];
     let start = scope.start::<M>();
     let key = hash(&start);
     seen[(key % SHARDS as u64) as usize].insert(key);
-    let mut layer = vec![Node {
-        sim: start,
-        index: 0,
-    }];
-    while !layer.is_empty() {
-        found.layers.push(layer.len());
-        let size = layer.len().div_ceil(threads * 4).max(1);
-        let work = Mutex::new(layer.chunks(size).enumerate());
-        let shares = Mutex::new(Vec::new());
-        std::thread::scope(|scoped| {
-            for _ in 0..threads {
-                scoped.spawn(|| {
-                    loop {
-                        let next = match work.lock() {
-                            Ok(mut work) => work.next(),
-                            Err(_) => return,
-                        };
-                        let Some((order, nodes)) = next else {
-                            return;
-                        };
-                        let share = expand(nodes, &seen, scope);
-                        if let Ok(mut shares) = shares.lock() {
-                            shares.push((order, share));
-                        }
+    let mut layer = Layer::new();
+    layer.push(start, 0);
+    while !layer.nodes.is_empty() {
+        found.layers.push(layer.nodes.len());
+        let mut nodes = std::mem::replace(&mut layer, Layer::new())
+            .nodes
+            .into_iter();
+        loop {
+            let batch: Vec<_> = nodes.by_ref().take(BATCH).collect();
+            if batch.is_empty() {
+                break;
+            }
+            for share in shares(&batch, &seen, scope, threads) {
+                found.steps += share.steps;
+                for (kind, count) in share.kinds {
+                    *found.kinds.entry(kind).or_default() += count;
+                }
+                for (fault, index, step) in share.faults {
+                    *found.counts.entry(fault).or_default() += 1;
+                    found
+                        .faults
+                        .entry(fault)
+                        .or_insert_with(|| path(&from, index, step));
+                }
+                for (key, sim, parent, step) in share.new {
+                    if seen[(key % SHARDS as u64) as usize].insert(key) {
+                        layer.push(sim, last(&from) + 1);
+                        from.push((parent, Some(step)));
                     }
-                });
-            }
-        });
-        let mut shares = shares.into_inner().unwrap_or_default();
-        shares.sort_by_key(|(order, _)| *order);
-        let mut next = Vec::new();
-        for (_, share) in shares {
-            found.steps += share.steps;
-            for (kind, count) in share.kinds {
-                *found.kinds.entry(kind).or_default() += count;
-            }
-            for (fault, index, step) in share.faults {
-                *found.counts.entry(fault).or_default() += 1;
-                found
-                    .faults
-                    .entry(fault)
-                    .or_insert_with(|| path(&from, index, step));
-            }
-            for (key, sim, parent, step) in share.new {
-                if seen[(key % SHARDS as u64) as usize].insert(key) {
-                    from.push((parent, Some(step)));
-                    next.push(Node {
-                        sim,
-                        index: from.len() - 1,
-                    });
                 }
             }
         }
         found.depth += 1;
         found.states = from.len();
-        layer = next;
-        if found.states >= scope.limit {
+        if found.states >= scope.limit.min(MOST) {
             // Where a search does not end, this says what grows.
-            found.deepest = path(&from, from.len() - 1, None);
+            found.deepest = path(&from, last(&from), None);
             return found;
         }
     }
@@ -349,9 +369,9 @@ pub fn explore<M: Machine + Sync>(scope: &Scope, threads: usize) -> Found {
     found
 }
 
-fn path(from: &[(usize, Option<Step>)], mut index: usize, last: Option<Step>) -> Vec<Step> {
+fn path(from: &[(u32, Option<Step>)], mut index: u32, last: Option<Step>) -> Vec<Step> {
     let mut steps: Vec<Step> = last.into_iter().collect();
-    while let Some((parent, Some(step))) = from.get(index) {
+    while let Some((parent, Some(step))) = from.get(index as usize) {
         steps.push(*step);
         index = *parent;
     }
