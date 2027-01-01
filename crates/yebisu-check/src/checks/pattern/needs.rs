@@ -3,7 +3,7 @@
 //! observed", unless another claim of the gesture notices that fault.
 use super::Pattern;
 use crate::{
-    checks::{Fact, facts::is_option},
+    checks::{Fact, facts::is_given},
     event::Origin,
 };
 use serde_json::Value;
@@ -98,7 +98,7 @@ impl Pattern {
                 .filter(is_painted)
                 .map(|part| Need::Painted(part.clone()))
                 .collect(),
-            Self::Screen { key, .. } if is_option(key) => Vec::new(),
+            Self::Screen { key, .. } if is_given(key) => Vec::new(),
             _ => own(),
         }
     }

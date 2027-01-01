@@ -162,6 +162,9 @@ fn only_what_was_done_or_set_is_a_condition() {
     let good = [
         json!({"check":"is","fact":{"screen":"mode.options.option_key"},"value":"alt","given":start}),
         json!({"check":"is","fact":"keyboard","value":"docked","given":start}),
+        // iPadOS says them, whatever yebisu makes of it.
+        json!({"check":"is","fact":{"screen":"system.wifi"},"value":false,"given":key}),
+        json!({"check":"seen","what":{"is":"screen","key":"system.locked","value":true},"times":{"at_least":1}}),
         json!({"check":"is","fact":"orientation","value":"portrait","given":start}),
         json!({"check":"never","what":{"is":"touched"},"given":key}),
         json!({"check":"kept","fact":"keyboard","across":key}),
