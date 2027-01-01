@@ -25,10 +25,18 @@ extension SmokeQA {
 
         var japanese = false
         var relaunched = false
+        // A process whose animations XCTest miscounted costs 3 s with every key (QAIdleGuard), most often after
+        // the stages that change hosts without a hand. Each such process is replaced once.
+        var caught = QAIdleGuard.caught
         // More rounds than a session has cards: a session that stands still must end here.
         for _ in 0..<200 {
             let card = try hand.next()
             if card.page == "summary" { break }
+            if QAIdleGuard.caught > caught, ["keys", "ime"].contains(card.stage), card.turn != "broken" {
+                caught = QAIdleGuard.caught
+                try hand.relaunch(card.gesture, as: "fresh-\(caught)")
+                continue
+            }
             if card.page == "setup" {
                 hand.note("\(card.stage)-setup")
                 guard ["start", "keys", "ime"].contains(card.stage) else {
@@ -48,6 +56,7 @@ extension SmokeQA {
             }
             let gesture = card.gesture
             hand.note("\(gesture)-begin")
+            try hand.readyToType()
             var seen = false
             do {
                 if card.turn == "broken" || Date().timeIntervalSince(began) > limit {

@@ -229,6 +229,9 @@ BREAKS = {
     "a relaunch in the middle continues": [
         ("a second record", lambda run: setattr(run, "sessions", 2), "FAIL", "2 session(s)"),
         ("nothing to go on with", lambda run: last(run, "relaunch-start")["check"].update(unfinished=False), "FAIL", "offered: False"),
+        ("the app ended once more by itself", lambda run: run.events.insert(1, {**run.events[0], "pid": 99}), "FAIL", "99"),
+        ("the test replaced a process before", lambda run: (run.events.insert(1, {**run.events[0], "pid": 99}),
+                                                            run.steps.append({"step": "fresh-1-start", "check": {}})), "PASS", "99"),
         ("at another gesture", lambda run: last(run, "relaunch-after")["check"].update(gesture="keys.cat"), "FAIL", "False"),
         ("the start is not recorded", lambda run: drop(run, event(run, "launch", 1)), "FAIL", "[11]"),
     ],
@@ -335,9 +338,12 @@ class ContractTests(unittest.TestCase):
     def test_every_step_the_judge_asks_for_is_written(self):
         swift = self.hand + self.test
         self.assertIn(f'print("{oracle.MARK}" + ', self.hand)
-        for step in ("start", "japanese", "relaunch-before", "relaunch-start", "relaunch-after", "home-before", "home-after",
-                     "rotation-before", "rotation-landscape", "rotation-after"):
+        for step in ("start", "japanese", "home-before", "home-after", "rotation-before", "rotation-landscape", "rotation-after"):
             self.assertIn(f'note("{step}"', swift, step)
+        self.assertIn('func relaunch(_ gesture: String, as name: String = "relaunch")', self.hand)
+        self.assertIn('as: "fresh-\\(caught)")', self.test)
+        for part in ("before", "start", "after"):
+            self.assertIn(f'note("\\(name)-{part}")', self.hand, part)
         for part in ("-card-before", "-card-pill", "-card-after", "-begin", "-confirmed"):
             self.assertIn(f'\\(gesture){part}"', swift, part)
         self.assertIn('handleCard("keys.printf")', self.test)

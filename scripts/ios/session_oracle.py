@@ -328,15 +328,17 @@ def relaunch(run):
     before, start, after = (named(run, f"relaunch-{part}") for part in ("before", "start", "after"))
     if before is None or start is None:
         return None, "the app was not started again"
-    pids = [event["pid"] for event in run.events if event["k"] == "launch"]
+    launches = [event for event in run.events if event["k"] == "launch"]
+    pids = [event["pid"] for event in launches]
+    # The test replaced a process whose animations XCTest had miscounted.
+    fresh = sum(1 for step in run.steps if step["step"].startswith("fresh-") and step["step"].endswith("-start"))
+    mine = next((event for event in launches if event["seq"] > (check(before).get("seq") or 0)), None)
     gesture = check(before).get("gesture")
     offered = check(start).get("page") == "start" and check(start).get("unfinished") is True
     same = check(after).get("page") == "setup" and check(after).get("gesture") == gesture
-    later = len(pids) == 2 and any(
-        event["k"] == "gesture" and event["id"] != gesture
-        for event in run.events[next(at for at, event in enumerate(run.events)
-                                     if event["k"] == "launch" and event["pid"] == pids[1]):])
-    right = len(set(pids)) == 2 and offered and same and later and run.sessions == 1
+    later = mine is not None and any(
+        event["k"] == "gesture" and event["id"] != gesture and event["seq"] > mine["seq"] for event in run.events)
+    right = len(pids) == len(set(pids)) == 2 + fresh and offered and same and later and run.sessions == 1
     return right, (f"processes {pids} in {run.sessions} session(s); to go on was offered: {offered}; it went on at {gesture}: "
                    f"{same}; gestures after it: {later}")
 
