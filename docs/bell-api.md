@@ -89,6 +89,8 @@ person. A second claim of the same token denies both. The device asks for the en
   "hosts": [ { "host": "4740ae6347b0172c01254ff55bae5aff5199f4446e7f6d643d40185b3f475145", "name": "pro-dev" } ] }
 ```
 
+The end of a claim can be asked for during 5 minutes. When the device was removed since, it is `denied`.
+
 A device that pairs again with the same `everyday` key keeps its identifier. It registers its Apple tokens anew.
 
 ## Sessions

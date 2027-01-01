@@ -149,7 +149,11 @@ fn welcome(app: &App, device: DeviceId) -> Welcome {
 pub(super) async fn claim_state(State(app): State<Arc<App>>, Path(claim): Path<String>) -> Reply {
     let body = match app.auth.claim_state(&claim)? {
         ClaimState::Waiting => ClaimReply::Waiting,
-        ClaimState::Approved(device) => ClaimReply::Approved(welcome(&app, device)),
+        ClaimState::Approved(device) if app.devices.get(&device).is_some() => {
+            ClaimReply::Approved(welcome(&app, device))
+        }
+        // It was removed since, and a claim needs no session.
+        ClaimState::Approved(_) => ClaimReply::Denied,
         ClaimState::Denied => ClaimReply::Denied,
         ClaimState::Expired => ClaimReply::Expired,
     };
