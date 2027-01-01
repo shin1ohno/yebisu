@@ -56,6 +56,14 @@ fn a_field_is_filled_without_a_hand(cx: &mut TestAppContext) {
     // The same field again, with a text in it.
     stage.act(&view, cx, r#"{"do":"fill","field":"find","text":"末尾"}"#);
     assert_eq!(held_by(&view, cx, Fillable::Find), "末尾");
+    stage.act(&view, cx, H1);
+    stage.act(&view, cx, &run("command_palette"));
+    for text in ["split", "分割"] {
+        let act = format!(r#"{{"do":"fill","field":"palette","text":"{text}"}}"#);
+        stage.act(&view, cx, &act);
+        assert_eq!(held_by(&view, cx, Fillable::Palette), text);
+    }
+    stage.act(&view, cx, H1);
     stage.act(&view, cx, &run("edit_host"));
     for (field, text) in [
         ("form_name", "mikan momo"),
@@ -82,7 +90,7 @@ fn a_field_is_filled_without_a_hand(cx: &mut TestAppContext) {
         matches!(event, Event::Key { outcome: Outcome::Command(name), .. }
             if name.starts_with("fill_"))
     });
-    assert_eq!(filled.count(), 4);
+    assert_eq!(filled.count(), 6);
 }
 
 /// The address of the prepared host is the owner's: it stands in the field and in no
