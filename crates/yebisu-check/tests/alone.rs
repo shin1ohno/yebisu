@@ -143,3 +143,56 @@ fn nothing_of_the_owners_runs_alone() {
     let long = refused(|gesture| gesture["seconds"] = json!(600));
     assert!(long.is_some_and(|why| why.contains("too long")));
 }
+
+/// Each claim the app settles alone in the shipped catalog rests on every check it
+/// names: with one that failed, found nothing to judge or never answered there is
+/// no pass. That each check can fail is shown where it is made: `tests/review` for
+/// those of the record, the `auto_*_tests` of yebisu for the others, `tests/breaks`
+/// for the ones that are no check of the app.
+#[test]
+fn every_shipped_claim_rests_on_all_its_checks() {
+    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
+    let alone = catalog.gestures.iter().filter(|gesture| gesture.alone);
+    let mut claims = 0;
+    for gesture in alone {
+        let of = catalog.select(|one| one.id == gesture.id);
+        let names = |claim: &yebisu_check::catalog::Claim| -> Vec<String> {
+            let checks = claim.checks.iter().filter_map(|check| match check {
+                yebisu_check::checks::Check::Auto { name } => Some(name.clone()),
+                _ => None,
+            });
+            checks.collect()
+        };
+        for (number, claim) in gesture.claims.iter().enumerate() {
+            claims += 1;
+            let mine = names(claim);
+            assert!(!mine.is_empty() || claim.checks.len() > 1 || gesture.claims.len() > 1);
+            for wrong in &mine {
+                for fault in ["failed", "open", "silent"] {
+                    let mut session = Session::new(of.clone(), 0);
+                    for name in gesture.claims.iter().flat_map(names) {
+                        match fault {
+                            _ if name != *wrong => session.push(auto(&name, true, false), 10),
+                            "failed" => session.push(auto(&name, false, false), 10),
+                            "open" => session.push(auto(&name, false, true), 10),
+                            _ => continue,
+                        };
+                    }
+                    session.close(None);
+                    let status = session.results()[number].status;
+                    let wanted = if fault == "failed" {
+                        status == Status::Fail
+                    } else {
+                        status != Status::Pass
+                    };
+                    assert!(
+                        wanted,
+                        "{}: {:?} is {status:?} with {wrong} {fault}",
+                        gesture.id, claim.items
+                    );
+                }
+            }
+        }
+    }
+    assert!(claims > 100, "{claims}");
+}
