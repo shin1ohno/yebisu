@@ -173,6 +173,22 @@ def candidates():
     return found
 
 
+def behind_a_sign():
+    """E35. Pinyin: a key right behind a comma or a Delete that ends the word, with the letters before that on their way.
+    UIKit drops a Space behind letters (F86). Does it drop this one, and what becomes of an arrow and of Tab?"""
+    found = []
+    for place, before in (("terminal", "@keep:nothing "), ("native", "@native ")):
+        for turn in (1, 2):
+            for speed, stall in (("stalled", "@stall:700 "), ("idle", "")):
+                for key in ("space", "left", "tab"):
+                    found.append((f"E35.pinyin.comma.{key}.{speed}.{place}.{turn}", PINYIN,
+                                  f"{before}{stall}@fast:nihao,comma,{key} @wait:1200 a return"))
+                found.append((f"E35.pinyin.delete.space.{speed}.{place}.{turn}", PINYIN,
+                              f"{before}{stall}@fast:n,delete,space @wait:1200 a return"))
+    return found
+
+
+BEHIND_A_SIGN = behind_a_sign()
 CANDIDATES = candidates()
 SIGNS = signs()
 RETURNING = returning()
