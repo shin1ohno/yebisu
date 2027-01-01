@@ -541,7 +541,7 @@ fn selected(part: &Seen<'_>, now: u64, target: &Target) -> (Standing, bool, bool
     let slip = selects::is_a_slip(part, contact.began, target.by);
     let hit = !slip && on(&target.from, contact.from) && on(&target.to, contact.to);
     let Some(end) = end else {
-        return (Standing::Open, false, hit);
+        return (Standing::Open, false, hit && !waits_for_copy(part, contact));
     };
     let rested = part
         .events
@@ -563,6 +563,30 @@ fn selected(part: &Seen<'_>, now: u64, target: &Target) -> (Standing, bool, bool
         };
         (Standing::Spoiled(why), rested, false)
     }
+}
+
+/// Whether the contact selected something, the edit bar stands there and the hand took
+/// nothing of it yet: what is missing then is the hand's.
+fn waits_for_copy(part: &Seen<'_>, contact: &Contact<'_>) -> bool {
+    let bar = facts::Fact::Menu("edit_bar".into());
+    let open = facts::before(part, &bar, part.events.len()).is_some_and(|bar| !bar.is_null());
+    let mut behind = part.events[contact.began..].iter();
+    let selected = behind.any(|e| matches!(e.event, Event::Selection { text: Some(_), .. }));
+    let lifted = behind.filter(|event| event.ms >= contact.lifted);
+    open && selected
+        && !lifted.map(|event| &event.event).any(|event| {
+            matches!(
+                event,
+                Event::Menu {
+                    picked: Some(_),
+                    ..
+                } | Event::Key {
+                    phase: KeyPhase::Down,
+                    origin: Origin::Hardware,
+                    ..
+                }
+            )
+        })
 }
 
 fn contacts<'a>(part: &Seen<'a>, target: &Target) -> Vec<Contact<'a>> {

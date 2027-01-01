@@ -256,6 +256,36 @@ fn a_copy_that_never_comes_up_is_the_owners_to_say() {
     assert_eq!(sign(&session), asks("a → f", 1));
 }
 
+/// The bar with Copy stands there, so nothing is yebisu's yet: whoever says that nothing
+/// came of it gets the text once more. A chord that copied nothing is another thing.
+#[test]
+fn a_hand_that_did_not_take_copy_blames_nobody() {
+    let bar = |tape: Tape| {
+        tape.add(Event::Menu {
+            name: "edit_bar".into(),
+            items: vec!["Copy".into(), "Paste".into()],
+            id: Some(1),
+            picked: None,
+            ended: None,
+        })
+    };
+    let mut session = printed();
+    feed(&mut session, bar(drag(tape(), 2, true)));
+    session.nothing_happened(session.ms() + 300);
+    polls(&mut session, 100);
+    assert_eq!(verdicts(&session), ["open", "open"]);
+    assert_eq!(sign(&session), asks("a → f", 2));
+    feed(&mut session, copies(drag(tape(), 6, true), TEXT));
+    polls(&mut session, 600);
+    assert_eq!(sign(&session), asks("a → c", 1), "it comes once more");
+    let pressed = bar(drag(tape(), 2, true)).down("cmd-c").up("cmd-c");
+    feed(&mut session, pressed);
+    session.nothing_happened(session.ms() + 300);
+    polls(&mut session, 100);
+    assert_eq!(verdicts(&session), ["fail", "pass"]);
+    assert_eq!(session.asked_round(), None);
+}
+
 /// The secondary button is no drag, and a hand that only clicked did nothing yet.
 #[test]
 fn a_click_beside_the_text_leaves_the_round_open() {
