@@ -1,6 +1,6 @@
 //! Where the cards stand: at the top of the sidebar, over the terminal, or
 //! one at a time under it.
-use super::{CardOf, Phase, Waiting, view};
+use super::{AgentIdentity, CardOf, Phase, Waiting, view};
 use crate::{
     app::Smoke,
     core::ask::Sent,
@@ -260,14 +260,22 @@ impl Smoke {
         )
     }
 
-    /// Whether the software keyboard leaves no room for the dock beside a
-    /// terminal that can be read. Then the question takes one line, and what
-    /// does not fit there puts the keyboard away.
-    fn dock_folds(&self, design: &Design, room: f32) -> bool {
-        let up = self.shell.fit.keyboard_placement != Placement::Hidden;
-        design.question_form == QuestionForm::Facts
-            && up
-            && room - dock_height(design, true) < TERMINAL
+    /// Whether over the software keyboard `more` has room beside a terminal
+    /// that can be read and, when one of `waiting` has a question for it, a
+    /// dock of one line.
+    pub(crate) fn dock_spares(&self, room: f32, more: f32, waiting: &[Waiting]) -> bool {
+        if self.shell.fit.keyboard_placement == Placement::Hidden {
+            return true;
+        }
+        // An agent that wants words has the keyboard, and no dock under it.
+        let writes = |to: &Waiting| to.wants_keys() && self.shows_agent(&to.line.row.identity);
+        let docks = !waiting.is_empty() && !waiting.iter().any(writes);
+        let dock = if docks {
+            folded_height(&design::current())
+        } else {
+            0.
+        };
+        room - more - dock >= TERMINAL
     }
 
     /// Whether this question was answered in the terminal above the dock: it
@@ -281,6 +289,55 @@ impl Smoke {
                 .is_some_and(|above| above.question.choices.is_empty())
     }
 
+    /// Whether the shown agent asks more than its terminal shows beside the
+    /// dock. The dock would hide what it asks about: then it goes until that
+    /// agent waits no more, or the question would be whole again and the dock
+    /// come back, without an end.
+    fn fills_terminal(
+        &mut self,
+        cards: &[CardOf],
+        above: Option<&AgentIdentity>,
+        (width, room): (f32, f32),
+        up: bool,
+    ) -> bool {
+        let design = design::current();
+        let before = self.shell.attention.too_long.take();
+        if up {
+            return false;
+        }
+        let asks = self
+            .shell
+            .attention
+            .still
+            .iter()
+            .filter(|to| unanswered(to));
+        let mut asks = asks.filter(|to| {
+            let id = &to.line.row.identity;
+            (above == Some(id) || cards.iter().any(|card| card.id() == id)) && self.shows_agent(id)
+        });
+        let Some((id, ask)) = asks
+            .next()
+            .and_then(|to| Some((to.line.row.identity.clone(), to.ask.as_ref()?)))
+        else {
+            return false;
+        };
+        let sides = width >= DOCK_SIDES;
+        let beside = if sides {
+            2. * (SIDE + metric::INLINE_GAP)
+        } else {
+            0.
+        };
+        let card = (width - 2. * metric::INLINE_GAP - beside).min(CARD_WIDTH);
+        let left = (room - dock_height(&design, card, sides)) / self.terminal.geometry.cell_height;
+        // At least a rule above it and a line of keys below it.
+        let rows = ask.question().len() + ask.choices.len() + 2;
+        let fills = before.as_ref() == Some(&id)
+            || ask.outgrows()
+            || !ask.choices.is_empty() && rows as f32 > left;
+        self.shell.attention.too_long = fills.then_some(id);
+        fills
+    }
+
     /// One question at a time under the terminal, `width` points wide. Its
     /// height does not depend on the question, so the terminal keeps its size
     /// and the answers their place from one agent to the next.
@@ -291,6 +348,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut design = design::current();
+        let room = room - self.title_height(room);
         if design.inbox != Inbox::Dock || self.inbox_covers_terminal() {
             self.shell.attention.reads_nothing();
             return None;
@@ -298,14 +356,19 @@ impl Smoke {
         let mut cards = self.listed_cards();
         cards.retain(|card| !self.is_answered_above(card));
         let count = open(&cards);
-        // One that wants words still waits, but its place is the terminal.
+        let up = self.shell.fit.keyboard_placement != Placement::Hidden;
+        // One that is answered in its terminal still waits, but not here.
         let above = cards
             .iter()
-            .find(|card| wants_words(card) && self.shows_agent(card.id()));
+            .find(|card| wants_terminal(&card.to, up) && self.shows_agent(card.id()));
         let above = above.map(|card| card.id().clone());
         cards.retain(|card| Some(card.id()) != above.as_ref());
         let facts = design.question_form == QuestionForm::Facts;
-        let up = self.shell.fit.keyboard_placement != Placement::Hidden;
+        if facts && self.fills_terminal(&cards, above.as_ref(), (width, room), up) {
+            // It is read and answered there, in all the room there is.
+            self.shell.attention.reads_nothing();
+            return None;
+        }
         let written = std::mem::replace(&mut self.shell.attention.written_to, above.clone());
         if facts && up && above.is_some() {
             // Its owner writes there: the next question comes after it.
@@ -333,7 +396,7 @@ impl Smoke {
             .position(|card| asks(card) && self.shows_agent(card.id()));
         // First what takes a tap, then what takes the keyboard: it comes up
         // once and not between two taps.
-        let quick = |card: &CardOf| asks(card) && !(facts && wants_words(card));
+        let quick = |card: &CardOf| asks(card) && !(facts && wants_terminal(&card.to, up));
         let next = shown
             .or_else(|| cards.iter().position(quick))
             .or_else(|| cards.iter().position(asks));
@@ -341,29 +404,40 @@ impl Smoke {
         let gap = metric::INLINE_GAP;
         let id = card.id().clone();
         let expanded = self.shell.attention.expanded.contains(&id);
-        let folds = self.dock_folds(&design, room) && !expanded;
+        // The count and "Later" stand beside the card where there is room.
+        let sides = facts && width >= DOCK_SIDES;
+        let beside = if sides { 2. * (SIDE + gap) } else { 0. };
+        let width = (width - 2. * gap - beside).min(CARD_WIDTH);
+        let tall = dock_height(&design, width, sides);
+        // Over the software keyboard it takes one line where else no terminal
+        // is left to read. What does not fit there puts the keyboard away.
+        let folds = facts && up && room - tall < TERMINAL && !expanded;
+        let height = match folds {
+            true => folded_height(&design) + if sides { 0. } else { HEAD },
+            false => tall,
+        };
         if folds {
             design.card = Card::OneLine;
         }
-        // The count and "Later" stand beside the card where there is room.
-        let sides = design.question_form == QuestionForm::Facts && width >= DOCK_SIDES;
-        let height = match folds {
-            true => metric::TOUCH + 3. * gap,
-            false => dock_height(&design, sides),
-        };
         // Whoever asked for all of a question gets the terminal's room for it.
+        // By itself it covers no line that somebody writes in.
+        let writes = facts && (up || self.shell.attention.is_typing(Instant::now()));
         let most = match expanded {
             true => room,
+            false if writes => height,
             false => (height * DOCK_RISE).min(room),
         };
         let most = most.max(height);
-        let beside = if sides { 2. * (SIDE + gap) } else { 0. };
-        let width = (width - 2. * gap - beside).min(CARD_WIDTH);
+        if writes && !up && self.shell.attention.reading.is_long {
+            // It rises again once nobody types.
+            self.wake_attention(super::state::TYPING, cx);
+        }
         if folds || design.cut_answers || design.card != Card::Full && !expanded {
             self.shell.attention.reads_nothing();
         } else {
+            // Not of the height: what was read stays so when it changes.
             let mut print = DefaultHasher::new();
-            let sizes = [width, most, f32::from(drawn(1000.))].map(f32::to_bits);
+            let sizes = [width, f32::from(drawn(1000.))].map(f32::to_bits);
             (card.print(expanded), sizes).hash(&mut print);
             let reading = self.shell.attention.reads(&id, print.finish());
             if !reading.is_read && !reading.is_long {
@@ -379,6 +453,7 @@ impl Smoke {
             .aria_label(format!("Ask me later about {}", card.to.line.shown))
             .h(px(metric::TOUCH))
             .px(px(metric::INSET))
+            .when(sides && !folds, |later| later.mt(px(gap)))
             .flex()
             .flex_none()
             .items_center()
@@ -395,8 +470,10 @@ impl Smoke {
             .flex_none()
             .justify_between()
             .gap(px(gap))
+            .when(!sides, |row| row.py(px(metric::TIGHT_GAP)))
             .map(|row| match sides {
                 // They stand beside the card and take none of its height.
+                true if folds => row.absolute().inset_0().items_center(),
                 true => row.items_start().absolute().top_0().left_0().right_0(),
                 false => row.items_center(),
             })
@@ -406,7 +483,8 @@ impl Smoke {
                     .min_w_0()
                     .gap(px(gap))
                     .when(sides, |side| {
-                        side.flex_col().w(px(SIDE)).pt(px(gap)).pl(px(gap))
+                        let top = if folds { 0. } else { gap };
+                        side.flex_col().w(px(SIDE)).pt(px(top)).pl(px(gap))
                     })
                     .child(self.waiting_count(count, cx))
                     .children(undo),
@@ -463,31 +541,66 @@ impl Smoke {
     }
 }
 
-/// The height of the dock, the same for every question.
-fn dock_height(design: &Design, sides: bool) -> f32 {
-    let gap = metric::INLINE_GAP;
-    let lines = match design.question_lines {
-        0 => DOCK_LINES,
-        lines => lines,
-    };
-    let line = design.question_size * std::f32::consts::GOLDEN_RATIO;
-    let words = match design.question_form {
-        QuestionForm::Whole => (lines as f32 + 2.) * (line + metric::TIGHT_GAP),
-        QuestionForm::Facts => super::facts::height(design),
-    };
-    let buttons = match design.stacked_buttons {
-        _ if super::verbs::placed(design) => super::verbs::height(design),
-        true => 3.4 * design.button_height,
-        false => design.button_height,
-    };
-    let head = if sides { gap } else { metric::TOUCH };
-    head + 2. * metric::ROW_GAP + words + buttons + gap
+/// The card and the dock of one line around what is in it.
+const LINE_FRAME: f32 = 2. * (metric::SEGMENT_INSET + metric::LINE) + metric::LINE;
+
+/// The height of what is in the one line of a dock without room, with answers
+/// or without.
+pub(super) fn line_height(design: &Design) -> f32 {
+    design.button_height.max(metric::TOUCH)
 }
 
-/// Whether only its terminal takes the answer to this question.
-fn wants_words(card: &CardOf) -> bool {
-    let read = card.to.ask.as_ref();
-    read.is_some_and(|ask| ask.choices.is_empty())
+/// The height of a dock of one line.
+fn folded_height(design: &Design) -> f32 {
+    line_height(design) + LINE_FRAME + 2. * metric::INLINE_GAP
+}
+
+/// The row above a card that has the count and "Later" in it.
+const HEAD: f32 = metric::TOUCH + 2. * metric::TIGHT_GAP;
+
+/// The height of the dock, the same for every question: what it covers of the
+/// terminal beyond that is for the longer ones. Its card is `width` wide.
+fn dock_height(design: &Design, width: f32, sides: bool) -> f32 {
+    let gap = metric::INLINE_GAP;
+    let wide = card_room(width) >= super::verbs::WIDE;
+    let (words, buttons) = match design.question_form {
+        QuestionForm::Facts => (
+            super::facts::height(design, wide),
+            super::verbs::room(design, wide),
+        ),
+        QuestionForm::Whole => {
+            let lines = match design.question_lines {
+                0 => DOCK_LINES,
+                lines => lines,
+            };
+            let line = design.question_size * std::f32::consts::GOLDEN_RATIO;
+            let buttons = match design.stacked_buttons {
+                _ if super::verbs::placed(design) => super::verbs::height(design),
+                true => 3.4 * design.button_height,
+                false => design.button_height,
+            };
+            ((lines as f32 + 2.) * (line + metric::TIGHT_GAP), buttons)
+        }
+    };
+    let head = if sides { gap } else { HEAD };
+    head + 2. * metric::ROW_GAP + words + buttons + gap + metric::LINE
+}
+
+/// The room for words and answers in a card `width` points wide.
+pub(super) fn card_room(width: f32) -> f32 {
+    width - 2. * (metric::INSET + metric::LINE)
+}
+
+/// Whether only its terminal takes the answer to this question: words, or the
+/// answer to one that no card can show whole. Under the software keyboard `up`
+/// a terminal is low: a tap on the card makes room first.
+fn wants_terminal(to: &Waiting, up: bool) -> bool {
+    let facts = design::current().question_form == QuestionForm::Facts;
+    let read = to.ask.as_ref();
+    read.is_some_and(|ask| match facts && ask.outgrows() {
+        true => !up,
+        false => ask.choices.is_empty(),
+    })
 }
 
 /// How many cards still ask for an answer.

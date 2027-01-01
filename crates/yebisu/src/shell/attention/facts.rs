@@ -50,11 +50,16 @@ pub(super) fn told(facts: &Facts) -> Vec<String> {
     lines
 }
 
-/// What a name, a line of reasons, the verb and two rows of a command need.
-pub(super) fn height(design: &Design) -> f32 {
+/// What a name, the verb, a line of reasons and a row of a command need; on a
+/// narrow card the place and the folder have lines of their own.
+pub(super) fn height(design: &Design, wide: bool) -> f32 {
     let line = std::f32::consts::GOLDEN_RATIO;
-    let sizes = text::NAME + small(design) + design.question_size + 2. * design.subject_size;
-    sizes * line + 2. * metric::TIGHT_GAP
+    let sizes = text::NAME + design.question_size + small(design) + design.subject_size;
+    let (more, gaps) = match wide {
+        true => (0., 3.),
+        false => (text::SECONDARY + design.question_size, 4.),
+    };
+    (sizes + more) * line + gaps * metric::TIGHT_GAP + 2. * metric::LINE
 }
 
 /// The face of a command, and of the words around it.
@@ -229,9 +234,9 @@ impl Form {
             .collect()
     }
 
-    /// The words of the question. `head` stands among them, right above the
-    /// command, unless they scroll: then it stands still above all of them.
-    pub(super) fn draw(&self, design: &Design, head: Option<Div>) -> Div {
+    /// The words under the head, which stands still while these scroll: what is
+    /// said of the command first, so that the command is next to the answers.
+    pub(super) fn draw(&self, design: &Design) -> Div {
         let line = |line: &String| mono(design.subject_size, line).font_weight(weight::SEMIBOLD);
         let lines = self.facts.subject[..self.lines].iter().map(line);
         // Of a line that is too long itself its beginning, and it is counted
@@ -254,7 +259,6 @@ impl Form {
             .flex_col()
             .w_full()
             .children(self.notes(design, false))
-            .children(head)
             .child(subject)
             .children(self.notes(design, true))
     }

@@ -56,7 +56,7 @@ fn answers(screen: &mut Screen) -> bool {
 
 /// Reads the docked question to its end; what was on the screen until its
 /// answers came. The mark has to stand there all the time.
-fn read_on(screen: &mut Screen, mark: &str) -> String {
+pub(super) fn read_on(screen: &mut Screen, mark: &str) -> String {
     let mut seen = all(screen);
     for _ in 0..30 {
         assert!(says(screen, mark), "{mark}");
@@ -258,10 +258,22 @@ fn what_the_terminal_itself_does_not_show_is_answered_there() {
     // Sixty rows do not fit the agent's terminal.
     for at in [0, 59] {
         let ask = run(&steps(60, FORCE, at), None);
-        let mut screen = boot(dock(), &asking(vec![vec![ask]]), "pro13");
-        assert!(!answers(&mut screen));
-        assert!(names(&mut screen, "attention-more").is_empty());
-        assert!(!names(&mut screen, "attention-reply-studio-t2").is_empty());
+        for inbox in [Inbox::Dock, Inbox::Main] {
+            let design = Design { inbox, ..dock() };
+            let fleet = asking(vec![vec![ask.clone()]]);
+            let mut screen = boot(design, &fleet, "pro13");
+            assert!(!answers(&mut screen), "{inbox:?}");
+            // It says so, and there is one way: to the terminal.
+            assert!(says(&mut screen, "This may not be all of it"));
+            assert!(names(&mut screen, "attention-more").is_empty());
+            press(&mut screen, "attention-reply-studio-t2", 1.5);
+            assert_eq!(reached(&screen), [""; 0]);
+            let shown = screen.world.shown();
+            let shown = shown.last().map(|shown| shown.terminals.clone());
+            assert_eq!(shown, Some(vec!["t2".to_owned()]));
+            // There it is read and answered: no card stands in its way.
+            assert!(names(&mut screen, "attention-card").is_empty());
+        }
     }
 }
 
@@ -432,7 +444,7 @@ fn one_line_has_answers_only_for_words_that_fit_it() {
                 // The two rows of words at the left of the answers.
                 let words = look.texts.into_iter().filter(|text| {
                     let left = f32::from(text.bounds.origin.x);
-                    left > 300. && !["Allow", "Deny", "⋯"].contains(&text.text.trim())
+                    left > 300. && !["Allow", "Deny", "⋯", "1 waiting"].contains(&text.text.trim())
                 });
                 let words = words.flat_map(|text| text.text.chars().collect::<Vec<_>>());
                 let seen: String = words.filter(|c| !c.is_whitespace()).collect();

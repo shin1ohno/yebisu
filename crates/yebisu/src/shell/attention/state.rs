@@ -58,7 +58,7 @@ const LINE: f32 = 24.;
 #[derive(Debug, Default)]
 pub(super) struct Reading {
     id: Option<AgentIdentity>,
-    /// Of its words and of the room for them.
+    /// Of its words and of how they break.
     print: u64,
     pub(super) scroll: ScrollHandle,
     /// A frame showed that it has less room than it needs.
@@ -129,6 +129,8 @@ pub(crate) struct AttentionState {
     pub(super) alerts: super::alert::Alerts,
     /// The agent that is answered with words in the terminal above the dock.
     pub(super) written_to: Option<AgentIdentity>,
+    /// The shown agent, while it asks more than fits above the dock.
+    pub(super) too_long: Option<AgentIdentity>,
     rows: Vec<AgentIdentity>,
 }
 
@@ -187,7 +189,7 @@ impl AttentionState {
             .is_some_and(|card| now.saturating_duration_since(card.since) >= guard)
     }
 
-    /// The docked question, of which `print` tells the words and their room.
+    /// The docked question, of which `print` tells the words and their breaks.
     pub(super) fn reads(&mut self, id: &AgentIdentity, print: u64) -> &Reading {
         let same = self.reading.id.as_ref() == Some(id) && self.reading.print == print;
         if same {

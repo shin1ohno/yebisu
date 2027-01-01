@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     app::Smoke,
-    core::ask::{Choice, Shown, names_a_tool},
+    core::ask::{Ask, Choice, Shown, names_a_tool},
     shell::{
         design::{self, Card, Design, Labels, QuestionForm},
         measure::{self, Face},
@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 /// The most rows of text on a button beside others; longer words go below
 /// each other.
 const BUTTON_ROWS: usize = 3;
+/// On a card whose terminal does not show all of its question.
+const PARTIAL: &str = "This may not be all of it";
 /// The least room a one-line card leaves its name and subject.
 const WORDS: f32 = 96.;
 /// The least width of a button beside others.
@@ -96,14 +98,36 @@ pub(super) fn dense(to: &Waiting, size: f32, room: f32) -> (String, bool) {
     (most.unwrap_or_else(|| lines[0].clone()), true)
 }
 
+/// Whether all of a question is in its terminal alone. One that wants words
+/// can be read here as far as it goes before its terminal is opened.
+fn goes_on_elsewhere(to: &Waiting, expanded: bool) -> bool {
+    let partial =
+        |ask: &Ask| ask.hidden || ask.is_partial() && (expanded || !ask.choices.is_empty());
+    to.ask.as_ref().is_some_and(partial)
+}
+
 impl Smoke {
-    /// "3 more lines": what the card leaves out, and the tap that shows it.
-    pub(super) fn more(
+    /// What the card says of a question that it does not show whole: that the
+    /// rest is elsewhere, or "3 more lines" and the tap that shows them.
+    pub(super) fn rest(
         &self,
         card: &CardOf,
         shown: &Shown,
         cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<AnyElement> {
+        let expanded = self.shell.attention.expanded.contains(card.id());
+        if design::current().answer_on_card && goes_on_elsewhere(&card.to, expanded) {
+            let note = div()
+                .debug_selector(|| "attention-partial".into())
+                .text_points(text::SECONDARY)
+                .text_color(rgb(color::YELLOW))
+                .child(PARTIAL);
+            return Some(note.into_any_element());
+        }
+        self.more(card, shown, cx).map(Stateful::into_any_element)
+    }
+
+    fn more(&self, card: &CardOf, shown: &Shown, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let words = match (shown.left, shown.above) {
             (0, false) => return None,
             (0, true) => "more above".to_owned(),
@@ -115,9 +139,8 @@ impl Smoke {
         let ask = card.to.ask.as_ref();
         let answers = ask.is_some_and(|ask| !ask.choices.is_empty())
             && design.answer_on_card
-            && !design.cut_answers
-            && !whole(&card.to).is_cut();
-        if self.shell.attention.expanded.contains(card.id()) || answers && shown.is_cut() {
+            && !design.cut_answers;
+        if self.shell.attention.expanded.contains(card.id()) || answers {
             return None;
         }
         Some(self.more_button(card, words, cx))
@@ -220,6 +243,7 @@ impl Smoke {
                 let words = format!("{} answers", choices.len());
                 let more = self.more_button(card, words, cx);
                 let more = more
+                    .h(px(super::inbox::line_height(design)))
                     .rounded(px(radius::CONTROL))
                     .bg(Hsla::from(tint::SELECTED));
                 (beside, vec![more.into_any_element()])
@@ -377,7 +401,11 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let below = self.shell.attention.reading.below();
-        let line = design.question_size * std::f32::consts::GOLDEN_RATIO;
+        let size = match facts::of(&card.to) {
+            Some(_) => design.subject_size,
+            None => design.question_size,
+        };
+        let line = size * std::f32::consts::GOLDEN_RATIO;
         let words = match (below / line).ceil() as usize {
             0 | 1 => "1 more line".to_owned(),
             lines => format!("{lines} more lines"),

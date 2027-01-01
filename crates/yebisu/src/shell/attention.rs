@@ -44,6 +44,16 @@ pub(crate) struct Waiting {
     pub(crate) sent: Option<Sent>,
 }
 
+impl Waiting {
+    /// Whether this agent waits for words and not for a tap. In the facts form
+    /// these are two kinds: only for the one the keyboard is of use.
+    pub(super) fn wants_keys(&self) -> bool {
+        let words = |ask: &Ask| ask.choices.is_empty() && !ask.hidden;
+        design::current().question_form == design::QuestionForm::Facts
+            && self.ask.as_ref().is_some_and(words)
+    }
+}
+
 /// What a card does now.
 #[derive(Clone, Debug, PartialEq)]
 enum Phase {

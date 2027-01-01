@@ -5,7 +5,7 @@ use crate::{
     app::Smoke,
     shell::{
         attention::{Waiting, view::waited},
-        design,
+        design::{self, Inbox},
         sidebar_status::SidebarStatus,
         style::{color, metric, radius, shadow, text, tint, weight},
         text_size::TextPoints as _,
@@ -136,14 +136,27 @@ impl Smoke {
         }
     }
 
-    /// The title over the terminal column, `width` wide.
+    /// The height of the title where the terminal and it have `room`. Over the
+    /// software keyboard a dock and a few lines of the terminal come first.
+    pub(crate) fn title_height(&self, room: f32) -> f32 {
+        let design = design::current();
+        let waiting = &self.shell.advance.everyone;
+        let spares = || design.inbox != Inbox::Dock || self.dock_spares(room, HEIGHT, waiting);
+        match design.has_title() && spares() {
+            true => HEIGHT,
+            false => 0.,
+        }
+    }
+
+    /// The title over the terminal column, `width` wide, which has `room` for
+    /// it and the terminal.
     pub(crate) fn render_pane_title(
         &mut self,
-        width: f32,
+        (width, room): (f32, f32),
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let design = design::current();
-        if !design.has_title() {
+        if self.title_height(room) <= 0. {
             return None;
         }
         let words = self.title_words(Instant::now());
@@ -275,7 +288,8 @@ impl Smoke {
                     })),
             ),
             _ => bar
-                .when(count > 0 || wide, |bar| {
+                // The dock says it, where the questions are.
+                .when((count > 0 || wide) && design.inbox != Inbox::Dock, |bar| {
                     let (words, fill, ink) = match count {
                         0 => ("None waiting".to_owned(), color::BACKGROUND, soft),
                         _ if wide => (format!("{count} waiting"), color::YELLOW, color::BACKGROUND),

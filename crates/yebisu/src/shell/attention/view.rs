@@ -227,7 +227,7 @@ impl Smoke {
         let slim = shown_now && design.on_screen == OnScreen::Slim && !expanded;
         let form = if expanded { Card::Full } else { design.card };
         let place = to.line.place(&self.setup.host_name(&id.host));
-        let room = width - 2. * (metric::INSET + metric::LINE);
+        let room = super::inbox::card_room(width);
         let risk = super::facts::risk(to).map(|risk| format!("{}. ", risk.words()));
         let spoken = whole(to).lines.join(" ");
         let spoken = format!("{}{spoken}", risk.unwrap_or_default());
@@ -366,23 +366,22 @@ impl Smoke {
                 .into_any_element(),
             None => words.into_any_element(),
         };
+        // The name stands at the top of the dock and the answers at its bottom,
+        // whatever is between them.
+        let fills = reading.is_some() && design.question_form == QuestionForm::Facts;
         let frame = frame.when(reading.is_some(), |frame| frame.min_h_0().flex_initial());
+        let frame = frame.when(fills, |frame| frame.flex_grow_1());
         let words = words.when(reading.is_some(), |words| words.min_h_0().flex_initial());
-        let is_long = reading.is_some_and(|reading| reading.is_long);
+        let words = words.when(fills, |words| words.flex_grow_1());
+        let wide = room >= super::verbs::WIDE;
         let known = (form == Card::Full).then_some(to);
         let known = known.and_then(|to| super::facts::Form::of(to, design, room, expanded));
         if let Some(form) = known {
-            let more = self.more(card, &form.shown(), cx);
+            let rest = self.rest(card, &form.shown(), cx);
             // The name comes first where both have no room.
-            let wide = room >= super::verbs::WIDE;
             let (beside, below) = match wide {
                 true => (Some(place), None),
                 false => (None, Some(place_line(place).flex_none())),
-            };
-            let told = form.head(design);
-            let (still, among) = match is_long {
-                true => (Some(told), None),
-                false => (None, Some(told)),
             };
             return frame
                 .py(px(metric::ROW_GAP))
@@ -390,10 +389,10 @@ impl Smoke {
                     words
                         .child(head(beside).flex_none())
                         .children(below)
-                        .children(still)
-                        .child(within(form.draw(design, among))),
+                        .child(form.head(design))
+                        .child(within(form.draw(design))),
                 )
-                .children(more.map(|more| div().flex().flex_none().justify_end().child(more)))
+                .children(rest.map(|rest| div().flex().flex_none().justify_end().child(rest)))
                 .children(refused)
                 .children(self.answers(card, design, room, cx))
                 .into_any_element();
@@ -405,25 +404,38 @@ impl Smoke {
                     true => whole(to),
                     false => question(to, design.question_lines),
                 };
-                let more = self.more(card, &shown, cx);
+                let rest = self.rest(card, &shown, cx);
+                let row = |place: Option<gpui::Div>| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(metric::INLINE_GAP))
+                        .children(place)
+                };
+                // In the facts form the place is where that form has it.
+                let (beside, above, below) = match design.question_form {
+                    QuestionForm::Whole => (None, None, Some(row(Some(place_line(place))))),
+                    QuestionForm::Facts if wide => (Some(place), None, None),
+                    QuestionForm::Facts => (None, Some(place_line(place).flex_none()), None),
+                };
+                let below = match rest {
+                    Some(rest) => {
+                        Some(below.unwrap_or_else(|| row(None).justify_end()).child(rest))
+                    }
+                    None => below,
+                };
                 frame
                     .py(px(metric::ROW_GAP))
                     .child(
                         words
-                            .child(head(None).flex_none())
+                            .child(head(beside).flex_none())
+                            .children(above)
                             .children(mark)
                             .child(within(lines(shown.lines).flex_none())),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(metric::INLINE_GAP))
-                            .child(place_line(place))
-                            .children(more),
-                    )
+                    .children(below)
                     .children(refused)
                     .children(self.answers(card, design, room, cx))
                     .into_any_element()
@@ -485,7 +497,10 @@ impl Smoke {
                             .flex()
                             .items_center()
                             .gap(px(metric::TIGHT_GAP))
-                            .min_h(px(metric::TOUCH))
+                            .min_h(px(match line_of_dock {
+                                true => super::inbox::line_height(design),
+                                false => metric::TOUCH,
+                            }))
                             .child(words)
                             .children(answers),
                     )
