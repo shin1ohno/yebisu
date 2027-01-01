@@ -124,15 +124,17 @@
       "language": "ja",
       "surface": "terminal",
       "pace": "fast",
+      "note": "With no letter on its way UIKit's own Escape only gives the unconverted word back (F82), so the word may stay",
       "steps": ["type:kakikuke", "key:escape", "wait:1500", "type:ai", "key:return"],
-      "expect": {"terminals": {"A": [{"one-of": ["あい", "愛"]}]}}
+      "expect": {"terminals": {"A": [{"one-of": ["", "かきくけ", "書きくけ"]}, {"one-of": ["あい", "愛"]}]}}
     },
     {
       "id": "ja.terminal.arrow-in-word",
       "about": "Arrows inside an open word move in the word; none reaches the terminal.",
       "language": "ja",
       "surface": "terminal",
-      "steps": ["type:nihonn", "wait:800", "key:left", "key:right", "key:return"],
+      "note": "The first Return only ends the choice of a part that the arrows began",
+      "steps": ["type:nihonn", "wait:800", "key:left", "key:right", "key:return", "wait:400", "key:return"],
       "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}]}}
     },
     {
@@ -190,7 +192,7 @@
       "language": "zh-pinyin",
       "surface": "terminal",
       "pace": "fast",
-      "steps": ["type:women", "key:escape", "wait:1500", "type:nihao", "key:space"],
+      "steps": ["type:women", "key:escape", "wait:1500", "type:nihao", "wait:800", "key:space"],
       "expect": {"terminals": {"A": ["你好"]}}
     },
     {
@@ -580,6 +582,110 @@
       "surface": "settings",
       "steps": ["open:settings", "tap-field:0", "type:/tmp/a", {"field": "settings:0", "shows": "/tmp/a"}, "close", "type:x"],
       "expect": {"terminals": {"A": ["x"]}}
+    },
+    {
+      "id": "en.terminal.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "en",
+      "surface": "terminal",
+      "steps": ["type:one", "wait:340", "key:return", "type:two"],
+      "expect": {"terminals": {"A": ["one", {"key": "return"}, "two"]}}
+    },
+    {
+      "id": "en.find.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "en",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["open:find", "type:one", "wait:340", "key:return", "type:two", {"field": "find:0", "shows": "onetwo"}],
+      "expect": {"terminals": {}}
+    },
+    {
+      "id": "fr.terminal.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "fr",
+      "surface": "terminal",
+      "steps": ["type:une", "wait:340", "key:return", "type:deux"],
+      "expect": {"terminals": {"A": ["une", {"key": "return"}, "deux"]}}
+    },
+    {
+      "id": "fr.find.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "fr",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["open:find", "type:une", "wait:340", "key:return", "type:deux", {"field": "find:0", "shows": "unedeux"}],
+      "expect": {"terminals": {}}
+    },
+    {
+      "id": "ja.terminal.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "note": "UIKit's own text field gives the word twice here: docs/uikit-facts.md, F84",
+      "language": "ja",
+      "surface": "terminal",
+      "steps": ["type:nihonn", "wait:340", "key:return", "type:ai", "key:return"],
+      "expect": {"terminals": {"A": [{"one-of": ["にほん", "日本"]}, {"one-of": ["あい", "愛"]}]}}
+    },
+    {
+      "id": "ja.find.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "note": "UIKit's own text field gives the word twice here: docs/uikit-facts.md, F84",
+      "language": "ja",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["open:find", "type:nihonn", "wait:340", "key:return", "type:ai", "key:return", {"field": "find:0", "shows": ["にほんあい", "にほん愛", "日本あい", "日本愛"]}],
+      "expect": {"terminals": {}}
+    },
+    {
+      "id": "zh-pinyin.terminal.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "zh-pinyin",
+      "surface": "terminal",
+      "steps": ["type:nihao", "wait:340", "key:return", "type:women", "key:space"],
+      "expect": {"terminals": {"A": ["nihao", "我们"]}}
+    },
+    {
+      "id": "zh-pinyin.find.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "zh-pinyin",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["open:find", "type:nihao", "wait:340", "key:return", "type:women", "key:space", {"field": "find:0", "shows": "nihao我们"}],
+      "expect": {"terminals": {}}
+    },
+    {
+      "id": "zh-zhuyin.terminal.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "zh-zhuyin",
+      "surface": "terminal",
+      "steps": ["type:ㄋㄧˇㄏㄠˇ", "wait:340", "key:return", "type:ㄋㄧˇ", "key:return"],
+      "expect": {"terminals": {"A": ["你好", "你"]}}
+    },
+    {
+      "id": "zh-zhuyin.find.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "zh-zhuyin",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["open:find", "type:ㄋㄧˇㄏㄠˇ", "wait:340", "key:return", "type:ㄋㄧˇ", "key:return", {"field": "find:0", "shows": "你好你"}],
+      "expect": {"terminals": {}}
+    },
+    {
+      "id": "ko.terminal.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "ko",
+      "surface": "terminal",
+      "steps": ["type:ㅎㅏㄴㄱㅡㄹ", "wait:340", "key:return", "type:ㄴㅏ"],
+      "expect": {"terminals": {"A": ["한글", {"key": "return"}, "나"]}}
+    },
+    {
+      "id": "ko.find.late-return",
+      "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
+      "language": "ko",
+      "surface": "find",
+      "host": "herdr1",
+      "steps": ["open:find", "type:ㅎㅏㄴㄱㅡㄹ", "wait:340", "key:return", "type:ㄴㅏ", {"field": "find:0", "shows": "한글나"}],
+      "expect": {"terminals": {}}
     }
   ]
 }

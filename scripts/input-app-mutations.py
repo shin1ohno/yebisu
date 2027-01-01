@@ -60,6 +60,11 @@ def problems(cases=CASES, pinned=PINNED, root=ROOT):
     return found + core.misplaced(cases, root)
 
 
+def own_version(text):
+    """Cargo.toml or Cargo.lock with the workspace's crates at a version of their own."""
+    return re.sub(r'(?m)^((?:\[workspace\.package\]\n(?:.+\n)*?|name = "yebisu[\w-]*"\n)version = ")[^"]+("\n(?!source))', r"\g<1>0.0.0-mutation\g<2>", text)
+
+
 class Copy:
     """The workspace as git knows it, with the changes of the working tree."""
 
@@ -74,6 +79,11 @@ class Copy:
                 (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
                 # Without the old time: cargo would take the last run's build for this one's.
                 shutil.copyfile(root / name, self.tree / name)
+        # Cargo names a build by the version and not by the folder. With that of the working tree, a build of
+        # either would be taken for the other's.
+        for name in ("Cargo.toml", "Cargo.lock"):
+            path = self.tree / name
+            path.write_text(own_version(path.read_text(encoding="utf-8")), encoding="utf-8")
         self.changed = {}
 
     def change(self, case):

@@ -94,6 +94,10 @@ impl<T: Clone + PartialEq> Core<T> {
             self.hold(&stroke.key, Claim::Spent);
             if place == self.front {
                 self.wait(stroke.clone(), Mods::NONE, keys);
+                // That place was left before anybody asked about the key.
+                if let Some(Late::Key { left, .. }) = self.late.back_mut() {
+                    *left = true;
+                }
             } else {
                 self.press_elsewhere(place, stroke, Mods::NONE, keys, &mut out);
             }
@@ -101,6 +105,7 @@ impl<T: Clone + PartialEq> Core<T> {
         } else {
             self.goes_down(stroke, pressed, may_pass, keys, &mut out)
         };
+        self.no_letter_repeats();
         self.outbox.flush(&self.world, &mut out);
         self.ask(&mut out);
         (answer, out)
@@ -289,7 +294,11 @@ impl<T: Clone + PartialEq> Core<T> {
             // empties the composition it uses any such key up without a word.
             let is = |what: Coming<T>| self.coming.iter().filter(|one| **one == what).count();
             let deletes = is(Coming::Delete);
-            let left = self.front_text().chars().count() + is(Coming::Text);
+            let shown = self
+                .front_text()
+                .chars()
+                .filter(|char| *char != crate::core::GAP);
+            let left = shown.count() + is(Coming::Text);
             let emptied = deletes > 0 && deletes >= left;
             return !may_pass
                 || !latched.is_empty()

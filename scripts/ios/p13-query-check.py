@@ -14,7 +14,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 # Test-support Cut/first-query helper (herdr-uikit PR 14), unchanged at the pinned commit.
-SDK = '70a6c3a1835be0871c73339eef5d2b647c1eface'
+SDK = '89756092721fc231a0ff7c98926d7172bcd65e45'
 HANDLER = 'crates/yebisu/src/input_port/handler.rs'
 QUERIES = 'crates/yebisu/src/find/native_queries.rs'
 LENGTH = '        Some(self.input_port.core.document()?.len())\n'

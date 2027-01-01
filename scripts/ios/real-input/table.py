@@ -59,7 +59,7 @@ def merge(suite, results):
             entry = played.get(scenario["id"], {"verdict": "missing", "problems": ["not played"]})
             cells.append({"verdict": entry["verdict"], "got": got_of(entry), "problems": entry["problems"],
                           "arrived": entry.get("arrived"), "fields": entry.get("fields")})
-        rows.append({"id": scenario["id"], "about": scenario.get("about", ""),
+        rows.append({"id": scenario["id"], "about": scenario.get("about", ""), "note": scenario.get("note", ""),
                      "language": suites.languages_of(scenario)[0], "surface": scenario["surface"],
                      "pace": scenario.get("pace", "person"), "steps": scenario["steps"],
                      "expected": expected_of(scenario), "builds": cells})
@@ -100,7 +100,8 @@ def markdown(table):
     head += [f"{name}: {what}" for name in names for what in ("arrived", "result")]
     lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for row in table["rows"]:
-        cells = [cell(row["id"]), row["language"], cell(row["expected"])]
+        note = f" ({cell(row['note'])})" if row["note"] else ""
+        cells = [cell(row["id"]) + note, row["language"], cell(row["expected"])]
         for build in row["builds"]:
             cells += [cell(build["got"])[:300], WORDS[build["verdict"]]]
         lines.append("| " + " | ".join(cells) + " |")

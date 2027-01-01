@@ -183,6 +183,7 @@ outside them has not been tried.
 | L17 | A Korean Delete that reaches from one syllable into the one before it with a letter left over | It needs four letters in one place (F50) |
 | L18 | More than one syllable of a Korean word before the open one | UIKit remembers all of them; without a bound no search closes |
 | L19 | A key press after a stall while a shortcut waits whose place was left | The shortcut may act or not (E8), so nobody can say what the key is for |
+| L20 | UIKit marking a word once more (F78) that a repeat ended whose letter was up before its text came | The core cannot tell that text from a touch on the software keyboard, and takes the word for a new one |
 
 `cargo run --release -p yebisu-input-lab --bin roam -- SECONDS THREADS` is for
 L3. It plays random runs of 40 to 200 steps with every group at once and every

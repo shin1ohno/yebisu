@@ -129,12 +129,17 @@ Later moves, oldest first:
   `ios_app_on_mac` says whether the app runs on a Mac. PR 50 keeps the typed
   order of text and key chords on a Mac (`control_keys.rs`).
 
-None of these moves changes the helper: `src/window/text_input/probe/` is
-identical from 99d7928 to 70a6c3a (`git diff 243d520 70a6c3a --
-src/window/text_input/probe` is empty, as is the diff from 99d7928 to
-243d520). A later bump appends its move to this list.
+- The input core moved it to the commit
+  89756092721fc231a0ff7c98926d7172bcd65e45 of PR 52, a child of 70a6c3a that is
+  not merged yet: `run_before_next_input` runs the app's work before the next
+  key or touch, and a Delete that finds nothing to delete is a key
+  (`docs/herdr-uikit-hook.md`).
 
-The current pin is herdr-uikit 70a6c3a1835be0871c73339eef5d2b647c1eface.
+None of these moves changes the helper: `src/window/text_input/probe/` is
+identical from 99d7928 to 8975609 (`git diff 70a6c3a 8975609 --
+src/window/text_input/probe` is empty, as are the diffs before it). A later bump appends its move to this list.
+
+The current pin is herdr-uikit 89756092721fc231a0ff7c98926d7172bcd65e45.
 
 The Simulator command is
 `just guarded python3 scripts/ios/p13-check.py <new-evidence-dir> --run --expected-head <head>`.

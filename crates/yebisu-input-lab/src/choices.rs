@@ -51,6 +51,10 @@ impl<M: Machine> Sim<M> {
         } else if !self.uikit.queue.is_empty() {
             steps.push(Step::Turn);
         }
+        if self.uikit.timing == Timing::Pad && self.uikit.marks_again() {
+            // Recorded on an iPad only (F78, F84).
+            steps.push(Step::Refresh);
+        }
         if self.uikit.tell || self.untold() {
             steps.push(Step::Told(Reset::Forgets));
             // Not seen on an iPad (docs/uikit-facts.md F7).

@@ -17,6 +17,16 @@ REPORT_ALL = "\x1b[>11u"
 PATIENCE = 6.0  # The longest wait for that, and for a field to show what it should.
 
 
+def is_typing(step):
+    """Whether the step is only keys or time. The key sender carries out a row of those by itself: its pauses are exact,
+    the runner's are not. A shortcut that opens something ends the row, because the runner looks what it did."""
+    if isinstance(step, dict):
+        return False
+    verb, _, rest = step.partition(":")
+    return verb in ("type", "key", "press", "lift") and not rest.startswith("open:") \
+        or verb == "wait" and int(rest) <= 10_000
+
+
 class Player:
     def __init__(self, bench, machines, log, scenario):
         self.bench, self.log, self.scenario = bench, log, scenario
@@ -78,19 +88,29 @@ class Player:
             and self.screen.shown_terminal(state) == address
 
     def play(self):
-        for number, step in enumerate(self.scenario["steps"], 1):
+        steps = self.scenario["steps"]
+        for number, step in enumerate(steps, 1):
             self.step = f"step {number}, {step}"
+            if is_typing(step):
+                self.keyboard.collect()
+                self.carry_out(step)
+                if number == len(steps) or not is_typing(steps[number]):
+                    self.keyboard.flush()
+                continue
             if isinstance(step, dict):
                 self.look_at_field(step["field"], step["shows"])
                 continue
-            verb, _, rest = step.partition(":")
-            getattr(self, "do_" + verb.replace("-", "_"))(*([rest] if rest else []))
+            self.carry_out(step)
         self.step = "the end"
         self.settle()
         if lost := self.screen.lost_touch():
             raise BenchError(f"the Simulator lost the touch on {lost}")
         for name, text in self.scenario["expect"].get("fields", {}).items():
             self.look_at_field(name, text)
+
+    def carry_out(self, step):
+        verb, _, rest = step.partition(":")
+        getattr(self, "do_" + verb.replace("-", "_"))(*([rest] if rest else []))
 
     def look_at_field(self, name, wanted):
         """What the field shows, given time to get there."""
@@ -332,7 +352,10 @@ class Player:
     # Time
 
     def do_wait(self, milliseconds):
-        time.sleep(int(milliseconds) / 1000)
+        if self.keyboard.block is None:
+            time.sleep(int(milliseconds) / 1000)
+        else:
+            self.keyboard.wait(int(milliseconds))
 
     def do_settle(self):
         self.settle()

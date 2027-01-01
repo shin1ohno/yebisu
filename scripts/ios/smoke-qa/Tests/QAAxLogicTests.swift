@@ -12,6 +12,11 @@ final class QAAxLogicTests: XCTestCase {
 
     private let base = #"{"seq":4,"launch":10,"screen":"terminal","sheet":null,"menu":null,"presses":{"qa.tabs.more":1},"copied":0}"#
 
+    /// An Xcode update that renames what the guard uses must fail here, not bring the 60 s waits back.
+    func testTheIdleGuardIsInstalled() {
+        XCTAssertNil(QAIdleGuard.missing)
+    }
+
     func testTakenElsewhereIgnoresAQAModesOwnFieldsAndSeq() throws {
         let before = try state(base)
         // A QA mode's field and seq moved, nothing on screen did: not evidence (review F3).
