@@ -488,7 +488,10 @@ fn t10_after_a_card_command_click_and_plain_taps_are_unchanged(cx: &mut TestAppC
 #[gpui::test]
 fn a_session_misses_a_silent_tap_on_the_card(cx: &mut TestAppContext) {
     use crate::device_check::{
-        recorder::tours::{leave, prove, turn},
+        recorder::{
+            rig::h1,
+            tours::{leave, prove, turn},
+        },
         tap::Tape,
     };
     let _turn = turn();
@@ -500,6 +503,8 @@ fn a_session_misses_a_silent_tap_on_the_card(cx: &mut TestAppContext) {
     ];
     prove(&files, &[], || {
         let (view, cx, _wire) = connected(cx);
+        // Only what a practice host sent may be recorded.
+        view.update(cx, |this, _| this.terminal.reconnect.target = h1());
         let tape = Tape::start();
         activate(&view, cx);
         show(&view, cx, "plain");
