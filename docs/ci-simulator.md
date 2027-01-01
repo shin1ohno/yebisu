@@ -717,6 +717,8 @@ and confirmed through `qa.state`'s `remote`.
   The test did not expect the keyboard, which ended it there. All 1,740 points of three pictures whose
   colour is known had it in the screenshots, though the pictures were shrunk to the room above the keyboard.
   The second run (53164107314) passed R1 too and ended at the keyboard that the tap had brought.
+  The third (53170008671, commit e6f768d8) passed all nine cases: 528 of 528 and 612 of 612 points in their
+  own size, each painted in 1.6 to 5.9 ms of the UI thread. It took nine minutes once it had a runner.
 - The verdicts come from the test's `REMOTE_OBS` lines, two screenshots, `Documents/p0-smoke.jsonl`
   (`remote-input`) and `Documents/p4-peer.jsonl`.
 - Not shown here: SSH, a real host, a link with delay, real IME, a hardware keyboard, the speed of an iPad.
