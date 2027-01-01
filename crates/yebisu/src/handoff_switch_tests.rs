@@ -7,7 +7,7 @@
 pub(crate) mod rig;
 
 use gpui::{EntityInputHandler, TestAppContext};
-use rig::{NEW, OLD, OLD_PATH, Rig, image, noise, path, png};
+use rig::{OLD, OLD_PATH, Rig, image, noise, path, png};
 use serde_json::json;
 use sheprd_commands::Command;
 use std::sync::atomic::Ordering;
