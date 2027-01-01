@@ -98,14 +98,19 @@ extension SmokeQA {
         let header = try qa.coordinate(close, id: QAIds.settingsClose, at: CGVector(dx: 0, dy: 0.5))
         let insideContent = header.withOffset(CGVector(dx: -100, dy: 540))
         insideContent.press(forDuration: 0.08, thenDragTo: insideContent.withOffset(CGVector(dx: 0, dy: -230)))
-        // Issue #161: the drag ends in a fling that reaches the content's end. GPUI used to keep the fling
-        // alive for its whole curve (1.5–3.3 s) and turn the next touch into a catch, so this first tap
-        // reached the app but was not pressed. The gpui-pre fork ends a fling whose content stopped at
-        // its edge, so the very first tap must press, with no touch-ready press and no resend.
+        // The page goes on below Selection, so the drag ends in a fling that a touch would catch.
+        try qa.rests(QAIds.startDoubleTap)
         try qa.press(QAIds.startDoubleTap, what: "Start a selection is Double tap") { $0.bool("drag_select") == false }
         try qa.press(QAIds.copyOnSelection, what: "Copy is On selection") { $0.bool("copy_on_select") == true }
         // Before S4: sleep(2). The settings worker wrote both edits (the sheet's "Saved").
         try qa.waitState("both edits saved", timeout: 10) { $0.bool("settings_saved") == true }
+        // Issue #161: a fling whose content stopped at the page's end. GPUI used to keep it alive for its
+        // whole curve (1.5–3.3 s) and turn the next touch, wherever it was, into a catch: the first tap
+        // reached the app but pressed nothing. The gpui-pre fork ends such a fling, so the very first tap
+        // must press, with no touch-ready press and no resend. The first drag reaches the end.
+        insideContent.press(forDuration: 0.08, thenDragTo: insideContent.withOffset(CGVector(dx: 0, dy: -500)))
+        try qa.rests(QAIds.startDoubleTap)
+        insideContent.press(forDuration: 0.08, thenDragTo: insideContent.withOffset(CGVector(dx: 0, dy: -230)))
         try qa.press(QAIds.settingsClose, what: "the settings sheet is closed") { $0.isNull("sheet") }
         app.terminate()
         app.launch()
