@@ -174,6 +174,7 @@ impl PathField {
             (true, "c" | "x") if !range.is_empty() => {
                 let text =
                     &self.input.text[self.input.byte(range.start)..self.input.byte(range.end)];
+                check_tap!(@copying(yebisu_check::event::Field::SettingsFile, text));
                 cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 if key == "x" {
                     self.edit(Some(range), "", false, None, window, cx);

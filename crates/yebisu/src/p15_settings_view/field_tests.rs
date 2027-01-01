@@ -249,13 +249,15 @@ fn a_session_misses_a_silent_tap_in_the_path(cx: &mut TestAppContext) {
             });
         });
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("変換".into()));
-        cx.simulate_keystrokes("cmd-v");
+        cx.simulate_keystrokes("cmd-v cmd-a cmd-c");
+        cx.update(|window, cx| smoke.update(cx, |smoke, _| recorder::snapshot(smoke, window)));
         // No root of the app closes the frame here.
         recorder::frame_done();
         let events = leave(cx, &tape);
         let field = Field::SettingsFile;
         paths += events.iter().filter(|event| {
             matches!(event, Event::Commit { field: at, text, .. } if *at == field && text != "変換")
+                || matches!(event, Event::Clipboard { text: Some(_), .. })
         }).count();
         events
     });

@@ -7,6 +7,7 @@ use super::{
 use crate::shell::add_host::SheetMode;
 use gpui::{EntityInputHandler, TestAppContext};
 use serde_json::Value;
+use std::path::Path;
 use yebisu_check::event::WITHHELD;
 
 const REAL: &str = "me@harbor.example";
@@ -23,6 +24,50 @@ fn drawn<'a>(events: &'a [Event], name: &str) -> Vec<&'a Event> {
         .iter()
         .filter(|event| matches!(event, Event::Drawn { part, .. } if part == name));
     drawn.collect()
+}
+
+/// Calls of the app that have to be told, and the tap that tells them. A copy
+/// without one reads as another app's, because only the tap says whose it is.
+const TOLD: [(&str, &str); 4] = [
+    ("write_to_clipboard(", "@copying("),
+    ("read_from_clipboard(", "@pasted"),
+    ("handoff_clipboard::read(", "@pasted("),
+    ("open_url(", "@opened("),
+];
+
+#[test]
+fn every_copy_paste_and_address_is_told() {
+    fn visit(dir: &Path, root: &Path, silent: &mut Vec<String>) {
+        let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{e}"));
+        for path in entries.flatten().map(|entry| entry.path()) {
+            let name = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
+            let apart = ["device_check", "test", "qa", "fixture", "native_queries"];
+            // The one reader of the terminal's paste, told by who calls it.
+            if apart.iter().any(|kind| name.contains(kind)) || name == "handoff_clipboard.rs" {
+                continue;
+            }
+            if path.is_dir() {
+                visit(&path, root, silent);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            for (at, line) in lines.iter().enumerate() {
+                let near = &lines[at.saturating_sub(5)..(at + 3).min(lines.len())];
+                let missed = TOLD.iter().any(|(call, tap)| {
+                    line.contains(call) && !near.iter().any(|line| line.contains(tap))
+                });
+                if missed {
+                    silent.push(format!("{name}:{}", at + 1));
+                }
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut silent = Vec::new();
+    visit(&root, &root, &mut silent);
+    silent.sort();
+    assert_eq!(silent, Vec::<String>::new());
 }
 
 /// A caret at 6 says that the owner typed six letters, whatever the text says.

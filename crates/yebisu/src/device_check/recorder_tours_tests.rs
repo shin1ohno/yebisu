@@ -70,10 +70,11 @@ fn taps(file: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Links are numbered in one row for the whole process, and no two runs have the
-/// same time of day.
+/// Links are numbered in one row for the whole process and copies for the
+/// thread, and no two runs have the same time of day.
 fn steady(events: Vec<Event>) -> Vec<Event> {
     let mut first = None;
+    let mut copies = None;
     let mut rows: BTreeMap<String, Event> = BTreeMap::new();
     events
         .into_iter()
@@ -137,6 +138,17 @@ fn steady(events: Vec<Event>) -> Vec<Event> {
                 rows,
                 kept,
                 marks,
+            },
+            Event::Clipboard {
+                change,
+                text,
+                types,
+                own,
+            } => Event::Clipboard {
+                change: change - *copies.get_or_insert(change),
+                text,
+                types,
+                own,
             },
             Event::Lifecycle { phase, utc } => Event::Lifecycle {
                 phase,
@@ -256,6 +268,7 @@ const TOURED: &[&str] = &[
     "reconnect.rs",
     "settings_sheet.rs",
     "settings_sheet/view.rs",
+    "settings_view.rs",
     "shell/compact/pager.rs",
     "shell/compact/panels.rs",
     "shell/edit_bar.rs",
@@ -264,6 +277,7 @@ const TOURED: &[&str] = &[
     "shell/forward_sheet/field.rs",
     "shell/forward_sheet/view.rs",
     "shell/frame.rs",
+    "shell/hosts_sheet/jump_lines_view.rs",
     "shell/hosts_sheet/name_field.rs",
     "shell/hosts_sheet/options_field.rs",
     "shell/hosts_sheet/view.rs",
