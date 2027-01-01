@@ -97,6 +97,16 @@ class Prepared(unittest.TestCase):
              "-o", "LogLevel=ERROR", "%s@%s" % (user, address), command],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
 
+    def session(self, name, dialed):
+        """A collected session, with or without a dial of the prepared host."""
+        folder = self.base / "sessions" / name
+        folder.mkdir(parents=True)
+        facts = [("dialed.practice", 3)] + ([("dialed.prepared", 1)] if dialed else [])
+        (folder / "events.jsonl").write_text("".join(
+            json.dumps({"ms": 1, "seq": at, "k": "screen", "key": key, "value": value}) + "\n"
+            for at, (key, value) in enumerate(facts, 1)))
+        return folder
+
     def until(self, what, ready):
         end = time.monotonic() + 30
         while not ready():
@@ -176,14 +186,46 @@ class SignIn(Prepared):
             self.assertLessEqual(one["opened"], one["last"])
             self.assertLessEqual(one["last"], one["closed"])
         self.assertNotIn("127.0.0.1", log.read_text())
-        into = self.base / "session"
-        into.mkdir()
+        into = self.session("20270101T000000Z", dialed=True)
         said = self.run_host("log", "--into", str(into))
         self.assertIn("x1: 2 connection(s)", said.stdout)
         kept = json.loads((into / "host_log.json").read_text())
         self.assertEqual(kept["connections"]["x1"], [first, second])
         self.assertEqual((into / "host_keys").read_text(),
                          Path(str(self.key) + ".pub").read_text())
+
+
+@needs_ssh
+class Log(Prepared):
+    """`just ipad-session-host-end` takes the newest collected session and then removes the
+    host, so a log that goes to the wrong one is lost for the right one."""
+
+    def setUp(self):
+        super().setUp()
+        self.prepare()
+        self.assertEqual(self.ssh("x1", "true").returncode, 0)
+
+    def test_a_session_that_was_never_at_the_host_gets_no_log(self):
+        other = self.session("20270101T000000Z", dialed=False)
+        said = self.run_host("log", "--into", str(other), check=False)
+        self.assertEqual(said.returncode, 1)
+        self.assertIn("collect", said.stderr)
+        self.assertFalse((other / "host_log.json").exists())
+        right = self.session("20270101T100000Z", dialed=True)
+        self.run_host("log", "--into", str(right))
+        # As often as one likes, while it is the same host.
+        self.run_host("log", "--into", str(right))
+
+    def test_the_log_of_an_earlier_host_is_not_replaced(self):
+        session = self.session("20270101T000000Z", dialed=True)
+        self.run_host("log", "--into", str(session))
+        kept = (session / "host_log.json").read_text()
+        self.run_host("remove")
+        self.prepare()
+        self.assertEqual(self.ssh("x1", "true").returncode, 0)
+        said = self.run_host("log", "--into", str(session), check=False)
+        self.assertEqual(said.returncode, 1)
+        self.assertEqual((session / "host_log.json").read_text(), kept)
 
 
 class Ends(Prepared):

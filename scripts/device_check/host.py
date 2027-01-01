@@ -511,13 +511,29 @@ def connections(received):
 
 
 def gather(root):
-    """What the host saw, for the results: no address, no name and no key."""
-    told = {"connections": {}, "input": lines_of(root / "x1" / "input.jsonl")}
+    """What the host saw, for the results: no address, no name and no key. `made` tells
+    this host from one of another day."""
+    told = {"made": (root / MARKER).stat().st_mtime_ns, "connections": {},
+            "input": lines_of(root / "x1" / "input.jsonl")}
     for name in NAMES:
         home = root / name
         if home.is_dir():
             told["connections"][name] = connections(lines_of(home / "received.jsonl"))
     return told
+
+
+def check_session(into, told):
+    """Whether the log may go to this session. It is followed by `remove`, so one that goes
+    beside another session is lost for the one that it is about."""
+    if not any(told["connections"].values()):
+        return
+    if not any(line.get("key") == "dialed.prepared" for line in lines_of(into / "events.jsonl")):
+        raise Refused("the newest collected session never dialed the prepared host; collect the "
+                      "right one first (just ipad-session-results). The host is still there")
+    before = into / "host_log.json"
+    if before.is_file() and json.loads(before.read_text()).get("made") != told["made"]:
+        raise Refused("that session has the log of another host already; collect the right one "
+                      "first (just ipad-session-results). The host is still there")
 
 
 def log(options):
@@ -527,6 +543,7 @@ def log(options):
     told = gather(root)
     if options.into:
         into = Path(options.into)
+        check_session(into, told)
         private(into / "host_log.json", json.dumps(told) + "\n")
         # The Mac compares the two lines with what yebisu wrote down as its own.
         shutil.copyfile(root / "authorized_keys", into / "host_keys")
