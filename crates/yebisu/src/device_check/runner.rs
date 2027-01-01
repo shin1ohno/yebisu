@@ -582,7 +582,7 @@ impl Smoke {
             }
         };
         let device = auto::this_device();
-        super::guard::forget_call();
+        super::guard::start();
         self.device_check = DeviceCheck {
             mode: if store.is_some() {
                 Mode::Loading { launch: true }

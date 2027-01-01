@@ -410,6 +410,25 @@ fn the_owner_is_called_back_only_while_he_is_away(cx: &mut TestAppContext) {
     }
 }
 
+/// Without his permission the owner would wait on the Home screen for nothing. The app
+/// says so before it sends him there.
+#[gpui::test]
+fn a_call_that_ipados_does_not_show_is_refused(cx: &mut TestAppContext) {
+    let stage = Stage::new();
+    let (view, cx) = on_h1(&stage, cx);
+    let call = r#"{"do":"call_back","after_ms":25000}"#;
+    guard::tests::ALLOWED.set(false);
+    let refused = stage.try_act(&view, cx, call);
+    guard::tests::ALLOWED.set(true);
+    let why = refused.err().map(|error| error.to_string());
+    assert!(
+        why.as_ref().is_some_and(|why| why.contains("notification")),
+        "{why:?}"
+    );
+    stage.act(&view, cx, call);
+    guard::lift();
+}
+
 /// The focus that the recorder names after a text was filled in is the field's.
 #[gpui::test]
 fn a_filled_field_has_the_focus(cx: &mut TestAppContext) {

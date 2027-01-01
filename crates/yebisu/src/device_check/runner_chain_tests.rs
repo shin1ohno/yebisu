@@ -116,6 +116,28 @@ fn a_chain_keeps_no_guard_of_the_gesture_before(cx: &mut TestAppContext) {
     }
 }
 
+/// On a Mac the window can be closed in the middle of a gesture, and another one comes up
+/// in the same process with the start page. Nobody is called back from there.
+#[gpui::test]
+fn another_window_keeps_no_call_of_the_gesture_in_the_first(cx: &mut TestAppContext) {
+    use crate::device_check::guard;
+    let bench = Bench::new("window-guards");
+    let mut second = cx.clone();
+    let mut away = word("a");
+    away["prepare"] = json!([{"do": "call_back", "after_ms": 25000}, {"do": "stay_here"}]);
+    let away = || catalog_of(json!([away.clone()]));
+    let (first, cx) = bench.launch(away(), cx);
+    press(&first, cx, Press::Begin);
+    owners_turn(&first, cx);
+    assert!(guard::stays_here());
+    first.update(cx, |this, _| this.device_check = DeviceCheck::default());
+    bench.launch(away(), &mut second);
+    assert!(!guard::stays_here());
+    guard::tests::CALLED.take();
+    guard::lifecycle(true);
+    assert_eq!(guard::tests::CALLED.take(), []);
+}
+
 /// What did not pass leaves the app in a state that nobody knows.
 #[gpui::test]
 fn behind_a_failure_a_chain_is_arranged_anew(cx: &mut TestAppContext) {

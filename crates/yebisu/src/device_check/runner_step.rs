@@ -646,7 +646,8 @@ impl Run {
         let acts = self.gesture().map(|gesture| gesture.prepare.iter());
         for act in acts.into_iter().flatten() {
             match act {
-                Act::CallBack { after_ms } => guard::call_back(*after_ms),
+                // The owner was asked for it when the gesture was arranged.
+                Act::CallBack { after_ms } => drop(guard::call_back(*after_ms)),
                 Act::StayHere => guard::stay(),
                 _ => {}
             }

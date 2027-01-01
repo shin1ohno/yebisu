@@ -70,7 +70,8 @@ impl Turn {
     }
 }
 
-/// Answers once a picture is on the pasteboard, or a command of yebisu ran.
+/// Answers once a picture is on the pasteboard, a command of yebisu ran, or iPadOS said
+/// whether it does its part.
 pub(super) type Copying = Receiver<Result<()>>;
 
 /// The Herdr a practice host speaks, from its name (`h1`, `h1b`, `h2`, `h2b`).
@@ -165,7 +166,7 @@ pub(super) fn perform(
         Act::Select { host, text } => {
             return Ok(Some(acts_fill::select(host, text, turn, cx)));
         }
-        Act::CallBack { after_ms } => guard::call_back(*after_ms),
+        Act::CallBack { after_ms } => return Ok(Some(guard::call_back(*after_ms))),
         Act::StayHere => guard::stay(),
         other => return Err(Error::DeviceCheck(format!("no host did {}", name(other)))),
     }
@@ -182,6 +183,9 @@ pub(super) fn undone(act: &Act) -> &'static str {
         Act::Run { .. } => "アプリの画面やコマンドを自動で開けませんでした",
         Act::Fill { .. } => "入力欄に文字を入れられませんでした",
         Act::Select { .. } => "端末の文字を自動で選べませんでした",
+        Act::CallBack { .. } => {
+            "通知で呼び戻せません。iPad の設定で yebisu の通知を許可してください"
+        }
         _ => "練習用のホストが動きませんでした",
     }
 }

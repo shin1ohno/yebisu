@@ -5,10 +5,12 @@
 //!
 //! And the notification that calls the owner back: iPadOS itself counts the time,
 //! also while yebisu is suspended.
-use super::{recorder, tap};
+use super::{acts::Copying, recorder, tap};
+use crate::Error;
 use std::sync::{
     Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
+    mpsc::sync_channel,
 };
 use std::time::Duration;
 
@@ -31,9 +33,18 @@ pub(super) fn stay() {
     STAYS.store(true, Ordering::Release);
 }
 
-/// The owner is called back `ms` after yebisu leaves the screen in this gesture.
-pub(super) fn call_back(ms: u64) {
+/// The owner is called back `ms` after yebisu leaves the screen in this gesture. The
+/// answer says whether iPadOS will show it: without his permission he would wait on the
+/// Home screen for nothing.
+pub(super) fn call_back(ms: u64) -> Copying {
     *calls() = Some(Duration::from_millis(ms));
+    let (sender, allowed) = sync_channel(1);
+    system::ask(move |allowed| {
+        let why = "iPadOS shows no notification of yebisu's";
+        let answer = allowed.then_some(());
+        let _ = sender.try_send(answer.ok_or_else(|| Error::DeviceCheck(why.into())));
+    });
+    allowed
 }
 
 /// A gesture is over, or was given up: nothing of it holds any more.
@@ -44,9 +55,11 @@ pub(super) fn lift() {
     }
 }
 
-/// The app starts. A call that the process before it left with iPadOS, because the
-/// owner closed the app meanwhile, would come in another gesture.
-pub(super) fn forget_call() {
+/// The app starts, or opens another window on a Mac: nothing of an earlier gesture
+/// holds. A call that the process before it left with iPadOS, because the owner closed
+/// the app meanwhile, would come in another gesture.
+pub(super) fn start() {
+    lift();
     system::withdraw(CALL);
 }
 
@@ -87,6 +100,13 @@ pub(crate) fn called(tag: &str) -> bool {
 mod system {
     use std::time::Duration;
 
+    pub(super) fn ask(answer: impl Fn(bool)) {
+        #[cfg(test)]
+        let allowed = super::tests::ALLOWED.get();
+        #[cfg(not(test))]
+        let allowed = false;
+        answer(allowed);
+    }
     pub(super) fn call(_tag: &str, _after: Duration) {
         #[cfg(test)]
         super::tests::CALLED.with_borrow_mut(|called| called.push(Some(_after)));
@@ -120,6 +140,15 @@ mod system {
         let class = AnyClass::get(c"UNUserNotificationCenter")?;
         // SAFETY: a class property that returns the app's one centre.
         unsafe { msg_send![class, currentNotificationCenter] }
+    }
+
+    /// Whether the owner lets yebisu show notifications. iPadOS answers on a thread of
+    /// its own, and asks him nothing.
+    pub(super) fn ask(answer: impl Fn(bool) + Send + Sync + 'static) {
+        use herdr_uikit::Authorization::{Authorized, Ephemeral, Provisional};
+        herdr_uikit::notification_authorization(move |state| {
+            answer(matches!(state, Authorized | Ephemeral | Provisional));
+        });
     }
 
     pub(super) fn call(tag: &str, after: Duration) {
