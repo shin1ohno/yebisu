@@ -401,9 +401,9 @@ def hard_on(played):
     return notes
 
 
-def page(new, old, mac=None):
+def page(new, old, mac=None, stall=None):
     """What data.js holds, and a line for each map."""
-    if problems := unnamed(of_the_lab(), [*new.values(), *old.values(), *(mac or {}).values()]):
+    if problems := unnamed(of_the_lab(), [*new.values(), *old.values(), *(mac or {}).values(), *(stall or {}).values()]):
         raise PageError('\n'.join(problems))
     past = json.loads((LAB / 'past-faults.json').read_text())
     listed = [fix(record) for record in past]
@@ -429,7 +429,8 @@ def page(new, old, mac=None):
         status['sealed_lead'] += status['sealed_stall']
     del status['sealed_stall']
     status = filled(status, facts)
-    maps = [atlas('iPad', new), *([atlas('Mac(想定)', mac, mac=True)] if mac else [])]
+    maps = [atlas('iPad', new), *([atlas('iPad、アプリが止まった間', stall)] if stall else []),
+            *([atlas('Mac(想定)', mac, mac=True)] if mac else [])]
     kinds = {kind for record in [*new.values(), *(mac or {}).values()] for kind in record['kinds']}
     return {
         'surfaces': SURFACES,
@@ -455,14 +456,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('wasm', type=Path)
     parser.add_argument('--real', nargs=2, type=Path, metavar='FILE', help='results.json of the old and the new build, kept in real.json')
-    for name, wanted in (('new', True), ('old', True), ('mac', False)):
+    for name, wanted in (('new', True), ('old', True), ('mac', False), ('stall', False)):
         parser.add_argument(f'--{name}', nargs='+', type=Path, required=wanted, metavar='FILE')
     args = parser.parse_args()
     try:
         if args.real:
             kept = real([json.loads(path.read_text()) for path in args.real])
             (HERE / 'real.json').write_text(json.dumps(kept, ensure_ascii=False, indent=1) + '\n')
-        data, lines = page(load(args.new), load(args.old), load(args.mac) if args.mac else None)
+        data, lines = page(load(args.new), load(args.old), *(load(files) if files else None for files in (args.mac, args.stall)))
     except PageError as error:
         sys.exit(f'build.py: {error}')
     wasm = base64.b64encode(args.wasm.read_bytes()).decode()
