@@ -2,15 +2,15 @@
 //! side. They compare both ends, so a key lost or doubled anywhere between
 //! UIKit and the host shows, and a slip of the finger does not look like one.
 use super::{LOST_MS, Seen, Verdict, lack::is_release, seen::RACE_MS, stream};
-use crate::event::{Event, KeyPhase, Origin, Outcome, Received, Stamped, base, chord};
+use crate::event::{Event, Field, KeyPhase, Origin, Outcome, Received, Stamped, base, chord};
 use std::collections::VecDeque;
 
 pub(super) mod composing;
 
 /// A repeat that left before the release may still arrive this long after it.
 const IN_FLIGHT_MS: u64 = 250;
-/// iPadOS repeats a held letter by itself after its repeat delay, without
-/// another press; a doubled letter follows its press at once.
+/// iPadOS repeats a held letter by itself after its repeat delay: it hands the
+/// letter over again, without another press. A doubled one was handed over once.
 const LETTER_REPEAT_MS: u64 = 250;
 /// Repeats come every 33 ms. A held key that gave none for this long stopped
 /// repeating, whatever a slow frame does.
@@ -60,6 +60,16 @@ fn for_terminal(chord: &str, outcome: &Outcome) -> Option<bool> {
     Some(false)
 }
 
+/// Takes the text of `unit` from what UIKit handed over, if it is there.
+fn take(handed: &mut Vec<&str>, unit: &str) -> bool {
+    let text = character(unit);
+    let found = handed.iter().position(|handed| {
+        let mut chars = handed.chars();
+        text.is_some() && chars.next() == text && chars.next().is_none()
+    });
+    found.map(|found| handed.remove(found)).is_some()
+}
+
 /// The character `unit` stands for, unless it is a key.
 fn character(unit: &str) -> Option<char> {
     if unit == "<lt>" {
@@ -105,12 +115,20 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
     let mut waiting: VecDeque<Press> = VecDeque::new();
     let mut last: Option<Press> = None;
     let mut count = 0;
+    // Letters that UIKit handed over and no host has received yet.
+    let mut handed: Vec<&str> = Vec::new();
     for event in causal(seen) {
         match &event.event {
             // The input method keeps the presses of a composition to itself.
             Event::Mark { text, .. } if !text.is_empty() && !event.event.is_refused_leftover() => {
                 return Verdict::Pending;
             }
+            Event::Commit {
+                field: Field::Terminal,
+                text,
+                accepted: true,
+                ..
+            } => handed.push(text),
             Event::Key {
                 phase,
                 chord: name,
@@ -160,6 +178,7 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
                     {
                         // A dead key before it typed nothing.
                         last = waiting.drain(..=next).next_back();
+                        take(&mut handed, &unit);
                         continue;
                     }
                     if character(&unit).is_some() && next != Some(0) && !waiting.is_empty() {
@@ -176,7 +195,7 @@ pub(super) fn each_press_once(seen: &Seen<'_>, min: usize) -> Verdict {
                             && gives(last, &unit)
                             && event.ms >= last.ms + LETTER_REPEAT_MS
                     });
-                    if repeated {
+                    if repeated && take(&mut handed, &unit) {
                         continue;
                     }
                     return match next.and_then(|next| waiting.get(next)) {
