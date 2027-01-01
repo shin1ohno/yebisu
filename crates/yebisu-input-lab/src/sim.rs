@@ -237,6 +237,7 @@ impl<M: Machine> Sim<M> {
             } else if self.uikit.timing == Timing::Pad && !stays(before) {
                 // A held key repeated just as the place changed: before it or
                 // after it, nobody can tell.
+                self.uikit.by_key = false; // L20
                 self.ghost.loosen(&self.uikit.holds());
             }
         }

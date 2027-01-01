@@ -3,5 +3,5 @@
   "builds": {
     "new": "HEAD"
   },
-  "only": "late-return,escape,arrow-in-word,in-word,.fast,terminal.commit"
+  "only": ""
 }
