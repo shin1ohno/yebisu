@@ -145,6 +145,13 @@ pub(super) fn sections(
     out
 }
 
+/// What came of a step. A change that cannot be shown whole has failed before the
+/// answer, and the person has to know why it is left out.
+fn outcome(step: &GalleryStep, place: Place) -> Option<&str> {
+    let is_told = place == Place::Page || step.state == GalleryStepState::Failed;
+    Some(step.outcome.as_str()).filter(|outcome| is_told && !outcome.is_empty())
+}
+
 fn step(at: usize, step: &GalleryStep, place: Place, look: &Look) -> AnyElement {
     let muted = |words: String| {
         div()
@@ -205,7 +212,7 @@ fn step(at: usize, step: &GalleryStep, place: Place, look: &Look) -> AnyElement 
         .children(has(&step.why).then(|| div().child(step.why.clone())))
         .children(runs.into_iter().flatten())
         .children(changes.into_iter().flatten().flatten())
-        .children((place == Place::Page && has(&step.outcome)).then(|| code(&step.outcome, look)))
+        .children(outcome(step, place).map(|outcome| code(outcome, look)))
         .into_any_element()
 }
 

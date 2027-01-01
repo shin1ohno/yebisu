@@ -95,6 +95,20 @@ fn groups_of(steps: &[GalleryStep], place: Place) -> Vec<Vec<usize>> {
 }
 
 #[test]
+fn the_card_says_why_a_step_is_left_out() {
+    let of = |state, place| {
+        let step = GalleryStep {
+            outcome: "It would differ by too much.".into(),
+            ..step("Hook", state)
+        };
+        outcome(&step, place).is_some()
+    };
+    assert!(of(GalleryStepState::Failed, Place::Card));
+    assert!(!of(GalleryStepState::Done, Place::Card));
+    assert!(of(GalleryStepState::Done, Place::Page));
+}
+
+#[test]
 fn only_what_went_wrong_or_waits_is_in_the_way() {
     let steps = [
         step("Build", GalleryStepState::Done),
