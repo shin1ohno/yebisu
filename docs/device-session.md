@@ -613,8 +613,9 @@ with what the last `device.sh --session` in `target/disk.log` printed and whethe
 the old app is still on the iPad. `scripts/ios/device_session.py` reads the build's
 own output, `launch.json`, the copied log and the signatures of the two bundles,
 and keeps only answers: no UDID, no name, no team, no identifier of the old app. No
-script is told the keychain's password. `ingest.py` adds the items that
-`scripts/device_check/mac_checks.py` settles from it.
+script is told the keychain's password; that a hand unlocked it is the owner's
+answer (`dc-p0p1/p1.2`), and without it that item stays open. `ingest.py` adds the
+items that `scripts/device_check/mac_checks.py` settles from it.
 
 Once, before the first session: `just ipad-session-old-app ID BUNDLE` names the app
 that yebisu replaces and its last signed bundle. Without it the items about the old

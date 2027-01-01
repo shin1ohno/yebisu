@@ -10,6 +10,8 @@ with a status of the results file and its reason; what nobody saw is
 import re
 
 GESTURE = "mac.install"
+# The owner's answer to where the keychain's password was typed.
+PASSWORD = "dc-p0p1/p1.2"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 
 
@@ -30,6 +32,7 @@ class Session:
 
     def __init__(self, results, events, mac):
         self.build = results["build"]
+        self.results = {one["item"]: one["status"] for one in results["items"]}
         self.launches = [event["pid"] for event in events if event.get("k") == "launch"]
         self.autos = {event["name"]: event for event in events if event.get("k") == "auto"}
         self.install = mac.get("install") or {}
@@ -234,10 +237,16 @@ def product(session):
 
 @needs_log
 def unlocked(session):
-    """Signing takes the key out of the login keychain, and no script of this
-    repository is told the password: whoever unlocked it did so at macOS."""
-    return verdict(session.install.get("recipe") and session.install.get("signed"),
-                   "nothing was signed with the key in the login keychain")
+    """Signing takes the key out of the login keychain. That a hand opened it is the
+    owner's word: a script could have done it too."""
+    if not (session.install.get("recipe") and session.install.get("signed")):
+        return failed("nothing was signed with the key in the login keychain")
+    answer = session.results.get(PASSWORD)
+    if answer == "fail":
+        return failed("the owner names another way than a prompt of macOS")
+    if answer != "pass":
+        return unseen(f"only the owner's answer to {PASSWORD} says who unlocked it")
+    return passed()
 
 
 ITEMS = {

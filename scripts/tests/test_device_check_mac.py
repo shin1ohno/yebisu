@@ -15,7 +15,8 @@ import status  # noqa: E402
 SHA = "a" * 40
 RESULTS = {"build": {"environment": "device", "commit": SHA, "model": "iPad16,6", "os": "26.1"},
            "session": "20270102T003000Z", "catalog": "c", "finished": True, "claims": [],
-           "items": [{"item": "x/1", "status": "pass", "gestures": ["g"], "earlier_failures": 0}]}
+           "items": [{"item": "x/1", "status": "pass", "gestures": ["g"], "earlier_failures": 0},
+                     {"item": "dc-p0p1/p1.2", "status": "pass", "gestures": ["g"], "earlier_failures": 0}]}
 EVENTS = [{"k": "launch", "pid": 7}, {"k": "auto", "name": "key_group", "ok": True, "detail": "own"},
           {"k": "auto", "name": "old_key", "ok": True, "detail": "SHA256:old"}]
 MAC = {
@@ -90,6 +91,13 @@ class MacChecks(unittest.TestCase):
         }.items():
             self.assertEqual(settled(change)[item]["status"], "not_observed", item)
 
+    def test_only_the_owner_says_who_unlocked_the_keychain(self):
+        """A build is signed after a scripted unlock too."""
+        for answer, status_of in (("fail", "fail"), ("not_observed", "not_observed"), (None, "not_observed")):
+            def change(results, events, mac, answer=answer):
+                results["items"][1:] = [{**results["items"][1], "status": answer}] if answer else []
+            self.assertEqual(settled(change)["dc-p0p1/p0-setup.1"]["status"], status_of, answer)
+
     def test_a_cut_log_fails_nothing(self):
         """Another guarded command wrote in between: a line that is missing says nothing."""
         cut = {"exit": None, "recipe": False, "signed": False, "installed": False, "state": "", "log_path": False,
@@ -104,8 +112,8 @@ class MacChecks(unittest.TestCase):
 
     def test_the_results_take_the_items_of_the_mac_in(self):
         joined = ingest.with_the_mac(RESULTS, EVENTS, MAC)
-        kept = ingest.check(joined, {"x/1": {}, **mac_checks.ITEMS}, lambda commit: True)
-        self.assertEqual(len(kept["items"]), 1 + len(mac_checks.ITEMS))
+        kept = ingest.check(joined, {"x/1": {}, "dc-p0p1/p1.2": {}, **mac_checks.ITEMS}, lambda commit: True)
+        self.assertEqual(len(kept["items"]), 2 + len(mac_checks.ITEMS))
         twice = {**RESULTS, "items": [{**RESULTS["items"][0], "item": "dc-p2/8.2"}]}
         with self.assertRaises(ingest.IngestError):
             ingest.with_the_mac(twice, EVENTS, MAC)
