@@ -1,0 +1,195 @@
+[
+ {
+  "id": "m19-reason-waits-for-a-tap",
+  "file": "crates/yebisu/src/shell/status_detail.rs",
+  "old": "            open: tapped || by_itself,\n",
+  "new": "            open: tapped,\n",
+  "tests": [
+   "reason::tests::hosts::a_rejected_move_says_why_by_itself",
+   "reason::tests::hosts::what_herdr2_refuses_is_said_by_itself",
+   "reason::tests::hosts::a_version_that_does_not_fit_is_said_once_its_host_is_shown",
+   "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+   "terminal_links::tests::changes::a_turn_of_the_window_closes_the_card_says_so_and_disarms_it",
+   "terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so",
+   "handoff_review_tests::device_steps::a_second_paste_during_the_preparation_reports_busy"
+  ],
+  "items": [
+   "dc-r5r6/r5-3.4",
+   "dc-r5r6/r5-4.4",
+   "dc-linkhold/D4.2",
+   "dc-linkhold/D4.5",
+   "dc-linkhold/D4.8",
+   "dc-linkhold/D4.11",
+   "dc-linkhold/D4.14",
+   "dc-linkhold/D4.17",
+   "dc-linkhold/D4.20",
+   "dc-linkhold/D4.26",
+   "dc-linkhold/D4.23",
+   "dc-linkhold/D4.29",
+   "dc-log-p8/p8-6.10"
+  ]
+ },
+ {
+  "id": "m19-output-wipes-the-reason",
+  "file": "crates/yebisu/src/reason.rs",
+  "old": "        let refused = live.refused.take();\n",
+  "new": "        let refused = live.refused.take();\n        self.reason = None;\n",
+  "tests": [
+   "reason::tests::hosts::a_rejected_move_says_why_by_itself",
+   "reason::tests::hosts::what_herdr2_refuses_is_said_by_itself",
+   "terminal_links::tests::changes::a_change_of_the_screen_is_said_in_the_status_line",
+   "handoff_review_tests::device_steps::a_second_paste_during_the_preparation_reports_busy"
+  ],
+  "items": [
+   "dc-r5r6/r5-3.4",
+   "dc-linkhold/D4.11",
+   "dc-log-p8/p8-6.10"
+  ]
+ },
+ {
+  "id": "m19-rejection-is-only-a-state",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "                        self.refused = Some(format!(\"Navigation rejected: {error}\"));\n",
+  "new": "                        self.status = format!(\"Navigation rejected: {error}\");\n",
+  "tests": [
+   "reason::tests::hosts::a_rejected_move_says_why_by_itself"
+  ],
+  "items": [
+   "dc-r5r6/r5-3.4"
+  ]
+ },
+ {
+  "id": "m19-herdr2-refusal-is-dropped",
+  "file": "crates/yebisu/src/core/worker.rs",
+  "old": "            inbox.refused = command_error;\n",
+  "new": "",
+  "tests": [
+   "reason::tests::hosts::what_herdr2_refuses_is_said_by_itself"
+  ],
+  "items": [
+   "dc-r5r6/r5-3.4"
+  ]
+ },
+ {
+  "id": "m19-shown-host-keeps-its-version-quiet",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "        self.terminal.restore_stop_reason();\n",
+  "new": "",
+  "tests": [
+   "reason::tests::hosts::a_version_that_does_not_fit_is_said_once_its_host_is_shown"
+  ],
+  "items": [
+   "dc-r5r6/r5-4.4"
+  ]
+ },
+ {
+  "id": "m19-hidden-row-loses-the-short-words",
+  "file": "crates/yebisu/src/shell/sidebar/model.rs",
+  "old": "            Self::VersionMismatch => \"Version mismatch\",\n",
+  "new": "            Self::VersionMismatch => \"Not connected\",\n",
+  "tests": [
+   "reason::tests::hosts::a_version_that_does_not_fit_is_said_once_its_host_is_shown"
+  ],
+  "items": [
+   "dc-r5r6/r5-4.4"
+  ]
+ },
+ {
+  "id": "m19-known-key-is-not-named",
+  "file": "crates/yebisu/src/shell/hosts_sheet/view.rs",
+  "old": "                    .child(drawn_text(\"host-key-verified\", PINNED_KEY_VERIFIED.into()))\n",
+  "new": "",
+  "tests": [
+   "shell::hosts_sheet::tests::known_host::a_key_trusted_under_another_address_is_named_in_the_sheet"
+  ],
+  "items": [
+   "dc-ssh/D5.4"
+  ]
+ },
+ {
+  "id": "m19-key-trusted-just-now-is-called-known",
+  "file": "crates/yebisu/src/shell/add_host.rs",
+  "old": "            .filter(|_| self.pinned && self.step == AddHostStep::SignIn)\n",
+  "new": "            .filter(|_| self.step == AddHostStep::SignIn)\n",
+  "tests": [
+   "shell::hosts_sheet::tests::known_host::a_key_trusted_under_another_address_is_named_in_the_sheet"
+  ],
+  "items": [
+   "dc-ssh/D5.4"
+  ]
+ },
+ {
+  "id": "m19-known-key-without-its-fingerprint",
+  "file": "crates/yebisu/src/shell/hosts_sheet/view.rs",
+  "old": "                    .child(fingerprint_line(\"pinned-fingerprints\", fingerprint)),\n",
+  "new": "                    .child(fingerprint_line(\n                        \"pinned-fingerprints\",\n                        fingerprint.get(..20).unwrap_or_default(),\n                    )),\n",
+  "tests": [
+   "shell::hosts_sheet::tests::known_host::a_key_trusted_under_another_address_is_named_in_the_sheet"
+  ],
+  "items": [
+   "dc-ssh/D5.5"
+  ]
+ },
+ {
+  "id": "m19-new-route-waits-for-the-next-reconnect",
+  "file": "crates/yebisu/src/shell/hosts_sheet.rs",
+  "old": "            HerdrKind::Herdr1 => self.connect_terminal(cx),\n",
+  "new": "            HerdrKind::Herdr1 => {}\n",
+  "tests": [
+   "shell::hosts_sheet::tests::known_host::connect_after_a_new_route_dials_once_over_it"
+  ],
+  "items": [
+   "dc-ssh/D9.1"
+  ]
+ },
+ {
+  "id": "m19-unknown-kind-borrows-an-icon",
+  "file": "crates/yebisu/src/shell/sidebar/agent_icon.rs",
+  "old": "                    return Self::$variant;\n                })+\n                Self::Generic\n",
+  "new": "                    return Self::$variant;\n                })+\n                Self::Claude\n",
+  "tests": [
+   "shell::sidebar::agent_icon::tests::every_agent_of_both_hosts_has_the_icon_of_its_kind"
+  ],
+  "items": [
+   "dc-p5p6/p6-4.3",
+   "dc-r3r4/r4-5.2"
+  ]
+ },
+ {
+  "id": "m19-every-row-has-the-first-agents-icon",
+  "file": "crates/yebisu/src/shell/sidebar/model.rs",
+  "old": "            icon: AgentIcon::of_agent(agent),\n",
+  "new": "            icon: AgentIcon::of_agent(snapshot.agents.first().unwrap_or(agent)),\n",
+  "tests": [
+   "shell::sidebar::agent_icon::tests::every_agent_of_both_hosts_has_the_icon_of_its_kind"
+  ],
+  "items": [
+   "dc-r3r4/r4-5.2"
+  ]
+ },
+ {
+  "id": "m19-a-pane-keeps-ten-thousand-rows",
+  "file": "crates/yebisu/src/core/history.rs",
+  "old": "pub(crate) const CORE_SCROLLBACK_LINES: usize = 50_000;",
+  "new": "pub(crate) const CORE_SCROLLBACK_LINES: usize = 10_000;",
+  "tests": [
+   "core::history_tests::cases::the_five_lighter_cases_keep_every_pane_its_rows"
+  ],
+  "items": [
+   "scroll/run.9"
+  ]
+ },
+ {
+  "id": "m19-a-fresh-view-gets-no-rows",
+  "file": "crates/yebisu/src/core/history.rs",
+  "old": "pub(crate) const CORE_ATTACH_HISTORY_LINES: u32 = 10_000;",
+  "new": "pub(crate) const CORE_ATTACH_HISTORY_LINES: u32 = 0;",
+  "tests": [
+   "core::history_tests::cases::the_five_lighter_cases_keep_every_pane_its_rows"
+  ],
+  "items": [
+   "scroll/run.9",
+   "scroll/run.13"
+  ]
+ }
+]
