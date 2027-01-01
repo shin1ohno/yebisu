@@ -8,6 +8,7 @@ use crate::{
     config::Config,
     herdr1::Health as Health1,
     journal::{self, Line},
+    limits,
     mask::Rules,
     store::{
         Store, Surroundings,
@@ -453,15 +454,13 @@ fn answer(
 fn say(stream: &mut UnixStream, message: &impl Serialize) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(message)?;
     line.push(b'\n');
-    stream.set_write_timeout(Some(PATIENCE))?;
+    limits::write(stream, PATIENCE)?;
     stream.write_all(&line)
 }
 
 fn hear<T: for<'de> Deserialize<'de>>(stream: &UnixStream, limit: u64) -> Result<T> {
     const WHAT: &str = "the recorder's control socket";
-    stream
-        .set_read_timeout(Some(PATIENCE))
-        .map_err(Error::io(WHAT))?;
+    limits::read(stream, PATIENCE).map_err(Error::io(WHAT))?;
     let mut line = Vec::new();
     BufReader::new(stream.take(limit))
         .read_until(b'\n', &mut line)

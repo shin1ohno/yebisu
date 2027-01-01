@@ -3,6 +3,7 @@
 //! host costs one round trip for all panes, not one for each.
 
 use super::error::{Error, Result};
+use crate::limits;
 use rustix::{
     fd::OwnedFd,
     net::{AddressFamily, SocketAddrUnix, SocketType},
@@ -38,7 +39,7 @@ impl Asked {
             if left.is_zero() {
                 return Err(Error::Slow);
             }
-            self.stream.set_read_timeout(Some(left))?;
+            limits::read(&self.stream, left)?;
             let read = match self.stream.read(&mut chunk) {
                 Ok(0) => return Err(Error::Link(ErrorKind::UnexpectedEof.into())),
                 Ok(read) => read,
@@ -76,7 +77,7 @@ pub fn ask(socket: &Path, question: &[u8], patience: Duration) -> Result<Asked> 
         rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None).map_err(errno)?;
     rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC).map_err(errno)?;
     let mut stream = UnixStream::from(fd);
-    stream.set_write_timeout(Some(patience))?;
+    limits::write(&stream, patience)?;
     stream.set_nonblocking(true)?;
     let end = Instant::now() + patience;
     rustix::net::connect(&stream, &address).map_err(errno)?;

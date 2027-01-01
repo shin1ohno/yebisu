@@ -88,7 +88,8 @@ fn a_core_that_takes_no_connection_is_not_waited_for() {
     let listener = listener.unwrap_or_else(fail);
     let address = SocketAddrUnix::new(&socket).unwrap_or_else(|e| panic!("{e}"));
     rustix::net::bind(&listener, &address).unwrap_or_else(|e| panic!("{e}"));
-    rustix::net::listen(&listener, 0).unwrap_or_else(|e| panic!("{e}"));
+    // 0 would mean as many as the system allows on macOS.
+    rustix::net::listen(&listener, 1).unwrap_or_else(|e| panic!("{e}"));
     let session = Session {
         name: "full".to_owned(),
         state: home.path().to_owned(),

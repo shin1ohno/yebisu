@@ -94,6 +94,8 @@ fn a_server_that_takes_no_connections_does_not_hold_us() {
         Err(error) => Some(error),
     });
     let error = full.unwrap_or_else(|| panic!("the queue never filled"));
-    assert!(matches!(&error, Error::Link(_)) && !error.is_absence());
+    // macOS refuses such a connection as it does without a server.
+    let refused = cfg!(target_os = "macos");
+    assert!(matches!(&error, Error::Link(_)) && error.is_absence() == refused);
     assert!(started.elapsed() < Duration::from_secs(10));
 }

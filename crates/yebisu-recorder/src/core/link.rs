@@ -6,7 +6,7 @@ use super::{
     frame, tty,
     wire::{self, Version},
 };
-use crate::{Error, Result};
+use crate::{Error, Result, limits};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -215,9 +215,7 @@ pub(crate) struct Link {
 impl Link {
     pub fn new(generation: u32, stream: UnixStream) -> Result<Self> {
         // A core that does not read for so long is not going to.
-        stream
-            .set_write_timeout(Some(Duration::from_secs(10)))
-            .map_err(Error::io("herdr-core socket"))?;
+        limits::write(&stream, Duration::from_secs(10)).map_err(Error::io("herdr-core socket"))?;
         Ok(Self {
             generation,
             stream,

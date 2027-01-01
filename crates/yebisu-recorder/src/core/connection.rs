@@ -11,7 +11,7 @@ use super::{
     queue::{Item, Queue},
     wire::{self, Attached, Change, Hello, Notice, Snapshot, Terminal},
 };
-use crate::{Error, Result, capture::Shared};
+use crate::{Error, Result, capture::Shared, limits};
 use serde::de::DeserializeOwned;
 use std::{
     cell::Cell,
@@ -137,9 +137,8 @@ impl Reader {
 
     fn greet(&self, stream: &mut UnixStream, split: &mut Splitter) -> Result<Hello> {
         const SOCKET: &str = "herdr-core socket";
-        for set in [UnixStream::set_read_timeout, UnixStream::set_write_timeout] {
-            set(stream, Some(GREETING)).map_err(Error::io(SOCKET))?;
-        }
+        limits::read(stream, GREETING).map_err(Error::io(SOCKET))?;
+        limits::write(stream, GREETING).map_err(Error::io(SOCKET))?;
         let params = serde_json::json!({"generation": wire::GENERATION, "framed": true});
         let mut greeting = wire::call(0, "hello", &params);
         greeting.push(b'\n');
@@ -163,9 +162,7 @@ impl Reader {
             return Err(Error::Protocol("greeting"));
         }
         // In a quiet one the next question has to be asked all the same.
-        stream
-            .set_read_timeout(Some(BEAT))
-            .map_err(Error::io(SOCKET))?;
+        limits::read(stream, BEAT).map_err(Error::io(SOCKET))?;
         Ok(hello)
     }
 }
