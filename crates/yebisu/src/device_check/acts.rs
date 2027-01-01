@@ -212,6 +212,14 @@ pub(super) fn owners_view(app: &Smoke) -> Option<(String, HerdrKind)> {
         .then(|| (target.clone(), app.terminal.herdr_kind()))
 }
 
+/// The owner's host stays on the screen until a gesture opens another one. What
+/// is typed on the setup page, to try the keyboard, is not meant for it.
+pub(super) fn hold(app: &mut Smoke) {
+    if app.terminal.open {
+        app.input_transition(|app| app.terminal.input.hold_until_tap(HELD));
+    }
+}
+
 /// Takes the practice hosts out of the app again and shows the owner's host
 /// that was on the screen before, or the host list. It takes no input before a
 /// tap.

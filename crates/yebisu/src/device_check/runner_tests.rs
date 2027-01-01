@@ -449,7 +449,7 @@ fn cued(when: &str, after_ms: u64) -> Catalog {
     catalog
 }
 
-fn marked(text: &str) {
+pub(super) fn marked(text: &str) {
     tap::record(|| Event::Mark {
         field: Field::Terminal,
         text: text.into(),

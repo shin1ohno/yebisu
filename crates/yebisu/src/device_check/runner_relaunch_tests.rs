@@ -506,6 +506,54 @@ fn a_late_double_is_known_after_a_crash(cx: &mut TestAppContext) {
     assert_eq!(gesture(&view, cx).0, "next");
 }
 
+/// What failed before an act of the app did is known, also when the owner closes
+/// the app at the card that says so, and nothing of the attempt passes.
+#[gpui::test]
+fn a_failure_before_the_app_gave_up_outlives_the_process(cx: &mut TestAppContext) {
+    let bench = Bench::new("broken-failed");
+    let mut second = cx.clone();
+    let mut refusing = catalog_from("look");
+    refusing.gestures.truncate(1);
+    for gesture in &mut refusing.gestures {
+        for cue in &mut gesture.cues {
+            cue.act = Act::Refuse { host: "h1".into() };
+        }
+        let mut seen = gesture.claims[0].clone();
+        seen.items = vec!["t/seen".into()];
+        seen.checks.truncate(1);
+        seen.source = yebisu_check::catalog::Source::Hand;
+        gesture.claims.push(seen);
+    }
+    let failed = [pair("t/2", "fail"), pair("t/seen", "not_observed")];
+    {
+        let (view, cx) = bench.launch(refusing.clone(), cx);
+        first_turn(&view, cx);
+        looked();
+        press(
+            &view,
+            cx,
+            Press::Answer {
+                question: "where".into(),
+                choice: "corner".into(),
+            },
+        );
+        assert_eq!(standing(&view, cx), Standing::Failed);
+        marked("に");
+        poll_ahead(&view, cx, Duration::ZERO);
+        assert!(matches!(phase(&view, cx), Phase::Broken(_)));
+        files_written(&view, cx);
+        assert_eq!(statuses(&bench.results()), failed, "while it is shown");
+        quit(&view, cx, Some(AppLifecyclePhase::Inactive));
+    }
+    assert_eq!(statuses(&bench.results()), failed);
+    let (view, cx) = bench.launch(refusing, &mut second);
+    go_on(&view, cx);
+    assert_eq!(gesture(&view, cx), ("look".into(), 2));
+    files_written(&view, cx);
+    assert_eq!(statuses(&bench.results()), failed, "and once only");
+    bench.log();
+}
+
 /// The app could not arrange the gesture, which is no fault of the hand, and
 /// then ended while the card said so.
 #[gpui::test]

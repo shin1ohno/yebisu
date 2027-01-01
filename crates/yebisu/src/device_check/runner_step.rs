@@ -753,8 +753,14 @@ impl Run {
 
     /// The app leaves the screen, or has left it already.
     pub(super) fn leave(&mut self) {
-        let failed = self.phase == Phase::Doing && self.standing == Standing::Failed;
+        let failed = self.had_its_turn() && self.standing == Standing::Failed;
         self.left.get_or_insert(failed);
+    }
+
+    /// The owner's turn of this attempt began. What failed in it stays, also when
+    /// the app then could not do its part.
+    fn had_its_turn(&self) -> bool {
+        matches!(self.phase, Phase::Doing | Phase::Broken(_)) && !self.paused
     }
 
     /// The app is on the screen; whether it had left it.
@@ -793,7 +799,7 @@ impl Run {
     /// already is among them.
     fn results(&self, finished: bool) -> serde_json::Value {
         let hands = self.phase == Phase::Doing && !self.paused;
-        let failed = hands
+        let failed = self.had_its_turn()
             && !finished
             && self.left.unwrap_or(true)
             && self.session.standing() == Standing::Failed;

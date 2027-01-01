@@ -128,6 +128,16 @@ impl DeviceCheck {
         matches!(self.mode, Mode::Loading { launch: true })
     }
 
+    /// A page lies over the whole app, or is about to. What is typed then is meant
+    /// for no host, least of all for one of the owner's that the launch brought
+    /// back.
+    pub(crate) fn covers(&self) -> bool {
+        matches!(
+            self.mode,
+            Mode::Loading { .. } | Mode::Start(_) | Mode::Summary
+        )
+    }
+
     #[cfg(test)]
     pub(super) fn run(&self) -> Option<&Run> {
         match &self.mode {
@@ -179,6 +189,13 @@ impl DeviceCheck {
                 Reply::Failed(why) => {
                     self.warning = Some(why);
                     cx.notify();
+                }
+                Reply::Lost => {
+                    if let (Mode::Running(run), Some(store)) = (&mut self.mode, &mut self.store) {
+                        run.record(store, Event::Lost { count: 1 }, now);
+                        self.gap = true;
+                        cx.notify();
+                    }
                 }
             }
         }
@@ -426,6 +443,7 @@ impl DeviceCheck {
                     results: Vec::new(),
                     record: Vec::new(),
                     start: 0,
+                    void: None,
                     ..found.saved
                 },
             )?,
@@ -463,6 +481,7 @@ impl DeviceCheck {
             safe: false,
         };
         self.owners_view = acts::owners_view(app);
+        acts::hold(app);
         self.mode = Mode::Running(Box::new(Run::new(session, written, kit, end, store)));
         self.fresh();
         cx.notify();
