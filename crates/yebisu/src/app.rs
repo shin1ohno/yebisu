@@ -92,7 +92,7 @@ pub(crate) struct Smoke {
     pub(crate) shell: crate::shell::ShellState,
     ticks: u64,
     pub(crate) taps: u64,
-    image: Arc<RenderImage>,
+    pub(crate) image: Arc<RenderImage>,
     pub(crate) observation: Observation,
     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
     pub(crate) history_qa: Option<Arc<crate::history_device::HistoryQa>>,

@@ -167,6 +167,7 @@ fn alone(gesture: &Gesture) -> Catalog {
         id: "one".into(),
         stages: Vec::new(),
         gestures: vec![gesture.clone()],
+        elsewhere: BTreeSet::new(),
     }
 }
 
@@ -668,12 +669,13 @@ fn the_catalog_keeps_its_promises() {
     for gesture in &catalog.gestures {
         let id = &gesture.id;
         assert!(
-            gesture.quiet_ms >= 500,
+            gesture.alone || gesture.quiet() >= 500,
             "{id}: closes before a late duplicate"
         );
         assert!(!gesture.free_input, "{id}: nothing judges its input");
         // The owner reads more than a hundred of these in an hour.
-        let text = gesture.steps.concat();
+        let says = gesture.steps.iter().map(|step| step.say.as_str());
+        let text: String = says.collect();
         let sentences: Vec<&str> = text.split_terminator('。').collect();
         assert!(
             gesture.steps.len() <= 2

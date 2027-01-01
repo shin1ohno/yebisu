@@ -32,7 +32,7 @@ use yebisu_check::catalog::Act;
 /// type, and a page lies over it.
 const HELD: &str = "Tap the terminal to type";
 /// Every option at once.
-const ALL: &str = "all";
+pub(super) const ALL: &str = "all";
 /// Where a notification goes, as Settings names it.
 const ROUTES: [(Route, &str); 3] = [
     (Route::Off, "off"),
@@ -556,8 +556,7 @@ pub(super) fn get(values: &Values, option: &str) -> Option<Value> {
     })
 }
 
-/// Gives the options a gesture set their values from `owner` again. What the
-/// owner changed by hand meanwhile stays until the session ends.
+/// Gives these options their values from `owner` again.
 pub(super) fn revert(
     app: &mut Smoke,
     options: &BTreeSet<String>,

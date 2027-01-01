@@ -146,7 +146,7 @@ function paint() {
     return;
   }
   const minutes = Math.max(1, Math.round(state.secondsLeft / 60));
-  const list = make("ol", {}, ...gesture.steps.map(text => make("li", { textContent: text })));
+  const list = make("ol", {}, ...gesture.steps.map(text => make("li", { textContent: text.say ?? text })));
   const claims = make("ul", { className: "claims" }, ...state.claims.map(({ say, source, verdict }) =>
     make("li", { className: verdict.verdict }, make("em", { textContent: WORD[verdict.verdict] }),
       make("span", {}, say + SOURCE[source], verdict.verdict === "fail" ? make("small", { textContent: verdict.why }) : null))));
@@ -158,7 +158,7 @@ function paint() {
       })))));
   const failed = state.standing === "failed";
   const stuck = STUCK[state.unsettled];
-  const turn = /回転|横向き|縦向き|回し/.test(gesture.steps.join(""));
+  const turn = /回転|横向き|縦向き|回し/.test(gesture.steps.map(text => text.say ?? text).join(""));
   const buttons = make("div", { className: "btns" },
     !failed && !stuck && make("button", { textContent: "操作したのに反応がない", onclick: () => { playing++; ipad.demo = null; step({ op: "nothing" }); paint(); focusInput(); } }),
     make("button", { textContent: "もう一度", onclick: () => { playing++; ipad.demo = null; step({ op: "again" }); focusInput(); } }),

@@ -23,6 +23,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 pub(super) use yebisu_check::review::Finding;
 use yebisu_check::{
+    catalog::Device,
     event::Event,
     result::{Build, Environment},
     review,
@@ -58,6 +59,9 @@ mod native {
     }
     pub(super) fn os() -> String {
         String::new()
+    }
+    pub(super) fn screen_side() -> Option<f32> {
+        None
     }
     pub(super) fn bundle_id() -> Option<String> {
         None
@@ -172,6 +176,12 @@ pub(super) fn build() -> Build {
         os: native::os(),
         environment: environment(),
     }
+}
+
+/// Which of the sessions are for this device. A new iPad mini is known by its
+/// screen.
+pub(super) fn this_device() -> Device {
+    Device::of(environment(), &native::model(), native::screen_side())
 }
 
 /// A check by its name in the catalog.

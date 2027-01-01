@@ -284,11 +284,13 @@ impl Herdr1 {
             };
             let inner = frame::inner(*area, areas.len() > 1, pane.screen.alternate());
             if let Some((row, column, columns)) = pane.moved_block() {
+                let text = pane.block_text();
                 self.orders.block(Spot {
                     pane: (*id).to_owned(),
                     row: inner.y + row,
                     column: inner.x + column,
                     columns,
+                    text,
                 });
             }
         }

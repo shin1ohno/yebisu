@@ -88,6 +88,9 @@ pub(crate) struct Wish {
 pub(super) struct Widths {
     pub(super) card: f32,
     pub(super) pill: f32,
+    /// A strip that says what comes next, with its height; it takes the place of the
+    /// pill where it has room.
+    pub(super) strip: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -121,6 +124,17 @@ pub(super) fn place(area: Area, clear: &Clear, wish: Wish, widths: Widths) -> Pl
         parts: Vec::new(),
         ..clear.clone()
     };
+    let strip = widths.strip.and_then(|(width, height)| {
+        let placed = find(area, clear, wish, width, height)?;
+        Some(Placed {
+            pill: true,
+            max_height: height,
+            ..placed
+        })
+    });
+    if let Some(strip) = strip {
+        return strip;
+    }
     let pill = find(area, clear, wish, widths.pill, PILL)
         // A part that fills the window has no place beside it.
         .or_else(|| find(area, &row_only, wish, widths.pill, PILL));

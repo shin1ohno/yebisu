@@ -109,6 +109,7 @@ fn judge(block: &str, columns: u16, print: impl FnOnce(&mut Pane)) {
         row,
         column,
         columns,
+        text: pane.block_text(),
     };
     // The prompt follows the block.
     let end = pane.screen.cursor().map_or(row, |cursor| cursor.y);

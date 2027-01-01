@@ -18,7 +18,10 @@ use super::{
 use crate::{Result, app::Smoke, settings::Values, shell::HerdrKind};
 use gpui::{AppLifecyclePhase, Context};
 use std::{path::PathBuf, sync::Arc, time::Instant};
-use yebisu_check::{catalog::Catalog, event::Event};
+use yebisu_check::{
+    catalog::{Catalog, Device, Planned, Program},
+    event::Event,
+};
 
 #[path = "runner_pages.rs"]
 mod pages;
@@ -32,7 +35,10 @@ type StartHosts = fn() -> Result<Box<dyn Hosts>>;
 /// What the card's buttons do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Press {
+    /// The first session for this device.
     Begin,
+    /// Another one, by its name in the catalog.
+    BeginOther(String),
     GoOn,
     /// Do a gesture that failed again, then go on.
     Redo(String),
@@ -45,6 +51,8 @@ pub(super) enum Press {
     Page,
     /// The stage's setup is done.
     Ready,
+    /// The setup page's text for another app goes onto the pasteboard.
+    Copy(String),
     SkipStage(&'static str),
     Again,
     Cannot(&'static str),
@@ -109,7 +117,9 @@ pub(crate) struct DeviceCheck {
     dir: PathBuf,
     store: Option<Store>,
     tape: Option<Tape>,
-    catalog: Option<Arc<Catalog>>,
+    program: Option<Arc<Program>>,
+    /// Only the sessions for this one are offered.
+    pub(super) device: Device,
     start_hosts: Option<StartHosts>,
     owner: Owner,
     /// What the owner looked at before the session.
@@ -191,6 +201,14 @@ impl DeviceCheck {
     pub(super) fn looked_at(&self) -> Vec<yebisu_check::event::Rect> {
         match &self.mode {
             Mode::Running(run) => run.looked_at(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// And where the hand has to go now.
+    pub(super) fn asked_now(&self) -> Vec<yebisu_check::event::Rect> {
+        match &self.mode {
+            Mode::Running(run) => run.asked_now(),
             _ => Vec::new(),
         }
     }
@@ -358,7 +376,7 @@ impl DeviceCheck {
     ) {
         cx.notify();
         let result = match press {
-            Press::Begin | Press::GoOn | Press::Redo(_) | Press::End => {
+            Press::Begin | Press::BeginOther(_) | Press::GoOn | Press::Redo(_) | Press::End => {
                 self.press_page(app, press, now, cx)
             }
             Press::Normal | Press::Page | Press::Close => {
@@ -390,6 +408,11 @@ impl DeviceCheck {
             return Ok(());
         }
         match press {
+            Press::Copy(text) => {
+                // The page stays as it is.
+                let copy = yebisu_check::catalog::Act::CopyText { text };
+                return run.copy_for_the_owner(app, &copy, cx);
+            }
             Press::Ready => run.ready(store, now),
             Press::Again => run.again(store, now),
             Press::Cannot(reason) => run.close(store, Some(reason), now),
@@ -410,6 +433,7 @@ impl DeviceCheck {
                 self.leave(app, cx);
             }
             Press::Begin
+            | Press::BeginOther(_)
             | Press::GoOn
             | Press::Redo(_)
             | Press::End
@@ -489,6 +513,12 @@ fn no_catalog() -> crate::Error {
     crate::Error::DeviceCheck("no catalog".into())
 }
 
+/// The sessions for this device, as the start page offers them.
+fn offers(program: Option<&Program>, device: Device) -> Vec<&Planned> {
+    let program = program.into_iter();
+    program.flat_map(|one| one.offered(device)).collect()
+}
+
 impl Hosts for Practice {
     fn act(&self, act: &yebisu_check::catalog::Act) -> Result<bool> {
         Self::act(self, act)
@@ -543,27 +573,29 @@ impl Smoke {
             Ok(store) => (Some(store), None),
             Err(error) => (None, Some(error.to_string())),
         };
-        let catalog = match catalog.map_or_else(Catalog::shipped, Ok) {
-            Ok(catalog) => Some(Arc::new(catalog)),
+        let program = match catalog.map(Program::only).map_or_else(Program::shipped, Ok) {
+            Ok(program) => Some(Arc::new(program)),
             Err(error) => {
                 warning = Some(error.to_string());
                 None
             }
         };
+        let device = auto::this_device();
         self.device_check = DeviceCheck {
             mode: if store.is_some() {
                 Mode::Loading { launch: true }
             } else {
                 Mode::Start(Box::new(Page {
                     found: None,
-                    start: Start::new(catalog.as_deref(), None, false),
+                    start: Start::new(&offers(program.as_deref(), device), None, false),
                 }))
             },
             root,
             store,
             // From the first moment: a relaunch belongs to its gesture.
             tape: Some(Tape::start()),
-            catalog,
+            program,
+            device,
             start_hosts: hosts,
             warning,
             pid: std::process::id(),
@@ -635,6 +667,9 @@ mod alone_tests;
 #[cfg(test)]
 #[path = "runner_back_tests.rs"]
 mod back_tests;
+#[cfg(test)]
+#[path = "runner_chain_tests.rs"]
+mod chain_tests;
 #[cfg(test)]
 #[path = "runner_hour_tests.rs"]
 mod hour_tests;

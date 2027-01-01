@@ -212,6 +212,11 @@ impl<'a> Ipad<'a> {
         came
     }
 
+    /// Waits until `done` while the app is at rest: for what comes a while later.
+    pub(super) fn rests_until(&mut self, done: impl FnMut(&mut Self) -> bool) -> bool {
+        self.waits(FRAME, done)
+    }
+
     /// Waits until `done` while the record's clock goes on for `pace` at most with
     /// each look, and never faster than time itself.
     fn waits(&mut self, pace: Duration, mut done: impl FnMut(&mut Self) -> bool) -> bool {

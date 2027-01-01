@@ -108,3 +108,71 @@ fn a_reason_of_the_judge_has_words_of_the_owner() {
     });
     assert!(words.contains("頼んでいない"), "{why}");
 }
+
+/// What a round of a cycle can be: another thing than the key has to give, nothing at all,
+/// or a copy that is wrong.
+#[test]
+fn a_round_of_a_cycle_has_words_of_its_own() {
+    let told = |came: &[Event]| {
+        let keys = json!({"host": "h1", "keys": [
+            {"press": "up", "gives": [{"input": "<up>"}]}, {"press": "cmd-c", "gives": [{"copies": "abc"}]}]});
+        let claim = |press: &str| json!({"items": ["i/1"], "say": "s", "source": "hand", "checks": [{"check": "key_cycle", "press": press}]});
+        let text = json!({"id": "words", "stages": [{"id": "s", "title": "s", "setup": []}],
+            "gestures": [{"id": "g", "stage": "s", "title": "g", "steps": ["."], "seconds": 9,
+                "cycle": keys, "claims": [claim("up"), claim("cmd-c")]}]});
+        let catalog = Catalog::parse(&text.to_string()).unwrap_or_else(|error| panic!("{error}"));
+        let mut session = Session::new(catalog, 0);
+        let copies = matches!(came.first(), Some(Event::Clipboard { .. }));
+        let chord = if copies { "cmd-c" } else { "up" };
+        let step = usize::from(copies);
+        session.push(
+            Event::Round {
+                step,
+                what: chord.into(),
+                left: 1,
+                over: false,
+            },
+            10,
+        );
+        let key = |phase| Event::Key {
+            phase,
+            chord: chord.into(),
+            origin: Origin::Hardware,
+            outcome: Outcome::Terminal,
+            usage: None,
+            characters: None,
+        };
+        session.push(key(KeyPhase::Down), 100);
+        for event in came {
+            session.push(event.clone(), 110);
+        }
+        session.push(key(KeyPhase::Up), 200);
+        drop(session.due(5000));
+        session.close(None);
+        let why = why(&session);
+        (plainly(&why), why)
+    };
+    let arrow = |chord: &str| Event::Received {
+        at: At {
+            host: "h1".into(),
+            pane: "p1".into(),
+        },
+        what: Received::Key {
+            chord: chord.into(),
+            phase: KeyPhase::Down,
+        },
+        bytes: None,
+        link: None,
+    };
+    let (words, why) = told(&[]);
+    assert!(words.contains("起きませんでした"), "{why}");
+    let (words, why) = told(&[arrow("down")]);
+    assert!(words.contains("届いたもの"), "{why}");
+    let (words, why) = told(&[Event::Clipboard {
+        change: 2,
+        text: Some("ab".into()),
+        types: Vec::new(),
+        own: Some(true),
+    }]);
+    assert!(words.contains("コピーされたもの"), "{why}");
+}

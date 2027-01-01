@@ -33,6 +33,7 @@ pub(super) fn start_page(app: &Smoke, start: &Start, cx: &mut Context<Smoke>) ->
                 .map(|rest| go_on(rest, start.ready, cx)),
         )
         .children(start.unfinished.is_none().then(|| begin(start.ready, cx)))
+        .children(others(start, cx))
         .child(
             button("device-check-normal", leave, Weight::Plain)
                 .on_click(pressed(&None, Press::Normal, cx))
@@ -56,6 +57,32 @@ fn begin(ready: bool, cx: &mut Context<Smoke>) -> AnyElement {
         .on_click(pressed(&None, Press::Begin, cx))
         .children(qa_ax::mark(ids::CHECK_BEGIN, BEGIN))
         .into_any_element()
+}
+
+/// Each further session for this device, with how long it takes.
+fn others(start: &Start, cx: &mut Context<Smoke>) -> Vec<AnyElement> {
+    let (ready, unfinished) = (start.ready, start.unfinished.is_some());
+    let offers = start.others.iter().enumerate();
+    offers
+        .map(|(index, offer)| {
+            let press = Press::BeginOther(offer.id.clone());
+            let button = button(
+                ("device-check-begin-other", index),
+                offer.title.clone(),
+                look(ready, false),
+            );
+            let button = if unfinished {
+                button.on_click(asks_first(press, ready, cx))
+            } else {
+                button.on_click(pressed(&None, press, cx))
+            };
+            column()
+                .gap(px(metric::TIGHT_GAP))
+                .child(button)
+                .child(muted(offer.about.clone()))
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// The unfinished session is what the owner most likely came for.
@@ -103,10 +130,10 @@ fn asks_first(
 
 fn confirm_page(rest: &Rest, press: &Press, cx: &mut Context<Smoke>) -> AnyElement {
     const BACK: &str = "戻る";
-    let yes = if *press == Press::Begin {
-        "終えて、最初から始める"
-    } else {
-        "終える"
+    let yes = match press {
+        Press::Begin => "終えて、最初から始める",
+        Press::BeginOther(_) => "終えて、別の確認を始める",
+        _ => "終える",
     };
     let (press, done) = (press.clone(), rest.done);
     column()
@@ -190,7 +217,8 @@ fn redo_lists(failures: &Failures, ready: bool, cx: &mut Context<Smoke>) -> AnyE
         listed += some.len();
         (!some.is_empty()).then(|| {
             let rows = some.iter().enumerate().map(|(index, one)| {
-                let redo = failures.redo.then(|| redo(one, first + index, ready, cx));
+                let redo = failures.redo && one.waits_for.is_none();
+                let redo = redo.then(|| self::redo(one, first + index, ready, cx));
                 redo_row(one, redo)
             });
             column()
@@ -233,6 +261,11 @@ fn redo_row(one: &Failure, redo: Option<AnyElement>) -> gpui::Div {
         .flex()
         .items_start()
         .gap(px(metric::INLINE_GAP))
-        .child(text.children(one.lines.iter().cloned().map(muted)))
+        .child(
+            text.children(one.lines.iter().cloned().map(muted))
+                .children(one.waits_for.as_ref().map(|first| {
+                    muted(format!("先に「{first}」をやり直すと、これもやり直せます。"))
+                })),
+        )
         .children(redo)
 }

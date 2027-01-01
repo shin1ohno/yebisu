@@ -149,7 +149,11 @@ fn follow(seen: &Seen<'_>, field: Field, wanted: &Wanted) -> Result<Edit, Verdic
                 {
                     format!("more than the clause was deleted: {text:?} is left")
                 } else {
-                    if let Some(next) = Target::of(text, clause, wanted.emoji) {
+                    // A text put at the caret instead would be right at the end too.
+                    let counts = |target: &Target| {
+                        wanted.change != Change::Replaced || !target.tail.is_empty()
+                    };
+                    if let Some(next) = Target::of(text, clause, wanted.emoji).filter(counts) {
                         target = Some(next);
                         selected = true;
                         found.progress = Progress::Selected;

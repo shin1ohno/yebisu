@@ -10,7 +10,10 @@ use super::{
     state as facts, with,
 };
 use crate::app::Smoke;
-use gpui::{App, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, OperatingSystem, Window};
+use gpui::{
+    App, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent,
+    OperatingSystem, Window,
+};
 use sheprd_client::protocol::{ClientKeyCode, ClientKeyKind, ClientPaneInputEvent};
 use std::collections::BTreeMap;
 use yebisu_check::event::{Event, Field, KeyPhase, Origin, Outcome};
@@ -230,12 +233,27 @@ impl State {
 /// A modifier went down or up, which the ledger knows already. A quick hand
 /// presses the next key before the next poll, and that press must not look as
 /// if the ledger had not grown.
-pub(super) fn modifiers(window: &Window) {
+pub(super) fn modifiers(event: &ModifiersChangedEvent, window: &Window) {
     let press = sdk::press(window.window_handle());
     with(|state| {
+        let origin = match press {
+            _ if BY_THE_APP.get() => Origin::Synthetic,
+            None => Origin::Synthetic,
+            // The last one that goes up leaves an empty ledger behind.
+            Some(press) if press.keyed.max(state.keys.presses) > 0 => Origin::Hardware,
+            // GPUI learned by itself that none is held, as after another app.
+            Some(_) => Origin::Software,
+        };
         if let Some(press) = press {
             state.keys.presses = press.keyed;
         }
+        state.emit(Event::Modifiers {
+            ctrl: event.modifiers.control,
+            alt: event.modifiers.alt,
+            shift: event.modifiers.shift,
+            cmd: event.modifiers.platform,
+            origin: Some(origin),
+        });
     });
 }
 

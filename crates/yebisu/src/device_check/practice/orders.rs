@@ -57,6 +57,11 @@ impl<C> Orders<C> {
     pub(super) fn set_slow_dial(&mut self, ms: u64) {
         self.slow_dial = Duration::from_millis(ms);
     }
+    /// What is held back goes on, and nothing is held back any more.
+    pub(super) fn let_go(&mut self) {
+        (self.slow_dial, self.delay) = (Duration::ZERO, Duration::ZERO);
+        self.gate = Gate::default();
+    }
     /// A gesture's start: what the one before asked for is over.
     pub(super) fn reset(&mut self) {
         (self.up, self.incompatible, self.refuse) = (true, false, false);

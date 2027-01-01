@@ -56,7 +56,7 @@ pub(super) fn parts(
 }
 
 /// What a part that is over lacks.
-fn closed(seen: &Seen<'_>, checks: &[Check]) -> Verdict {
+pub(super) fn closed(seen: &Seen<'_>, checks: &[Check]) -> Verdict {
     Verdict::all(checks.iter().map(|check| match check.judge(seen) {
         Verdict::Pending => match check.lack(seen) {
             Lack::Effect(why) => Verdict::fail(why, [seen.seq(0)]),

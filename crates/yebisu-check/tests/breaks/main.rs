@@ -5,11 +5,16 @@
 mod support;
 
 mod composition;
+mod course;
+mod cycle;
 mod during;
 mod finger;
 mod keys;
 mod marks;
+mod moved;
 mod painted;
+mod printed;
+mod slips;
 mod state;
 mod state_facts;
 mod stream;
@@ -62,9 +67,21 @@ fn name(check: &Check) -> (&'static str, bool) {
         Check::Scrolls { .. } => ("scrolls", false),
         Check::Placed { .. } => ("placed", false),
         Check::PaintedAsMarked { .. } => ("painted_as_marked", false),
+        Check::Was { .. } => ("was", false),
+        Check::Between { .. } => ("between", false),
+        Check::Grows { .. } => ("grows", false),
+        Check::Faster { .. } => ("faster", false),
+        Check::PanesResized { .. } => ("panes_resized", false),
+        Check::OnCells { .. } => ("on_cells", false),
+        Check::Aims { .. } => ("aims", false),
+        Check::ImageOfTheScreen => ("image_of_the_screen", false),
+        Check::JoinedEmoji { .. } => ("joined_emoji", true),
+        Check::Arrives { .. } => ("arrives", false),
+        Check::KeyCycle { .. } => ("key_cycle", false),
+        Check::InRound { .. } => ("in_round", false),
     }
 }
-const CHECKS: usize = 34;
+const CHECKS: usize = 46;
 
 fn tables() -> Vec<Table> {
     [
@@ -77,6 +94,11 @@ fn tables() -> Vec<Table> {
         marks::tables(),
         painted::tables(),
         state_facts::tables(),
+        course::tables(),
+        cycle::tables(),
+        moved::tables(),
+        printed::tables(),
+        slips::tables(),
     ]
     .into_iter()
     .flatten()
@@ -119,7 +141,7 @@ fn an_empty_record_never_passes() {
             ("only the gesture", tape()),
             ("only time", tape().wait(60_000)),
         ] {
-            let verdict = record.judge(&table.check);
+            let verdict = record.judge_in(&table.check, table.cycle.as_ref());
             assert_eq!(
                 support::kind(&verdict),
                 Want::Pending,
@@ -137,7 +159,7 @@ fn nothing_is_decided_over_a_hole_in_the_record() {
         for (what, _, record) in &table.cases {
             let holed = record.clone().add(Event::Lost { count: 1 });
             assert_eq!(
-                support::kind(&holed.judge(&table.check)),
+                support::kind(&holed.judge_in(&table.check, table.cycle.as_ref())),
                 Want::Pending,
                 "{:?}: {what}",
                 table.check
@@ -148,7 +170,8 @@ fn nothing_is_decided_over_a_hole_in_the_record() {
 
 /// A catalog whose only claim is this check; silence and strays have tests of
 /// their own.
-fn only(check: &Check) -> Catalog {
+fn only(table: &Table) -> Catalog {
+    let check = &table.check;
     let text = serde_json::json!({"id": "g", "stage": "s", "title": "g", "steps": ["."],
         "seconds": 5, "claims": [], "free_input": true, "settle_ms": 1_000_000_000});
     let mut gesture: Gesture = match serde_json::from_value(text) {
@@ -159,13 +182,17 @@ fn only(check: &Check) -> Catalog {
         items: vec!["i/1".into()],
         say: "x".into(),
         source: yebisu_check::catalog::Source::Hand,
+        devices: Vec::new(),
+        instead_of: None,
         only_if: Vec::new(),
         checks: vec![check.clone()],
     });
+    gesture.cycle.clone_from(&table.cycle);
     Catalog {
         id: "c".into(),
         stages: Vec::new(),
         gestures: vec![gesture],
+        elsewhere: std::collections::BTreeSet::new(),
     }
 }
 
@@ -193,7 +220,7 @@ fn a_session_judges_like_the_record_wherever_it_was_saved() {
                 .iter()
                 .filter(|event| !matches!(event.event, Event::Gesture { .. }))
                 .collect();
-            let mut session = Session::new(only(&table.check), 0);
+            let mut session = Session::new(only(&table), 0);
             let before = before.iter();
             for event in before.filter(|e| !matches!(e.event, Event::Gesture { .. })) {
                 session.push(event.event.clone(), event.ms);

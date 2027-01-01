@@ -1,8 +1,8 @@
 //! Contacts by what they touched: the part that was painted there last.
 use super::Pattern;
 use crate::{
-    checks::Seen,
-    event::{Event, Over, Rect, TouchPhase},
+    checks::{Seen, printed},
+    event::{Event, Over, Rect, Spot, TouchPhase},
 };
 use std::collections::BTreeMap;
 
@@ -22,7 +22,7 @@ const IN_THE_TERMINAL: &[&str] = &[
 ];
 
 /// Whether `name` is meant by `wanted`, which may end in `*`.
-pub(super) fn named(wanted: &str, name: &str) -> bool {
+pub(in crate::checks) fn named(wanted: &str, name: &str) -> bool {
     match wanted.strip_suffix('*') {
         Some(beginning) => name.starts_with(beginning),
         None => wanted == name,
@@ -36,6 +36,8 @@ struct Ground<'a> {
     terminal: Rect,
     /// The panes by id, for records whose touches name no cell.
     panes: BTreeMap<String, Rect>,
+    /// What a practice host printed last.
+    printed: Option<&'a Spot>,
 }
 
 impl<'a> Ground<'a> {
@@ -57,8 +59,26 @@ impl<'a> Ground<'a> {
                     })
                     .collect();
             }
+            Event::Host { .. } => self.printed = printed::printed(event).or(self.printed),
             _ => {}
         }
+    }
+
+    /// Whether the cell under the contact is one of `text` in what was printed.
+    fn on_text(&self, text: &str, event: &Event) -> bool {
+        let Event::Touch {
+            cell: Some(cell), ..
+        } = event
+        else {
+            return false;
+        };
+        let spot = self.printed.filter(|spot| spot.pane == cell.pane);
+        let places = spot.map(|spot| printed::cells_of(spot, text));
+        places
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|cells| cells.0 == cell.row && (cells.1..=cells.2).contains(&cell.column))
     }
 
     fn holds(&self, part: &str, event: &Event) -> bool {
@@ -67,6 +87,9 @@ impl<'a> Ground<'a> {
         };
         if *on == Some(Over::Card) {
             return part == "card";
+        }
+        if let Some(text) = part.strip_prefix("text:") {
+            return self.on_text(text, event);
         }
         let inside = |rect: &Rect| rect.contains(*x, *y);
         // What lies in front of the terminal takes the finger.
@@ -86,6 +109,46 @@ impl<'a> Ground<'a> {
             }
         }
     }
+
+    /// Whether the contact lay near the middle of the part it is on.
+    fn is_in_the_middle(&self, part: &str, near: f32, event: &Event) -> bool {
+        let Event::Touch { x, y, .. } = event else {
+            return false;
+        };
+        let mut parts = self.parts.iter();
+        parts.any(|(name, rect)| {
+            let (beside, above) = (
+                (x - rect.x - rect.w / 2.0).abs(),
+                (y - rect.y - rect.h / 2.0).abs(),
+            );
+            named(part, name)
+                && rect.contains(*x, *y)
+                && beside <= near.min(rect.w / 4.0)
+                && above <= near
+        })
+    }
+
+    /// The names of the parts under the contact that `wanted` means.
+    fn under(&self, wanted: &str, event: &Event) -> Vec<&'a str> {
+        let Event::Touch { x, y, .. } = event else {
+            return Vec::new();
+        };
+        let parts = self.parts.iter();
+        parts
+            .filter(|(name, rect)| named(wanted, name) && rect.contains(*x, *y))
+            .map(|(name, _)| *name)
+            .collect()
+    }
+}
+
+/// The parts like `wanted` that lay under the contact at `index`.
+pub(in crate::checks) fn under<'a>(seen: &Seen<'a>, wanted: &str, index: usize) -> Vec<&'a str> {
+    let mut ground = Ground::default();
+    for event in seen.before.iter().chain(&seen.events[..=index]) {
+        ground.take(&event.event);
+    }
+    let event = seen.events.get(index);
+    event.map_or_else(Vec::new, |event| ground.under(wanted, &event.event))
 }
 
 pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
@@ -94,6 +157,8 @@ pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
         phase,
         on,
         ended_on,
+        ended_off,
+        within,
         button,
     } = pattern
     else {
@@ -123,12 +188,20 @@ pub(super) fn hits(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
         if *now == TouchPhase::Began {
             began_there = there;
         }
-        let place = match ended_on {
-            Some(part) => {
-                *now == TouchPhase::Ended && began_there && ground.holds(part, &stamped.event)
-            }
-            None => there,
+        let ended = |part: &String| ground.holds(part, &stamped.event);
+        let place = if ended_on.is_some() || ended_off.is_some() {
+            *now == TouchPhase::Ended
+                && began_there
+                && ended_on.as_ref().is_none_or(ended)
+                && !ended_off.as_ref().is_some_and(ended)
+        } else {
+            there
         };
+        let part = ended_on.as_ref().or(on.as_ref());
+        let place = place
+            && within.is_none_or(|near| {
+                part.is_some_and(|part| ground.is_in_the_middle(part, near, &stamped.event))
+            });
         let asked = phase.map_or(*now != TouchPhase::Hover, |phase| phase == *now)
             && (over.is_none() || on.as_deref() == Some("card"));
         if asked

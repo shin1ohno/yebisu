@@ -68,9 +68,10 @@ def events(text):
 
 
 def catalog(root):
-    """The ids of the shipped gestures, in the session's order."""
+    """The ids of the gestures of the iPad's session, in its order."""
     directory = Path(root) / "crates/yebisu-check/catalog"
-    stages = json.loads((directory / "index.json").read_text(encoding="utf-8"))["stages"]
+    sessions = json.loads((directory / "index.json").read_text(encoding="utf-8"))["sessions"]
+    stages = next(one["stages"] for one in sessions if one["for"] == "ipad")
     return [gesture["id"] for stage in stages
             for gesture in json.loads((directory / f"{stage}.json").read_text(encoding="utf-8"))["gestures"]]
 

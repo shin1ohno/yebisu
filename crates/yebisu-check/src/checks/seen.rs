@@ -1,7 +1,7 @@
 //! The part of a record that a check looks at.
-use super::{Pattern, pattern};
+use super::{Moment, Pattern, cycle::Told, pattern};
 use crate::{
-    catalog::{QUIET_MS, Question},
+    catalog::{Cycle, QUIET_MS, Question},
     event::{Event, Received, Stamped},
 };
 
@@ -23,6 +23,10 @@ pub struct Seen<'a> {
     gesture: usize,
     questions: &'a [Question],
     quiet_ms: u64,
+    /// What earlier gestures left, and the cycle of this one.
+    kept: &'a [Moment],
+    cycle: Option<&'a Cycle>,
+    told: Option<&'a Told>,
     /// A withheld text counts as the one that is asked for ([`Seen::maybe`]).
     guessing: bool,
 }
@@ -38,6 +42,9 @@ impl<'a> Seen<'a> {
             gesture: start,
             questions: &[],
             quiet_ms: QUIET_MS,
+            kept: &[],
+            cycle: None,
+            told: None,
             guessing: false,
         }
     }
@@ -56,6 +63,31 @@ impl<'a> Seen<'a> {
             quiet_ms,
             ..self
         }
+    }
+    /// With what earlier gestures of the session left.
+    pub fn after(self, kept: &'a [Moment]) -> Self {
+        Self { kept, ..self }
+    }
+    /// With the cycle that the gesture has.
+    pub fn in_cycle(self, cycle: Option<&'a Cycle>) -> Self {
+        Self { cycle, ..self }
+    }
+    /// With the rounds of it that were read already.
+    pub(crate) fn with_rounds(self, told: Option<&'a Told>) -> Self {
+        Self { told, ..self }
+    }
+    pub(super) fn told(&self) -> Option<&'a Told> {
+        self.told.filter(|_| !self.guessing)
+    }
+    /// What tells one look at the record from another.
+    pub(super) fn stands_at(&self) -> (usize, usize, u64) {
+        (self.before.len(), self.events.len(), self.now)
+    }
+    pub(super) fn kept(&self) -> &'a [Moment] {
+        self.kept
+    }
+    pub(crate) fn cycle(&self) -> Option<&'a Cycle> {
+        self.cycle
     }
     /// The events from `from` on and before `to`. A part that has an end is
     /// over: what did not come in it will not come any more.

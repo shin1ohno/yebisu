@@ -4,7 +4,7 @@
 use super::{
     acts::{self, Copying, Turn},
     acts_run, auto, recorder,
-    runner_catalog::{marks, opened_hosts, option, parts, set_options},
+    runner_catalog::{marks, opened_hosts, option, parts, set_options, touched},
     store::{self, At, Store},
 };
 use crate::{Error, Result, app::Smoke, settings::Values};
@@ -17,10 +17,17 @@ use std::{
 };
 use yebisu_check::{
     catalog::{Act, Catalog, Gesture},
-    event::{Event, Placement, Rect, Stamped},
+    checks::cells_of,
+    event::{Cells, Event, Placement, Rect, Size, Spot, Stamped},
     result::Build,
     session::{Session, Standing},
 };
+
+#[path = "runner_arrange.rs"]
+mod arrange;
+#[path = "runner_end.rs"]
+mod end;
+use arrange::Wait;
 
 /// How long an act may take to show its effect, such as a practice host to
 /// appear.
@@ -111,51 +118,13 @@ pub(super) struct Kit {
     pub(super) pid: u32,
 }
 
-/// What an act still has to show before the next one is done.
-enum Wait {
-    /// The practice host is on the screen.
-    Host(String),
-    /// The owner's settings are on the disk, before the first change.
-    Settings,
-    /// The picture is on the pasteboard, until when a paste would take what the
-    /// owner copied elsewhere; or the app's own command ran.
-    Done(Copying),
-    /// The app shows what was arranged, so its commands find it.
-    Arranged(Act),
-}
-
-impl Wait {
-    /// `Ok(false)` while it is not there yet.
-    fn over(&self, app: &Smoke, owner_safe: bool) -> Result<bool> {
-        match self {
-            Self::Host(host) => Ok(acts::shown(app, host)),
-            Self::Settings => Ok(owner_safe),
-            Self::Arranged(act) => Ok(acts::arranged(app, act)),
-            Self::Done(done) => match done.try_recv() {
-                Ok(result) => result.map(|()| true),
-                Err(TryRecvError::Empty) => Ok(false),
-                Err(TryRecvError::Disconnected) => self.late(),
-            },
-        }
-    }
-
-    fn late(&self) -> Result<bool> {
-        let why = match self {
-            Self::Host(_) => "the practice host did not open",
-            Self::Settings => "the owner's settings are not on the disk",
-            Self::Done(_) => "the app did not do it in time",
-            Self::Arranged(_) => "the app does not show what was arranged",
-        };
-        Err(Error::DeviceCheck(why.into()))
-    }
-}
-
 pub(super) struct Run {
     pub(super) session: Session,
     pub(super) phase: Phase,
     kit: Kit,
-    /// The last event the log has.
+    /// The last event the log has, and the last one from before this run.
     written: u64,
+    before: u64,
     /// The stage whose setup page was shown.
     stage: String,
     acts: VecDeque<Act>,
@@ -166,6 +135,9 @@ pub(super) struct Run {
     /// have to go back.
     touched: BTreeSet<String>,
     revert: BTreeSet<String>,
+    /// The hand may have changed a setting, as the card said or not. The gesture finds
+    /// the owner's all the same.
+    strayed: bool,
     /// The gesture before this one had yebisu run commands, which may have left
     /// a sheet open.
     untidy: bool,
@@ -190,6 +162,13 @@ pub(super) struct Run {
     /// that the running gesture is about.
     painted: BTreeMap<String, Rect>,
     about: BTreeSet<String>,
+    /// The text that a practice host printed last, and the terminal's place with the
+    /// size of its cells.
+    printed: Option<Spot>,
+    cells: Option<(Rect, Size)>,
+    /// Where each part that a later drawing shows was painted last, also when it is
+    /// gone by now.
+    drawn_once: BTreeMap<String, Rect>,
     /// Where the attempt stands in the files, once a check asks.
     place: Option<Arc<auto::Place>>,
     /// The conditions of the attempt are still to be written down.
@@ -294,7 +273,9 @@ impl Run {
             }
         }
         run.tell_prompt();
-        run.launched(store, now);
+        if run.launched(store, now) {
+            run.record(store, Event::Reopened, now);
+        }
         // The app is on the screen again; an end from here on is a new one.
         run.save(store);
         run
@@ -309,6 +290,7 @@ impl Run {
             touched: session.gesture().map(set_options).unwrap_or_default(),
             autos: Vec::new(),
             revert: BTreeSet::new(),
+            strayed: false,
             untidy: false,
             ran: false,
             told: Vec::new(),
@@ -317,6 +299,7 @@ impl Run {
             phase: Phase::Doing,
             kit,
             written,
+            before: written,
             stage: stage.unwrap_or_default(),
             acts: VecDeque::new(),
             waiting: None,
@@ -330,6 +313,9 @@ impl Run {
             floating: None,
             painted: BTreeMap::new(),
             about: BTreeSet::new(),
+            printed: None,
+            cells: None,
+            drawn_once: BTreeMap::new(),
             standing: Standing::Open,
             judged: 0,
             events: 0,
@@ -353,8 +339,8 @@ impl Run {
     }
 
     /// Records the start of this process once: after a pause, or in a window
-    /// that was closed and opened again, it is not a new one.
-    fn launched(&mut self, store: &mut Store, now: Instant) {
+    /// that was closed and opened again, it is not a new one. Whether it was known.
+    fn launched(&mut self, store: &mut Store, now: Instant) -> bool {
         let pid = self.kit.pid;
         let known = self.session.saved().is_some_and(|saved| {
             let mut launches = saved.record.iter().rev();
@@ -366,6 +352,7 @@ impl Run {
         if !known {
             self.record(store, Event::Launch { pid }, now);
         }
+        known
     }
 
     /// What a check or a copy that runs on its own keeps of this attempt.
@@ -421,6 +408,14 @@ impl Run {
             Event::Candidate { offered, .. } => self.composing = Some(*offered),
             Event::Commit { .. } | Event::Discard { .. } => self.composing = None,
             Event::Mark { text, .. } if text.is_empty() => self.composing = None,
+            Event::Geometry {
+                terminal,
+                cell: Some(cell),
+                ..
+            } => self.cells = Some((*terminal, *cell)),
+            Event::Host {
+                spot: Some(spot), ..
+            } => self.printed = Some(spot.clone()),
             Event::Host { host, did, .. } => {
                 if let Some(what) = did.strip_prefix("failed ") {
                     let mut told = self.told.iter().rev();
@@ -439,7 +434,12 @@ impl Run {
                 // One that is scrolled out of its list has no size.
                 let seen = rect.filter(|rect| rect.w > 0. && rect.h > 0.);
                 match seen {
-                    Some(rect) => self.painted.insert(part.clone(), rect),
+                    Some(rect) => {
+                        if self.session.catalog().draws(part) {
+                            self.drawn_once.insert(part.clone(), rect);
+                        }
+                        self.painted.insert(part.clone(), rect)
+                    }
                     None => self.painted.remove(part),
                 };
             }
@@ -465,9 +465,14 @@ impl Run {
         // `owner` holds the owner's settings once they are safe on the disk;
         // nothing was set before that.
         let owner_safe = owner.is_some();
-        if let Some(owner) = owner.filter(|_| !self.revert.is_empty()) {
-            let options = std::mem::take(&mut self.revert);
-            if let Err(error) = acts::revert(app, &options, owner, cx) {
+        if let Some(owner) = owner.filter(|_| self.strayed || !self.revert.is_empty()) {
+            let mut options = std::mem::take(&mut self.revert);
+            if std::mem::take(&mut self.strayed) && app.settings_values() != *owner {
+                options.insert(acts::ALL.to_owned());
+            }
+            if !options.is_empty()
+                && let Err(error) = acts::revert(app, &options, owner, cx)
+            {
                 tracing::warn!(%error, "device session options not reverted");
             }
         }
@@ -481,6 +486,8 @@ impl Run {
             // Nobody stands by to press a button; the results say that it was
             // not observed.
             Phase::Broken(_) if self.is_alone() => self.close(store, None, now),
+            // What the page asks for is there: nobody has to say so.
+            Phase::Setup if self.session.is_ready(self.before) => self.ready(store, now),
             Phase::Setup | Phase::Broken(_) => {}
             Phase::Preparing => {
                 if self.arrange(app, store, owner_safe, now, cx) == Some(true) && self.at_rest(now)
@@ -506,7 +513,18 @@ impl Run {
                     self.asked = ms;
                     self.acts.extend(self.session.due(ms));
                 }
-                let arranged = self.arrange(app, store, owner_safe, now, cx);
+                let mut arranged = self.arrange(app, store, owner_safe, now, cx);
+                // The round that is over, the setting for the next one and that one
+                // itself: the hand does not wait for three polls.
+                for _ in 0..3 {
+                    let Some(done) = arranged else {
+                        return;
+                    };
+                    if !self.turn_cycle(store, done, ms) {
+                        break;
+                    }
+                    arranged = self.arrange(app, store, owner_safe, now, cx);
+                }
                 if arranged.is_none() {
                     return;
                 }
@@ -515,12 +533,35 @@ impl Run {
                 } else {
                     self.judge_in_turn();
                 }
-                let may_end = self.standing == Standing::Settled || again && self.is_alone();
+                let settled = self.standing == Standing::Settled;
+                let may_end = settled || again && self.is_alone();
+                let (at, back) = (self.session.position().0, self.session.is_back());
                 if arranged == Some(true) && may_end && self.session.tick(ms) {
-                    self.arrive(store, now);
+                    let next = self.session.position().0 == at + 1 && !back;
+                    if settled && next && self.gesture().is_some_and(|one| one.goes_on) {
+                        self.go_on(store, now);
+                    } else {
+                        self.arrive(store, now);
+                    }
                 }
             }
         }
+    }
+
+    /// What a cycle does by itself: takes a round as done, sets up the next one and
+    /// asks for it. Whether it did anything.
+    fn turn_cycle(&mut self, store: &mut Store, arranged: bool, ms: u64) -> bool {
+        if self.gesture().is_none_or(|gesture| gesture.cycle.is_none()) {
+            return false;
+        }
+        let turned = self.session.turn_cycle(arranged, ms);
+        let moved = !turned.events.is_empty() || !turned.acts.is_empty();
+        for event in turned.events {
+            self.recorded(store, event);
+        }
+        self.acts.extend(turned.acts);
+        self.revision += u64::from(moved);
+        moved
     }
 
     /// The longest a cue of the gesture waits after its reason.
@@ -552,119 +593,45 @@ impl Run {
         self.revision += 1;
     }
 
-    fn at_rest(&mut self, now: Instant) -> bool {
-        let arranged = *self.arranged.get_or_insert(now);
-        now.saturating_duration_since(self.stirred.max(arranged)) >= SETTLE
-            || now.saturating_duration_since(arranged) >= SETTLE_LIMIT
-    }
-
-    /// Does the acts in order, each after the one before it took effect.
-    /// `Some(true)` when none is left, `None` when one failed.
-    fn arrange(
-        &mut self,
-        app: &mut Smoke,
-        store: &mut Store,
-        owner_safe: bool,
-        now: Instant,
-        cx: &mut Context<Smoke>,
-    ) -> Option<bool> {
-        loop {
-            if let Some((act, wait, since)) = &self.waiting {
-                let there = match wait.over(app, owner_safe) {
-                    Ok(false) if now.saturating_duration_since(*since) >= WAIT_LIMIT => wait.late(),
-                    there => there,
-                };
-                match there {
-                    Ok(true) => {
-                        if matches!((act, wait), (Act::CopyImage { .. }, Wait::Done(_))) {
-                            recorder::put_on_the_pasteboard();
-                        }
-                        self.waiting = None;
-                        self.stirred = self.stirred.max(now);
-                    }
-                    Ok(false) => return Some(false),
-                    Err(error) => {
-                        let act = act.clone();
-                        self.fail(store, &act, &error, now);
-                        return None;
-                    }
-                }
-            }
-            let Some(act) = self.acts.pop_front() else {
-                return Some(true);
-            };
-            if option(&act).is_some() && !owner_safe {
-                self.waiting = Some((act.clone(), Wait::Settings, now));
-                self.acts.push_front(act);
-                return Some(false);
-            }
-            let turn = self.turn();
-            let done = match self.kit.hosts.act(&act) {
-                Ok(true) => {
-                    self.told.push(act.clone());
-                    let wait = matches!(act, Act::Arrange { .. });
-                    let wait = wait.then(|| Wait::Arranged(act.clone()));
-                    self.waiting = wait.map(|wait| (act.clone(), wait, now));
-                    Ok(())
-                }
-                Ok(false) => acts::perform(app, &act, &turn, cx).map(|copying| {
-                    let wait = match &act {
-                        Act::Open { host, .. } => {
-                            if !self.opened.contains(host) {
-                                self.opened.push(host.clone());
-                            }
-                            Some(Wait::Host(host.clone()))
-                        }
-                        Act::Run { .. } => {
-                            self.ran = true;
-                            copying.map(Wait::Done)
-                        }
-                        _ => copying.map(Wait::Done),
-                    };
-                    if matches!(act, Act::CopyText { .. }) {
-                        recorder::put_on_the_pasteboard();
-                    }
-                    self.touched.extend(option(&act).map(str::to_owned));
-                    self.waiting = wait.map(|wait| (act.clone(), wait, now));
-                }),
-                Err(error) => Err(error),
-            };
-            if let Err(error) = done {
-                self.fail(store, &act, &error, now);
-                return None;
-            }
-        }
-    }
-
-    /// A gesture the app could not arrange must not look like a failure of
-    /// the hand, or like a pass: without the app's part, what was seen may be
-    /// right for the wrong reason.
-    fn fail(&mut self, store: &mut Store, act: &Act, error: &Error, now: Instant) {
-        if !matches!(self.phase, Phase::Broken(_)) {
-            self.session.void(self.phase == Phase::Doing);
-        }
-        let name = acts::name(act);
-        let event = Event::Auto {
-            name: format!("act {name}"),
-            ok: false,
-            detail: error.to_string(),
-            open: false,
-        };
-        self.record(store, event, now);
-        self.acts.clear();
-        self.waiting = None;
-        self.phase = Phase::Broken(format!("{}（{error}）", acts::undone(act)));
-        self.judge();
-        // The hand's turn is over: an end of the app is no failure of it.
-        self.save(store);
-    }
-
     /// The owner's turn begins: only what happens from here on is evidence.
     fn start(&mut self, store: &mut Store, now: Instant) {
         self.phase = Phase::Doing;
         self.new_turn(now);
         self.stirred = now;
         self.acts.extend(std::mem::take(&mut self.autos));
+        self.events = 0;
+        self.judge();
+        self.save(store);
+    }
+
+    /// The setup page was confirmed.
+    pub(super) fn ready(&mut self, store: &mut Store, now: Instant) {
+        if self.phase != Phase::Setup {
+            return;
+        }
+        // Whatever happened while the owner connected things is over.
+        self.session.rebegin();
+        self.write_new(store);
+        self.prepare(now);
+        if self.phase == Phase::Doing {
+            self.start(store, now);
+        }
+        self.revision += 1;
+    }
+
+    /// The next gesture goes on where this one passed: nothing is arranged, no option
+    /// goes back and no sheet is closed until the last of them is over.
+    fn go_on(&mut self, store: &mut Store, now: Instant) {
+        self.acts.clear();
+        self.waiting = None;
+        self.undone = None;
+        self.new_turn(now);
+        self.tell_prompt();
+        let prepare = self.gesture().map(|gesture| gesture.prepare.clone());
+        let autos = prepare.into_iter().flatten();
+        self.acts
+            .extend(autos.filter(|act| matches!(act, Act::Auto { .. })));
+        self.stirred = now;
         self.events = 0;
         self.judge();
         self.save(store);
@@ -706,132 +673,6 @@ impl Run {
         self.save(store);
     }
 
-    /// What the card asks for may be recorded as it is, also where a saved
-    /// host's address would go, and the marker lines the claims name are looked
-    /// for on the terminal.
-    fn tell_prompt(&mut self) {
-        let Some(gesture) = self.session.gesture() else {
-            return;
-        };
-        self.about = parts(gesture);
-        if let Some(text) = gesture.text.as_deref() {
-            recorder::shows(text);
-        }
-        recorder::looks_for(marks(gesture));
-    }
-
-    fn prepare(&mut self, now: Instant) {
-        self.tell_prompt();
-        let prepare = self.gesture().map(|gesture| gesture.prepare.clone());
-        let (autos, acts): (Vec<Act>, Vec<Act>) = prepare
-            .unwrap_or_default()
-            .into_iter()
-            .partition(|act| matches!(act, Act::Auto { .. }));
-        self.arranged = None;
-        self.stirred = now;
-        self.phase = if acts.is_empty() && self.revert.is_empty() {
-            self.acts = autos.into();
-            Phase::Doing
-        } else {
-            self.autos = autos;
-            self.acts = acts.into();
-            Phase::Preparing
-        };
-    }
-
-    /// The setup page was confirmed.
-    pub(super) fn ready(&mut self, store: &mut Store, now: Instant) {
-        if self.phase != Phase::Setup {
-            return;
-        }
-        // Whatever happened while the owner connected things is over.
-        self.session.rebegin();
-        self.write_new(store);
-        self.prepare(now);
-        if self.phase == Phase::Doing {
-            self.start(store, now);
-        }
-        self.revision += 1;
-    }
-
-    /// Outside the owner's turn nothing is evidence, so an attempt that ends
-    /// there passes no claim and fails none. One that broke is void already.
-    fn drop_unproven(&mut self) {
-        if matches!(self.phase, Phase::Setup | Phase::Preparing) {
-            self.session.rebegin();
-        }
-    }
-
-    /// Judges what comes next by the time `now`. No poll may have brought it
-    /// since the last event. Only for the end of an attempt, which needs no cue
-    /// any more.
-    fn catch_up(&mut self, now: Instant) {
-        drop(self.session.due(self.kit.clock.ms(now)));
-    }
-
-    /// An attempt that is given up although it failed already stays in the
-    /// results, as with [`Self::again`].
-    fn keep_failure(&mut self, store: &mut Store) {
-        if self.session.standing() == Standing::Failed {
-            self.session.again();
-            self.write_new(store);
-        }
-    }
-
-    pub(super) fn again(&mut self, store: &mut Store, now: Instant) {
-        self.catch_up(now);
-        self.drop_unproven();
-        self.write_new(store);
-        self.session.again();
-        self.arrive(store, now);
-    }
-
-    /// Ends the gesture as it stands, or as impossible for `reason`.
-    pub(super) fn close(&mut self, store: &mut Store, reason: Option<&str>, now: Instant) {
-        self.catch_up(now);
-        self.drop_unproven();
-        self.write_new(store);
-        self.session.close(reason);
-        self.arrive(store, now);
-    }
-
-    /// Ends every gesture of the stage as impossible.
-    pub(super) fn skip_stage(&mut self, store: &mut Store, reason: &str, now: Instant) {
-        let stage = self.stage.clone();
-        self.drop_unproven();
-        self.write_new(store);
-        while self.gesture().is_some_and(|gesture| gesture.stage == stage) {
-            // One that was done before is all there is of the stage.
-            let back = self.session.is_back();
-            self.session.close(Some(reason));
-            self.write_new(store);
-            if back {
-                break;
-            }
-        }
-        self.arrive(store, now);
-    }
-
-    /// Ends the session here: what was not reached is written down as that.
-    pub(super) fn end(&mut self, store: &mut Store, now: Instant) {
-        self.catch_up(now);
-        self.drop_unproven();
-        self.write_new(store);
-        if matches!(self.phase, Phase::Setup | Phase::Preparing) {
-            self.session.end_ahead();
-        } else {
-            self.session.end();
-        }
-        self.arrive(store, now);
-    }
-
-    /// Ends a session that nobody goes on with. Its gesture may be one that begins
-    /// without a page, but no hand came to it here.
-    pub(super) fn end_unbegun(&mut self, store: &mut Store, now: Instant) {
-        self.phase = Phase::Setup;
-        self.end(store, now);
-    }
-
     /// The owner did it and saw nothing come of it.
     pub(super) fn nothing_happened(&mut self, store: &mut Store, now: Instant) {
         if self.phase != Phase::Doing {
@@ -865,36 +706,62 @@ impl Run {
         Ok(())
     }
 
-    /// Where the parts that the running gesture is about are painted.
+    /// Where the parts that the running gesture is about are painted, and the texts it
+    /// wants touched or selected.
     pub(super) fn looked_at(&self) -> Vec<Rect> {
+        self.places_of(&self.about)
+    }
+
+    /// Of these only what the word of a cycle on the card has the hand touch now.
+    pub(super) fn asked_now(&self) -> Vec<Rect> {
+        match self.session.asked_word() {
+            Some(ask) => self.places_of(&touched(ask)),
+            None => Vec::new(),
+        }
+    }
+
+    fn places_of(&self, names: &BTreeSet<String>) -> Vec<Rect> {
         let painted = self.painted.iter();
-        painted
+        let parts = painted
             .filter(|(part, _)| {
                 let named = |name: &String| match name.strip_suffix('*') {
                     Some(beginning) => part.starts_with(beginning),
                     None => name == *part,
                 };
-                self.about.iter().any(named)
+                names.iter().any(named)
             })
-            .map(|(_, rect)| *rect)
+            .map(|(_, rect)| *rect);
+        let texts = names.iter().filter_map(|one| one.strip_prefix("text:"));
+        parts
+            .chain(texts.flat_map(|text| self.place_of(text)))
             .collect()
     }
 
-    /// The session after its end, with the last event the log has and the time
-    /// now on its clock.
-    pub(super) fn leave_behind(self, now: Instant) -> (Session, u64, u64) {
-        let ms = self.kit.clock.ms(now);
-        (self.session, self.written, ms)
+    /// The rows of a printed text, with the one above it and below it for the marks.
+    fn place_of(&self, text: &str) -> Vec<Rect> {
+        let (Some(spot), Some((area, cell))) = (&self.printed, &self.cells) else {
+            return Vec::new();
+        };
+        let found = cells_of(spot, text.trim_end_matches('\n')).into_iter();
+        found
+            .flatten()
+            .map(|Cells(row, first, last)| Rect {
+                x: area.x + f32::from(first) * cell.w,
+                y: area.y + (f32::from(row) - 1.) * cell.h,
+                w: f32::from(last - first + 1) * cell.w,
+                h: 3. * cell.h,
+            })
+            .collect()
+    }
+
+    /// Where a part was painted last, for a drawing of it.
+    pub(super) fn painted(&self, part: &str) -> Option<Rect> {
+        self.drawn_once.get(part).copied()
     }
 
     /// The build that the results name.
     pub(super) fn build(&self) -> &Build {
         &self.kit.build
-    }
-
-    /// The practice hosts end.
-    pub(super) fn dismiss_hosts(&mut self) {
-        self.kit.hosts = Box::new(Nobody);
     }
 
     /// The claims' standing as the card shows it.
@@ -908,92 +775,5 @@ impl Run {
 
     pub(super) fn written(&self) -> u64 {
         self.written
-    }
-
-    /// The owner stops here for now.
-    pub(super) fn pause(&mut self, store: &mut Store, now: Instant) {
-        self.catch_up(now);
-        self.drop_unproven();
-        self.write_new(store);
-        self.keep_failure(store);
-        self.paused = true;
-        self.save(store);
-    }
-
-    /// The app leaves the screen, or has left it already.
-    pub(super) fn leave(&mut self) {
-        let failed = self.had_its_turn() && self.standing == Standing::Failed;
-        self.left.get_or_insert(failed);
-    }
-
-    /// The owner's turn of this attempt began. What failed in it stays, also when
-    /// the app then could not do its part.
-    fn had_its_turn(&self) -> bool {
-        matches!(self.phase, Phase::Doing | Phase::Broken(_)) && !self.paused
-    }
-
-    /// The app is on the screen; whether it had left it.
-    pub(super) fn come_back(&mut self) -> bool {
-        self.left.take().is_some()
-    }
-
-    /// The state and the results so far, for a relaunch.
-    pub(super) fn save(&mut self, store: &mut Store) {
-        self.write_new(store);
-        let at = At {
-            hands: self.phase == Phase::Doing && !self.paused,
-            left: self.left.is_some(),
-            failed: self.stands_failed(),
-        };
-        if let Some(saved) = self.session.saved() {
-            store.state(saved, at);
-        }
-        store.results(self.results(false));
-    }
-
-    /// The running attempt failed in the owner's turn, before the app left the
-    /// screen.
-    fn stands_failed(&self) -> bool {
-        self.had_its_turn()
-            && self.left.unwrap_or(true)
-            && self.session.standing() == Standing::Failed
-    }
-
-    /// The session itself records the beginning of a gesture; the log gets it
-    /// here.
-    fn write_new(&mut self, store: &mut Store) {
-        let Some(saved) = self.session.saved() else {
-            return;
-        };
-        for event in saved.record {
-            if event.seq > self.written {
-                self.written = event.seq;
-                store.event(event);
-            }
-        }
-    }
-
-    fn finish(&mut self, store: &mut Store) {
-        store.finish(self.results(true));
-    }
-
-    /// The results as if the owner stopped here: a running attempt that failed
-    /// already is among them.
-    fn results(&self, finished: bool) -> serde_json::Value {
-        let stopped = (!finished && self.stands_failed())
-            .then(|| self.session.saved())
-            .flatten()
-            .and_then(|saved| Session::resume(self.session.catalog().clone(), saved).ok())
-            .map(|mut stopped| {
-                stopped.again();
-                stopped.results().to_vec()
-            });
-        store::results(
-            &self.kit.build,
-            &self.kit.dir,
-            self.session.catalog(),
-            finished,
-            stopped.as_deref().unwrap_or_else(|| self.session.results()),
-        )
     }
 }

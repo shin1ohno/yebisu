@@ -1,11 +1,12 @@
 //! Checks about how often, in which order and around what something happened.
 use super::{
     Fact, Pattern, Seen, Times, Verdict,
-    facts::{alike, before, carried, is_withheld, now, value},
+    facts::{alike, before, course, is_withheld, now},
+    pattern::under,
 };
 use crate::{
     catalog::Question,
-    event::{Event, Stamped},
+    event::{Event, Stamped, TouchPhase},
 };
 use serde_json::Value;
 
@@ -105,6 +106,61 @@ pub(super) fn follows(
     Verdict::Pass
 }
 
+/// Each finger that went up on a part, and the request that came before the next one.
+pub(super) fn aims(seen: &Seen<'_>, on: &str, method: &str) -> Verdict {
+    let lifts: Vec<(usize, &str)> = seen
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| {
+            matches!(
+                event.event,
+                Event::Touch {
+                    phase: TouchPhase::Ended,
+                    ..
+                }
+            )
+        })
+        .filter_map(|(index, _)| Some((index, *under(seen, on, index).first()?)))
+        .collect();
+    let mut open = lifts.is_empty();
+    for (number, (lift, part)) in lifts.iter().enumerate() {
+        let end = lifts
+            .get(number + 1)
+            .map_or(seen.events.len(), |(next, _)| *next);
+        let asked: Vec<(u64, Option<&str>)> = seen.events[*lift..end]
+            .iter()
+            .filter_map(|event| match &event.event {
+                Event::Request {
+                    method: called,
+                    target,
+                    ..
+                } if called == method => Some((event.seq, target.as_deref())),
+                _ => None,
+            })
+            .collect();
+        // `row:h1/w2` is the space `w2`, `row:h1/agent/p3` the pane `p3`.
+        let name = part.rsplit('/').next();
+        match asked.as_slice() {
+            [] => open = true,
+            [(_, target)] if *target == name => {}
+            [(seq, target)] => {
+                let why = format!("the finger was on {part}, and {method} asked for {target:?}");
+                return Verdict::fail(why, [seen.seq(*lift), *seq]);
+            }
+            all => {
+                let why = format!("one finger on {part} gave {} requests", all.len());
+                return Verdict::fail(why, all.iter().map(|(seq, _)| *seq));
+            }
+        }
+    }
+    if open {
+        Verdict::Pending
+    } else {
+        Verdict::Pass
+    }
+}
+
 pub(super) fn kept(
     seen: &Seen<'_>,
     fact: &Fact,
@@ -135,13 +191,13 @@ pub(super) fn kept(
         // Every value counts, not only the last: a terminal that shrinks and
         // grows again was not kept. The event itself may carry the fact (a
         // geometry with its rows).
-        for event in &seen.events[hit..end.unwrap_or(seen.events.len())] {
-            if let Some(new) = carried(fact, &event.event)
+        for (at, new) in course(seen, fact, hit, end.unwrap_or(seen.events.len())) {
+            if let Some(at) = at
                 && new != old
             {
                 return Verdict::fail(
                     format!("was {old}, became {new}"),
-                    [seen.seq(hit), event.seq],
+                    [seen.seq(hit), seen.seq(at)],
                 );
             }
         }
@@ -156,11 +212,17 @@ pub(super) fn kept(
     }
 }
 
+/// The last value that was told from the event at `from` on.
+fn since(seen: &Seen<'_>, fact: &Fact, from: usize) -> Option<Value> {
+    let last = course(seen, fact, from, seen.events.len()).pop();
+    last.filter(|(at, _)| at.is_some()).map(|(_, value)| value)
+}
+
 pub(super) fn changed(seen: &Seen<'_>, fact: &Fact, across: &Pattern) -> Verdict {
     let Some(hit) = seen.hits(across).last().copied() else {
         return Verdict::Pending;
     };
-    let (Some(old), Some(new)) = (before(seen, fact, hit), value(fact, &seen.events[hit..])) else {
+    let (Some(old), Some(new)) = (before(seen, fact, hit), since(seen, fact, hit)) else {
         return Verdict::Pending;
     };
     // It may still change: a contradiction is only what the gesture ends with.
@@ -212,7 +274,7 @@ pub(super) fn moved(seen: &Seen<'_>, fact: &Fact, fewer: bool, across: &Pattern)
         return Verdict::Pending;
     };
     let old = before(seen, fact, hit).and_then(|value| value.as_f64());
-    let new = value(fact, &seen.events[hit..]).and_then(|value| value.as_f64());
+    let new = since(seen, fact, hit).and_then(|value| value.as_f64());
     match (old, new) {
         (Some(old), Some(new)) if old == new => Verdict::Pending,
         (Some(old), Some(new)) if (new < old) == fewer => Verdict::Pass,

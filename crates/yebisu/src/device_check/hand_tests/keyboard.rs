@@ -143,6 +143,9 @@ impl Ipad<'_> {
             self.modifiers_changed();
             return Route::Yebisu;
         }
+        // Command-F and the others are the iPad's, whatever system runs the test.
+        self.view
+            .update(self.cx, |this, _| this.terminal.ipad_keys = true);
         let key = keystroke(name, self.keyboard.modifiers);
         self.keyboard.repeat = None;
         if self.uikit_first(&key) {
