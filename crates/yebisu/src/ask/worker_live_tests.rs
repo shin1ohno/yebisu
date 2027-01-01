@@ -232,7 +232,7 @@ fn ask_live_an_answer_of_an_earlier_run_is_fenced() {
     second.wait("the fence", |s| {
         s.answers
             .iter()
-            .any(|entry| entry.state == State::NotSent(NotSent::LinkLost))
+            .any(|entry| entry.state == State::NotSent(NotSent::Earlier))
     });
     assert_eq!(there(&mut fleet, 7), (question, drawn.version + 1));
     // The old write would name a version that is gone.

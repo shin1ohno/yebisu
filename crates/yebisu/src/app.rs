@@ -360,6 +360,7 @@ impl Render for Smoke {
             .children(self.render_mods_overlay(window, cx))
             .children(self.render_new_space(cx))
             .children(self.render_answer_deck(window, cx))
+            .child(self.watch_sequences(cx))
             .into_any_element();
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         let screen = div()

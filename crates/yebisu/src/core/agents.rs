@@ -92,6 +92,30 @@ impl Session {
         )
     }
 
+    /// The terminals that report `blocked` in the sessions of the last
+    /// discovery that are not `shown`, by session and address.
+    pub(crate) fn blocked_elsewhere(
+        &self,
+        shown: &std::collections::BTreeSet<String>,
+    ) -> Vec<(String, String)> {
+        use sheprd_core_client::wire::StatusState::Blocked;
+        let Ok(lists) = self.sessions.try_lock() else {
+            return Vec::new();
+        };
+        let rows = lists.discovery.rows.iter().flatten();
+        let others = rows.filter(|row| !shown.contains(&row.name));
+        let blocked = others.flat_map(|row| {
+            let waits = row.statuses.iter().filter(|status| {
+                status
+                    .status
+                    .as_ref()
+                    .is_some_and(|own| own.state == Blocked)
+            });
+            waits.map(|status| (row.name.clone(), status.address.clone()))
+        });
+        blocked.take(MAX).collect()
+    }
+
     /// The last discovery poll failed.
     pub(crate) fn discovery_failed(&self) -> bool {
         self.sessions

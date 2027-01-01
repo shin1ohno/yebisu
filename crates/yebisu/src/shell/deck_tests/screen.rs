@@ -9,7 +9,7 @@ fn a_row_cut_by_the_edge_is_not_seen(cx: &mut TestAppContext) {
     let command = format!("echo {words}");
     assert!(command.len() <= 400, "one row");
     let mut test = connected(cx, "default", &[(3, permission(1, &command))]);
-    test.open();
+    // From the first frame on: what a wider window showed was seen.
     test.cx.simulate_resize(size(px(375.), px(700.)));
     test.open_with(1);
     test.keys("1");
@@ -81,9 +81,8 @@ fn the_next_question_begins_with_its_first_options(cx: &mut TestAppContext) {
     let mut test = connected(cx, "default", &[(3, many)]);
     test.open_with(1);
     test.click("answer-deck-more");
-    let page = |test: &mut Test<'_>| {
-        test.read(|this| this.shell.deck.visit.as_ref().map(|visit| visit.page))
-    };
+    test.pass();
+    let page = |test: &mut Test<'_>| test.read(|this| Some(this.shell.deck.deck.page()));
     assert_eq!(page(&mut test), Some(1));
     test.keys("9");
     assert_eq!(test.read(|this| this.shell.deck.deck.draft().active), 1);
@@ -123,5 +122,102 @@ fn the_suggestion_and_the_second_step_fit_their_places(cx: &mut TestAppContext) 
                 "{part} at {width}x{height}: {part_at:?} in {place_at:?}"
             );
         }
+    }
+}
+
+/// What one press sends stands on the screen in full; else a second step
+/// spells it out. In real text at real widths.
+#[gpui::test]
+fn no_cut_answer_goes_out_with_one_press(cx: &mut TestAppContext) {
+    const DROP: &str = "Migrate the production database to Postgres and then drop the old tables";
+    const KEEP: &str = "Migrate the production database to Postgres and then keep the old tables";
+    let long = with_question(&form(1, 1), |question| {
+        question["asks"][0]["options"][0]["label"] = DROP.into();
+        question["asks"][0]["options"][1]["label"] = KEEP.into();
+    });
+    let mut first = recommend(&long, "answer", "low");
+    first["answers"] = json!([{"options": [0], "text": ""}]);
+    let mut test = connected(cx, "default", &[(3, long)]);
+    test.open_with(1);
+    test.recommend(3, first);
+    test.resize(375., 700.);
+    for key in ["enter", "1", "2"] {
+        test.slowly(key);
+        assert_eq!(test.held(), 0, "{key}");
+        assert!(test.spelled(), "{key}");
+        test.slowly("escape");
+        assert!(!test.spelled());
+    }
+    test.slowly("1 space space space");
+    test.keys("enter");
+    let answer = test.sent(1)[0]["answer"].clone();
+    assert_eq!(answer["answers"][0]["options"], json!([0]));
+}
+
+/// A digit of a button on another page, and the rules of a lasting choice.
+#[gpui::test]
+fn what_is_on_no_button_is_spelled_out(cx: &mut TestAppContext) {
+    let many = with_question(&form(1, 1), |question| {
+        let option = question["asks"][0]["options"][0].clone();
+        let options = (1..=8).map(|number| {
+            let mut option = option.clone();
+            option["label"] = format!("Option {number}").into();
+            option
+        });
+        question["asks"][0]["options"] = options.collect::<Vec<_>>().into();
+    });
+    let lasting = with_card(&permission(2, "npm run build"), |card| {
+        card["choices"][1]["grants"] = json!([
+            "Bash(npm run build:*) in this project",
+            "Bash(git push:*) in this project"
+        ]);
+    });
+    let mut test = connected(cx, "default", &[(3, many), (4, lasting)]);
+    test.open_with(2);
+    test.resize(375., 700.);
+    test.slowly("8");
+    assert!(test.spelled() && test.held() == 0);
+    test.slowly("enter");
+    assert_eq!(test.command(), "npm run build");
+    test.slowly("2");
+    assert!(test.spelled(), "its button cuts the second rule");
+    test.slowly("enter");
+    let written = test.sent(2);
+    assert_eq!(written[0]["answer"]["answers"][0]["options"], json!([7]));
+    assert_eq!(written[1]["answer"]["choice"], "always");
+}
+
+/// Ticks that do not fit the button that sends them.
+#[gpui::test]
+fn a_set_that_does_not_fit_its_button_is_spelled_out(cx: &mut TestAppContext) {
+    let set = with_question(&form(1, 2), |question| {
+        let ask = question["asks"][0].clone();
+        let asks = (1..=4).map(|number| {
+            let mut ask = ask.clone();
+            ask["options"][0]["label"] =
+                format!("Keep the present behaviour of part {number}").into();
+            ask["options"][1]["label"] = format!("Delete part {number} and its stored data").into();
+            ask
+        });
+        question["asks"] = asks.collect::<Vec<_>>().into();
+    });
+    let mut made = recommend(&set, "answer", "low");
+    let tick = |option: usize| json!({"options": [option], "text": ""});
+    made["answers"] = json!([tick(0), tick(0), tick(0), tick(1)]);
+    for (width, height) in [(1366., 1024.), (834., 1194.), (375., 700.)] {
+        let mut test = connected(cx, "default", &[(3, set.clone())]);
+        test.open_with(1);
+        test.recommend(3, made.clone());
+        test.resize(width, height);
+        test.slowly("enter");
+        assert_eq!(test.held(), 0, "{width}");
+        assert!(test.spelled(), "{width}");
+        // All of it is read before Return sends it.
+        for _ in 0..6 {
+            test.keys("space");
+        }
+        test.pass();
+        test.keys("enter");
+        assert_eq!(test.held(), 1, "{width}");
     }
 }

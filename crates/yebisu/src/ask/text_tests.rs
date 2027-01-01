@@ -104,3 +104,30 @@ fn a_space_after_a_backslash_is_written_out() {
     assert_eq!(code("a \\\n  b").marks, 0);
     assert_eq!(code("a\\ b").marks, 0);
 }
+
+/// Text that draws nothing is written out: format signs of a shorthand, and
+/// more variation selectors than a sign has styles.
+#[test]
+fn text_that_draws_nothing_is_written_out() {
+    let prose = |text: &str| clean(text, Kind::Prose);
+    for hidden in [
+        '\u{1bca0}',
+        '\u{1bca1}',
+        '\u{1bca3}',
+        '\u{e0041}',
+        '\u{2061}',
+    ] {
+        let clean = prose(&format!("Run it.{hidden}"));
+        assert_eq!(clean.marks, 1, "{:x}", u32::from(hidden));
+        assert_eq!(clean.text, format!("Run it.<U+{:04X}>", u32::from(hidden)));
+    }
+    assert_eq!(prose("step 1\u{fe0f}\u{fe0f}\u{fe0f} 2").marks, 3);
+    assert_eq!(prose("\u{2764}\u{fe0f}\u{fe0f}").marks, 1);
+    for seen in [
+        "\u{2764}\u{fe0f}",
+        "1\u{fe0f}\u{20e3}",
+        "\u{2764}\u{fe0f}\u{200d}\u{1f525}",
+    ] {
+        assert_eq!(prose(seen).marks, 0, "{seen}");
+    }
+}

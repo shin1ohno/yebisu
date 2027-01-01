@@ -65,7 +65,8 @@ fn words_in_a_set_are_drawn_clean() {
     let mut table = Table::new(&[(7, value.clone())]);
     table.write(Target::Ask(0), "a\u{202e}b");
     table.deck.write_for(Some(Target::Ask(0)));
+    table.look();
     table.press(Press::Text);
-    let shown = ticks(&card(&value), table.deck.draft());
+    let shown = ticks(&card(&value), &table.deck.draft().answers());
     assert!(shown.contains("a<U+202E>b"), "{shown}");
 }

@@ -13,17 +13,19 @@ mod items;
 mod news;
 mod order;
 pub(crate) mod press;
+mod stage;
 mod words;
 
 pub(crate) use draft::{Draft, Target};
 pub(crate) use items::{Content, Flag, Item, Key, Part, title};
 pub(crate) use news::{Elsewhere, Ending, News, Note, Tally};
+pub(crate) use stage::{Part as Said, Sight};
 
 use super::{
     book::Snapshot,
     ledger::{Drawn, NotSent, State},
     model::{Card, Settled},
-    notice::Blocked,
+    notice::{Blocked, Place},
 };
 use crate::core::agents::HostAgents;
 use items::{NO_TIME, differences, question};
@@ -37,8 +39,6 @@ use std::{
 
 /// How long an answer can be undone before it is sent.
 pub(crate) const HOLD: Duration = Duration::from_secs(2);
-/// Return does nothing this long after a recommendation arrived.
-const QUIET: Duration = Duration::from_millis(800);
 
 /// Why nothing can be answered on the card that is still on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,19 +74,11 @@ pub(crate) enum Same {
 pub(crate) struct Front {
     pub(crate) item: Item,
     pub(crate) standing: Standing,
-    /// When it was first painted as it is now.
+    /// Since when it is on the screen, for the record.
     since: Option<Instant>,
-    /// A recommendation came while the card was on the screen.
-    quiet: Option<press::Quiet>,
-    /// The suggestion's own words were painted in full, as they are sent.
-    words_shown: bool,
-}
-
-impl Front {
-    /// The suggestion's own words stand on the screen as they are sent.
-    pub(crate) fn words_shown(&self) -> bool {
-        self.words_shown
-    }
+    /// The owner began to confirm a choice of this card: Return means
+    /// nothing else on it any more, whatever became of that choice.
+    confirms_only: bool,
 }
 
 /// Which edges of a row were on the screen: a row taller than the pane is
@@ -95,6 +87,28 @@ impl Front {
 struct Edges {
     top: bool,
     bottom: bool,
+}
+
+impl Edges {
+    fn whole(&self) -> bool {
+        self.top && self.bottom
+    }
+
+    /// Adds what was in sight to `seen`; true when some of it is new.
+    fn note(seen: &mut [Self], rows: &[(usize, bool, bool)]) -> bool {
+        let mut changed = false;
+        for &(row, top, bottom) in rows {
+            if let Some(edges) = seen.get_mut(row) {
+                let next = Self {
+                    top: edges.top || top,
+                    bottom: edges.bottom || bottom,
+                };
+                changed |= next != *edges;
+                *edges = next;
+            }
+        }
+        changed
+    }
 }
 
 /// How a card was looked at, kept while it waits.
@@ -130,6 +144,8 @@ struct Host {
     sessions: BTreeSet<String>,
     /// What its last discovery said about its agents.
     agents: Option<Arc<HostAgents>>,
+    /// Terminals that wait in spaces the app does not show.
+    hidden: Vec<Place>,
 }
 
 impl Host {
@@ -153,10 +169,20 @@ impl Host {
         !id.is_empty() && cards.any(|card| card.agent_session == id)
     }
 
-    /// Exactly one open Codex card is about this terminal.
+    /// Exactly one open Codex card is about this terminal, and that card is
+    /// about no other one.
     fn is_one_codex_card(&self, blocked: &Blocked) -> bool {
         let cards = self.snapshot.slots.values().filter_map(|slot| slot.card());
-        cards.filter(|card| blocked.is_codex(card)).count() == 1
+        let mut cards = cards.filter(|card| blocked.is_codex(card));
+        let (Some(card), None) = (cards.next(), cards.next()) else {
+            return false;
+        };
+        let all = self.blocked.iter().chain(&self.snapshot.blocked);
+        let places = all
+            .filter(|other| other.is_codex(card))
+            .map(|other| &other.place)
+            .collect::<BTreeSet<_>>();
+        places.len() == 1
     }
 
     fn settled(&self, id: &str) -> Option<&Settled> {
@@ -197,7 +223,8 @@ pub(crate) struct Deck {
     /// Questions seen open, by host and id: for the words of what is decided
     /// elsewhere, and for the terminals they wait in.
     known: BTreeMap<(String, String), Arc<Card>>,
-    dismissed: BTreeSet<Key>,
+    /// What was put away, as it was then: anything else is there again.
+    dismissed: BTreeMap<Key, Item>,
     /// The owner's words that were not sent, or were sent and not taken, by
     /// question: they outlive a change of its text.
     words: BTreeMap<(String, String), BTreeMap<Target, String>>,
@@ -205,6 +232,14 @@ pub(crate) struct Deck {
     drafts: BTreeMap<Key, Draft>,
     /// Answers that ended in the last reading.
     ended: BTreeMap<u64, State>,
+    /// The answers of this visit that are in a ledger.
+    given: BTreeMap<u64, news::Given>,
+    /// The cards of answers that did not count, until they are on the
+    /// screen again.
+    back: BTreeMap<Key, Sent>,
+    /// Since when a question stands answered by another device, by host and
+    /// id, while nobody takes that answer.
+    untaken: BTreeMap<(String, String), Instant>,
     /// The command, host and folder of the card answered last.
     last: Option<(String, String, String)>,
     /// When a terminal was first seen waiting without a card.
@@ -216,6 +251,10 @@ pub(crate) struct Deck {
     record: news::Record,
     draft: Draft,
     armed: Option<press::Armed>,
+    /// Which page of the choices is shown when they do not fit.
+    page: usize,
+    stage: Option<stage::Stage>,
+    generation: u64,
 }
 
 impl Deck {
@@ -241,6 +280,11 @@ impl Deck {
         state.sessions = sessions;
     }
 
+    /// The terminals that wait in spaces of `host` the app does not show.
+    pub(crate) fn elsewhere_blocked(&mut self, host: &str, places: Vec<Place>) {
+        self.hosts.entry(host.to_owned()).or_default().hidden = places;
+    }
+
     /// What the last discovery of `host` said about its agents.
     pub(crate) fn agents(&mut self, host: &str, agents: Option<Arc<HostAgents>>) {
         self.hosts.entry(host.to_owned()).or_default().agents = agents;
@@ -261,7 +305,9 @@ impl Deck {
     pub(crate) fn open(&mut self) {
         self.open = true;
         self.begun = false;
-        self.record.tally = Tally::default();
+        self.given.clear();
+        self.record.visit();
+        self.stage = None;
         self.last = None;
         let items = self.items.values().collect::<Vec<_>>();
         self.order.arrange(&items);
@@ -310,7 +356,7 @@ impl Deck {
     /// The place of the card on the screen, from 1, and how many there are,
     /// those answered in this visit included.
     pub(crate) fn position(&self) -> (usize, usize) {
-        let done = self.record.tally.answered;
+        let done = self.tally().answered;
         let front = self.front.as_ref().map(|front| &front.item.key);
         let mut place = 0;
         let mut count = 0;
@@ -336,7 +382,7 @@ impl Deck {
             held: self.held.len(),
             on_the_way: self.on_the_way(),
             notes: self.record.notes().len(),
-            tally: self.record.tally,
+            tally: self.tally(),
         }
     }
 
@@ -368,7 +414,7 @@ impl Deck {
     /// takes the settled ones out of their host's ledger.
     pub(crate) fn sync(&mut self, now: Instant, now_ms: u64) -> Vec<News> {
         let news = self.settle(now_ms);
-        self.elsewhere(now_ms);
+        self.elsewhere(now, now_ms);
         let mut items = Vec::new();
         for (host, state) in &self.hosts {
             self.questions(host, state, &mut items);
@@ -377,9 +423,8 @@ impl Deck {
         self.notices(now, now_ms, &mut items);
         self.watch_terminals(now, &items);
         self.check_held(&items);
-        items.retain(|item| {
-            !self.dismissed.contains(&item.key) && self.held.iter().all(|h| h.key != item.key)
-        });
+        items
+            .retain(|item| !self.is_dismissed(item) && self.held.iter().all(|h| h.key != item.key));
         for item in &mut items {
             if item.since_ms == NO_TIME {
                 item.since_ms = *self.seen.entry(item.key.clone()).or_insert(now_ms);
@@ -391,7 +436,7 @@ impl Deck {
             .map(|item| (item.key.clone(), item))
             .collect::<BTreeMap<_, _>>();
         let before = std::mem::replace(&mut self.items, items);
-        self.follow(now);
+        self.follow();
         for (key, item) in &mut self.items {
             item.flag = self.flags.get(key).cloned();
         }
@@ -401,6 +446,22 @@ impl Deck {
         self.sort(&before);
         self.forget();
         news
+    }
+
+    /// Dismiss is about one question, not about the place that asks: another
+    /// one there is a card of its own.
+    fn is_dismissed(&self, item: &Item) -> bool {
+        self.dismissed
+            .get(&item.key)
+            .is_some_and(|then| match (&then.content, &item.content) {
+                (Content::Undelivered { .. }, Content::Undelivered { .. }) => true,
+                (then_is, now_is) => then_is == now_is && !self.asked_anew(then, item),
+            })
+    }
+
+    /// The record of a session says that it waits since another moment.
+    fn asked_anew(&self, then: &Item, item: &Item) -> bool {
+        matches!(item.key, Key::Notice { .. }) && then.since_ms != item.since_ms
     }
 
     /// Takes new cards into the order and those that are gone out of it.
@@ -445,7 +506,7 @@ impl Deck {
     /// What the last reading means for the card on the screen: the same
     /// words at another version or on another connection are the same card,
     /// and everything else takes the buttons away.
-    fn follow(&mut self, now: Instant) {
+    fn follow(&mut self) {
         let Some(front) = &mut self.front else {
             return;
         };
@@ -461,8 +522,6 @@ impl Deck {
                 return;
             }
             front.standing = standing;
-            // A press on its way to a choice does not land on Next.
-            front.since = None;
             self.armed = None;
             if standing == Standing::Void(Void::Changed)
                 && let Some(old) = front.item.card()
@@ -478,24 +537,9 @@ impl Deck {
         };
         if front.standing != Standing::Live || front.item.drawn() != item.drawn() {
             front.standing = Standing::Live;
-            front.since = None;
             self.armed = None;
         }
         if front.item.recommendation() != item.recommendation() {
-            // A second one inside that time hides what was there first no
-            // less than the first one did.
-            let first = front.quiet.take().filter(|quiet| now < quiet.until);
-            let before = first.unwrap_or_else(|| press::Quiet {
-                until: now,
-                made: front.item.recommendation().cloned(),
-                draft: self.draft.clone(),
-                words_shown: front.words_shown,
-            });
-            front.quiet = Some(press::Quiet {
-                until: now + QUIET,
-                ..before
-            });
-            front.words_shown = false;
             self.armed = None;
         }
         if front.item != *item {
@@ -522,7 +566,6 @@ impl Deck {
             !read
         });
         for answer in dropped {
-            self.record.tally.answered = self.record.tally.answered.saturating_sub(1);
             self.changed(&answer.drawn, &answer.card, &answer.label);
         }
     }
@@ -543,7 +586,9 @@ impl Deck {
                 let key = question(&drawn.host, there);
                 self.flags.insert(key, flag);
             }
-            None => self.record.note(Ending::Gone, Some(card), label),
+            None => self
+                .record
+                .note(Ending::Gone, &drawn.host, Some(card), label),
         }
     }
 
@@ -562,9 +607,14 @@ impl Deck {
         held.into_iter().map(|held| held.answer).collect()
     }
 
-    /// The app can send nothing any more: the cards come back unanswered.
+    /// The app can send nothing any more: the cards come back unanswered,
+    /// behind the one on the screen.
     pub(crate) fn drop_held(&mut self) {
-        while self.undo() {}
+        let front = self.front.as_ref().map(|front| front.item.key.clone());
+        for held in std::mem::take(&mut self.held).into_iter().rev() {
+            let item = self.bring_back(held);
+            self.order.add(&item, true, front.as_ref());
+        }
     }
 
     /// Takes the newest answer back before it is sent; its card is on the
@@ -575,7 +625,15 @@ impl Deck {
         };
         self.keep_draft();
         self.last = None;
-        self.record.tally.answered = self.record.tally.answered.saturating_sub(1);
+        let item = self.bring_back(held);
+        let front = self.front.as_ref().map(|front| front.item.key.clone());
+        self.order.put_before(&item, front.as_ref());
+        self.show(Some(item.key));
+        true
+    }
+
+    /// The card of a held answer waits again.
+    fn bring_back(&mut self, held: Held) -> Item {
         let Answer {
             card,
             drawn,
@@ -592,11 +650,8 @@ impl Deck {
                 recommendation,
             },
         };
-        let front = self.front.as_ref().map(|front| front.item.key.clone());
-        self.order.put_before(&item, front.as_ref());
-        self.items.insert(item.key.clone(), item);
-        self.show(Some(held.key));
-        true
+        self.items.insert(held.key, item.clone());
+        item
     }
 
     /// The answer `ticket` is in the ledger.
@@ -606,14 +661,18 @@ impl Deck {
             label: answer.label.clone(),
         };
         self.sent.insert(ticket, sent);
+        self.given.insert(ticket, news::Given::default());
     }
 
     /// The answer could not even be recorded: its card comes back.
     pub(crate) fn not_sent(&mut self, answer: &Answer, reason: NotSent) {
-        self.record.tally.answered = self.record.tally.answered.saturating_sub(1);
-        self.flags.insert(
+        self.came_back(
             question(&answer.drawn.host, &answer.card),
             Flag::NotSent(reason),
+            Some(Sent {
+                card: answer.card.clone(),
+                label: answer.label.clone(),
+            }),
         );
     }
 
@@ -628,24 +687,28 @@ impl Deck {
                 || held.iter().any(|held| held.key == *key)
                 || hosts.get(key.host()).is_some_and(|host| !host.read())
         };
-        // What the owner wrote or ticked stays until the answer is taken.
+        // What the owner ticked stays until the answer is taken. The words
+        // stay whatever becomes of the question: only the owner deletes
+        // them, and an answer that took them away (`settle`).
         let sent = |id: &str| self.sent.values().any(|sent| sent.card.id == id);
-        self.words.retain(|(host, id), words| {
-            let held = held.iter().any(|held| held.answer.drawn.id == *id);
-            let host = hosts.get(host);
-            let waits = host.is_some_and(|host| !host.read() || host.open(id).is_some());
-            !words.is_empty() && (held || waits || sent(id))
-        });
+        self.words.retain(|_, words| !words.is_empty());
         self.drafts.retain(|key, _| match key {
             Key::Question { id, .. } => kept(key) || sent(id),
             _ => false,
         });
+        // An answer that did not count, and a question that is gone before
+        // its card was there again: no card will tell.
+        let gone = self.back.extract_if(.., |key, _| !kept(key));
+        for (key, sent) in gone.collect::<Vec<_>>() {
+            self.record
+                .note(Ending::Gone, key.host(), Some(&sent.card), &sent.label);
+        }
         self.flags.retain(|key, _| kept(key));
         self.viewed.retain(|key, _| kept(key));
         self.seen.retain(|key, _| kept(key));
         let waiting = &self.waiting;
         self.dismissed
-            .retain(|key| match (key, hosts.get(key.host())) {
+            .retain(|key, _| match (key, hosts.get(key.host())) {
                 (Key::Notice { .. }, _) => waiting.contains_key(key),
                 (Key::Undelivered { ticket, .. }, Some(host)) => host
                     .snapshot
@@ -683,17 +746,19 @@ impl Deck {
 
     fn show(&mut self, key: Option<Key>) {
         self.armed = None;
+        self.page = 0;
         let kept = key.as_ref().and_then(|key| self.drafts.remove(key));
         self.draft = kept.unwrap_or_default();
         self.front = key.and_then(|key| self.items.get(&key)).map(|item| Front {
             item: item.clone(),
             standing: Standing::Live,
             since: None,
-            quiet: None,
-            words_shown: false,
+            confirms_only: false,
         });
         if let Some(front) = &self.front {
             self.begun = true;
+            // Its flag says what became of the answer.
+            self.back.remove(&front.item.key);
             self.draft.suggest(&front.item);
         }
     }
@@ -709,42 +774,21 @@ impl Deck {
         }
     }
 
-    /// The suggestion's own words were painted; `full` when all of them
-    /// were. True when that changes what a press does.
-    pub(crate) fn words_painted(&mut self, full: bool) -> bool {
-        self.front
-            .as_mut()
-            .is_some_and(|front| std::mem::replace(&mut front.words_shown, full) != full)
-    }
-
-    /// The buttons stand elsewhere than in the last frame: they have a first
-    /// moment again.
-    pub(crate) fn moved(&mut self, now: Instant) {
-        if let Some(front) = &mut self.front
-            && front.since.is_some()
-        {
-            front.since = Some(now);
-        }
-    }
-
-    /// Adds the time the card was on the screen to what it had before.
     fn leave(&mut self, now: Instant) {
         self.keep_draft();
         self.armed = None;
-        if let Some(front) = &mut self.front
-            && let Some(since) = front.since.take()
-        {
-            let viewed = self.viewed.entry(front.item.key.clone()).or_default();
-            viewed.before += now.saturating_duration_since(since);
-        }
+        self.pause(now);
     }
 
     /// Goes on from a card that takes no answer any more, or from the end
     /// to what arrived since. Nothing happens in the card's first moment.
     pub(crate) fn next(&mut self, now: Instant) {
         if let Some(front) = &self.front
-            && (!matches!(front.standing, Standing::Void(_)) || self.too_soon(now))
+            && !matches!(front.standing, Standing::Void(_))
         {
+            return;
+        }
+        if self.ready(now).is_none() {
             return;
         }
         self.leave(now);
@@ -764,17 +808,16 @@ impl Deck {
     }
 
     /// Takes a card that needs no answer off the deck: a notice, an
-    /// undelivered answer or an unreadable slot, until it changes.
+    /// undelivered answer or an unreadable slot, as long as it is the same.
     pub(crate) fn dismiss(&mut self, now: Instant) {
-        let Some(key) = self.front.as_ref().map(|front| front.item.key.clone()) else {
+        let Some(item) = self.current().cloned() else {
             return;
         };
-        // Nobody has seen it yet: a double tap does not put it away.
-        if matches!(key, Key::Question { .. }) || self.too_soon(now) {
+        if matches!(item.key, Key::Question { .. }) || self.ready(now).is_none() {
             return;
         }
-        self.dismissed.insert(key.clone());
-        self.items.remove(&key);
+        self.items.remove(&item.key);
+        self.dismissed.insert(item.key.clone(), item);
         self.leave(now);
         self.advance();
     }
@@ -783,7 +826,6 @@ impl Deck {
     /// undone, and its place goes to the next one.
     fn hold(&mut self, answer: Answer, now: Instant) {
         let key = question(&answer.drawn.host, &answer.card);
-        self.record.tally.answered += 1;
         let card = &answer.card;
         self.last = Some((
             card.question.command.clone(),
@@ -798,67 +840,6 @@ impl Deck {
             at: now,
         });
         self.advance();
-    }
-
-    /// The deck was painted at `now` with these rows of the card in sight:
-    /// each with whether its top and its bottom edge were. True when that
-    /// changes what a press needs.
-    pub(crate) fn painted(
-        &mut self,
-        now: Instant,
-        rows: impl IntoIterator<Item = (usize, bool, bool)>,
-    ) -> bool {
-        let Some(front) = &mut self.front else {
-            return false;
-        };
-        front.since.get_or_insert(now);
-        let Some(card) = front.item.card() else {
-            return false;
-        };
-        let count = card.evidence.rows.len();
-        let viewed = self.viewed.entry(front.item.key.clone()).or_default();
-        viewed.seen.resize(count, Edges::default());
-        let mut changed = false;
-        for (row, top, bottom) in rows {
-            if let Some(edges) = viewed.seen.get_mut(row) {
-                let next = Edges {
-                    top: edges.top || top,
-                    bottom: edges.bottom || bottom,
-                };
-                changed |= next != *edges;
-                *edges = next;
-            }
-        }
-        changed
-    }
-
-    /// Lines of the card on the screen that an approval is about and that
-    /// were never in sight, of how many.
-    pub(crate) fn unseen(&self) -> (usize, usize) {
-        let Some(card) = self.current().and_then(Item::card) else {
-            return (0, 0);
-        };
-        let seen = self
-            .current()
-            .and_then(|item| self.viewed.get(&item.key))
-            .map(|viewed| {
-                let whole = |edges: &Edges| edges.top && edges.bottom;
-                viewed.seen.iter().map(whole).collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        (card.evidence.unseen(&seen), card.evidence.unseen(&[]))
-    }
-
-    /// How long the card on the screen has been looked at, in all.
-    fn looked_at(&self, now: Instant) -> Duration {
-        let Some(front) = &self.front else {
-            return Duration::ZERO;
-        };
-        let before = self.viewed.get(&front.item.key).map(|viewed| viewed.before);
-        let since = front
-            .since
-            .map(|since| now.saturating_duration_since(since));
-        before.unwrap_or_default() + since.unwrap_or_default()
     }
 
     /// What the card answered last shares with this one, when both ask for

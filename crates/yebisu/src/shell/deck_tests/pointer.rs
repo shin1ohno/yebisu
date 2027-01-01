@@ -99,18 +99,8 @@ fn the_gaps_between_the_buttons_press_nothing(cx: &mut TestAppContext) {
     };
     let gap = point(above.center().x, (above.bottom() + below.top()) / 2.);
     assert!(!above.contains(&gap) && !below.contains(&gap));
-    let touch = |test: &mut Test<'_>, phase, at| {
-        test.cx.simulate_event(gpui::TouchEvent {
-            id: gpui::TouchId(7),
-            phase,
-            position: at,
-            predicted_position: None,
-            force: None,
-        });
-        test.cx.run_until_parked();
-    };
-    touch(&mut test, Started, gap);
-    touch(&mut test, Ended, above.center());
+    test.finger(Started, gap);
+    test.finger(Ended, above.center());
     test.untouched("npm test");
     assert!(
         test.read(|this| this.shell.deck.deck.armed(Instant::now()).is_none()),
@@ -167,8 +157,15 @@ fn a_note_moves_no_button(cx: &mut TestAppContext) {
         if width > 400. {
             continue;
         }
-        // OK is about the one that is shown.
-        test.click("answer-deck-notes-clear");
+        // OK is about the one that is shown: a double tap puts away one.
+        let at = test.center("answer-deck-notes-clear");
+        for _ in 0..2 {
+            test.finger(Started, at);
+            test.finger(Ended, at);
+        }
+        let left = test.read(|this| this.shell.deck.deck.record().notes().len());
+        assert_eq!(left, 1);
+        test.pass();
         assert!(!test.drawn("answer-deck-notes-more"));
         assert!(test.drawn("answer-deck-notes"));
         test.click("answer-deck-notes-clear");

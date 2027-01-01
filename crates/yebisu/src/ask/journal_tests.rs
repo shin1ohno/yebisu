@@ -69,9 +69,9 @@ fn the_next_start_finds_the_answers_without_an_end() {
         for number in 1..=3 {
             assert!(journal.commit(answer(&mark(number), &drawn(number), "stop", 77)));
         }
-        journal.record(outcome(&mark(1), State::Received, None, 78));
+        journal.record(outcome(&mark(1), State::Received, None, false, 78));
         journal.record(json!({"kind": "card", "repeat": "npm", "at_ms": 79}));
-        assert!(journal.commit(outcome(&mark(3), State::Changed, None, 80)));
+        assert!(journal.commit(outcome(&mark(3), State::Changed, None, false, 80)));
     }
     // A line that was cut by a crash does not hide the others.
     let mut file = std::fs::OpenOptions::new()

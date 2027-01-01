@@ -11,14 +11,14 @@ use std::{
     },
 };
 
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("yebisu-deck-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     path
 }
 
 /// The app starts with the record in `root`.
-fn recorded<'a>(cx: &'a mut TestAppContext, host: &Host, root: &Path) -> Test<'a> {
+pub(super) fn recorded<'a>(cx: &'a mut TestAppContext, host: &Host, root: &Path) -> Test<'a> {
     let root = root.to_owned();
     start(cx, "default", host.clone(), |this| {
         this.shell.deck.journal = Some(Journal::start(Some(root)));
@@ -26,7 +26,7 @@ fn recorded<'a>(cx: &'a mut TestAppContext, host: &Host, root: &Path) -> Test<'a
 }
 
 /// The app is gone without a chance to do anything.
-fn killed(test: Test<'_>) {
+pub(super) fn killed(test: Test<'_>) {
     let Test { view, cx, .. } = test;
     view.update(cx, |this, _| {
         this.shell.deck = AnswerDeckState::default();
@@ -81,7 +81,7 @@ fn an_answer_with_an_end_is_over_after_a_restart(cx: &mut TestAppContext) {
     let own = test.sent(1)[0]["answer_id"].clone();
     test.slot(3, settled(1, "applied", own.as_str()));
     test.wait("the end", |this| {
-        this.shell.deck.deck.record().tally.delivered == 1
+        this.shell.deck.deck.tally().delivered == 1
     });
     // One that goes out because the deck closes has its time as well.
     test.pass();
@@ -89,7 +89,7 @@ fn an_answer_with_an_end_is_over_after_a_restart(cx: &mut TestAppContext) {
     let second = test.wait_written(2)[1]["answer_id"].clone();
     test.slot(4, settled(2, "received", second.as_str()));
     test.wait("the receipt", |this| {
-        this.shell.deck.deck.record().tally.delivered == 2
+        this.shell.deck.deck.tally().delivered == 2
     });
     killed(test);
     let written = lines(&root);
@@ -116,7 +116,7 @@ fn an_answer_with_an_end_is_over_after_a_restart(cx: &mut TestAppContext) {
     test.open_with(1);
     assert_eq!(test.written().len(), 2, "nothing was fenced");
     assert_eq!(
-        test.read(|this| this.shell.deck.deck.record().tally.delivered),
+        test.read(|this| this.shell.deck.deck.tally().delivered),
         0,
         "it was counted in the night before"
     );
@@ -134,6 +134,7 @@ fn take_back_brings_the_question_again(cx: &mut TestAppContext) {
     test.wait("the unconfirmed answer", |this| {
         this.answer_deck_waiting() == 1
     });
+    test.pass();
     test.click("answer-deck-show-new");
     test.pass();
     test.click("answer-deck-take-back");
@@ -154,7 +155,7 @@ fn take_back_brings_the_question_again(cx: &mut TestAppContext) {
     assert_eq!(test.sent(3)[2]["answer"]["choice"], "stop");
 }
 
-fn blocked(address: &str) -> CoreStatus {
+pub(super) fn blocked(address: &str) -> CoreStatus {
     let status = json!({"app": "claude", "state": "blocked", "kind": "auth", "msg": "Sign in",
         "title": "claude"});
     let status = serde_json::from_value(status).unwrap_or_else(|e| panic!("{e}"));
@@ -263,7 +264,7 @@ fn no_key_reaches_the_terminal_that_was_shown_before(cx: &mut TestAppContext) {
         this.terminal.core_test_backend = Some(backend);
     });
     test.host.doc().hold_sets();
-    test.keys("t 1 l s enter");
+    test.keys("cmd-o 1 l s enter");
     test.wait("a poll", |_| true);
     test.keys("2 y");
     assert!(test.read(|this| this.answer_deck_open()), "it says so");

@@ -604,8 +604,11 @@ pub(crate) fn recommendation(value: &Value) -> Result<Option<Recommendation>> {
     if wide(&headline) > HEADLINE {
         return Err(Refusal::Large("headline"));
     }
-    let text = string(map, "text", MAX_NAME)?.trim();
-    if wide(text) > TEXT {
+    // One line, as the helper writes it: a line break could push the
+    // beginning out of the text field.
+    let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = one_line(string(map, "text", MAX_NAME)?);
+    if wide(&text) > TEXT {
         return Err(Refusal::Large("text"));
     }
     let answers = list(map, "answers", MAX_ASKS)?
@@ -619,7 +622,7 @@ pub(crate) fn recommendation(value: &Value) -> Result<Option<Recommendation>> {
                 .ok_or(Refusal::Field("options"))?;
             Ok(Given {
                 options,
-                text: string(entry, "text", MAX_TEXT)?.to_owned(),
+                text: one_line(string(entry, "text", MAX_TEXT)?),
             })
         })
         .collect::<Result<_>>()?;
@@ -639,8 +642,8 @@ pub(crate) fn recommendation(value: &Value) -> Result<Option<Recommendation>> {
         digest: hex(map, "digest", 64)?,
         choice: string(map, "choice", 128)?.to_owned(),
         answers,
-        text: text.to_owned(),
-        text_shown: cleaner.text(text, Kind::Prose),
+        text_shown: cleaner.text(&text, Kind::Prose),
+        text,
         headline,
         reason: cleaner.text(string(map, "reason", MAX_TEXT)?, Kind::Prose),
         checked: cleaner.lines(list(map, "checked", MAX_ITEMS)?, "checked")?,

@@ -311,7 +311,9 @@ impl Smoke {
 
     pub(crate) fn try_core_command(&mut self, command: Command) -> crate::Result<()> {
         self.input_transition(|this| {
-            if this.input_modal() || this.new_space_open() || this.terminal.reconnect.suspended {
+            // The answer deck stays above the terminal it opens.
+            let modal = this.input_modal() && !this.deck_is_leaving();
+            if modal || this.new_space_open() || this.terminal.reconnect.suspended {
                 return Err(crate::Error::Ssh("Herdr 2 command unavailable".into()));
             }
             let core = this

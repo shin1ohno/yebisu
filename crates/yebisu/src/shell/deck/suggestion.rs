@@ -6,15 +6,21 @@ use crate::{
     app::Smoke,
     ask::{
         deck::{
-            Content, Item,
-            press::{label, own_words, recommended},
+            Content, Item, Said,
+            press::{label, own_words, recommended, shown_words},
         },
         model::Risk,
     },
     qa_ax::ids,
     shell::style::{color, metric, radius, weight},
 };
-use gpui::{AnyElement, Context, canvas, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Bounds, ContentMask, Context, SharedString, TextAlign, canvas, div, fill, point,
+    prelude::*, px, rgb, size as size_of,
+};
+
+/// Lines of the suggested answer where there is room for them.
+const ANSWER_LINES: usize = 3;
 
 impl Smoke {
     /// The recommendation's own box; its place stays when there is none.
@@ -54,17 +60,37 @@ impl Smoke {
             || words::text("answer-deck-suggests-nothing"),
             |reply| words::with("answer-deck-suggests", "answer", &label(card, reply)),
         );
-        let own = reply.as_ref().and_then(own_words).map(|own| {
-            let shown = crate::ask::text::clean(own, crate::ask::text::Kind::Prose).text;
+        // An answer in words stands in the line above already.
+        let own = reply.as_ref().filter(|reply| reply.text.is_some());
+        let own = own.and_then(own_words).map(|own| {
+            let shown = shown_words(own);
             (shown == own, shown)
         });
+        // Hidden characters in it are drawn as what they are, and then it is
+        // not what would be sent.
+        let as_sent = reply.as_ref().is_some_and(|reply| {
+            let words = own_words(reply);
+            words.is_none_or(|words| shown_words(words) == words)
+        });
+        let lines = if short { 1 } else { ANSWER_LINES };
+        let said = as_sent.then(|| self.deck_said(Said::Suggestion, &answer, lines, cx));
         let answer = div()
+            .id("answer-deck-suggestion")
+            .debug_selector(|| "answer-deck-suggestion".into())
+            .relative()
             .flex_1()
             .min_w_0()
-            .truncate()
             .font_weight(weight::SEMIBOLD)
             .text_color(rgb(color::ACCENT))
-            .child(answer);
+            .map(|line| {
+                if short {
+                    line.truncate()
+                } else {
+                    line.line_clamp(lines).text_ellipsis()
+                }
+            })
+            .child(answer)
+            .children(said);
         let risk = div()
             .flex_none()
             .text_color(rgb(if high { color::YELLOW } else { color::MUTED }))
@@ -95,22 +121,18 @@ impl Smoke {
             .child(headline)
             .when(!short, |area| {
                 area.children(own.map(|(as_sent, shown)| {
+                    let words = format!("“{shown}”");
+                    let over = as_sent.then(|| self.deck_said(Said::Words, &words, usize::MAX, cx));
                     div()
                         .id("answer-deck-drafted")
                         .debug_selector(|| "answer-deck-drafted".into())
                         .relative()
                         .flex_none()
                         .text_color(rgb(color::TEXT))
-                        .child(format!("“{shown}”"))
-                        .child(self.watch_deck_words(as_sent, cx))
+                        .child(words)
+                        .children(over)
                 }))
-                .child(
-                    div()
-                        .line_clamp(3)
-                        .text_ellipsis()
-                        .text_color(rgb(color::MUTED))
-                        .child(made.reason.clone()),
-                )
+                .child(reason(made.reason.clone()))
             })
             .child(self.deck_tap(Tap::Reason, cx))
             .children(crate::qa_ax::mark(
@@ -119,29 +141,70 @@ impl Smoke {
             ))
             .into_any_element()
     }
-
-    /// Tells the deck whether the suggestion's own words were painted in
-    /// full: only then does one press send them. `as_sent` when they are
-    /// drawn as they are.
-    fn watch_deck_words(&self, as_sent: bool, cx: &mut Context<Self>) -> AnyElement {
-        let entity = cx.entity();
-        canvas(
-            |_, _, _| (),
-            move |bounds, (), window, cx| {
-                let seen = window.content_mask().bounds.intersect(&bounds);
-                let slack = px(1.);
-                let full = as_sent
-                    && seen.size.height >= bounds.size.height - slack
-                    && seen.size.width >= bounds.size.width - slack;
-                entity.update(cx, |this, cx| {
-                    if this.shell.deck.deck.words_painted(full) {
-                        cx.defer_in(window, |_, _, cx| cx.notify());
-                    }
-                });
-            },
-        )
-        .absolute()
-        .inset_0()
-        .into_any_element()
-    }
 }
+
+/// Of `needed` lines those that `room` has whole, and whether some are cut.
+fn whole_lines(needed: usize, room: f32, height: f32) -> (usize, bool) {
+    let fit = (room / height).floor() as usize;
+    (needed.min(fit), needed > fit)
+}
+
+/// The reason in what is left of the box, in whole lines. One that is cut
+/// ends with "more": the whole box opens it in full.
+fn reason(text: String) -> AnyElement {
+    let text = SharedString::from(text);
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let height = window.line_height();
+            let shape = |text: SharedString, ink: u32, wrap| {
+                let mut run = style.to_run(text.len());
+                run.color = rgb(ink).into();
+                let system = window.text_system();
+                system.shape_text(text, size, &[run], wrap, None)
+            };
+            let wrap = Some(bounds.size.width);
+            let Ok(lines) = shape(text.clone(), color::MUTED, wrap) else {
+                return;
+            };
+            let Ok(more) = shape(words::text("answer-deck-more").into(), color::ACCENT, None)
+            else {
+                return;
+            };
+            let needed = lines.iter().map(|line| line.wrap_boundaries().len() + 1);
+            let room = f32::from(bounds.size.height);
+            let (shown, cut) = whole_lines(needed.sum(), room, f32::from(height));
+            let seen = Bounds::new(
+                bounds.origin,
+                size_of(bounds.size.width, height * shown as f32),
+            );
+            let mask = Some(ContentMask { bounds: seen });
+            window.with_content_mask(mask, |window| {
+                let mut at = bounds.origin;
+                for line in &lines {
+                    let _ = line.paint(at, height, TextAlign::Left, None, window, cx);
+                    at.y += height * (line.wrap_boundaries().len() + 1) as f32;
+                }
+                let Some(more) = more.first().filter(|_| cut) else {
+                    return;
+                };
+                let width = more.width() + px(metric::INLINE_GAP);
+                let end = seen.bottom_right() - point(width, height);
+                let under = Bounds::new(end, size_of(width, height));
+                window.paint_quad(fill(under, rgb(color::BACKGROUND)));
+                let at = end + point(px(metric::INLINE_GAP), px(0.));
+                let _ = more.paint(at, height, TextAlign::Left, None, window, cx);
+            });
+        },
+    )
+    .flex_1()
+    .min_h_0()
+    .w_full()
+    .into_any_element()
+}
+
+#[cfg(test)]
+#[path = "suggestion_tests.rs"]
+mod tests;

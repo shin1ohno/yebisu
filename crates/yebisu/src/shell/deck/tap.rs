@@ -1,14 +1,18 @@
-//! Presses on the deck. GPUI delivers a tap's down and up together when the
-//! finger lifts, so a plain click would answer a card that came under a
-//! resting finger. The deck's buttons claim the touch when it starts and keep
-//! what was on the screen at that moment; lifting counts only on the same
-//! button of the same card. A pointer's button does the same.
+//! Presses on the deck. The deck's buttons claim a touch when it starts and
+//! keep what was on the screen at that moment; lifting counts only on the
+//! same button and in the same generation (`ask/deck/stage.rs`). A mouse
+//! button does the same. A touch that no button claimed is none of them when
+//! it ends (`sequence.rs`).
 //!
 //! Everything in the decision area claims its touches, the space between the
 //! buttons too: a finger that rests there presses nothing when it lifts.
 use crate::{
     app::Smoke,
-    ask::deck::{Key, Note, press::Press},
+    ask::deck::{
+        Note,
+        press::{Ignored, Press},
+    },
+    ask::{journal, now_ms},
 };
 use gpui::{
     AnyElement, Context, DispatchPhase, HitboxBehavior, IntoElement as _, MouseButton,
@@ -37,6 +41,8 @@ pub(super) enum Tap {
     Press(Press),
     Reply,
     LeaveField,
+    /// Closes the deck; the one press that needs no pause.
+    Close,
     Terminal,
     Dismiss,
     TakeBack,
@@ -96,7 +102,9 @@ impl Smoke {
                         window.prevent_default();
                         cx.stop_propagation();
                         let _ = for_click.update(cx, |this, cx| {
-                            this.deck_down(click_tap.clone(), cx);
+                            if !this.shell.deck.sequence.is_touch() {
+                                this.deck_down(click_tap.clone(), cx);
+                            }
                         });
                     }
                 });
@@ -116,62 +124,28 @@ impl Smoke {
         .into_any_element()
     }
 
-    /// Under the whole deck: a press that begins anywhere ends the one
-    /// before it, so no lifted finger finds an old one.
-    pub(super) fn forget_deck_down(&self, cx: &mut Context<Self>) -> AnyElement {
-        let owner = cx.entity().downgrade();
-        canvas(
-            |_, _, _| (),
-            move |_, (), window, _| {
-                let for_click = owner.clone();
-                window.on_mouse_event(move |event: &TouchDragEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && event.phase == TouchPhase::Started {
-                        let _ = owner.update(cx, |this, _| this.clear_deck_down());
-                    }
-                });
-                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture {
-                        let _ = for_click.update(cx, |this, _| this.clear_deck_down());
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_0()
-        .into_any_element()
-    }
-
-    fn clear_deck_down(&mut self) {
-        if let Some(visit) = &mut self.shell.deck.visit {
-            visit.down = None;
-        }
-    }
-
     pub(super) fn deck_down(&mut self, tap: Tap, cx: &mut Context<Self>) {
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         self.note_deck_down("touch", &super::qa::tapped(&tap));
-        if self.deck_is_leaving() {
+        if self.deck_is_leaving() && tap != Tap::Close {
             return;
         }
         self.take_deck_words(cx);
+        let now = Instant::now();
         let deck = &self.shell.deck.deck;
-        // What puts a card away or takes an answer back is a press on that
-        // card too: not in the moment it appears.
-        if matches!(tap, Tap::Dismiss | Tap::TakeBack) && deck.too_soon(Instant::now()) {
-            return;
-        }
-        let key = deck.current().map(|item| item.key.clone());
+        let generation = deck.ready(now);
         let down = match &tap {
-            Tap::Press(press) => Some(deck.down(press.clone(), Instant::now())),
-            _ => None,
+            Tap::Press(press) => deck.down(press.clone(), now).map(Some),
+            Tap::Close => Ok(None),
+            _ if generation.is_none() => Err(Ignored::TooSoon),
+            _ => Ok(None),
         };
         let down = match down {
-            Some(Err(ignored)) => return self.ignore_deck_press(ignored, cx),
-            Some(Ok(down)) => Some(down),
-            None => None,
+            Err(ignored) => return self.ignore_deck_press(ignored, cx),
+            Ok(down) => down,
         };
         if let Some(visit) = &mut self.shell.deck.visit {
-            visit.down = Some((tap, down, key));
+            visit.down = Some((tap, down, generation));
             cx.notify();
         }
     }
@@ -188,7 +162,7 @@ impl Smoke {
         let Some(visit) = &mut self.shell.deck.visit else {
             return;
         };
-        let Some((went, down, key)) = visit.down.take() else {
+        let Some((went, down, generation)) = visit.down.take() else {
             return;
         };
         cx.notify();
@@ -198,9 +172,9 @@ impl Smoke {
         if let Some(down) = down {
             return self.release_deck_press(&down, false, window, cx);
         }
-        // Another card came under the finger: its button was not pressed.
-        let now: Option<&Key> = self.shell.deck.deck.current().map(|item| &item.key);
-        if now != key.as_ref() {
+        // Something else came under the finger: its button was not pressed.
+        let now = self.shell.deck.deck.ready(Instant::now());
+        if now != generation && *tap != Tap::Close {
             return;
         }
         self.do_deck_tap(tap, window, cx);
@@ -209,7 +183,10 @@ impl Smoke {
     fn do_deck_tap(&mut self, tap: &Tap, window: &mut Window, cx: &mut Context<Self>) {
         match tap {
             Tap::Press(_) | Tap::Nowhere => {}
-            Tap::Reply => self.open_deck_field(window, cx),
+            Tap::Close => self.close_answer_deck(window, cx),
+            Tap::Reply => {
+                self.open_deck_field(window, cx);
+            }
             Tap::LeaveField => self.close_deck_field(window, cx),
             Tap::Terminal => self.open_deck_terminal(window, cx),
             Tap::Dismiss => self.dismiss_deck_card(cx),
@@ -221,17 +198,17 @@ impl Smoke {
             Tap::ShowAsk(ask) => {
                 self.take_deck_words(cx);
                 self.shell.deck.deck.show_ask(*ask);
-                self.shown_other_choices(0);
             }
-            Tap::MoreChoices => {
-                let page = self.shell.deck.visit.as_ref().map_or(0, |visit| visit.page);
-                self.shown_other_choices(page + 1);
-            }
+            Tap::MoreChoices => self.shell.deck.deck.turn_page(),
             Tap::Reason => self.read_beside(Aside::Reason),
             Tap::Gaps => self.read_beside(Aside::Gaps),
             Tap::Alerts => self.read_beside(Aside::Alerts),
             Tap::NoteRead(note) => {
-                self.shell.deck.deck.record_mut().note_read(note);
+                let read = self.shell.deck.deck.record_mut().note_read(note);
+                if let Some(answer_id) = read {
+                    let line = journal::told(&answer_id, now_ms());
+                    self.deck_journal().record(line);
+                }
             }
         }
         self.sync_deck_field(window, cx);
@@ -242,12 +219,6 @@ impl Smoke {
     fn read_beside(&mut self, aside: Aside) {
         if let Some(visit) = &mut self.shell.deck.visit {
             visit.aside = Some(aside).filter(|aside| visit.aside != Some(*aside));
-        }
-    }
-
-    pub(super) fn shown_other_choices(&mut self, page: usize) {
-        if let Some(visit) = &mut self.shell.deck.visit {
-            visit.page = page;
         }
     }
 

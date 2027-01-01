@@ -5,7 +5,11 @@ use super::{tap::Aside, view::Class, words};
 use crate::{
     app::Smoke,
     ask::{
-        deck::{Content, Flag, Item, Same, title},
+        deck::{
+            Content, Flag, Item, Same,
+            press::{own_words, recommended, shown_words},
+            title,
+        },
         ledger::State,
         model::{Card, Change},
         now_ms,
@@ -17,10 +21,7 @@ use crate::{
         text_size::TextPoints as _,
     },
 };
-use gpui::{
-    AnyElement, Context, FontWeight, Hsla, ListState, SharedString, Window, canvas, div, list,
-    prelude::*, px, rgb,
-};
+use gpui::{AnyElement, Context, FontWeight, Hsla, SharedString, div, list, prelude::*, px, rgb};
 use std::time::Instant;
 
 const CODE_SIZE: f32 = 14.;
@@ -38,15 +39,29 @@ impl Smoke {
         let Some(visit) = &mut self.shell.deck.visit else {
             return;
         };
-        let (of, count) = match item.map(|item| (&item.key, &item.content)) {
-            Some((key, Content::Question { card, .. })) => {
-                (Some(key.clone()), card.evidence.rows.len())
+        let card = item.and_then(|item| match &item.content {
+            Content::Question { card, .. } => Some((item.key.clone(), card.evidence.rows.len())),
+            _ => None,
+        });
+        let armed = self.shell.deck.deck.armed(Instant::now());
+        let spelled = armed.map_or(0, |armed| armed.rows().len());
+        let of = card.as_ref().map(|(key, _)| (key.clone(), spelled > 0));
+        if visit.rows_of == of {
+            return;
+        }
+        let back = match (&visit.rows_of, &of) {
+            (Some((was, true)), Some((is, false))) if was == is => visit.card_top.take(),
+            (Some((was, false)), Some((is, true))) if was == is => {
+                visit.card_top = Some(visit.rows.logical_scroll_top());
+                None
             }
-            _ => (None, 0),
+            _ => None,
         };
-        if visit.rows_of != of {
-            visit.rows_of = of;
-            visit.rows.reset(count);
+        visit.rows_of = of;
+        let count = card.map_or(0, |(_, count)| count);
+        visit.rows.reset(if spelled > 0 { spelled } else { count });
+        if let Some(top) = back {
+            visit.rows.scroll_to(top);
         }
     }
 
@@ -57,7 +72,12 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let aside = self.shell.deck.visit.as_ref().and_then(|visit| visit.aside);
+        let spelled = self.shell.deck.deck.armed(Instant::now());
+        let spelled = spelled.map(|armed| armed.rows().to_vec());
         let body = match (&item.content, item.recommendation()) {
+            _ if spelled.as_ref().is_some_and(|rows| !rows.is_empty()) => {
+                self.deck_spelled(spelled.unwrap_or_default())
+            }
             _ if aside == Some(Aside::Gaps) => {
                 message(words::text("answer-deck-gaps-title"), self.deck_gaps())
             }
@@ -65,7 +85,7 @@ impl Smoke {
                 words::text("answer-deck-alerts-title"),
                 super::decision::alerts(card),
             ),
-            (Content::Question { .. }, Some(made)) if aside == Some(Aside::Reason) => {
+            (Content::Question { card, .. }, Some(made)) if aside == Some(Aside::Reason) => {
                 let checked = made.checked.iter().map(|line| format!("• {line}"));
                 let look = made.look.iter().map(|look| {
                     let place = if look.path.is_empty() {
@@ -75,7 +95,12 @@ impl Smoke {
                     };
                     format!("→ {place}  {}", look.why)
                 });
-                let own = (!made.text_shown.is_empty()).then(|| format!("“{}”", made.text_shown));
+                // What would go out as the owner's words comes first.
+                let reply = recommended(card, made);
+                let own = reply.as_ref().and_then(own_words).map(shown_words);
+                let own = own.or_else(|| Some(made.text_shown.clone()));
+                let own = own.filter(|own| !own.is_empty());
+                let own = own.map(|own| format!("“{own}”"));
                 let lines = own.into_iter().chain([made.reason.clone()]);
                 let lines = lines.chain(checked).chain(look);
                 message(words::text("answer-deck-reason"), lines.collect())
@@ -106,8 +131,45 @@ impl Smoke {
             }))
             .children(item.flag.as_ref().map(flag_strip))
             .child(body)
-            .child(self.watch_deck_paint(cx))
             .children(crate::qa_ax::mark(ids::DECK_EVIDENCE, "Evidence"))
+            .into_any_element()
+    }
+
+    /// The second step of an answer that no button spells out: all of it, and
+    /// it is sent only after all of it was in sight.
+    fn deck_spelled(&self, rows: Vec<Row>) -> AnyElement {
+        let Some(visit) = &self.shell.deck.visit else {
+            return div().into_any_element();
+        };
+        let mono = SharedString::from(self.terminal.font.family.clone());
+        div()
+            .id("answer-deck-spelled")
+            .debug_selector(|| "answer-deck-spelled".into())
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(metric::SIDE))
+                    .py(px(metric::INSET))
+                    .text_points(TITLE_SIZE)
+                    .font_weight(weight::SEMIBOLD)
+                    .text_color(rgb(color::YELLOW))
+                    .child(words::text("answer-deck-spelled")),
+            )
+            .child(
+                list(visit.rows.clone(), move |index, _, _| {
+                    match rows.get(index) {
+                        Some(row) => draw_row(row, None, &mono),
+                        None => div().into_any_element(),
+                    }
+                })
+                .flex_1()
+                .min_h_0()
+                .w_full(),
+            )
             .into_any_element()
     }
 
@@ -294,55 +356,6 @@ impl Smoke {
                 .into_any_element(),
         )
     }
-
-    /// Tells the deck, once the frame is painted, that it was and which rows
-    /// were in sight.
-    fn watch_deck_paint(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let entity = cx.entity();
-        canvas(
-            |_, _, _| (),
-            move |_, (), window, cx| {
-                entity.update(cx, |this, cx| {
-                    if this.note_deck_paint(window) {
-                        // Asked for inside a draw, it would be lost.
-                        cx.defer_in(window, |_, _, cx| cx.notify());
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_0()
-    }
-
-    fn note_deck_paint(&mut self, _: &Window) -> bool {
-        let Some(visit) = &self.shell.deck.visit else {
-            return false;
-        };
-        let rows = if visit.aside.is_some() {
-            Vec::new()
-        } else {
-            rows_in_sight(&visit.rows, visit.rows.item_count())
-        };
-        self.shell.deck.deck.painted(Instant::now(), rows)
-    }
-}
-
-/// The rows of `list` whose top or bottom edge is in its viewport.
-fn rows_in_sight(list: &ListState, count: usize) -> Vec<(usize, bool, bool)> {
-    let view = list.viewport_bounds();
-    let slack = px(1.);
-    let mut rows = Vec::new();
-    for index in list.logical_scroll_top().item_ix..count {
-        let Some(row) = list.bounds_for_item(index) else {
-            break;
-        };
-        if row.top() >= view.bottom() {
-            break;
-        }
-        let within = |edge| edge >= view.top() - slack && edge <= view.bottom() + slack;
-        rows.push((index, within(row.top()), within(row.bottom())));
-    }
-    rows
 }
 
 /// Where the call runs. A folder other than the agent's own is told in

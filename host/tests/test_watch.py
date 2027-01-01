@@ -108,12 +108,12 @@ class Answers(WatchCase):
     def test_words_go_into_the_turn_before_the_no(self):
         self.watch()
         self.daemon.ask(0, COMMAND, self.item(), command="ls")
-        self.answer(self.card(), "tell", text="makeを使って")
+        self.answer(self.card(), "tell", text="  - makeを使って\n  - b\n")
         self.assertEqual(self.given()["result"], {"decision": "decline"})
         method, steer = next(call for call in self.daemon.calls if call[0] == "turn/steer")
         self.assertEqual((steer["threadId"], steer["expectedTurnId"]), ("th", "tu"))
         self.assertIn("`ls`", steer["input"][0]["text"])
-        self.assertIn("makeを使って", steer["input"][0]["text"])
+        self.assertTrue(steer["input"][0]["text"].endswith("\n  - makeを使って\n  - b\n"), "as typed")
 
     def test_refused_words_send_nothing_and_ask_again(self):
         self.daemon.refuse_steer = True

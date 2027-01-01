@@ -128,9 +128,24 @@ impl Links {
     }
 
     /// A connection to `host` is read for the deck.
-    #[cfg(test)]
     pub(super) fn reads(&self, host: &str) -> bool {
-        self.hosts.get(host).is_some_and(|host| host.link.is_some())
+        let link = self.hosts.get(host).and_then(|host| host.link.as_ref());
+        link.is_some_and(|(_, link)| !link.ended())
+    }
+
+    /// Answers of an earlier run to `host` that no reading has settled yet.
+    pub(super) fn unconfirmed(&self, host: &str) -> usize {
+        let unfinished = self.unfinished.iter();
+        unfinished
+            .filter(|answer| answer.drawn.host == host && !answer.received)
+            .count()
+    }
+
+    /// Written answers grow old while their host is away, too.
+    pub(super) fn tick(&self, now: Instant) {
+        for host in self.hosts.values() {
+            host.book.tick(now);
+        }
     }
 
     pub(super) fn hosts(&self) -> Vec<String> {

@@ -5,8 +5,11 @@
 use super::{
     digest,
     flags::{Flag, Found, Place},
-    model::{Change, Choice, Look, Question, QuestionKind, Repeat, Sign, TerminalOnly},
+    model::{
+        Card, Change, Choice, Look, Question, QuestionKind, Repeat, Reply, Sign, TerminalOnly,
+    },
     segments::Segment,
+    text::{self, Kind},
 };
 use std::{ops::Range, sync::Arc};
 
@@ -232,6 +235,36 @@ impl Evidence {
             Row::Blank(_) | Row::Said(_) => false,
         })
     }
+}
+
+/// An answer word for word, for the second step of one that the buttons cut:
+/// every question with what is ticked and written for it, or the choice with
+/// its words and with all that it allows from now on.
+pub(crate) fn spelled(card: &Card, reply: &Reply) -> Vec<Row> {
+    let mut out = Evidence::default();
+    let clean = |text: &str| text::clean(text, Kind::Prose).text;
+    if let Some(choice) = card
+        .choice(&reply.choice)
+        .filter(|_| reply.answers.is_empty())
+    {
+        out.text(&choice.label, Tone::Title);
+        for grant in &choice.grants {
+            out.text(grant, Tone::Code);
+        }
+        if let Some(words) = &reply.text {
+            out.text(&clean(words), Tone::Prose);
+        }
+    }
+    for (ask, given) in card.question.asks.iter().zip(&reply.answers) {
+        out.text(&ask.question, Tone::Title);
+        for option in given.options.iter().filter_map(|at| ask.options.get(*at)) {
+            out.text(&format!("• {}", option.label), Tone::Prose);
+        }
+        if !given.text.trim().is_empty() {
+            out.text(&clean(&given.text), Tone::Prose);
+        }
+    }
+    out.rows
 }
 
 pub(crate) fn build(
@@ -540,7 +573,7 @@ pub(crate) fn repeat(agent: &str, question: &Question) -> Option<Repeat> {
     } else {
         path_glob(&question.files.first()?.path)?
     };
-    let label = super::text::line(&label, LABEL_CHARS).text;
+    let label = text::line(&label, LABEL_CHARS).text;
     let named = format!("{agent}\0{}\0{label}", question.tool);
     let key = digest::hex(named.as_bytes()).chars().take(16).collect();
     Some(Repeat { key, label })

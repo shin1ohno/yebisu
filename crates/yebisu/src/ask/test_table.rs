@@ -1,11 +1,14 @@
 //! An open deck over one host's reading, with a clock the test moves.
 use super::{
-    deck::{Deck, Item, Key, News, Target, press::*},
+    deck::{Deck, Item, Key, News, Said, Sight, Target, press::*},
     ledger::Wrote,
     test_support::Reading,
 };
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 pub(crate) const HOST: &str = "me@pro-dev";
 /// The device's clock in every test, after all `created_ms`.
@@ -15,6 +18,10 @@ pub(crate) struct Table {
     pub(crate) deck: Deck,
     pub(crate) reading: Reading,
     pub(crate) now: Instant,
+    /// Where the buttons stand.
+    pub(crate) area: [i32; 4],
+    /// What is not on the screen in full.
+    pub(crate) cut: Vec<Said>,
 }
 
 impl Table {
@@ -32,6 +39,8 @@ impl Table {
             deck: Deck::default(),
             reading: Reading::new(1),
             now: Instant::now(),
+            area: [0, 0, 340, 600],
+            cut: Vec::new(),
         };
         for (slot, value) in slots {
             table.reading.slot(*slot, value, 1);
@@ -42,6 +51,11 @@ impl Table {
 
     pub(crate) fn pass(&mut self, ms: u64) {
         self.now += Duration::from_millis(ms);
+    }
+
+    /// The connection to the host ends.
+    pub(crate) fn lose(&mut self) {
+        self.reading.book.close(&self.reading.boot);
     }
 
     /// Another connection to the host; its slots are read by the test.
@@ -60,17 +74,49 @@ impl Table {
         news
     }
 
-    /// A frame with every row in sight.
+    /// A frame with every row in sight and every word on the buttons, but for
+    /// those in `cut`.
     pub(crate) fn paint(&mut self) {
         let rows = self
             .deck
-            .current()
-            .and_then(Item::card)
-            .map_or(0, |card| card.evidence.rows.len());
-        // The suggestion's own words are in sight as well.
-        self.deck.words_painted(true);
-        self.deck
-            .painted(self.now, (0..rows).map(|row| (row, true, true)));
+            .armed(self.now)
+            .map_or(0, |armed| armed.rows().len());
+        let card = self.deck.current().and_then(Item::card);
+        let own = card.map_or(0, |card| card.evidence.rows.len());
+        let count = if rows > 0 { rows } else { own };
+        self.paint_rows((0..count).map(|row| (row, true, true)));
+    }
+
+    /// The same with these rows in sight; true when that changes what a
+    /// press needs.
+    pub(crate) fn paint_rows(
+        &mut self,
+        rows: impl IntoIterator<Item = (usize, bool, bool)>,
+    ) -> bool {
+        let mut parts = BTreeSet::from([Said::Suggestion, Said::Words, Said::Ticks]);
+        if let Some(card) = self.deck.current().and_then(Item::card) {
+            for choice in &card.choices {
+                parts.insert(Said::Choice(choice.key.clone()));
+                parts.insert(Said::Grants(choice.key.clone()));
+            }
+            for (place, ask) in card.question.asks.iter().enumerate() {
+                let options = (0..ask.options.len()).map(|option| Said::Option(place, option));
+                parts.extend(options);
+            }
+        }
+        parts.retain(|part| !self.cut.contains(part));
+        let sight = Sight {
+            area: self.area,
+            parts,
+            rows: rows.into_iter().collect(),
+        };
+        self.deck.painted(self.now, sight)
+    }
+
+    /// The owner looks at it for a second.
+    pub(crate) fn look(&mut self) {
+        self.paint();
+        self.pass(1000);
     }
 
     /// Reads and draws, then a second passes.

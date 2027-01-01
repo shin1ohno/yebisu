@@ -2,7 +2,7 @@
 //! two different steps where it can do harm.
 use super::*;
 use crate::ask::{
-    test_support::{digest_of, edit, form, permission, recommend, with_card, with_question},
+    test_support::{self, digest_of, edit, form, permission, recommend, with_card, with_question},
     test_table::Table,
 };
 use serde_json::{Value, json};
@@ -85,8 +85,9 @@ fn a_lasting_permission_takes_two_different_steps() {
     let armed = Pressed::Armed(Caution::Lasting);
     assert_eq!(table.press(Press::Confirm), ignored(Ignored::Nothing));
     assert_eq!(table.choose("always"), armed);
-    table.pass(1000);
+    table.look();
     assert_eq!(table.choose("always"), armed, "the same press never sends");
+    table.paint();
     table.pass(5999);
     assert_eq!(table.press(Press::Confirm), Pressed::Answered);
     assert_eq!(reply(&mut table), Reply::choice("always", None));
@@ -100,7 +101,9 @@ fn an_armed_choice_does_not_wait_for_ever() {
     assert!(table.deck.expire(table.now));
     assert_eq!(table.press(Press::Confirm), ignored(Ignored::Nothing));
     // Another choice in between takes its place.
+    table.look();
     table.choose("always");
+    table.look();
     assert_eq!(table.choose("allow"), Pressed::Answered);
     assert_eq!(reply(&mut table).choice, "allow");
 }
@@ -111,6 +114,7 @@ fn return_confirms_and_never_chooses_what_takes_two_steps() {
     let mut table = advised(&value, &recommend(&value, "allow", "low"));
     assert_eq!(table.press(Press::Suggested), ignored(Ignored::TwoSteps));
     assert_eq!(table.choose("allow"), Pressed::Armed(Caution::Flagged));
+    table.look();
     assert_eq!(table.press(Press::Suggested), Pressed::Answered);
     assert_eq!(reply(&mut table).choice, "allow");
     let value = permission(1, "npm test");
@@ -149,6 +153,7 @@ fn what_deserves_a_second_look_takes_two_steps_to_run_and_one_to_stop() {
     for (value, caution) in cases {
         let mut table = shown(&value);
         assert_eq!(table.choose("allow"), Pressed::Armed(caution), "{value}");
+        table.look();
         high(&mut table);
     }
     let mut table = advised(&plain, &recommend(&plain, "allow", "high"));
@@ -166,18 +171,17 @@ fn what_was_not_on_the_screen_takes_two_steps() {
     let mut table = Table::closed(&[(7, value.clone())]);
     table.deck.open();
     // Only the first rows are in sight.
-    table
-        .deck
-        .painted(table.now, (0..11).map(|row| (row, true, true)));
+    table.paint_rows((0..11).map(|row| (row, true, true)));
     table.pass(1000);
     assert_eq!(table.deck.unseen(), (40, 50));
     assert_eq!(table.choose("allow"), Pressed::Armed(Caution::NotSeen(40)));
     // A row that is taller than the pane: its top, then its bottom.
     let rest = |top: bool| (11..51).map(move |row| (row, top, !top));
-    assert!(table.deck.painted(table.now, rest(true)));
+    assert!(table.paint_rows(rest(true)));
     assert_eq!(table.deck.unseen().0, 40);
-    assert!(table.deck.painted(table.now, rest(false)));
-    assert!(!table.deck.painted(table.now, rest(false)), "no news");
+    assert!(table.paint_rows(rest(false)));
+    assert!(!table.paint_rows(rest(false)), "no news");
+    table.pass(1000);
     assert_eq!(table.choose("allow"), Pressed::Answered);
 }
 
@@ -191,7 +195,7 @@ fn a_recommendation_reads_a_long_diff_before_the_owner() {
             table.sync();
         }
         table.deck.open();
-        table.deck.painted(table.now, []);
+        table.paint_rows([]);
         table.pass(1000);
         table
     };
@@ -210,10 +214,12 @@ fn text_goes_with_a_choice_that_takes_it() {
     let mut table = shown(&permission(1, "npm test"));
     assert_eq!(table.choose("tell"), Pressed::Write(tell()));
     assert_eq!(table.deck.reply_target(), Some(tell()));
+    table.look();
     assert_eq!(table.press(Press::Text), Pressed::Write(tell()), "no words");
-    let words = "  先に lint を  ";
+    // Exactly as they were typed.
+    let words = "    - 先に lint を\n    - test\n";
     assert_eq!(table.press_with(Press::Text, words), Pressed::Answered);
-    let sent = Reply::choice("tell", Some("先に lint を".into()));
+    let sent = Reply::choice("tell", Some(words.into()));
     assert_eq!(reply(&mut table), sent);
     let mut table = shown(&permission(1, "npm test"));
     assert_eq!(
@@ -231,6 +237,7 @@ fn nothing_is_sent_past_words_that_wait() {
     let left = ignored(Ignored::TextLeft);
     let mut table = advised(&value, &recommend(&value, "allow", "low"));
     table.write(tell(), "no: lint first");
+    table.look();
     for press in [choice("allow"), choice("stop"), Press::Suggested] {
         assert_eq!(table.press(press), left);
     }
@@ -239,6 +246,7 @@ fn nothing_is_sent_past_words_that_wait() {
     made["text"] = "Claude's words".into();
     let mut table = advised(&value, &made);
     table.write(tell(), "my words");
+    table.look();
     assert_eq!(table.press(Press::Suggested), left);
     assert_eq!(table.choose("tell"), Pressed::Write(tell()));
     let typing = table.deck.typing().map(|(_, _, words)| words);
@@ -249,6 +257,7 @@ fn nothing_is_sent_past_words_that_wait() {
     made["answers"] = json!([{"options": [1], "text": ""}, {"options": [0], "text": ""}]);
     let mut table = advised(&value, &made);
     table.write(Target::Ask(1), "but not e2e");
+    table.look();
     for press in [
         Press::Suggested,
         Press::Submit,
@@ -276,8 +285,10 @@ fn a_recommendation_that_comes_under_the_finger_changes_no_press() {
     assert_eq!(table.lift(&words), stale);
     // A key that is pressed at once means the card of a moment ago as well.
     assert_eq!(table.choose("tell"), soon);
-    // Yes says and does the same as before.
-    assert_eq!(table.lift(&yes), Pressed::Answered);
+    // Yes says and does the same as before, and waits like everything else.
+    assert_eq!(table.lift(&yes), stale);
+    table.pass(400);
+    assert_eq!(table.choose("allow"), Pressed::Answered);
 
     let value = form(1, 2);
     let mut made = recommend(&value, "answer", "low");
@@ -291,7 +302,7 @@ fn a_recommendation_that_comes_under_the_finger_changes_no_press() {
     assert_eq!(table.lift(&tick), stale, "it would take the tick away");
     assert_eq!(table.press(Press::Submit), soon);
     assert_eq!(table.press(unit), soon);
-    table.pass(800);
+    table.look();
     assert_eq!(table.press(Press::Submit), Pressed::Answered);
 }
 
@@ -302,7 +313,7 @@ fn a_second_step_is_not_taken_away_under_the_finger() {
     let value = edit(1, "/w/app/a.rs", &[("+", "x"); 40]);
     let mut table = Table::closed(&[(7, value.clone())]);
     table.deck.open();
-    table.deck.painted(table.now, []);
+    table.paint_rows([]);
     table.pass(1000);
     let down = table.finger(choice("allow"));
     table
@@ -317,8 +328,10 @@ fn confirm_sends_what_was_armed_when_it_went_down() {
     let value = permission(1, "git push");
     let mut table = shown(&value);
     assert_eq!(table.choose("allow"), Pressed::Armed(Caution::Flagged));
+    table.look();
     let down = table.finger(Press::Confirm);
     assert_eq!(table.choose("always"), Pressed::Armed(Caution::Lasting));
+    table.look();
     assert_eq!(table.lift(&down), ignored(Ignored::Stale));
     assert_eq!(table.press(Press::Confirm), Pressed::Answered);
     assert_eq!(reply(&mut table).choice, "always");
@@ -358,16 +371,25 @@ fn a_drafted_reply_goes_out_only_when_all_of_it_was_shown() {
         assert_eq!(table.press(press), Pressed::Answered);
         assert_eq!(reply(&mut table), sent);
     }
-    // Cut off, or not drawn at all: it is read in the field first.
-    let mut table = advised(&value, &made);
-    assert!(table.deck.words_painted(false));
-    assert_eq!(table.press(Press::Suggested), ignored(Ignored::NotShown));
+    // Cut off, or not drawn at all: Return spells it out first, and the
+    // button opens the field with it.
+    let mut table = cut(&value, &made, Said::Words);
+    let mut again = cut(&value, &made, Said::Suggestion);
+    assert_eq!(
+        again.press(Press::Suggested),
+        Pressed::Armed(Caution::NotSaid)
+    );
+    again.look();
+    assert_eq!(again.press(Press::Suggested), Pressed::Answered);
+    assert_eq!(reply(&mut again), sent);
     assert_eq!(table.choose("tell"), Pressed::Write(tell()));
     let typing = table.deck.typing().map(|(_, _, words)| words);
     assert_eq!(typing.as_deref(), Some("Run lint first."));
     table.deck.write_for(None);
     assert!(!table.deck.has_words(), "left as they were");
+    table.look();
     assert_eq!(table.choose("tell"), Pressed::Write(tell()));
+    table.look();
     assert_eq!(table.press(Press::Text), Pressed::Answered);
     assert_eq!(reply(&mut table), sent);
     // Without words there is nothing to propose, and a Yes takes none.
@@ -385,10 +407,17 @@ fn a_suggested_answer_in_words_is_read_before_it_is_sent() {
     let mut made = recommend(&single, "answer", "low");
     made["answers"] = json!([{"options": [], "text": "MariaDB"}]);
     let mut table = advised(&single, &made);
-    table.deck.words_painted(false);
-    assert_eq!(table.press(Press::Suggested), ignored(Ignored::NotShown));
-    table.deck.words_painted(true);
     assert_eq!(table.press(Press::Suggested), Pressed::Answered);
+    let mut table = cut(&single, &made, Said::Suggestion);
+    assert_eq!(
+        table.press(Press::Suggested),
+        Pressed::Armed(Caution::NotSaid)
+    );
+    // The reply key offers them as well, to be changed.
+    table.deck.disarm();
+    table.deck.write_for(Some(Target::Ask(0)));
+    let typing = table.deck.typing().map(|(_, _, words)| words);
+    assert_eq!(typing.as_deref(), Some("MariaDB"));
     // More than can be read is not proposed.
     made["answers"] = json!([{"options": [], "text": "あ".repeat(121)}]);
     let mut table = advised(&single, &made);
@@ -412,9 +441,18 @@ fn only_a_suggestion_of_the_same_choice_spares_the_unseen_lines() {
         .recommend(7, &recommend(&value, "stop", "medium"));
     table.sync();
     table.deck.open();
-    table.deck.painted(table.now, []);
+    table.paint_rows([]);
     table.pass(1000);
     assert_eq!(table.choose("allow"), Pressed::Armed(Caution::NotSeen(40)));
+}
+
+/// The suggestion is there, and `part` is cut.
+fn cut(value: &Value, made: &Value, part: Said) -> Table {
+    let mut table = advised(value, made);
+    table.deck.covered(table.now);
+    table.cut = vec![part];
+    table.look();
+    table
 }
 
 fn given(options: &[usize], text: &str) -> Given {
@@ -455,7 +493,7 @@ fn a_suggestion_that_contradicts_itself_is_not_taken() {
 #[test]
 fn a_recommendation_is_taken_only_as_the_card_can_take_it() {
     let value = form(1, 2);
-    let card = crate::ask::test_support::card(&value);
+    let card = test_support::card(&value);
     let takes = |answers: Value| {
         let mut made = recommend(&value, "answer", "low");
         made["answers"] = answers;
@@ -484,7 +522,7 @@ fn a_recommendation_is_taken_only_as_the_card_can_take_it() {
         recommend(&value, "answer", "low"),
         other,
     ] {
-        let card = crate::ask::test_support::card(&value);
+        let card = test_support::card(&value);
         let made = crate::ask::parse::recommendation(&made);
         let made = made.unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(made.and_then(|made| recommended(&card, &made)), None);
@@ -494,7 +532,7 @@ fn a_recommendation_is_taken_only_as_the_card_can_take_it() {
 #[test]
 fn numbers_are_the_agents_own_where_it_gave_some() {
     let numbers = |value: &Value| {
-        let card = crate::ask::test_support::card(value);
+        let card = test_support::card(value);
         numbered(&card, 0)
             .into_iter()
             .map(|n| match n.press {
@@ -538,8 +576,10 @@ fn one_press_answers_a_single_question() {
     let pick = table.deck.number(2).unwrap_or_else(|| panic!("option"));
     assert_eq!(pick, Press::Option { ask: 0, option: 1 });
     table.write(Target::Ask(0), "x");
+    table.look();
     assert_eq!(table.press(pick.clone()), ignored(Ignored::TextLeft));
     table.write(Target::Ask(0), "");
+    table.look();
     assert_eq!(table.press(pick), Pressed::Answered);
     assert_eq!(table.deck.last_held(), Some(("Postgres", "app")));
     assert_eq!(reply(&mut table), Reply::answers(vec![given(&[1], "")]));
@@ -548,6 +588,7 @@ fn one_press_answers_a_single_question() {
     assert_eq!(table.deck.number(3), None);
     assert_eq!(table.deck.reply_target(), Some(Target::Ask(0)));
     table.deck.write_for(Some(Target::Ask(0)));
+    table.look();
     assert_eq!(table.press_with(Press::Text, "MariaDB"), Pressed::Answered);
     assert_eq!(
         reply(&mut table),
@@ -573,13 +614,15 @@ fn a_set_is_sent_when_every_question_is_answered() {
         assert_eq!(table.press(option(1, place)), Pressed::Picked);
     }
     table.deck.write_for(Some(Target::Ask(1)));
+    table.look();
     let taken = table.press_with(Press::Text, "e2e は後で");
     assert_eq!(taken, Pressed::Picked);
     assert!(!table.deck.has_words(), "the set has them now");
+    table.look();
     assert_eq!(table.press(Press::Suggested), Pressed::Answered);
     assert_eq!(
         table.deck.last_held().map(|held| held.0),
-        Some("SQLite; unit, e2e, e2e は後で")
+        Some("SQLite; unit, e2e, “e2e は後で”")
     );
     let want = vec![given(&[0], ""), given(&[0, 1], "e2e は後で")];
     assert_eq!(reply(&mut table), Reply::answers(want));
@@ -592,18 +635,214 @@ fn words_in_a_set_can_be_taken_out() {
     let field = |table: &mut Table| table.deck.write_for(Some(Target::Ask(1)));
     table.press(Press::Option { ask: 1, option: 0 });
     field(&mut table);
+    table.look();
     table.press_with(Press::Text, "skip e2e");
-    table.paint();
-    table.pass(1000);
+    table.look();
     field(&mut table);
     let typing = table.deck.typing().map(|(_, _, words)| words);
     assert_eq!(typing.as_deref(), Some("skip e2e"));
     // Left as it was, nothing waits.
     table.deck.write_for(None);
     assert!(!table.deck.has_words());
-    field(&mut table);
-    table.deck.type_words("");
-    assert_eq!(table.press(Press::Text), Pressed::Picked);
-    let draft = table.deck.draft();
-    assert_eq!((draft.own(1), draft.picked(1, 0)), (None, true));
+    // Deleted in the field they are deleted, however the owner leaves it.
+    for leave in [Press::Text, Press::Submit] {
+        field(&mut table);
+        table.deck.type_words("skip e2e");
+        table.look();
+        assert_eq!(table.press(Press::Text), Pressed::Picked);
+        field(&mut table);
+        table.deck.type_words("");
+        table.look();
+        if leave == Press::Text {
+            assert_eq!(table.press(leave), Pressed::Picked);
+        } else {
+            table.deck.write_for(None);
+        }
+        let draft = table.deck.draft();
+        assert_eq!((draft.own(1), draft.picked(1, 0)), (None, true));
+    }
+}
+
+/// What is armed can only be confirmed: a Return that comes late, or after
+/// the question was written again, never sends the suggested No.
+#[test]
+fn return_means_one_thing_on_a_card_that_was_armed() {
+    let value = permission(1, "rm -rf build");
+    let mut made = recommend(&value, "tell", "low");
+    made["text"] = "Keep build.".into();
+    for made in [recommend(&value, "stop", "low"), made] {
+        let mut table = advised(&value, &made);
+        assert_eq!(table.choose("allow"), Pressed::Armed(Caution::Flagged));
+        table.paint();
+        table.pass(6000);
+        // It is still drawn.
+        assert_eq!(table.press(Press::Suggested), ignored(Ignored::TooSoon));
+        assert!(table.deck.expire(table.now));
+        table.look();
+        assert_eq!(table.press(Press::Suggested), ignored(Ignored::TwoSteps));
+        table.reading.slot(7, &value, 2);
+        table.step();
+        assert_eq!(table.press(Press::Suggested), ignored(Ignored::TwoSteps));
+        assert_eq!(table.deck.held(), 0);
+    }
+}
+
+/// One press never sends words that are cut on the screen: a second step
+/// spells all of them out, and counts only when they were read to the end.
+#[test]
+fn what_a_button_cuts_is_spelled_out_first() {
+    let set = form(1, 2);
+    let mut ticked = recommend(&set, "answer", "low");
+    ticked["answers"] = json!([{"options": [1], "text": ""}, {"options": [0], "text": ""}]);
+    let single = form(1, 1);
+    let mut first = recommend(&single, "answer", "low");
+    first["answers"] = json!([{"options": [0], "text": ""}]);
+    let option = Press::Option { ask: 0, option: 1 };
+    let plain = permission(1, "ls");
+    for (value, made, part, press, words) in [
+        (&set, &ticked, Said::Ticks, Press::Suggested, "• unit"),
+        (&set, &ticked, Said::Ticks, Press::Submit, "• Postgres"),
+        (
+            &single,
+            &first,
+            Said::Suggestion,
+            Press::Suggested,
+            "• SQLite",
+        ),
+        (&single, &first, Said::Option(0, 1), option, "• Postgres"),
+        (
+            &plain,
+            &Value::Null,
+            Said::Choice("stop".into()),
+            choice("stop"),
+            "No",
+        ),
+        (
+            &plain,
+            &Value::Null,
+            Said::Choice("allow".into()),
+            choice("allow"),
+            "Yes",
+        ),
+    ] {
+        let mut table = if made.is_null() {
+            shown(value)
+        } else {
+            advised(value, made)
+        };
+        table.deck.covered(table.now);
+        table.cut = vec![part];
+        table.look();
+        assert_eq!(
+            table.press(press),
+            Pressed::Armed(Caution::NotSaid),
+            "{words}"
+        );
+        let armed = table.deck.armed(table.now);
+        let rows = armed.map(|armed| armed.rows().to_vec()).unwrap_or_default();
+        let said = rows.iter().any(|row| match row {
+            Row::Line(line) => &*line.text == words,
+            _ => false,
+        });
+        assert!(said, "{words}: {rows:?}");
+        // Its last row is below the edge.
+        table.paint_rows((0..rows.len() - 1).map(|row| (row, true, true)));
+        table.pass(1000);
+        for confirm in [Press::Suggested, Press::Confirm] {
+            assert_eq!(table.press(confirm), ignored(Ignored::NotShown), "{words}");
+        }
+        table.look();
+        assert_eq!(table.press(Press::Suggested), Pressed::Answered, "{words}");
+    }
+}
+
+/// The rules of a lasting choice are spelled out when its button cuts them.
+#[test]
+fn a_lasting_choice_is_confirmed_with_all_its_rules_in_sight() {
+    let value = with_card(&permission(1, "npm run build"), |card| {
+        card["choices"][1]["grants"] = json!(["Bash(npm run build:*)", "Bash(git push:*)"]);
+    });
+    let mut table = shown(&value);
+    assert_eq!(table.choose("always"), Pressed::Armed(Caution::Lasting));
+    let rows = |table: &Table| {
+        table
+            .deck
+            .armed(table.now)
+            .map_or(0, |armed| armed.rows().len())
+    };
+    assert_eq!(rows(&table), 0, "its button says it all");
+    table.deck.disarm();
+    table.deck.covered(table.now);
+    table.cut = vec![Said::Grants("always".into())];
+    table.look();
+    assert_eq!(table.choose("always"), Pressed::Armed(Caution::Lasting));
+    assert_eq!(rows(&table), 3);
+    table.paint_rows([(0, true, true), (1, true, true)]);
+    table.pass(1000);
+    assert_eq!(table.press(Press::Confirm), ignored(Ignored::NotShown));
+    table.look();
+    assert_eq!(table.press(Press::Confirm), Pressed::Answered);
+}
+
+/// No two answers read the same.
+#[test]
+fn an_option_with_a_comma_stands_in_quotes() {
+    let value = with_question(&form(1, 2), |question| {
+        let mut both = question["asks"][1]["options"][0].clone();
+        both["label"] = "unit, e2e".into();
+        if let Some(options) = question["asks"][1]["options"].as_array_mut() {
+            options.push(both);
+        }
+    });
+    let card = test_support::card(&value);
+    let said = |ticks: &[usize]| {
+        label(
+            &card,
+            &Reply::answers(vec![given(&[0], ""), given(ticks, "")]),
+        )
+    };
+    assert_eq!(said(&[0, 1]), "SQLite; unit, e2e");
+    assert_eq!(said(&[2]), "SQLite; \"unit, e2e\"");
+}
+
+/// Every choice of a form can be pressed: its options, the refusal behind
+/// Cancel, and every other one after the options.
+#[test]
+fn every_choice_of_a_form_has_a_button() {
+    let claude = with_card(&form(1, 2), |card| {
+        let tell = json!({"key": "tell", "n": null, "label": "No, and say what to do instead",
+            "then": "goes_on", "style": "default", "grants": [], "text": "required"});
+        if let Some(all) = card["choices"].as_array_mut() {
+            all.insert(2, tell);
+        }
+    });
+    let codex = with_card(&form(1, 1), |card| {
+        card["agent"] = "codex".into();
+        card["choices"][2] = json!({"key": "decline", "n": null, "label":
+            "No, carry on without it", "then": "goes_on", "style": "default", "grants": [],
+            "text": "none"});
+    });
+    for (value, key) in [(&claude, "tell"), (&codex, "decline")] {
+        let card = test_support::card(value);
+        assert_eq!(
+            cancel(&card).map(|choice| choice.key.as_str()),
+            Some("stop")
+        );
+        let last = numbered(&card, 0)
+            .pop()
+            .map(|button| (button.number, button.press));
+        assert_eq!(last, Some((3, choice(key))));
+    }
+    // And what is suggested for a whole set is what Return sends.
+    let mut made = recommend(&claude, "tell", "low");
+    made["text"] = "Neither: ask the team.".into();
+    let mut table = advised(&claude, &made);
+    assert_eq!(table.press(Press::Suggested), Pressed::Answered);
+    let want = Reply::choice("tell", Some("Neither: ask the team.".into()));
+    assert_eq!(reply(&mut table), want);
+    // Not when the owner began to answer.
+    let mut table = advised(&claude, &made);
+    table.press(Press::Option { ask: 0, option: 0 });
+    table.look();
+    assert_eq!(table.press(Press::Suggested), ignored(Ignored::Incomplete));
 }

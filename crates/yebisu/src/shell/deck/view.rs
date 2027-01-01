@@ -78,7 +78,7 @@ impl Smoke {
     ) -> Option<AnyElement> {
         self.shell.deck.visit.as_ref()?;
         if self.deck_may_leave() {
-            cx.defer_in(window, |this, window, cx| this.leave_deck(window, cx));
+            cx.defer_in(window, |this, window, cx| this.go_on_leaving(window, cx));
         }
         // A sheet that was above the deck gave the keys to the terminal.
         self.sync_deck_field(window, cx);
@@ -114,10 +114,10 @@ impl Smoke {
             .h(px(height))
             .flex()
             .flex_col()
-            .child(self.forget_deck_down(cx))
             .child(self.deck_header(item.as_ref(), class, clearance, cx))
             .child(body)
-            .child(self.deck_footer(cx));
+            .child(self.deck_footer(cx))
+            .child(self.watch_deck_paint(cx));
         Some(
             div()
                 .id("answer-deck-overlay")
@@ -179,7 +179,7 @@ impl Smoke {
                     words::text("answer-deck-close"),
                     Look::Plain,
                 )
-                .on_click(cx.listener(|this, _, window, cx| this.close_answer_deck(window, cx)))
+                .child(self.deck_tap(Tap::Close, cx))
                 .children(crate::qa_ax::mark(ids::DECK_CLOSE, "Close")),
             )
             .children(position.map(|position| {
@@ -268,6 +268,7 @@ impl Smoke {
         let notes = self.shell.deck.deck.record().notes();
         let note = notes.first()?;
         let more = notes.len() - 1;
+        let host = self.setup.host_name(&note.host).display().to_owned();
         Some(
             div()
                 .id("answer-deck-notes")
@@ -287,7 +288,7 @@ impl Smoke {
                         .flex_1()
                         .min_w_0()
                         .line_clamp(2)
-                        .child(words::note(note)),
+                        .child(words::note(note, &host)),
                 )
                 .children((more > 0).then(|| {
                     div()
@@ -340,7 +341,7 @@ impl Smoke {
                 &[("choice", label.into()), ("project", project.into())],
             )
         });
-        let problems = deck.record().tally.problems;
+        let problems = deck.tally().problems;
         let gaps = self.deck_gaps().len();
         let keys = self.hardware_keyboard_attached()
             && deck
@@ -432,15 +433,20 @@ pub(super) enum Look {
 }
 
 pub(super) fn button(id: &'static str, label: String, look: Look) -> Stateful<Div> {
-    button_as(id.into(), id, label, look)
+    button_as(id.into(), id, label, look, None)
 }
 
-/// `button` with an identity of its own; tests find it by `selector`.
+/// Lines a button's words have.
+pub(super) const LABEL_LINES: usize = 2;
+
+/// `button` with an identity of its own; tests find it by `selector`. `over`
+/// lies over its words (`sight.rs`).
 pub(super) fn button_as(
     id: ElementId,
     selector: &'static str,
     label: String,
     look: Look,
+    over: Option<AnyElement>,
 ) -> Stateful<Div> {
     let (fill, ink, edge) = match look {
         Look::Plain => (None, color::ACCENT, None),
@@ -466,7 +472,15 @@ pub(super) fn button_as(
         .when_some(edge, |button, edge| {
             button.border_1().border_color(rgb(edge))
         })
-        .child(div().min_w_0().line_clamp(2).text_ellipsis().child(label))
+        .child(
+            div()
+                .relative()
+                .min_w_0()
+                .line_clamp(LABEL_LINES)
+                .text_ellipsis()
+                .child(label)
+                .children(over),
+        )
 }
 
 #[cfg(test)]

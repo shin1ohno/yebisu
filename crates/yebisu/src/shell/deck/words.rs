@@ -88,10 +88,13 @@ pub(super) fn elsewhere(decided: &Elsewhere, host: &str) -> String {
 }
 
 pub(super) fn age(ms: u64) -> String {
+    /// In minutes.
+    const DAY: u64 = 24 * 60;
     let minutes = ms / 60_000;
     match minutes {
         0 => text("answer-deck-age-seconds"),
         1..60 => count("answer-deck-age-minutes", minutes as usize),
+        DAY.. => count("answer-deck-age-days", (minutes / DAY) as usize),
         _ => i18n::text_with(
             "answer-deck-age-hours",
             &[
@@ -151,16 +154,24 @@ pub(super) fn flag(flag: &Flag) -> String {
             NotSent::Refused => "answer-deck-flag-refused",
             NotSent::Busy => "answer-deck-flag-busy",
             NotSent::Record => "answer-deck-flag-record",
+            NotSent::Earlier => "answer-deck-flag-earlier",
         }),
     }
 }
 
-pub(super) fn note(note: &Note) -> String {
-    let title = if note.title.is_empty() {
-        text("answer-deck-elsewhere-unknown")
-    } else {
-        note.title.clone()
-    };
+/// What became of an answer that no card tells of. `host` is where it was
+/// given. Of an answer of an earlier run only that is known here.
+pub(super) fn note(note: &Note, host: &str) -> String {
+    if note.title.is_empty() {
+        return with(
+            match note.ending {
+                Ending::Unseen => "answer-deck-note-earlier-unseen",
+                Ending::Superseded(_) | Ending::Gone => "answer-deck-note-earlier",
+            },
+            "host",
+            host,
+        );
+    }
     i18n::text_with(
         match note.ending {
             Ending::Superseded(Why::Terminal) => "answer-deck-note-terminal",
@@ -172,7 +183,7 @@ pub(super) fn note(note: &Note) -> String {
         },
         &[
             ("choice", note.choice.as_str().into()),
-            ("title", title.into()),
+            ("title", note.title.as_str().into()),
         ],
     )
 }
@@ -183,6 +194,7 @@ pub(super) fn caution(caution: Caution) -> String {
         Caution::HighRisk => "answer-deck-again-high-risk",
         Caution::Flagged => "answer-deck-again-flagged",
         Caution::Marks => "answer-deck-again-marks",
+        Caution::NotSaid => "answer-deck-again-not-said",
         Caution::NotSeen(lines) => return count("answer-deck-again-not-seen", lines),
     })
 }

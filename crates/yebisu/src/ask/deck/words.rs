@@ -11,11 +11,12 @@ impl Deck {
         Some((item.host().to_owned(), item.drawn()?.id.clone()))
     }
 
-    /// The owner's words for `target` of the question on the screen.
+    /// The owner's words for `target` of the question on the screen, exactly
+    /// as they were typed.
     pub(super) fn words_of(&self, target: &Target) -> &str {
         self.question_on_screen()
             .and_then(|question| self.words.get(&question)?.get(target))
-            .map_or("", |words| words.trim())
+            .map_or("", String::as_str)
     }
 
     /// Words for the question on the screen wait to be sent.

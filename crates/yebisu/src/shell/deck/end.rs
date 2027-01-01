@@ -22,7 +22,7 @@ const ELSEWHERE: usize = 12;
 impl Smoke {
     pub(super) fn deck_end(&self, cx: &mut Context<Self>) -> AnyElement {
         let deck = &self.shell.deck.deck;
-        let tally = deck.record().tally;
+        let tally = deck.tally();
         let unread = self.deck_gaps();
         let ended = self.deck_ended_turns();
         let waiting = deck.waiting();

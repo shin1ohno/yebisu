@@ -405,10 +405,10 @@ impl Smoke {
             Some(Standing::Void(_)) => "void",
             Some(Standing::Live) if deck.draft().typing.is_some() => "typing",
             Some(Standing::Live) if armed.is_some() => "armed",
-            Some(Standing::Live) if deck.guarded(Instant::now()) => "guard",
+            Some(Standing::Live) if deck.ready(Instant::now()).is_none() => "guard",
             Some(Standing::Live) => "ready",
         };
-        let tally = deck.record().tally;
+        let tally = deck.tally();
         let question = front.filter(|front| front.item.drawn().is_some());
         let buttons = question.and_then(|front| front.item.card()).map(|card| {
             let buttons = numbered(card, deck.draft().active);
@@ -429,7 +429,7 @@ impl Smoke {
             "changed_lines": card.map(|card| card.changed_lines()),
             "back": front.is_some_and(|front| front.item.flag.is_some()),
             "choices": buttons,
-            "page": visit.map_or(0, |visit| visit.page),
+            "page": deck.page(),
             "ask": deck.draft().active,
             "ticks": question.and_then(|front| Some(ticks(front.item.card()?, deck.draft()))),
             "suggested": question

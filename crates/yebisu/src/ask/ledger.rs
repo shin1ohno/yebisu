@@ -71,6 +71,9 @@ pub(crate) enum NotSent {
     Busy,
     /// The device could not record the answer, so it was not sent.
     Record,
+    /// It was given before the app was started again: it may have been
+    /// written, and it is void now.
+    Earlier,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,7 +386,11 @@ impl Ledger {
         if let Some(entry) = self.entry(ticket)
             && entry.state == State::Unknown
         {
-            entry.state = State::NotSent(NotSent::LinkLost);
+            entry.state = State::NotSent(if entry.is_earlier() {
+                NotSent::Earlier
+            } else {
+                NotSent::LinkLost
+            });
         }
     }
 

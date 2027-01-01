@@ -4,15 +4,15 @@
 //! up. The area never scrolls, and each part keeps its place on every card.
 use super::{
     tap::Tap,
-    view::{Class, Frame, Look, button, button_as},
+    view::{Class, Frame, LABEL_LINES, Look, button, button_as},
     words,
 };
 use crate::{
     app::Smoke,
     ask::{
         deck::{
-            Content, Draft, Item, Standing, Target, Void,
-            press::{Numbered, Press, numbered, recommended},
+            Content, Item, Said, Standing, Target, Void,
+            press::{Numbered, Press, numbered, recommended, ticks},
         },
         ledger::State,
         model::{Card, Choice, Reply, Style, Then, Warning},
@@ -23,7 +23,7 @@ use crate::{
         text_size::TextPoints as _,
     },
 };
-use gpui::{AnyElement, Context, Div, Rgba, Role, canvas, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, Rgba, Role, div, prelude::*, px, rgb};
 use std::time::Instant;
 
 const COLUMN: f32 = 360.;
@@ -74,16 +74,12 @@ struct Shown {
 
 impl Smoke {
     pub(super) fn deck_decision(
-        &mut self,
+        &self,
         item: &Item,
         frame: Frame,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let typing = self.shell.deck.deck.draft().typing.clone();
-        if typing.is_some() || frame.class == Class::Narrow {
-            // They are not drawn here at all.
-            self.shell.deck.deck.words_painted(false);
-        }
         let area = div()
             .id("answer-deck-decision")
             .debug_selector(|| "answer-deck-decision".into())
@@ -91,7 +87,8 @@ impl Smoke {
             .flex_none()
             .overflow_hidden()
             .bg(rgb(color::SURFACE))
-            .border_color(rgb(color::RAISED));
+            .border_color(rgb(color::RAISED))
+            .child(self.watch_deck_decision(cx));
         let panel = match frame.class {
             Class::Wide => 0.,
             Class::Stacked => PANEL,
@@ -107,9 +104,7 @@ impl Smoke {
             .into_any_element();
         }
         // The space between the buttons presses nothing.
-        let area = area
-            .child(self.deck_tap(Tap::Nowhere, cx))
-            .child(self.watch_deck_decision(cx));
+        let area = area.child(self.deck_tap(Tap::Nowhere, cx));
         let confirm = self.deck_confirm_row(item, cx);
         let actions = self.deck_actions(item, cx);
         let column = |height: f32| {
@@ -167,30 +162,6 @@ impl Smoke {
                 )
             }
         }
-        .into_any_element()
-    }
-
-    /// Notes where the buttons stand. When that changes, by the keyboard or
-    /// another window size, a finger on its way finds another one: they take
-    /// no press for a moment.
-    fn watch_deck_decision(&self, cx: &mut Context<Self>) -> AnyElement {
-        let entity = cx.entity();
-        canvas(
-            |_, _, _| (),
-            move |bounds, (), _, cx| {
-                entity.update(cx, |this, _| {
-                    let Some(visit) = &mut this.shell.deck.visit else {
-                        return;
-                    };
-                    let before = visit.decision_at.replace(bounds);
-                    if before.is_some_and(|before| before != bounds) {
-                        this.shell.deck.deck.moved(Instant::now());
-                    }
-                });
-            },
-        )
-        .absolute()
-        .inset_0()
         .into_any_element()
     }
 
@@ -266,6 +237,7 @@ impl Smoke {
                         "answer-deck-confirm",
                         words::with("answer-deck-confirm", "choice", armed.answer_label()),
                         Look::Confirm,
+                        None,
                     )
                     .max_w(gpui::relative(0.6))
                     .overflow_hidden()
@@ -275,6 +247,12 @@ impl Smoke {
                 .into_any_element();
         }
         if let Content::Undelivered { can_take_back, .. } = &item.content {
+            // The question is written back over the connection to its host.
+            if *can_take_back && !self.shell.deck.links.reads(item.host()) {
+                let host = self.setup.host_name(item.host()).display().to_owned();
+                let why = words::with("answer-deck-take-back-away", "host", &host);
+                return row.child(line(why, color::YELLOW)).into_any_element();
+            }
             return row
                 .when(*can_take_back, |row| {
                     row.child(
@@ -296,12 +274,17 @@ impl Smoke {
         if let Some(card) = set {
             let ready = deck.draft().complete(card);
             let look = if ready { Look::Main } else { Look::Quiet };
+            let answers = ticks(card, &deck.draft().answers());
+            let label = words::with("answer-deck-submit", "answers", &answers);
+            let said = ready.then(|| self.deck_said(Said::Ticks, &label, LABEL_LINES, cx));
             return row
                 .child(
-                    button(
+                    button_as(
+                        "answer-deck-submit".into(),
                         "answer-deck-submit",
-                        words::with("answer-deck-submit", "answers", &ticks(card, deck.draft())),
+                        label,
                         look,
+                        said,
                     )
                     .flex_1()
                     .min_w_0()
@@ -349,7 +332,7 @@ impl Smoke {
             _ => return base.into_any_element(),
         };
         let draft = self.shell.deck.deck.draft();
-        let page = self.shell.deck.visit.as_ref().map_or(0, |visit| visit.page);
+        let page = self.shell.deck.deck.page();
         let numbered = numbered(card, draft.active);
         let alerts = alerts(card);
         let steps = card.is_form() && card.question.asks.len() > 1;
@@ -465,7 +448,8 @@ impl Smoke {
                 let drafted = suggested
                     && choice.text
                     && !deck.has_words()
-                    && deck.front().is_some_and(|front| front.words_shown());
+                    && deck.said(&Said::Suggestion)
+                    && deck.said(&Said::Words);
                 let (unseen, _) = self.shell.deck.deck.unseen();
                 Shown {
                     label: if drafted {
@@ -520,6 +504,20 @@ impl Smoke {
         };
         let number = button.number;
         let lines = if shown.detail.is_empty() { 2 } else { 1 };
+        let part = match &button.press {
+            Press::Option { ask, option } => Some(Said::Option(*ask, *option)),
+            Press::Choice(key) => Some(Said::Choice(key.clone())),
+            _ => None,
+        };
+        let said = part.map(|part| self.deck_said(part, &shown.label, lines, cx));
+        let more_lines = if height >= OPTION { 2 } else { 1 };
+        let rules = match &button.press {
+            Press::Choice(key) if shown.lasting => {
+                let part = Said::Grants(key.clone());
+                Some(self.deck_said(part, &shown.detail, more_lines, cx))
+            }
+            _ => None,
+        };
         div()
             .id(("answer-deck-choice", place))
             .debug_selector(move || format!("answer-deck-choice-{number}"))
@@ -548,19 +546,23 @@ impl Smoke {
                     .flex_col()
                     .child(
                         div()
+                            .relative()
                             .text_points(text::NAME)
                             .font_weight(weight::SEMIBOLD)
                             .line_clamp(lines)
                             .text_ellipsis()
-                            .child(shown.label),
+                            .child(shown.label)
+                            .children(said),
                     )
                     .children((!shown.detail.is_empty()).then(|| {
                         div()
+                            .relative()
                             .text_points(text::SECONDARY)
                             .text_color(rgb(color::MUTED))
-                            .line_clamp(if height >= OPTION { 2 } else { 1 })
+                            .line_clamp(more_lines)
                             .text_ellipsis()
                             .child(shown.detail)
+                            .children(rules)
                     })),
             )
             .when(shown.suggested, |button| {
@@ -637,7 +639,15 @@ impl Smoke {
             let label = item
                 .card()
                 .map_or_else(String::new, |card| refusal(card, &press));
-            button("answer-deck-cancel", label, Look::Quiet)
+            let said = match &press {
+                Press::Choice(key) => {
+                    let part = Said::Choice(key.clone());
+                    Some(self.deck_said(part, &label, LABEL_LINES, cx))
+                }
+                _ => None,
+            };
+            let id = "answer-deck-cancel";
+            button_as(id.into(), id, label, Look::Quiet, said)
                 .flex_shrink(1.)
                 .min_w_0()
                 .child(self.deck_tap(Tap::Press(press), cx))
@@ -900,26 +910,6 @@ pub(super) fn alerts(card: &Card) -> Vec<String> {
         Warning::Other(code, path) => format!("{code}: {path}"),
     });
     says.chain(grants).chain(warnings).collect()
-}
-
-/// A set's answers so far, `…` where there is none.
-fn ticks(card: &Card, draft: &Draft) -> String {
-    let answers = card.question.asks.iter().enumerate().map(|(place, ask)| {
-        let options = ask.options.iter().enumerate();
-        let picked = options
-            .filter(|(option, _)| draft.picked(place, *option))
-            .map(|(_, option)| option.label.clone());
-        let own = draft
-            .own(place)
-            .map(|own| format!("“{}”", crate::ask::text::line(own, 60).text));
-        let words = picked.chain(own).collect::<Vec<_>>();
-        if words.is_empty() {
-            "…".to_owned()
-        } else {
-            words.join(", ")
-        }
-    });
-    answers.collect::<Vec<_>>().join("; ")
 }
 
 #[cfg(test)]

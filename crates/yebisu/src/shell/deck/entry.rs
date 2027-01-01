@@ -34,7 +34,8 @@ impl Smoke {
         mark: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let waiting = self.answer_deck_waiting();
+        // A note that nobody read waits for the owner as well.
+        let waiting = self.answer_deck_waiting() + self.shell.deck.deck.record().notes().len();
         let ink = if waiting > 0 {
             color::YELLOW
         } else {

@@ -72,7 +72,7 @@ impl Smoke {
         let connections = entered.connections;
         // While the links are held, answers that could still be undone go
         // out now; without them nothing can.
-        self.deck_lifecycle(phase, connections == AppLifecyclePhase::Inactive);
+        self.deck_lifecycle(phase, connections == AppLifecyclePhase::Inactive, cx);
         // An inactive scene (app switcher, Control Center) may never deliver
         // the finger's end: drop a claimed touch range without copying. Here,
         // since `lifecycle_inner` returns early while suspended.

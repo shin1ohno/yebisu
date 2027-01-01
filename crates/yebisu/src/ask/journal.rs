@@ -46,10 +46,20 @@ pub(crate) struct Unfinished {
     pub(crate) received: bool,
 }
 
+/// An answer that ended in a way the owner has not read yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Untold {
+    pub(crate) host: String,
+    pub(crate) answer_id: String,
+    /// No receipt was seen; else it had no effect.
+    pub(crate) unseen: bool,
+}
+
 /// What the file held at the start.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Loaded {
     pub(crate) unfinished: Vec<Unfinished>,
+    pub(crate) untold: Vec<Untold>,
     /// Every answer's own mark: only these are this device's.
     pub(crate) own: BTreeSet<String>,
     /// Kind of question (`Repeat::key`) and when it was answered.
@@ -172,14 +182,22 @@ pub(crate) fn answer(answer_id: &str, drawn: &Drawn, choice: &str, now_ms: u64) 
 
 /// What became of it. `confirmed` is the digest the host's own record names:
 /// it must be the one that was shown.
+/// `noted`: a note tells the owner, and a `told` line follows when it was
+/// read.
 pub(crate) fn outcome(
     answer_id: &str,
     state: State,
     confirmed: Option<&str>,
+    noted: bool,
     now_ms: u64,
 ) -> Value {
     json!({"v": 2, "kind": "outcome", "at_ms": now_ms, "answer_id": answer_id,
-        "state": state.word(), "confirmed_digest": confirmed})
+        "state": state.word(), "confirmed_digest": confirmed, "noted": noted})
+}
+
+/// The owner read the note about it.
+pub(crate) fn told(answer_id: &str, now_ms: u64) -> Value {
+    json!({"v": 2, "kind": "told", "at_ms": now_ms, "answer_id": answer_id})
 }
 
 /// The deck came on the screen.
@@ -226,7 +244,8 @@ fn millis(time: Duration) -> u64 {
 /// The files as the writer keeps them.
 struct File {
     root: PathBuf,
-    /// Answer lines without an outcome, by their mark: a new file begins
+    /// Answer lines without an outcome, or with one that the owner has not
+    /// read, by their mark: a new file begins
     /// with them, so none is lost when the oldest file goes.
     open: BTreeMap<String, Value>,
     loaded: Loaded,
@@ -271,7 +290,12 @@ impl File {
                     answer["received"] = true.into();
                 }
             }
-            Some("outcome") => {
+            Some("outcome") if line["noted"] == true => {
+                if let Some(answer) = self.open.get_mut(answer_id) {
+                    answer["untold"] = line["state"].clone();
+                }
+            }
+            Some("outcome" | "told") => {
                 self.open.remove(answer_id);
             }
             _ => {}
@@ -283,6 +307,8 @@ impl File {
         let mut open = self.open.values().collect::<Vec<_>>();
         // Those nobody took first, then the newest: there can be as many as
         // one ledger holds.
+        let untold = open.extract_if(.., |line| line["untold"].is_string());
+        loaded.untold = untold.filter_map(untold_of).collect();
         open.sort_by_key(|line| {
             let age = u64::MAX - line["at_ms"].as_u64().unwrap_or_default();
             (line["received"] == true, age)
@@ -329,6 +355,15 @@ impl File {
         self.take(line);
         Ok(())
     }
+}
+
+fn untold_of(line: &Value) -> Option<Untold> {
+    let text = |name: &str| line[name].as_str().map(str::to_owned);
+    Some(Untold {
+        host: text("host")?,
+        answer_id: text("answer_id")?,
+        unseen: line["untold"] == State::Unseen.word(),
+    })
 }
 
 fn unfinished(line: &Value) -> Option<Unfinished> {

@@ -35,8 +35,8 @@ impl Draft {
 
     /// The words given for `ask`.
     pub(crate) fn own(&self, ask: usize) -> Option<&str> {
-        let text = self.picks.get(ask)?.text.trim();
-        Some(text).filter(|text| !text.is_empty())
+        let text = self.picks.get(ask)?.text.as_str();
+        Some(text).filter(|text| !text.trim().is_empty())
     }
 
     pub(crate) fn answered(&self, ask: usize) -> bool {
@@ -58,7 +58,7 @@ impl Draft {
                 .all(|(given, ask)| given.fits(ask))
     }
 
-    pub(super) fn answers(&self) -> Vec<Given> {
+    pub(crate) fn answers(&self) -> Vec<Given> {
         self.picks.clone()
     }
 

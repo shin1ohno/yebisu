@@ -324,7 +324,7 @@ class Choices:
         choice = next((c for c in self.shown if c["key"] == key), None)
         if choice is None or not isinstance(text, str):
             raise Refused("unknown choice")
-        text = text.strip()
+        text = text if text.strip() else ""  # The owner's words go on as they were typed, indentation and all.
         if bool(text) != (choice["text"] == "required") or len(text) > TEXT_LIMIT:
             raise Refused("text does not fit the choice")
         if self.outputs[key] is None:
@@ -350,7 +350,7 @@ def answers_of(given, questions):
             raise Refused("an entry is missing")
         if any(type(place) is not int or not 0 <= place < len(options) for place in places) or len(set(places)) != len(places):
             raise Refused("an unknown option")
-        text = text.strip()
+        text = text if text.strip() else ""
         if not (places or text) or (not multi and len(places) + bool(text) != 1):
             raise Refused("options do not fit the question")
         parts = [str(options[place].get("label", "")) for place in sorted(places)] + ([text] if text else [])

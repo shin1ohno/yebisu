@@ -10,6 +10,9 @@ use crate::ask::{
 };
 use serde_json::Value;
 
+#[path = "deck/news_tests.rs"]
+mod news_tests;
+
 fn three() -> Table {
     Table::new(&[
         (2, permission(3, "make")),
@@ -218,7 +221,7 @@ fn an_answer_is_followed_and_counted_once() {
         delivered: 1,
         ..Tally::default()
     };
-    assert_eq!(table.deck.record().tally, tally);
+    assert_eq!(table.deck.tally(), tally);
     assert!(table.deck.record().elsewhere().is_empty(), "it was ours");
 }
 
@@ -233,6 +236,8 @@ fn an_answer_without_effect_is_told() {
     table.step();
     let want = Note {
         ending: Ending::Superseded(Why::Terminal),
+        host: HOST.into(),
+        answer_id: Some(own.clone()),
         title: "npm test".into(),
         choice: "No".into(),
     };
@@ -253,7 +258,7 @@ fn what_was_not_sent_comes_back_after_the_card_on_the_screen() {
     assert_eq!((table.current(), table.ids()), (Some(2), vec![2, 1, 3]));
     table.deck.step(true, table.now);
     assert_eq!(flag(&table), Some(Flag::NotSent(NotSent::Busy)));
-    assert_eq!(table.deck.record().tally.answered, 0);
+    assert_eq!(table.deck.tally().answered, 0);
     // Answered again, the reason is told no more.
     table.step();
     table.written("allow");
@@ -412,6 +417,7 @@ fn words_outlive_a_change_of_their_question() {
     assert!(table.deck.has_words());
     assert_eq!(table.choose("allow"), Pressed::Ignored(Ignored::TextLeft));
     table.deck.write_for(Some(tell()));
+    table.look();
     assert_eq!(table.press(Press::Text), Pressed::Answered);
     let ticket = table.send()[0];
     table.reading.write(ticket, Wrote::Accepted);
@@ -423,14 +429,31 @@ fn words_outlive_a_change_of_their_question() {
     table.step();
     table.deck.step(true, table.now);
     assert!(table.deck.has_words());
-    // And now it is gone for good.
+    // The question goes and comes: nobody but the owner deletes words.
     table.reading.slot(5, &Value::Null, 5);
     table.step();
     table.deck.next(table.now);
     table.step();
-    table
-        .reading
-        .slot(5, &permission(1, "npm test -- --all"), 6);
+    let back = permission(1, "npm test -- --all");
+    table.reading.slot(5, &back, 6);
+    table.step();
+    for _ in 0..3 {
+        if table.current() != Some(1) {
+            table.deck.step(true, table.now);
+        }
+    }
+    assert_eq!(table.current(), Some(1));
+    assert!(table.deck.has_words());
+    // The answer that carries them is taken.
+    table.deck.write_for(Some(tell()));
+    table.look();
+    assert_eq!(table.press(Press::Text), Pressed::Answered);
+    let ticket = table.send()[0];
+    table.reading.write(ticket, Wrote::Accepted);
+    let own = table.reading.answer_id(ticket);
+    table.reading.slot(5, &settled(1, "applied", Some(&own)), 8);
+    table.step();
+    table.reading.slot(5, &back, 9);
     table.step();
     for _ in 0..3 {
         if table.current() != Some(1) {
@@ -484,17 +507,6 @@ fn the_same_command_elsewhere_says_where() {
     assert_eq!(table.deck.same_command_as_before(), Some(Same::OtherFolder));
 }
 
-/// The buttons stand elsewhere all of a sudden: the keyboard went, or the
-/// window has another size.
-#[test]
-fn buttons_that_moved_take_no_press_for_a_moment() {
-    let mut table = three();
-    table.deck.moved(table.now);
-    assert_eq!(table.choose("allow"), Pressed::Ignored(Ignored::TooSoon));
-    table.pass(400);
-    assert_eq!(table.choose("allow"), Pressed::Answered);
-}
-
 #[test]
 fn the_end_stays_until_new_questions_are_asked_for() {
     let mut table = Table::new(&[(5, permission(1, "ls"))]);
@@ -524,7 +536,7 @@ fn closing_hands_over_what_is_held_and_opens_where_it_was() {
     assert_eq!(table.deck.close(table.now).len(), 1);
     table.deck.open();
     assert_eq!(table.current(), Some(2));
-    assert_eq!(table.deck.record().tally, Tally::default());
+    assert_eq!(table.deck.tally(), Tally::default());
 }
 
 #[test]
@@ -546,13 +558,20 @@ fn a_recommendation_only_fills_its_box() {
             .current()
             .is_some_and(|item| item.recommendation().is_some())
     );
-    // Return stays dead, a choice does not.
-    let soon = Pressed::Ignored(Ignored::TooSoon);
-    assert_eq!(table.press(Press::Suggested), soon);
-    table.pass(799);
-    assert_eq!(table.press(Press::Suggested), soon);
+    // For a moment nothing is a press, and Return never means the suggestion
+    // on a card where the owner began to confirm something else.
+    table.paint();
+    assert_eq!(table.press(Press::Suggested), soon());
+    table.pass(399);
+    assert_eq!(table.choose("allow"), soon());
     table.pass(1);
-    assert_eq!(table.press(Press::Suggested), Pressed::Answered);
+    let confirms = Pressed::Ignored(Ignored::TwoSteps);
+    assert_eq!(table.press(Press::Suggested), confirms);
+    assert_eq!(table.choose("allow"), Pressed::Answered);
+}
+
+fn soon() -> Pressed {
+    Pressed::Ignored(Ignored::TooSoon)
 }
 
 #[test]
@@ -767,7 +786,9 @@ fn what_was_decided_without_this_device_is_listed_once() {
     let mut other = settled(1, "applied", Some(&"f".repeat(32)));
     other["from"] = "someone".into();
     table.reading.slot(5, &other, 2);
-    table.reading.slot(9, &settled(2, "superseded", None), 2);
+    let mut terminal = settled(2, "superseded", None);
+    terminal["why"] = "terminal".into();
+    table.reading.slot(9, &terminal, 2);
     table.step();
     table.step();
     let found = table.deck.record().elsewhere();
@@ -778,7 +799,7 @@ fn what_was_decided_without_this_device_is_listed_once() {
         lines.collect::<Vec<_>>(),
         [("npm test", "someone", 5), ("git status", "", 5)]
     );
-    assert_eq!(table.deck.record().tally.elsewhere, 2);
+    assert_eq!(table.deck.tally().elsewhere, 2);
     // An answer of an earlier run is this device's own.
     let mut table = Table::new(&[]);
     table.deck.record_mut().earlier(["f".repeat(32)], []);

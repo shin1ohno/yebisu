@@ -365,7 +365,7 @@ fn an_answer_of_an_earlier_run_is_fenced_before_the_card_is_free() {
     running.wait("the fence", |s| {
         s.answers
             .iter()
-            .all(|entry| entry.state == State::NotSent(NotSent::LinkLost))
+            .all(|entry| entry.state == State::NotSent(NotSent::Earlier))
     });
     assert_eq!(host.doc().sets_named(&slot_name(7)).len(), 1);
     assert_eq!(host.doc().named(&slot_name(7)).0["state"], "open");

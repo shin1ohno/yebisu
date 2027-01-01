@@ -138,7 +138,12 @@ fn hidden(ch: char, previous: Option<char>, next: Option<char>) -> bool {
     match ch {
         // A joiner inside an emoji sequence and an emoji's own style.
         '\u{200d}' => !(previous.is_some_and(pictograph) && next.is_some_and(pictograph)),
-        '\u{fe0e}' | '\u{fe0f}' => !previous.is_some_and(|p| pictograph(p) || keycap(p)),
+        // One of them, and behind a sign that it changes: a run of them
+        // could carry a text nobody sees.
+        '\u{fe0e}' | '\u{fe0f}' => !previous.is_some_and(|p| {
+            let keycap = keycap(p) && next == Some('\u{20e3}');
+            p != '\u{fe0f}' && pictograph(p) || keycap
+        }),
         _ => matches!(ch,
             '\0'..='\u{1f}'
             | '\u{7f}'..='\u{9f}'
@@ -157,6 +162,7 @@ fn hidden(ch: char, previous: Option<char>, next: Option<char>) -> bool {
             | '\u{feff}'
             | '\u{ffa0}'
             | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
             | '\u{1d173}'..='\u{1d17a}'
             | '\u{e0000}'..='\u{e0fff}'
         ),

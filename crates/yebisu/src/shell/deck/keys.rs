@@ -4,16 +4,20 @@
 //! Return and Escape.
 use crate::{
     app::Smoke,
-    ask::{
-        deck::{Content, Standing, press::Press},
-        model::Then,
+    ask::deck::{
+        Standing,
+        press::{Press, cancel},
     },
 };
 use gpui::{Context, KeyDownEvent, KeyUpEvent, Window, px};
+use std::time::{Duration, Instant};
 
 /// How far one press of an arrow and of Space scrolls the card.
 const LINE: f32 = 40.;
 const PAGE: f32 = 0.85;
+/// After a reply key that opened no field, keys do nothing until there was
+/// none for this long: the owner is writing, and looks at the keys.
+const DEAF: Duration = Duration::from_secs(2);
 
 /// The digit of a key, a full-width one too.
 fn digit(key: &str) -> Option<u8> {
@@ -56,6 +60,9 @@ impl Smoke {
         };
         let on_card = visit.focus.is_focused(window);
         if self.deck_is_leaving() {
+            if event.keystroke.key == "escape" && !event.is_held {
+                self.stay_in_deck(None, cx);
+            }
             self.end_deck_key(window, cx);
             return;
         }
@@ -67,12 +74,13 @@ impl Smoke {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         if modifiers.platform && !modifiers.control && !modifiers.alt {
-            if !matches!(key, "j" | "z") {
+            if !matches!(key, "j" | "o" | "z") {
                 return;
             }
             if !event.is_held {
                 match key {
                     "j" => self.close_answer_deck(window, cx),
+                    "o" => self.open_deck_terminal(window, cx),
                     _ if on_card && !typing => self.undo_deck_answer(cx),
                     _ => {}
                 }
@@ -89,6 +97,11 @@ impl Smoke {
             if key == "escape" && !event.is_held {
                 self.close_deck_field(window, cx);
             }
+            self.end_deck_key(window, cx);
+            return;
+        }
+        if visit.deaf_until.is_some_and(|until| Instant::now() < until) && key != "escape" {
+            self.deafen_deck();
             self.end_deck_key(window, cx);
             return;
         }
@@ -134,8 +147,11 @@ impl Smoke {
                 None | Some(Standing::Void(_)) => self.next_deck_card(cx),
                 Some(_) => self.deck_key_press(Press::Suggested, window, cx),
             },
-            "r" => self.open_deck_field(window, cx),
-            "t" => self.open_deck_terminal(window, cx),
+            "r" => {
+                if !self.open_deck_field(window, cx) {
+                    self.deafen_deck();
+                }
+            }
             "u" => self.undo_deck_answer(cx),
             "x" => {
                 if let Some(press) = self.deck_cancel() {
@@ -147,11 +163,16 @@ impl Smoke {
             "k" => self.go_to_deck_mark(false, cx),
             "right" => self.step_deck(true, cx),
             "left" => self.step_deck(false, cx),
-            "tab" => {
-                self.shell.deck.deck.turn_ask(!shift);
-                self.shown_other_choices(0);
-            }
+            "tab" => self.shell.deck.deck.turn_ask(!shift),
             "escape" => {
+                if let Some(visit) = &mut self.shell.deck.visit
+                    && visit
+                        .deaf_until
+                        .take()
+                        .is_some_and(|until| Instant::now() < until)
+                {
+                    return self.clear_deck_hint(cx);
+                }
                 let reading = self
                     .shell
                     .deck
@@ -183,18 +204,17 @@ impl Smoke {
         cx.notify();
     }
 
-    /// What answers a set of questions with nothing: its choice that stops
-    /// the agent, or else the one that only refuses.
+    /// The owner writes where no field is open: none of it is a press.
+    pub(super) fn deafen_deck(&mut self) {
+        if let Some(visit) = &mut self.shell.deck.visit {
+            visit.deaf_until = Some(Instant::now() + DEAF);
+        }
+    }
+
+    /// What answers a form with nothing.
     pub(super) fn deck_cancel(&self) -> Option<Press> {
-        let Content::Question { card, .. } = &self.shell.deck.deck.current()?.content else {
-            return None;
-        };
-        let refusals = || card.drawn_choices().filter(|choice| !choice.text);
-        let choice = refusals()
-            .find(|choice| choice.then == Then::Stops)
-            .or_else(|| refusals().find(|choice| !choice.approves()))
-            .filter(|_| card.is_form())?;
-        Some(Press::Choice(choice.key.clone()))
+        let card = self.shell.deck.deck.current()?.card()?;
+        cancel(card).map(|choice| Press::Choice(choice.key.clone()))
     }
 
     /// Scrolls to the next (or previous) line that something points at.

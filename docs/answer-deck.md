@@ -395,8 +395,8 @@ Sources:
 2. A record in `~/.claude/sessions/` with status `waiting` whose session has no
    card: tmux, background sessions, versions that report no status.
 
-A blocked Codex terminal whose title and folder match exactly one open Codex
-card counts as that card.
+A blocked Codex terminal counts as a Codex card when its title and folder match
+exactly one open card and that card matches no other blocked terminal.
 
 Always notices: folder trust, sign-in, hook review, MCP forms and the sandbox's
 network prompt in Claude Code, and prompts of auto mode. Some of these report no

@@ -15,7 +15,7 @@ answer-deck-problem-count = { $count ->
     [one] 1 problem
    *[other] { $count } problems
 }
-answer-deck-keys = 1–9 choose · ⏎ suggested · R reply · T terminal · U undo · → later
+answer-deck-keys = 1–9 choose · ⏎ suggested · R reply · ⌘O terminal · U undo · → later
 answer-deck-hold-left = Goes back to the terminal in { $count } min
 
 ## After the last card
@@ -45,6 +45,9 @@ answer-deck-host-offline = { $host } is not connected: its questions are not her
 answer-deck-host-reconnect = { $host } waits to be connected again: its questions are not here.
 answer-deck-host-herdr1 = { $host } shows only Herdr 1: its agents are listed when they wait, without their questions.
 answer-deck-host-none = { $host }: no default session is running, so its questions cannot be read.
+answer-deck-host-spaces = { $host }: { $count } terminals wait in spaces that are not shown here.
+answer-deck-host-untaken = { $host }: { $count } answers of another device are not taken yet.
+answer-deck-host-unconfirmed = { $host }: { $count } answers from before the app was started again are not confirmed.
 answer-deck-host-failed = { $host } could not be read. It is tried again.
 answer-deck-host-unchecked = { $host }: its agents could not be checked just now.
 answer-deck-host-helper = { $host }: the helper yebisu-ask is not installed, so agents there have no cards.
@@ -67,6 +70,11 @@ answer-deck-elsewhere-more = and { $count } more
 answer-deck-age-seconds = just now
 answer-deck-age-minutes = { $count } min ago
 answer-deck-age-hours = { $hours } h { $minutes } min ago
+answer-deck-age-days = { $count ->
+    [one] { $count } day ago
+   *[other] { $count } days ago
+}
+answer-deck-more = more ›
 answer-deck-asked-tonight = { $kind } · asked { $count } times tonight
 answer-deck-same-command = Same command as the last card
 answer-deck-same-command-folder = Same command as the last card, in another folder
@@ -126,6 +134,7 @@ answer-deck-flag-taken-back = You took your answer back. It was not delivered.
 answer-deck-flag-maybe-decided = Its terminal waits no more: this may be decided already.
 answer-deck-flag-old-link = Not sent: the host was connected again in between.
 answer-deck-flag-link-lost = Not sent: the connection was lost.
+answer-deck-flag-earlier = You answered this before the app was started again. That answer is void; the question still waits.
 answer-deck-flag-read-failed = Not sent: the question could not be read again.
 answer-deck-flag-refused = Not sent: the host refused it.
 answer-deck-flag-busy = Not sent: too many answers were waiting.
@@ -144,15 +153,18 @@ answer-deck-part-other = another part
 
 answer-deck-note-terminal = The terminal had already decided “{ $title }”. Your “{ $choice }” did nothing.
 answer-deck-note-gone-agent = The agent of “{ $title }” was gone. Your “{ $choice }” did nothing.
-answer-deck-note-unused = The agent did something else with “{ $title }”. Your “{ $choice }” did nothing.
-answer-deck-note-superseded = Another decision came first for “{ $title }”. Your “{ $choice }” did nothing.
-answer-deck-note-not-sent = “{ $choice }” for “{ $title }” was not sent: it no longer waits.
+answer-deck-note-unused = The agent did not use your “{ $choice }” for “{ $title }”. It may still wait in its terminal.
+answer-deck-note-superseded = Your “{ $choice }” for “{ $title }” had no effect.
+answer-deck-note-not-sent = Your “{ $choice }” for “{ $title }” did not reach the agent: the question no longer waits.
 answer-deck-note-unseen = No receipt was seen for “{ $choice }” for “{ $title }”.
+answer-deck-note-earlier = An answer you gave on { $host } before the app was started again had no effect.
+answer-deck-note-earlier-unseen = No receipt was seen for an answer you gave on { $host } before the app was started again.
 answer-deck-notes-clear = OK
 answer-deck-notes-more = +{ $count } more
 answer-deck-late-title = Not confirmed
 answer-deck-late = Your “{ $choice }” was written, and nothing on the host has taken it yet. It may still arrive.
 answer-deck-take-back = Take back
+answer-deck-take-back-away = Connect { $host } to take it back.
 answer-deck-unknown-title = Not known whether it was sent
 answer-deck-unknown-sent = The connection was lost while “{ $choice }” was sent. It is not sent again. When the host is connected again, this is settled.
 
@@ -199,15 +211,21 @@ answer-deck-again-high-risk = High risk. Look once more.
 answer-deck-again-flagged = Marked above. Look once more.
 answer-deck-again-marks = Something in it cannot be shown as it is.
 answer-deck-again-not-seen = { $count } lines were never on the screen.
+answer-deck-again-not-said = The answer did not fit its button. Read all of it first.
 answer-deck-incomplete = Answer every question first.
 answer-deck-text-left = This choice takes no text. Send your words, or clear them first.
 answer-deck-two-steps = Choose with its number first; ⏎ then confirms.
-answer-deck-not-shown = The suggested words are not all in sight. Press the choice to read them first.
+answer-deck-not-shown = Not all of it was in sight yet. Go on to its end first.
 answer-deck-composing = Finish the conversion first.
 answer-deck-opening = Opening the terminal…
+answer-deck-not-opened = The terminal could not be shown. Nothing was typed into it.
+answer-deck-not-opened-why = The terminal could not be shown: { $why }
+answer-deck-no-reply-now = This takes no answer now. What you type goes nowhere.
+answer-deck-no-reply = This takes no words of your own. What you type goes nowhere.
+answer-deck-spelled = Your answer, word for word
 answer-deck-checking = Reading { $host } again…
 answer-deck-void-changed = This question changed. Nothing was sent.
-answer-deck-void-elsewhere = This was decided elsewhere. Nothing was sent.
+answer-deck-void-elsewhere = This was answered without this device. Nothing was sent.
 answer-deck-void-gone = This no longer waits. Nothing was sent.
 answer-deck-void-delivered = Your answer was delivered after all.
 answer-deck-void-written = Your answer stands on the host after all. It waits to be taken.

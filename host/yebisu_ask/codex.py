@@ -234,7 +234,7 @@ class Request:
         found = next((one for one in self.choices if one["key"] == key), None)
         if found is None or not isinstance(text, str) or len(text) > TEXT_LIMIT or bool(text.strip()) != (found["text"] == "required"):
             raise Refused("does not fit the question")
-        steer = f"About {self.about}: the owner said no to it and wrote:\n{text.strip()}" if key == "tell" else None
+        steer = f"About {self.about}: the owner said no to it and wrote:\n{text}" if key == "tell" else None
         key = "decline" if key == "tell" else key
         kind = self.KINDS[self.method]
         if kind in ("command", "change"):
@@ -256,7 +256,8 @@ class Request:
         for entry, field, ask in zip(given, self.questions, self.asked["asks"]):
             if not isinstance(entry, dict) or not isinstance(entry.get("options", []), list) or not isinstance(entry.get("text") or "", str):
                 raise Refused("an entry is missing")
-            places, text = entry.get("options", []), (entry.get("text") or "").strip()
+            places, text = entry.get("options", []), entry.get("text") or ""
+            text = text if text.strip() else ""
             if len(places) + bool(text) != 1 or (text and not ask["own_words"]) or len(text) > TEXT_LIMIT:
                 raise Refused("options do not fit the question")
             if places and (type(places[0]) is not int or not 0 <= places[0] < len(field["labels"])):

@@ -301,7 +301,8 @@ class Offers(unittest.TestCase):
         found = self.offer()
         self.assertEqual(found.reply({"choice": "allow"}), {"behavior": "allow"})
         self.assertEqual(found.reply({"choice": "stop"}), {"behavior": "deny", "message": STOP})
-        self.assertEqual(found.reply({"choice": "tell", "text": " だめ "}), {"behavior": "deny", "message": TELL + "だめ"})
+        for words in ("だめ", "  - name: b\n  - name: c\n"):  # As they were typed.
+            self.assertEqual(found.reply({"choice": "tell", "text": words}), {"behavior": "deny", "message": TELL + words})
         self.assertIsNone(found.reply({"choice": "release"}))
 
     def test_refused(self):
@@ -328,6 +329,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.give({"options": [0], "text": "自由, に"}, {"options": [1]}), (
             {"Which?": 'a, "自由, に"', "Why?": "z"}, {"Why?": {"preview": "shown"}}))
         self.assertEqual(self.give({"text": "only"}, {"text": "own, words"})[0], {"Which?": "only", "Why?": "own, words"})
+        self.assertEqual(self.give({"text": "  a:\n    b"}, {"text": "x"})[0]["Which?"], "  a:\n    b")
 
     def test_refused(self):
         good = {"options": [0]}

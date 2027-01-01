@@ -10,8 +10,12 @@ use crate::{
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 
+#[path = "deck_tests/after.rs"]
+mod after;
 #[path = "deck_tests/hosts.rs"]
 mod hosts;
+#[path = "deck_tests/order.rs"]
+mod order;
 #[path = "deck_tests/pointer.rs"]
 mod pointer;
 #[path = "deck_tests/screen.rs"]
@@ -182,6 +186,45 @@ impl Test<'_> {
     fn keys(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         self.cx.run_until_parked();
+    }
+
+    /// The same with a look at the screen after each.
+    fn slowly(&mut self, keys: &str) {
+        for key in keys.split(' ') {
+            self.keys(key);
+            self.pass();
+        }
+    }
+
+    fn resize(&mut self, width: f32, height: f32) {
+        self.cx.simulate_resize(size(px(width), px(height)));
+        self.pass();
+    }
+
+    /// A raw touch, as UIKit's reaches GPUI: it is claimed, or it becomes a
+    /// pan or a click.
+    fn finger(&mut self, phase: gpui::TouchPhase, at: gpui::Point<gpui::Pixels>) {
+        self.cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(7),
+            phase,
+            position: at,
+            predicted_position: None,
+            force: None,
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn held(&mut self) -> usize {
+        self.read(|this| this.shell.deck.deck.held())
+    }
+
+    fn typing(&mut self) -> bool {
+        self.read(|this| this.shell.deck.deck.draft().typing.is_some())
+    }
+
+    /// The second step's own rows stand in the place of the card.
+    fn spelled(&mut self) -> bool {
+        self.drawn("answer-deck-spelled")
     }
 
     /// The answers written so far, as the host's documents hold them.
@@ -362,6 +405,7 @@ fn a_question_that_changes_loses_its_buttons_and_keeps_its_words(cx: &mut TestAp
     test.pass();
     test.click("answer-deck-choice-1");
     test.nothing_written();
+    test.pass();
     test.click("answer-deck-confirm");
     let written = test.sent(1);
     assert_eq!(
@@ -449,6 +493,7 @@ fn typed_words_are_text_and_never_choices(cx: &mut TestAppContext) {
     let mut test = connected(cx, "default", &[(3, permission(1, "npm test"))]);
     test.open_with(1);
     test.keys("r");
+    test.pass();
     let field = test.read(|this| this.shell.deck.visit.as_ref().map(|v| v.field.clone()));
     let field = field.unwrap_or_else(|| panic!("closed"));
     test.cx.simulate_input("1jo");
@@ -505,7 +550,7 @@ fn words_stay_with_their_card(cx: &mut TestAppContext) {
     test.keys("1");
     test.pass();
     assert_eq!(test.command(), "npm test");
-    test.keys("r cmd-enter");
+    test.slowly("r cmd-enter");
     let written = test.sent(2);
     assert_eq!(written[0]["answer"], json!({"choice": "allow"}));
     assert_eq!(
@@ -522,6 +567,7 @@ fn a_lasting_permission_takes_two_different_steps(cx: &mut TestAppContext) {
     test.click("answer-deck-choice-2");
     test.keys("2");
     assert_eq!(test.read(|this| this.shell.deck.deck.held()), 0);
+    test.pass();
     test.click("answer-deck-confirm");
     assert_eq!(test.sent(1)[0]["answer"]["choice"], "always");
 }
@@ -659,6 +705,7 @@ fn leaving_the_app_sends_what_is_held_or_brings_it_back(cx: &mut TestAppContext)
     phase(&mut test, Active);
     test.touch(gpui::TouchPhase::Ended, at);
     assert_eq!(test.read(|this| this.shell.deck.deck.held()), 0);
+    test.pass();
     // The system grants the time to send it.
     test.view
         .update(test.cx, |this, _| this.grace.begin = seams::granted);
@@ -724,10 +771,10 @@ fn open_terminal_shows_the_terminal_that_asks(cx: &mut TestAppContext) {
         test.view.update(test.cx, |this, _| {
             this.terminal.core_test_backend = Some(backend);
         });
-        test.keys("t");
+        test.keys("cmd-o");
         test.wait("the other space", |this| {
             let core = this.terminal.core.as_ref();
-            core.is_some_and(|core| core.name() == "space-9")
+            core.is_some_and(|core| core.name() == "space-9") && !this.answer_deck_open()
         });
         assert!(!test.read(|this| this.answer_deck_open()));
         assert_eq!(test.read(|this| this.key_owner()), KeyOwner::Terminal);

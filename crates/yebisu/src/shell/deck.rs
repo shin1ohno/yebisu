@@ -24,6 +24,8 @@ mod leave;
 mod links;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod qa;
+mod sequence;
+mod sight;
 mod suggestion;
 mod tap;
 mod view;
@@ -34,10 +36,11 @@ use crate::{
     app::Smoke,
     ask::{
         deck::{
-            Deck, Key, Standing, Target,
+            Deck, Ending, Key, Sight, Standing, Target,
             press::{Answer, Down, Ignored, Press, Pressed},
         },
         journal::{self, Journal},
+        model::Why,
         notice, now_ms,
     },
     shell::{footer::keys::KeyOwner, herdr2_frame::HERDR2_SESSION},
@@ -71,19 +74,24 @@ pub(crate) struct Visit {
     opened: Instant,
     /// When the last answer was given.
     last_answer: Option<Instant>,
-    /// The card's rows and which card they belong to.
+    /// The rows in the pane, and which card they belong to: its own ones, or
+    /// those of a second step that is spelled out.
     rows: ListState,
-    rows_of: Option<Key>,
+    rows_of: Option<(Key, bool)>,
+    /// Where the card's rows were before a second step took their place.
+    card_top: Option<gpui::ListOffset>,
     /// What the words in the field are for, while it is open.
     field_of: Option<(Key, Target)>,
     /// The card that was drawn last.
     card: Option<Key>,
-    /// Where the decision area was painted last.
-    decision_at: Option<gpui::Bounds<gpui::Pixels>>,
+    /// What the parts of this frame noted so far.
+    sight: Sight,
+    /// Keys do nothing until then (`keys.rs`).
+    deaf_until: Option<Instant>,
     /// The deck goes once the answers for this terminal's host are written.
     leaving: Option<leave::Leaving>,
     /// The finger or the button that is down, and what it went down on.
-    down: Option<(Tap, Option<Down>, Option<Key>)>,
+    down: Option<(Tap, Option<Down>, Option<u64>)>,
     /// Keys that are down now: they belong to the deck until released.
     keys: BTreeSet<String>,
     /// What the last press did instead of answering.
@@ -91,8 +99,6 @@ pub(crate) struct Visit {
     ignored: Option<Ignored>,
     /// What stands in the place of the evidence.
     aside: Option<Aside>,
-    /// Which page of the choices is shown when they do not fit.
-    page: usize,
     /// When the ages were last drawn.
     aged: Instant,
 }
@@ -108,6 +114,7 @@ pub(crate) struct AnswerDeckState {
     /// When the helper's `watch` was last started, by host.
     watch: watch::Starts,
     blocked_at: Option<Instant>,
+    pub(crate) sequence: sequence::Sequence,
     synced_at: Option<Instant>,
     #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
     pub(crate) qa: qa::Watch,
@@ -167,16 +174,17 @@ impl Smoke {
             last_answer: None,
             rows: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             rows_of: None,
+            card_top: None,
             field_of: None,
             card: None,
-            decision_at: None,
+            sight: Sight::default(),
+            deaf_until: None,
             leaving: None,
             down: None,
             keys: BTreeSet::new(),
             hint: None,
             ignored: None,
             aside: None,
-            page: 0,
             aged: now,
         });
         self.shell.deck.deck.open();
@@ -207,6 +215,7 @@ impl Smoke {
         self.take_deck_words(cx);
         let visit = self.shell.deck.visit.take()?;
         let state = &mut self.shell.deck;
+        state.sequence.muffle(visit.down.is_some());
         state.links.take_readings(&mut state.deck);
         self.sync_deck(Instant::now(), cx);
         let deck = &mut self.shell.deck.deck;
@@ -215,7 +224,7 @@ impl Smoke {
         let deck = &self.shell.deck.deck;
         let line = journal::closed(
             visit.last_answer.unwrap_or(visit.opened) - visit.opened,
-            deck.record().tally,
+            deck.tally(),
             deck.waiting(),
             now_ms(),
         );
@@ -227,10 +236,21 @@ impl Smoke {
     /// The app leaves the screen: a press is over. When its links do not
     /// outlive that (`links_held`), nothing can be sent any more, and what is
     /// held comes back unanswered.
-    pub(crate) fn deck_lifecycle(&mut self, phase: gpui::AppLifecyclePhase, links_held: bool) {
+    pub(crate) fn deck_lifecycle(
+        &mut self,
+        phase: gpui::AppLifecyclePhase,
+        links_held: bool,
+        cx: &mut Context<Self>,
+    ) {
         use gpui::AppLifecyclePhase as Phase;
+        // Before anything that can put another card on the screen.
+        self.take_deck_words(cx);
         if let Some(visit) = &mut self.shell.deck.visit {
             visit.down = None;
+        }
+        if !matches!(phase, Phase::Active | Phase::Foreground) {
+            // What is on the screen then is not the deck.
+            self.shell.deck.deck.covered(Instant::now());
         }
         if !matches!(phase, Phase::Background | Phase::Disconnected) {
             return;
@@ -253,17 +273,29 @@ impl Smoke {
         }
     }
 
-    /// Opens the text field for what the card takes words for.
-    fn open_deck_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the text field for what the card takes words for; false, and
+    /// why, when it takes none.
+    fn open_deck_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let deck = &mut self.shell.deck.deck;
         let live = deck
             .front()
             .is_some_and(|front| front.standing == Standing::Live);
-        let Some(target) = deck.reply_target().filter(|_| live) else {
-            return;
+        let target = deck.reply_target();
+        let why = match &target {
+            _ if !live => "answer-deck-no-reply-now",
+            None => "answer-deck-no-reply",
+            Some(_) => {
+                deck.write_for(target);
+                self.clear_deck_hint(cx);
+                self.sync_deck_field(window, cx);
+                return true;
+            }
         };
-        deck.write_for(Some(target));
-        self.sync_deck_field(window, cx);
+        if let Some(visit) = &mut self.shell.deck.visit {
+            visit.hint = Some(words::text(why));
+        }
+        cx.notify();
+        false
     }
 
     /// Back to the choices; the words stay with the question.
@@ -312,7 +344,6 @@ impl Smoke {
         if visit.card != front {
             visit.card = front;
             visit.aside = None;
-            visit.page = 0;
         }
         let (at, words) = match typing {
             Some((key, target, words)) => (Some((key, target)), words),
@@ -352,6 +383,14 @@ impl Smoke {
             let state = &mut self.shell.deck;
             let record = state.deck.record_mut();
             record.earlier(loaded.own, loaded.repeats);
+            for untold in loaded.untold {
+                let ending = if untold.unseen {
+                    Ending::Unseen
+                } else {
+                    Ending::Superseded(Why::Unsaid)
+                };
+                record.untold(&untold.host, untold.answer_id, ending);
+            }
             state.links.begin(journal, loaded.unfinished);
         }
         let aged = self.shell.deck.visit.as_mut().is_some_and(|visit| {
@@ -369,6 +408,7 @@ impl Smoke {
             cx.notify();
         }
         self.sync_deck_links(now);
+        self.shell.deck.links.tick(now);
         let mut news = self
             .shell
             .deck
@@ -410,7 +450,8 @@ impl Smoke {
         for news in &ended {
             let entry = &news.entry;
             let confirmed = entry.confirmed.as_deref();
-            let line = journal::outcome(&entry.answer_id, entry.state, confirmed, now_ms());
+            let id = &entry.answer_id;
+            let line = journal::outcome(id, entry.state, confirmed, news.noted, now_ms());
             if entry.state.settled() {
                 state.links.done(&news.host, entry.ticket);
             }
@@ -427,6 +468,7 @@ impl Smoke {
     /// discovery of each host said.
     fn read_blocked_terminals(&mut self) {
         let mut found = BTreeMap::<String, (Vec<_>, BTreeSet<_>, Option<_>)>::new();
+        let mut hidden = BTreeMap::new();
         if self.shell.deck.links.enabled {
             for view in self.board.terminals(&self.terminal) {
                 if !view.live.connected || view.reconnect.target.is_empty() {
@@ -450,8 +492,20 @@ impl Smoke {
             if self.shell.deck.links.lists_default(&host) {
                 sessions.insert(HERDR2_SESSION.to_owned());
             }
+            if let Some(core) = self
+                .terminal_for(&host, crate::shell::HerdrKind::Herdr2)
+                .filter(|view| view.live.connected)
+                .and_then(|view| view.core.as_ref())
+            {
+                let places = core.blocked_elsewhere(&sessions).into_iter();
+                let places =
+                    places.map(|(session, address)| notice::Place::terminal(&session, &address));
+                hidden.insert(host.clone(), places.collect::<Vec<_>>());
+            }
             let state = &mut self.shell.deck;
             state.watch.see(&host, agents.as_deref(), Instant::now());
+            let places = hidden.remove(&host).unwrap_or_default();
+            state.deck.elsewhere_blocked(&host, places);
             state.deck.blocked(&host, blocked, sessions);
             state.deck.agents(&host, agents);
         }
@@ -499,10 +553,7 @@ impl Smoke {
         }
         self.take_deck_words(cx);
         let now = Instant::now();
-        let deck = &mut self.shell.deck.deck;
-        let asked = deck.draft().active;
-        let pressed = deck.up(down, now);
-        let other_ask = deck.draft().active != asked;
+        let pressed = self.shell.deck.deck.up(down, now);
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         let watch = &self.shell.deck.qa;
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
@@ -518,9 +569,6 @@ impl Smoke {
                     self.shell.deck.by_key.insert(down.question().to_owned());
                 }
             }
-        }
-        if other_ask {
-            self.shown_other_choices(0);
         }
         // The next card has the keys, or the field that was just opened.
         self.sync_deck_field(window, cx);
@@ -573,7 +621,7 @@ impl Smoke {
         self.clear_deck_hint(cx);
     }
 
-    fn clear_deck_hint(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_deck_hint(&mut self, cx: &mut Context<Self>) {
         if let Some(visit) = &mut self.shell.deck.visit {
             visit.hint = None;
             visit.ignored = None;

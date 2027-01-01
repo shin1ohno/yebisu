@@ -2,7 +2,7 @@
 //! them.
 use super::{Deck, Host};
 use crate::ask::{
-    ledger::{Drawn, NotSent, State},
+    ledger::{DELIVERY, Drawn, NotSent, State},
     model::{Body, Card, Recommendation},
     notice::{self, Blocked, Place},
     parse::Refusal,
@@ -257,22 +257,23 @@ impl Deck {
             let reported = state.blocked.iter().chain(&state.snapshot.blocked);
             let reported = reported
                 .filter(|blocked| {
-                    !self.has_card(host, state, &blocked.place)
+                    !self.has_card(host, state, &blocked.place, now)
                         && !state.is_one_codex_card(blocked)
                         && !self.listed_at_home(blocked)
                 })
-                .map(|blocked| (blocked.clone(), SETTLE, now_ms));
+                .map(|blocked| (blocked.clone(), SETTLE, None));
             let records = state.agents.iter().flat_map(|agents| &agents.waiting);
             let records = records
                 .map(|record| (record, notice::from_record(record)))
                 .filter(|(record, blocked)| {
-                    !state.has_card_of(&record.id) && !self.has_card(host, state, &blocked.place)
+                    !state.has_card_of(&record.id)
+                        && !self.has_card(host, state, &blocked.place, now)
                 })
                 .map(|(record, blocked)| {
                     let since = Some(record.since).filter(|since| *since > 0);
-                    (blocked, SETTLE_RECORD, since.unwrap_or(now_ms))
+                    (blocked, SETTLE_RECORD, since)
                 });
-            for (blocked, settle, since_ms) in reported.chain(records) {
+            for (blocked, settle, asked_ms) in reported.chain(records) {
                 let key = Key::Notice {
                     host: host.clone(),
                     place: blocked.place.clone(),
@@ -282,7 +283,8 @@ impl Deck {
                     continue;
                 }
                 let since = self.waiting.get(&key).copied();
-                let since = since.unwrap_or((now, since_ms));
+                let (seen, first_ms) = since.unwrap_or((now, now_ms));
+                let since = (seen, asked_ms.unwrap_or(first_ms));
                 waiting.insert(key.clone(), since);
                 if now.saturating_duration_since(since.0) >= settle {
                     items.push(Item {
@@ -299,14 +301,17 @@ impl Deck {
 
     /// Whether the question at `place` is a card, or was answered and not
     /// yet taken by the helper.
-    fn has_card(&self, host: &str, state: &Host, place: &Place) -> bool {
+    pub(super) fn has_card(&self, host: &str, state: &Host, place: &Place, now: Instant) -> bool {
         let here = |card: &Arc<Card>| waits_in(card, place);
         state.snapshot.slots.values().any(|slot| match &slot.body {
             Body::Open(card) => here(card),
-            Body::Answered(settled) => self
-                .known
-                .get(&(host.to_owned(), settled.id.clone()))
-                .is_some_and(here),
+            Body::Answered(settled) => {
+                let key = (host.to_owned(), settled.id.clone());
+                let since = self.untaken.get(&key);
+                let soon =
+                    since.is_none_or(|since| now.saturating_duration_since(*since) < DELIVERY);
+                soon && self.known.get(&key).is_some_and(here)
+            }
             _ => false,
         })
     }

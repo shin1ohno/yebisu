@@ -21,14 +21,6 @@ impl Test<'_> {
         });
         self.cx.run_until_parked();
     }
-
-    fn held(&mut self) -> usize {
-        self.read(|this| this.shell.deck.deck.held())
-    }
-
-    fn typing(&mut self) -> bool {
-        self.read(|this| this.shell.deck.deck.draft().typing.is_some())
-    }
 }
 
 /// Command Z while writing would take the last answer back and turn the
@@ -90,13 +82,14 @@ fn return_and_send_do_not_go_past_words(cx: &mut TestAppContext) {
     test.recommend(3, recommend(&value, "allow", "low"));
     test.keys("r");
     test.cx.simulate_input("no, lint first");
-    test.keys("escape enter");
+    test.slowly("escape enter");
     assert_eq!(test.held(), 0);
     assert!(test.drawn("answer-deck-hint"), "it says why");
     test.click("answer-deck-choice-1");
     assert_eq!(test.held(), 0);
     test.keys("r");
     assert_eq!(test.field(), "no, lint first");
+    test.pass();
     test.keys("cmd-enter");
     let want = json!({"choice": "tell", "text": "no, lint first"});
     assert_eq!(test.sent(1)[0]["answer"], want);
@@ -109,9 +102,10 @@ fn a_tick_leaves_the_words_alone(cx: &mut TestAppContext) {
     test.open_with(1);
     test.keys("r");
     test.cx.simulate_input("MariaDB");
-    test.keys("escape 2");
+    test.slowly("escape 2");
     assert_eq!(test.read(|this| this.shell.deck.deck.draft().active), 0);
-    test.keys("r");
+    assert!(test.drawn("answer-deck-confirm-row"));
+    test.slowly("r");
     assert_eq!(test.field(), "MariaDB");
     test.keys("cmd-enter");
     test.pass();
@@ -127,11 +121,13 @@ fn leaving_the_field_ends_a_composition(cx: &mut TestAppContext) {
     let mut test = two(cx);
     test.keys("r");
     test.compose("さきに");
+    test.pass();
     test.click("answer-deck-send-text");
     assert_eq!((test.held(), test.typing()), (0, true));
     assert!(test.drawn("answer-deck-hint"), "it says why");
     test.click("answer-deck-leave-field");
     assert!(!test.typing());
+    test.pass();
     test.click("answer-deck-choice-3");
     assert_eq!(test.held(), 0, "the word waits");
     assert!(test.drawn("answer-deck-hint"));
@@ -188,21 +184,57 @@ fn suggested_words_are_read_before_they_are_sent(cx: &mut TestAppContext) {
     test.cx.simulate_resize(size(px(375.), px(700.)));
     test.pass();
     assert!(!test.drawn("answer-deck-drafted"));
-    test.keys("enter");
+    // Return spells it out first, and the button opens the field with it.
+    test.slowly("enter");
+    assert!(test.spelled());
     assert_eq!((test.held(), test.typing()), (0, false));
-    test.keys("4");
+    test.slowly("escape 4");
+    assert!(!test.spelled());
     assert_eq!((test.held(), test.typing()), (0, true));
     assert_eq!(test.field(), "Run the linter first.");
     test.keys("escape");
     // Wide again, but it is cut off at the edge of its box.
-    test.cx.simulate_resize(size(px(1366.), px(1024.)));
+    test.resize(1366., 1024.);
     made["text"] = ["Run the linter first, then again."; 7].join(" ").into();
     test.recommend(3, made.clone());
-    test.keys("enter");
+    test.slowly("enter");
+    assert!(test.spelled());
     assert_eq!((test.held(), test.typing()), (0, false));
+    test.keys("escape");
+    // Characters nobody sees are not words that were on the screen.
+    made["text"] = "Run the linter first.\u{1bca0}\u{1bca1}".into();
+    test.recommend(3, made.clone());
+    test.slowly("enter");
+    assert!(test.spelled());
+    test.keys("escape");
     made["text"] = "Run the linter first.".into();
     test.recommend(3, made);
     test.keys("enter");
     let want = json!({"choice": "tell", "text": "Run the linter first."});
     assert_eq!(test.sent(1)[0]["answer"], want);
+}
+
+/// The app goes away without time to send: the answer that was held comes
+/// back, and the card the owner writes on stays, with every word.
+#[cfg(not(target_os = "ios"))]
+#[gpui::test]
+fn words_outlive_an_app_that_goes_away(cx: &mut TestAppContext) {
+    use crate::grace::seams;
+    use gpui::AppLifecyclePhase::{Active, Background, Inactive};
+    let mut test = two(cx);
+    test.view
+        .update(test.cx, |this, _| this.grace.begin = seams::refused);
+    test.slowly("1 r");
+    test.cx.simulate_input("  lint first");
+    assert_eq!((test.command().as_str(), test.held()), ("make", 1));
+    for phase in [Inactive, Background, Active] {
+        test.view
+            .update(test.cx, |this, cx| this.lifecycle(phase, cx));
+        test.cx.run_until_parked();
+    }
+    assert_eq!(test.held(), 0);
+    assert_eq!(test.command(), "make");
+    assert!(test.typing());
+    assert_eq!(test.field(), "  lint first");
+    assert_eq!(test.written(), Vec::<Value>::new());
 }
