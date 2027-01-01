@@ -14,10 +14,10 @@ const OPEN: &str = "open";
 
 impl Session {
     /// Takes what the attempt that ends now leaves in the place of what an earlier
-    /// one of this gesture did. As with the results an attempt that was skipped, or that
-    /// decided nothing about an item, takes nothing back.
+    /// one of this gesture did. As with the results an attempt that decided nothing takes
+    /// nothing back, and one that was skipped (not `done`) leaves what it had shown.
     pub(super) fn keep(&mut self, progress: &[ClaimProgress], done: bool) {
-        let Some(gesture) = self.gesture().filter(|_| done && self.void.is_none()) else {
+        let Some(gesture) = self.gesture().filter(|_| self.void.is_none()) else {
             return;
         };
         let seen = self.seen(gesture);
@@ -27,7 +27,11 @@ impl Session {
                 let new = moment(gesture, keep, &seen, progress)?;
                 let open = matches!(keep.what, Keepable::Item(_)) && new.value == json!(OPEN);
                 let known = self.kept.iter().any(|old| old.name == new.name);
-                (!open || !known).then_some(new)
+                // How the gesture left it says nothing where the hand did not come to it.
+                let left = matches!(keep.what, Keepable::Fact(_)) && keep.at.is_none();
+                (!open || done && !known)
+                    .then_some(new)
+                    .filter(|_| done || !left)
             })
             .collect();
         self.kept

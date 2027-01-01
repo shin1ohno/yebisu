@@ -201,6 +201,12 @@ fn an_attempt_that_shows_nothing_takes_nothing_back() {
         feed(&mut session, tape().window(744.0, 1133.0, 40).types("b"));
         assert_eq!(verdict(&session), Verdict::Pass, "{skipped:?}");
     }
+    // The owner gives up although all of it was there: the results keep the pass as well.
+    let mut session = first(40, "two");
+    session.close(Some("今日は時間がない"));
+    assert_eq!(items(session.results())[0].status, Status::Pass);
+    feed(&mut session, tape().window(744.0, 1133.0, 40).types("b"));
+    assert_eq!(verdict(&session), Verdict::Pass);
 }
 
 /// The first gesture was skipped, so the second could say nothing. Both are done again from
