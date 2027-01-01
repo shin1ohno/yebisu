@@ -11,7 +11,10 @@ use super::{
     with,
 };
 use crate::{
-    device_check::practice, input_geometry::InputGeometry, terminal::InputTarget,
+    core::{DocCatalog, DocRows, SessionInfo},
+    device_check::practice,
+    input_geometry::InputGeometry,
+    terminal::InputTarget,
     terminal_view::TerminalView,
 };
 use gpui::{Bounds, Pixels, Point, Window};
@@ -50,6 +53,8 @@ pub(super) struct Canvas {
     links: BTreeMap<String, (Weak<PaneSurfaceFrame>, u64)>,
     /// The terminal was painted in the frame on the screen.
     shown: bool,
+    /// Where the last picture belongs.
+    place: Shown,
     frame: Option<Event>,
     /// Marker lines the running gesture asks about, and those of them that can
     /// be read on the surface painted last; `None` when that is to be read.
@@ -210,23 +215,88 @@ fn hundredths(value: f32) -> f64 {
     (f64::from(value) * 100.0).round() / 100.0
 }
 
+/// Which tab of which space a picture is of.
+#[derive(Clone, Default)]
+struct Shown {
+    spaces: Vec<String>,
+    space: Option<String>,
+    tabs: Vec<String>,
+    tab: Option<String>,
+    zoomed: bool,
+    /// How many panes the tab has, painted or not.
+    panes: usize,
+}
+
+impl Shown {
+    /// The host's own snapshot says it.
+    fn herdr1(snapshot: &ClientShellSnapshot) -> Self {
+        let space = snapshot.focused_workspace_id.as_ref();
+        let tab = snapshot.focused_tab_id.as_ref();
+        let here = || {
+            let tabs = snapshot.tabs.iter();
+            tabs.filter(|t| Some(&t.workspace_id) == space)
+        };
+        let spaces = snapshot.workspaces.iter();
+        let panes = snapshot.panes.iter();
+        Self {
+            spaces: spaces.map(|space| space.workspace_id.clone()).collect(),
+            space: space.cloned(),
+            tabs: here().map(|tab| tab.tab_id.clone()).collect(),
+            tab: tab.cloned(),
+            zoomed: here().any(|t| Some(&t.tab_id) == tab && t.zoomed),
+            panes: panes.filter(|p| Some(&p.tab_id) == tab).count(),
+        }
+    }
+
+    /// The snapshot yebisu makes of a Herdr 2 frame has one constant for the tab
+    /// and one for the space, and no list of either (`core/screen.rs`). Shown are
+    /// those that hold the painted `pane`, in the catalog that belongs to the
+    /// surface on the screen; nothing when none does.
+    fn herdr2(terminal: &TerminalView, pane: &str) -> Option<Self> {
+        let core = terminal.core.as_ref()?;
+        let sessions = core.sessions(terminal.live.input_epoch);
+        let holds = |panes: &[String]| panes.iter().any(|held| held == pane);
+        let session = sessions.iter().find(|row| row.name == core.name())?;
+        let tab = session.tabs.iter().find(|tab| holds(&tab.panes))?;
+        let documented = |session: &SessionInfo| match session.doc.as_ref() {
+            Some(DocCatalog {
+                state: DocRows::Readable(spaces),
+                local,
+                ..
+            }) => Some((spaces.clone(), !local.is_empty())),
+            _ => None,
+        };
+        let space = documented(session).and_then(|(spaces, _)| {
+            let mut spaces = spaces.into_iter();
+            let space = spaces.find(|space| space.tabs.iter().any(|tab| holds(&tab.panes)));
+            space.map(|space| space.id)
+        });
+        // As the sidebar lists them: the spaces of the document, then the
+        // session itself while it has tabs of its own.
+        let spaces = sessions.iter().flat_map(|session| {
+            let (spaces, own) = documented(session).unwrap_or((Vec::new(), true));
+            let spaces = spaces.into_iter().map(|space| space.id);
+            spaces.chain(own.then(|| session.name.clone()))
+        });
+        Some(Self {
+            spaces: spaces.collect(),
+            space: Some(space.unwrap_or_else(|| session.name.clone())),
+            tabs: session.tabs.iter().map(|tab| tab.id.clone()).collect(),
+            tab: Some(tab.id.clone()),
+            zoomed: tab.zoomed,
+            panes: tab.panes.len(),
+        })
+    }
+}
+
 /// The `layout.*` facts of a painted snapshot and surface.
 fn layout(
     terminal: &TerminalView,
     snapshot: &ClientShellSnapshot,
     surface: &PaneSurfaceFrame,
+    shown: &Shown,
     scale: f32,
 ) -> Vec<(&'static str, Value)> {
-    let space = snapshot.focused_workspace_id.as_ref();
-    let tab = snapshot.focused_tab_id.as_ref();
-    let here = || {
-        snapshot
-            .tabs
-            .iter()
-            .filter(|t| Some(&t.workspace_id) == space)
-    };
-    let zoomed = here().any(|t| Some(&t.tab_id) == tab && t.zoomed);
-    let of_the_tab = snapshot.panes.iter().filter(|p| Some(&p.tab_id) == tab);
     let framed = terminal.geometry.framed_panes(surface);
     let (grid, cell) = (terminal.geometry.grid, {
         let geometry = &terminal.geometry;
@@ -263,30 +333,24 @@ fn layout(
         .map(|to| match &to.target {
             InputTarget::Pane(id) | InputTarget::Popup(id) => id,
         });
-    let spaces: Vec<&str> = snapshot
-        .workspaces
-        .iter()
-        .map(|space| space.workspace_id.as_str())
-        .collect();
-    let tabs: Vec<&str> = here().map(|tab| tab.tab_id.as_str()).collect();
     vec![
         ("layout.input", json!(input)),
         ("layout.pane", json!(snapshot.focused_pane_id)),
         // One pane of several, without a zoom: the column is too narrow.
         (
             "layout.single",
-            json!(panes.len() == 1 && of_the_tab.count() > 1 && !zoomed),
+            json!(panes.len() == 1 && shown.panes > 1 && !shown.zoomed),
         ),
         ("layout.panes", Value::Array(panes)),
         (
             "layout.popup",
             json!(surface.popup.as_ref().map(|popup| &popup.terminal_id)),
         ),
-        ("layout.space", json!(space)),
-        ("layout.spaces", json!(spaces)),
-        ("layout.tab", json!(tab)),
-        ("layout.tabs", json!(tabs)),
-        ("layout.zoomed", json!(zoomed)),
+        ("layout.space", json!(shown.space)),
+        ("layout.spaces", json!(shown.spaces)),
+        ("layout.tab", json!(shown.tab)),
+        ("layout.tabs", json!(shown.tabs)),
+        ("layout.zoomed", json!(shown.zoomed)),
     ]
 }
 
@@ -444,7 +508,18 @@ pub(crate) fn surface(
             state.canvas.frame = Some(frame.clone());
             state.emit(frame);
         }
-        let facts = layout(terminal, snapshot, surface, state.scale);
+        let place = if !terminal.core_mode {
+            Shown::herdr1(snapshot)
+        } else if kept {
+            // Its link is over, and the catalog with it.
+            state.canvas.place.clone()
+        } else {
+            let pane = snapshot.focused_pane_id.as_deref();
+            let place = pane.and_then(|pane| Shown::herdr2(terminal, pane));
+            place.unwrap_or_default()
+        };
+        let facts = layout(terminal, snapshot, surface, &place, state.scale);
+        state.canvas.place = place;
         let may = practice.is_some();
         let facts = facts.into_iter().map(|(name, value)| {
             let value = if may || value.is_null() || value.is_boolean() {

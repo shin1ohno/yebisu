@@ -479,3 +479,147 @@ fn an_edit_menu_that_uikit_closed_is_over(cx: &mut TestAppContext) {
     assert_eq!(ends(&mut rig), [(some("paste"), some("picked"))]);
     pretend::uikit(None);
 }
+
+/// What the painted frame says of a Herdr 2 host, in the names its rows and tabs
+/// have in the record. Its own snapshot has one constant for each.
+#[gpui::test]
+fn herdr_2_is_told_like_herdr_1(cx: &mut TestAppContext) {
+    use crate::{app::Smoke, core::Command};
+    let _turn = turn();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let (backend, _receipts) =
+        crate::core_mock::recorded(false).unwrap_or_else(|error| panic!("core peer: {error}"));
+    let host = practice::address("h2");
+    view.update(cx, |this, cx| {
+        this.setup.hosts = vec![host.clone()];
+        this.select_host(&host);
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    let tape = tap::Tape::start();
+    let mut events = Vec::new();
+    // Draws until `ready` is true of what was recorded.
+    let mut until = |cx: &mut gpui::VisualTestContext,
+                     what: &str,
+                     ready: &dyn Fn(&[Event]) -> bool| {
+        let limit = Instant::now() + Duration::from_secs(20);
+        loop {
+            view.update(cx, |this, cx| {
+                this.poll_terminal(cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            events.extend(tape.take().into_iter().map(|(_, event)| event));
+            if ready(&events) {
+                return events.clone();
+            }
+            if Instant::now() > limit {
+                let layout = events.iter().filter(
+                    |event| matches!(event, Event::Screen { key, .. } if key.starts_with("layout.")),
+                );
+                panic!("{what}: {:#?}", layout.collect::<Vec<_>>());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let text = |events: &[Event], name: &str| -> Option<String> {
+        Some(fact(events, name)?.as_str()?.to_owned())
+    };
+    let count = |events: &[Event], name: &str| -> usize {
+        let value = fact(events, name).unwrap_or_default();
+        value.as_array().map_or(0, Vec::len)
+    };
+    let is = |events: &[Event], name: &str, on: bool| fact(events, name) == Some(on.into());
+    let events = until(cx, "a tab", &|events| {
+        text(events, "layout.tab").is_some() && text(events, "layout.input").is_some()
+    });
+    assert!(frames(&events).iter().any(|(host, _)| host == "h2"));
+    let (tab, space) = (text(&events, "layout.tab"), text(&events, "layout.space"));
+    let (tab, space) = tab.zip(space).unwrap_or_else(|| panic!("no space"));
+    for part in [
+        "caret".into(),
+        format!("row:h2/{space}"),
+        format!("tab:h2/{tab}"),
+    ] {
+        assert!(!drawn(&events, &part).is_empty(), "{part} is not painted");
+    }
+    assert_eq!(fact(&events, "layout.spaces"), Some(vec![space].into()));
+    assert_eq!(fact(&events, "layout.tabs"), Some(vec![tab.clone()].into()));
+    let run = |cx: &mut gpui::VisualTestContext, command| {
+        view.update(cx, |this, _| this.core_command(command));
+    };
+    run(cx, Command::Split);
+    until(cx, "a split", &|events| count(events, "layout.panes") == 2);
+    run(cx, Command::ToggleZoom);
+    until(cx, "the zoom", &|events| {
+        is(events, "layout.zoomed", true)
+            && is(events, "layout.single", false)
+            && count(events, "layout.panes") == 1
+    });
+    run(cx, Command::NewTab);
+    until(cx, "another tab", &|events| {
+        text(events, "layout.tab").is_some_and(|now| now != tab)
+            && count(events, "layout.tabs") == 2
+            && is(events, "layout.zoomed", false)
+    });
+}
+
+/// yebisu takes the space `s1` for the chosen one, and the pane that is painted is
+/// one of `s2`.
+#[gpui::test]
+fn the_space_of_a_herdr_2_picture_is_the_painted_panes(cx: &mut TestAppContext) {
+    use crate::{
+        actions::current_core_session,
+        app::Smoke,
+        core::{DocCatalog, DocRows, DocSpace},
+    };
+    let _turn = turn();
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    let (backend, _receipts) =
+        crate::core_mock::recorded(false).unwrap_or_else(|error| panic!("core peer: {error}"));
+    view.update(cx, |this, cx| {
+        this.select_host(&practice::address("h2"));
+        this.connect_core_using(cx, move |_| Ok(backend));
+    });
+    let tape = tap::Tape::start();
+    let limit = Instant::now() + Duration::from_secs(20);
+    let mut events: Vec<Event> = Vec::new();
+    while fact(&events, "layout.space") != Some("s2".into()) {
+        assert!(
+            Instant::now() < limit,
+            "{:?}",
+            fact(&events, "layout.space")
+        );
+        view.update(cx, |this, cx| {
+            this.poll_terminal(cx);
+            // Again each time: the worker may publish its own list.
+            if let Some(mut session) = current_core_session(&this.terminal)
+                && let Some(core) = &this.terminal.core
+            {
+                let space = |id: &str, tabs: &[crate::core::TabInfo]| DocSpace {
+                    id: id.into(),
+                    name: id.into(),
+                    auto_name: false,
+                    folder: String::new(),
+                    tabs: tabs.to_vec(),
+                    busy: Vec::new(),
+                };
+                let spaces = vec![space("s1", &[]), space("s2", &session.tabs)];
+                session.doc = Some(DocCatalog {
+                    state: DocRows::Readable(spaces),
+                    selected: Some("s1".into()),
+                    local: Vec::new(),
+                    version: 1,
+                });
+                core.publish_sessions(this.terminal.live.input_epoch, vec![session]);
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        events.extend(tape.take().into_iter().map(|(_, event)| event));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let spaces = fact(&events, "layout.spaces");
+    assert_eq!(spaces, Some(vec!["s1", "s2"].into()));
+}
