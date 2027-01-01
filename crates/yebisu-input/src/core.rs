@@ -126,10 +126,10 @@ pub struct Core<T> {
     /// latch took, or on a Mac a composition that a Control chord ended.
     pub(crate) over: String,
     pub(crate) ending: Ending,
-    /// The oldest text of `coming` may have come already. New candidates for
-    /// what is marked can come in front of a letter (F16), and nobody can tell
-    /// them from a Space that changed nothing.
-    pub(crate) spare: bool,
+    /// How often in a row the same text was marked again. New candidates do it
+    /// once, also in front of a letter that is on its way (F16); a Space that
+    /// changes nothing does it three times (F87).
+    pub(crate) same: u8,
     /// A key typed the text that came last, and no touch.
     pub(crate) typed: bool,
     /// The composition that ended last, if keys typed it and none came since.
@@ -199,7 +199,7 @@ impl<T> Default for Core<T> {
             stale: false,
             over: String::new(),
             ending: Ending::No,
-            spare: false,
+            same: 0,
             typed: false,
             done: String::new(),
             done_for_good: false,
@@ -529,7 +529,7 @@ impl<T: Clone + PartialEq> Core<T> {
             // All text has come; a Delete that is left found nothing.
             self.coming
                 .retain(|coming| matches!(coming, Coming::Dead(..) | Coming::Delete));
-            self.spare = false;
+            self.same = 0;
             self.idle_deletes(keys, &mut out);
             let waited = !self.late.is_empty();
             self.run_late(keys, &mut out);

@@ -15,6 +15,9 @@ use crate::{
     world::{FieldId, Place, Slot},
 };
 
+/// How often a Space that changes nothing has the same text marked (F87).
+const SPACE: u8 = 3;
+
 impl<T: Clone + PartialEq> Core<T> {
     /// The place shown now has marked text, or a syllable that waits.
     pub fn composing(&self) -> bool {
@@ -197,20 +200,17 @@ impl<T: Clone + PartialEq> Core<T> {
         self.end_ended(&mut out);
         let text = self.without_old(text);
         let marked = self.is_marked();
-        // With a letter that may have come, only its length says what it is.
-        let longer = text.chars().count() > self.front_text().chars().count();
-        self.spare &= !longer || self.coming.get(1) != Some(&Coming::Delete);
-        let deletes = self.comes_a_delete();
+        let deletes = self.coming.front() == Some(&Coming::Delete);
         let goes_on = text != self.front_text() && text.starts_with(self.front_text());
         self.ending = Ending::No;
         if marked && text == self.front_text() {
             // Only its candidates are new (F16), or a Space changed nothing.
-            if self.coming.front() == Some(&Coming::Text) && !self.spare {
-                self.spare = true;
-            } else if !deletes {
+            self.same += u8::from(self.coming.front() == Some(&Coming::Text));
+            if self.same == SPACE {
                 self.pop_text();
-                self.marks_a_word();
+                self.same = 0;
             }
+            self.marks_a_word();
         } else if marked && deletes && goes_on {
             // A letter that repeated before that Delete went down.
         } else if marked && (deletes || is_shorter(text, self.front_text())) {
@@ -224,6 +224,9 @@ impl<T: Clone + PartialEq> Core<T> {
             if marked && !goes_on {
                 self.marks_a_word();
             }
+        }
+        if text != self.front_text() {
+            self.same = 0;
         }
         self.took.clear();
         if self.has_open_word() && !text.is_empty() {
@@ -460,7 +463,7 @@ impl<T: Clone + PartialEq> Core<T> {
             Place::Field(_) => {}
             _ => self.scratch = Document::default(),
         }
-        self.forget_spare();
+        self.same = 0;
         self.hand_over(&front, text, out);
     }
 

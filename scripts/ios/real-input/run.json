@@ -1,6 +1,7 @@
 {
   "suite": "scripts/ios/real-input/suites/public.json",
   "builds": {
+    "old": "2c5fd08a6ec8377a5bb90d7a7749b7a05616e250",
     "new": "HEAD"
   },
   "only": ""

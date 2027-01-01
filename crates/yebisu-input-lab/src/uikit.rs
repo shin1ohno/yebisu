@@ -107,8 +107,6 @@ pub struct UiKit {
     pub done_whole: bool,
     /// The composition has changed, and its new candidates did not come yet.
     pub renews: bool,
-    /// They came in front of a letter once in this composition.
-    pub renewed_early: bool,
     /// A key typed the last letter of the composition, and no touch.
     pub by_key: bool,
     /// A repeat was on its way when a key was pressed that edits or ends the
@@ -189,7 +187,6 @@ impl UiKit {
             done: String::new(),
             done_whole: false,
             renews: false,
-            renewed_early: false,
             by_key: false,
             unsure: false,
             short: false,

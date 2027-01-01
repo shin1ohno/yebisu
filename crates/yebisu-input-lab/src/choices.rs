@@ -51,18 +51,13 @@ impl<M: Machine> Sim<M> {
         } else if !self.uikit.queue.is_empty() {
             steps.push(Step::Turn);
         }
-        let types = |job: &&Job| matches!(job, Job::Letter(_) | Job::Space | Job::Comma);
-        let coming = self.uikit.queue.iter().filter(types).count();
-        let japanese = self.app.tongue == Tongue::Japanese;
         if self.uikit.timing == Timing::Pad
             && self.uikit.renews
             && self.uikit.responder
             && !self.input.marked(&self.app).is_empty()
-            && (coming == 0
-                || coming == 1 && japanese && !self.uikit.renewed_early && !self.uikit.unsure)
         {
             // Once after each change (F16). In front of a letter that is on its
-            // way that was not seen, but nothing forbids it (L23).
+            // way that was not seen, but nothing forbids it.
             steps.push(Step::Remark);
         }
         if self.uikit.timing == Timing::Pad && self.uikit.marks_again() {
