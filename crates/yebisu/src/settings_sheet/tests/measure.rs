@@ -52,11 +52,12 @@ fn on_again_begins_another_file_and_delete_takes_them_all(cx: &mut TestAppContex
     }
     press(cx, "settings-measure-off");
     assert!(!is_on());
-    let begins = lines(&root)
-        .iter()
-        .filter(|line| line["e"] == "begin")
-        .count();
-    assert_eq!(begins, 3);
+    let begins = |root: &std::path::Path| -> Vec<serde_json::Value> {
+        let mut lines = lines(root);
+        lines.retain(|line| line["e"] == "begin");
+        lines.iter().map(|line| line["pressed"].clone()).collect()
+    };
+    assert_eq!(begins(&root), [true; 3], "each is a round of the owner's");
     view.read_with(cx, |this, _| assert!(!this.settings_values().measure));
 
     press(cx, "settings-measure-on");
@@ -72,6 +73,7 @@ fn on_again_begins_another_file_and_delete_takes_them_all(cx: &mut TestAppContex
     settled();
     assert_eq!(here().counted(), Some(1));
     press(cx, "settings-measure-off");
+    assert_eq!(begins(&root), [false], "and no new round");
 }
 
 #[gpui::test]

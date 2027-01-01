@@ -84,9 +84,15 @@ fn wants_permission(core: &Session, address: &str) -> bool {
 }
 
 impl Smoke {
-    /// Turns measuring on or off. On again while it is on begins another
-    /// file: the owner's next round.
+    /// Turns measuring on or off, as its owner does. On again while it is on
+    /// begins another file: the next round.
     pub(crate) fn measure(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.set_measure(on, true, cx);
+    }
+
+    /// The same for an owner who `pressed` it, or for the app by itself, which
+    /// goes on with the round it was in.
+    fn set_measure(&mut self, on: bool, pressed: bool, cx: &mut Context<Self>) {
         let recorder = here();
         hand::tell(&recorder);
         if on {
@@ -95,6 +101,7 @@ impl Smoke {
             let front = !self.measuring.away;
             let head = Head {
                 begin: now(),
+                pressed,
                 new,
                 device: Some(device),
                 front,
@@ -128,16 +135,17 @@ impl Smoke {
         if let Some(host) = &mut self.settings {
             host.edit_measure(values.clone());
         }
-        if on && super::is_on() {
-            self.measure(true, cx);
+        if on || super::is_on() {
+            self.measure(on, cx);
         }
         self.apply_settings(values, cx);
     }
 
-    /// Measures when the settings say so, as they are read and edited.
+    /// Measures when the settings say so, as they are read: a launch is no new
+    /// round.
     pub(crate) fn follow_measure(&mut self, on: bool, cx: &mut Context<Self>) {
         if on != super::is_on() {
-            self.measure(on, cx);
+            self.set_measure(on, false, cx);
         }
     }
 
@@ -161,7 +169,7 @@ impl Smoke {
             self.say(error.to_string());
         }
         if on {
-            self.measure(true, cx);
+            self.set_measure(true, false, cx);
         }
         cx.notify();
     }

@@ -8,6 +8,7 @@ use crate::measure::reading::directory;
 fn head(begin: Ms) -> Head {
     Head {
         begin,
+        pressed: false,
         new: false,
         device: None,
         front: true,

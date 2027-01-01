@@ -28,6 +28,7 @@ impl Room {
         recorder.write_to(root.clone());
         let head = Head {
             begin: BEGIN,
+            pressed: true,
             new: false,
             device: None,
             front: true,

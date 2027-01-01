@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 fn head() -> Head {
     Head {
         begin: 1_000_000,
+        pressed: true,
         new: true,
         device: Some(Device {
             width: 1376,

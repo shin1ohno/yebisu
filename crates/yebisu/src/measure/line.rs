@@ -200,6 +200,9 @@ const fn screen(new: bool) -> &'static str {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Head {
     pub(crate) begin: Ms,
+    /// The owner pressed On: a round of theirs begins. Otherwise the app goes
+    /// on with the one before, after a launch.
+    pub(crate) pressed: bool,
     pub(crate) new: bool,
     pub(crate) device: Option<Device>,
     pub(crate) front: bool,
@@ -210,6 +213,7 @@ impl Head {
         let mut map = object(0, "begin");
         map.insert("v".into(), 1.into());
         map.insert("at".into(), self.begin.into());
+        map.insert("pressed".into(), self.pressed.into());
         map.insert("screen".into(), screen(self.new).into());
         map.insert("front".into(), self.front.into());
         if let Some(on) = self.device {

@@ -23,6 +23,7 @@ fn recorder(name: &str) -> (Recorder, PathBuf) {
 fn begin(recorder: &Recorder) {
     let head = Head {
         begin: now(),
+        pressed: true,
         new: false,
         device: None,
         front: true,

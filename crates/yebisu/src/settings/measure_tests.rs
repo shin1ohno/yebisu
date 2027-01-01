@@ -63,7 +63,7 @@ fn a_launch_that_finds_it_on_measures(cx: &mut gpui::TestAppContext) {
         ..Values::default()
     };
     store::save(&root, &on).unwrap_or_else(|e| panic!("save: {e}"));
-    crate::measure::here().write_to(files);
+    crate::measure::here().write_to(files.clone());
     let host = SettingsHost::open(root.clone()).unwrap_or_else(|e| panic!("open: {e}"));
     let view = cx.new(crate::app::Smoke::new);
     view.update(cx, |this, cx| {
@@ -78,7 +78,12 @@ fn a_launch_that_finds_it_on_measures(cx: &mut gpui::TestAppContext) {
         // The next polls push the live values; the choice must stay.
         this.poll_settings(cx);
         assert!(crate::measure::is_on() && this.settings_values().measure);
+        // Something to write down.
+        this.measure_phase(gpui::AppLifecyclePhase::Inactive);
         this.choose_measure(false, cx);
         assert!(!crate::measure::is_on());
     });
+    let lines = crate::measure::reading::lines(&files);
+    let begin = lines.first().unwrap_or_else(|| panic!("no file"));
+    assert_eq!(begin["pressed"], false, "the round before goes on");
 }
