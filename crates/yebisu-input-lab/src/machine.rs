@@ -189,6 +189,11 @@ pub trait Machine: Clone + Eq + Hash + Send {
     fn field(&self, surface: Surface, field: u8) -> String;
     /// All text it holds that has not reached a terminal, fields excluded.
     fn holds(&self) -> String;
+    /// The part of that a program has for certain once its terminal is there:
+    /// no word that still goes on.
+    fn handed(&self) -> String {
+        String::new()
+    }
     /// Whether the key band is on the screen; nobody can press it otherwise.
     fn has_band(&self, _: &App) -> bool {
         true

@@ -449,6 +449,9 @@ impl<K: Keep<Term> + Clone + Eq + Hash + Send> Machine for Fresh<K> {
     fn holds(&self) -> String {
         self.core.held_text()
     }
+    fn handed(&self) -> String {
+        self.core.sent_text()
+    }
     fn describe(&self, _: &App) -> Vec<(&'static str, String)> {
         let place = match self.core.place() {
             Place::Terminal(_) => "terminal",
