@@ -1,6 +1,9 @@
 //! What a text field last drew, in the coordinates its candidate window and
 //! its taps use.
-use crate::shell::style::{color, text};
+use crate::{
+    input_geometry::nearest_index,
+    shell::style::{color, text},
+};
 use gpui::{
     App, Bounds, Pixels, Point, ShapedLine, TextAlign, TextRun, UnderlineStyle, Window, fill,
     point, px, rgb, rgba, size,
@@ -203,7 +206,7 @@ impl FieldPaint {
         if self.text.is_empty() {
             return Some(0);
         }
-        let mut index = self.line.closest_index_for_x(at.x - self.bounds.left());
+        let mut index = nearest_index(&self.line, at.x - self.bounds.left());
         if index > self.accent.start {
             index = index
                 .saturating_sub(self.accent.len())
