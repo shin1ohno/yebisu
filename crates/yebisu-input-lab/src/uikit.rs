@@ -100,6 +100,13 @@ pub struct UiKit {
     pub marked: String,
     /// A Delete shortened it: all of it was converted before.
     pub whole: bool,
+    /// The word that ended last, if keys typed it and none was pressed since.
+    /// Its candidates can still come, and mark it once more (F78).
+    pub done: String,
+    /// All of that word was converted.
+    pub done_whole: bool,
+    /// A key typed the last letter of the composition, and no touch.
+    pub by_key: bool,
     /// The Korean syllable it inserted last and still works on.
     pub open: String,
     /// The syllables of the same word before it, by their letters. A Delete
@@ -169,6 +176,9 @@ impl UiKit {
             source: Source::Plain,
             marked: String::new(),
             whole: false,
+            done: String::new(),
+            done_whole: false,
+            by_key: false,
             open: String::new(),
             word: Vec::new(),
             word_spot: None,
@@ -199,6 +209,24 @@ impl UiKit {
     /// the letters before it are typed.
     pub fn accepts_control(&self) -> bool {
         !self.marked.is_empty() || (self.source == Source::Composing && self.types())
+    }
+    /// A composition is over. What it was may come once more.
+    pub fn ends_word(&mut self, whole: bool) {
+        let text = std::mem::take(&mut self.marked);
+        let again = self.by_key && self.timing == Timing::Pad;
+        if !text.is_empty() {
+            self.done = if again { text } else { String::new() };
+            self.done_whole = again && whole;
+        }
+    }
+    pub fn forget_done(&mut self) {
+        self.done.clear();
+        self.done_whole = false;
+    }
+    /// Whether a word that is over can come once more. After the next key it
+    /// does not.
+    pub fn marks_again(&self) -> bool {
+        self.responder && !self.done.is_empty() && self.marked.is_empty() && !self.types()
     }
     /// What the main queue does next when nothing else happens.
     pub fn next_turn(&self) -> Step {

@@ -26,8 +26,9 @@ impl<M: Machine> Sim<M> {
         self.take(out, events, faults);
         if self.input.tells() {
             // Right behind one that delivered text, a second one does not end
-            // the composition of an unchanged document (F73).
-            let goes_on = delivered && self.document() == document;
+            // a composition that the document shows unchanged (F73).
+            let shows = !document.1.is_empty();
+            let goes_on = delivered && shows && self.document() == document;
             if !(goes_on && self.app.tongue == Tongue::Japanese) {
                 self.tell(events, faults);
             }
@@ -55,7 +56,7 @@ impl<M: Machine> Sim<M> {
         } else if !self.uikit.has_key() {
             // With nothing pending a composition ends without a callback (F9),
             // and a syllable if the text before the caret is another (F10).
-            self.uikit.marked.clear();
+            self.uikit.ends_word(self.uikit.whole);
             self.close_syllable();
         }
         // The repeats of a key that UIKit has stop until another key is

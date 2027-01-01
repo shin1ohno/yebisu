@@ -49,6 +49,8 @@ impl<M: Machine> Sim<M> {
         // The composition is what it is for, also once UIKit marked all of it.
         let for_it = self.settle_behind(key);
         let cursor = self.place_to_be();
+        // Before this key closes something.
+        let top = self.has_top();
         let char = match key {
             Key::Letter | Key::Second => match self.letter() {
                 Some(char) => char,
@@ -173,6 +175,7 @@ impl<M: Machine> Sim<M> {
                 if korean && free && shown && told {
                     self.ghost.joins();
                 }
+                self.uikit.by_key = self.uikit.source == Source::Composing;
                 if source && free && shown && told {
                     self.ghost.composes();
                 }
@@ -215,9 +218,21 @@ impl<M: Machine> Sim<M> {
             Key::Delete if dead && self.ghost.accent_at(takes_accent(cursor)) => {
                 self.ghost.void(ACCENT);
             }
-            // It waits for the letters behind the marked ones (F74).
-            Key::Return if app_marked => accepts = self.uikit.has_letters(),
+            // It waits for the letters behind the marked ones (F74), and for
+            // the end of a key that can repeat one.
+            Key::Return if app_marked => {
+                let mut down = self.uikit.down.iter();
+                accepts = self.uikit.has_letters() || down.any(|down| down.key.is_letter());
+            }
             Key::Escape if zhuyin && composes && !left.is_empty() => {
+                accepts = true;
+            }
+            // The whole word, with the letters that UIKit has not marked yet.
+            Key::Escape if !coming.is_empty() || (app_marked && composes) => {
+                if !coming.is_empty() && self.may_not_be_here(&coming, cursor) {
+                    self.either(|sim| sim.expect_key("escape", cursor, control));
+                }
+                self.ghost.void(&left);
                 accepts = true;
             }
             Key::Escape | Key::Arrow | Key::Tab | Key::Function if app_marked => {}
@@ -227,13 +242,6 @@ impl<M: Machine> Sim<M> {
                     self.either(|sim| sim.expect_key("enter", cursor, control));
                 }
                 accepts = true;
-            }
-            Key::Escape if !coming.is_empty() => {
-                if self.may_not_be_here(&coming, cursor) {
-                    self.either(|sim| sim.expect_key("escape", cursor, control));
-                }
-                self.ghost.void(&coming);
-                self.uikit.ended.push_str(&coming);
             }
             Key::Return => self.expect_key("enter", cursor, control),
             Key::Escape => self.expect_key("escape", cursor, control),
@@ -279,10 +287,17 @@ impl<M: Machine> Sim<M> {
                 }
             }
         }
-        if !waits && !matches!(key, Key::Open(_) | Key::Paste | Key::Accent) {
-            self.typed_nowhere(cursor);
+        if !(waits || top || matches!(key, Key::Open(_) | Key::Paste | Key::Accent)) {
+            self.ghost.unsaid |= self.input.strict() && cursor.is_none();
         }
-        accepts |= chord && key != Key::Interrupt && !(key == Key::Control && !waits);
+        // In a composition the prefix key is the input source's as well.
+        let sources = match key {
+            Key::Interrupt => true,
+            Key::Control => !waits,
+            Key::Prefix => app_marked,
+            _ => false,
+        };
+        accepts |= chord && !sources;
         if composes && is_sources(key, cursor) && !(app_marked || waits || self.latched) {
             self.uikit.behind.clone_from(&left);
         }
@@ -427,9 +442,16 @@ impl<M: Machine> Sim<M> {
                 let is_it = |token: &mut Token| accent && token.what == What::Char(char);
                 let token = self.ghost.tokens.pop_if(is_it);
                 let shown = self.uikit.marked.clone();
-                let late = self.uikit.has_letters();
+                // Of a repeat that is on its way nothing of the kind is recorded.
+                let letters = self.uikit.queue.iter();
+                let letters = letters.filter(|job| matches!(job, Job::Letter(_))).count();
+                let late = letters > usize::from(self.uikit.again);
                 self.drain(events, faults);
                 self.ghost.tokens.extend(token);
+                if job == Job::Escape && late && self.app.tongue != Tongue::Zhuyin {
+                    // It does nothing to the composition (F82, F83).
+                    return;
+                }
                 if job == Job::Return && late && !shown.is_empty() {
                     if self.app.tongue == Tongue::Pinyin {
                         // It accepts nothing, and the composition goes on (F75).
@@ -454,8 +476,9 @@ impl<M: Machine> Sim<M> {
             cursor = takes_accent(cursor);
         }
         let stroke = stroke(down.key, down.char);
-        // Only the place the key went down in gets its repeats.
-        let expected = down.spot.is_some();
+        // Only the place the key went down in gets its repeats, and not while
+        // a job holds it.
+        let expected = down.spot.is_some() && !self.ghost.is_held(cursor);
         match down.route {
             Route::App => {
                 // A repeat may not pass text that is still being composed.
@@ -608,7 +631,12 @@ impl<M: Machine> Sim<M> {
                 Vec::new()
             }
             Job::Return | Job::TappedReturn if composing => {
+                let word = self.uikit.marked.clone();
                 self.accept(events, faults);
+                if job == Job::Return {
+                    self.uikit.marked = word;
+                    self.uikit.ends_word(true);
+                }
                 Vec::new()
             }
             Job::Return | Job::TappedReturn => {

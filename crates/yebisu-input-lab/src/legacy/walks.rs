@@ -91,7 +91,12 @@ fn topic(step: Step) -> usize {
         }
         Step::Press(_) | Step::Repeat | Step::SoftReturn | Step::SoftDelete => 1,
         Step::Lift(_) => 2,
-        Step::Accept | Step::AcceptPart | Step::Abandon | Step::Remark | Step::Told(_) => 3,
+        Step::Accept
+        | Step::AcceptPart
+        | Step::Abandon
+        | Step::Remark
+        | Step::Refresh
+        | Step::Told(_) => 3,
         Step::TapOpen(_) | Step::Menu | Step::MenuGone => 4,
         Step::TapClose | Step::TapField(_) | Step::TapTerminal => 5,
         Step::BandControl | Step::BandEscape => 6,
