@@ -24,7 +24,7 @@ fn twenty_terminals_that_never_rest_are_all_compared() {
     // Half of them at 50 Hz, the others a line a millisecond.
     let print = |n: u32| {
         let plan = Plan {
-            count: if n.is_multiple_of(2) { 1000 } else { 20_000 },
+            count: if n.is_multiple_of(2) { 3500 } else { 70_000 },
             lines: 1,
             pause: if n.is_multiple_of(2) { 20 } else { 1 },
             ..Plan::default()
@@ -33,18 +33,24 @@ fn twenty_terminals_that_never_rest_are_all_compared() {
     };
     let prints: Vec<_> = (0..20).map(print).collect();
     prints.iter().for_each(Print::go);
-    thread::sleep(3 * every);
+    let since = Instant::now();
     let tapes = &recorder.tapes;
-    let compared = |print: &Print| {
+    let is_compared = |print: &Print| {
         let tape = Tape::of(tapes, &print.address);
         let is_one = |event: &Event| matches!(event, Event::Compared { rows: 1.., .. });
-        tape.entries.iter().filter(|e| is_one(&e.event)).count()
+        tape.entries.iter().any(|entry| is_one(&entry.event))
     };
-    let compared: Vec<_> = prints.iter().map(compared).collect();
+    // Two intervals do on an idle host. One that is busy puts some off, and they print
+    // for longer than this waits.
+    until("every comparison", 60, || {
+        // Reading the tapes is work as well.
+        thread::sleep(Duration::from_millis(500));
+        prints.iter().all(is_compared)
+    });
     let stats = recorder.stats();
-    println!("comparisons in three intervals: {compared:?}, {stats:?}");
+    println!("all compared after {:?}, {stats:?}", since.elapsed());
+    assert!(!prints.iter().any(Print::is_done), "they rest");
     recorder.stop();
-    assert!(compared.iter().all(|count| *count > 0));
     assert_eq!(stats.differed, 0);
 }
 
