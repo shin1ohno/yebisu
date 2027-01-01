@@ -1,11 +1,13 @@
 //! What the session told a host to be from now on, and the record of what
 //! the host did and received. Both Herdrs share it.
+use super::{chord, host::LinkId};
 use crate::device_check::tap;
+use serde_json::{Map, Value};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
-use yebisu_check::event::{At, Event, Received};
+use yebisu_check::event::{At, By, Event, Received, Spot};
 
 /// A refusal applies to commands, never to input or to what the app only
 /// reads. A delay holds commands, and on Herdr 1 also what the app reads: its
@@ -17,6 +19,8 @@ pub(super) struct Orders<C> {
     /// The host speaks a version the app does not.
     pub(super) incompatible: bool,
     refuse: bool,
+    /// How long a dial lasts from now on.
+    slow_dial: Duration,
     delay: Duration,
     /// Commands whose answer waits, oldest first.
     waiting: VecDeque<(Instant, C)>,
@@ -29,6 +33,7 @@ impl<C> Orders<C> {
             up: true,
             incompatible: false,
             refuse: false,
+            slow_dial: Duration::ZERO,
             delay: Duration::ZERO,
             waiting: VecDeque::new(),
         }
@@ -39,6 +44,24 @@ impl<C> Orders<C> {
     }
     pub(super) fn refuse_next(&mut self) {
         self.refuse = true;
+    }
+    pub(super) fn set_slow_dial(&mut self, ms: u64) {
+        self.slow_dial = Duration::from_millis(ms);
+    }
+    /// A gesture's start: what the one before asked for is over.
+    pub(super) fn reset(&mut self) {
+        (self.up, self.incompatible, self.refuse) = (true, false, false);
+        (self.slow_dial, self.delay) = (Duration::ZERO, Duration::ZERO);
+    }
+    /// How long a dial lasts that comes now, or `None` while the host is away.
+    pub(super) fn dialed(&self) -> Option<Duration> {
+        if self.up && !self.slow_dial.is_zero() {
+            self.did("fault slow_dial");
+        }
+        self.up.then_some(self.slow_dial)
+    }
+    pub(super) fn refusing(&self) -> bool {
+        self.refuse
     }
     /// Whether this command is the one to refuse.
     pub(super) fn refuses(&mut self) -> bool {
@@ -52,6 +75,10 @@ impl<C> Orders<C> {
         let due = self.waiting.back().map_or(due, |(last, _)| due.max(*last));
         self.waiting.push_back((due, command));
     }
+    /// No command waits for its answer.
+    pub(super) fn idle(&self) -> bool {
+        self.waiting.is_empty()
+    }
     pub(super) fn due(&self) -> Option<Instant> {
         self.waiting.front().map(|(due, _)| *due)
     }
@@ -64,34 +91,67 @@ impl<C> Orders<C> {
         self.waiting.retain(|(_, command)| keep(command));
     }
 
-    pub(super) fn received(&self, pane: &str, what: Received) {
+    /// Input that came over `link`, with the bytes it came as where there were
+    /// any: Herdr 1 gets keys and texts as such.
+    pub(super) fn received(&self, link: LinkId, pane: &str, what: Received, bytes: Option<&[u8]>) {
         tap::record(|| Event::Received {
-            at: At {
-                host: self.host.to_owned(),
-                pane: pane.to_owned(),
-            },
+            at: self.at(pane),
             what,
-            bytes: None,
-            link: None,
+            bytes: bytes.map(chord::hex),
+            link: Some(link),
         });
     }
     pub(super) fn requested(&self, method: &str, target: Option<String>) {
+        self.asked(method, target, Map::new());
+    }
+    /// A command with its arguments (docs/device-session.md).
+    pub(super) fn asked(&self, method: &str, target: Option<String>, args: Map<String, Value>) {
         tap::record(|| Event::Request {
             host: self.host.to_owned(),
             method: method.to_owned(),
             target,
-            args: serde_json::Map::new(),
+            args,
+        });
+    }
+    /// The host was told to scroll its view; more than 0 is towards older rows.
+    pub(super) fn scrolled(&self, pane: &str, lines: i64) {
+        tap::record(|| Event::Scrolled {
+            at: self.at(pane),
+            by: By::Host,
+            lines: Some(lines as f64),
+            top: None,
         });
     }
     /// Called right before the change goes out, so everything the app does
     /// about it comes later in the record.
     pub(super) fn did(&self, what: &str) {
+        self.did_at(what, None);
+    }
+    /// A text to be selected lies at `spot` now.
+    pub(super) fn block(&self, spot: Spot) {
+        self.did_at("block", Some(spot));
+    }
+    fn did_at(&self, what: &str, spot: Option<Spot>) {
         tap::record(|| Event::Host {
             host: self.host.to_owned(),
             did: what.to_owned(),
-            spot: None,
+            spot,
         });
     }
+    fn at(&self, pane: &str) -> At {
+        At {
+            host: self.host.to_owned(),
+            pane: pane.to_owned(),
+        }
+    }
+}
+
+/// The size of a viewer or a terminal, as the record writes it.
+pub(super) fn size(columns: u16, rows: u16) -> Map<String, Value> {
+    Map::from_iter([
+        ("columns".to_owned(), columns.into()),
+        ("rows".to_owned(), rows.into()),
+    ])
 }
 
 /// A pasted image, by what it decodes to; what does not decode is no image.
@@ -112,6 +172,6 @@ pub(super) fn image(data: &[u8]) -> Received {
             width: image.width(),
             height: image.height(),
         },
-        None => super::chord::raw(data),
+        None => chord::raw(data),
     }
 }

@@ -1,14 +1,15 @@
 //! A Herdr 1 daemon: workspaces, tabs and panes on the host, drawn there and
 //! sent as cells over the endpoint protocol.
 use super::{
+    Config,
+    arrange::{Greeting, State},
     chord,
     decode::Decoder,
     host::{Daemon, Link, LinkId},
-    orders::{Orders, image},
+    orders::{Orders, image, size},
     pane::Pane,
-    shell::{REPORT_KEYS, REPORT_NO_KEYS},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sheprd_client::{
     protocol::{
         ClientClipboardImageTarget, ClientMessage, ClientMouseKind, ClientPaneInputEvent,
@@ -26,10 +27,14 @@ use std::{
     collections::BTreeMap,
     io::{self, BufReader, Read},
     os::unix::net::UnixStream,
-    time::Instant,
+    time::{Duration, Instant},
 };
-use yebisu_check::{catalog::Act, event::Received};
+use yebisu_check::{
+    catalog::{Act, FaultKind},
+    event::{Received, Spot},
+};
 
+mod acts;
 mod board;
 mod frame;
 mod tree;
@@ -54,6 +59,8 @@ struct Seat {
     size: Option<ClientSurfaceSize>,
     /// The app wants frames.
     active: bool,
+    /// The app says that the user looks at it; it does until it says not.
+    focused: bool,
     sent: Sent,
     /// What the app was last told about key reports.
     report_all: bool,
@@ -65,8 +72,21 @@ struct Seat {
 
 struct Command {
     link: LinkId,
-    request: Value,
+    task: Task,
 }
+
+enum Task {
+    Request(Value),
+    /// The command is done; only its reply still has to go out.
+    Reply {
+        request: Value,
+        result: Result<Value, Refusal>,
+    },
+}
+
+/// What the app does by itself when a host comes to the front or leaves it. No
+/// fault is meant for it.
+const SURFACE: &str = "client_shell.surface.set";
 
 pub(super) struct Herdr1 {
     orders: Orders<Command>,
@@ -79,10 +99,13 @@ pub(super) struct Herdr1 {
     size: ClientSurfaceSize,
     /// Something may look different since the last frames.
     dirty: bool,
+    /// What is wrong with the answer to the next command.
+    fault: Option<FaultKind>,
+    config: Config,
 }
 
 impl Herdr1 {
-    pub(super) fn new(host: &'static str) -> Self {
+    pub(super) fn new(host: &'static str, config: Config) -> Self {
         let mut daemon = Self {
             orders: Orders::new(host),
             seats: Vec::new(),
@@ -93,6 +116,8 @@ impl Herdr1 {
             revision: 1,
             size: ClientSurfaceSize { cols: 80, rows: 24 },
             dirty: false,
+            fault: None,
+            config,
         };
         daemon.start_programs();
         daemon
@@ -102,14 +127,14 @@ impl Herdr1 {
         let ids: Vec<String> = self.board.panes().into_iter().map(str::to_owned).collect();
         self.panes.clear();
         for id in ids {
-            self.open_pane(id);
+            self.open_pane(id, &Greeting::default());
         }
     }
 
-    fn open_pane(&mut self, id: String) {
+    fn open_pane(&mut self, id: String, greeting: &Greeting) {
         let name = format!("{}/{id}", self.orders.host);
-        self.panes
-            .insert(id, Pane::new(&name, self.size.cols, self.size.rows));
+        let pane = Pane::new(&name, self.size.cols, self.size.rows, greeting);
+        self.panes.insert(id, pane);
     }
 
     fn boot_id(&self) -> String {
@@ -133,8 +158,11 @@ impl Herdr1 {
     }
 
     fn hello(&mut self, link: LinkId, data: &str) {
-        self.orders.requested("attach", None);
         let hello: Option<EndpointClientHello> = serde_json::from_str(data).ok();
+        let screen = hello.as_ref().map(|hello| hello.surface_size);
+        let mut args = screen.map_or_else(Map::new, |screen| size(screen.cols, screen.rows));
+        args.insert("link".to_owned(), link.into());
+        self.orders.asked("attach", None, args);
         let incompatible = self.orders.incompatible;
         let welcome = EndpointServerWelcome {
             // A daemon answers a hello it cannot serve with its own generation.
@@ -162,7 +190,7 @@ impl Herdr1 {
             .to_vec(),
             error: None,
         };
-        let snapshot = self.board.snapshot(&self.boot_id(), self.revision);
+        let snapshot = self.snapshot();
         let Some(seat) = self.seats.iter_mut().find(|seat| seat.link.id == link) else {
             return;
         };
@@ -180,6 +208,7 @@ impl Herdr1 {
         if incompatible {
             return;
         }
+        self.orders.did("sent snapshot");
         Self::control(seat, ENDPOINT_SNAPSHOT_KIND, snapshot);
         seat.active = hello.surface_active;
         seat.size = Some(hello.surface_size);
@@ -205,6 +234,8 @@ impl Herdr1 {
             let size = frame::popup_size(self.size);
             pane.resize(size.cols, size.rows);
         }
+        self.tell_blocks();
+        let tab = self.board.tab();
         let boot = self.boot_id();
         let popup = self.popup.as_ref().map(|(id, pane)| (*id, pane));
         let report_all = popup
@@ -234,15 +265,50 @@ impl Herdr1 {
         }
     }
 
-    /// Tells every viewer about the board, then shows it.
-    fn publish(&mut self) {
+    /// Says where the texts to be selected lie on the painted grid. A popup's
+    /// place is the app's, so a text in one has none.
+    fn tell_blocks(&mut self) {
+        let Some(tab) = self.board.tab() else {
+            return;
+        };
+        let areas = frame::areas(&tab.root, &tab.focused, tab.zoomed, self.size);
+        for (id, area) in &areas {
+            let Some(pane) = self.panes.get_mut(*id) else {
+                continue;
+            };
+            let inner = frame::inner(*area, areas.len() > 1, pane.screen.alternate());
+            if let Some((row, column, columns)) = pane.moved_block() {
+                self.orders.block(Spot {
+                    pane: (*id).to_owned(),
+                    row: inner.y + row,
+                    column: inner.x + column,
+                    columns,
+                });
+            }
+        }
+    }
+
+    fn snapshot(&self) -> sheprd_client::protocol::ClientShellSnapshot {
+        let mut snapshot = self.board.snapshot(&self.boot_id(), self.revision);
+        snapshot.server_keybindings_toml = self.config.profile();
+        snapshot
+    }
+
+    /// Tells every viewer about the board, without a frame.
+    fn announce(&mut self) {
         self.revision += 1;
-        let snapshot = self.board.snapshot(&self.boot_id(), self.revision);
-        if let Ok(snapshot) = serde_json::to_string(&snapshot) {
+        if let Ok(snapshot) = serde_json::to_string(&self.snapshot()) {
+            self.orders.did("sent snapshot");
             for seat in self.seats.iter_mut().filter(|seat| seat.size.is_some()) {
                 Self::control(seat, ENDPOINT_SNAPSHOT_KIND, snapshot.clone());
             }
         }
+        self.dirty = true;
+    }
+
+    /// Tells every viewer about the board, then shows it.
+    fn publish(&mut self) {
+        self.announce();
         self.refresh();
     }
 
@@ -251,24 +317,6 @@ impl Herdr1 {
         match &mut self.popup {
             Some((id, popup)) if *id == pane => Some(popup),
             _ => self.panes.get_mut(pane),
-        }
-    }
-
-    /// Where the host's own typing goes.
-    fn front(&self) -> Option<String> {
-        let popup = self.popup.as_ref().map(|(id, _)| *id);
-        popup.or(self.board.focused()).map(str::to_owned)
-    }
-
-    /// Does `act` to the program in front, or records that none was there.
-    fn on_front(&mut self, did: &str, act: impl FnOnce(&mut Pane)) {
-        let front = self.front().filter(|pane| self.program(pane).is_some());
-        let Some(front) = front else {
-            return self.orders.did(&format!("failed {did}"));
-        };
-        self.orders.did(did);
-        if let Some(pane) = self.program(&front) {
-            act(pane);
         }
     }
 
@@ -281,12 +329,12 @@ impl Herdr1 {
 
     /// Records what reached `pane`, whether or not the pane still exists: a
     /// late delivery must show. Only a live connection's input runs.
-    fn input(&mut self, link: LinkId, pane: &str, what: Received) {
-        self.orders.received(pane, what.clone());
+    fn input(&mut self, link: LinkId, pane: &str, what: Received, bytes: Option<&[u8]>) {
+        self.orders.received(link, pane, what.clone(), bytes);
         if self.connected(link)
             && let Some(program) = self.program(pane)
         {
-            program.input(&what);
+            program.input(&what, bytes);
             self.dirty = true;
         }
     }
@@ -299,44 +347,117 @@ impl Herdr1 {
                 && !reads_mouse
             {
                 // The daemon scrolls its own view; the program gets nothing.
-                self.orders.requested("pane.wheel", Some(pane.to_owned()));
                 let lines = i32::from((*lines).max(1));
                 let up = matches!(kind, ClientMouseKind::ScrollUp);
+                let lines = if up { lines } else { -lines };
+                let args = Map::from_iter([("lines".to_owned(), lines.into())]);
+                self.orders.asked("pane.wheel", Some(pane.to_owned()), args);
+                self.orders.scrolled(pane, lines.into());
                 if let Some(program) = self.program(pane) {
-                    program.screen.scroll(if up { lines } else { -lines });
+                    program.screen.scroll(lines);
                     self.dirty = true;
                 }
                 continue;
             }
             for what in chord::semantic(event) {
-                self.input(link, pane, what);
+                self.input(link, pane, what, None);
             }
         }
     }
 
-    /// Answers one request of the app.
-    fn answer(&mut self, Command { link, request }: Command) {
+    /// Takes a request of the app in its turn. `fault snapshot_first` is the
+    /// one thing that happens before its turn: the board changes at once, and
+    /// only the reply waits for the delay.
+    fn take(&mut self, link: LinkId, request: Value) {
         let method = request["method"].as_str().unwrap_or_default();
-        let board = COMMANDS.contains(&method);
-        let result = if board && self.orders.refuses() {
-            self.orders.did(&format!("refused {method}"));
-            Err(("refused", "the practice host refused this command"))
-        } else if board {
-            self.command(link, method, &request["params"])
-                .map(|()| json!({"type": "ok"}))
-                .map_err(|code| (code, code))
+        let early = self.fault == Some(FaultKind::SnapshotFirst)
+            && is_command(method)
+            && self.orders.idle()
+            && !self.orders.refusing();
+        let task = if early {
+            self.fault = None;
+            self.orders.did("fault snapshot_first");
+            let result = self.command(link, method, &request["params"]);
+            self.refresh();
+            Task::Reply { request, result }
         } else {
-            self.read_pane(method, &request["params"])
-                .map_err(|code| (code, code))
+            Task::Request(request)
+        };
+        self.orders.queue(Command { link, task });
+    }
+
+    /// Answers one request of the app.
+    fn answer(&mut self, Command { link, task }: Command) {
+        let request = match task {
+            Task::Reply { request, result } => return self.reply(link, &request, result),
+            Task::Request(request) => request,
+        };
+        let method = request["method"].as_str().unwrap_or_default();
+        let params = &request["params"];
+        let command = is_command(method);
+        if command && self.orders.refuses() {
+            return self.reply(link, &request, Err("refused"));
+        }
+        match self.fault.filter(|_| command) {
+            Some(FaultKind::AckOnly) => {
+                self.fault = None;
+                self.orders.did("fault ack_only");
+                return self.reply(link, &request, Ok(json!({"type": "ok"})));
+            }
+            Some(FaultKind::Burst) => return self.burst(link, &request),
+            _ => {}
+        }
+        let result = if command || method == SURFACE {
+            self.command(link, method, params)
+        } else {
+            self.read_pane(method, params)
         };
         if self.dirty {
             self.refresh();
         }
+        self.reply(link, &request, result);
+    }
+
+    /// The snapshot of a command, its reply, and the next snapshot with its
+    /// surface in one write: the focus goes on to the pane after the one the
+    /// command left it on.
+    fn burst(&mut self, link: LinkId, request: &Value) {
+        self.fault = None;
+        self.orders.did("fault burst");
+        for seat in &mut self.seats {
+            seat.link.hold();
+        }
+        let method = request["method"].as_str().unwrap_or_default();
+        let result = self.command(link, method, &request["params"]);
+        let done = result.is_ok();
+        self.reply(link, request, result);
+        if done {
+            self.board.focus_next();
+            self.publish();
+        }
+        for seat in &mut self.seats {
+            if seat.link.release().is_err() && !seat.broken {
+                seat.broken = true;
+                seat.link.close();
+            }
+        }
+    }
+
+    fn reply(&mut self, link: LinkId, request: &Value, result: Result<Value, Refusal>) {
+        let method = request["method"].as_str().unwrap_or_default();
         let id = &request["id"];
-        let body = match result {
-            Ok(result) => json!({"id": id, "result": result}),
-            Err((code, message)) => json!({"id": id, "error": {"code": code, "message": message}}),
+        let (did, body) = match result {
+            Ok(result) => ("answered", json!({"id": id, "result": result})),
+            Err(code) => {
+                let message = match code {
+                    "refused" => "the practice host refused this command",
+                    code => code,
+                };
+                let error = json!({"code": code, "message": message});
+                ("refused", json!({"id": id, "error": error}))
+            }
         };
+        self.orders.did(&format!("{did} {method}"));
         let message = ServerMessage::ClientShellEndpointResponseChunk {
             boot_id: self.boot_id(),
             request_id: id.as_str().unwrap_or_default().to_owned(),
@@ -348,23 +469,24 @@ impl Herdr1 {
         }
     }
 
-    fn command(&mut self, link: LinkId, method: &str, params: &Value) -> Result<(), Refusal> {
-        if method == "client_shell.surface.set" {
+    /// Changes the board and tells the viewers; the frames are for the caller.
+    fn command(&mut self, link: LinkId, method: &str, params: &Value) -> Result<Value, Refusal> {
+        if method == SURFACE {
             if let Some(seat) = self.seats.iter_mut().find(|seat| seat.link.id == link) {
                 seat.active = params["active"] != false;
                 self.dirty = true;
             }
-            return Ok(());
+            return Ok(json!({"type": "ok"}));
         }
         let changed = self.board.apply(method, params)?;
         for pane in &changed.closed {
             self.panes.remove(pane);
         }
         if let Some(pane) = changed.opened {
-            self.open_pane(pane);
+            self.open_pane(pane, &Greeting::default());
         }
-        self.publish();
-        Ok(())
+        self.announce();
+        Ok(json!({"type": "ok"}))
     }
 
     fn read_pane(&mut self, method: &str, params: &Value) -> Result<Value, Refusal> {
@@ -382,6 +504,11 @@ impl Herdr1 {
                 let offset = params["offset_from_bottom"]
                     .as_u64()
                     .ok_or("invalid_params")?;
+                let now = pane.screen.offset() as i64;
+                let lines = i64::try_from(offset)
+                    .unwrap_or(i64::MAX)
+                    .saturating_sub(now);
+                self.orders.scrolled(&id, lines);
                 pane.screen
                     .scroll_to(usize::try_from(offset).unwrap_or(usize::MAX));
                 self.dirty = true;
@@ -428,6 +555,34 @@ impl Herdr1 {
             self.publish();
         }
     }
+}
+
+/// Changes the board when the user asks for it.
+fn is_command(method: &str) -> bool {
+    COMMANDS.contains(&method) && method != SURFACE
+}
+
+/// What the record keeps of a command besides its target.
+fn arguments(method: &str, params: &Value) -> Map<String, Value> {
+    const NAMES: [(&str, &str); 4] = [
+        // keep-sorted start
+        ("direction", "direction"),
+        ("label", "label"),
+        ("mode", "mode"),
+        ("query", "query"),
+        // keep-sorted end
+    ];
+    let mut names = NAMES.to_vec();
+    if method == "pane.scroll" {
+        names.push(("offset_from_bottom", "offset"));
+    }
+    names
+        .into_iter()
+        .filter_map(|(key, name)| {
+            let value = params.get(key).filter(|value| !value.is_null())?;
+            Some((name.to_owned(), value.clone()))
+        })
+        .collect()
 }
 
 /// A page of the matches around the next one, as Herdr counts it.
@@ -484,19 +639,21 @@ impl Daemon for Herdr1 {
         })
     }
 
-    fn dialed(&mut self, link: Link) -> bool {
-        if self.orders.up {
+    fn dialed(&mut self, link: Link) -> Option<Duration> {
+        let taken = self.orders.dialed();
+        if taken.is_some() {
             self.seats.push(Seat {
                 link,
                 size: None,
                 active: false,
+                focused: true,
                 sent: Sent::default(),
                 report_all: false,
                 broken: false,
                 dropped: false,
             });
         }
-        self.orders.up
+        taken
     }
 
     fn message(&mut self, link: LinkId, message: Mail) {
@@ -504,7 +661,7 @@ impl Daemon for Herdr1 {
             Mail::Message(message) => *message,
             Mail::Unreadable(bytes) => {
                 // The daemon hangs up on what it cannot read.
-                self.orders.received("wire", chord::raw(&bytes));
+                self.orders.received(link, "wire", chord::raw(&bytes), None);
                 self.seats.retain(|seat| seat.link.id != link);
                 return;
             }
@@ -523,24 +680,26 @@ impl Daemon for Herdr1 {
                     | ClientClipboardImageTarget::Popup(id) => Some(id),
                     ClientClipboardImageTarget::DirectTerminal => self.front(),
                 };
-                self.input(link, &pane.unwrap_or_default(), image(&data));
+                self.input(link, &pane.unwrap_or_default(), image(&data), None);
             }
             // The app never sends these two; if it did, it would be input.
             ClientMessage::Input { data } => {
                 let pane = self.front().unwrap_or_default();
                 let mut decoder = Decoder::default();
                 let found = decoder.feed(&data, false);
-                for what in found.into_iter().chain(decoder.finish()) {
-                    self.input(link, &pane, what);
+                for (what, bytes) in found.into_iter().chain(decoder.finish()) {
+                    self.input(link, &pane, what, Some(&bytes));
                 }
             }
             message @ (ClientMessage::AttachMouse { .. } | ClientMessage::AttachScroll { .. }) => {
                 let pane = self.front().unwrap_or_default();
-                self.input(link, &pane, chord::raw(name(&message).as_bytes()));
+                let what = chord::raw(name(&message).as_bytes());
+                self.input(link, &pane, what, None);
             }
             ClientMessage::ClientShellEndpointRequest { request, .. } => {
                 let Ok(request) = serde_json::from_str::<Value>(&request) else {
-                    self.orders.received("wire", chord::raw(request.as_bytes()));
+                    let what = chord::raw(request.as_bytes());
+                    self.orders.received(link, "wire", what, None);
                     return;
                 };
                 let params = &request["params"];
@@ -548,14 +707,16 @@ impl Daemon for Herdr1 {
                     .iter()
                     .find_map(|key| params[key].as_str());
                 let method = request["method"].as_str().unwrap_or_default();
-                self.orders.requested(method, target.map(str::to_owned));
+                self.orders
+                    .asked(method, target.map(str::to_owned), arguments(method, params));
                 if self.connected(link) {
-                    self.orders.queue(Command { link, request });
+                    self.take(link, request);
                 }
             }
             ClientMessage::ClientShellResize { surface_size, .. } => {
-                let size = format!("{}x{}", surface_size.cols, surface_size.rows);
-                self.orders.requested("resize", Some(size));
+                let ClientSurfaceSize { cols, rows } = surface_size;
+                let target = format!("{cols}x{rows}");
+                self.orders.asked("resize", Some(target), size(cols, rows));
                 if let Some(seat) = self.seats.iter_mut().find(|seat| seat.link.id == link) {
                     seat.size = Some(surface_size);
                     self.size = surface_size;
@@ -565,6 +726,9 @@ impl Daemon for Herdr1 {
             ClientMessage::ClientShellFocus { focused } => {
                 let method = if focused { "focus" } else { "blur" };
                 self.orders.requested(method, None);
+                if let Some(seat) = self.seats.iter_mut().find(|seat| seat.link.id == link) {
+                    seat.focused = focused;
+                }
             }
             ClientMessage::EndpointControl { kind, data } if kind == ENDPOINT_HELLO_KIND => {
                 self.hello(link, &data);
@@ -592,107 +756,7 @@ impl Daemon for Herdr1 {
     }
 
     fn act(&mut self, act: &Act) {
-        match act {
-            Act::Shell { line, .. } => {
-                self.on_front(&format!("shell {line}"), |pane| {
-                    pane.run_from_host(line);
-                });
-            }
-            Act::Print { text, .. } => {
-                self.on_front("print", |pane| {
-                    pane.print(text);
-                });
-            }
-            Act::Indent { left, .. } => {
-                self.on_front(&format!("indent {left}"), |pane| {
-                    pane.indent(*left);
-                });
-            }
-            Act::ReportKeys { on, .. } => {
-                self.on_front(&super::switched("report_keys", *on), |pane| {
-                    pane.set_mode(if *on { REPORT_KEYS } else { REPORT_NO_KEYS });
-                });
-            }
-            Act::FocusPane { pane, .. } => {
-                if self.board.focus_pane(pane).is_err() {
-                    return self.orders.did(&format!("failed focus_pane {pane}"));
-                }
-                self.orders.did(&format!("focus_pane {pane}"));
-                return self.publish();
-            }
-            Act::Popup { show, .. } => {
-                self.orders.did(super::switched("popup", *show).as_str());
-                // A popup that replaces another is another terminal.
-                let name = match &self.popup {
-                    Some(("popup", _)) => "popup2",
-                    _ => "popup",
-                };
-                let size = frame::popup_size(self.size);
-                self.popup = show.then(|| {
-                    let prompt = format!("{}/{name}", self.orders.host);
-                    (name, Pane::new(&prompt, size.cols, size.rows))
-                });
-            }
-            Act::Delay { ms, .. } => {
-                self.orders.did(&format!("delay {ms}"));
-                self.orders.set_delay(*ms);
-            }
-            Act::Refuse { .. } => {
-                self.orders.did("refuse");
-                self.orders.refuse_next();
-            }
-            Act::Drop { .. } => {
-                self.orders.did("drop");
-                self.orders.up = false;
-                self.hang_up();
-            }
-            Act::Restore { .. } => {
-                self.orders.did("restore");
-                self.orders.up = true;
-            }
-            Act::Restart { .. } => {
-                self.orders.did("restart");
-                self.hang_up();
-                self.orders.set_delay(0);
-                self.orders.refuses();
-                self.boot += 1;
-                self.revision = 1;
-                self.board = Board::new();
-                self.popup = None;
-                self.start_programs();
-            }
-            Act::Incompatible { on, .. } => {
-                self.orders
-                    .did(super::switched("incompatible", *on).as_str());
-                self.orders.incompatible = *on;
-                if *on {
-                    // A daemon changes its version by starting again.
-                    self.hang_up();
-                }
-            }
-            Act::Open { .. } => {
-                // The gesture's start: nothing is left of the one before, and
-                // the connection stays.
-                self.orders.did("open");
-                (self.orders.up, self.orders.incompatible) = (true, false);
-                self.orders.set_delay(0);
-                self.orders.refuses();
-                self.board = Board::new();
-                self.popup = None;
-                self.start_programs();
-                return self.publish();
-            }
-            // The app's own, and what `practice::unable` refuses.
-            Act::Set { .. }
-            | Act::CopyText { .. }
-            | Act::CopyImage { .. }
-            | Act::Auto { .. }
-            | Act::Run { .. }
-            | Act::Arrange { .. }
-            | Act::Fault { .. }
-            | Act::Agent { .. } => {}
-        }
-        self.dirty = true;
+        self.perform(act);
     }
 
     fn due(&self) -> Option<Instant> {
@@ -713,20 +777,6 @@ impl Daemon for Herdr1 {
         if self.dirty {
             self.refresh();
         }
-    }
-}
-
-impl Herdr1 {
-    /// Breaks every connection, with the commands that wait on them. The
-    /// client takes a socket that closes before the welcome for a daemon too
-    /// old to know the protocol, and the app never dials that one again, so a
-    /// connection that has not said hello gets its welcome first.
-    fn hang_up(&mut self) {
-        self.seats.retain(|seat| seat.size.is_none());
-        for seat in &mut self.seats {
-            seat.dropped = true;
-        }
-        self.orders.forget(|_| false);
     }
 }
 

@@ -499,7 +499,12 @@ impl Session {
         discovery: Discovery,
     ) -> crate::Result<Self> {
         let mut doc = herdr_doc_sync::DocPlan::default();
-        if target.initial_doc_selection.is_some() {
+        // A practice host's tabs are its document's, as in the app.
+        #[cfg(test)]
+        let practice = crate::device_check::practice::name(&target.host).is_some();
+        #[cfg(not(test))]
+        let practice = false;
+        if target.initial_doc_selection.is_some() || practice {
             doc.source = herdr_doc_sync::DocSource::Core;
         }
         Self::start_worker(
@@ -905,6 +910,21 @@ pub(crate) fn running_spaces(output: &[u8]) -> std::collections::BTreeSet<String
 /// (`workspace_root`), for a deleted saved host (#250).
 pub(crate) fn forget_host_layouts(root: Option<&std::path::Path>, host: &str) -> crate::Result<()> {
     store::forget_host(root, host)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The layout directory of a test that is about it; the others save none.
+    pub(crate) static TEST_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    return TEST_ROOT.with(|root| root.borrow().clone());
+    #[cfg(not(test))]
+    None
 }
 
 #[cfg(target_os = "ios")]

@@ -112,6 +112,7 @@ impl Hosts for Double {
             | Act::Set { .. }
             | Act::CopyText { .. }
             | Act::CopyImage { .. }
+            | Act::Run { .. }
             | Act::Auto { .. } => Ok(false),
             Act::Refuse { host } => Err(crate::Error::DeviceCheck(format!("{host} is away"))),
             act => {
@@ -213,6 +214,7 @@ impl Drop for Bench {
         // The app outlives its test for a moment; its tape must not get the
         // events of the next one.
         drop(tap::Tape::start());
+        practice::end();
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }

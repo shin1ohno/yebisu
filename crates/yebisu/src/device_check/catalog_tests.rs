@@ -142,7 +142,8 @@ fn unrecorded(claim: &Claim) -> Vec<String> {
 fn with_acts(acts: &str) -> Vec<String> {
     let text = format!(
         r#"{{"id": "m", "stages": [{{"id": "s", "title": "s", "setup": []}}], "gestures": [
-         {{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5, "prepare": [{acts}],
+         {{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5, "settle_ms": 100000,
+          "prepare": [{acts}],
           "claims": [{{"items": ["m/1"], "say": "x", "source": "auto",
                       "checks": [{{"check": "seen", "what": {{"is": "any_input"}},
                                   "times": {{"at_least": 1}}}}]}}]}}]}}"#
@@ -229,11 +230,11 @@ fn every_kind_of_mistake_is_found() {
     }
 }
 
-/// The vocabulary is ahead of the app: each act it has no hands for yet is
-/// named here, and refused when it is asked for (`acts_tests`).
+/// Each act that no host or app can do is named here, and refused when it is
+/// asked for (`acts_tests`).
 #[test]
-fn an_act_the_app_cannot_do_yet_is_named() {
-    for (act, says) in acts::tests::NOT_YET {
+fn an_act_nobody_can_do_is_named() {
+    for (act, says) in acts::tests::REFUSED {
         let found = with_acts(act);
         assert_eq!(found.len(), 1, "{act}: {found:?}");
         assert!(found[0].contains(says), "{act}: {found:?}");

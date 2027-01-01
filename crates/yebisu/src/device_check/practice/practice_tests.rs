@@ -6,7 +6,8 @@ use crate::{
     live::Live,
 };
 use sheprd_client::protocol::{
-    ClientKeyCode, ClientKeyKind, ClientPaneInputEvent, FrameData, PaneSurfacePane,
+    ClientKeyCode, ClientKeyKind, ClientPaneInputEvent, ClientSurfaceSize, FrameData,
+    PaneSurfacePane,
 };
 use std::{cell::RefCell, sync::MutexGuard, time::Instant};
 use yebisu_check::event::{Event, KeyPhase, Received};
@@ -14,15 +15,15 @@ use yebisu_check::event::{Event, KeyPhase, Received};
 /// Longer than anything here takes, shorter than a stuck test may last.
 const LIMIT: Duration = Duration::from_secs(20);
 
-pub(super) struct Rig {
-    pub(super) practice: Practice,
+pub(in crate::device_check) struct Rig {
+    pub(in crate::device_check) practice: Practice,
     tape: Tape,
     seen: RefCell<Vec<Event>>,
     turn: MutexGuard<'static, ()>,
 }
 
 impl Rig {
-    pub(super) fn start() -> Self {
+    pub(in crate::device_check) fn start() -> Self {
         let turn = turn();
         let tape = Tape::start();
         Self {
@@ -41,13 +42,13 @@ impl Rig {
 
     /// Does an act written as a catalog writes it.
     #[track_caller]
-    pub(super) fn act(&self, act: &str) {
+    pub(in crate::device_check) fn act(&self, act: &str) {
         let parsed: Act = serde_json::from_str(act).unwrap_or_else(|e| panic!("{act}: {e}"));
         let done = self.practice.act(&parsed);
         assert!(done.unwrap_or_else(|e| panic!("{act}: {e}")), "{act}");
     }
 
-    pub(super) fn events(&self) -> Vec<Event> {
+    pub(in crate::device_check) fn events(&self) -> Vec<Event> {
         let new = self.tape.take().into_iter().map(|(_, event)| event);
         self.seen.borrow_mut().extend(new);
         self.seen.borrow().clone()
@@ -55,7 +56,11 @@ impl Rig {
 
     /// Waits until the record satisfies `done` and returns it.
     #[track_caller]
-    pub(super) fn wait(&self, what: &str, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
+    pub(in crate::device_check) fn wait(
+        &self,
+        what: &str,
+        done: impl Fn(&[Event]) -> bool,
+    ) -> Vec<Event> {
         let deadline = Instant::now() + LIMIT;
         loop {
             let events = self.events();
@@ -69,7 +74,7 @@ impl Rig {
 
     #[track_caller]
     pub(super) fn wait_did(&self, host: &str, did: &str) {
-        self.wait(did, |events| hosts_acts(events, host).contains(&did));
+        self.wait(did, |events| hosts_record(events, host).contains(&did));
     }
 
     /// Waits for `count` inputs and returns all there are, as `at` and what.
@@ -79,7 +84,15 @@ impl Rig {
     }
 }
 
-pub(super) fn inputs(events: &[Event]) -> Vec<(String, Received)> {
+impl Rig {
+    /// Waits for `count` inputs and returns the record.
+    #[track_caller]
+    pub(super) fn received_events(&self, count: usize) -> Vec<Event> {
+        self.wait("input", |events| inputs(events).len() >= count)
+    }
+}
+
+pub(in crate::device_check) fn inputs(events: &[Event]) -> Vec<(String, Received)> {
     let received = events.iter().filter_map(|event| match event {
         Event::Received { at, what, .. } => Some((at.to_string(), what.clone())),
         _ => None,
@@ -87,7 +100,10 @@ pub(super) fn inputs(events: &[Event]) -> Vec<(String, Received)> {
     received.collect()
 }
 
-pub(super) fn requests<'a>(events: &'a [Event], from: &str) -> Vec<(&'a str, &'a str)> {
+pub(in crate::device_check) fn requests<'a>(
+    events: &'a [Event],
+    from: &str,
+) -> Vec<(&'a str, &'a str)> {
     let requests = events.iter().filter_map(|event| match event {
         Event::Request {
             host,
@@ -100,7 +116,15 @@ pub(super) fn requests<'a>(events: &'a [Event], from: &str) -> Vec<(&'a str, &'a
     requests.collect()
 }
 
+/// What the session had a host do, and what the host could not or would not do.
+/// Its ordinary answers are in [`hosts_record`].
 pub(super) fn hosts_acts<'a>(events: &'a [Event], from: &str) -> Vec<&'a str> {
+    let mut acts = hosts_record(events, from);
+    acts.retain(|did| *did != "sent snapshot" && !did.starts_with("answered "));
+    acts
+}
+
+pub(super) fn hosts_record<'a>(events: &'a [Event], from: &str) -> Vec<&'a str> {
     let acts = events.iter().filter_map(|event| match event {
         Event::Host { host, did, .. } if host == from => Some(did.as_str()),
         _ => None,
@@ -215,6 +239,28 @@ impl Viewer {
         });
     }
 
+    /// Waits until the block `name` is drawn at `spot`.
+    #[track_caller]
+    pub(super) fn wait_block(&mut self, spot: &yebisu_check::event::Spot, name: &str) {
+        let text = shell::print::block(name).unwrap_or_default();
+        let wanted: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        self.wait(name, |live| {
+            let Some(frame) = live.surface.as_ref().map(|surface| &surface.frame) else {
+                return false;
+            };
+            let Some(height) = frame.height.checked_sub(spot.row) else {
+                return false;
+            };
+            if spot.column + spot.columns > frame.width {
+                return false;
+            }
+            let rows = rows(frame, (spot.column, spot.row, spot.columns, height));
+            let shown: String = rows.concat();
+            let shown: String = shown.chars().filter(|c| !c.is_whitespace()).collect();
+            shown.starts_with(&wanted)
+        });
+    }
+
     pub(super) fn lines(&self) -> Vec<String> {
         let surface = self.live.surface.as_ref();
         surface.map_or_else(Vec::new, |surface| all_rows(&surface.frame))
@@ -229,6 +275,16 @@ impl Viewer {
     pub(super) fn input(&self, pane: &str, event: ClientPaneInputEvent) {
         let sent = self.client.handle.send_input(&self.boot, pane, [event]);
         sent.unwrap_or_else(|e| panic!("{pane}: {e}"));
+    }
+
+    pub(super) fn resize(&self, cols: u16, rows: u16) {
+        let options = sheprd_client::ConnectOptions {
+            surface_size: ClientSurfaceSize { cols, rows },
+            cell_width_px: 8,
+            cell_height_px: 16,
+        };
+        let sent = self.client.handle.resize(&self.boot, options);
+        sent.unwrap_or_else(|e| panic!("resize: {e}"));
     }
 
     /// Types `line` and Return.

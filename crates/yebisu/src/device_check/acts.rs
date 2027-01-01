@@ -1,14 +1,16 @@
 //! What the app does itself for a gesture: opening a practice host, setting
-//! an option, filling the pasteboard, running a check. Everything a practice
-//! host does belongs to `practice`.
+//! an option, filling the pasteboard, running a check or one of its commands
+//! (`acts_run`). Everything a practice host does belongs to `practice`.
 //!
 //! The owner's hosts and settings are only borrowed. A practice host is an
 //! entry of the list in memory, never of the saved hosts' file; the options
 //! are given back when the session ends or the app starts without it.
-use super::practice;
+use super::{acts_run, practice};
 use crate::{
     Error, Result,
+    actions::current_core_session,
     app::Smoke,
+    core::DocRows,
     settings::{Values, input_options::FIELDS},
     shell::HerdrKind,
     terminal_view::TerminalView,
@@ -52,7 +54,7 @@ impl Turn {
     }
 }
 
-/// Answers once a picture is on the pasteboard.
+/// Answers once a picture is on the pasteboard, or a command of yebisu ran.
 pub(super) type Copying = Receiver<Result<()>>;
 
 /// The Herdr a practice host speaks, from its name (`h1`, `h1b`, `h2`, `h2b`).
@@ -71,12 +73,20 @@ pub(super) fn kind(host: &str) -> Result<HerdrKind> {
 /// what was seen would be right for the wrong reason.
 pub(super) fn unable(act: &Act) -> Option<Error> {
     let what = match act {
-        Act::Run { command, .. } => format!("no command {command} by itself yet"),
-        Act::CopyImage { noise: true, .. } => "no image of noise yet".to_owned(),
-        Act::CopyImage { text: Some(_), .. } => "no text beside an image yet".to_owned(),
+        Act::Run { command, .. } if !acts_run::known(command) => {
+            format!("yebisu has no command {command} to run by itself")
+        }
+        // The pixels of another size would fit, and the app would refuse it.
+        Act::CopyImage { width, height, .. } if !is_size(*width, *height) => {
+            format!("no image {width} x {height}")
+        }
         host => return practice::unable(host).map(Error::from),
     };
     Some(Error::DeviceCheck(what))
+}
+
+fn is_size(width: u32, height: u32) -> bool {
+    (1..=MAX_SIDE).contains(&width) && (1..=MAX_SIDE).contains(&height)
 }
 
 /// Does `act`, or says why it cannot. An act of a practice host that came
@@ -91,7 +101,7 @@ pub(super) fn perform(
         return Err(error);
     }
     match act {
-        Act::Open { host, .. } => open(app, host, cx)?,
+        Act::Open { host, .. } => open(app, host, turn, cx)?,
         Act::Set { option, value } => {
             let mut values = app.settings_values();
             set(&mut values, option, value)?;
@@ -104,8 +114,24 @@ pub(super) fn perform(
             super::recorder::shows(text);
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         }
-        Act::CopyImage { width, height, .. } => {
-            return copy_image(*width, *height, turn.clone(), cx).map(Some);
+        Act::CopyImage {
+            width,
+            height,
+            noise,
+            text,
+        } => {
+            if let Some(text) = text {
+                super::recorder::shows(text);
+            }
+            let picture = Picture {
+                width: *width,
+                height: *height,
+                noise: *noise,
+            };
+            return Ok(Some(copy_image(picture, text.clone(), turn.clone(), cx)));
+        }
+        Act::Run { command, after_ms } => {
+            return Ok(Some(acts_run::start(command, *after_ms, turn, cx)));
         }
         Act::Auto { name } => super::auto::start(app, name, turn, cx)?,
         other => return Err(Error::DeviceCheck(format!("no host did {}", name(other)))),
@@ -120,6 +146,7 @@ pub(super) fn undone(act: &Act) -> &'static str {
         Act::Set { .. } => "設定を変えられませんでした",
         Act::CopyText { .. } | Act::CopyImage { .. } => "クリップボードに入れられませんでした",
         Act::Auto { .. } => "アプリだけの確認を始められませんでした",
+        Act::Run { .. } => "アプリの画面やコマンドを自動で開けませんでした",
         _ => "練習用のホストが動きませんでした",
     }
 }
@@ -134,12 +161,25 @@ pub(super) fn name(act: &Act) -> String {
 
 /// Shows the host the way a tap on its row and Reconnect do, but dials it
 /// alone: Reconnect would also dial the owner's own hosts.
-fn open(app: &mut Smoke, host: &str, cx: &mut Context<Smoke>) -> Result<()> {
+fn open(app: &mut Smoke, host: &str, turn: &Turn, cx: &mut Context<Smoke>) -> Result<()> {
     let kind = kind(host)?;
     let address = practice::address(host);
     list(app, &address);
     app.shell.hosts_sheet.close();
-    forget_stopped(app, &address, kind);
+    acts_run::tidy(cx);
+    // Its config may name another prefix than the last time.
+    app.actions.host_keys.read_again();
+    // The app never dials a Herdr 1 again that spoke another version. A gesture
+    // after one about that must not find the host as it was left there.
+    let view = app.terminal_for(&address, kind);
+    let stopped = view.is_some_and(|view| view.link.stop_reason.get().is_some());
+    if stopped || kind == HerdrKind::Herdr2 && !at_start(app, host) {
+        forget_view(app, &address, kind);
+    }
+    if kind == HerdrKind::Herdr2 && app.terminal_for(&address, kind).is_none() {
+        open_anew(app, address, turn, cx);
+        return Ok(());
+    }
     let connected = app
         .terminal_for(&address, kind)
         .is_some_and(|view| view.live.connected);
@@ -152,21 +192,71 @@ fn open(app: &mut Smoke, host: &str, cx: &mut Context<Smoke>) -> Result<()> {
     Ok(())
 }
 
-/// The app never dials a Herdr 1 again that spoke another version. A gesture
-/// after one about that must not find the host as it was left there, so it
-/// gets a view of its own, as after a launch.
-fn forget_stopped(app: &mut Smoke, address: &str, kind: HerdrKind) {
-    let stopped = app
-        .terminal_for(address, kind)
-        .is_some_and(|view| view.link.stop_reason.get().is_some());
-    if !stopped {
-        return;
-    }
+/// Whether the app shows what a Herdr 2 host starts with. Which tab and pane is
+/// in front is the app's own, so the host cannot give it back; and a core that
+/// starts again ends the connection.
+fn at_start(app: &Smoke, host: &str) -> bool {
+    let view = app.terminal_for(&practice::address(host), HerdrKind::Herdr2);
+    let session = view
+        .filter(|view| view.live.connected)
+        .and_then(current_core_session);
+    let first = session.as_ref().and_then(|session| session.tabs.first());
+    !practice::starts_again(host)
+        && first.is_some_and(|tab| tab.active && tab.focused_pane == 0 && !tab.zoomed)
+}
+
+/// Dials a Herdr 2 host as for the first time: what the app saved of its tabs
+/// goes first, off the UI thread.
+fn open_anew(app: &mut Smoke, address: String, turn: &Turn, cx: &mut Context<Smoke>) {
+    let (host, root) = (address.clone(), crate::core::workspace_root());
+    let forget = cx
+        .background_executor()
+        .spawn(async move { crate::core::forget_host_layouts(root.as_deref(), &host) });
+    let turn = turn.clone();
+    app.reset_redials();
+    cx.spawn(async move |weak, cx| {
+        if let Err(error) = forget.await {
+            tracing::warn!(%error, "a practice host's layout stays");
+        }
+        let _ = weak.update(cx, |app, cx| {
+            if !turn.over() {
+                app.select_host_kind(&address, HerdrKind::Herdr2);
+                app.start_host_connection(address, cx);
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+/// Takes the tabs of Herdr 2 practice hosts that the app wrote down away again.
+pub(super) fn forget_layouts(cx: &mut Context<Smoke>) {
+    let root = crate::core::workspace_root();
+    let forget = cx.background_executor().spawn(async move {
+        for address in practice::addresses() {
+            crate::core::forget_host_layouts(root.as_deref(), &address)?;
+        }
+        Ok::<_, Error>(())
+    });
+    cx.spawn(async move |_, _| {
+        if let Err(error) = forget.await {
+            tracing::warn!(%error, "a practice host's layout stays");
+        }
+    })
+    .detach();
+}
+
+/// Gives a host a view of its own, as after a launch. Its link ends with the
+/// old one.
+fn forget_view(app: &mut Smoke, address: &str, kind: HerdrKind) {
     app.input_transition(|app| {
         if app.terminal.reconnect.target == address && app.terminal.herdr_kind() == kind {
             drop_shown(app);
         } else {
-            app.board.hidden.remove(address);
+            match kind {
+                HerdrKind::Herdr1 => app.board.hidden.remove(address),
+                HerdrKind::Herdr2 => app.board.hidden_core.remove(address),
+            };
         }
     });
 }
@@ -192,9 +282,58 @@ pub(super) fn shown(app: &Smoke, host: &str) -> bool {
             .core
             .as_ref()
             .is_some_and(|core| core.ended() == Some(crate::core_redial::INCOMPATIBLE));
+    // Until its config is read, a prefix of its own would be a plain key.
+    let keys = &app.actions.host_keys;
+    let keys_known = !app.actions.herdr_prefix || keys.is_read(&app.terminal);
     app.terminal.open
         && app.terminal.reconnect.target == practice::address(host)
-        && (live.connected && live.surface.is_some() || refused)
+        && (live.connected && live.surface.is_some() && keys_known || refused)
+}
+
+/// Whether the app shows the spaces, tabs and panes that `act` arranged on a
+/// host it is connected to. Any other act has nothing to wait for.
+pub(super) fn arranged(app: &Smoke, act: &Act) -> bool {
+    let Act::Arrange {
+        host,
+        spaces,
+        tabs,
+        panes,
+        ..
+    } = act
+    else {
+        return true;
+    };
+    let Ok(kind) = kind(host) else {
+        return false;
+    };
+    let Some(view) = app.terminal_for(&practice::address(host), kind) else {
+        // It shows once it is opened.
+        return true;
+    };
+    let wanted = [*spaces, *tabs, *panes].map(usize::from);
+    let found = if kind == HerdrKind::Herdr1 {
+        view.live.snapshot.as_deref().map(|board| {
+            let space = board.focused_workspace_id.as_ref();
+            let tab = board.focused_tab_id.as_ref();
+            let tabs = board.tabs.iter();
+            let panes = board.panes.iter();
+            [
+                board.workspaces.len(),
+                tabs.filter(|one| Some(&one.workspace_id) == space).count(),
+                panes.filter(|one| Some(&one.tab_id) == tab).count(),
+            ]
+        })
+    } else {
+        current_core_session(view).and_then(|session| {
+            let tab = session.tabs.iter().find(|tab| tab.active)?;
+            let spaces = match &session.doc.as_ref()?.state {
+                DocRows::Readable(spaces) => spaces.len(),
+                DocRows::Unreadable => return None,
+            };
+            Some([spaces, session.tabs.len(), tab.panes.len()])
+        })
+    };
+    found == Some(wanted)
 }
 
 /// Puts a practice host into the host list, in memory. A reload of the saved
@@ -223,6 +362,7 @@ pub(super) fn leave(
     app.setup
         .hosts
         .retain(|host| practice::name(host).is_none());
+    acts_run::tidy(cx);
     app.input_transition(|app| {
         if practice::name(&app.terminal.reconnect.target).is_some() {
             drop_shown(app);
@@ -243,6 +383,12 @@ pub(super) fn leave(
             app.terminal.input.hold_until_tap(HELD);
         }
     });
+    for address in practice::addresses() {
+        app.shell.herdr2.forget_host(&address);
+        app.forget_sidebar_host(&address, cx);
+    }
+    // After the views, whose workers would write them again.
+    forget_layouts(cx);
     cx.notify();
 }
 
@@ -336,15 +482,27 @@ pub(super) fn revert(
     Ok(())
 }
 
-/// Encodes the image off the UI thread; the pasteboard itself is UIKit's.
-fn copy_image(width: u32, height: u32, turn: Turn, cx: &mut Context<Smoke>) -> Result<Copying> {
-    if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
-        return Err(Error::DeviceCheck(format!("no image {width} x {height}")));
-    }
+/// A generated picture.
+#[derive(Clone, Copy)]
+pub(super) struct Picture {
+    pub(super) width: u32,
+    pub(super) height: u32,
+    /// Random pixels, which no encoder makes smaller.
+    pub(super) noise: bool,
+}
+
+/// Encodes the image off the UI thread; the pasteboard itself is UIKit's. A
+/// text beside it is another form of the same copy.
+fn copy_image(
+    picture: Picture,
+    text: Option<String>,
+    turn: Turn,
+    cx: &mut Context<Smoke>,
+) -> Copying {
     let (sender, copying) = sync_channel(1);
     let work = cx
         .background_executor()
-        .spawn(async move { encode(width, height) });
+        .spawn(async move { encode(picture) });
     cx.spawn(async move |weak, cx| {
         let encoded = work.await;
         let _ = weak.update(cx, |_, cx| {
@@ -353,19 +511,37 @@ fn copy_image(width: u32, height: u32, turn: Turn, cx: &mut Context<Smoke>) -> R
             }
             let copied = encoded.map(|bytes| {
                 let image = Image::from_bytes(ImageFormat::Png, bytes);
-                cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                let mut item = ClipboardItem::new_image(&image);
+                let text = text.map(ClipboardItem::new_string);
+                item.entries
+                    .extend(text.into_iter().flat_map(|text| text.entries));
+                cx.write_to_clipboard(item);
             });
             let _ = sender.try_send(copied);
         });
     })
     .detach();
-    Ok(copying)
+    copying
 }
 
 /// Stripes of three colours, so a picture that arrives turned, cut or empty
-/// looks wrong.
-pub(super) fn encode(width: u32, height: u32) -> Result<Vec<u8>> {
+/// looks wrong; or noise, which is the same in every session.
+pub(super) fn encode(picture: Picture) -> Result<Vec<u8>> {
+    let Picture {
+        width,
+        height,
+        noise,
+    } = picture;
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     let pixels = image::RgbImage::from_fn(width, height, |x, y| {
+        if noise {
+            // xorshift64
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let [red, green, blue, ..] = state.to_le_bytes();
+            return image::Rgb([red, green, blue]);
+        }
         image::Rgb(match (x * 3 / width, y * 2 / height) {
             (0, _) => [0xbf, 0x61, 0x6a],
             (1, 0) => [0xeb, 0xcb, 0x8b],

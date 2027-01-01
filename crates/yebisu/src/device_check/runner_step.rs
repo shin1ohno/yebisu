@@ -3,7 +3,7 @@
 //! 33 ms poll and from the card's buttons.
 use super::{
     acts::{self, Copying, Turn},
-    recorder,
+    acts_run, recorder,
     store::{self, At, Store},
 };
 use crate::{Error, Result, app::Smoke, settings::Values};
@@ -44,6 +44,11 @@ const JUDGED_AGAIN: u64 = 1000;
 /// app's own ([`acts::perform`]).
 pub(crate) trait Hosts {
     fn act(&self, act: &Act) -> Result<bool>;
+    /// They were started for this session just now. On a Mac they outlive a
+    /// closed window, with everything that was typed into them.
+    fn fresh(&self) -> bool {
+        true
+    }
 }
 
 /// Milliseconds since the session began, across a relaunch.
@@ -100,9 +105,11 @@ enum Wait {
     Host(String),
     /// The owner's settings are on the disk, before the first change.
     Settings,
-    /// The picture is on the pasteboard; until then a paste would take what
-    /// the owner copied elsewhere.
-    Picture(Copying),
+    /// The picture is on the pasteboard, until when a paste would take what the
+    /// owner copied elsewhere; or the app's own command ran.
+    Done(Copying),
+    /// The app shows what was arranged, so its commands find it.
+    Arranged(Act),
 }
 
 impl Wait {
@@ -111,7 +118,8 @@ impl Wait {
         match self {
             Self::Host(host) => Ok(acts::shown(app, host)),
             Self::Settings => Ok(owner_safe),
-            Self::Picture(done) => match done.try_recv() {
+            Self::Arranged(act) => Ok(acts::arranged(app, act)),
+            Self::Done(done) => match done.try_recv() {
                 Ok(result) => result.map(|()| true),
                 Err(TryRecvError::Empty) => Ok(false),
                 Err(TryRecvError::Disconnected) => self.late(),
@@ -123,7 +131,8 @@ impl Wait {
         let why = match self {
             Self::Host(_) => "the practice host did not open",
             Self::Settings => "the owner's settings are not on the disk",
-            Self::Picture(_) => "the picture is not on the pasteboard",
+            Self::Done(_) => "the app did not do it in time",
+            Self::Arranged(_) => "the app does not show what was arranged",
         };
         Err(Error::DeviceCheck(why.into()))
     }
@@ -145,6 +154,10 @@ pub(super) struct Run {
     /// have to go back.
     touched: BTreeSet<String>,
     revert: BTreeSet<String>,
+    /// The gesture before this one had yebisu run commands, which may have left
+    /// a sheet open.
+    untidy: bool,
+    ran: bool,
     /// The practice hosts opened so far.
     pub(super) opened: Vec<String>,
     /// The act whose effect is not there yet, and since when.
@@ -234,11 +247,12 @@ impl Run {
         let mut run = Self::going_on(session, written, kit);
         // A cue whose reason lies before the relaunch was already followed.
         drop(run.session.due(ms));
-        // The practice hosts are new; they take their part again. The app's
-        // own part, such as the open host, is what the gesture looks at.
+        // New practice hosts take their part again. The app's own part, such as
+        // the open host, is what the gesture looks at.
+        let fresh = run.kit.hosts.fresh();
         let prepare = run.gesture().map(|gesture| gesture.prepare.clone());
         for act in prepare.unwrap_or_default() {
-            if let Err(error) = run.kit.hosts.act(&act) {
+            if fresh && let Err(error) = run.kit.hosts.act(&act) {
                 run.fail(store, &act, &error, now);
             }
             // The recorder is new as well.
@@ -263,6 +277,8 @@ impl Run {
             touched: session.gesture().map(set_options).unwrap_or_default(),
             autos: Vec::new(),
             revert: BTreeSet::new(),
+            untidy: false,
+            ran: false,
             session,
             phase: Phase::Doing,
             kit,
@@ -379,6 +395,9 @@ impl Run {
                 tracing::warn!(%error, "device session options not reverted");
             }
         }
+        if std::mem::take(&mut self.untidy) {
+            acts_run::tidy(cx);
+        }
         match self.phase {
             Phase::Setup | Phase::Broken(_) => {}
             Phase::Preparing => {
@@ -492,7 +511,12 @@ impl Run {
                 return Some(false);
             }
             let done = match self.kit.hosts.act(&act) {
-                Ok(true) => Ok(()),
+                Ok(true) => {
+                    let wait = matches!(act, Act::Arrange { .. });
+                    let wait = wait.then(|| Wait::Arranged(act.clone()));
+                    self.waiting = wait.map(|wait| (act.clone(), wait, now));
+                    Ok(())
+                }
                 Ok(false) => acts::perform(app, &act, &self.turn(), cx).map(|copying| {
                     let wait = match &act {
                         Act::Open { host, .. } => {
@@ -505,7 +529,11 @@ impl Run {
                             self.touched.insert(option.clone());
                             None
                         }
-                        _ => copying.map(Wait::Picture),
+                        Act::Run { .. } => {
+                            self.ran = true;
+                            copying.map(Wait::Done)
+                        }
+                        _ => copying.map(Wait::Done),
                     };
                     self.waiting = wait.map(|wait| (act.clone(), wait, now));
                 }),
@@ -558,6 +586,7 @@ impl Run {
         self.acts.clear();
         self.waiting = None;
         self.revert.append(&mut self.touched);
+        self.untidy |= std::mem::take(&mut self.ran);
         self.new_turn(now);
         let new_stage = match self.session.gesture() {
             None => {

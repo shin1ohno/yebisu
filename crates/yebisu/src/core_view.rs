@@ -426,7 +426,7 @@ impl TerminalView {
             }
         };
         #[cfg(not(target_os = "ios"))]
-        let root = None;
+        let root = crate::core::workspace_root();
         let host = target.host.clone();
         let name = target.name.clone();
         self.core = Some(crate::core::Session::start_named(

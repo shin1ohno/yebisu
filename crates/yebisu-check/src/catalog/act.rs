@@ -15,10 +15,22 @@ pub enum Act {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prefix: Option<String>,
     },
-    /// Types a line into the practice shell from the host's side.
-    Shell { host: String, line: String },
-    /// Prints text on a pane without a shell.
-    Print { host: String, text: String },
+    /// Types a line into the practice shell from the host's side, in front or in
+    /// `pane`.
+    Shell {
+        host: String,
+        line: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
+    /// Prints text on a pane without a shell, in front or on `pane`. Text
+    /// without control sequences can be selected: `block` says where it lies.
+    Print {
+        host: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
     /// Moves the prompt right until `left` columns remain before the edge of
     /// the pane, so a short text reaches the edge on every iPad.
     Indent { host: String, left: u16 },

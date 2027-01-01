@@ -16,23 +16,23 @@ use yebisu_check::event::{Event, KeyPhase, Received};
 const CONTROL: u8 = 2;
 const LIMIT: Duration = Duration::from_secs(20);
 
-fn dial() -> CoreBackend {
+pub(super) fn dial() -> CoreBackend {
     super::super::dial_herdr2("h2", "default").unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// One attached terminal, drawn by the app's own emulator.
-struct Viewer {
+pub(super) struct Viewer {
     terminal: CoreTerminal,
     frame: Option<FrameData>,
     keys: KeyReporting,
-    history: usize,
+    pub(super) history: usize,
     ended: bool,
-    lost: bool,
+    pub(super) lost: bool,
 }
 
 impl Viewer {
     #[track_caller]
-    fn attach(core: &CoreBackend, address: &str, cols: u16, rows: u16) -> Self {
+    pub(super) fn attach(core: &CoreBackend, address: &str, cols: u16, rows: u16) -> Self {
         let id = TerminalId::new(address).unwrap_or_else(|e| panic!("{e}"));
         let size = Size::new(cols, rows).unwrap_or_else(|e| panic!("{e}"));
         let terminal = core.attach(&id, size, Role::Active);
@@ -49,7 +49,7 @@ impl Viewer {
     }
 
     #[track_caller]
-    fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+    pub(super) fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + LIMIT;
         while !done(self) {
             assert!(Instant::now() < deadline, "{what}: {:?}", self.lines());
@@ -85,24 +85,24 @@ impl Viewer {
         }
     }
 
-    fn lines(&self) -> Vec<String> {
+    pub(super) fn lines(&self) -> Vec<String> {
         let frame = self.frame.as_ref();
         frame.map_or_else(Vec::new, |f| rows(f, (0, 0, f.width, f.height)))
     }
 
     #[track_caller]
-    fn wait_line(&mut self, line: &str) {
+    pub(super) fn wait_line(&mut self, line: &str) {
         self.wait(line, |viewer| viewer.lines().iter().any(|row| row == line));
     }
 
     #[track_caller]
-    fn input(&mut self, event: ClientPaneInputEvent) {
+    pub(super) fn input(&mut self, event: ClientPaneInputEvent) {
         self.terminal
             .input(&event)
             .unwrap_or_else(|e| panic!("{e}"));
     }
 
-    fn run(&mut self, line: &str) {
+    pub(super) fn run(&mut self, line: &str) {
         self.input(commit(line));
         self.input(press(ClientKeyCode::Enter, 0));
     }
@@ -344,10 +344,10 @@ fn a_dropped_core_is_away_until_it_is_restored() {
 fn what_a_broken_link_still_brings_keeps_its_terminals_name() {
     let _turn = turn();
     let tape = Tape::start();
-    let mut core = Herdr2::new("h2");
+    let mut core = Herdr2::new("h2", Arc::default());
     let (_app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
     let link = Link::new(1, end).unwrap_or_else(|e| panic!("{e}"));
-    assert!(core.dialed(link));
+    assert!(core.dialed(link).is_some());
     core.message(1, Mail::Hello(b"{\"id\":0}".to_vec()));
     let send = |core: &mut Herdr2, channel, payload: &[u8]| {
         let (kind, payload) = (Kind::Data, payload.to_vec());

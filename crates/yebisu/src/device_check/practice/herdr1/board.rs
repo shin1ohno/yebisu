@@ -1,9 +1,13 @@
 //! Workspaces, tabs and panes of a Herdr 1 practice host, and the commands
 //! that change them. `Herdr1` runs the programs in the panes.
-use super::tree::{Direction, Node};
+use super::{
+    super::arrange::{Agent, Plan, State},
+    tree::{Direction, Node},
+};
 use serde_json::Value;
 use sheprd_client::protocol::{
-    AgentStatus, ClientShellPane, ClientShellSnapshot, ClientShellTab, ClientShellWorkspace,
+    AgentStatus, ClientShellAgent, ClientShellPane, ClientShellSnapshot, ClientShellTab,
+    ClientShellWorkspace,
 };
 use std::collections::BTreeMap;
 
@@ -54,10 +58,21 @@ struct Space {
     active: usize,
 }
 
+/// An agent that runs in a pane.
+struct Working {
+    agent: Agent,
+    state: State,
+    /// The board's count of changes when it took this state.
+    seq: u64,
+}
+
 pub(super) struct Board {
     spaces: Vec<Space>,
     active: usize,
     pane_names: BTreeMap<String, String>,
+    agents: Vec<Working>,
+    /// How often an agent changed its state.
+    changes: u64,
     /// The numbers of the next pane, tab and workspace; none is used twice.
     next: [u32; 3],
 }
@@ -79,12 +94,112 @@ impl Board {
             spaces: Vec::new(),
             active: 0,
             pane_names: BTreeMap::new(),
+            agents: Vec::new(),
+            changes: 0,
             next: [1; 3],
         };
         board.add_space("練習 1");
         board.add_space("練習 2");
         board.active = 0;
         board
+    }
+
+    /// The board of `plan`, with the first pane in front.
+    pub(super) fn arranged(plan: &Plan) -> Self {
+        let tabs = plan.spaces.iter().map(|space| space.tabs.len());
+        let panes = plan.spaces.iter().flat_map(|space| &space.tabs);
+        let count = |all: usize| u32::try_from(all).unwrap_or(u32::MAX) + 1;
+        let next = [
+            count(panes.map(|tab| tab.panes.len()).sum()),
+            count(tabs.sum()),
+            count(plan.spaces.len()),
+        ];
+        let automatic = |text: &str| Name {
+            text: text.to_owned(),
+            own: false,
+        };
+        let tab = |tab: &super::super::arrange::Tab| Tab {
+            id: tab.id.clone(),
+            name: automatic(&tab.id),
+            root: Node::arranged(&tab.panes),
+            focused: tab.panes.first().cloned().unwrap_or_default(),
+            zoomed: false,
+        };
+        let spaces = plan.spaces.iter().zip(1..).map(|(space, number)| Space {
+            id: format!("w{number}"),
+            name: automatic(&space.name),
+            tabs: space.tabs.iter().map(tab).collect(),
+            active: 0,
+        });
+        let agents = plan.agents.iter().zip(1..).map(|(agent, seq)| Working {
+            agent: agent.clone(),
+            state: State::Idle,
+            seq,
+        });
+        Self {
+            spaces: spaces.collect(),
+            active: 0,
+            pane_names: BTreeMap::new(),
+            changes: plan.agents.len() as u64,
+            agents: agents.collect(),
+            next,
+        }
+    }
+
+    /// Gives the agent of `pane` a state and returns the one before. A pane
+    /// without an agent gets one.
+    pub(super) fn set_agent(&mut self, pane: &str, state: State) -> Result<Option<State>, Refusal> {
+        self.holding(pane)?;
+        self.changes += 1;
+        let seq = self.changes;
+        let known = self.agents.iter_mut().find(|one| one.agent.pane == pane);
+        if let Some(one) = known {
+            one.seq = seq;
+            return Ok(Some(std::mem::replace(&mut one.state, state)));
+        }
+        let agent = super::acts::another(pane, self.agents.len());
+        self.agents.push(Working { agent, state, seq });
+        Ok(None)
+    }
+
+    pub(super) fn agent_name(&self, pane: &str) -> Option<String> {
+        let agent = self.agents.iter().find(|one| one.agent.pane == pane)?;
+        Some(agent.agent.kind.to_owned())
+    }
+
+    /// The workspace and the tab of a pane.
+    pub(super) fn place_of(&self, pane: &str) -> Option<(String, String)> {
+        let (space, tab) = self.holding(pane).ok()?;
+        let space = &self.spaces[space];
+        Some((space.id.clone(), space.tabs[tab].id.clone()))
+    }
+
+    /// Moves the focus to the pane after this one, from the last to the first.
+    pub(super) fn focus_next(&mut self) {
+        let panes = self.panes();
+        let at = panes.iter().position(|pane| Some(*pane) == self.focused());
+        let next = at.and_then(|at| panes.get((at + 1) % panes.len()));
+        if let Some(next) = next.map(|pane| (*pane).to_owned()) {
+            // It is one of the board's own.
+            let _ = self.focus_pane(&next);
+        }
+    }
+
+    /// What of a tab or a workspace needs the user most.
+    fn status<'a>(&self, panes: impl Iterator<Item = &'a str>) -> AgentStatus {
+        let panes: Vec<&str> = panes.collect();
+        let states = (self.agents.iter())
+            .filter(|one| panes.contains(&one.agent.pane.as_str()))
+            .map(|one| one.state);
+        let urgency = |state: &State| match state {
+            State::Blocked => 3,
+            State::Done => 2,
+            State::Working => 1,
+            State::Idle => 0,
+        };
+        states
+            .max_by_key(urgency)
+            .map_or(AgentStatus::Unknown, status)
     }
 
     fn number(&mut self, kind: usize) -> u32 {
@@ -321,8 +436,7 @@ impl Board {
         if tab.focused == pane {
             tab.focused = next;
         }
-        self.pane_names.remove(pane);
-        Ok(vec![pane.to_owned()])
+        Ok(self.forget(vec![pane]))
     }
 
     fn remove_tab(&mut self, (space, tab): (usize, usize)) -> Vec<String> {
@@ -348,6 +462,7 @@ impl Board {
     fn forget(&mut self, panes: Vec<&str>) -> Vec<String> {
         for pane in &panes {
             self.pane_names.remove(*pane);
+            self.agents.retain(|one| one.agent.pane != *pane);
         }
         panes.into_iter().map(str::to_owned).collect()
     }
@@ -395,7 +510,7 @@ impl Board {
                 tokens: Vec::new(),
                 worktree: None,
                 focused: front,
-                agent_status: AgentStatus::Unknown,
+                agent_status: self.status(space.tabs.iter().flat_map(|tab| tab.root.panes())),
             });
             for (number, tab) in space.tabs.iter().enumerate() {
                 let front = front && number == space.active;
@@ -410,7 +525,7 @@ impl Board {
                     custom_label: tab.name.own,
                     zoomed: tab.zoomed,
                     focused: front,
-                    agent_status: AgentStatus::Unknown,
+                    agent_status: self.status(tab.root.panes().into_iter()),
                 });
                 for pane in tab.root.panes() {
                     snapshot.panes.push(ClientShellPane {
@@ -423,10 +538,45 @@ impl Board {
                         focused: front && tab.focused == pane,
                         right_click_passthrough: false,
                     });
+                    let working = self.agents.iter().find(|one| one.agent.pane == pane);
+                    snapshot.agents.extend(working.map(|one| ClientShellAgent {
+                        pane_id: pane.to_owned(),
+                        workspace_id: space.id.clone(),
+                        tab_id: tab.id.clone(),
+                        name: Some(one.agent.name.clone()),
+                        display_agent: Some(one.agent.kind.to_owned()),
+                        agent: Some(one.agent.kind.to_owned()),
+                        title: None,
+                        terminal_title: None,
+                        terminal_title_stripped: None,
+                        agent_status: status(one.state),
+                        state_change_seq: one.seq,
+                        state_labels: Vec::new(),
+                        tokens: Vec::new(),
+                        focused: front && tab.focused == pane,
+                    }));
                 }
             }
         }
+        snapshot.agent_order = (snapshot.agents.iter())
+            .map(|agent| agent.pane_id.clone())
+            .collect();
         snapshot
+    }
+}
+
+impl Tab {
+    pub(super) fn holds(&self, pane: &str) -> bool {
+        self.root.panes().contains(&pane)
+    }
+}
+
+fn status(state: State) -> AgentStatus {
+    match state {
+        State::Idle => AgentStatus::Idle,
+        State::Working => AgentStatus::Working,
+        State::Blocked => AgentStatus::Blocked,
+        State::Done => AgentStatus::Done,
     }
 }
 

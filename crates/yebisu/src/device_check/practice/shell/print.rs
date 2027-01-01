@@ -138,12 +138,76 @@ pub(super) fn glyphs() -> String {
     out
 }
 
-/// Addresses of each kind, one of them longer than a row.
-pub(super) fn links(cols: u16) -> String {
-    let fill = "0123456789".repeat(usize::from(cols) / 10 + 1);
-    format!(
-        "見て https://example.com/plain?q=1. この文は続きます\n\
-         \x1b]8;;https://example.com/osc8\x1b\\OSC 8 のリンク\x1b]8;;\x1b\\\n\
-         https://example.com/wrapped/{fill}/end\n"
-    )
+/// The addresses `links` prints, by kind. All are the session's own pages
+/// (`pages`), but `mailto:`, which names nobody.
+pub(crate) fn link(kind: &str) -> Option<String> {
+    let page = |path: &str| format!("{}{path}", super::super::pages::BASE);
+    Some(match kind {
+        // keep-sorted start
+        "long" => page(&format!("/long/{}/end", "0123456789".repeat(30))),
+        "mailto" => "mailto:practice@practice.invalid".to_owned(),
+        "osc8" => page("/osc8"),
+        "plain" => page("/plain?q=1"),
+        "wide" => page("/wide"),
+        // keep-sorted end
+        _ => return None,
+    })
 }
+
+/// What an OSC 8 link of `links` shows instead of its address.
+pub(super) const LABEL: &str = "practice page";
+
+/// A line with the link of `kind`, or one of each. The plain one stands in a
+/// sentence, so its end has to be found; the long one is longer than any row
+/// of an iPad.
+pub(super) fn links(kind: Option<&str>) -> Option<String> {
+    let Some(kind) = kind else {
+        let kinds = ["plain", "osc8", "wide", "mailto", "long"];
+        return kinds.into_iter().map(|kind| links(Some(kind))).collect();
+    };
+    let address = link(kind)?;
+    Some(match kind {
+        "osc8" => format!("\x1b]8;;{address}\x1b\\{LABEL}\x1b]8;;\x1b\\\n"),
+        "plain" => format!("見て {address}. この文は続きます\n"),
+        "wide" => format!("日本語の文の中の {address} を見る\n"),
+        _ => format!("{address}\n"),
+    })
+}
+
+/// Numbered lines; with `linked` every third one holds the plain address.
+pub(super) fn numbered(count: u32, linked: bool) -> String {
+    let address = link("plain").filter(|_| linked).unwrap_or_default();
+    (1..=count)
+        .map(|number| {
+            if linked && number % 3 == 0 {
+                format!("{number:05} {address}\n")
+            } else {
+                format!("{number:05} 番号の行\n")
+            }
+        })
+        .collect()
+}
+
+/// A text to be selected, by its name. The judge lays the same text out by
+/// itself (`selects`), so nothing in it depends on the pane.
+pub(crate) fn block(name: &str) -> Option<String> {
+    // Longer than two rows of the widest iPad and without a blank in it.
+    let path = || format!("/practice/{}end.txt", "long-folder-name/".repeat(21));
+    let emoji = "会議 😀 と 👩\u{200d}💻 と 🇯🇵 の行です";
+    Some(match name {
+        // keep-sorted start
+        "emoji" => format!("{emoji}\n"),
+        "mixed" => format!("{}\n{emoji}\n短い行\n", path()),
+        "numbers" => (1..=5)
+            .map(|n| format!("{n:05} line {n} of five\n"))
+            .collect(),
+        "path" => format!("{}\n", path()),
+        "wide" => "日本語 ABC かな カナ 漢字\n全角の文字が続く行です\n".to_owned(),
+        // keep-sorted end
+        _ => return None,
+    })
+}
+
+/// Rows left free above a block: the edit bar lies over the top 48 pt of the
+/// terminal, and the smallest font has rows of about 10 pt.
+pub(super) const ROOM: u16 = 5;

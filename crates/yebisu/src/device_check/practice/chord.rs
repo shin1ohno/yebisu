@@ -55,14 +55,18 @@ pub(super) fn key(chord: String, phase: KeyPhase) -> Received {
     Received::Key { chord, phase }
 }
 
-/// `bytes` in hex, with the count of what was cut.
 pub(super) fn raw(bytes: &[u8]) -> Received {
+    Received::Raw(hex(bytes))
+}
+
+/// `bytes` in hex, with the count of what was cut.
+pub(super) fn hex(bytes: &[u8]) -> String {
     let shown = &bytes[..bytes.len().min(HEX_BYTES)];
     let mut hex: String = shown.iter().map(|byte| format!("{byte:02x}")).collect();
     if shown.len() < bytes.len() {
         hex.push_str(&format!("+{}", bytes.len() - shown.len()));
     }
-    Received::Raw(hex)
+    hex
 }
 
 /// What one Herdr 1 input event is in the record. Never empty.

@@ -2,7 +2,11 @@
 //! see on the screen what the app sent, and to answer as a real terminal
 //! program does. It reads what the host recorded, never the bytes again, so
 //! what the owner sees and what the session judges are the same.
-use super::line::{Line, Place, shown, word_start};
+use super::{
+    arrange::Greeting,
+    line::{Line, Place, shown, word_start},
+    marks,
+};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -11,8 +15,10 @@ use unicode_width::UnicodeWidthChar;
 use yebisu_check::event::{KeyPhase, Received};
 
 mod editor;
-mod print;
+pub(super) mod print;
+mod table;
 use editor::Editor;
+use table::Table;
 
 /// What `flood` prints at once and how long it rests between: about 6,000
 /// lines a second, more than the app draws, without filling every queue.
@@ -22,12 +28,20 @@ const FLOOD_REST: Duration = Duration::from_millis(10);
 /// Where a pasted image is stored, as far as the owner can see.
 pub(super) const IMAGE_PATH: &str = "/practice/paste.png";
 
-const HELP: &str = "使えるコマンド: echo printf cat edit keys glyphs links flood clear exit help
-  cat    打った行をそのまま返します（Ctrl-D か Ctrl-C で終わり）
-  edit   小さなエディター（i で入力、Esc で戻る、q で終わり）
-  keys   届いたキーを1つずつ表示します（q で終わり）
-  flood  flood 10000 のように行数を付けると続けて出力します（Ctrl-C で終わり）
+const HELP: &str =
+    "使えるコマンド: echo printf cat edit keys returns glyphs links lines block count flood
+                clear exit help
+  cat      打った行をそのまま返します（Ctrl-D か Ctrl-C で終わり）
+  edit     小さなエディター（i で入力、Esc で戻る、q で終わり）
+  keys     届いたキーを1つずつ表示します（q で終わり）
+  returns  Return などの届いたバイトを表示します（Ctrl-C で終わり）
+  lines    lines 300 のように行数を付けると番号の行を出します（links を足すとリンク入り）
+  count    count 60 のように秒数を付けると1秒に1行ずつ出します（Ctrl-C で終わり）
+  flood    flood 10000 のように行数を付けると続けて出力します（Ctrl-C で終わり）
 ";
+
+/// How often `count` prints.
+const SECOND: Duration = Duration::from_secs(1);
 
 /// Turns on and off the kitty flags 1, 2 and 8: every key, with releases.
 pub(super) const REPORT_KEYS: &str = "\x1b[>11u";
@@ -40,10 +54,18 @@ enum Program {
     Cat(Vec<char>),
     Edit(Editor),
     Keys,
+    Returns(Table),
     Flood {
         next: u64,
         last: u64,
         at: Instant,
+    },
+    Count {
+        next: u64,
+        last: u64,
+        at: Instant,
+        /// Shown at the end, so only who watched the screen knows it.
+        word: Option<String>,
     },
     /// The shell itself ended.
     Exited,
@@ -65,11 +87,13 @@ pub(super) struct Shell {
     out: String,
     /// The last program left its last line open, so the prompt starts below.
     open: bool,
+    /// A text to be selected that was printed since [`Shell::take_block`].
+    block: Option<String>,
 }
 
 impl Shell {
     /// A shell for `pane`, with its first output waiting in `take`.
-    pub(super) fn new(pane: &str, cols: u16, rows: u16) -> Self {
+    pub(super) fn new(pane: &str, cols: u16, rows: u16, greeting: &Greeting) -> Self {
         let mut shell = Self {
             prompt: format!("{pane} $ "),
             indent: 0,
@@ -82,6 +106,7 @@ impl Shell {
             rows,
             out: String::new(),
             open: false,
+            block: None,
         };
         // Bracketed paste stays on in every program, unlike in a real shell:
         // a paste must be recognizable in Herdr 2's bytes wherever it lands.
@@ -89,6 +114,12 @@ impl Shell {
         shell
             .out
             .push_str("練習用の端末です。help でコマンドの一覧を表示します。\r\n");
+        if greeting.lines > 0 {
+            shell.say(&print::numbered(greeting.lines, false));
+        }
+        if !greeting.marks.is_empty() {
+            shell.say(&format!("{}\n", greeting.marks));
+        }
         shell.show_prompt();
         shell
     }
@@ -96,6 +127,10 @@ impl Shell {
     /// What was printed since the last call.
     pub(super) fn take(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.out).into_bytes()
+    }
+
+    pub(super) fn take_block(&mut self) -> Option<String> {
+        self.block.take()
     }
 
     pub(super) fn exited(&self) -> bool {
@@ -109,7 +144,9 @@ impl Shell {
             Program::Cat(_) => "cat",
             Program::Edit(_) => "edit",
             Program::Keys => "keys",
+            Program::Returns(_) => "returns",
             Program::Flood { .. } => "flood",
+            Program::Count { .. } => "count",
         }
     }
 
@@ -123,25 +160,43 @@ impl Shell {
     /// When `step` has something to print.
     pub(super) fn due(&self) -> Option<Instant> {
         match self.program {
-            Program::Flood { at, .. } => Some(at),
+            Program::Flood { at, .. } | Program::Count { at, .. } => Some(at),
             _ => None,
         }
     }
 
     pub(super) fn step(&mut self, now: Instant) {
-        let Program::Flood { next, last, at } = &mut self.program else {
+        if self.due().is_none_or(|at| now < at) {
             return;
+        }
+        let done = match &mut self.program {
+            Program::Flood { next, last, at } => {
+                let end = last.saturating_add(1).min(*next + FLOOD_LINES);
+                for number in *next..end {
+                    self.out
+                        .push_str(&format!("{number:08} 続けて出力しています flood\r\n"));
+                }
+                (*next, *at) = (end, now + FLOOD_REST);
+                *next > *last
+            }
+            Program::Count {
+                next,
+                last,
+                at,
+                word,
+            } => {
+                self.out.push_str(&format!("{next:05} 秒\r\n"));
+                // Counted from the start, so a late step delays no later one.
+                (*next, *at) = (*next + 1, *at + SECOND);
+                let done = *next > *last;
+                if let Some(word) = word.as_ref().filter(|_| done) {
+                    self.out.push_str(&format!("{}\r\n", marks::line(word)));
+                }
+                done
+            }
+            _ => false,
         };
-        if now < *at {
-            return;
-        }
-        let end = last.saturating_add(1).min(*next + FLOOD_LINES);
-        for number in *next..end {
-            self.out
-                .push_str(&format!("{number:08} 続けて出力しています flood\r\n"));
-        }
-        (*next, *at) = (end, now + FLOOD_REST);
-        if *next > *last {
+        if done {
             self.finish();
         }
     }
@@ -182,7 +237,9 @@ impl Shell {
     }
 
     /// Prints `text` as a job in the background would; a prompt moves below.
+    /// The judge may be asked what was selected of it.
     pub(super) fn print(&mut self, text: &str) {
+        self.block = (!text.contains('\u{1b}')).then(|| text.to_owned());
         if !matches!(self.program, Program::Prompt) {
             return self.say(text);
         }
@@ -195,7 +252,8 @@ impl Shell {
         self.show_prompt();
     }
 
-    pub(super) fn input(&mut self, what: &Received) {
+    /// `bytes` is what `what` came as, where it came as bytes.
+    pub(super) fn input(&mut self, what: &Received, bytes: Option<&[u8]>) {
         // Only `keys` cares about a release, and nothing reads the mouse.
         let release = matches!(
             what,
@@ -206,7 +264,9 @@ impl Shell {
         );
         let old;
         let what = match what {
-            Received::Key { chord, phase } if !matches!(self.program, Program::Keys) => {
+            Received::Key { chord, phase }
+                if !matches!(self.program, Program::Keys | Program::Returns(_)) =>
+            {
                 old = Received::Key {
                     chord: legacy(chord),
                     phase: *phase,
@@ -218,6 +278,11 @@ impl Shell {
         match &mut self.program {
             Program::Keys => self.report(what),
             _ if release => {}
+            Program::Returns(table) => {
+                if table.input(what, bytes, &mut self.out) {
+                    self.finish();
+                }
+            }
             Program::Prompt => self.at_prompt(what),
             Program::Cat(_) => self.at_cat(what),
             Program::Edit(editor) => {
@@ -225,7 +290,7 @@ impl Shell {
                     self.finish();
                 }
             }
-            Program::Flood { .. } => {
+            Program::Flood { .. } | Program::Count { .. } => {
                 if matches!(what, Received::Key { chord, .. } if chord == "ctrl-c") {
                     self.interrupt();
                 }
@@ -368,7 +433,7 @@ impl Shell {
         if let Program::Edit(_) = self.program {
             self.out.push_str(editor::LEAVE);
         }
-        if let Program::Keys = self.program {
+        if let Program::Keys | Program::Returns(_) = self.program {
             self.out.push_str(REPORT_KEYS_OFF);
         }
         self.out.push_str("^C\r\n");
@@ -406,7 +471,46 @@ impl Shell {
                 self.program = Program::Keys;
             }
             "glyphs" => self.say(&print::glyphs()),
-            "links" => self.say(&print::links(self.cols)),
+            "returns" => {
+                self.out.push_str(table::ENTER);
+                self.program = Program::Returns(Table::default());
+            }
+            "links" => match print::links(arguments.first().map(String::as_str)) {
+                Some(links) => self.say(&links),
+                None => self.say("links: plain osc8 wide mailto long のどれかです\n"),
+            },
+            "lines" => {
+                let linked = arguments.get(1).is_some_and(|word| word == "links");
+                match arguments.first().and_then(|count| count.parse().ok()) {
+                    Some(count) if count <= super::arrange::LINES => {
+                        self.say(&print::numbered(count, linked));
+                    }
+                    _ => self.say("lines: 12000 までの行数を付けてください（例: lines 300）\n"),
+                }
+            }
+            "block" => {
+                let name = arguments.first().map_or("", String::as_str);
+                match print::block(name) {
+                    Some(text) => {
+                        let row = print::ROOM + 1;
+                        self.out.push_str(&format!("\x1b[H\x1b[2J\x1b[{row}H"));
+                        self.say(&text);
+                        self.block = Some(text);
+                    }
+                    None => self.say("block: numbers wide path emoji mixed のどれかです\n"),
+                }
+            }
+            "count" => match arguments.first().map(|count| count.parse::<u64>()) {
+                Some(Ok(count)) if count > 0 => {
+                    self.program = Program::Count {
+                        next: 1,
+                        last: count,
+                        at: Instant::now() + SECOND,
+                        word: arguments.get(1).cloned(),
+                    };
+                }
+                _ => self.say("count: 秒数を付けてください（例: count 60）\n"),
+            },
             "flood" => match arguments.first().map(|count| count.parse::<u64>()) {
                 Some(Ok(count)) if count > 0 => {
                     self.program = Program::Flood {

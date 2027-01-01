@@ -26,11 +26,14 @@ pub(super) struct Decoder {
     paste: Option<Vec<u8>>,
 }
 
+/// One input and the bytes that were it.
+pub(super) type Input = (Received, Vec<u8>);
+
 impl Decoder {
     /// Everything `bytes` holds, in order; what an open paste still lacks is
     /// kept for the next frame or `finish`. `reports`: the program reads key
     /// reports.
-    pub(super) fn feed(&mut self, bytes: &[u8], reports: bool) -> Vec<Received> {
+    pub(super) fn feed(&mut self, bytes: &[u8], reports: bool) -> Vec<Input> {
         let mut found = Vec::new();
         let mut rest = bytes;
         while !rest.is_empty() || self.paste.is_some() {
@@ -43,14 +46,15 @@ impl Decoder {
                 };
                 let after = open.len() - end - PASTE_END.len();
                 rest = &bytes[bytes.len() - after..];
-                found.push(pasted(&open[..end]));
+                let whole = [PASTE_START, &open[..end], PASTE_END].concat();
+                found.push((pasted(&open[..end]), whole));
                 self.paste = None;
             } else if let Some(after) = rest.strip_prefix(PASTE_START) {
                 self.paste = Some(Vec::new());
                 rest = after;
             } else {
                 let (what, used) = next(rest, reports);
-                found.push(what);
+                found.push((what, rest[..used].to_vec()));
                 rest = &rest[used..];
             }
         }
@@ -58,9 +62,9 @@ impl Decoder {
     }
 
     /// A paste whose end never came, when the terminal or its link ends.
-    pub(super) fn finish(&mut self) -> Option<Received> {
-        let open = self.paste.take()?;
-        Some(raw(&[PASTE_START, &open].concat()))
+    pub(super) fn finish(&mut self) -> Option<Input> {
+        let open = [PASTE_START, &self.paste.take()?].concat();
+        Some((raw(&open), open))
     }
 }
 
