@@ -305,6 +305,10 @@ fn another_word_than_before_is_no_loss() {
     stays_open(&claim, &other.wait(SETTLE + 1));
     let same = dropped().reading("はし").mark("橋", (0, 1)).confirm("橋");
     assert_eq!(judge(&claim, &same.wait(SETTLE + 1)), Verdict::Pass);
+    // The old text comes late and is refused, as it has to be.
+    let late = dropped().commit("橋", false, false).wait(500);
+    let other = late.reading("はし").mark("箸", (0, 1)).confirm("箸");
+    stays_open(&claim, &other.wait(SETTLE + 1));
     // yebisu refuses it for good: that is no hand that picks another word.
     let refused = dropped()
         .reading("はし")

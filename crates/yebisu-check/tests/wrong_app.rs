@@ -7,7 +7,7 @@ use support::{Table, Tape, Want::*, table, tape};
 use yebisu_check::{
     catalog::Catalog,
     event::{
-        Cells, Event, Field, KeyPhase, Outcome, Pointer, Size, Spot,
+        Cells, Event, Field, KeyPhase, Outcome, Pointer, Received, Size, Spot,
         TouchPhase::{Began, Ended, Moved},
     },
     session::{Session, Standing},
@@ -300,21 +300,50 @@ fn a_pan_is_judged_once_its_last_step_had_time() {
     )]);
 }
 
+/// How a session with this one claim stands after the record.
+fn standing(check: &Value, tape: Tape) -> Standing {
+    let claims = json!([{"items":["i/1"],"say":"x","source":"hand","checks":[check]}]);
+    let mut session = Session::new(catalog(claims), 0);
+    for event in tape.events {
+        if !matches!(event.event, Event::Gesture { .. }) {
+            session.push(event.event, event.ms);
+        }
+    }
+    session.standing()
+}
+
+/// A check of single keys says nothing about a paste among them.
+#[test]
+fn a_paste_among_the_keys_is_stray() {
+    let check = json!({"check":"each_press_once","min":2});
+    assert_eq!(standing(&check, start().types("ab")), Standing::Settled);
+    let pasted = start().types("ab").got(Received::Paste("x".into()));
+    assert_eq!(standing(&check, pasted), Standing::Failed);
+}
+
+/// A part that ends with the next of the same kind is not over at once.
+#[test]
+fn a_part_from_one_switch_to_the_next_is_all_between_them() {
+    let popup = json!({"is":"host","did":"popup"});
+    let check = json!({"check":"during","from":popup,"until":popup,
+        "checks":[{"check":"receives","stream":"a"}]});
+    let typed = |text: &str| start().host("popup").types(text).host("popup");
+    run(&[table(
+        check,
+        vec![
+            ("typed between them", Pass, typed("a")),
+            ("something else", Fail, typed("b")),
+            ("no second one", Pending, start().host("popup").types("a")),
+        ],
+    )]);
+}
+
 /// A part without an end holds what comes in it, and nothing from before.
 #[test]
 fn an_open_part_asks_for_its_own_input_only() {
-    let claims = json!([{"items":["i/1"],"say":"x","source":"hand","checks":[
-        {"check":"during","from":{"is":"host","did":"popup"},
-            "checks":[{"check":"receives","stream":"b"}]}]}]);
-    let standing = |tape: Tape| {
-        let mut session = Session::new(catalog(claims.clone()), 0);
-        for event in tape.events {
-            if !matches!(event.event, Event::Gesture { .. }) {
-                session.push(event.event, event.ms);
-            }
-        }
-        session.standing()
-    };
+    let check = json!({"check":"during","from":{"is":"host","did":"popup"},
+        "checks":[{"check":"receives","stream":"b"}]});
+    let standing = |tape: Tape| standing(&check, tape);
     assert_eq!(
         standing(start().host("popup").types("b")),
         Standing::Settled
