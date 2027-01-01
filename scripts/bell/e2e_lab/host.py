@@ -117,7 +117,7 @@ class Host:
 
     def bell(self, *arguments: str, check: bool = True) -> str:
         done = subprocess.run([str(self.program), *arguments], env=self.env(), cwd=self.root, text=True,
-                              capture_output=True, timeout=20)
+                              capture_output=True, timeout=60)
         if check and done.returncode:
             raise Failed(f"yebisu-bell {arguments[0]} ended with {done.returncode}: {done.stderr.strip()[-300:]}")
         return done.stdout
@@ -126,13 +126,13 @@ class Host:
         with open(self.out / "serve.log", "ab") as log:
             self.serve = subprocess.Popen([str(self.program), "serve"], env=self.env(), cwd=self.root,
                                           stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        end = time.monotonic() + 15
+        end = time.monotonic() + 60
         while self.serve.poll() is None and time.monotonic() < end:
             try:
                 socket.create_connection(("127.0.0.1", self.port), 0.2).close()
                 self.bell("status", "--json")
                 return
-            except (OSError, Failed):
+            except (OSError, Failed, subprocess.TimeoutExpired):
                 time.sleep(0.05)
         raise Failed("yebisu-bell serve did not come up: see out/serve.log")
 

@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -78,6 +79,18 @@ def test_environment(own: dict[str, str], desk: Path) -> dict[str, str]:
     return {**own, "TEST_RUNNER_YEBISU_DESK": str(desk)}
 
 
+def settled(limit: float = 480, pause: float = 10, load: Callable[[], float] = lambda: os.getloadavg()[0]) -> bool:
+    """Waits until the machine has digested the boot of a Simulator. For minutes
+    after it a small command can take half a minute on the runner, and every time
+    in the test would measure that."""
+    end = time.monotonic() + limit
+    while load() > 2 * (os.cpu_count() or 1):
+        if time.monotonic() > end:
+            return False
+        time.sleep(pause)
+    return True
+
+
 class SimulatedApp:
     """The app under HostTests in one Simulator."""
 
@@ -98,6 +111,7 @@ class SimulatedApp:
                       "-destination", "generic/platform=iOS Simulator", "-derivedDataPath", self.work / "derived",
                       *SIGNED, "-quiet", limit=1800, check=True)
         simulator.boot(self.udid)
+        print("settled" if settled() else "still busy", "after the boot", flush=True)
 
     def start(self, desk: Path) -> None:
         shutil.rmtree(self.result, ignore_errors=True)

@@ -186,6 +186,11 @@ class SmallPartsTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             phone_e2e.arguments(["--bell", "b", "--work", "w", "--cases", "nothing"])
 
+    def test_the_run_waits_for_a_busy_machine_but_not_for_ever(self):
+        loads = iter([1e9, 1e9, 0.0])
+        self.assertTrue(phone_e2e.settled(5, 0, lambda: next(loads)))
+        self.assertFalse(phone_e2e.settled(0.01, 0, lambda: 1e9))
+
     def test_a_push_that_the_system_does_not_take_is_no_error(self):
         app = phone_e2e.SimulatedApp.__new__(phone_e2e.SimulatedApp)
         payload = {"push": "0123456789abcdef", "aps": {}}
