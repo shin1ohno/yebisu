@@ -443,7 +443,7 @@ impl SettingsHost {
         }
         match self.sender.try_send(Request::Save {
             revision: self.revision,
-            values: self.draft.clone(),
+            values: Box::new(self.draft.clone()),
         }) {
             Ok(()) => {
                 self.in_flight = Some(self.revision);
