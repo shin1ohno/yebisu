@@ -363,7 +363,7 @@ fn post_send_failure_does_not_reopen(cx: &mut TestAppContext) {
     select(&fake, cx, revision, id);
     close(&fake, cx, DismissReason::Selected(id), Restored::Text);
     view.update(cx, |this, cx| {
-        this.terminal.live.status = "Navigation failed".into();
+        this.terminal.refuse("Navigation failed");
         cx.notify();
     });
     for _ in 0..5 {

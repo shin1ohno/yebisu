@@ -136,7 +136,7 @@ impl Smoke {
                 .detach();
             }
             Ok(None) => {}
-            Err(error) => self.terminal.live.status = format!("Rename failed: {error}"),
+            Err(error) => self.terminal.refuse(format!("Rename failed: {error}")),
         }
     }
 
@@ -278,7 +278,7 @@ impl Smoke {
         match outcome {
             Some(Err(reason)) => {
                 self.shell.rename.pending = None;
-                self.terminal.live.status = format!("Rename failed: {reason}");
+                self.terminal.refuse(format!("Rename failed: {reason}"));
             }
             Some(Ok(())) => {
                 let newer = shown.is_some_and(|s| s.revision > pending.sent_revision);
@@ -302,7 +302,7 @@ impl Smoke {
             .is_some_and(|p| p.request == request && p.sending());
         if waiting {
             self.shell.rename.pending = None;
-            self.terminal.live.status = NOT_CONFIRMED.into();
+            self.terminal.refuse(NOT_CONFIRMED);
         }
     }
 }

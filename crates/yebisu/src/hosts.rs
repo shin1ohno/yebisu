@@ -158,7 +158,7 @@ mod route_messages_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 mod routes_tests;
 #[cfg(all(test, not(target_os = "ios")))]
-mod scan_tests;
+pub(crate) mod scan_tests;
 #[cfg(all(test, not(target_os = "ios")))]
 mod settings_file_race_tests;
 #[cfg(all(test, not(target_os = "ios")))]

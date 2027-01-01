@@ -391,7 +391,7 @@ fn command_barrier_requires_its_reply_and_rejection_is_visible() {
         crate::board::finish_navigation(&mut t);
         assert!(t.navigating.is_none());
         if failure {
-            assert!(t.live.status.contains("denied"));
+            assert!(t.live.refused.is_some_and(|why| why.contains("denied")));
         }
     }
 }

@@ -294,6 +294,7 @@ const TOURED: &[&str] = &[
     "shell/sidebar/view.rs",
     "shell/space_close.rs",
     "shell/status_bar.rs",
+    "shell/status_detail.rs",
     "shell/tab_row.rs",
     "shell/tab_row/menu.rs",
     "terminal_controls.rs",

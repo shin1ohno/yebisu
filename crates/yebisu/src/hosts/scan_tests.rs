@@ -40,7 +40,7 @@ fn fingerprint(key: &HostKey) -> HostKeyFingerprint {
 /// The SDK's routed scan over `root`: the host offers the keys `offered`
 /// (one per key type) and ssh compares the pins under the spec's pin name.
 /// Every spec is recorded.
-fn scanner<'a>(
+pub(crate) fn scanner<'a>(
     root: &'a Root,
     offered: &'a [&'a str],
     calls: &'a RefCell<Vec<RouteSpec>>,

@@ -482,7 +482,7 @@ impl Smoke {
             return;
         }
         // Any band key ends an earlier key binding's failure reason (L57).
-        self.actions.key_status = None;
+        self.terminal.end_reason();
         if action == Action::Hide {
             self.shell.frame.key_band.clear();
             let dismiss = Window::dismiss_virtual_keyboard;

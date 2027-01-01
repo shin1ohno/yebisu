@@ -10,6 +10,7 @@ mod model;
 pub(crate) mod qa;
 mod retirement;
 mod view;
+pub(crate) use view::drawn_text;
 
 use gpui::{Entity, FocusHandle, ScrollHandle, Subscription};
 use std::sync::{

@@ -205,10 +205,6 @@ pub(crate) enum Start {
 impl Start {
     pub(crate) fn begin(self, view: &Entity<Smoke>, cx: &mut VisualTestContext) {
         view.update(cx, |this, _| {
-            assert!(
-                !this.handoff.keep_highlight_on_key,
-                "Typing: Clear highlight"
-            );
             this.handoff.drag_select = self == Self::Drag;
             if self != Self::Drag {
                 this.toggle_selection();

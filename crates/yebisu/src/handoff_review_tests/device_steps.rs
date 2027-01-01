@@ -118,8 +118,9 @@ fn one_paste_is_one_event_with_the_right_content(cx: &mut TestAppContext) {
     }
 }
 
-/// dc-log-p8/p8-6.10: the status line says so after each further paste, the
-/// clipboard is not read again and only the first paste arrives.
+/// dc-log-p8/p8-6.10: the status line says so by itself after each further
+/// paste and keeps saying it over the host's output, the clipboard is not read
+/// again and only the first paste arrives.
 #[gpui::test]
 fn a_second_paste_during_the_preparation_reports_busy(cx: &mut TestAppContext) {
     const BUSY: &str = "Paste refused: preparation busy or frame pending";
@@ -138,18 +139,21 @@ fn a_second_paste_during_the_preparation_reports_busy(cx: &mut TestAppContext) {
             (PASTE, ClipboardEntry::String("second".to_owned().into())),
             (PASTE_IMAGE, image(png(OLD))),
         ] {
-            rig.view.update(rig.cx, |this, cx| {
-                this.terminal.live.status = "before".into();
-                cx.notify();
-            });
+            rig.view
+                .update(rig.cx, |this, _| this.terminal.end_reason());
             rig.copy(vec![entry]);
             rig.menu(item);
             let what = format!("dc-log-p8/p8-6.10 {} {item}", rig.row);
             assert_eq!(rig.said(BUSY), Ok(()), "{what}");
+            rig.host_speaks();
+            assert_eq!(rig.said(BUSY), Ok(()), "{what}: after the host's output");
             assert_eq!(reads(&mut rig), 1, "{what}: read again");
         }
         gate.release();
         rig.worker_ends();
+        // The first paste is through; why there is no second one still stands.
+        let what = format!("dc-log-p8/p8-6.10 {}", rig.row);
+        assert_eq!(rig.said(BUSY), Ok(()), "{what}: after the first paste");
         let terminal = first(core);
         let mut expected = vec![format!("{terminal} picture Ok(Png) {}x{}", NEW.0, NEW.1)];
         expected.extend(core.then(|| format!("{terminal} paste {}", path(0))));
@@ -160,7 +164,8 @@ fn a_second_paste_during_the_preparation_reports_busy(cx: &mut TestAppContext) {
             "dc-log-p8/p8-6.10 {}",
             rig.row
         );
-        assert_ne!(rig.said(BUSY), Ok(()), "dc-log-p8/p8-6.10 {}", rig.row);
+        // Typing was the next act.
+        assert_ne!(rig.said(BUSY), Ok(()), "{what}: after typing");
     }
 }
 

@@ -143,6 +143,7 @@ fn the_parts_around_the_terminal_are_missed(cx: &mut TestAppContext) {
         "shell/edit_bar.rs@@picked",
         "shell/edit_bar.rs@\"edit_bar\", none()",
         "shell/status_bar.rs",
+        "shell/status_detail.rs",
         "shell/tab_row.rs",
         "shell/tab_row/menu.rs",
         "terminal_view.rs@@surface",

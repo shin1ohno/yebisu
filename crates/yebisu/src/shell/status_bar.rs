@@ -12,15 +12,16 @@ use super::{
     ChromeState, HerdrKind,
     fit::{self, STATUS_GAP, StatusItem},
     mods,
-    style::{color, metric, radius, shadow, tint},
+    style::{color, metric, radius, tint},
     tab_row::icons::Icon,
 };
 use crate::{
     app::Smoke,
     hosts::HostName,
     layout::{STATUS_BAR_HEIGHT, Size},
+    reason::{DETAIL_CHARS, plain},
 };
-use gpui::{AnyElement, Context, Role, Window, deferred, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
 use sheprd_commands::Command;
 
 pub(crate) const SHOW_SIDEBAR: &str = "Expand sidebar";
@@ -33,12 +34,6 @@ pub(crate) const HARDWARE_KEYBOARD: &str = "Hardware keyboard";
 const BAR_PADDING: f32 = 24.0;
 const DOT_WIDTH: f32 = metric::SMALL_DOT;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct StatusDetailScope {
-    selection: u64,
-    generation: u64,
-    connected: bool,
-}
 // Main.dc.html:185–189 and Shortcuts.dc.html:66.
 const ICON_GAP: f32 = metric::TIGHT_GAP;
 const SHORTCUTS_WIDTH: f32 = 104.;
@@ -67,21 +62,13 @@ pub(crate) fn kind_label(kind: HerdrKind) -> &'static str {
     }
 }
 
-/// Terminal and daemon text is untrusted: line breaks and other control
-/// characters become spaces so the bar stays one line.
-fn one_line(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
-}
-
 #[cfg(test)]
 pub(crate) fn status_bar_model(state: &ChromeState, connection: &str) -> StatusBarModel {
     status_bar_model_for_host(state, &HostName::new(connection))
 }
 
 fn status_bar_model_for_host(state: &ChromeState, connection: &HostName) -> StatusBarModel {
-    let connection = one_line(connection.display());
+    let connection = plain(connection.display(), DETAIL_CHARS);
     let status = if state.connected {
         "Connected"
     } else if state.connecting {
@@ -105,8 +92,9 @@ fn status_bar_model_for_host(state: &ChromeState, connection: &HostName) -> Stat
 /// The terminal's own status text (`Smoke::terminal_status`: "Paste queued",
 /// "Text input paused · tap terminal to type", errors) that only the retired
 /// toolbar row showed (L2b). Shown after the state unless it repeats it.
+/// Terminal and daemon text is untrusted, so it is made one plain line.
 pub(crate) fn status_detail(model: &StatusBarModel, detail: &str) -> Option<String> {
-    let detail = one_line(detail.trim());
+    let detail = plain(detail, DETAIL_CHARS);
     (!detail.is_empty() && !detail.eq_ignore_ascii_case(&model.state)).then_some(detail)
 }
 
@@ -233,16 +221,7 @@ impl Smoke {
         let hardware_keyboard =
             self.shell.fit.hardware_keyboard && !details.contains(&StatusItem::HardwareKeyboard);
         let selection = self.selection_status(usize::MAX);
-        let detail = status_detail(&model, &self.terminal_status());
-        let scope = StatusDetailScope {
-            selection: self.board.selection,
-            generation: self.terminal.link.generation,
-            connected: state.connected,
-        };
-        if detail.is_none() || self.shell.shortcuts.status_detail_open != Some(scope) {
-            self.shell.shortcuts.status_detail_open = None;
-        }
-        let show_details = self.shell.shortcuts.status_detail_open.is_some();
+        let detail = self.status_detail_now(&model, state.connected);
         let shortcuts_selected = self.actions.palette.is_open();
         Some(
             div()
@@ -267,61 +246,7 @@ impl Smoke {
                         color::RED
                     },
                 )))
-                .child(
-                    div()
-                        .id("shell-status-line")
-                        .min_w_0()
-                        .flex()
-                        .flex_shrink(1.)
-                        .items_center()
-                        .gap_1()
-                        .debug_selector(|| "shell-status-line".into())
-                        .aria_label(if detail.is_some() {
-                            format!(
-                                "{}, connection details available",
-                                model.accessibility_label
-                            )
-                        } else {
-                            model.accessibility_label.clone()
-                        })
-                        .child(div().min_w_0().truncate().child(status_line(&model)))
-                        .children(check_part!(
-                            "status_line",
-                            of(&self.terminal.reconnect.target, status_line(&model)),
-                            None
-                        ))
-                        .when(detail.is_some(), |line| {
-                            line.role(Role::Button)
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_color(rgb(color::MUTED))
-                                        .debug_selector(|| "shell-status-detail-mark".into())
-                                        .child(if show_details { "▾" } else { "▸" })
-                                        .children(check_part!(
-                                            "status_more",
-                                            of(
-                                                &self.terminal.reconnect.target,
-                                                detail.clone().unwrap_or_default()
-                                            ),
-                                            None
-                                        )),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.shell.shortcuts.status_detail_open =
-                                        (!show_details).then_some(scope);
-                                    cx.notify();
-                                }))
-                        })
-                        .when(show_details, |line| {
-                            // Observe the press without taking it from the terminal,
-                            // including a tap under the informational panel.
-                            line.on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.shell.shortcuts.status_detail_open = None;
-                                cx.notify();
-                            }))
-                        }),
-                )
+                .child(self.status_text(&model, detail.as_ref(), cx))
                 .when_some(selection, |bar, selection| {
                     bar.child(
                         div()
@@ -337,27 +262,7 @@ impl Smoke {
                             .child(selection),
                     )
                 })
-                .when_some(detail.filter(|_| show_details), |bar, detail| {
-                    bar.child(deferred(
-                        div()
-                            .debug_selector(|| "shell-status-detail".into())
-                            .absolute()
-                            .left_3()
-                            .bottom(px(STATUS_BAR_HEIGHT))
-                            .max_w(px((layout.status_bar.width - BAR_PADDING).max(0.)))
-                            .px(px(metric::INSET))
-                            .py(px(metric::SMALL_INSET))
-                            .bg(rgb(color::RAISED))
-                            .rounded(px(radius::CONTROL))
-                            .shadow(vec![shadow::POPOVER.box_shadow()])
-                            .child(detail.clone())
-                            .children(check_part!(
-                                "status_detail",
-                                of(&self.terminal.reconnect.target, detail),
-                                None
-                            )),
-                    ))
-                })
+                .children(self.status_panel(detail, layout.status_bar.width))
                 .when(model.show_reconnect, |view| {
                     view.child(
                         chip("shell-status-reconnect", RECONNECT, None)
@@ -431,7 +336,7 @@ impl Smoke {
                                     cx,
                                     crate::palette::Entry::Status,
                                 ) {
-                                    this.terminal.live.status = e.to_string();
+                                    this.terminal.refuse(e);
                                 }
                                 cx.notify();
                             })),

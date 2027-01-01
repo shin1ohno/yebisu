@@ -313,7 +313,7 @@ fn rail_menu_refuses_an_agent_after_the_connection_changes(cx: &mut TestAppConte
     });
     click_rail_row(cx, "rail-menu-pin");
     view.read_with(cx, |this, _| {
-        assert!(this.terminal.live.status.contains("menu target changed"));
+        assert!(this.terminal_status().contains("menu target changed"));
         assert!(!this.rail_agent_items()[0].pinned);
     });
 }

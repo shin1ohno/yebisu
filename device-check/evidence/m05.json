@@ -596,12 +596,7 @@
    }
   }
  ],
- "left_out": [
-  {
-   "item": "dc-log-p8/p8-6.10",
-   "why": "The refusal \"Paste refused: preparation busy or frame pending\" is set after every further paste, but the status line draws only its mark by itself and the text after a tap on it. The owner's answer to q4 (2027-01-01, device-check/questions.json) wants a host's reason for a refusal or a version mismatch drawn without that tap and does not name this text. Whether a text read by a tap counts as reported here is not settled, so it is not claimed. handoff_review_tests::device_steps::a_second_paste_during_the_preparation_reports_busy asserts it on both kinds of Herdr, after Paste and after Paste image: the mark is drawn, a tap on the line shows exactly the text, the clipboard is not read again, only the first paste arrives, and the text is gone afterwards; the break m05-second-paste-is-silent makes it fail."
-  }
- ],
+ "left_out": [],
  "defects": [
   {
    "id": "d27",
@@ -614,8 +609,8 @@
    "id": "m05-refusal-replaced",
    "real": true,
    "what_the_user_saw": "Found by the refusal test, not in the list: the reason of a refused paste is gone as soon as the host prints anything, because every update of the terminal brings its own status (terminal_view.rs, `self.terminal.live = live`). With a program that prints all the time the paste just seems to do nothing. Seen on Herdr 2; on Herdr 1 from the code, which takes the same way.",
-   "fix": "none",
-   "test": "none: the refusal test reads the reason before the next update. Left to the owner of q4's change of the status line, which decides how long such a text stays."
+   "fix": "feat(status): say why an act had no effect without a tap (package m19)",
+   "test": "handoff_refusal_tests::a_refused_image_sends_nothing_and_opens_no_file"
   },
   {
    "id": "m05-half-a-jpeg",

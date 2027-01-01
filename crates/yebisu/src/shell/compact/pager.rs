@@ -255,13 +255,15 @@ impl Smoke {
         {
             return;
         }
+        // A swipe sends no press that would have ended it.
+        self.terminal.end_reason();
         let result = if shown.core {
             self.try_core_command(Command::FocusAddress(pane.clone()))
         } else {
             self.input_transition(|this| this.focus_herdr1_page(shown, pane))
         };
         if let Err(error) = result {
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
         cx.notify();
     }

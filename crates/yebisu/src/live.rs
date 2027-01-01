@@ -26,6 +26,9 @@ pub(crate) struct Live {
     future_surface: Option<Arc<PaneSurfaceFrame>>,
     pub keyboard_report_all: bool,
     pub status: String,
+    /// What the host refused, taken once: `status` is the newest state, and
+    /// the next one would hide it.
+    pub refused: Option<String>,
     /// Shared with Link and retired inboxes; UI polling cannot lose a stop.
     pub version_mismatch: Arc<OnceLock<VersionMismatch>>,
     pub capabilities: Vec<String>,
@@ -129,7 +132,7 @@ impl Live {
                     if let Some(error) = response.get("error") {
                         crate::diagnostics::record("command_rejected");
                         self.failed_request = Some(request_id);
-                        self.status = format!("Navigation rejected: {error}");
+                        self.refused = Some(format!("Navigation rejected: {error}"));
                     } else {
                         self.completed_request = Some(request_id);
                         self.observe_answered_navigation();
@@ -236,7 +239,7 @@ impl Live {
             self.failed_request = request_id;
             self.pending_request = None;
         }
-        self.status = reason;
+        self.refused = Some(reason);
     }
 
     fn receive_snapshot(&mut self, snapshot: Arc<ClientShellSnapshot>) {

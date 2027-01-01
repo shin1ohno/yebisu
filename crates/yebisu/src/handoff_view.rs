@@ -86,6 +86,7 @@ impl Smoke {
                 all(target_os = "ios", any(target_abi = "sim", feature = "device-check"))
             ))]
             touch_selection_qa::record_copy(cx);
+            self.terminal.end_reason();
             self.terminal.live.status = "Selection copied".into();
         }
         cx.notify();
@@ -99,6 +100,7 @@ impl Smoke {
         let Some(stamp) = self.handoff.stamp.clone() else {
             return;
         };
+        self.terminal.end_reason();
         // One preparation at a time: cancelled workers keep their slot until exit.
         if self
             .handoff
@@ -113,7 +115,8 @@ impl Smoke {
                 .is_some_and(|c| !c.is_finished())
             || !self.terminal.input.ready
         {
-            self.terminal.live.status = "Paste refused: preparation busy or frame pending".into();
+            self.terminal
+                .refuse("Paste refused: preparation busy or frame pending");
             self.handoff.refused_tail = self.handoff.preparing;
             cx.notify();
             return;
@@ -143,7 +146,7 @@ impl Smoke {
         let upload = match handle.reserve_clipboard_input(&stamp.destination.boot, target) {
             Ok(upload) => upload,
             Err(e) => {
-                self.terminal.live.status = e.to_string();
+                self.terminal.refuse(e);
                 cx.notify();
                 return;
             }
@@ -233,7 +236,7 @@ impl Smoke {
                     Err(e) => {
                         this.handoff.cancel();
                         // The reason alone, as on Herdr 2: no SSH operation failed.
-                        this.terminal.live.status = crate::core_paste_view::paste_error(e);
+                        this.terminal.refuse(crate::core_paste_view::paste_error(e));
                     }
                 }
             });
@@ -364,9 +367,9 @@ impl Smoke {
         let single = selection.anchor == selection.end;
         if tap && single && !self.handoff.select_mode {
             // SH1-156: a tap must not leave a selection that blocks typing.
-            // Its one cell stays as a passive, copyable highlight (the "Keep
-            // highlight" state); input resumes as after a tap with Start:
-            // Select, and UIKit is asked for the text responder again.
+            // Its one cell stays as a passive, copyable highlight; input
+            // resumes as after a tap with Start: Select, and UIKit is asked
+            // for the text responder again.
             self.handoff.passive_highlight = true;
             if !self.find_handoff.paused {
                 self.terminal.input.fresh_gesture();
@@ -392,14 +395,6 @@ impl Smoke {
                             "Select: On"
                         } else {
                             "Select"
-                        },
-                    ),
-                    (
-                        "typing-highlight",
-                        if self.handoff.keep_highlight_on_key {
-                            "Typing: Keep highlight"
-                        } else {
-                            "Typing: Clear highlight"
                         },
                     ),
                     ("copy", "Copy"),
@@ -440,9 +435,6 @@ impl Smoke {
                                         window.request_virtual_keyboard();
                                     }
                                 }
-                                "typing-highlight" => {
-                                    this.handoff.keep_highlight_on_key ^= true;
-                                }
                                 "copy" => this.copy_selection(cx),
                                 "paste" => this.start_paste(false, cx),
                                 "paste-image" => this.start_paste(true, cx),
@@ -473,7 +465,7 @@ impl Smoke {
     pub(crate) fn hold_for_paste(&mut self, event: GeneratedInput) -> bool {
         if !self.handoff.hold(event) {
             check_tap!(@queued(Some("behind_paste")));
-            self.terminal.live.status = "Input refused behind paste".into();
+            self.terminal.refuse("Input refused behind paste");
             false
         } else {
             check_tap!(@queued(None));

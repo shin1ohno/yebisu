@@ -632,7 +632,8 @@ fn target_change_between_generation_and_send_discards_commit_ctrl_and_release(
                 Some(&InputTarget::Pane("w1:p2".into()))
             );
             assert_eq!(
-                this.terminal.live.status, "Input refused: disconnected or queue full",
+                this.terminal.reason(),
+                Some("Input refused: disconnected or queue full"),
                 "{kind} rebound to B"
             );
             assert!(this.terminal.input.next().is_none());

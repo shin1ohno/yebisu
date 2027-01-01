@@ -155,7 +155,7 @@ impl Smoke {
                     }
                     Err(error) => {
                         this.handoff.cancel();
-                        this.terminal.live.status = error;
+                        this.terminal.refuse(error);
                         crate::qa_ax::core::count("paste_failures");
                     }
                 }

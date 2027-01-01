@@ -128,7 +128,6 @@ fn a_header_says_what_was_there(cx: &mut TestAppContext) {
         (found.sdk, found.commit),
         (built.sdk.clone(), built.commit.clone())
     );
-    assert_eq!(found.highlight.as_deref(), Some("clear"));
     assert_eq!(found.report_all, Some(false));
     assert!(
         found

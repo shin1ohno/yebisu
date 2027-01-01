@@ -56,7 +56,6 @@ fn what_nobody_did_stays_open() {
         "commit",
         "composed",
         "empty_start",
-        "highlight",
         "hold_kind",
         "hold_size",
         "keyboard",

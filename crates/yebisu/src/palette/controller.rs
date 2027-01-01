@@ -94,7 +94,8 @@ impl Smoke {
             || height < 252.;
         if invalid {
             if width < 192. || height < 252. {
-                self.terminal.live.status = "Window too small for the command palette".into();
+                self.terminal
+                    .refuse("Window too small for the command palette");
             }
             if window.is_window_active() && !self.input_modal() {
                 self.close_palette(window, cx);
@@ -198,7 +199,8 @@ impl Smoke {
             .iter()
             .any(|row| row.info.command == Command::Palette && row.available)
         {
-            self.terminal.live.status = "Command palette unavailable in this context".into();
+            self.terminal
+                .refuse("Command palette unavailable in this context");
             cx.notify();
             return Err(crate::Error::PaletteUiContext);
         }

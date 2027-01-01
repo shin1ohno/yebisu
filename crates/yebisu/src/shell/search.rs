@@ -301,7 +301,7 @@ impl Smoke {
             return;
         }
         if self.find.is_some() {
-            self.terminal.live.status = "Close Find first".into();
+            self.terminal.refuse("Close Find first");
             cx.notify();
             return;
         }
@@ -337,7 +337,7 @@ impl Smoke {
         let (control, mut events) = match presented {
             Ok(session) => session,
             Err(error) => {
-                self.terminal.live.status = error.reason().into();
+                self.terminal.refuse(error.reason());
                 cx.notify();
                 return;
             }
@@ -413,7 +413,8 @@ impl Smoke {
                     session.control = None;
                     session.phase = Phase::Restoring;
                 });
-                self.terminal.live.status = format!("Search could not open ({reason:?})");
+                self.terminal
+                    .refuse(format!("Search could not open ({reason:?})"));
             }
             SearchEvent::QueryChanged(query) => {
                 self.set_sidebar_filter(&query);

@@ -23,7 +23,7 @@ fn pump(view: &Entity<Smoke>, cx: &mut VisualTestContext, done: impl Fn(&Smoke) 
         assert!(
             Instant::now() < deadline,
             "core state: {} {:?} {:?}",
-            view.read_with(cx, |this, _| this.terminal.live.status.clone()),
+            view.read_with(cx, |this, _| this.terminal_status()),
             view.read_with(cx, |this, _| this.core_tabs()),
             view.read_with(cx, |this, _| panes(this))
         );

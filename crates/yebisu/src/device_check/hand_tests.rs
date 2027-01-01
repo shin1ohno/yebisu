@@ -180,7 +180,6 @@ const AFTER_THE_HAND: &[&str] = &[
     "dc-r3r4/r3-1.3",
     "s156/ev-1.1",
     "s156/ev-1.4",
-    "s156/ev-1.5",
     "s156/ev-1.6",
     "s156/ev-2.5",
     // keep-sorted end

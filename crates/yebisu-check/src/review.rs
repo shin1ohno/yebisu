@@ -88,7 +88,6 @@ const CHECKS: &[(&str, Judge, Reads)] = &[
     ("delays", delays::judge, delays::reads),
     ("empty_start", |files, of| rows::each(files, of, rows::empty_start), items),
     ("herdr2", |files, of| rows::each(files, of, rows::herdr2), items),
-    ("highlight", |files, of| rows::each(files, of, rows::highlight), items),
     ("hold_kind", |files, of| rows::each(files, of, rows::hold_kind), items),
     ("hold_size", |files, of| rows::each(files, of, rows::hold_size), items),
     ("host_hello", hosts::hello, hosts::is_name),

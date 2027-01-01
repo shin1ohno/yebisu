@@ -507,50 +507,43 @@ fn sh1_156_input_behind_a_waiting_core_command_arrives_nowhere(cx: &mut TestAppC
 
 #[gpui::test]
 fn sh1_156_status_and_highlight_variant_follow_input_gate(cx: &mut TestAppContext) {
-    for keep in [false, true] {
-        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-        let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
-        view.update(cx, |this, _| install(this, client));
-        wait_frame(&view, cx, |this| this.terminal.live.surface.is_some());
-        cx.update(|window, cx| {
-            view.update(cx, |this, cx| {
-                prepare(this, window, cx);
-                this.handoff.keep_highlight_on_key = keep;
-                this.replace_and_mark_text_in_range(None, "discarded", None, window, cx);
-                select(this, true, window, cx);
-                assert!(
-                    this.handoff.blocks_input(),
-                    "SH1-156 selection status reason missing"
-                );
-                key(this, "ctrl-a", false, window, cx);
-                assert_eq!(this.handoff.selection.is_some(), keep);
-                assert!(!this.handoff.blocks_input());
-                assert!(this.terminal_status().starts_with("Text input paused"));
-                // Marked/commit callbacks remain fenced even with a passive highlight.
-                this.replace_and_mark_text_in_range(None, "discarded", None, window, cx);
-                this.replace_text_in_range(None, "discarded", window, cx);
-                assert!(this.terminal.input.composition.text.is_empty());
-                if keep {
-                    this.copy_selection(cx);
-                    assert_eq!(this.handoff.clipboard_writes, 1);
-                }
-                // A real discard must keep its reason. The pristine-connection
-                // D1 test checks normal status without replacing input state.
-                assert!(this.terminal_status().starts_with("Text input paused"));
-                sentinel(this, "w1:p1");
-            })
-        });
-        assert_eq!(
-            receive(&wire, "w1:p1"),
-            vec![expected_key(
-                ClientKeyCode::Char('a'),
-                2,
-                ClientKeyKind::Press,
-                false
-            )]
-        );
-        view.update(cx, |this, _| this.terminal.link.pause());
-    }
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (client, wire) = mock_peer::connect_recorded(1).unwrap_or_else(|e| panic!("peer: {e}"));
+    view.update(cx, |this, _| install(this, client));
+    wait_frame(&view, cx, |this| this.terminal.live.surface.is_some());
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            prepare(this, window, cx);
+            this.replace_and_mark_text_in_range(None, "discarded", None, window, cx);
+            select(this, true, window, cx);
+            assert!(
+                this.handoff.blocks_input(),
+                "SH1-156 selection status reason missing"
+            );
+            key(this, "ctrl-a", false, window, cx);
+            assert!(this.handoff.selection.is_none());
+            assert!(!this.handoff.blocks_input());
+            assert!(this.terminal_status().starts_with("Text input paused"));
+            // Marked/commit callbacks remain fenced.
+            this.replace_and_mark_text_in_range(None, "discarded", None, window, cx);
+            this.replace_text_in_range(None, "discarded", window, cx);
+            assert!(this.terminal.input.composition.text.is_empty());
+            // A real discard must keep its reason. The pristine-connection
+            // D1 test checks normal status without replacing input state.
+            assert!(this.terminal_status().starts_with("Text input paused"));
+            sentinel(this, "w1:p1");
+        })
+    });
+    assert_eq!(
+        receive(&wire, "w1:p1"),
+        vec![expected_key(
+            ClientKeyCode::Char('a'),
+            2,
+            ClientKeyKind::Press,
+            false
+        )]
+    );
+    view.update(cx, |this, _| this.terminal.link.pause());
 }
 
 #[gpui::test]

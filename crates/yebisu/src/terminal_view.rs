@@ -28,6 +28,8 @@ pub(crate) struct TerminalView {
     pub ipad_keys: bool,
     pub reconnect: crate::reconnect::Reconnect,
     pub live: Live,
+    /// Why the user's last act here had no effect.
+    pub(crate) reason: Option<crate::reason::Reason>,
     pub painter: TerminalPainter,
     pub open: bool,
     pub font: crate::settings::font::TerminalFont,
@@ -80,32 +82,33 @@ impl TerminalView {
         window.invalidate_character_coordinates();
     }
 
+    /// Every paint asks again until the size is sent. A size that cannot be
+    /// sent is no news: its error would replace why the link ended, which is
+    /// what the status line has to say.
     pub(crate) fn resize_if_ready(&mut self, options: ConnectOptions) {
         if self.navigating.is_some() || self.size == Some(options) {
             return;
         }
         if let Some(core) = &self.core {
-            if let Ok(size) =
-                sheprd_backend::Size::new(options.surface_size.cols, options.surface_size.rows)
+            let size = options.surface_size;
+            if let Ok(size) = sheprd_backend::Size::new(size.cols, size.rows)
+                && core.send(crate::core::Command::Resize(size)).is_ok()
             {
-                match core.send(crate::core::Command::Resize(size)) {
-                    Ok(()) => self.size = Some(options),
-                    Err(e) => self.live.status = e.to_string(),
-                }
+                self.size = Some(options);
             }
             return;
         }
-        if let (Some(handle), Some(snapshot)) = (&self.link.handle, &self.live.snapshot) {
-            match handle.resize(&snapshot.boot_id, options) {
-                Ok(()) => self.size = Some(options),
-                Err(e) => self.live.status = e.to_string(),
-            }
+        if let (Some(handle), Some(snapshot)) = (&self.link.handle, &self.live.snapshot)
+            && handle.resize(&snapshot.boot_id, options).is_ok()
+        {
+            self.size = Some(options);
         }
     }
     pub(crate) fn restore_stop_reason(&mut self) {
         self.live.version_mismatch = self.link.stop_reason.clone();
-        if let Some(reason) = self.link.stop_reason.get() {
-            self.live.status = format!("Version mismatch: {reason:?}");
+        if let Some(why) = self.mismatch() {
+            self.live.status.clone_from(&why);
+            self.refuse(why);
         }
     }
 }
@@ -294,7 +297,7 @@ impl Smoke {
             // while the terminal is closed is delivered now instead of aging out.
             if let Some(mut live) = self.terminal.link.take_update() {
                 live.clipboard.clear();
-                self.terminal.live = live;
+                self.terminal.take_live(live);
                 self.terminal.note_listed();
                 crate::board::finish_navigation(&mut self.terminal);
                 self.record_board(&self.terminal.reconnect.target, &self.terminal.live);
@@ -310,7 +313,7 @@ impl Smoke {
             self.terminal
                 .input
                 .sync(&live, self.terminal.link.generation, self.terminal.size);
-            self.terminal.live = live;
+            self.terminal.take_live(live);
             self.terminal.note_listed();
             crate::board::finish_navigation(&mut self.terminal);
             self.record_board(&self.terminal.reconnect.target, &self.terminal.live);

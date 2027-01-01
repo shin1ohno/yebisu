@@ -68,6 +68,9 @@ pub(crate) struct AddHostFlow {
     /// A host-key job (a scan or a trust) is in flight.
     pub(crate) scanning: bool,
     pub(crate) scanned_fingerprint: Option<String>,
+    /// The scan found a key that was trusted before: nobody was asked, so
+    /// the sheet says so.
+    pub(crate) pinned: bool,
     /// The SSH options field's text and what it parses to.
     pub(crate) options_text: String,
     pub(crate) options: TypedOptions,
@@ -183,7 +186,15 @@ impl AddHostFlow {
         true
     }
 
+    /// The fingerprint a scan found again, among the keys already trusted.
+    pub(crate) fn verified(&self) -> Option<&str> {
+        self.scanned_fingerprint
+            .as_deref()
+            .filter(|_| self.pinned && self.step == AddHostStep::SignIn)
+    }
+
     fn clear_scan(&mut self) {
+        self.pinned = false;
         self.scanned_fingerprint = None;
         self.scanned_options = None;
         self.compared = false;
@@ -269,6 +280,7 @@ impl AddHostFlow {
             }
             ScanOutcome::Pinned { fingerprint } => {
                 self.scanned_fingerprint = Some(fingerprint.clone());
+                self.pinned = true;
                 self.step = AddHostStep::SignIn;
             }
             ScanOutcome::Mismatch { .. } | ScanOutcome::Failed(_) => {

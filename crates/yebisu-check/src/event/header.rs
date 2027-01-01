@@ -37,9 +37,6 @@ pub struct Header {
     /// The input language as iPadOS names it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// What typing does to a selection: `clear` or `keep`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub highlight: Option<String>,
     /// Whether every key is reported, as the app has it and as the practice
     /// host set it.
     #[serde(skip_serializing_if = "Option::is_none")]

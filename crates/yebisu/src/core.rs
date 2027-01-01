@@ -681,6 +681,12 @@ impl Session {
                     if let Ok(mut live) = shared.lock() {
                         live.connected = false;
                         live.status = error.to_string();
+                        if ended_with.get() == Some(&crate::core_redial::INCOMPATIBLE) {
+                            // As Herdr 1 says it: the row of a hidden host
+                            // takes its fixed words from this.
+                            live.status = format!("Version mismatch: {error}");
+                            live.refused = Some(live.status.clone());
+                        }
                         live.dirty = true;
                     }
                 }

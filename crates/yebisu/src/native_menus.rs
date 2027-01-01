@@ -570,7 +570,7 @@ impl Smoke {
         }));
         if let Err(error) = result {
             check_tap!(@menu_refused(&action.name));
-            self.terminal.live.status = error.to_string();
+            self.terminal.refuse(error);
         }
         cx.stop_propagation();
         window.notify_text_input_changed(&self.terminal_focus);

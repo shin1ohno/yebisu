@@ -22,8 +22,8 @@ issue).
 | Palette or Terminal menu: Rename Tab, Rename Pane | the focused tab or pane | the tab's name, the pane's chip |
 | Palette Rename Space, Space menu: Rename Space — name | the focused space | its sidebar row |
 
-A rename is refused, with the reason in the status bar's detail, in this
-order: a sheet is open ("Close the sheet first"), Find is open ("Close Find
+A rename is refused, with the reason over the status bar (docs/terminal.md, "The status
+line"), in this order: a sheet is open ("Close the sheet first"), Find is open ("Close Find
 first"), Herdr 2, another host ("Select this host first"), not connected or a
 version mismatch ("Not connected"), the object is gone ("This … was closed."),
 the method is not advertised ("This host can't rename"), and the same object's

@@ -45,7 +45,7 @@ fn menu_edit_host_targets_selected_host(cx: &mut TestAppContext) {
             this.terminal.reconnect.target = "alpha".into();
             this.native_command_action(&NativeCommand::named("host.edit"), window, cx);
             assert_eq!(this.shell.shortcuts.edit_host, None);
-            assert!(this.terminal.live.status.contains("menu target changed"));
+            assert!(this.terminal_status().contains("menu target changed"));
         })
     });
 }

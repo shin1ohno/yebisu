@@ -384,7 +384,13 @@ impl Host {
                         held_run = Some(frame);
                         continue;
                     }
-                    let answer = if method == "terminal.get" {
+                    #[cfg(test)]
+                    let refusal = runs.refusal(method);
+                    #[cfg(not(test))]
+                    let refusal: Option<Value> = None;
+                    let answer = if let Some(error) = refusal {
+                        Some(Err(error))
+                    } else if method == "terminal.get" {
                         let id = request["params"]["terminal"].as_str().unwrap_or_default();
                         let live = namespace
                             .lock()

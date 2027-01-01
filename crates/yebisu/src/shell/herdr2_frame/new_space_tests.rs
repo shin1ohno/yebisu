@@ -263,9 +263,7 @@ fn new_space_create_uses_the_default_session_and_remembers_only_ready_session(
             .unwrap_or_else(|error| panic!("worker start: {error}"));
         assert_eq!(this.shell.herdr2.selected_session(HOST), name);
     });
-    wait(&view, cx, |this| {
-        this.terminal.live.status.contains("/failed")
-    });
+    wait(&view, cx, |this| this.terminal_status().contains("/failed"));
     view.read_with(cx, |this, _| {
         assert_eq!(this.shell.herdr2.selected_session(HOST), name);
     });
@@ -363,7 +361,7 @@ fn new_space_create_explains_why_connection_was_refused(cx: &mut gpui::TestAppCo
     click(cx, "new-space-create-0");
     view.read_with(cx, |this, _| {
         assert!(this.terminal.core.is_none());
-        assert!(this.terminal.live.status.contains("Resume the app"));
+        assert!(this.terminal_status().contains("Resume the app"));
         assert!(
             this.shell
                 .herdr2
@@ -373,6 +371,32 @@ fn new_space_create_explains_why_connection_was_refused(cx: &mut gpui::TestAppCo
                 .is_some_and(|error| error.contains("Resume the app"))
         );
     });
+}
+
+/// Create on a connection that ended makes no space; the closed sheet alone
+/// would look as if it had.
+#[gpui::test]
+fn new_space_create_says_why_an_ended_connection_made_none(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    cx.simulate_resize(gpui::size(px(1200.), px(1000.)));
+    view.update(cx, |this, cx| {
+        // No host test dials, so this connection ends at once.
+        this.connect_named_core(HOST.into(), "default".into(), None, cx)
+            .unwrap_or_else(|error| panic!("worker start: {error}"));
+    });
+    wait(&view, cx, |this| {
+        let core = this.terminal.core.as_ref();
+        core.is_some_and(crate::core::Session::finished)
+    });
+    choose(&view, cx, HerdrKind::Herdr2);
+    click(cx, "new-space-create-0");
+    cx.run_until_parked();
+    let why = view.read_with(cx, |this, _| {
+        assert!(!this.new_space_open());
+        this.terminal.reason().map(str::to_owned)
+    });
+    let why = why.unwrap_or_else(|| panic!("Create said nothing"));
+    assert_eq!(crate::reason::tests::drawn(&view, cx, &why), Ok(()));
 }
 
 #[gpui::test]

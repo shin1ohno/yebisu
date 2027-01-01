@@ -45,14 +45,6 @@ pub(crate) fn header(app: &Smoke, built: &yebisu_check::result::Build) -> Header
         }),
         hardware: Some(app.hardware_keyboard_attached()),
         language,
-        highlight: Some(
-            if app.handoff.keep_highlight_on_key {
-                "keep"
-            } else {
-                "clear"
-            }
-            .to_owned(),
-        ),
         report_all: practising.map(|_| terminal.input.report_all),
         host_report_all: practising
             .zip(focused.as_ref())

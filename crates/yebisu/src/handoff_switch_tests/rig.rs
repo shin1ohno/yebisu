@@ -428,42 +428,21 @@ impl<'a> Rig<'a> {
         self.view.read_with(self.cx, |this, _| this.handoff.serial)
     }
 
-    /// Whether the status line says exactly `text`: its mark is drawn and the
-    /// text is what a tap on the line shows. A text that is already open
-    /// counts as read; the detail is closed again if the tap opened it.
-    pub(crate) fn said(&mut self, text: &'static str) -> Result<(), String> {
-        self.cx.run_until_parked();
-        let status = self
-            .view
-            .read_with(self.cx, |this, _| this.terminal_status());
-        if status != text {
-            return Err(format!("the status is {status:?}"));
-        }
-        if self.cx.debug_bounds("shell-status-detail-mark").is_none() {
-            return Err("the line has no mark".into());
-        }
-        let tapped = self.cx.debug_bounds("shell-status-detail").is_none();
-        if tapped {
-            self.click("shell-status-line");
-        }
-        let Some(panel) = self.cx.debug_bounds("shell-status-detail") else {
-            return Err("the tap showed no text".into());
-        };
-        let width = self.cx.update(|window, _| {
-            let run = window.text_style().to_run(text.len());
-            let size = px(crate::shell::style::text::BASE);
-            let line = window
-                .text_system()
-                .shape_line(text.into(), size, &[run], None);
-            line.width
+    /// Whether the status line draws exactly `text`, by itself.
+    pub(crate) fn said(&mut self, text: &str) -> Result<(), String> {
+        crate::reason::tests::drawn(&self.view, self.cx, text)
+    }
+
+    /// The next update of the host reaches the view, with its own status.
+    pub(crate) fn host_speaks(&mut self) {
+        self.view.update(self.cx, |this, cx| {
+            if let Ok(mut live) = this.terminal.link.inbox.lock() {
+                live.dirty = true;
+            }
+            this.poll_terminal(cx);
+            cx.notify();
         });
-        let drawn = panel.size.width - px(crate::shell::style::metric::INSET * 2.);
-        if tapped {
-            self.click("shell-status-line");
-        }
-        ((drawn - width).abs() <= px(1.5))
-            .then_some(())
-            .ok_or_else(|| format!("the text drawn is {drawn:?} wide, not {width:?}"))
+        self.cx.run_until_parked();
     }
 
     #[track_caller]

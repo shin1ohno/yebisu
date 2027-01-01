@@ -33,7 +33,7 @@ fn pump(
         assert!(
             Instant::now() < deadline,
             "{what}: {}",
-            view.read_with(cx, |this, _| this.terminal.live.status.clone())
+            view.read_with(cx, |this, _| this.terminal_status())
         );
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -314,6 +314,7 @@ fn a_finger_drag_in_resize_mode_moves_one_line(cx: &mut TestAppContext) {
             .unwrap_or_else(|e| panic!("resize mode: {e}"));
         cx.notify();
     });
+    view.update(cx, |this, _| this.terminal.refuse("about the act before"));
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     let end = point(start.x - px(160.), start.y);
@@ -328,6 +329,8 @@ fn a_finger_drag_in_resize_mode_moves_one_line(cx: &mut TestAppContext) {
             position,
         });
     }
+    let reason = view.read_with(cx, |this, _| this.terminal.reason().map(str::to_owned));
+    assert_eq!(reason, None, "the drag is the next act");
     // The second line moved left; the panes and the focus did not change.
     pump(&view, cx, "line moved", |this| {
         second_line(this).is_some_and(|line| line + 5 < at)

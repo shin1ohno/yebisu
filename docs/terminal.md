@@ -14,7 +14,8 @@ paint callbacks check the generation. Old readers can only update old inboxes.
 `Live` handles all nine ClientEvent variants explicitly. Connected retains
 capabilities/version; Snapshot/Surface pass through the projection reducer;
 SurfaceImages is explicitly discarded until P8; Response clears only the
-matching pending correlation ID; CommandRejected is shown; VersionMismatch is
+matching pending correlation ID; CommandRejected and a rejected navigation are
+kept apart from the state as the reason of the user's act (below); VersionMismatch is
 retained through Disconnected and does not reconnect; Disconnected clears the
 surface and shows the reason; Message retains keyboard-report-all and bounded
 OSC52 UTF-8 clipboard writes. All other messages are explicitly ignored.
@@ -49,3 +50,32 @@ when a Simulator with working rotation is available. This strict option fails
 unless a landscape viewport is actually painted. The owner must still perform
 the physical rotation steps in device-check.md. Both `open -a Simulator` and the current Xcode standard Simulator.app path
 failed; this task does not install external software.
+
+## The status line
+
+The bar at the bottom says `connection · Herdr 1/2 · state`. What else there is to say
+about the terminal on the screen is behind the ▸ after it: a tap opens the text above
+the bar, another press closes it. `Paste queued`, `Detached`, `Paused` and why a
+connection ended are such texts. They are the newest state, so the next one replaces them.
+
+A **reason** needs no tap (owner, 2027-01-01, device-check/questions.json, q4). It is what
+the user has to read to understand why what they just did had no effect: a host refused
+the act, or yebisu did. Some are `Navigation rejected: …`, `Paste refused: …`,
+`Could not close Herdr 2 pane: …`, `Not opened: …`, and `The screen changed; touch and
+hold the link again`, which tells why the link's card closed. A host whose version does
+not fit gives its reason the same way.
+
+| Question | Rule |
+|---|---|
+| Where | In the same panel, above the bar, in every window size. It lies over the terminal's last rows and takes no press |
+| Until when | Until the user's next act: a press or a touch and hold anywhere, a finger that selects, swipes to another pane or drags a line between two, a key, typed text (also in Find), a menu command, another host. A scroll is none. The host's output never ends it, and the next reason replaces it |
+| Which host | Only the one on the screen. One that comes for a hidden host waits until that host is shown. The row of a hidden host has fixed words only, such as `Version mismatch`, never a text from the host |
+| Under a sheet, the palette or a field | It waits, and is drawn once that is closed |
+| While a move is on its way, or Find has something to say about the keyboard | That text has the line; the reason comes after it |
+| A version that does not fit | It stands for as long as it is so: drawn again each time its host is shown, the app comes back or Reconnect is pressed, and behind the ▸ in between |
+| The app leaves the front | The reason of a closed card waits for the return, also on a new connection |
+
+A reason can quote a host, so it is data: one line of at most 300 characters, control
+characters become spaces, characters that reorder text are dropped, and nothing in it can
+be pressed. `crates/yebisu/src/reason.rs` keeps it, one for each terminal view;
+`shell/status_detail.rs` draws it.

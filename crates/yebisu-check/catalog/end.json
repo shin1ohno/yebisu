@@ -393,10 +393,6 @@
     },
     {
      "do": "auto",
-     "name": "highlight:s156/"
-    },
-    {
-     "do": "auto",
      "name": "report_all:s156/"
     },
     {
@@ -488,19 +484,6 @@
       {
        "check": "auto",
        "name": "protocol:s156/"
-      }
-     ]
-    },
-    {
-     "items": [
-      "s156/ev-1.5"
-     ],
-     "say": "手順ごとのハイライトの設定",
-     "source": "auto",
-     "checks": [
-      {
-       "check": "auto",
-       "name": "highlight:s156/"
       }
      ]
     },

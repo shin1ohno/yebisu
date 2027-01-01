@@ -475,7 +475,7 @@ impl Smoke {
                                 this.focus_tab(&select_host, &select_id, &select_boot, generation)
                             };
                             if let Err(error) = result {
-                                this.terminal.live.status = error.to_string();
+                                this.terminal.refuse(error);
                             }
                             window.dismiss_virtual_keyboard();
                             cx.notify();
@@ -511,7 +511,7 @@ impl Smoke {
                             this.close_tab_by_id(&host, &id, &boot, generation)
                         };
                         if let Err(error) = result {
-                            this.terminal.live.status = error.to_string();
+                            this.terminal.refuse(error);
                         }
                         window.dismiss_virtual_keyboard();
                         cx.stop_propagation();
@@ -677,7 +677,7 @@ impl Smoke {
                                         generation,
                                     )
                                 {
-                                    this.terminal.live.status = error.to_string();
+                                    this.terminal.refuse(error);
                                 }
                                 window.dismiss_virtual_keyboard();
                                 cx.stop_propagation();
@@ -690,7 +690,7 @@ impl Smoke {
 
     fn tab_row_command(&mut self, command: Command, cx: &mut Context<Self>) {
         if let Err(e) = self.run_action(command) {
-            self.terminal.live.status = e.to_string();
+            self.terminal.refuse(e);
         }
         cx.notify();
     }

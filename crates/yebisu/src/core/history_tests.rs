@@ -22,6 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "history_cases_tests.rs"]
+mod cases;
+
 /// Rows of every terminal these tests attach, unless a test says otherwise.
 const ROWS: u16 = 40;
 

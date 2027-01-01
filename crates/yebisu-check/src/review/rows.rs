@@ -6,15 +6,13 @@ use super::{Attempt, Files, Finding, Found, bad, kept, open};
 use crate::{
     catalog::Act,
     checks::stream,
-    event::{Event, Header, Kind, Origin, Outcome, Rect, Stamped, TouchPhase},
+    event::{Event, Header, Kind, Origin, Rect, Stamped, TouchPhase},
     result::{ClaimResult, Kept},
 };
 use std::collections::BTreeMap;
 
 /// How long a finger rests until iPadOS opens the menu.
 const HOLD_MS: u64 = 500;
-/// A painted highlight that typing clears is gone within this time.
-const CLEARED_MS: u64 = 1000;
 /// The prompt, and the program that was started from it.
 const PROMPT_ROWS: u16 = 2;
 
@@ -300,46 +298,6 @@ pub(super) fn language(row: &Row<'_, '_>) -> Found {
         }
     }
     Ok(at_first)
-}
-
-/// What typing does to a selection, and that the first key did just that.
-pub(super) fn highlight(row: &Row<'_, '_>) -> Found {
-    let Some(setting) = row.header.highlight.as_deref() else {
-        return bad("the setting is missing");
-    };
-    if !["clear", "keep"].contains(&setting) {
-        return bad(format!("the setting is {setting:?}"));
-    }
-    let turn = row.attempt.turn;
-    let sent = turn.iter().position(|event| {
-        matches!(
-            event.event,
-            Event::Key {
-                origin: Origin::Hardware,
-                outcome: Outcome::Terminal,
-                ..
-            }
-        )
-    });
-    let painted = |event: &Stamped| match &event.event {
-        Event::Drawn { part, rect, .. } if part == "highlight" => Some(rect.is_some()),
-        _ => None,
-    };
-    if let Some(sent) = sent {
-        let before = row.attempt.before.iter().chain(&turn[..sent]).rev();
-        if before.filter_map(painted).next() == Some(true) {
-            let end = turn[sent].ms + CLEARED_MS;
-            let after = turn[sent..].iter().take_while(|event| event.ms <= end);
-            let cleared = after.filter_map(painted).any(|there| !there);
-            if cleared != (setting == "clear") {
-                return bad(format!(
-                    "it is {setting}, and the first key cleared it: {cleared}"
-                ));
-            }
-            return Ok(format!("{setting}, as the first key showed"));
-        }
-    }
-    Ok(setting.into())
 }
 
 /// Report-all as the practice host set it and as the app has it.

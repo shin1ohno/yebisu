@@ -25,7 +25,7 @@ fn acquisition_failure_never_reserves_or_calls_put(cx: &mut TestAppContext) {
         admit(&view, cx, image_only);
         view.update(cx, |this, _| {
             assert_eq!(this.handoff.workers, 0);
-            assert_eq!(this.terminal.live.status, "Paste exceeds acquisition limit");
+            assert_eq!(this.terminal_status(), "Paste exceeds acquisition limit");
         });
         assert!(probe.lock().puts.is_empty());
     }
@@ -286,7 +286,7 @@ fn rpc_timeout_discards_late_success_and_allows_next_image(cx: &mut TestAppConte
         this.handoff.workers == 0
     });
     assert_eq!(
-        view.read_with(cx, |this, _| this.terminal.live.status.clone()),
+        view.read_with(cx, |this, _| this.terminal_status()),
         "Paste failed: host did not answer"
     );
     assert!(inputs(&probe).is_empty());

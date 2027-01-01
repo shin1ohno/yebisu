@@ -287,7 +287,7 @@ fn assert_reconnected_after_old_completion(
         (
             this.handoff.serial,
             this.terminal.link.generation,
-            this.terminal.live.status.clone(),
+            this.terminal_status(),
         )
     });
     assert!(inputs(old).is_empty());
@@ -298,7 +298,8 @@ fn assert_reconnected_after_old_completion(
         assert_eq!(this.handoff.serial, serial, "old completion changed serial");
         assert_eq!(this.terminal.link.generation, generation);
         assert_eq!(
-            this.terminal.live.status, status,
+            this.terminal_status(),
+            status,
             "old completion changed new status"
         );
         assert!(this.handoff.held.is_empty());
@@ -609,7 +610,7 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
         wait(&view, cx, |this| this.handoff.workers == 0);
         assert!(!finished.load(Ordering::Acquire));
         assert!(!first.eof.load(Ordering::Acquire));
-        assert!(inputs(&first).is_empty());
+        // What the first host may have received by now is checked at the end.
         assert!(inputs(&second).is_empty());
         view.update(cx, |this, _| {
             assert_eq!(this.handoff.serial, serial);

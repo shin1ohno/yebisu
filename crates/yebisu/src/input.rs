@@ -341,7 +341,7 @@ impl Smoke {
                 return;
             }
             // Typing ends an earlier key binding's failure reason (L57).
-            self.actions.key_status = None;
+            self.terminal.end_reason();
             self.refresh_terminal_input();
             if self.typed_on_elsewhere(text, window) {
                 return;
@@ -412,7 +412,7 @@ impl Smoke {
                 cx.notify();
                 return;
             }
-            self.actions.key_status = None;
+            self.terminal.end_reason();
             self.refresh_terminal_input();
             let starting = self.terminal.input.composition.marked.is_none();
             self.terminal.input.mark(text, selected);

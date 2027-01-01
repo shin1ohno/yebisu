@@ -182,10 +182,12 @@ impl Link {
         let clipboard = std::mem::take(&mut live.clipboard);
         let notifications = std::mem::take(&mut live.notifications.pending);
         let failure = live.notifications.failure.take();
+        let refused = live.refused.take();
         let mut result = live.clone();
         result.notifications.pending = notifications;
         result.notifications.failure = failure;
         result.clipboard = clipboard;
+        result.refused = refused;
         Some(result)
     }
     pub fn current(&self, generation: u64) -> bool {

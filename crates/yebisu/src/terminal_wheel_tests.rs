@@ -360,7 +360,7 @@ fn the_pane_under_the_finger_gets_the_wheel_in_a_split(cx: &mut TestAppContext) 
     }
     view.read_with(cx, |this, _| {
         assert!(
-            !this.terminal.live.status.contains("discarded"),
+            !this.terminal_status().contains("discarded"),
             "{}",
             this.terminal.live.status
         );
@@ -397,7 +397,7 @@ fn a_pane_the_reader_no_longer_lists_gets_nothing(cx: &mut TestAppContext) {
     assert_eq!(wheels(&view, cx, &wire), []);
     view.read_with(cx, |this, _| {
         assert!(
-            this.terminal.live.status.contains("Input target changed"),
+            this.terminal_status().contains("Input target changed"),
             "{}",
             this.terminal.live.status
         );

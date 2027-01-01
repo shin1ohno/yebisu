@@ -43,7 +43,6 @@ pub(crate) struct Handoff {
     pub selection: Option<Selection>,
     pub select_mode: bool,
     pub passive_highlight: bool,
-    pub keep_highlight_on_key: bool,
     /// The first press of the current tap or multi-tap was not the terminal's:
     /// something over it or beside it took it.
     pub foreign_press: bool,
@@ -82,14 +81,8 @@ impl Handoff {
         self.touch_owner = None;
         self.hold = None;
         self.select_mode = false;
-        self.passive_highlight = self.keep_highlight_on_key;
-        if self.keep_highlight_on_key {
-            if let Some(selection) = &mut self.selection {
-                selection.dragging = false;
-            }
-        } else {
-            self.selection = None;
-        }
+        self.passive_highlight = false;
+        self.selection = None;
     }
     pub fn cancel(&mut self) {
         self.touch_owner = None;

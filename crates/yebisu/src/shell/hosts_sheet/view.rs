@@ -11,6 +11,7 @@ use crate::shell::text_size::TextPoints as _;
 use crate::{
     app::Smoke,
     layout::SIDEBAR_WIDTH,
+    palette::drawn_text,
     settings::key_ops::State,
     setup::Job,
     shell::{
@@ -45,10 +46,18 @@ const FINGERPRINT_SIDE_PADDING: f32 = 14.;
 // AddHost.dc.html:75
 const UPCOMING_STEP_OPACITY: f32 = 0.6;
 
+/// As the status in the Hosts list says it (`setup.rs`).
+const PINNED_KEY_VERIFIED: &str = "Pinned host key verified";
 const KEY_COPY_LABEL: &str = "Copy authorized_keys line";
 pub(super) const HOST_PLACEHOLDER: &str = "user@host[:port]";
 const ADD_HOST_LABEL: &str = "Add host";
 const HOST_OPEN_LABEL: &str = "Open";
+
+fn fingerprint_line(id: &'static str, fingerprint: &str) -> Stateful<gpui::Div> {
+    drawn_text(id, fingerprint.to_owned())
+        .id(id)
+        .font_family("SauceCodePro Nerd Font Mono")
+}
 
 pub(super) fn button(
     id: impl Into<SharedString>,
@@ -745,12 +754,7 @@ impl Smoke {
                             .text_color(rgb(color::MUTED))
                             .child(fingerprint_intro(flow)),
                     )
-                    .child(
-                        div()
-                            .id("host-fingerprints")
-                            .font_family("SauceCodePro Nerd Font Mono")
-                            .child(fingerprint.clone()),
-                    )
+                    .child(fingerprint_line("host-fingerprints", fingerprint))
                     .children(self.compared_toggle(flow, cx))
                     .child(
                         div()
@@ -779,10 +783,22 @@ impl Smoke {
                     ),
             );
         }
+        // Nobody was asked to compare this key, so say which one it was.
+        if let Some(fingerprint) = flow.verified() {
+            check = check.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(metric::INLINE_GAP))
+                    .child(drawn_text("host-key-verified", PINNED_KEY_VERIFIED.into()))
+                    .child(fingerprint_line("pinned-fingerprints", fingerprint)),
+            );
+        }
         if let Some(notice) = session.notice.as_ref().filter(|_| !host_done) {
             check = check.child(self.notice_block(notice.lines(), "notice-host-key"));
         }
         let mut sign_in = div()
+            .debug_selector(|| "add-host-sign-in".into())
             .ml(px(STEP_INDENT))
             .flex()
             .flex_col()
@@ -840,6 +856,7 @@ impl Smoke {
             .child(
                 div()
                     .id("add-host-body")
+                    .debug_selector(|| "add-host-body".into())
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(self.shell.indicators.add_host.handle())

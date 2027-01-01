@@ -94,7 +94,7 @@ impl Smoke {
         // Every attempt consumes a pending retry; only a busy mailbox re-arms it.
         self.find_open_retry = None;
         if !available(&self.terminal) {
-            self.terminal.live.status = State::Unsupported.label().into();
+            self.terminal.refuse(State::Unsupported.label());
             cx.notify();
             return;
         }
@@ -126,6 +126,9 @@ impl Smoke {
         self.terminal.input.detach();
         let field = cx.new(Field::new);
         let changed = cx.subscribe_in(&field, window, |this, field, event, window, cx| {
+            // Typing here is the user's next act as well, and the reason
+            // would lie over the last rows that are searched.
+            this.terminal.end_reason();
             match event {
                 Event::OwnEscape => {
                     this.actions.consumed.insert("escape".into());

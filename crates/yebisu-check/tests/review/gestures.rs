@@ -269,62 +269,6 @@ fn the_keyboard_is_the_one_whose_keys_came() {
 }
 
 #[test]
-fn the_highlight_goes_as_the_setting_says() {
-    let drawn = |there: bool| {
-        let mut part = json!({"k": "drawn", "part": "highlight"});
-        if there {
-            part["rect"] = json!({"x": 1, "y": 1, "w": 9, "h": 9});
-        }
-        part
-    };
-    let typed = |after: &[Value]| plain().with(&[drawn(true), key("a")]).with(after);
-    let keep = |story: Story| story.header(|h| h.highlight = Some("keep".into()));
-    table(
-        "highlight:x/1.",
-        vec![
-            (
-                "nothing was selected",
-                Want::Good,
-                "clear",
-                done(plain().with(&[key("a")])),
-            ),
-            (
-                "cleared",
-                Want::Good,
-                "as the first key showed",
-                done(typed(&[drawn(false)])),
-            ),
-            ("it stays", Want::Bad, "cleared it: false", done(typed(&[]))),
-            (
-                "it goes much later",
-                Want::Bad,
-                "cleared it: false",
-                done(typed(&[]).after(5000, drawn(false))),
-            ),
-            ("kept", Want::Good, "keep", done(keep(typed(&[])))),
-            (
-                "gone although it is kept",
-                Want::Bad,
-                "cleared it: true",
-                done(keep(typed(&[drawn(false)]))),
-            ),
-            (
-                "missing",
-                Want::Bad,
-                "missing",
-                done(plain().header(|h| h.highlight = None)),
-            ),
-            (
-                "nonsense",
-                Want::Bad,
-                "maybe",
-                done(plain().header(|h| h.highlight = Some("maybe".into()))),
-            ),
-        ],
-    );
-}
-
-#[test]
 fn both_sides_agree_on_report_all() {
     let set = |host, app| {
         done(plain().header(move |h| {

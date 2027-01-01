@@ -76,7 +76,10 @@ fn refused(
     name: &str,
     reason: &str,
 ) {
-    view.update(cx, |this, _| this.terminal.live.status.clear());
+    view.update(cx, |this, _| {
+        this.terminal.end_reason();
+        this.terminal.live.status.clear();
+    });
     view.update_in(cx, |this, window, cx| {
         this.open_sidebar_search(this.search_anchor(point(px(1.), px(1.))), window, cx);
     });

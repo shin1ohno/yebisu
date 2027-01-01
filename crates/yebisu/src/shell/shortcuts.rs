@@ -4,7 +4,7 @@ use super::{ChromeState, EntryAction, EntryPoint, Place, host_menus};
 #[derive(Debug, Default)]
 pub(crate) struct ShortcutsState {
     pub(super) space_picker_open: bool,
-    pub(super) status_detail_open: Option<super::status_bar::StatusDetailScope>,
+    pub(super) status_detail_open: Option<super::status_detail::StatusDetailScope>,
     pub(crate) edit_host: Option<String>,
 }
 

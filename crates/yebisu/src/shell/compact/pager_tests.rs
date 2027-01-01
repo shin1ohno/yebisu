@@ -83,11 +83,8 @@ fn herdr1_dot_tap_focuses_once_when_click_and_drag_end_are_delivered(cx: &mut Te
     });
     cx.simulate_resize(size(px(1376.0), px(1032.0)));
     wait_for(&view, cx, |this| this.pager().is_some());
-    let (shown, status) = view.read_with(cx, |this, _| {
-        (
-            this.pager().unwrap_or_else(|| panic!("pager")),
-            this.terminal.live.status.clone(),
-        )
+    let shown = view.read_with(cx, |this, _| {
+        this.pager().unwrap_or_else(|| panic!("pager"))
     });
     let target = 1 - shown.panes.focused;
     let at = cx
@@ -105,10 +102,8 @@ fn herdr1_dot_tap_focuses_once_when_click_and_drag_end_are_delivered(cx: &mut Te
     // Deliberately replay the same tap through the pointer click path before
     // the peer can acknowledge the finger gesture and move the focus.
     cx.simulate_click(at, Default::default());
-    assert_eq!(
-        view.read_with(cx, |this, _| this.terminal.live.status.clone()),
-        status
-    );
+    let refused = view.read_with(cx, |this, _| this.terminal.reason().map(str::to_owned));
+    assert_eq!(refused, None, "the second tap was sent as well");
 
     let mut requests = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -167,9 +162,12 @@ fn herdr2_dot_swipe_focuses_the_other_pane(cx: &mut TestAppContext) {
         .unwrap_or_else(|| panic!("second dot"))
         .center();
     let end = at - point(px(60.0), px(0.0));
+    view.update(cx, |this, _| this.terminal.refuse("about the act before"));
     touch(cx, TouchPhase::Started, at);
     touch(cx, TouchPhase::Moved, end);
     touch(cx, TouchPhase::Ended, end);
+    let reason = view.read_with(cx, |this, _| this.terminal.reason().map(str::to_owned));
+    assert_eq!(reason, None, "the swipe is the next act");
     let target = &shown.panes.ids[1 - shown.panes.focused];
     wait_for(&view, cx, |this| {
         this.terminal

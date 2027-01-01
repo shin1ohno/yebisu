@@ -40,7 +40,6 @@ pub fn header() -> Header {
         prefix_from: Some("default".into()),
         hardware: Some(true),
         language: Some("ja-JP".into()),
-        highlight: Some("clear".into()),
         report_all: Some(false),
         host_report_all: Some(false),
         composed: false,

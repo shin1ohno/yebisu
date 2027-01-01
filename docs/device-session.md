@@ -462,7 +462,7 @@ the session ends or is paused.
 
 Conditions that need the owner's hands on something else come once each:
 hardware keyboard on, off and on again, software keyboard docked, floating and
-split, one or two windows, Wi-Fi off, lock, Home, force quit. The stages in the
+split, a full and a narrow window, Wi-Fi off, lock, Home, force quit. The stages in the
 catalog follow that order.
 
 ## Running it
@@ -635,7 +635,7 @@ with a pass or a failure, and are open while there is none.
 | `date:`, `commit:`, `sdk:`, `model:`, `system:ITEMS` | each attempt has it; the model and the system fit the environment |
 | `started:ITEMS` | the results' date is that of the first of these gestures |
 | `kind:`, `protocol:`, `herdr2:`, `prefix:ITEMS` | the host on the screen named its kind and its version, and every host that got input is of a known kind; it was a Herdr 2 (open when it was no practice host); its prefix is the one it was started with |
-| `keyboard:`, `language:`, `report_all:`, `reports_on:`, `highlight:`, `settings:`, `composed:`, `empty_start:ITEMS` | the condition is in the header and agrees with the events after it |
+| `keyboard:`, `language:`, `report_all:`, `reports_on:`, `settings:`, `composed:`, `empty_start:ITEMS` | the condition is in the header and agrees with the events after it |
 | `hold_kind:`, `hold_size:ITEMS` | the host's kind, and the size of the painted pane under the finger, for each finger that was held for half a second, with a menu or without |
 | `receipts:`, `whole_to:ITEMS` | every receipt lies inside the events that the results name; nothing was lost up to `after-156` |
 | `trip_kind:`, `trip_phases:`, `trip_times:`, `trip_policy:`, `trip_links:`, `trip_log:ITEMS` | each trip away is inactive only or in the background, and has its times by the wall clock, the Return policy, the links before and after, its log lines. `trip_times` is open until a Return went to the terminal after the last trip |
