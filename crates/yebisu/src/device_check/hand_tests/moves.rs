@@ -97,6 +97,7 @@ fn a_finger_holds_and_drags(cx: &mut TestAppContext) {
     }
     let checks = json!([
         seen(json!({"is": "dragged", "pointer": "finger", "on": "text:beta", "at_least": 20.0})),
+        seen(json!({"is": "menu", "name": "edit_bar", "picked": "Copy"})),
         seen(json!({"is": "copied", "text": "beta gamma", "own": true})),
         seen(json!({"is": "dragged", "pointer": "finger", "at_least": 50.0, "within": 400})),
     ]);
@@ -291,5 +292,25 @@ fn the_ipad_is_locked_and_loses_its_wifi(cx: &mut TestAppContext) {
         hand.ipad.wifi(false);
         hand.ipad.wifi(true);
         hand.ipad.wait(1000);
+    });
+}
+
+/// yebisu's own chords are those of the iPad, also where the test runs on another system.
+#[gpui::test]
+fn a_chord_of_the_ipad_runs_its_command(cx: &mut TestAppContext) {
+    if !alone(concat!(
+        module_path!(),
+        "::a_chord_of_the_ipad_runs_its_command"
+    )) {
+        return;
+    }
+    let start = json!([{"do": "open", "host": "h1"}, {"do": "set", "option": "command_key", "value": "local"}]);
+    let checks = json!([
+        {"check": "follows", "first": {"is": "key", "chord": "cmd-f", "origin": "hardware", "phase": "down"},
+            "then": {"is": "screen", "key": "find.open", "value": true}},
+        {"check": "receives_nothing", "given": {"is": "start"}},
+    ]);
+    plays(gesture("find", start, checks), cx, |hand| {
+        hand.ipad.chord("cmd-f", 66);
     });
 }

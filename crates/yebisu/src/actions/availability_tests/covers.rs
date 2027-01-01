@@ -9,7 +9,8 @@ use super::{
     toggle_the_sidebar_by,
 };
 use crate::{
-    find, mock_peer,
+    find::{self, closing_press::TEST_OLDEST_HOLD},
+    mock_peer,
     observation::Observation,
     shell::{
         add_host::{ScanOutcome, SheetMode},
@@ -19,7 +20,7 @@ use crate::{
     terminal_links::qa as links,
 };
 use gpui::{TestAppContext, point, px};
-use std::sync::mpsc::sync_channel;
+use std::{sync::mpsc::sync_channel, time::Duration};
 
 /// A Herdr 2 host whose space can be renamed: its document and terminals.
 const DOCUMENT: (&str, &[&str]) = (
@@ -413,6 +414,60 @@ fn a_key_pressed_under_a_cover_never_repeats_behind_it(cx: &mut TestAppContext) 
             );
             rig.press_keys("ctrl-c");
             assert_eq!(rig.received_until_now().typed, fresh, "{case}: a new press");
+        }
+    }
+}
+
+/// d20: the close replaces UIKit's text view, and the new one can deliver the
+/// key that the hand still holds as a new press (find/closing_press.rs). A
+/// link card leaves the text view alone.
+#[gpui::test]
+fn a_closing_key_delivered_anew_stays_with_the_app(cx: &mut TestAppContext) {
+    for herdr2 in [false, true] {
+        let replaces = |cover: &&Cover| cover.on(herdr2) && cover.name != "the link card";
+        for cover in COVERS.iter().filter(replaces) {
+            let Close::Key(key) = cover.close else {
+                continue;
+            };
+            let case = format!("d20 {}, Herdr 2: {herdr2}", cover.name);
+            let mut rig = cover.rig(cx, herdr2);
+            cover.open(&mut rig);
+            rig.key_down(key, false);
+            rig.uikit_retires();
+            rig.ready();
+            rig.uikit_retires();
+            TEST_OLDEST_HOLD.with(|hold| hold.set(Some(Duration::from_secs(3600))));
+            for held in [true, false, true] {
+                rig.key_down(key, held);
+            }
+            rig.key_up(key);
+            TEST_OLDEST_HOLD.with(|hold| hold.set(None));
+            assert_eq!(
+                rig.received_until_now().typed,
+                "",
+                "{case}: {key} went on behind it"
+            );
+            rig.press_keys(key);
+            assert_ne!(rig.received_until_now().typed, "", "{case}: a new press");
+        }
+    }
+}
+
+/// UIKit replaces no text view while a key is held, so the release of the key
+/// that closed a sheet asks once more. Without that the terminal stays paused
+/// until the next key, which is lost. Search retires its own field.
+#[gpui::test]
+fn the_release_of_a_closing_key_asks_for_the_text_view_again(cx: &mut TestAppContext) {
+    for herdr2 in [false, true] {
+        let asks = |cover: &&Cover| !matches!(cover.name, "the link card" | "Find");
+        for cover in COVERS.iter().filter(asks) {
+            let Close::Key(key) = cover.close else {
+                continue;
+            };
+            let case = format!("{}, Herdr 2: {herdr2}", cover.name);
+            let mut rig = cover.rig(cx, herdr2);
+            cover.open(&mut rig);
+            assert!(rig.release_asks_again(key), "{case}: nobody asks");
         }
     }
 }

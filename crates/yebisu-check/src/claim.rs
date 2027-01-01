@@ -67,6 +67,26 @@ impl Claim {
             .find_map(|(end, now)| self.gave_nothing(&seen.so_far(end, now)))
     }
 
+    /// Whether nothing came of the round `name` of a cycle, which began at `from`, for as
+    /// long as yebisu has for its part. Its other rounds may still be ahead.
+    pub(crate) fn is_owed_a_round(
+        &self,
+        seen: &Seen<'_>,
+        settle_ms: u64,
+        (name, from): (&str, usize),
+    ) -> bool {
+        let about = |check: &&Check| matches!(check, Check::InRound { round, .. } if round == name);
+        let silent = pauses(seen, settle_ms).into_iter();
+        silent.filter(|(end, _)| *end > from).any(|(end, now)| {
+            let then = seen.so_far(end, now);
+            self.unmet(&then).is_none()
+                && self.checks.iter().filter(about).any(|check| {
+                    check.judge(&then) == Verdict::Pending
+                        && matches!(check.lack(&then), Lack::Effect(_))
+                })
+        })
+    }
+
     /// What yebisu still owes when a gesture that it does alone is over: there the
     /// app did the hand's part too. A check of the app that never answered owes
     /// nothing.

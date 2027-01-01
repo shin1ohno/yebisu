@@ -139,8 +139,14 @@ impl Smoke {
         let events = cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
             PortEvent::Submit => {
                 let _ = this.submit_forward(window, cx);
+                if !this.forward_sheet_open() {
+                    this.keep_closing_press("enter", window);
+                }
             }
-            PortEvent::Close => this.close_forward_sheet(window, cx),
+            PortEvent::Close => {
+                this.close_forward_sheet(window, cx);
+                this.keep_closing_press("escape", window);
+            }
         });
         let run = self.shell.forward_sheet.scan.clone().or_else(ssh_scan);
         let sheet = &mut self.shell.forward_sheet;

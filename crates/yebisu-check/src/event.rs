@@ -424,7 +424,8 @@ pub enum Event {
         /// Counts the menus, so a new one differs from the old one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<u64>,
-        /// The entry that closed it.
+        /// The entry that closed it, by its label. The edit bar stays open behind a pick:
+        /// its items are still there then.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         picked: Option<String>,
         /// Why it closed: `picked`, or iPadOS's own reason.

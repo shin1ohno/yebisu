@@ -244,13 +244,26 @@ impl Smoke {
                         session.selected = query
                             .as_deref()
                             .and_then(|query| selections(&rows, query).first().copied());
-                        session.scroll.scroll_to_item(0);
+                        let first = query.as_deref().zip(session.selected);
+                        let first = first.and_then(|(query, row)| visual_index(&rows, query, row));
+                        // From the top, and only as far down as the row needs: a
+                        // low list does not hold it below its heading.
+                        session.scroll.set_offset(gpui::Point::default());
+                        session.scroll.scroll_to_item(first.unwrap_or_default());
                         session.notice = None;
                     }
                 }
                 Event::Navigate(backward) => this.navigate_palette(*backward, cx),
-                Event::Activate => this.activate_palette(window, cx),
+                Event::Activate => {
+                    this.activate_palette(window, cx);
+                    if !this.actions.palette.is_open() {
+                        this.keep_closing_press("enter", window);
+                    }
+                }
                 Event::Close(key) => {
+                    if key == "escape" {
+                        this.keep_closing_press(key, window);
+                    }
                     this.actions.consumed.insert(key.clone());
                     check_tap!(@closing("palette", key));
                     this.close_palette_for(window, cx, "keyboard");
@@ -491,14 +504,17 @@ impl Smoke {
     }
 
     pub(crate) fn palette_catalog(&self) -> Vec<Action> {
-        actions::presentation::command_rows(
+        let rows = actions::presentation::command_rows(
             &self.terminal,
             &self.actions,
             UiContext {
                 focused: true,
                 sidebar_forced: self.chrome_state().sidebar_forced,
             },
-        )
+        );
+        #[cfg(test)]
+        let rows = super::tests::watch::with_long_reason(rows, &self.actions.palette);
+        rows
     }
 }
 

@@ -15,6 +15,8 @@ pub(super) fn plainly(why: &str) -> &'static str {
     } else if has(&[
         "nothing came",
         "gave nothing",
+        "gave \"\"",
+        "copied nothing",
         "nothing followed",
         "nothing was",
         "no marked text was",
@@ -26,7 +28,19 @@ pub(super) fn plainly(why: &str) -> &'static str {
         " stayed ",
     ]) {
         "操作のあとに起きるはずのことが、起きませんでした。"
-    } else if has(&["received", "arrived", "was sent", "handed over"]) {
+    } else if has(&["went on after its release"]) {
+        "キーを離したあとも、入力が続きました。"
+    } else if has(&[" copied "]) {
+        "コピーされたものが、求めたものと違います。"
+    } else if has(&[
+        "received",
+        "arrived",
+        "was sent",
+        "handed over",
+        " gave \"",
+        "out of order",
+        "on the other side of",
+    ]) {
         "届いたものが、求めたものと違います。"
     } else {
         "画面か動きが、求めたものと違います。"

@@ -120,8 +120,12 @@ impl<'a> Settings<'a> {
             Event::Host { host, did, .. } if *host == self.cycle.host => match did.as_str() {
                 "report_keys" => (KEY_REPORTS, json!(true)),
                 "report_keys off" => (KEY_REPORTS, json!(false)),
+                // It begins anew, and is told anew what the round is about.
+                "open" | "restart" => return self.now.remove(KEY_REPORTS).is_some(),
                 _ => return false,
             },
+            // The practice hosts ended with the process.
+            Event::Launch { .. } => return self.now.remove(KEY_REPORTS).is_some(),
             _ => return false,
         };
         let old = self.now.insert(name.to_owned(), value.clone());
@@ -502,6 +506,7 @@ struct Contact<'a> {
     from: &'a Cell,
     to: &'a Cell,
     began: usize,
+    lifted: u64,
 }
 
 /// How the round of a text stands, whether the app may go on, and whether a contact
@@ -534,14 +539,16 @@ fn selected(part: &Seen<'_>, now: u64, target: &Target) -> (Standing, bool, bool
             cell.row == row && cell.column.abs_diff(column) <= place.near
         })
     };
-    let hit = on(&target.from, contact.from) && on(&target.to, contact.to);
+    let slip = selects::is_a_slip(part, contact.began, target.by);
+    let hit = !slip && on(&target.from, contact.from) && on(&target.to, contact.to);
     let Some(end) = end else {
-        return (Standing::Open, false, hit);
+        return (Standing::Open, false, hit && !waits_for_copy(part, contact));
     };
     let rested = part
         .events
         .get(end)
-        .is_some_and(|event| now >= event.ms + target.rest_ms);
+        // A selection is there from the first cell on.
+        .is_some_and(|event| now >= event.ms.max(contact.lifted) + target.rest_ms);
     if hit {
         let standing = if rested {
             Standing::Clean
@@ -550,9 +557,37 @@ fn selected(part: &Seen<'_>, now: u64, target: &Target) -> (Standing, bool, bool
         };
         (standing, rested, true)
     } else {
-        let why = "it did not begin and end at the marks";
+        let why = if slip {
+            "it was a tap or a scroll"
+        } else {
+            "it did not begin and end at the marks"
+        };
         (Standing::Spoiled(why), rested, false)
     }
+}
+
+/// Whether the contact selected something, the edit bar stands there and the hand took
+/// nothing of it yet: what is missing then is the hand's.
+fn waits_for_copy(part: &Seen<'_>, contact: &Contact<'_>) -> bool {
+    let bar = facts::Fact::Menu("edit_bar".into());
+    let open = facts::before(part, &bar, part.events.len()).is_some_and(|bar| !bar.is_null());
+    let mut behind = part.events[contact.began..].iter();
+    let selected = behind.any(|e| matches!(e.event, Event::Selection { text: Some(_), .. }));
+    let lifted = behind.filter(|event| event.ms >= contact.lifted);
+    open && selected
+        && !lifted.map(|event| &event.event).any(|event| {
+            matches!(
+                event,
+                Event::Menu {
+                    picked: Some(_),
+                    ..
+                } | Event::Key {
+                    phase: KeyPhase::Down,
+                    origin: Origin::Hardware,
+                    ..
+                }
+            )
+        })
 }
 
 fn contacts<'a>(part: &Seen<'a>, target: &Target) -> Vec<Contact<'a>> {
@@ -577,7 +612,12 @@ fn contacts<'a>(part: &Seen<'a>, target: &Target) -> Vec<Contact<'a>> {
             TouchPhase::Began => open = cell.as_ref().map(|cell| (index, cell)),
             TouchPhase::Ended => {
                 if let (Some((began, from)), Some(to)) = (open.take(), cell) {
-                    all.push(Contact { from, to, began });
+                    all.push(Contact {
+                        from,
+                        to,
+                        began,
+                        lifted: event.ms,
+                    });
                 }
             }
             TouchPhase::Cancelled => open = None,
@@ -696,9 +736,30 @@ pub(super) fn part<'a>(seen: &Seen<'a>, name: &str) -> Option<Seen<'a>> {
 
 pub(super) fn in_round(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Verdict {
     match done(seen, name) {
-        None => Verdict::Pending,
+        None => given_up(seen, name, checks).unwrap_or(Verdict::Pending),
         Some((part, true)) => super::during::closed(&part, checks),
         Some((part, false)) => Verdict::all(checks.iter().map(|check| check.judge(&part))),
+    }
+}
+
+/// The hand did the motion, nothing came of it, and the card went on: what is missing
+/// then does not come any more, whatever other rounds the claim is about.
+fn given_up(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Option<Verdict> {
+    let rounds = seen.cycle()?.rounds();
+    let windows = windows(seen, seen.cycle()?);
+    let window = windows.iter().rev().find(|window| {
+        rounds
+            .get(window.step)
+            .is_some_and(|round| round.name() == name)
+            && window.reached
+            && window.to.is_some()
+            && window.standing == Standing::Open
+    })?;
+    let part = seen.part(window.from, window.to);
+    let last = part.events.iter().rev().find(|e| !e.event.is_passive());
+    match missing_in(&part, checks, false, window.gave_up) {
+        Lack::Effect(why) => Some(Verdict::fail(why, last.map(|last| last.seq))),
+        Lack::Hand | Lack::Unknown => None,
     }
 }
 
@@ -713,7 +774,13 @@ pub(super) fn lack(seen: &Seen<'_>, name: &str, checks: &[Check]) -> Lack {
         },
     };
     let last = seen.events.last().map(|last| &last.event);
-    let on_its_way = !ended && last != Some(&Event::NothingHappened);
+    missing_in(&part, checks, ended, last == Some(&Event::NothingHappened))
+}
+
+/// The same in a round that `ended` as it should, or that did not. `said`: the owner
+/// said that nothing came.
+fn missing_in(part: &Seen<'_>, checks: &[Check], ended: bool, said: bool) -> Lack {
+    let on_its_way = !ended && !said;
     let part = part.closed();
     let checks = checks.iter().map(|check| match check {
         Check::Selects { pointer, block, .. } if on_its_way => Cow::Owned(Check::Selects {

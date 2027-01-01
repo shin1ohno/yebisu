@@ -330,9 +330,14 @@ pub(super) fn is(pattern: &Pattern, event: &Event, guessing: bool) -> bool {
                 ..
             },
         ) => {
-            let closing = picked.is_some() || ended.is_some();
+            let there = match (picked, ended) {
+                (_, Some(_)) => items.is_empty(),
+                // A bar stays open behind a pick.
+                (Some(_), None) => true,
+                (None, None) => !items.is_empty() && entry.is_none(),
+            };
             name == opened
-                && items.is_empty() == closing
+                && there
                 && known(picked.as_ref(), entry.as_ref())
                 && known(ended.as_ref(), why.as_ref())
         }

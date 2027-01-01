@@ -241,6 +241,9 @@ impl Smoke {
                 window.prevent_default();
                 if event.keystroke.key == "escape" && !event.is_held {
                     this.settings_escape(window, cx);
+                    if !this.settings_modal {
+                        this.keep_closing_press("escape", window);
+                    }
                 }
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {

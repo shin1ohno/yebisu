@@ -387,8 +387,8 @@
  {
   "id": "m02-footer-hides-the-defaults",
   "file": "crates/yebisu/src/palette/view.rs",
-  "old": "                    .children(key_notice.map(|text| drawn_text(\"palette-footer\", text.to_owned())))\n",
-  "new": "                    .children(key_notice.filter(|_| false).map(|text| drawn_text(\"palette-footer\", text.to_owned())))\n",
+  "old": "                        key_notice\n",
+  "new": "                        key_notice.filter(|_| false)\n",
   "tests": [
    "palette::view::tests::the_footer_names_the_source_of_the_host_keys"
   ],
