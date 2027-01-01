@@ -10,7 +10,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-use tokio::time::Instant;
+use tokio::{sync::watch, time::Instant};
 
 /// A token and the registration it came from: what Apple called dead, until the
 /// device registers it anew.
@@ -41,6 +41,10 @@ pub(super) struct Line {
     dead: HashMap<TokenKind, Registered>,
     /// Where Apple refused the last push itself.
     pub(super) refused: HashSet<TokenKind>,
+    /// Calls back the activity push that is on its way.
+    pub(super) calls_back: Option<watch::Sender<bool>>,
+    /// The device was removed while its activity ran, and that one has to end.
+    pub(super) ends_activity: bool,
 }
 
 impl Line {
@@ -54,7 +58,21 @@ impl Line {
             activity: Activity::default(),
             dead: HashMap::new(),
             refused: HashSet::new(),
+            calls_back: None,
+            ends_activity: false,
         }
+    }
+
+    /// The device was removed. It gets no more news, and nothing that is under
+    /// way; only the last words that [`Queue::leave`] tells of.
+    pub(super) fn leave(&mut self) {
+        if self.usable(TokenKind::Alert) {
+            self.queue.leave();
+        } else {
+            self.queue = Queue::default();
+        }
+        self.calls_back = None;
+        self.ends_activity = self.usable(TokenKind::Activity);
     }
 
     pub(super) fn usable(&self, kind: TokenKind) -> bool {

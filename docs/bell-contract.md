@@ -347,6 +347,11 @@ What the hub sends:
   Every device that was alerted for that one, or for those before it, gets the `ask` `passive` and without `sound`, and
   none at all (`replaces`) while only the terminal can answer. So a question alerts a device once, however often it comes
   back. A device shows every `ask` as loud as its `aps` says.
+- **A removed device** gets no more news: whatever is under way to it, the Live Activity included, is called back. Each
+  notice of this run that it may have is then replaced once, after everything that had left before, by a `gone` with the
+  same `apns-collapse-id`, `result` `withdrawn`, `open` 0 and no `brief`; it expires like any `gone`. A phone that was
+  switched off so gets that from Apple and not the question. Its activity gets an `end` without a card, without hosts
+  and with zeros. These pushes get the usual attempts and no later ones.
 - After a restart of the hub, the notices of its own earlier questions are not replaced; a press on one gets
   `unknown_question`. Questions of satellites that are still open are pushed again.
 
@@ -403,7 +408,7 @@ other updates. `stale-date` is the earlier of now + 15 min and the expiry of the
   at least 1.2 s after it. The app also ignores a press within one second after the activity changed to another
   question.
 - `start` goes out only beside the alert of a new question, at most once in 7 hours. An activity older than that is
-  ended and replaced with the next question, and `end` is sent for no other reason. Updates never carry an alert.
+  ended and replaced with the next question. Besides that, `end` goes only to a device that was removed. Updates never carry an alert.
 - Updates go out 250 ms after a question opened or ended, else at most every 10 s. While an agent waits or works, one
   follows every 10 minutes at the latest. When none does, the activity becomes stale.
 - A device shows no buttons on a stale activity, for a question it knows to have ended, or when `sealed` does not open;

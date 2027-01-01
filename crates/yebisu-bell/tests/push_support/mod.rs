@@ -53,6 +53,21 @@ impl PushBodies for OpenBodies {
         Ok(alert(to, "gone", card, &reason))
     }
 
+    fn farewell(&self, to: &Addressed<'_>, question: QuestionId, expires_ms: u64) -> Result<Push> {
+        let body = json!({
+            "type": "farewell", "seq": to.seq, "push": to.push, "question": question,
+            "open": to.open,
+        });
+        Ok(Push {
+            id: to.push,
+            body: serde_json::to_vec(&body).unwrap(),
+            push_type: PushType::Alert,
+            priority: Priority::Now,
+            collapse_id: Some(question.to_string()),
+            expires_s: expires_ms / 1_000,
+        })
+    }
+
     fn activity(
         &self,
         to: &Addressed<'_>,

@@ -1,5 +1,7 @@
 //! The one task that owns what every device was told.
 
+mod farewell;
+
 use super::{
     ActivityStep, ActivityView, EVENTS, Fleet, NEWS, Pace, PushBodies, PushDevice, PushDevices,
     PushEvent, PushNews, PushRecord, Pushes, Running, TokenKind,
@@ -70,6 +72,7 @@ pub fn start<R: PushRecord, B: PushBodies>(
         withdrawn: VecDeque::new(),
         alerted: Alerted::default(),
         lines: HashMap::new(),
+        leaving: HashMap::new(),
         fleet: None,
         running: JoinSet::new(),
         probe: Probe::default(),
@@ -117,6 +120,8 @@ struct Planner<R, B> {
     withdrawn: VecDeque<(Arc<Card>, Instant)>,
     alerted: Alerted,
     lines: HashMap<DeviceId, Line>,
+    /// Removed devices that still get their last words.
+    leaving: HashMap<DeviceId, Line>,
     fleet: Option<Fleet>,
     running: JoinSet<Delivered>,
     probe: Probe,
@@ -250,16 +255,9 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             })
     }
 
-    /// A device that is gone from the list gets nothing more, and no further
-    /// attempts at what is under way.
+    /// A device that is gone from the list gets no more news; see `farewell`.
     fn devices(&mut self, devices: &[PushDevice]) {
-        self.lines.retain(|id, line| {
-            let stays = devices.iter().any(|device| device.device == *id);
-            if !stays {
-                line.queue.stop();
-            }
-            stays
-        });
+        self.part_with(devices);
         let now_ms = self.ways.clock.wall_ms();
         for device in devices {
             match self.lines.get_mut(&device.device) {
@@ -297,16 +295,17 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             while self.send_notice(device, now) {}
             self.send_activity(device, now);
         }
+        self.say_farewell(now);
     }
 
     /// Starts the next notice of a device; false when there is none now.
     fn send_notice(&mut self, device: DeviceId, now: Instant) -> bool {
-        let Some(line) = self.lines.get_mut(&device) else {
+        let together = self.ways.pace.together.max(1);
+        let Some(line) = self.line(&device) else {
             return false;
         };
         line.queue.wake(now);
         let usable = line.usable(TokenKind::Alert);
-        let together = self.ways.pace.together.max(1);
         let Some(next) = line.queue.next(together) else {
             return false;
         };
@@ -314,6 +313,7 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             Notice::Ask(card) if next.silent => Content::Again(card),
             Notice::Ask(card) => Content::Ask(card),
             Notice::Gone(card, reason) => Content::Gone(card, reason),
+            Notice::Farewell(card) => Content::Farewell(card),
         };
         let Ok(delivery) = self.delivery(device, TokenKind::Alert, content) else {
             let end = End {
@@ -371,11 +371,12 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             );
             return;
         };
+        let (calls_back, stop) = Stop::new();
+        if let Some(line) = self.lines.get_mut(&device) {
+            line.calls_back = Some(calls_back);
+        }
         // One attempt: a later one would carry an older state than it could.
-        let how = How::Send {
-            attempts: 1,
-            stop: Stop::never(),
-        };
+        let how = How::Send { attempts: 1, stop };
         self.spawn(delivery, About::Activity(due.step), how);
     }
 
@@ -385,11 +386,11 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
         token: TokenKind,
         content: Content,
     ) -> Result<Delivery> {
-        let open = self.open_count();
-        let line = self
-            .lines
-            .get_mut(&device)
-            .ok_or(Error::NotFound("device"))?;
+        let open = match content {
+            Content::Farewell(_) => 0,
+            _ => self.open_count(),
+        };
+        let line = self.line(&device).ok_or(Error::NotFound("device"))?;
         let id = random::push()?;
         line.seq += 1;
         Ok(Delivery {
@@ -475,12 +476,19 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
             }
             About::Record => {}
         }
+        self.forget_who_left();
+    }
+
+    /// Of a device that is there, or of one that leaves.
+    fn line(&mut self, device: &DeviceId) -> Option<&mut Line> {
+        let line = self.lines.get_mut(device);
+        line.or_else(|| self.leaving.get_mut(device))
     }
 
     fn settle(&mut self, device: DeviceId, question: &QuestionId, end: End) {
-        if let Some(line) = self.lines.get_mut(&device) {
-            line.queue
-                .finish(question, end, Instant::now(), &self.ways.pace);
+        let pace = self.ways.pace.clone();
+        if let Some(line) = self.line(&device) {
+            line.queue.finish(question, end, Instant::now(), &pace);
         }
     }
 
@@ -563,7 +571,8 @@ impl<R: PushRecord, B: PushBodies> Planner<R, B> {
     }
 
     fn is_idle(&self) -> bool {
-        self.running.is_empty() && self.lines.values().all(|line| line.queue.is_idle())
+        let mut lines = self.lines.values().chain(self.leaving.values());
+        self.running.is_empty() && lines.all(|line| line.queue.is_idle())
     }
 
     fn next_wake(&self) -> Option<Instant> {

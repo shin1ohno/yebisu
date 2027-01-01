@@ -27,6 +27,8 @@ const GONE_ROUNDS: usize = 60;
 pub(super) enum Notice {
     Ask(Arc<Card>),
     Gone(Arc<Card>, Closed),
+    /// The device was removed; see [`Queue::leave`].
+    Farewell(Arc<Card>),
 }
 
 /// A notice on its way.
@@ -105,6 +107,8 @@ struct Entry {
     reached: bool,
     silent: bool,
     round: usize,
+    /// The last word about it is on its way.
+    farewell: bool,
 }
 
 impl Entry {
@@ -124,6 +128,8 @@ pub(super) struct Queue {
     entries: HashMap<QuestionId, Entry>,
     line: VecDeque<QuestionId>,
     on_their_way: usize,
+    /// The device was removed.
+    leaving: bool,
 }
 
 impl Queue {
@@ -156,6 +162,7 @@ impl Queue {
                 reached: false,
                 silent: false,
                 round: 0,
+                farewell: false,
             },
         );
         true
@@ -216,7 +223,9 @@ impl Queue {
                 continue;
             };
             let card = entry.card.clone();
+            entry.farewell = self.leaving;
             let (notice, gone) = match entry.closed {
+                _ if self.leaving => (Notice::Farewell(card), true),
                 Some(reason) => (Notice::Gone(card, reason), true),
                 None => (Notice::Ask(card), false),
             };
@@ -244,6 +253,15 @@ impl Queue {
         };
         self.on_their_way = self.on_their_way.saturating_sub(1);
         entry.reached |= end.reached;
+        if self.leaving {
+            if entry.reached && !entry.farewell {
+                entry.phase = Phase::InLine;
+                self.line.push_back(*question);
+            } else {
+                self.entries.remove(question);
+            }
+            return;
+        }
         let settled = match (gone, entry.closed) {
             // Closed while the question itself was on its way.
             (false, Some(_)) if entry.reached => {
@@ -323,13 +341,20 @@ impl Queue {
             .extend(ready.into_iter().map(|(_, question)| question));
     }
 
-    /// Stops what is under way, because the device is gone.
-    pub(super) fn stop(&self) {
-        for entry in self.entries.values() {
+    /// The device was removed. What is under way is called back, and what it never
+    /// got it does not get any more. What it may have gets one last word in its
+    /// place, once: also what still waits at Apple for a device without network.
+    pub(super) fn leave(&mut self) {
+        self.leaving = true;
+        self.line.clear();
+        self.entries.retain(|_, entry| {
             if let Phase::OnItsWay { stop, .. } = &entry.phase {
                 stop.send_replace(true);
+                return true;
             }
-        }
+            entry.reached
+        });
+        self.requeue(|entry| !matches!(entry.phase, Phase::OnItsWay { .. }));
     }
 
     /// When [`Self::wake`] has something to do.

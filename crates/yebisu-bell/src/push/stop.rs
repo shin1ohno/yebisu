@@ -14,7 +14,7 @@ impl Stop {
         (sender, Self(Some(stop)))
     }
 
-    /// For a push that stays right whatever happens to one question.
+    /// For a push that stays right whatever happens.
     pub(super) const fn never() -> Self {
         Self(None)
     }

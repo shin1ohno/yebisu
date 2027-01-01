@@ -193,6 +193,22 @@ pub fn gone(
     })
 }
 
+/// The last word to a device that the owner has removed: it takes the place of a
+/// notice that may still wait at Apple or stand on the device until `expires_ms`,
+/// and says nothing, not even how many questions wait.
+pub fn farewell(
+    to: &Recipient<'_>,
+    question: QuestionId,
+    expires_ms: u64,
+    now_ms: u64,
+) -> Result<Push> {
+    let push = gone(to, question, Closed::Withdrawn, None, 0, now_ms)?;
+    Ok(Push {
+        expiration_s: push.expiration_s.max(Some(expires_ms / 1_000)),
+        ..push
+    })
+}
+
 /// Starts the device's Live Activity. The system shows and announces the start
 /// like a notice, so this goes out only together with a question.
 pub fn activity_start(to: &Recipient<'_>, hub: &HostId, view: &View<'_>) -> Result<Push> {

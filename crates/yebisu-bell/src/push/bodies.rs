@@ -9,7 +9,7 @@ use crate::{
 use yebisu_bell_core::{
     card::Card,
     desk::Closed,
-    id::HostId,
+    id::{HostId, QuestionId},
     notice::{self, Recipient, View},
     seal::RANDOM_LEN,
 };
@@ -31,6 +31,12 @@ impl PushBodies for Notices {
         sealed(to, |recipient| {
             let about = Some(card);
             notice::gone(recipient, card.question, reason, about, to.open, to.now_ms)
+        })
+    }
+
+    fn farewell(&self, to: &Addressed<'_>, question: QuestionId, expires_ms: u64) -> Result<Push> {
+        sealed(to, |recipient| {
+            notice::farewell(recipient, question, expires_ms, to.now_ms)
         })
     }
 

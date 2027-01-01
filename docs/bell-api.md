@@ -109,8 +109,11 @@ knew. An elevation belongs to this one session and lasts 5 minutes. Time while t
 **Watch.** The iPhone sends the public keys of the watch, signed with its own `presence` key; `name` is signed as sent, and one of more than 64 bytes is `malformed`:
 `{"name":"Apple Watch","keys":{"everyday":"base64url"},"seal":"base64url","challenge":"base64url","signature":"base64url"}`.
 The reply is that of an approved claim without `state`, and `device` is the watch. From then on the watch signs in and
-answers with its own key, over any carrier. Revoking a device ends its sessions, long polls and pushes at once, and
-every later envelope of it is `unauthorized`. The watches it enrolled go with it.
+answers with its own key, over any carrier. Revoking a device ends its sessions and long polls at once, and
+every later envelope of it is `unauthorized`. Of its pushes those that have not left are called back; each notice it may
+have is replaced by an empty one, and its Live Activity ends ([Alerts](bell-contract.md#alerts)). An answer that was
+accepted and has not reached the agent yet is dropped (`unknown`); one on its way to a linked host may still take effect
+([Devices](bell-link.md#devices)). The watches it enrolled go with it.
 
 ### Vouching for a new device
 
