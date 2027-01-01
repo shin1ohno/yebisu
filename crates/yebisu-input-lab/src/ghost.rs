@@ -390,6 +390,12 @@ impl Ghost {
     /// not change until it is done.
     pub fn hold(&mut self, surface: Surface, texts: Vec<String>) {
         self.held = Some((surface, texts));
+        // A Delete on its way was for a letter that the field refuses, or
+        // comes too late for the text the job reads.
+        self.tokens.retain(|token| {
+            let there = matches!(token.spot, Some(Spot::Field(of, _)) if of == surface);
+            !(there && token.what == What::Erase)
+        });
         for token in &mut self.tokens {
             let there = matches!(token.spot, Some(Spot::Field(of, _)) if of == surface);
             if there && token.state == State::Open && matches!(token.what, What::Char(_)) {
