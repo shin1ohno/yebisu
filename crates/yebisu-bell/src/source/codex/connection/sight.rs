@@ -12,7 +12,7 @@ use super::{
     },
     Connection, Done,
 };
-use crate::source::SourceEvent;
+use crate::source::{AgentKey, Episode, SourceEvent, herdr::Claim};
 use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use yebisu_bell_core::desk::Closed;
@@ -124,21 +124,45 @@ impl Connection {
 
     /// The terminal servers list something else than before.
     pub(super) async fn follow_terminals(&mut self) {
-        let mut moved = Vec::new();
-        for question in self.questions.values_mut() {
-            if let Stage::Open(open) = &mut question.stage
-                && let Some(agent) = open.follow(&self.context, &question.request.thread)
-            {
-                moved.push(SourceEvent::Moved {
-                    source: question::SOURCE,
-                    episode: question.episode,
+        let mut open: Vec<(Episode, Id)> = self
+            .questions
+            .values()
+            .filter(|question| matches!(question.stage, Stage::Open(_)))
+            .map(|question| (question.episode, question.id.clone()))
+            .collect();
+        open.sort_unstable_by_key(|(episode, _)| *episode);
+        let servers = self.context.directory.subscribe();
+        self.panes.look(&servers.borrow(), Some(Instant::now()));
+        for (episode, id) in open {
+            if let Some(agent) = self.claim_pane(&id) {
+                let source = question::SOURCE;
+                self.tell(SourceEvent::Moved {
+                    source,
+                    episode,
                     agent,
-                });
+                })
+                .await;
             }
         }
-        for event in moved {
-            self.tell(event).await;
-        }
+    }
+
+    /// Keeps the Herdr source from asking for the terminal of this question.
+    /// Returns its new name when that has changed.
+    pub(super) fn claim_pane(&mut self, id: &Id) -> Option<AgentKey> {
+        let thread = self.questions.get(id)?.request.thread.clone();
+        let others = self
+            .questions
+            .values()
+            .filter(|question| question.request.thread != thread);
+        let taken: HashSet<AgentKey> = others
+            .flat_map(Question::claims)
+            .map(|claim| claim.key().clone())
+            .collect();
+        let Stage::Open(open) = &mut self.questions.get_mut(id)?.stage else {
+            return None;
+        };
+        let servers = self.context.directory.subscribe();
+        self.panes.follow(&servers.borrow(), &thread, open, &taken)
     }
 
     /// Ends a question for the devices because nobody is known to show it.
@@ -158,6 +182,14 @@ impl Connection {
 }
 
 impl Question {
+    fn claims(&self) -> &[Claim] {
+        match &self.stage {
+            Stage::Open(open) => &open.claims,
+            Stage::Checked(taken) | Stage::Sent(taken) => &taken.claims,
+            _ => &[],
+        }
+    }
+
     /// Whether to tell this question again, with who was there when it was not
     /// sure: it is surely shown now, or it was not told at all.
     fn is_back(

@@ -23,6 +23,8 @@ pub struct State {
     pub pane: Value,
     /// The first process of the pane.
     pub shell: u32,
+    /// The agent and its folder, where they are not the recorded ones.
+    pub other: Option<(&'static str, PathBuf)>,
     /// Requests in order: method and parameters.
     pub asked: Vec<(String, Value)>,
     /// Sent instead of the next answers.
@@ -50,6 +52,7 @@ impl Herdr1 {
             explain: recorded("herdr1", "explain_blocked"),
             pane: recorded("herdr1", "pane_blocked"),
             shell: 1,
+            other: None,
             asked: Vec::new(),
             garbage: None,
         }));
@@ -179,6 +182,18 @@ async fn connection(
     }
 }
 
+fn snapshot(state: &State) -> Value {
+    let mut snapshot = state.snapshot.clone();
+    let agent = &mut snapshot["result"]["snapshot"]["agents"][0];
+    if let (Some((name, folder)), false) = (&state.other, agent.is_null()) {
+        agent["agent"] = json!(name);
+        agent["cwd"] = json!(folder);
+        agent["foreground_cwd"] = json!(folder);
+        agent["agent_session"] = Value::Null;
+    }
+    snapshot
+}
+
 fn answer(state: &State, method: &str, params: &Value) -> Value {
     let target = [&params["pane_id"], &params["target"]]
         .into_iter()
@@ -188,7 +203,7 @@ fn answer(state: &State, method: &str, params: &Value) -> Value {
         return recorded("herdr1", "pane_not_found");
     }
     match method {
-        "session.snapshot" => state.snapshot.clone(),
+        "session.snapshot" => snapshot(state),
         "events.subscribe" => {
             let unknown = params["subscriptions"]
                 .as_array()

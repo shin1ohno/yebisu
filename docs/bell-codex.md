@@ -101,7 +101,12 @@ as `applied`: the agent did what the device said.
   program.
 
 For all of them the Herdr source still says that an agent waits, without an
-answer.
+answer. It stays silent about a pane only when this program asks for that one:
+the pane that names the thread, or the only Codex of the folder. Among several
+Codex in one folder a question stands for one pane at most, and only for one that
+began to wait within 2.5 s after it. So the same question can be told twice, and
+a neighbour that shows something else in just that moment stays silent until the
+question is over.
 
 ## Side effect
 

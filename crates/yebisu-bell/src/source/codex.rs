@@ -32,6 +32,7 @@ mod error;
 mod frames;
 mod kept;
 mod outcome;
+mod panes;
 mod question;
 mod seats;
 mod session_file;

@@ -16,6 +16,7 @@ use super::{
     Context, Error, Result,
     frames::Writer,
     outcome::End,
+    panes::Panes,
     question::{Check, Question, Stage, Study},
     seats::Seat,
     threads::{Raw, Threads},
@@ -88,6 +89,7 @@ pub(super) struct Connection {
     next_call: u64,
     threads: Threads,
     turns: Turns,
+    panes: Panes,
     questions: HashMap<Id, Question>,
     work: JoinSet<Done>,
     next_look: Instant,
@@ -96,6 +98,7 @@ pub(super) struct Connection {
 impl Connection {
     pub(super) fn new(context: Context, writer: Writer, turns: Turns) -> Self {
         Self {
+            panes: Panes::new(&context),
             context,
             writer,
             calls: HashMap::new(),
@@ -255,6 +258,7 @@ impl Connection {
                 self.turns.status(thread, works, &self.context.seats);
                 if !works {
                     self.context.kept.forget(thread);
+                    self.panes.forget(thread);
                 }
                 if self.threads.status(thread, status) {
                     self.turns.closed(thread);

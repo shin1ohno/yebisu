@@ -54,6 +54,7 @@ impl Connection {
             call: Call::of(&raw.params),
             episode: self.context.episode(),
             seen_mono_ms: self.context.clock.mono_ms(),
+            came: Instant::now(),
             stage: Stage::Studied,
             resolved: None,
             named: None,
@@ -111,8 +112,12 @@ impl Connection {
             let told = &self.context.told;
             let repeats = told.as_episode(&question.id, &question.request, question.episode);
             let (episode, seen) = (question.episode, question.seen_mono_ms);
-            let (events, open) = study.open(episode, seen, folder, repeats);
+            let (id, came) = (question.id.clone(), question.came);
+            let (events, open) = study.open(episode, seen, folder, repeats, came);
             question.stage = Stage::Open(Box::new(open));
+            // Before it is told: the Herdr source sees the same agent wait and
+            // could only say that it does.
+            let _ = self.claim_pane(&id);
             for event in events {
                 self.tell(event).await;
             }
@@ -151,7 +156,7 @@ impl Connection {
             result,
             wanted,
             until: Instant::now() + RESULT,
-            _claims: claims,
+            claims,
         });
         let about = self.threads.get(&question.request.thread);
         let file = about.and_then(|thread| thread.home.file.clone());
