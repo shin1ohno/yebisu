@@ -496,17 +496,20 @@ stay (`shell/design/switch.rs`). "New" is `shell/design/new_screen.rs`, and
 **Measure**, the row below, is off until the owner turns it on. The app then
 writes down its own touches and when agents wait (`crates/yebisu/src/measure.rs`),
 and a red mark at the upper edge says so. Every On begins a file, also when it
-is on, and so does every launch. They are in the Files app under On My iPad ›
-yebisu › measure, at most 4 MB each and 100 in all, for 30 days; "Delete files"
-in Settings deletes them. `python3 scripts/ux-lab/measured.py FILES` compares.
+is on, and so does every launch, which goes on with the round before. They are in
+the Files app under On My iPad › yebisu › measure, at most 4 MB each and 100 in
+all, for 30 days; "Delete files" in Settings deletes them. `python3
+scripts/ux-lab/measured.py FILES` compares.
 
 | A line says | With |
 |---|---|
-| `tap`, `scroll`, `key` | when, where, and the QA identifier of the control; never which key, of keys in a row only how many up to four |
-| `asks`, `stops` | an agent, as a number that is new in every file; when only a list told of it, `after` is the last moment at which it was not so |
+| `tap`, `scroll` | when, where, and the QA identifier of the control |
+| `key` | never which. Of all that is typed until the next touch, another terminal or a rest of 20 s, `n` tells how many up to four, whatever agents do meanwhile. For a waiting agent `until` is the moment of the last key: **how long the typing took is told**, how many letters it had is not |
+| `asks`, `stops` | an agent, as a number that is new in every file; when only a list told of it, `after` is the last moment at which it was not so. `away`: the connection to its host ended, and nobody here could answer it; `back`: it waits when the host is back |
 | `question` | `allow`, `choose` or `write`, and how many others ask the identical thing |
-| `sent`, `shows` | the touch answered an agent that waited; whose terminal is shown |
+| `sent`, `shows` | a touch, or a key after the four, answered an agent that waited; whose terminal is shown |
 | `screen`, `device`, `front` | New or As before; window and keyboard; whether the app is in front |
+| `begin`, `lost`, `full`, `end` | when, and whether the owner `pressed` On or the app was launched; lines that the queue had no room for; the file is over |
 
 **Both screens are measured alike**, though one reads the list of agents once a
 second and the other hears of a change at once. While Measure is on, every connection
@@ -518,10 +521,17 @@ touches are exact, except the keys of a text; and a gain of x0.694 is
 measured as x0.694. A host that tells of no change leaves up to a second of
 doubt, the same on both screens, and the file says so.
 
+An answer counts when the agent went on within 5 s of the last touch or key that
+went to it; `measured.py` names the others. It belongs to the screen it was given
+on, and the time in which a host was away is nobody's wait.
+
 **Work of every day** comes first: change the screen each morning for two weeks.
-Each stretch with one screen is a round; `measured.py` compares the same kinds of
-questions and says when there is too little. Days differ more than screens do,
-so only a large difference shows.
+Each stretch with one screen is a round, however often the app was launched or On
+was pressed in it: answers of one day are alike, and launches drawn as rounds made
+a difference out of nothing in one comparison of three. `measured.py` compares the
+same kinds of questions and says when there is too little: it takes three such
+stretches on each screen. Days differ more than screens do, so only a large
+difference shows.
 
 **Ordered rounds** show a smaller one. A round is the same three tasks with the
 same agents, two and a half minutes:
@@ -534,12 +544,14 @@ same agents, two and a half minutes:
 
 Four pairs have one round on each screen. Which one is first is drawn, each
 twice: `python3 -c "import random as r; print(r.sample(['New first'] * 2 + ['As
-before first'] * 2, 4))"`. In Settings, the screen and then On begin a round. iPad,
-orientation, text size, keyboard and open sidebar stay as they are; a pair on
-the day before does not count. The tasks, the drawn order and the limits below
-are written into the pull request before the first round, and whoever hands over
-the build does not say which result is expected. So that the questions come alike,
-each host gets two scripts in `~/ux`; the agents may run only the first without asking:
+before first'] * 2, 4))"`. In Settings, the screen and then On begin a round. With
+a round too many, or the two of a pair on two days, `measured.py` takes the files for
+work of every day. iPad, orientation, text size, keyboard and open sidebar stay as
+they are; a pair on the day before does not count. The tasks, the drawn order and the
+limits below are written into the pull request before the first round, and whoever
+hands over the build does not say which result is expected. So that the questions
+come alike, each host gets two scripts in `~/ux`; the agents may run only the first
+without asking:
 
 ```
 # ready ROUND NAME SECONDS     (an agent whose command ran out of time runs it again)
@@ -560,15 +572,21 @@ recording is an extra for a round that surprises. `recording.py`'s own count is 
 comparable: it found 48 of 51 touches on the one screen and none of 11 answers
 in the dock of the other.
 
-**What counts.** For each number the ratio of New to As before in each pair, and
-their geometric mean; `measured.py` prints both. The limits are judgement, not
-data; luck alone puts four pairs on one given side once in 16.
+**What counts.** For each number the ratio of New to As before over all pairs, its
+interval (nine of ten) and the ratio in each pair; `measured.py` prints them, and
+the word below from four pairs on. A pair in which one round lacks the number is
+left out whole. The limits are judgement, not data.
 
 | | Limit |
 |---|---|
-| better | at most 0.8, and below 1 in all four pairs |
-| worse | at least 1.25, and above 1 in all four pairs |
-| the same | everything else, whatever it feels like |
+| better | at most 0.8, below 1 in every pair, and the interval below 1 |
+| worse | at least 1.25, above 1 in every pair, and the interval above 1 |
+| the same | the interval between 0.8 and 1.25 |
+| open | everything else, whatever it feels like |
+
+With made-up rounds of eight answers that differ by a third from each other, four
+pairs called screens that are alike better or worse in 9 of 100 comparisons, and
+found a New that takes half the time in 67 of 100: open is not the same.
 
 **What refutes the new screen**, each alone: an answer that reached an agent it
 was not meant for, or `x runs`, on New; more mistakes in all on New; neither
