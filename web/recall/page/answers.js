@@ -28,3 +28,18 @@
     saving = false;
   });
 }
+
+for (const button of document.querySelectorAll(".code button")) {
+  button.addEventListener("click", async () => {
+    const line = button.previousElementSibling;
+    try {
+      await navigator.clipboard.writeText(line.textContent);
+      button.textContent = "コピーしました";
+    } catch {
+      // Where the page may not write to the clipboard, the line is marked.
+      getSelection().selectAllChildren(line);
+      button.textContent = "選びました";
+    }
+    setTimeout(() => { button.textContent = "コピー"; }, 2000);
+  });
+}

@@ -87,6 +87,6 @@ td strong{font:700 23px/1.25 var(--serif);display:block;font-variant-numeric:tab
 @media(max-width:600px){.over{left:calc(84px + 8px)}.lane,.hours{grid-template-columns:84px minmax(0,1fr);gap:8px;font-size:13px}.deck .speed{margin-left:0}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 .form .wide{grid-column:1/-1}.form fieldset{border:0;padding:0;margin:0;font-size:15px}.form legend{font-weight:600;padding:0;margin-bottom:4px}.form fieldset label{display:flex;gap:10px;align-items:center;font-weight:400;min-height:44px}.form input[type=checkbox]{min-height:0;width:22px;height:22px;accent-color:var(--red)}
-.asks strong{font-weight:600}
+.asks strong{font-weight:600}.asks div>p{margin-top:10px}
 dl{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:8px 22px}dt{font-weight:600;font-variant-numeric:tabular-nums}
 @media(max-width:600px){dl{grid-template-columns:minmax(0,1fr);gap:2px}dd{margin-bottom:10px}}
