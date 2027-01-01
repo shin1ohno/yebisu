@@ -13,11 +13,10 @@ import XCTest
 /// A Simulator proves neither a physical finger nor a hardware keyboard nor Japanese input
 /// (AGENTS.md).
 final class DeckQA: XCTestCase {
-    /// Past the 400 ms in which a screen that changed takes no press, counted from when the test saw
-    /// the change: a card, an armed choice, a page, a note or a field are such changes.
-    private static let read: useconds_t = 550_000
     /// The question that changes while it is on the screen: deck-check.py gives it this id.
     private static let changing = "deadbeef"
+    /// The question that its terminal had decided before the answer comes: a note tells of it later.
+    private static let decided = "dcb9dabd"
 
     /// What XCTest records while an app.launch() runs, kept back by `start`.
     private var launchIssues: [XCTIssue]?
@@ -81,9 +80,9 @@ final class DeckQA: XCTestCase {
         app.terminate()
     }
 
-    /// The same night with the hardware keys XCTest sends. A Return of XCTest's that reaches the app
-    /// in no form is replaced by a finger; deck-check.py plays this night once more with the keys of
-    /// the Mac, Return among them.
+    /// The same night with the hardware keys XCTest sends. Its Return key never reached the app; its
+    /// line feed does, as a Return that may have been text. Where neither comes a finger takes its
+    /// place. A Return of a real keyboard is not tested (deck-check.py, NOT_TESTED).
     func testDeckNightKeys() throws {
         let (app, qa) = try launch("night-keys", night: nil, .landscapeLeft)
         try night(qa, picture: false) { deck, press in
@@ -131,7 +130,6 @@ final class DeckQA: XCTestCase {
         XCTAssertEqual(armed.card, "a0000002", "\(armed)")
         let danger = try XCTUnwrap(armed.choices.firstIndex { $0.press == "always" }, "\(armed)")
         let step = try pressed(qa, QADeckIDs.choices[danger], "the lasting choice arms") { $0.armed != nil }
-        usleep(Self.read)
         try hold(qa, QADeckIDs.confirm, "the second step of a card that is replaced", step)
         app.terminate()
     }
@@ -166,7 +164,7 @@ extension DeckQA {
     /// Return, and what it did; nil when XCTest cannot press it here.
     private func returnKey(_ app: XCUIApplication, _ qa: QAAx, _ deck: QADeck) throws -> QADeck? {
         while let way = Self.returns.first {
-            usleep(Self.read)
+            try ready(qa)
             way.press(app)
             guard let arrived = try? wait(qa, "Return (\(way.name)) reaches the deck", timeout: 2, { $0.keys > deck.keys }) else {
                 print("DECK RETURN \(way.name) never reached the deck")
@@ -287,7 +285,6 @@ extension DeckQA {
                 // It changes while it is looked at; it must stay, and say so.
                 try wait(qa, "the question on the screen changes", timeout: 15) { $0.phase == "void" }
                 take("changed")
-                usleep(Self.read)
                 try pressed(qa, QADeckIDs.next, "the changed question comes") { $0.back }
                 last = ""
                 continue
@@ -319,6 +316,8 @@ extension DeckQA {
                 }
             }
             try goOn(qa, deck, words: !pulled)
+            // News is due. Whoever presses on is refused when it comes under the finger.
+            if deck.card == Self.decided { try wait(qa, "the note of the terminal's decision", timeout: 15) { $0.notes > 0 } }
         }
         let end = try wait(qa, "every answer is sent", timeout: 30) { $0.phase == "end" && $0.held == 0 }
         XCTAssertEqual(end.waiting, 0, "\(end)")
@@ -384,31 +383,16 @@ extension DeckQA {
             let to = evidence.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
             from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
         }
-        usleep(Self.read)
-        return try wait(qa, "the deck after the scroll", timeout: 10) { _ in true }
+        _ = qa.settledOrReason("after the scroll")
+        return try ready(qa)
     }
 
-    /// One press of a key, and what it did. Pressed again when the deck says that it came too soon.
+    /// One press of a key, and what it did.
     private func key(_ app: XCUIApplication, _ qa: QAAx, _ key: String, _ deck: QADeck) throws -> QADeck {
-        let what = "key \(key) on \(deck.card)"
-        var keys = deck.keys
-        for _ in 1...4 {
-            usleep(Self.read)
-            app.typeKey(key, modifierFlags: [])
-            if key == " " { return try wait(qa, "the deck after Space", timeout: 10) { $0.keys > keys } }
-            let came = try wait(qa, what, timeout: 10) {
-                $0.moved(from: deck) || ($0.keys > keys && $0.ignored == "too_soon")
-            }
-            if came.moved(from: deck) { return came }
-            // What `qa.state` said of an earlier press may still have stood there.
-            usleep(Self.read)
-            if let now = qa.read()?.deck {
-                if now.moved(from: deck) { return now }
-                keys = now.keys
-            }
-            print("DECK TOO SOON \(what)")
-        }
-        throw QAAxError.timeout(what: what, seconds: 0, reads: 4, last: qa.read()?.text ?? "nil")
+        try ready(qa)
+        app.typeKey(key, modifierFlags: [])
+        if key == " " { return try wait(qa, "the deck after Space", timeout: 10) { $0.keys > deck.keys } }
+        return try wait(qa, "key \(key) on \(deck.card)", timeout: 10) { $0.moved(from: deck) }
     }
 }
 
@@ -484,11 +468,15 @@ extension DeckQA {
 
     /// The card on the screen once it is another one than `last` (its `face`) and takes presses.
     private func front(_ qa: QAAx, after last: String = "") throws -> QADeck {
-        let deck = try wait(qa, "a card after \(last.isEmpty ? "none" : last)", timeout: 20) {
-            $0.phase == "end" || ($0.face != last && $0.phase != "checking")
+        try wait(qa, "a card after \(last.isEmpty ? "none" : last)", timeout: 20) {
+            $0.ready && ($0.phase == "end" || ($0.face != last && $0.phase != "checking"))
         }
-        usleep(Self.read)
-        return qa.read()?.deck ?? deck
+    }
+
+    /// What is on the screen has been there, unchanged, for long enough to take a press.
+    @discardableResult
+    private func ready(_ qa: QAAx) throws -> QADeck {
+        try wait(qa, "the screen takes presses", timeout: 10) { $0.ready }
     }
 
     /// The pressed button of the choice at `place`; its page is turned to when it is not drawn.
@@ -512,6 +500,7 @@ extension DeckQA {
     /// A finger down on `id` for 1.5 s while the card is replaced: nothing is answered, not even
     /// after the two seconds an answer is held.
     private func hold(_ qa: QAAx, _ id: String, _ what: String, _ deck: QADeck) throws {
+        try ready(qa)
         let button = try qa.find(id)
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.5)
         let void = try wait(qa, "\(what): void", timeout: 10) { $0.phase == "void" }
@@ -521,46 +510,38 @@ extension DeckQA {
         XCTAssertEqual([after.answered, after.held, after.sending], [deck.answered, 0, 0], "\(what): \(after)")
     }
 
-    /// Presses `id` with a finger and waits until `until` holds. Made again when the app says that it
-    /// dropped the press because the screen had changed just before, for example by a note; sent once
-    /// more when the app's receipts prove that no touch arrived.
+    /// Presses `id` with a finger, once the screen takes presses, and waits until `until` holds. Sent
+    /// once more only when the app's receipts prove that no touch arrived; a press that the deck
+    /// refused fails.
     @discardableResult
     private func pressed(_ qa: QAAx, _ id: String, _ what: String, for time: TimeInterval? = nil,
                          _ until: @escaping (QADeck) -> Bool) throws -> QADeck {
-        let before = try qa.waitState("qa.state before \(id)", timeout: 10) { $0.deck != nil }
         let element = try qa.find(id)
-        var said = before.deck?.ignored == "too_soon"
-        var resent = false
-        for _ in 1...5 {
-            usleep(Self.read)
+        let before = try qa.waitState("\(id) takes presses", timeout: 10) { $0.deck?.ready == true }
+        for attempt in 1...2 {
             let centre = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             if let time { centre.press(forDuration: time) } else { centre.tap() }
-            let dropped = { (deck: QADeck) in deck.ignored == "too_soon" && !said }
             do {
-                let state = try wait(qa, what, timeout: said ? 3 : 6) { until($0) || dropped($0) }
-                if until(state) { return state }
-                print("DECK TOO SOON \(what)")
-                said = true
+                return try wait(qa, what, timeout: 6, until)
             } catch QAAxError.timeout {
                 let (after, reason) = qa.settledOrReason("after the press on \(id)")
-                if said, after?.deck?.ignored == "too_soon" { continue }
                 let verdict = PressVerdict.of(before: before, after: after, id: id)
                 let lost: Bool
                 switch verdict {
-                case .lostProven, .cancelled: lost = !resent
+                case .lostProven, .cancelled: lost = attempt == 1
                 default: lost = false
                 }
                 guard lost else {
                     save("press-failed")
-                    throw QAAxError.pressNotDelivered(id: id, attempts: 1, reason: "\(what): \(verdict) \(reason)",
+                    let refused = "ignored: \(after?.deck?.ignored ?? "nothing")"
+                    throw QAAxError.pressNotDelivered(id: id, attempts: attempt,
+                                                      reason: "\(what): \(verdict), \(refused) \(reason)",
                                                       before: before.text, after: after?.text ?? "nil")
                 }
-                resent = true
                 QAAx.resend(kind: "press-retry", id: id, reason: "\(what): \(verdict)")
             }
         }
-        save("press-failed")
-        throw QAAxError.pressNotDelivered(id: id, attempts: 5, reason: what, before: before.text, after: qa.read()?.text ?? "nil")
+        throw QAAxError.timeout(what: what, seconds: 0, reads: 0, last: qa.read()?.text ?? "nil")
     }
 
     @discardableResult
@@ -602,6 +583,8 @@ struct QADeck: CustomStringConvertible {
     func count(_ key: String) -> Int { raw[key] as? Int ?? 0 }
 
     var open: Bool { raw["open"] as? Bool ?? false }
+    /// The screen has not changed for 400 ms, so a press counts.
+    var ready: Bool { raw["ready"] as? Bool ?? false }
     /// The first eight characters of the question's id; empty on the end screen and on a card
     /// without a question.
     var card: String { text("card") ?? "" }

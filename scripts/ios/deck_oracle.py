@@ -141,8 +141,7 @@ def read_lines(text):
 
 
 def judge_answers(lines, meant):
-    """Every problem with the answers of one run; none means each went to the card that was drawn.
-    `meant` is what the test printed before each press, or None when no test did."""
+    """Every problem with the answers of one run; none means each went to the card that was drawn."""
     problems, front, given = [], None, []
     down = None
     for line in lines:
@@ -170,8 +169,6 @@ def judge_answers(lines, meant):
                     problems.append(f'line {line["n"]}: {what} sent, asked and drawn differ: {values}')
     problems += [f'the answer to {drawn["id"]} never arrived' for drawn in given]
     answers = [line for line in lines if line['kind'] == 'answer']
-    if meant is None:
-        return problems if answers else [*problems, 'no answer arrived']
     if len(answers) != len(meant):
         problems.append(f'{len(answers)} answers arrived, {len(meant)} were meant')
     for answer, want in zip(answers, meant):

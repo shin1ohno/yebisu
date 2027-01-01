@@ -904,9 +904,12 @@ failure. It reads `simulator-smoke`'s Cargo cache and saves none.
   failure hides no other.
 - A launch that XCTest gave up on (class L) is repeated once, as a `launch-retry` of the resend budget;
   the app's lines must show that nothing was pressed before.
+- `qa.state.deck.ready` says that the screen has not changed for 400 ms, so that a press counts.
+  `DeckQA` waits for it before each press and for a note that is due, and never repeats a press that
+  the deck refused.
 - XCTest's Return key never reached the deck. Its line feed does, as `enter`, which herdr-uikit also
-  makes of inserted text. So `deck_keys.py` plays the night once more with key codes of the Mac, through
-  Device Hub (Xcode 27 has no Simulator.app).
+  makes of inserted text. Key codes of the Mac through Device Hub (Xcode 27 has no Simulator.app) did
+  not reach it in two attempts. So a hardware Return is reported as not tested (`NOT_TESTED`).
 - Not shown here: a physical finger, a hardware keyboard, Japanese input, a real host.
 
 ### Palette idle stall (class C-anim)

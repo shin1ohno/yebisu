@@ -1,15 +1,12 @@
 """deck-check.py and deck_oracle.py: the nights they make, and that each wrong answer fails the run."""
-import contextlib
 import copy
 import importlib.util
-import io
 import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import unittest
-import unittest.mock
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location('deck_check', HERE / 'deck-check.py')
@@ -86,13 +83,6 @@ class AnswerTests(unittest.TestCase):
         self.assertTrue(self.judge(wanted=[self.MEANT[0], {**self.MEANT[1], 'version': 2}]))
         self.assertTrue(self.judge(wanted=[self.MEANT[0], {**self.MEANT[1], 'options': [[1]]}]))
         self.assertTrue(self.judge(wanted=self.MEANT[:1]))
-
-    def test_a_run_without_a_test_is_judged_by_what_was_drawn(self):
-        self.assertEqual(ORACLE.judge_answers(numbered(self.LINES), None), [])
-        self.assertEqual(ORACLE.judge_answers(numbered(self.LINES[:3]), None), ['no answer arrived'])
-        wrong = copy.deepcopy(numbered(self.LINES))
-        wrong[9].update(shown_digest='other')
-        self.assertTrue(ORACLE.judge_answers(wrong, None))
 
     def test_words_that_were_not_sent_are_caught(self):
         lines = [front(FIRST), down(FIRST, 'text'), result(FIRST, 'text'), answer(FIRST, choice='tell')]
@@ -184,74 +174,6 @@ class NightTests(unittest.TestCase):
         self.assertLess(max(entry['value']['card']['created_ms'] for entry in NIGHT['slots']), NOW - 1_000_000_000, 'the file is untouched')
 
 
-class KeyTests(unittest.TestCase):
-    """deck_keys.answer against a deck that is only its lines."""
-
-    def answer(self, replies):
-        """Presses on a deck where each key adds `replies[key]`, one list for each time it is pressed."""
-        lines, pressed = [front(FIRST)], []
-
-        def press(name):
-            pressed.append(name)
-            lines.extend(replies[name].pop(0))
-
-        deck = CHECK.deck_keys.Deck('unused')
-        deck.lines = lambda: numbered(lines)
-        with unittest.mock.patch.object(CHECK.deck_keys.time, 'sleep'), contextlib.redirect_stdout(io.StringIO()):
-            used = CHECK.deck_keys.answer(deck, press)
-        self.assertEqual(used, pressed)
-        return used
-
-    KEY = {'kind': 'key', 'key': 'enter'}
-
-    def test_return_alone_answers_where_one_step_is_enough(self):
-        self.assertEqual(self.answer({'return': [[self.KEY, down(FIRST), result(FIRST), front(SECOND)]]}), ['return'])
-
-    def test_the_number_comes_first_where_it_takes_two_steps(self):
-        refused, armed = result(FIRST, came='two_steps'), result(FIRST, came='armed')
-        self.assertEqual(self.answer({'return': [[self.KEY, refused], [self.KEY, result(FIRST)]], '1': [[self.KEY, armed]]}),
-                         ['return', '1', 'return'])
-
-    def test_a_key_that_never_comes_is_named(self):
-        with unittest.mock.patch.object(CHECK.deck_keys.time, 'monotonic', side_effect=range(100)):
-            with self.assertRaisesRegex(CHECK.deck_keys.NoKeys, 'return never reached the deck'):
-                self.answer({'return': [[]]})
-
-
-    def test_the_device_is_clicked_until_a_key_comes(self):
-        for arrives, clicks in ((1, 1), (2, 3), (3, 3)):
-            lines, sent = [front(FIRST)], []
-
-            def script(text):
-                sent.append(text)
-                if text.endswith('key code 48') and sum('key code' in said for said in sent) == arrives:
-                    lines.append({'kind': 'key', 'key': 'tab'})
-                return 'DeviceHub'
-            keys = CHECK.deck_keys
-            deck = keys.Deck('unused')
-            deck.lines = lambda: numbered(lines)
-            with unittest.mock.patch.object(keys, 'script', script), unittest.mock.patch.object(keys.time, 'sleep'), \
-                    unittest.mock.patch.object(keys.time, 'monotonic', side_effect=range(100)), \
-                    unittest.mock.patch.object(keys.subprocess, 'run'), contextlib.redirect_stdout(io.StringIO()):
-                if arrives == 3:
-                    with self.assertRaisesRegex(keys.NoKeys, 'in front: DeviceHub'):
-                        keys.connect(deck, Path('keys-mac.png'))
-                else:
-                    keys.connect(deck, Path('keys-mac.png'))
-            self.assertEqual(sum('click at' in said for said in sent), clicks)
-
-    def test_the_device_is_shown_in_device_hub_or_else_in_the_simulator_app(self):
-        for code, wanted in ((0, ['open', 'devices://device/open?id=A-B']), (1, ['open', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', 'A-B'])):
-            calls = []
-
-            def run(command, **_):
-                calls.append(command)
-                return subprocess.CompletedProcess(command, code if 'DeviceHub' in command else 0, '', '')
-            with unittest.mock.patch.object(CHECK.deck_keys.time, 'sleep'), unittest.mock.patch.object(CHECK.deck_keys.subprocess, 'run', run):
-                CHECK.deck_keys.show('A-B')
-            self.assertEqual(calls, [['open', '-a', 'DeviceHub'], wanted])
-
-
 class DriverTests(unittest.TestCase):
     def test_a_repeated_launch_is_judged_by_its_own_lines_and_only_before_any_press(self):
         for lines, problems in (([front(FIRST)], []), ([front(FIRST), down(FIRST)], ['a launch was repeated after a press'])):
@@ -262,6 +184,11 @@ class DriverTests(unittest.TestCase):
                 self.assertEqual(ORACLE.last_launch(folder, 'night-touch'), (numbered(lines), []))
                 write('deck-night-touch-again.jsonl', [front(SECOND)])
                 self.assertEqual(ORACLE.last_launch(folder, 'night-touch'), (numbered([front(SECOND)]), problems))
+
+    def test_the_test_waits_for_the_note_of_the_question_the_terminal_had_decided(self):
+        slot, = [slot for slot, helper in ORACLE.HELPERS.items() if helper == 'terminal']
+        identity, = [entry['value']['id'] for entry in NIGHT['slots'] if entry['slot'] == slot]
+        self.assertIn(f'decided = "{identity[:8]}"', SWIFT)
 
     def test_each_test_owes_its_own_pictures(self):
         self.assertEqual(ORACLE.missing_pictures(set(), 'night-touch'), [])
