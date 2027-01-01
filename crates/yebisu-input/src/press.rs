@@ -668,9 +668,11 @@ impl<T: Clone + PartialEq> Core<T> {
                     // It is for the composition as it is.
                     self.hold(&stroke.key, Claim::Native);
                     self.busy = true;
+                    // Every other key acts inside its press (F5).
                     if stroke.key == "backspace" {
-                        // Every other key acts inside its press (F5).
                         self.coming.push_back(Coming::Delete);
+                    } else if stroke.plain_text(false).is_some() {
+                        self.coming.push_back(Coming::Text);
                     }
                     return Answer::Pass;
                 }
