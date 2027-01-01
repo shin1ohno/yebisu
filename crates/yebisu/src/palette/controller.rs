@@ -252,6 +252,7 @@ impl Smoke {
                 Event::Activate => this.activate_palette(window, cx),
                 Event::Close(key) => {
                     this.actions.consumed.insert(key.clone());
+                    check_tap!(@closing("palette", key));
                     this.close_palette_for(window, cx, "keyboard");
                 }
                 Event::OwnEscape => {

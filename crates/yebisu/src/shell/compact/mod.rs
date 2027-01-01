@@ -377,8 +377,8 @@ impl Smoke {
             } else {
                 color::RED
             }))
-            .child(Self::status_text(&model, detail.as_ref(), cx))
-            .children(detail.and_then(|detail| detail.panel(width)))
+            .child(self.status_text(&model, detail.as_ref(), cx))
+            .children(self.status_panel(detail, width))
             .into_any_element()
     }
 

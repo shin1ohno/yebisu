@@ -11,7 +11,14 @@ test-support = ["herdr-uikit/test-support", "dep:dispatch2", "dep:libc"]
 p13-native-probe = ["herdr-uikit/test-support"]
 # The guided device session (docs/device-session.md): recorder, practice hosts
 # and its card. Only `just ipad-session` and its Simulator check turn it on.
-device-check = ["dep:yebisu-check"]
+device-check = [
+    "dep:yebisu-check",
+    # The screenshot notice and the places of UIKit's own views
+    # (recorder_system.rs, recorder_native.rs).
+    "objc2-foundation/NSGeometry",
+    "objc2-foundation/NSNotification",
+    "objc2-foundation/objc2-core-foundation",
+]
 
 [lints]
 workspace = true

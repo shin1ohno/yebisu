@@ -162,6 +162,7 @@ impl Smoke {
             self.handoff.clipboard_reads += 1;
         }
         let payload = crate::handoff_clipboard::read(image_only, cx);
+        check_tap!(@pasted(image_only, payload.as_ref().ok()));
         #[cfg(test)]
         let publication_gate = self.handoff.publication_gate.take();
         let work = cx.background_executor().spawn(async move {

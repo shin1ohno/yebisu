@@ -319,3 +319,41 @@ fn a_jump_in_use_cannot_be_deleted(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("host-delete-confirm").is_some());
 }
+
+/// The taps of a device session at the two buttons of a jump's line: a copy that
+/// is not told would read as another app's.
+#[gpui::test]
+fn a_session_misses_a_silent_copy_of_a_jumps_line(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        recorder::tours::{leave, prove, turn},
+        tap::Tape,
+    };
+    let _turn = turn();
+    prove(&["shell/hosts_sheet/jump_lines_view.rs"], &[], || {
+        let (view, cx) = saved_window(cx, false);
+        view.update(cx, |this, cx| {
+            this.hosts_open_add(SheetMode::Add, "user@new.home.local", cx)
+        });
+        cx.run_until_parked();
+        type_options(&view, cx, "-J sh1@pro-dev.home.local");
+        let tape = Tape::start();
+        for button in ["jump-copy-0", "jump-copy-forward-0"] {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let copy = cx.debug_bounds(button);
+            let copy = copy.unwrap_or_else(|| panic!("no {button}"));
+            cx.simulate_click(copy.center(), Modifiers::default());
+        }
+        let mut events = leave(cx, &tape);
+        events.retain(|event| {
+            use yebisu_check::event::Event;
+            let Event::Clipboard { text, own, .. } = event else {
+                return false;
+            };
+            assert_eq!((text, *own), (&None, Some(true)), "the host is the owner's");
+            true
+        });
+        assert!(!events.is_empty(), "no copy");
+        events
+    });
+}

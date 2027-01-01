@@ -23,30 +23,6 @@ pub(super) struct Detail {
     by_itself: bool,
 }
 
-impl Detail {
-    /// The whole text over the terminal's lower edge. It takes no press: the
-    /// one that closes it still reaches the terminal.
-    pub(super) fn panel(self, width: f32) -> Option<AnyElement> {
-        self.open.then(|| {
-            deferred(
-                div()
-                    .debug_selector(|| "shell-status-detail".into())
-                    .absolute()
-                    .left(px(metric::INSET))
-                    .bottom(px(STATUS_BAR_HEIGHT))
-                    .max_w(px((width - metric::INSET * 2.).max(0.)))
-                    .px(px(metric::INSET))
-                    .py(px(metric::SMALL_INSET))
-                    .bg(rgb(color::RAISED))
-                    .rounded(px(radius::CONTROL))
-                    .shadow(vec![shadow::POPOVER.box_shadow()])
-                    .child(drawn_text("status-detail", self.text)),
-            )
-            .into_any_element()
-        })
-    }
-}
-
 impl Smoke {
     pub(super) fn status_detail_now(
         &mut self,
@@ -75,6 +51,7 @@ impl Smoke {
 
     /// The connection, and the mark when there is more to say.
     pub(super) fn status_text(
+        &self,
         model: &StatusBarModel,
         detail: Option<&Detail>,
         cx: &Context<Self>,
@@ -88,7 +65,12 @@ impl Smoke {
             .items_center()
             .gap_1()
             .debug_selector(|| "shell-status-line".into())
-            .child(div().min_w_0().truncate().child(status_line(model)));
+            .child(div().min_w_0().truncate().child(status_line(model)))
+            .children(check_part!(
+                "status_line",
+                of(&self.terminal.reconnect.target, status_line(model)),
+                None
+            ));
         let Some(&Detail {
             scope,
             open,
@@ -120,6 +102,30 @@ impl Smoke {
                     cx.notify();
                 }))
             })
+    }
+
+    /// The whole text over the terminal's lower edge. It takes no press: the
+    /// one that closes it still reaches the terminal.
+    pub(super) fn status_panel(&self, detail: Option<Detail>, width: f32) -> Option<AnyElement> {
+        let Detail { text, .. } = detail.filter(|detail| detail.open)?;
+        let panel = div()
+            .debug_selector(|| "shell-status-detail".into())
+            .absolute()
+            .left(px(metric::INSET))
+            .bottom(px(STATUS_BAR_HEIGHT))
+            .max_w(px((width - metric::INSET * 2.).max(0.)))
+            .px(px(metric::INSET))
+            .py(px(metric::SMALL_INSET))
+            .bg(rgb(color::RAISED))
+            .rounded(px(radius::CONTROL))
+            .shadow(vec![shadow::POPOVER.box_shadow()])
+            .child(drawn_text("status-detail", text.clone()))
+            .children(check_part!(
+                "status_detail",
+                of(&self.terminal.reconnect.target, text),
+                None
+            ));
+        Some(deferred(panel).into_any_element())
     }
 
     /// A press is the user's next act, so it also ends a reason it closes.

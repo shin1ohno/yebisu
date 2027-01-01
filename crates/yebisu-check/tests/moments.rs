@@ -42,7 +42,7 @@ fn opened(tape: Tape, to: Opening, address: Option<&str>, accepted: bool) -> Tap
     tape.add(Event::Opened {
         to,
         address: address.map(str::to_owned),
-        accepted,
+        accepted: Some(accepted),
     })
 }
 
@@ -717,6 +717,13 @@ fn touches() -> Vec<Table> {
                     Pass,
                     panes()
                         .part("composition", "今", rect(480.0, 290.0, 90.0, 20.0))
+                        .touch(Pointer::Finger, Began, 500.0, 300.0),
+                ),
+                (
+                    "so is a match of Find",
+                    Pass,
+                    panes()
+                        .part("find.matches", "", rect(480.0, 290.0, 90.0, 20.0))
                         .touch(Pointer::Finger, Began, 500.0, 300.0),
                 ),
                 (

@@ -76,7 +76,8 @@ impl Smoke {
                                 }
                             })),
                     )
-                    .children(self.render_sidebar_footer(cx)),
+                    .children(self.render_sidebar_footer(cx))
+                    .children(check_part!("sidebar", own("full"), None)),
             )
             .into_any_element()
     }

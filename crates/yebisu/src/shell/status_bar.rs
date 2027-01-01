@@ -245,7 +245,7 @@ impl Smoke {
                         color::RED
                     },
                 )))
-                .child(Self::status_text(&model, detail.as_ref(), cx))
+                .child(self.status_text(&model, detail.as_ref(), cx))
                 .when_some(selection, |bar, selection| {
                     bar.child(
                         div()
@@ -253,10 +253,15 @@ impl Smoke {
                             .truncate()
                             .text_color(rgb(color::MUTED))
                             .debug_selector(|| "shell-selection-status".into())
+                            .children(check_part!(
+                                "status_selection",
+                                own(selection.clone()),
+                                None
+                            ))
                             .child(selection),
                     )
                 })
-                .children(detail.and_then(|detail| detail.panel(layout.status_bar.width)))
+                .children(self.status_panel(detail, layout.status_bar.width))
                 .when(model.show_reconnect, |view| {
                     view.child(
                         chip("shell-status-reconnect", RECONNECT, None)
@@ -267,15 +272,23 @@ impl Smoke {
                             .children(crate::qa_ax::mark(
                                 crate::qa_ax::ids::STATUS_RECONNECT,
                                 RECONNECT,
-                            )),
+                            ))
+                            .children(check_part!("reconnect", own(RECONNECT), None)),
                     )
                 })
                 .when(hardware_keyboard, |view| {
-                    view.child(chip(
-                        "shell-status-hardware-keyboard",
-                        HARDWARE_KEYBOARD,
-                        Some(Icon::Keyboard),
-                    ))
+                    view.child(
+                        chip(
+                            "shell-status-hardware-keyboard",
+                            HARDWARE_KEYBOARD,
+                            Some(Icon::Keyboard),
+                        )
+                        .children(check_part!(
+                            "hardware_keyboard",
+                            own(HARDWARE_KEYBOARD),
+                            None
+                        )),
+                    )
                 })
                 .when(software_keyboard, |view| {
                     view.child(chip(

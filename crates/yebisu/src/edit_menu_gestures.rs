@@ -74,9 +74,12 @@ impl Smoke {
     pub(crate) fn edit_menu_canvas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let paint = self.terminal_paint_callback(cx);
         let entity = cx.entity().downgrade();
+        #[cfg(any(test, feature = "device-check"))]
+        let front_layers = self.front_layers.clone();
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, cx| {
+                check_tap!(@ground(&hitbox, &front_layers));
                 let press_entity = entity.clone();
                 let press_hitbox = hitbox.clone();
                 // Every press in the window, before the layer that takes it

@@ -257,6 +257,13 @@ final class DeviceSessionHand {
         strike(key.rawValue, as: name)
     }
 
+    /// Backspace, Return or Escape. XCUITest's `typeKey` does not bring these three to the app (run 53139560115;
+    /// herdr-uikit docs/native-search.md says so of Escape), its `typeText` does, as the software keyboard would.
+    func typeSpecial(_ key: XCUIKeyboardKey, as name: String) {
+        app.typeText(key.rawValue)
+        struck.append("typed-" + name)
+    }
+
     /// Types `text` key by key on a US keyboard, which is the Simulator's.
     func type(_ text: String) {
         let shifted: [Character: String] = ["(": "9", ")": "0", "?": "/"]
@@ -320,7 +327,7 @@ final class DeviceSessionHand {
             _ = try? qa.waitState("input source switch \(attempt)", timeout: 4) { self.sourceShown($0) > before }
             app.typeKey("n", modifierFlags: [])
             let composes = (try? qa.waitState("a typed n is composed", timeout: 3) { !self.marked($0).isEmpty }) != nil
-            app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
+            app.typeText(XCUIKeyboardKey.delete.rawValue)
             if composes {
                 _ = try? qa.waitState("the composed n is gone", timeout: 3) { self.marked($0).isEmpty }
                 return true
@@ -341,7 +348,7 @@ final class DeviceSessionHand {
 
     /// Confirms with one Return.
     func confirm(_ gesture: String) {
-        strike(.return, as: "enter")
+        typeSpecial(.return, as: "enter")
         _ = try? qa.waitState("\(gesture): nothing is composed any more", timeout: 8) { self.marked($0).isEmpty }
         note("\(gesture)-confirmed")
     }

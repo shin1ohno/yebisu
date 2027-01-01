@@ -111,6 +111,10 @@ def struck(run, gesture):
     return [key for step in run.steps if step["step"].startswith(gesture + "-") for key in step.get("keys") or []]
 
 
+# What `typeText` brings in the software keyboard's way, because `typeKey` does not bring these keys to the app.
+SOFTWARE = "typed-"
+
+
 def plain(chord):
     """A key's name without Shift: what is printed on it may be called by either name."""
     base = chord.removeprefix("shift-")
@@ -119,7 +123,8 @@ def plain(chord):
 
 def spelled(keys):
     """Struck keys as the text and the named keys that a host gets for them."""
-    return "".join(" " if key == "space" else key if len(key) == 1 else f"<{key}>" for key in keys)
+    names = (key.removeprefix(SOFTWARE) for key in keys)
+    return "".join(" " if key == "space" else key if len(key) == 1 else f"<{key}>" for key in names)
 
 
 def received(found):
@@ -131,7 +136,7 @@ def received(found):
         places.add("{host}/{pane}".format(**event["at"]))
         what = event["what"]
         if "text" in what:
-            text.append(what["text"])
+            text.append({"\n": "<enter>", "\r": "<enter>", "\x1b": "<escape>"}.get(what["text"], what["text"]))
         elif "key" in what:
             if what["key"]["phase"] != "up":
                 text.append(spelled([what["key"]["chord"]]))
@@ -225,14 +230,15 @@ def card_keeps_input(run):
         return None, "the card's own buttons were not pressed"
     lost = [f"{step['step']}: the terminal's text view is not first responder ({responder(step)})"
             for step in found if responder(step) is not True]
-    # The record has neither the touches on the card nor, when all is well, anything about the focus.
+    # A touch on the card says so. Of the focus the record has nothing when all is well.
     answers, after, answered = 0, [], False
     for event in run.events:
         # The next gesture opens its host anew, and the focus moves with it.
         answered = (answered or event["k"] == "answer") and event["k"] != "gesture"
         answers += event["k"] == "answer"
         after += [event] * answered
-    lost += [f"event {event['seq']}: {event['k']}" for event in while_pressed if event["k"] in ("focus", "touch")]
+    lost += [f"event {event['seq']}: {event['k']}" for event in while_pressed
+             if event["k"] == "focus" or event["k"] == "touch" and event.get("on") != "card"]
     lost += [f"event {event['seq']}: after an answer nothing takes text" for event in after
              if event["k"] == "focus" and not event["takes_text"]]
     return not lost, "; ".join(lost[:4]) or f"first responder before, during and after; {answers} answers took nothing either"
@@ -241,9 +247,11 @@ def card_keeps_input(run):
 def hardware_keys(run):
     bad, good = [], []
     for gesture in TYPED:
-        keys = [plain(key) for key in struck(run, gesture)]
-        if not keys:
+        every = struck(run, gesture)
+        if not every:
             return None, f"no key was struck in {gesture}"
+        keys = [plain(key) for key in every if not key.startswith(SOFTWARE)]
+        software = {key.removeprefix(SOFTWARE) for key in every if key.startswith(SOFTWARE)}
         found = [event for event in turn(run, gesture) if event["k"] == "key"]
         for phase in ("down", "up"):
             seen = [plain(event["chord"]) for event in found if event["phase"] == phase and event["origin"] == "hardware"]
@@ -252,7 +260,7 @@ def hardware_keys(run):
                 bad.append(f"{gesture}: {len(keys)} keys struck, {len(seen)} {phase} from hardware; the first other one is "
                            f"{at + 1}: struck {keys[at:at + 1]}, recorded {seen[at:at + 1]}")
         others = Counter(f"{event['phase']} from {event['origin']}" for event in found
-                         if event["origin"] != "hardware" or event["phase"] == "repeat")
+                         if event["phase"] == "repeat" or event["origin"] != "hardware" and event["chord"] not in software)
         if others:
             bad.append(f"{gesture}: also {dict(others)}")
         good.append(f"{gesture} {len(keys)}")

@@ -95,7 +95,8 @@ impl Smoke {
                     .children(self.forward_error())
                     .children(self.forward_rows(&host, cx)),
             )
-            .child(self.forward_sheet_footer(cx));
+            .child(self.forward_sheet_footer(cx))
+            .children(check_part!("forward_sheet", of(&host, name), None));
         Some(
             div()
                 .id("forward-overlay")

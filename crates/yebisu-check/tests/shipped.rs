@@ -724,6 +724,36 @@ fn an_app_that_does_nothing_fails_every_gesture() {
     }
 }
 
+/// A hand that lets go before the first repeat has shown nothing about the
+/// repeats, and an app that sends none did nothing wrong (seen in the Simulator,
+/// where a test cannot hold a key). Without repeats the rest is as it must be.
+#[test]
+fn a_key_that_was_let_go_early_fails_nothing() {
+    let short = |tape: Tape, chord: &str| {
+        tape.down(chord)
+            .got_key(chord, KeyPhase::Down)
+            .wait(150)
+            .up(chord)
+            .got_key(chord, KeyPhase::Up)
+    };
+    let start = || tape().window(1032.0, 1376.0, 60).begin().wait(2000);
+    let arrow = short(start(), "up");
+    let control = short(start().modifiers(true), "ctrl-g")
+        .modifiers(false)
+        .types("j");
+    for (id, tape) in [("keys.arrow_held", arrow), ("keys.ctrl_held", control)] {
+        let gestures = shipped().gestures;
+        let gesture = gestures.iter().find(|gesture| gesture.id == id);
+        let verdicts = verdicts(gesture.unwrap_or_else(|| panic!("no {id}")), &tape);
+        assert!(
+            verdicts
+                .iter()
+                .all(|verdict| !matches!(verdict, Verdict::Fail { .. } | Verdict::Pass)),
+            "{id}: {verdicts:#?}"
+        );
+    }
+}
+
 /// The hand stops to read before each thing it does, for longer than yebisu has
 /// for its own part. That is no fault of yebisu, at no moment.
 #[test]

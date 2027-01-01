@@ -190,3 +190,34 @@ fn herdr2_dot_swipe_focuses_the_other_pane(cx: &mut TestAppContext) {
     });
     assert_terminal_origin(&view, cx, 0.0);
 }
+
+/// The part of a device session.
+#[gpui::test]
+fn a_session_misses_a_silent_pager(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        recorder::tours::{leave, prove, turn},
+        tap::Tape,
+    };
+    let _turn = turn();
+    prove(&["shell/compact/pager.rs"], &[], || {
+        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+        cx.simulate_resize(size(px(320.0), px(834.0)));
+        let (backend, _receipts) =
+            crate::core_mock::recorded(false).unwrap_or_else(|error| panic!("core peer: {error}"));
+        view.update(cx, |this, cx| {
+            this.select_host("sandbox");
+            this.connect_core_using(cx, move |_| Ok(backend));
+        });
+        wait_for(&view, cx, |this| this.terminal.coherent_frame().is_some());
+        view.update(cx, |this, _| this.core_command(Command::Split));
+        wait_for(&view, cx, |this| this.pager().is_some());
+        let tape = Tape::start();
+        // The facts of its layout come whenever the worker publishes them.
+        let mut events = leave(cx, &tape);
+        events.retain(|event| {
+            use yebisu_check::event::Event;
+            matches!(event, Event::Drawn { part, .. } if part == "pager")
+        });
+        events
+    });
+}

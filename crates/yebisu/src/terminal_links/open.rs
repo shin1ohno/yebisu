@@ -109,6 +109,7 @@ impl Smoke {
         // platform/system.rs), which returns at once; the system opens the
         // default browser. The address is passed as shown, never to a shell.
         cx.open_url(url);
+        check_tap!(@opened(&self.terminal.reconnect.target, url));
         let host = plain::host(url).unwrap_or_default().to_owned();
         self.terminal.note(&match joined {
             Some(whole) => format!("Opening {whole}"),

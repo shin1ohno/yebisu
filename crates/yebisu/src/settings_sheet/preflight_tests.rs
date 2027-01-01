@@ -186,3 +186,56 @@ fn copy_and_confirm_require_current_owner_and_admitted_preflight(cx: &mut TestAp
         }
     }
 }
+
+/// The tap of a device session at Copy of the device's key.
+#[gpui::test]
+fn a_session_misses_a_silent_copy_of_the_key(cx: &mut TestAppContext) {
+    use crate::device_check::{
+        recorder::tours::{leave, prove, turn},
+        tap::Tape,
+    };
+    use yebisu_check::event::Event;
+    let _turn = turn();
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../target/copy-session-{}", std::process::id()));
+    prove(&["settings_view.rs"], &[], || {
+        let mut owner = Owner::new(Arc::new(Counted {
+            injected: true,
+            reads: AtomicUsize::new(0),
+            replacements: AtomicUsize::new(0),
+        }));
+        assert!(owner.read_or_initialize());
+        let until = Instant::now() + Duration::from_secs(10);
+        while owner.busy() {
+            owner.poll(Instant::now());
+            assert!(Instant::now() < until, "no key");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+        let (send, _receive) = mpsc::sync_channel(4);
+        view.update(cx, |this, _| {
+            let mut host = SettingsHost::open(root.clone()).unwrap_or_else(|e| panic!("{e}"));
+            host.keys = owner;
+            this.settings = Some(host);
+            this.observation = crate::observation::Observation::injected(send);
+        });
+        let tape = Tape::start();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        view.update(cx, |this, cx| assert!(this.copy_device_key(cx)));
+        let mut events = leave(cx, &tape);
+        events.retain(|event| matches!(event, Event::Clipboard { .. }));
+        assert!(
+            events.iter().all(|event| matches!(
+                event,
+                Event::Clipboard {
+                    text: None,
+                    own: Some(true),
+                    ..
+                }
+            )),
+            "{events:?}"
+        );
+        events
+    });
+}

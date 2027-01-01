@@ -685,6 +685,7 @@ impl Smoke {
                 }
             }
             FieldEvent::Dismissed(reason) => {
+                check_tap!(@rename_closed(reason));
                 if reason == FieldDismiss::Failed {
                     self.terminal.refuse("Rename could not open");
                 }

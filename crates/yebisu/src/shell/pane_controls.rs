@@ -339,7 +339,8 @@ impl Smoke {
                         }
                         cx.notify();
                     })),
-            );
+            )
+            .children(check_part!("dialog:close_pane", none(), None));
         let layer =
             crate::front_layer::front_layer(card.into_any_element(), self.front_layers.clone());
         deferred(anchored().position(at).snap_to_window().child(layer))

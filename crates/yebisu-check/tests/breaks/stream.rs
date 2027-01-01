@@ -201,7 +201,11 @@ pub fn tables() -> Vec<Table> {
                     Pass,
                     start().holds("up", 40).types("k"),
                 ),
-                ("not repeated", Fail, start().holds("up", 0).types("k")),
+                (
+                    "let go before the first repeat",
+                    Pass,
+                    start().holds("up", 0).types("k"),
+                ),
                 (
                     "still held",
                     Pending,

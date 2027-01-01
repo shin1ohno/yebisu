@@ -124,6 +124,8 @@ impl Link {
                 let inbox = self.inbox.clone();
                 let drained = self.drained.clone();
                 let notification_active = self.notification_active.clone();
+                #[cfg(any(test, feature = "device-check"))]
+                let heard = self.generation;
                 match std::thread::Builder::new()
                     .name("yebisu-events".into())
                     .spawn(move || {
@@ -137,6 +139,8 @@ impl Link {
                             if let Ok(mut live) = inbox.lock() {
                                 live.apply(event);
                             }
+                            #[cfg(any(test, feature = "device-check"))]
+                            crate::device_check::recorder::core::heard(heard, 1);
                         }
                         drained.store(true, Ordering::Release);
                         notification_active.store(false, Ordering::Release);

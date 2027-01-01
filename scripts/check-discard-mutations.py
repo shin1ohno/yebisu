@@ -40,7 +40,7 @@ MUTATIONS = [
      ".navigating.is_some() && false",
      "sh1_156_response_before_projection_keeps_real_key_adapter_fenced"),
     ("repeat-selection", "terminal_controls.rs",
-     "if event.is_held && self.handoff.blocks_input() {",
+     "if event.is_held && (self.handoff.blocks_input() || self.pressed_elsewhere(event)) {",
      "self.handoff.resume_typing(); if false {",
      "sh1_156_selection_new_press_resumes_without_discarded_commit"),
     ("clean-detach", "terminal_input.rs", "self.cancelled = cancelled;",

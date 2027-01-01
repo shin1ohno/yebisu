@@ -674,7 +674,7 @@ fn a_withheld_text_decides_nothing() {
         let tape = start().types("a").add(Event::Opened {
             to: Opening::Browser,
             address: Some(address.into()),
-            accepted: true,
+            accepted: None,
         });
         tape.wait(SETTLE + 1)
     };
