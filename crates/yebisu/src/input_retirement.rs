@@ -192,6 +192,15 @@ impl Smoke {
         accepted
     }
 
+    /// UIKit's own field (search, rename) closed and gave the text view first
+    /// responder back: what an acknowledged retirement ends ends here too.
+    /// With the host away none else comes, and the palette waited for it.
+    pub(crate) fn release_after_native_field(&mut self, revision: u64) {
+        if self.terminal.input.release_after_native_search(revision) {
+            self.retirement.reason = None;
+        }
+    }
+
     /// Historical controlled boundary used only by host adapter fixtures.
     /// Production uses the SDK's full origins and two-stage completion.
     #[cfg(test)]

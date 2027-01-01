@@ -9,6 +9,8 @@ use rig::{Peer, Received, Rig};
 use sheprd_commands::Command;
 use std::time::{Duration, Instant};
 
+#[path = "availability_tests/covers.rs"]
+mod covers;
 #[path = "availability_tests/herdr2_rows.rs"]
 mod herdr2_rows;
 #[path = "availability_tests/rig.rs"]
@@ -227,20 +229,25 @@ fn legacy_availability_follows_request_target_and_host_state() {
 /// which has to give the terminal its focus back.
 #[track_caller]
 fn toggle_the_sidebar_every_way(rig: &mut Rig, case: &str) {
-    for way in ["key", "palette", "menu"] {
-        let before = rig.sidebar();
-        match way {
-            "key" => rig.press_shortcut("toggle_sidebar"),
-            "menu" => rig.choose_in_menu("toggle_sidebar"),
-            _ => {
-                rig.open_palette(case);
-                rig.find_row("toggle_sidebar");
-                rig.press_keys("enter");
-                rig.assert_palette(false, case);
-            }
-        }
-        assert_eq!(rig.sidebar(), before.other(), "{case}: by {way}");
+    for way in ["its key", "the palette", "the menu"] {
+        toggle_the_sidebar_by(rig, way, case);
     }
+}
+
+#[track_caller]
+fn toggle_the_sidebar_by(rig: &mut Rig, way: &str, case: &str) {
+    let before = rig.sidebar();
+    match way {
+        "its key" => rig.press_shortcut("toggle_sidebar"),
+        "the menu" => rig.choose_in_menu("toggle_sidebar"),
+        _ => {
+            rig.open_palette(case);
+            rig.find_row("toggle_sidebar");
+            rig.press_keys("enter");
+            rig.assert_palette(false, case);
+        }
+    }
+    assert_eq!(rig.sidebar(), before.other(), "{case}: by {way}");
 }
 
 /// The palette from the painted … menu and by its key, each with a field that
@@ -248,22 +255,27 @@ fn toggle_the_sidebar_every_way(rig: &mut Rig, case: &str) {
 #[track_caller]
 fn open_the_palette_every_way(rig: &mut Rig, case: &str) {
     for way in ["the … menu", "its key"] {
-        let case = format!("{case}: from {way}");
-        if way == "its key" {
-            rig.press_keys("cmd-shift-p");
-        } else {
-            rig.click_on("shell-more");
-            rig.click_on("shell-overflow-item-Command palette");
-        }
-        rig.assert_palette(true, &case);
-        rig.cx.simulate_input("query");
-        rig.cx.run_until_parked();
-        rig.cx.update(|window, cx| {
-            let state = rig.view.read(cx).palette_qa(window);
-            assert_eq!(state["query"], "query", "{case}: {state}");
-        });
-        rig.close_palette();
+        open_the_palette_from(rig, way, case);
     }
+}
+
+#[track_caller]
+fn open_the_palette_from(rig: &mut Rig, way: &str, case: &str) {
+    let case = format!("{case}: from {way}");
+    if way == "the … menu" {
+        rig.click_on("shell-more");
+        rig.click_on("shell-overflow-item-Command palette");
+    } else {
+        rig.press_keys("cmd-shift-p");
+    }
+    rig.assert_palette(true, &case);
+    rig.cx.simulate_input("query");
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| {
+        let state = rig.view.read(cx).palette_qa(window);
+        assert_eq!(state["query"], "query", "{case}: {state}");
+    });
+    rig.close_palette();
 }
 
 /// Runs `act` while the host leaves one request unanswered. False when that

@@ -273,6 +273,8 @@ fn connect_mode(
     replies: Replies,
 ) -> crate::Result<(Client, Receiver<ClientMessage>)> {
     let (local, mut server) = Stream::pair()?;
+    #[cfg(test)]
+    let peer = crate::mock_peer::test_end::close_at_test_end(&server);
     let (receipts, receiver) = sync_channel(64);
     let watched = server.try_clone()?;
     let watcher = idle.clone();
@@ -282,6 +284,8 @@ fn connect_mode(
     std::thread::Builder::new()
         .name("yebisu-p13-peer".into())
         .spawn(move || {
+            #[cfg(test)]
+            let _peer = peer;
             let mut serve = || -> Result<(), Box<dyn std::error::Error>> {
                 #[cfg(all(target_os = "ios", target_abi = "sim"))]
                 if let Some(home) = std::env::var_os("HOME") {

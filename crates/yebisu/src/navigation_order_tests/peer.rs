@@ -443,7 +443,8 @@ impl Bench<'_> {
     pub fn key_down(&mut self, key: &'static str, is_held: bool) -> bool {
         let keystroke = Keystroke::parse(key).unwrap_or_else(|e| panic!("{key}: {e}"));
         let event = PlatformInput::KeyDown(KeyDownEvent {
-            keystroke,
+            // With the character it types, as UIKit reports it.
+            keystroke: keystroke.with_simulated_ime(),
             is_held,
             prefer_character_input: false,
         });

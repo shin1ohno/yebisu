@@ -10,7 +10,7 @@ use crate::{
     shell::single_pane::Mailbox,
 };
 use gpui::{
-    Bounds, Entity, KeyUpEvent, Keystroke, Modifiers, Pixels, Point, TestAppContext,
+    Bounds, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, Point, TestAppContext,
     VisualTestContext, Window, px, size,
 };
 use serde_json::Value;
@@ -50,12 +50,16 @@ impl Sidebar {
     }
 }
 
+type CloseNative = Box<dyn FnOnce(&mut VisualTestContext)>;
+
 pub(crate) struct Rig<'a> {
     pub(crate) view: Entity<Smoke>,
     pub(crate) cx: &'a mut VisualTestContext,
     pub(crate) peer: Peer,
     /// The Herdr 2 requests and inputs already read.
     read: (usize, usize),
+    /// Closes the native field that is open, as UIKit does.
+    pub(crate) native: Option<CloseNative>,
 }
 
 /// How long a state may take on a busy machine; a wait ends with the state.
@@ -156,6 +160,7 @@ impl<'a> Rig<'a> {
             cx,
             peer,
             read: (0, 0),
+            native: None,
         };
         rig.cx.update(|window, cx| {
             rig.view
@@ -229,6 +234,32 @@ impl<'a> Rig<'a> {
         });
         self.cx.simulate_event(KeyUpEvent { keystroke: key });
         self.cx.run_until_parked();
+    }
+
+    /// One KeyDown of a key that stays down, as UIKit repeats it when `is_held`.
+    pub(crate) fn key_down(&mut self, key: &'static str, is_held: bool) {
+        let keystroke = Keystroke::parse(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+        self.cx.simulate_event(KeyDownEvent {
+            keystroke,
+            is_held,
+            prefer_character_input: false,
+        });
+        self.cx.run_until_parked();
+    }
+
+    pub(crate) fn key_up(&mut self, key: &'static str) {
+        let keystroke = Keystroke::parse(key).unwrap_or_else(|e| panic!("{key}: {e}"));
+        self.cx.simulate_event(KeyUpEvent { keystroke });
+        self.cx.run_until_parked();
+    }
+
+    #[track_caller]
+    pub(crate) fn close_native(&mut self) {
+        let Some(close) = self.native.take() else {
+            panic!("no native field is open")
+        };
+        close(self.cx);
+        self.draw();
     }
 
     #[track_caller]
@@ -420,6 +451,29 @@ impl<'a> Rig<'a> {
         self.pump("the lost host reaches the view", link_ended);
     }
 
+    /// The host is back, and the app dials it as its redial does.
+    #[track_caller]
+    pub(crate) fn reconnect(&mut self) {
+        let fail = |error: crate::Error| -> ! { panic!("peer: {error}") };
+        self.view.update(self.cx, |this, cx| {
+            self.peer = if this.terminal.core_mode {
+                let (host, probe) = (Host::default(), Probe::default());
+                let dialed = host.with_paste(false, probe.clone());
+                let (backend, _) = dialed.unwrap_or_else(|e| fail(e));
+                this.terminal.core_test_backend = Some(backend);
+                self.read = (0, 0);
+                Peer::Herdr2(host, probe)
+            } else {
+                let dialed = mock_peer::connect_recorded(1);
+                let (client, received) = dialed.unwrap_or_else(|e| fail(e));
+                this.terminal.test_client = Some(client);
+                Peer::Herdr1(received)
+            };
+            this.start_host_connection("rig".into(), cx);
+        });
+        self.ready();
+    }
+
     /// The app's own redial one second after the loss, and a dial that hangs
     /// until the returned value ends it. The redial's clock is stopped again
     /// afterwards, so no second dial starts by itself.
@@ -543,7 +597,7 @@ impl Dial {
 /// UIKit's answer to the app's request to retire the old text client. The host
 /// build has no UIKit, so the answer comes here, and only when the app would
 /// ask (`submit_text_retirement`): the owner has the focus and there is
-/// something to retire for.
+/// something to retire for. Find asks for its own field (find/retirement.rs).
 fn uikit_answers(this: &mut Smoke, window: &Window) {
     let palette = this.local_palette_retirement().is_some();
     if this.terminal.input.requires_gesture()
@@ -551,6 +605,11 @@ fn uikit_answers(this: &mut Smoke, window: &Window) {
         && let Some(ticket) = this.begin_text_retirement(40)
     {
         assert!(this.complete_text_retirement(&ticket, 40, 41));
+    }
+    if this.terminal_focus.is_focused(window)
+        && let Some(ticket) = this.begin_find_retirement(40)
+    {
+        assert!(this.complete_find_retirement(&ticket, 40, 41, window));
     }
 }
 
@@ -574,11 +633,12 @@ fn link_ended(this: &mut Smoke) -> bool {
     link_ended_now(this)
 }
 
-/// A text as it is; any other press or paste so that it cannot be missed.
+/// A text as it is; any other press, repeat or paste so that it cannot be
+/// missed.
 fn typed(event: &ClientPaneInputEvent) -> String {
     match event {
         ClientPaneInputEvent::TextCommit(text) => text.clone(),
-        ClientPaneInputEvent::Key { kind, .. } if *kind != ClientKeyKind::Press => String::new(),
+        ClientPaneInputEvent::Key { kind, .. } if *kind == ClientKeyKind::Release => String::new(),
         other => format!("<{other:?}>"),
     }
 }

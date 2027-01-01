@@ -88,6 +88,8 @@ mod text_gate;
 mod text_scale;
 
 #[cfg(any(target_os = "ios", test))]
+mod held_press;
+#[cfg(any(target_os = "ios", test))]
 mod input_geometry;
 #[cfg(any(target_os = "ios", test))]
 mod input_indicator;

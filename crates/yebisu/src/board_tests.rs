@@ -430,6 +430,36 @@ fn api_error_releases_barrier_and_is_visible() {
     assert!(terminal.live.status.contains("missing target"));
 }
 
+/// A host that started again counts its revisions anew, so nothing of its boot
+/// may end a move of the old one.
+#[test]
+fn a_snapshot_of_another_boot_ends_no_move() {
+    let mut state = live();
+    let moved = |boot: &str, pane: &str| {
+        let mut moved = snapshot(&live())
+            .cloned()
+            .unwrap_or_else(|| panic!("snapshot"));
+        (moved.boot_id, moved.revision) = (boot.into(), 9);
+        moved.focused_pane_id = Some(pane.into());
+        ClientEvent::Snapshot(Arc::new(moved))
+    };
+    state.begin_navigation(Some(Navigation {
+        boot: "boot-v1".into(),
+        revision: 7,
+        target: Target::Agent("w1:p2".into()),
+        request: "move".into(),
+    }));
+    state.apply(moved("boot-v2", "w1:p2"));
+    state.apply(moved("boot-v2", "w1:p3"));
+    state.apply(ClientEvent::Response {
+        request_id: "move".into(),
+        response: serde_json::json!({"result":{}}),
+    });
+    assert_eq!(state.observed_navigation, None);
+    state.apply(moved("boot-v1", "w1:p3"));
+    assert_eq!(state.observed_navigation, Some(("move".into(), 9)));
+}
+
 #[test]
 fn successful_move_then_other_focus_before_single_poll_releases_input() {
     let link = crate::link::Link::default();
