@@ -65,11 +65,24 @@ pub(super) struct Panes {
     /// Lines with panes that moved, and when each was seen last.
     proven: Vec<(Part, Moment)>,
     seen: Vec<Sides>,
+    /// When the screen was read last.
+    read: Moment,
 }
 
 impl Panes {
-    /// The screen in reading order. Most screens are one pane.
-    pub fn read(&mut self, grid: &Grid<Cell>, prints: &Prints, now: Moment) -> Vec<Pane> {
+    /// The screen in reading order. Most screens are one pane. What was read before
+    /// stood until `looked`.
+    pub fn read(
+        &mut self,
+        grid: &Grid<Cell>,
+        prints: &Prints,
+        looked: Moment,
+        now: Moment,
+    ) -> Vec<Pane> {
+        let before = std::mem::replace(&mut self.read, now);
+        for (_, seen) in self.proven.iter_mut().filter(|(_, seen)| *seen == before) {
+            *seen = looked.max(before);
+        }
         let whole = Part {
             rows: 0..grid.screen_lines(),
             cols: 0..grid.columns(),

@@ -4,7 +4,9 @@ use super::{Extractor, Line};
 use crate::{
     model::{Entry, Event, Moment, TerminalUid},
     normal::fold,
+    screen::Screen,
 };
+use std::collections::HashMap;
 
 /// When a program begins.
 pub const START: u64 = 1_000_000;
@@ -17,6 +19,8 @@ pub struct Play {
     pub seq: u64,
     /// What is shown is skimmed only.
     pub skims: bool,
+    /// Everything that was shown.
+    pub entries: Vec<Entry>,
 }
 
 impl Play {
@@ -27,6 +31,7 @@ impl Play {
             now: START,
             seq: 0,
             skims: false,
+            entries: Vec::new(),
         };
         play.event(Event::Size { cols, rows }, 0);
         play
@@ -38,6 +43,7 @@ impl Play {
             seq: self.seq,
             event,
         };
+        self.entries.push(entry.clone());
         self.seq += 1;
         self.now += stood;
         if self.skims {
@@ -95,6 +101,21 @@ impl Play {
     /// Whether a phrase is found, typed on one line.
     pub fn finds(&mut self, typed: &str) -> bool {
         self.book().contains(&folded(typed))
+    }
+
+    /// Lines that are not on the screen which their place opens.
+    pub fn hidden(&mut self) -> Vec<(u64, String)> {
+        let entries = std::mem::take(&mut self.entries);
+        let (mut screen, mut shown) = (Screen::new(80, 24), HashMap::new());
+        for entry in &entries {
+            screen.apply(&entry.event);
+            shown.insert(entry.seq, folded(&screen.text().concat()));
+        }
+        let lines = self.end().iter();
+        lines
+            .filter(|line| !shown[&line.place.seq].contains(&folded(&line.text)))
+            .map(|line| (line.place.seq, line.text.clone()))
+            .collect()
     }
 
     /// From when to when each line with these words was on the screen.

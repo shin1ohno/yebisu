@@ -162,6 +162,17 @@ impl Chains {
         }
     }
 
+    /// A row that came and went where it was written stands now: that is where it
+    /// can be seen. No if it has left already.
+    pub fn moves(&mut self, link: Link, place: Place, until: Moment) -> bool {
+        let chain = self.chain(link.chain);
+        let item = chain.and_then(|chain| chain.items.get_mut(link.item as usize));
+        item.is_some_and(|item| {
+            (item.place, item.until) = (place, until.max(place.at));
+            true
+        })
+    }
+
     /// Whether a chain is done waiting.
     pub fn due(&self, now: Moment) -> bool {
         self.open.len() > CHAINS || self.open.iter().any(|chain| chain.due(now))

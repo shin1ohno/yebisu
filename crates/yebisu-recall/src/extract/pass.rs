@@ -1,12 +1,15 @@
 //! Rows caught in the moment before the screen loses them.
 
-use super::row::{Prints, Row};
+use super::{
+    row::{Prints, Row},
+    sheet::Shown,
+};
 use crate::{
     model::Place,
     tap::{Observer, Op},
 };
 use alacritty_terminal::{grid::Grid, index::Line, term::cell::Cell};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 /// Rows and bytes of text caught between two looks. A piece of output that
 /// ends a long update can scroll tens of thousands of rows; more than this is
@@ -17,9 +20,26 @@ pub(super) const MAX_BYTES: usize = 16 << 20;
 pub(super) const MAX_LOST: usize = 4096;
 
 /// A row that left the screen, and the last known moment it was there.
+#[derive(Clone)]
 pub(super) struct Passed {
     pub row: Row,
     pub place: Place,
+    /// It came and went with the bytes of that place, whose screen is without it.
+    pub flashed: bool,
+}
+
+impl Passed {
+    fn came_and_went(&mut self, during: Place) {
+        (self.place, self.flashed) = (during, true);
+    }
+
+    pub fn shown(self) -> Shown {
+        Shown {
+            until: Some(self.place.at),
+            flashed: self.flashed,
+            ..Shown::new(Arc::new(self.row), self.place, self.place.at)
+        }
+    }
 }
 
 /// What happened to a screen between two looks at it.
@@ -41,6 +61,10 @@ pub(super) struct Passing {
     pub during: Place,
     /// Rows from the top that were finished before these bytes.
     pub finished: usize,
+    /// The row with the cursor before these bytes: they may go on with it.
+    pub open: Option<u64>,
+    /// A look saw the state before the bytes.
+    pub seen: bool,
     bytes: usize,
 }
 
@@ -55,6 +79,8 @@ impl Passing {
             before: start,
             during: start,
             finished: 0,
+            open: None,
+            seen: false,
             bytes: 0,
         }
     }
@@ -85,12 +111,18 @@ impl Passing {
         self.finished = self.finished.min(first);
     }
 
+    /// Whether this is the row with the cursor as it was before the bytes.
+    fn is_open(&mut self, row: &Row) -> bool {
+        self.open.take_if(|open| *open == row.print).is_some()
+    }
+
     fn read(&mut self, line: i32, grid: &Grid<Cell>) -> Option<Passed> {
         let row = Row::read(&grid[Line(line)][..], &self.prints);
         self.bytes += row.text.len() + row.folded.len();
         (self.bytes <= MAX_BYTES).then_some(Passed {
             row,
             place: self.before,
+            flashed: false,
         })
     }
 
@@ -105,9 +137,12 @@ impl Passing {
             let Some(mut passed) = self.read(line, grid) else {
                 break;
             };
-            // It came and went with these bytes.
-            if usize::try_from(line).is_ok_and(|line| line >= finished) {
-                passed.place = self.during;
+            let is_new = usize::try_from(line).is_ok_and(|line| line >= finished);
+            if is_new && !self.is_open(&passed.row) {
+                passed.came_and_went(self.during);
+            } else if self.seen {
+                // The look that saw it answers for it.
+                passed.row = Row::default();
             }
             group.push(passed);
         }
@@ -128,8 +163,8 @@ impl Observer for Passing {
                     let Some(mut passed) = self.read(line, grid) else {
                         return;
                     };
-                    if self.finished == 0 {
-                        passed.place = self.during;
+                    if self.finished == 0 && !self.is_open(&passed.row) {
+                        passed.came_and_went(self.during);
                     }
                     self.passed.push(passed);
                     self.finished = self.finished.saturating_sub(1);

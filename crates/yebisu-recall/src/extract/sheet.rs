@@ -50,6 +50,8 @@ pub(super) struct Shown {
     pub grew: Option<Link>,
     /// Where the row was written that stood above this one before it left.
     pub follows: Option<Link>,
+    /// It came and went between two looks, and its place does not show it.
+    pub flashed: bool,
 }
 
 impl Default for Shown {
@@ -83,6 +85,7 @@ impl Shown {
             growing: false,
             grew: None,
             follows: None,
+            flashed: false,
         }
     }
 

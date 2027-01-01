@@ -33,6 +33,7 @@ mod stand;
 
 use crate::{
     model::{Entry, Event, Moment, PaintReason, Place, TerminalUid},
+    normal::fold,
     tap::Tap,
 };
 use alacritty_terminal::{index, term::cell::Cell};
@@ -41,7 +42,7 @@ use credit::Credit;
 use news::{Look, News};
 use panes::Panes;
 use pass::Passing;
-use past::Past;
+use past::{Found, Past, Seen, Words};
 use row::{Prints, Row};
 use sheet::{Around, Joined, Pairs, Shown, goes_on};
 use stand::Stand;
@@ -72,6 +73,10 @@ const REDRAW_MS: u64 = 1_000;
 const QUIET_MS: u64 = 200;
 /// A real terminal shows an update that the program never ends after this.
 const SYNC_MS: u64 = 150;
+/// What stands between two panes.
+const BORDERS: [char; 3] = ['\u{2502}', '\u{2503}', '\u{2551}'];
+/// Rows of one wrapped text that are looked for together.
+const PARAGRAPH: usize = 64;
 /// Bytes applied before passed rows are looked at, and rows that call for it.
 const PIECE: usize = 4096;
 const CROWD: usize = 512;
@@ -175,9 +180,6 @@ impl Extractor {
         match &entry.event {
             Event::Output(bytes) => {
                 self.apply(bytes, place, sink);
-                if self.painted.is_some() && self.dirty {
-                    self.look(entry.at);
-                }
             }
             // A keyframe repeats what the entries before it drew.
             Event::Paint {
@@ -189,10 +191,9 @@ impl Extractor {
                 self.tap.restart();
                 self.painted = Some(entry.at);
                 self.apply(bytes, place, sink);
-                if self.dirty {
-                    self.look(entry.at);
-                }
             }
+            // Each segment repeats it.
+            Event::Size { cols, rows } if self.drawn && self.is_size(*cols, *rows) => {}
             Event::Size { cols, rows } => {
                 self.begin(place);
                 self.tap.resize(*cols, *rows);
@@ -208,6 +209,10 @@ impl Extractor {
             _ => {}
         }
         self.leave(entry.at, false, sink);
+    }
+
+    fn is_size(&self, cols: u16, rows: u16) -> bool {
+        (self.tap.cols(), self.tap.rows()) == (usize::from(cols), usize::from(rows))
     }
 
     /// Takes an entry from long before the first one whose lines are wanted. In a
@@ -234,6 +239,7 @@ impl Extractor {
             seq: entry.seq,
         };
         self.next = entry.seq.saturating_add(1);
+        self.painted = self.painted.filter(|painted| *painted == entry.at);
         self.begin(self.last);
         self.tap.feed(bytes);
         // Rows that left are not wanted.
@@ -278,12 +284,22 @@ impl Extractor {
 
     /// Prepares for bytes that belong to `place`.
     fn begin(&mut self, place: Place) {
-        let cursor = self.tap.grid().cursor.point.line.0;
+        let grid = self.tap.grid();
+        let cursor = grid.cursor.point.line;
+        // What an update that is held back brought so far was on no screen.
+        let (finished, open) = match self.tap.sync_pending() {
+            true => (0, None),
+            false => (
+                usize::try_from(cursor.0).unwrap_or(0),
+                Some(self.prints.of(&grid[cursor][..])),
+            ),
+        };
         let before = self.last;
         let passing = self.tap.observer_mut();
         passing.before = before;
         passing.during = place;
-        passing.finished = usize::try_from(cursor).unwrap_or(0);
+        passing.seen = !self.dirty;
+        (passing.finished, passing.open) = (finished, open);
     }
 
     fn apply(&mut self, bytes: &[u8], place: Place, sink: &mut impl FnMut(Line)) {
@@ -314,7 +330,9 @@ impl Extractor {
             self.dirty = true;
         }
         let stood = now.since(self.last.at);
-        if self.dirty && (all || stood >= DRAWN_MS || now.since(self.looked) >= BUSY_MS) {
+        // What came at one moment in several pieces is one state.
+        let busy = stood > 0 && now.since(self.looked) >= BUSY_MS;
+        if self.dirty && (all || stood >= DRAWN_MS || busy) {
             self.look(now);
         } else if !self.dirty {
             self.looked = self.looked.max(now);
@@ -335,7 +353,7 @@ impl Extractor {
     fn look(&mut self, now: Moment) {
         self.dirty = false;
         let mut panes = std::mem::take(&mut self.panes);
-        let lines = read(&self.tap, &mut panes, &self.prints, now);
+        let lines = read(&self.tap, &mut panes, &self.prints, self.looked, now);
         self.panes = panes;
         let rows = lines.len();
         let prints: Vec<u64> = lines.iter().map(|(line, _)| self.prints.of(line)).collect();
@@ -384,9 +402,7 @@ impl Extractor {
         let passing = self.tap.observer_mut();
         for (at, passed) in (kept..).zip(passing.passed.drain(..)) {
             if pairs.old_of[at].is_none() {
-                let place = passed.place;
-                new[at] = Shown::new(Arc::new(passed.row), place, place.at);
-                new[at].until = Some(place.at);
+                new[at] = passed.shown();
             }
         }
         for (at, spare) in (top..).zip(spares) {
@@ -411,6 +427,7 @@ impl Extractor {
             now,
             alternate: self.tap.alternate(),
             redraw,
+            painted: self.painted.is_some(),
             clears: &clears,
             scrolled: self.scrolled,
         };
@@ -436,7 +453,7 @@ impl Extractor {
             if self.redraw.is_none() || top - at > ALOFT {
                 self.write(new, at, None, now);
             } else {
-                self.recognise(new, at);
+                self.recognise(new, at, None);
             }
         }
         let done = (1..top).take_while(|at| new[*at].is_done()).count();
@@ -520,8 +537,12 @@ impl Extractor {
             if !read && !ends(GLIMPSE_MS) {
                 continue;
             }
-            if row.news || !joined.covers(&words, |words| self.past.find(words, None).is_some()) {
-                if !read && !self.glimpses.spend(self.shape(&row.row), now) {
+            let known = |words: Words<'_>| {
+                let found = self.past.find(words, None);
+                found.is_some_and(|found| !read || !found.flashed)
+            };
+            if row.news || !joined.covers(&words, known) {
+                if !read && !self.glimpses.spend(self.shape(&row.row.folded), now) {
                     continue;
                 }
                 gone.push((at, heir.is_some() && !grew && row.changes > 0));
@@ -578,7 +599,7 @@ impl Extractor {
             return;
         }
         // Together with the row above it, as long as that is known.
-        self.recognise(old, next);
+        self.recognise(old, next, Some(self.looked));
         if !old[next].is_done() {
             self.write_row(old, next, self.looked, now);
         }
@@ -603,19 +624,25 @@ impl Extractor {
         let mut shapes: Vec<u64> = old
             .iter()
             .chain(new)
-            .map(|shown| self.shape(&shown.row))
+            .map(|shown| self.shape(&shown.row.folded))
             .collect();
         shapes.sort_unstable();
+        let is_known = |shape: u64| shapes.binary_search(&shape).is_ok();
         for group in lost {
             let mut group: Vec<Shown> = std::iter::once(Shown::default())
-                .chain(group.iter().map(|passed| {
-                    let row = Arc::new(passed.row.clone());
-                    Shown::new(row, passed.place, passed.place.at)
-                }))
+                .chain(group.iter().cloned().map(pass::Passed::shown))
                 .collect();
             for at in 1..group.len() {
                 let row = &group[at].row;
-                if row.is_blank() || shapes.binary_search(&self.shape(row)).is_ok() {
+                // A look may have read what stands side by side one after the other.
+                let mut parts = row.text.split(BORDERS);
+                if row.is_blank()
+                    || is_known(self.shape(&row.folded))
+                    || parts.all(|part| {
+                        let part = folded(part);
+                        part.is_empty() || is_known(self.shape(&part))
+                    })
+                {
                     continue;
                 }
                 let words = Around::new(&group, at, false);
@@ -628,13 +655,9 @@ impl Extractor {
     }
 
     /// A row's words without its numbers.
-    fn shape(&self, row: &Row) -> u64 {
-        let shape: Vec<u8> = row
-            .folded
-            .bytes()
-            .filter(|byte| !byte.is_ascii_digit())
-            .collect();
-        self.prints.bytes(&shape)
+    fn shape(&self, folded: &str) -> u64 {
+        let words = folded.bytes().filter(|byte| !byte.is_ascii_digit());
+        self.prints.bytes(&words.collect::<Vec<u8>>())
     }
 
     /// Writes rows that have stood still on the screen, whole paragraphs at once.
@@ -669,21 +692,60 @@ impl Extractor {
         self.shown = shown;
     }
 
-    /// Marks a row as written if it says again what was written before.
-    fn recognise(&self, rows: &mut [Shown], at: usize) {
+    /// Marks a row as written if it says again what was written before. A row that
+    /// stands, until the moment `stood`, does so only if the place where it was
+    /// written shows it, or can be changed: then that is where it came first.
+    fn recognise(&mut self, rows: &mut [Shown], at: usize, stood: Option<Moment>) {
         let shown = &rows[at];
-        if shown.is_done() || shown.news {
+        let (born, news) = (shown.born, shown.news);
+        if shown.is_done() || (news && stood.is_none()) {
             return;
         }
+        let Some(found) = self.find(rows, at) else {
+            return;
+        };
+        match stood.filter(|_| found.flashed) {
+            Some(until) => {
+                let moves = |link| self.chains.moves(link, born, until);
+                if !found.link.is_some_and(moves) {
+                    return;
+                }
+                self.past.stands(found);
+            }
+            None if news => return,
+            None => {}
+        }
+        let shown = &mut rows[at];
+        shown.written = true;
+        shown.found = Some(found);
+        shown.link = found.link;
+    }
+
+    /// Finds a row in the written text.
+    fn find(&self, rows: &[Shown], at: usize) -> Option<Found> {
         let after = rows[at - 1].found.filter(|_| goes_on(rows, at - 1));
         let below = rows.get(at + 1).is_some_and(|below| below.written);
         let around = Around::new(rows, at, below);
-        if let Some(found) = self.past.find(around.words(), after) {
-            let shown = &mut rows[at];
-            shown.written = true;
-            shown.found = Some(found);
-            shown.link = found.link;
-        }
+        let found = self.past.find(around.words(), after);
+        // The rows above were found where something else follows them, such as what
+        // stood beside them. All of them together may stand elsewhere.
+        found.or_else(|| {
+            after?;
+            let above = (1..at).rev().take(PARAGRAPH);
+            let first = above.take_while(|above| goes_on(rows, *above)).last()?;
+            let text = rows[first..=at].iter().map(|shown| &*shown.row.folded);
+            let text: String = text.collect();
+            let words = Words {
+                before: "",
+                row: &text,
+                ..around.words()
+            };
+            let found = self.past.find(words, None)?;
+            Some(Found {
+                link: None,
+                ..found
+            })
+        })
     }
 
     /// Writes a row unless it is blank, written, or a redraw. `until` is the
@@ -701,7 +763,7 @@ impl Extractor {
                 rows[at].link = link;
             }
         }
-        self.recognise(rows, at);
+        self.recognise(rows, at, until);
         if !rows[at].is_done() {
             self.write_row(rows, at, until.unwrap_or(self.looked), now);
         }
@@ -735,14 +797,19 @@ impl Extractor {
                 let above = self
                     .chains
                     .push(chain, rows[at - 1].item(until), false, now);
-                self.past.add(&rows[at - 1].row, above, None, until, true);
+                self.past
+                    .add(&rows[at - 1].row, above, None, until, Seen::Copied);
                 (self.chains.push(chain, item, true, now), Some(above))
             } else {
                 (self.chains.push(chain, item, false, now), None)
             }
         };
         let above = joined.map(|link| (link, rows[at - 1].row.folded.as_str()));
-        self.past.add(&rows[at].row, link, above, until, false);
+        let seen = match rows[at].flashed {
+            true => Seen::Flashed,
+            false => Seen::Stood,
+        };
+        self.past.add(&rows[at].row, link, above, until, seen);
         rows[at].written = true;
         rows[at].link = Some(link);
         if rows.get(at + 1).is_some_and(|below| below.written) && goes_on(rows, at) {
@@ -760,7 +827,8 @@ impl Extractor {
             .chains
             .push_after(above, rows[at].item(until), true, now);
         let words = Some((above, rows[at - 1].row.folded.as_str()));
-        self.past.add(&rows[at].row, link, words, until, true);
+        self.past
+            .add(&rows[at].row, link, words, until, Seen::Copied);
         rows[at].written = true;
         rows[at].link = Some(link);
     }
@@ -784,8 +852,11 @@ impl Extractor {
             let words = above
                 .as_ref()
                 .map(|(link, row)| (*link, row.folded.as_str()));
-            let copy = !run.contains(&at);
-            self.past.add(&shown.row, link, words, self.looked, copy);
+            let how = match run.contains(&at) {
+                true => Seen::Stood,
+                false => Seen::Copied,
+            };
+            self.past.add(&shown.row, link, words, self.looked, how);
             above = Some((link, shown.row.clone()));
         }
         for shown in &mut rows[run] {
@@ -794,11 +865,18 @@ impl Extractor {
     }
 }
 
+fn folded(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    fold(text, &mut folded);
+    folded
+}
+
 /// The screen's rows in reading order, and whether each is a spare.
 fn read<'a>(
     tap: &'a Tap<Passing>,
     panes: &mut Panes,
     prints: &Prints,
+    looked: Moment,
     now: Moment,
 ) -> Vec<(&'a [Cell], bool)> {
     let grid = tap.grid();
@@ -808,7 +886,7 @@ fn read<'a>(
         return (0..tap.rows()).map(|at| (cells(at), false)).collect();
     }
     let mut lines: Vec<(&[Cell], bool)> = Vec::with_capacity(tap.rows());
-    for pane in panes.read(grid, prints, now) {
+    for pane in panes.read(grid, prints, looked, now) {
         // A blank row keeps the panes apart.
         if !lines.is_empty() {
             lines.push((&[], false));
@@ -833,6 +911,10 @@ mod tables_tests;
 #[cfg(test)]
 #[path = "extract/again_tests.rs"]
 mod again_tests;
+
+#[cfg(test)]
+#[path = "extract/places_tests.rs"]
+mod places_tests;
 
 #[cfg(test)]
 #[path = "extract/bounds_tests.rs"]

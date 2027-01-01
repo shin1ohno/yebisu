@@ -124,6 +124,13 @@ pub enum Origin {
     CodexRecord,
 }
 
+impl Origin {
+    /// Whether it is of a terminal, whose screens replay, and not text alone.
+    pub fn replays(self) -> bool {
+        matches!(self, Self::Core | Self::Herdr1)
+    }
+}
+
 /// What is known about a terminal when recording starts, and again whenever
 /// it changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

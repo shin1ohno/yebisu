@@ -13,7 +13,7 @@ fn rows(tap: &mut Tap<Nothing>, rows: impl Iterator<Item = String>) {
 /// The columns at which each pane begins, and whether it is a spare.
 fn read(panes: &mut Panes, tap: &Tap<Nothing>, now: u64) -> Vec<(usize, bool)> {
     let prints = Prints(7);
-    let read = panes.read(tap.grid(), &prints, Moment(now));
+    let read = panes.read(tap.grid(), &prints, Moment(now), Moment(now));
     read.iter()
         .map(|pane| (pane.cols.start, pane.spare))
         .collect()

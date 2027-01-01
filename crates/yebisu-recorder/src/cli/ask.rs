@@ -68,7 +68,7 @@ pub fn search(words: &str, limit: usize, json: bool) -> Result<()> {
                 from: hit.found.start,
                 to: hit.found.end,
                 origin: hit.origin,
-                replays: search::replays(hit),
+                replays: found.replays(hit),
                 name,
             })?,
             false => print::hit(hit, name.unwrap_or_default()),
@@ -118,15 +118,20 @@ fn name(record: &Record) -> String {
     named.unwrap_or_else(|| format!("{}:{}", record.session, record.address))
 }
 
-/// False when nothing replays there.
+/// False when nothing is kept of that place. Where no screen is left, or there never
+/// was one, it is the text.
 pub fn screen(terminal: &str, at: Moment, seq: Option<u64>) -> Result<bool> {
     let reader = Reader::new(root()?);
     let uid = reader.find(terminal)?;
     let mut night = Night::open(reader, control::now())?;
-    let Some(rows) = night.screen_at(uid, at, seq)? else {
+    let rows = match night.screen_at(uid, at, seq)? {
+        Some(rows) => rows,
+        None => search::text_at(&Reader::new(root()?), uid, at, seq)?,
+    };
+    if rows.is_empty() {
         complain("the recording has no such place");
         return Ok(false);
-    };
+    }
     rows.iter().for_each(|row| say(row));
     Ok(true)
 }

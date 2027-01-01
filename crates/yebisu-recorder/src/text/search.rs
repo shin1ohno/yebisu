@@ -10,6 +10,7 @@ use crate::{
 };
 use std::{
     collections::HashMap,
+    ops::ControlFlow,
     sync::{
         Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU32, AtomicUsize, Ordering},
@@ -20,6 +21,7 @@ use yebisu_recall::{
     index::{Builder, Hit, Hunt, IndexFile, Limits, Query, Source},
     model::{Moment, Origin, TerminalUid},
     normal,
+    sync::FileName,
 };
 
 /// Unsealed blocks of index files that are kept during a search.
@@ -30,8 +32,8 @@ const THREADS: usize = 4;
 /// How often the search goes on for lines in the place of those that were there
 /// twice. A row is written two or three times at most.
 const PAGES: usize = 8;
-/// A session record says what its terminal showed at about the same time.
-const SAME: u64 = 10 * 60 * 1000;
+/// Rows of text that are shown of one place.
+const ROWS: usize = 10_000;
 
 type File = IndexFile<Box<dyn Source>>;
 
@@ -43,6 +45,16 @@ pub struct Found {
     pub more: (u64, bool),
     /// Files and terminals that do not read. There may be hits in them.
     pub unread: u32,
+    /// From when on each terminal has a replay. Its text is kept for longer.
+    replays: HashMap<TerminalUid, Moment>,
+}
+
+impl Found {
+    /// Whether the place of a hit opens as a screen, and not as text only.
+    pub fn replays(&self, hit: &Hit) -> bool {
+        let from = self.replays.get(&hit.rank.uid);
+        hit.origin.replays() && from.is_some_and(|from| *from <= hit.rank.at)
+    }
 }
 
 /// Looks for `words`, for at most `most` lines. `None` when nothing is left of
@@ -82,10 +94,10 @@ pub fn search(reader: &mut Reader, words: &str, most: usize, now: Moment) -> Res
     let listing = reader.listing()?;
     let mut lines = Lines::default();
     let mut limits = Limits::new(most);
-    let mut more = (0, true);
+    let (mut more, mut behind) = ((0, true), false);
     // What falls away makes room for others.
     for _ in 0..PAGES {
-        let hunt = hunt(&files, query, &limits);
+        let hunt = hunt(&files, query, &limits, behind);
         query = hunt.query().clone();
         more = hunt.more();
         for hit in hunt.hits() {
@@ -94,7 +106,10 @@ pub fn search(reader: &mut Reader, words: &str, most: usize, now: Moment) -> Res
                 lines.add(hit);
             }
         }
-        limits.below = hunt.hits().last().map(|hit| hit.rank);
+        if let Some(last) = hunt.hits().last() {
+            limits.below = Some(last.rank);
+            behind = !last.origin.replays();
+        }
         if lines.hits.len() >= most || hunt.hits().len() < most {
             break;
         }
@@ -102,11 +117,20 @@ pub fn search(reader: &mut Reader, words: &str, most: usize, now: Moment) -> Res
     let mut hits = lines.hits;
     let over = hits.len().saturating_sub(most);
     hits.truncate(most);
-    terminals_first(&mut hits);
+    let mut from = HashMap::new();
+    for file in listing.files() {
+        if let FileName::Segment { uid, .. } = file.name {
+            let first = from.entry(uid).or_insert(file.from);
+            *first = file.from.min(*first);
+        }
+    }
+    let known = terminals.iter().map(|one| one.uid);
+    let replays = known.map(|uid| (uid, from.get(&uid).copied().unwrap_or_default()));
     Ok(Some(Found {
         hits,
         more: (more.0 + over as u64, more.1),
         unread: unread.into_inner(),
+        replays: replays.collect(),
     }))
 }
 
@@ -185,9 +209,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn hunt(files: &[File], query: Query, limits: &Limits) -> Hunt {
+/// Terminals go before the session records that say the same: they open as they were.
+/// `behind` says whether the page before this one ended with a record.
+fn hunt(files: &[File], query: Query, limits: &Limits, behind: bool) -> Hunt {
     let extents = files.iter().zip(0..).map(|(file, id)| file.extent(id));
-    let hunt = Mutex::new(Hunt::new(query, extents, limits));
+    let hunt = Mutex::new(Hunt::new(query, extents, limits).terminals_first(behind));
     let ready = Condvar::new();
     let work = || {
         let mut now = lock(&hunt);
@@ -221,40 +247,33 @@ fn hunt(files: &[File], query: Query, limits: &Limits) -> Hunt {
     hunt.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether a hit opens as a replay.
-pub fn replays(hit: &Hit) -> bool {
-    matches!(hit.origin, Origin::Core | Origin::Herdr1)
-}
-
-/// A terminal goes before the session record that says the same: it shows more.
-fn terminals_first(hits: &mut Vec<Hit>) {
-    let mut sorted: Vec<Hit> = Vec::with_capacity(hits.len());
-    let mut left = std::mem::take(hits).into_iter().peekable();
-    // Records whose terminal may still come.
-    let mut waiting: Vec<Hit> = Vec::new();
-    while left.peek().is_some() || !waiting.is_empty() {
-        let next = left.next();
-        let is_near = |record: &Hit| {
-            next.as_ref().is_some_and(|next| {
-                next.rank.agrees == record.rank.agrees
-                    && next.rank.at.0.abs_diff(record.rank.at.0) <= SAME
-            })
-        };
-        let last = waiting.iter().position(is_near).unwrap_or(waiting.len());
-        sorted.extend(waiting.drain(..last));
-        match next {
-            Some(hit) if replays(&hit) => {
-                sorted.push(hit);
-                // Each terminal answers for one record.
-                if !waiting.is_empty() {
-                    sorted.push(waiting.remove(0));
-                }
-            }
-            Some(hit) => waiting.push(hit),
-            None => {}
+/// The text at a place of which no screen is left: of a session record, or of a
+/// terminal whose replay is over its days. Without a number, all of that moment.
+pub fn text_at(
+    reader: &Reader,
+    uid: TerminalUid,
+    at: Moment,
+    seq: Option<u64>,
+) -> Result<Vec<String>> {
+    let cache = cache(CACHE);
+    let mut found: Vec<String> = Vec::new();
+    for info in reader.texts()? {
+        let holds = info.covers.iter().any(|cover| cover.uid == uid);
+        if !holds || at < info.from || at > info.to {
+            continue;
         }
+        let (_, source) = reader.text(info.id)?.source(&cache)?;
+        File::open(Box::new(source))?.lines(uid, at, at, |line| {
+            if seq.is_none_or(|seq| seq == line.place.seq) && !found.contains(&line.text) {
+                found.push(line.text);
+            }
+            match found.len() < ROWS {
+                true => ControlFlow::Continue(()),
+                false => ControlFlow::Break(()),
+            }
+        })?;
     }
-    *hits = sorted;
+    Ok(found)
 }
 
 #[cfg(test)]

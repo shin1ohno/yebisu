@@ -121,6 +121,9 @@ pub struct Hunt {
     waits: Arc<()>,
     query: Query,
     limits: Limits,
+    /// What terminals showed goes before what session records say; if so, whether
+    /// the page before this one ended with a record.
+    terminals_first: Option<bool>,
     files: Vec<File>,
     waiting: Vec<Waiting>,
     /// Tasks that were given out, by number.
@@ -152,8 +155,9 @@ struct Count {
     lines: u64,
 }
 
-/// Whether signs agree, and the last moment: the best that can come of a task.
-type Best = (bool, Moment);
+/// Whether signs agree, whether it is of a terminal where those go first, and the
+/// last moment: the best that can come of a task.
+type Best = (bool, bool, Moment);
 
 /// Work that nobody does yet.
 #[derive(Debug, Clone)]
@@ -177,6 +181,9 @@ pub struct Task {
     number: u64,
     query: Query,
     wanted: Wanted,
+    /// It is of what goes first, and units of session records wait apart.
+    first: bool,
+    parts: bool,
     file: usize,
     id: u64,
     work: Work,
@@ -188,8 +195,10 @@ pub struct Done {
     number: u64,
     file: usize,
     agreeing: bool,
-    /// Units that may hold the phrase, and those that may have its signs too.
-    found: Option<(Vec<Candidate>, Vec<Candidate>)>,
+    first: bool,
+    /// Units that may hold the phrase, and those that may have its signs too: of
+    /// terminals, and of session records if those come behind.
+    found: Option<[(Vec<Candidate>, Vec<Candidate>); 2]>,
     pub(super) gained: Gained,
 }
 
@@ -210,11 +219,18 @@ impl Task {
             number: self.number,
             file: self.file,
             agreeing: self.wanted.agreeing,
+            first: self.first,
             found: None,
             gained: Gained::default(),
         };
         match &self.work {
-            Work::LookUp => done.found = Some(file.candidates(&self.query.0)?),
+            Work::LookUp => {
+                let (all, signed) = file.candidates(&self.query.0)?;
+                let is_first = |(_, id): &Candidate| !self.parts || file.is_of_terminal(*id);
+                let (all, later): (Vec<_>, Vec<_>) = all.into_iter().partition(is_first);
+                let (signed, signed_later) = signed.into_iter().partition(is_first);
+                done.found = Some([(all, signed), (later, signed_later)]);
+            }
             Work::Read(units) => {
                 let best: Vec<Candidate> = units.iter().rev().copied().collect();
                 done.gained = scan(file, &self.query.0, self.wanted, &best, stop)?;
@@ -231,6 +247,7 @@ impl Hunt {
             waiting: Vec::new(),
             query,
             limits: *limits,
+            terminals_first: None,
             files: files.into_iter().map(File::new).collect(),
             running: Vec::new(),
             tasks: 0,
@@ -248,7 +265,11 @@ impl Hunt {
         let look_up = files
             .filter(|(_, file)| !file.failed)
             .map(|(number, file)| Waiting {
-                best: (agreeing, file.extent.last),
+                best: (
+                    agreeing,
+                    self.terminals_first != Some(true),
+                    file.extent.last,
+                ),
                 file: number,
                 work: Work::LookUp,
             });
@@ -262,6 +283,20 @@ impl Hunt {
         self.query
             .plain()
             .filter(|_| is_over && self.limits.hits > 0 && self.limits.below.is_none())
+    }
+
+    /// Puts what terminals showed before what session records say, however old it is;
+    /// signs that agree still go before both. `behind_record` says whether the hit that
+    /// the page is to begin behind was one of a record.
+    pub fn terminals_first(mut self, behind_record: bool) -> Self {
+        self.terminals_first = Some(behind_record);
+        self.begin();
+        self
+    }
+
+    /// Whether a hit is of what goes first.
+    fn is_first(&self, hit: &Hit) -> bool {
+        self.terminals_first.is_none() || hit.origin.replays()
     }
 
     /// Uses what an earlier search over some of the same files found: one that
@@ -297,7 +332,8 @@ impl Hunt {
 
     /// Whether anything that can come of such work is of use.
     fn is_useful(&self, best: Best) -> bool {
-        let last = self.hits.last().map(|hit| (hit.rank.agrees, hit.rank.at));
+        let rank = |hit: &Hit| (hit.rank.agrees, self.is_first(hit), hit.rank.at);
+        let last = self.hits.last().map(rank);
         let bar = last.filter(|_| self.hits.len() >= self.limits.hits);
         self.limits.hits > 0 && bar.is_none_or(|bar| best >= bar)
     }
@@ -328,11 +364,18 @@ impl Hunt {
             let count = (self.units / 2).clamp(FEWEST, MOST);
             *units = rest.split_off(rest.len().saturating_sub(count));
             self.units += units.len();
-            self.wait(next.file, next.best.0, rest);
+            self.wait(next.file, (next.best.0, next.best.1), rest);
         }
         self.tasks += 1;
         self.running.push((self.tasks, next.best));
+        let (agreeing, first, _) = next.best;
         let is_full = self.hits.len() >= self.limits.hits;
+        let last = self
+            .hits
+            .last()
+            .filter(|hit| is_full && self.is_first(hit) == first);
+        // All records are below a terminal's hit.
+        let is_behind = first || self.terminals_first != Some(false);
         let id = self.files.get(next.file).map_or(0, |file| file.extent.id);
         Some(Task {
             waits: Arc::downgrade(&self.waits),
@@ -340,21 +383,29 @@ impl Hunt {
             query: self.query.clone(),
             wanted: Wanted {
                 hits: self.limits.hits,
-                above: self.hits.last().filter(|_| is_full).map(|hit| hit.rank),
-                below: self.limits.below,
-                agreeing: next.best.0,
+                above: last.map(|hit| hit.rank),
+                below: self.limits.below.filter(|_| is_behind),
+                agreeing,
                 file: id,
             },
+            first,
+            parts: self.terminals_first.is_some(),
             id,
             file: next.file,
             work: next.work,
         })
     }
 
-    fn wait(&mut self, file: usize, agreeing: bool, units: Vec<Candidate>) {
+    fn wait(&mut self, file: usize, (agreeing, first): (bool, bool), units: Vec<Candidate>) {
+        // Whatever goes first was on the pages before one that begins behind a record.
+        let below = self.limits.below.filter(|_| first);
+        let is_over = self.terminals_first == Some(true);
+        if is_over && below.is_some_and(|below| below.agrees == agreeing) {
+            return;
+        }
         if let Some((last, _)) = units.last() {
             self.waiting.push(Waiting {
-                best: (agreeing, *last),
+                best: (agreeing, first, *last),
                 file,
                 work: Work::Read(units),
             });
@@ -377,24 +428,28 @@ impl Hunt {
         count.units += done.gained.units;
         count.read += done.gained.units - done.gained.skipped;
         count.lines += done.gained.lines;
-        if let Some((all, signed)) = done.found {
-            file.units = Some(all.len() as u64);
-            if !is_signed {
-                self.wait(done.file, true, all);
-            } else {
-                if done.agreeing {
-                    self.wait(done.file, true, signed);
+        if let Some(found) = done.found {
+            file.units = Some(found.iter().map(|(all, _)| all.len() as u64).sum());
+            for ((all, signed), first) in found.into_iter().zip([true, false]) {
+                if !is_signed {
+                    self.wait(done.file, (true, first), all);
+                    continue;
                 }
-                self.wait(done.file, false, all);
+                if done.agreeing {
+                    self.wait(done.file, (true, first), signed);
+                }
+                self.wait(done.file, (false, first), all);
             }
         }
         if !is_lost {
             let left = done.gained.left.into_iter().rev().collect();
-            self.wait(done.file, done.agreeing, left);
+            self.wait(done.file, (done.agreeing, done.first), left);
         }
         if !done.gained.hits.is_empty() {
-            self.hits.extend(done.gained.hits);
-            self.hits.sort_by_key(|hit| Reverse(hit.rank));
+            let mut hits = std::mem::take(&mut self.hits);
+            hits.extend(done.gained.hits);
+            hits.sort_by_key(|hit| Reverse((hit.rank.agrees, self.is_first(hit), hit.rank)));
+            self.hits = hits;
             self.hits.truncate(self.limits.hits);
         }
     }
@@ -423,7 +478,7 @@ impl Hunt {
     /// Whether [`Self::hits`] is final. Tasks may still run, for nothing.
     pub fn is_complete(&self) -> bool {
         let is_useful = |waiting: &Waiting| self.is_useful(waiting.best);
-        let is_lost = |file: &File| file.failed && self.is_useful((true, file.extent.last));
+        let is_lost = |file: &File| file.failed && self.is_useful((true, true, file.extent.last));
         !self.is_running()
             && !self.waiting.iter().any(is_useful)
             && !self.files.iter().any(is_lost)

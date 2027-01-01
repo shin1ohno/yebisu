@@ -130,6 +130,12 @@ impl<S: Source> IndexFile<S> {
     }
 
     /// The unit before this one in its stream.
+    pub(super) fn is_of_terminal(&self, id: u32) -> bool {
+        let stream = self.entry(id).map(|entry| entry.stream as usize);
+        let stream = stream.ok().and_then(|stream| self.streams.get(stream));
+        stream.is_some_and(|stream| stream.origin.replays())
+    }
+
     pub(super) fn before(&self, unit: &Entry) -> Option<u32> {
         let units = self.directory.units_of(unit.stream as usize);
         units.get(unit.number.checked_sub(1)? as usize).copied()

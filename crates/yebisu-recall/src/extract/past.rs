@@ -31,6 +31,8 @@ struct Mark {
     words: u64,
     /// It repeats a written row to keep neighbours together.
     copy: bool,
+    /// Its place does not show it: it came and went between two looks.
+    flashed: bool,
 }
 
 /// What is known of all rows that say the same.
@@ -61,6 +63,19 @@ pub(super) struct Past {
 pub(super) struct Found {
     pub end: u64,
     pub link: Option<Link>,
+    /// Its place does not show it.
+    pub flashed: bool,
+}
+
+/// How a row comes to be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Seen {
+    /// A look saw it at its place.
+    Stood,
+    /// It came and went between two looks.
+    Flashed,
+    /// Once more, to keep neighbours together.
+    Copied,
 }
 
 /// A row and the words before and behind it that search may join to it.
@@ -88,15 +103,16 @@ impl Past {
     }
 
     /// Adds a row that was written, last seen at `seen`. `above` is the row it
-    /// continues, with its text; a `copy` is written once more for that alone.
+    /// continues, with its text.
     pub fn add(
         &mut self,
         row: &Row,
         link: Link,
         above: Option<(Link, &str)>,
         seen: Moment,
-        copy: bool,
+        how: Seen,
     ) {
+        let copy = how == Seen::Copied;
         match above {
             Some((above, _)) if self.last == Some(above) => {}
             Some((_, words)) => {
@@ -126,6 +142,7 @@ impl Past {
             link,
             words,
             copy,
+            flashed: how == Seen::Flashed,
         });
         if self.text.len() > 2 * KEEP || self.marks.len() > 2 * KEEP_ROWS {
             self.shrink();
@@ -225,17 +242,33 @@ impl Past {
                 .is_ok()
     }
 
+    /// The row that holds a position.
+    fn mark_at(&mut self, position: u64) -> Option<&mut Mark> {
+        let behind = self.marks.partition_point(|mark| mark.at <= position);
+        self.marks.get_mut(behind.checked_sub(1)?)
+    }
+
+    /// A row that only flashed where it was written has now a place that shows it.
+    pub fn stands(&mut self, found: Found) {
+        if let Some(mark) = found.end.checked_sub(1).and_then(|at| self.mark_at(at)) {
+            mark.flashed = false;
+        }
+    }
+
     /// Finds a row among its neighbours' words. `after` is where the row above
-    /// it was found.
+    /// it was found. One whose place shows it goes before one that flashed.
     pub fn find(&self, words: Words<'_>, after: Option<Found>) -> Option<Found> {
         let row = words.row.as_bytes();
         let end = |at: u64| at + row.len() as u64;
         if let Some(after) = after
             && self.goes_on(after.end, words)
         {
+            let behind = self.marks.partition_point(|mark| mark.at <= after.end);
+            let mark = behind.checked_sub(1).and_then(|at| self.marks.get(at));
             return Some(Found {
                 end: end(after.end),
                 link: None,
+                flashed: mark.is_some_and(|mark| mark.flashed),
             });
         }
         let found = |mark: &Mark| {
@@ -246,22 +279,32 @@ impl Past {
             Found {
                 end: end(mark.at),
                 link: whole.then_some(mark.link),
+                flashed: mark.flashed,
             }
         };
+        let mut flashed = None;
         let same = self.rows.get(&self.prints.bytes(row));
         if let Some(mark) = same.and_then(|known| self.marks.get(known.mark as usize))
             && self.matches(mark.at, words)
         {
-            return Some(found(mark));
+            if !mark.flashed {
+                return Some(found(mark));
+            }
+            flashed = Some(found(mark));
         }
         let mut next = self.seeds.get(&self.seed(row)).copied().unwrap_or(NONE);
         for _ in 0..TRIES {
-            let mark = self.marks.get(next as usize)?;
+            let Some(mark) = self.marks.get(next as usize) else {
+                break;
+            };
             if self.matches(mark.at, words) {
-                return Some(found(mark));
+                if !mark.flashed {
+                    return Some(found(mark));
+                }
+                flashed = flashed.or_else(|| Some(found(mark)));
             }
             next = mark.older;
         }
-        None
+        flashed
     }
 }

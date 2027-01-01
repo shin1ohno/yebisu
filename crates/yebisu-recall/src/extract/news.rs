@@ -44,6 +44,8 @@ pub(super) struct Look<'a> {
     pub alternate: bool,
     /// Before these rows came, the program was drawing its text again.
     pub redraw: bool,
+    /// Not the program but the core or the recorder drew it.
+    pub painted: bool,
     /// The first new row behind each clear.
     pub clears: &'a [usize],
     /// Rows that scrolled off the top before the first one here.
@@ -84,6 +86,17 @@ impl News {
         }
         let mut clears = look.clears.iter().peekable();
         let mut old_text: Option<Joined> = None;
+        // A drawing of the core is of a taller screen at times: what stands above
+        // the rows that were there scrolled away long ago, and did not come back.
+        let kept = look.pairs.old_of.iter().zip(&*new);
+        let kept = kept
+            .skip(1)
+            .position(|(old, new)| old.is_some() && !new.row.is_blank());
+        let drawn = if look.painted {
+            kept.map_or(new.len(), |at| at + 1)
+        } else {
+            0
+        };
         for at in 1..new.len() {
             while clears.next_if(|clear| **clear <= at).is_some() {
                 if !self.frame.is_empty() {
@@ -101,7 +114,7 @@ impl News {
                 // A row above the clear belongs to the drawing before, and counts
                 // once there. It would be news at the wrong place otherwise.
                 if !counted || is_cleared {
-                    self.count(look, past, &mut new[at], fresh);
+                    self.count(look, past, &mut new[at], fresh && at > drawn);
                 }
             } else if !fresh || self.came_back(words) {
                 // It stayed, moved or flickered.

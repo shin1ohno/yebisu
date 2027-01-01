@@ -1,11 +1,15 @@
-use super::{Found, search, terminals_first};
+use super::{Found, search, text_at};
 use crate::{
-    store::support::{Bench, Hand, ok, some, uid},
+    store::{
+        Cover,
+        support::{Bench, Hand, ok, record, some, uid},
+    },
     text::merge::merge_all,
 };
 use yebisu_recall::{
-    index::{Hit, Rank},
-    model::{Event, Moment, Origin},
+    extract::Line,
+    index::Builder,
+    model::{Event, Origin, Place},
 };
 
 fn find(bench: &Bench, words: &str) -> Found {
@@ -113,53 +117,59 @@ fn a_border_neither_hides_nor_doubles_a_line() {
     }
 }
 
-fn hit(at: u64, origin: Origin, agrees: bool) -> Hit {
-    Hit {
-        rank: Rank {
-            agrees,
-            at: Moment(at),
-            seq: at,
-            uid: uid(1),
-            file: 0,
-            line: 0,
-        },
-        origin,
-        until: Moment(at),
-        text: String::new(),
-        found: 0..0,
-        cut: (false, false),
-    }
-}
-
+/// Newer records fill the first page many times over, and the terminal that showed
+/// the words years before is still the first hit. Every hit opens.
 #[test]
-fn a_terminal_goes_before_the_record_that_says_the_same() {
-    const MINUTE: u64 = 60_000;
-    let (core, claude) = (Origin::Core, Origin::ClaudeRecord);
-    let order = |hits: &[(u64, Origin, bool)]| {
-        let mut hits = hits
-            .iter()
-            .map(|(at, origin, agrees)| hit(at * MINUTE, *origin, *agrees))
-            .collect();
-        terminals_first(&mut hits);
-        let order = hits
-            .iter()
-            .map(|hit| (hit.rank.at.0 / MINUTE, hit.origin == core));
-        order.collect::<Vec<_>>()
+fn a_terminal_is_found_behind_any_number_of_records() {
+    let bench = Bench::new();
+    let store = bench.indexed();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    hand.print("the kiln was too hot\r\n");
+    hand.end();
+    bench.pass(30_000);
+    store.tick();
+    assert_eq!(ok(store.feed_text(9)), 1);
+    bench.pass(400 * 24 * 3_600_000);
+    let write = |from: u64| {
+        let mut builder = ok(Builder::new());
+        for at in from..from + 300 {
+            let place = Place {
+                uid: uid(2),
+                at: bench.now(),
+                seq: at,
+            };
+            let line = Line {
+                place,
+                until: place.at,
+                text: format!("entry {at}: the kiln was too hot"),
+                joins_next: false,
+            };
+            ok(builder.push(Origin::ClaudeRecord, &line));
+        }
+        let cover = Cover {
+            bytes: Some((from, from + 299)),
+            record: Some(Box::new(record("session"))),
+            ..Cover::new(uid(2))
+        };
+        let (span, content) = ((bench.now(), bench.now()), ok(builder.finish()));
+        ok(store.texts().put(span, vec![cover], &content, Vec::new()));
     };
-    let near = [
-        (100, claude, true),
-        (99, core, true),
-        (50, claude, true),
-        (30, core, true),
-    ];
-    assert_eq!(
-        order(&near),
-        [(99, true), (100, false), (50, false), (30, true)]
-    );
-    // One terminal answers for one record, and signs that agree still come first.
-    let two = [(100, claude, true), (99, claude, true), (98, core, true)];
-    assert_eq!(order(&two), [(98, true), (100, false), (99, false)]);
-    let signs = [(100, claude, true), (100, core, false)];
-    assert_eq!(order(&signs), [(100, false), (100, true)]);
-    assert_eq!(order(&[(5, claude, true)]), [(5, false)]);
+    (0..4).for_each(|file| write(file * 1_000));
+    for most in [1, 5, 50] {
+        let mut reader = bench.reader();
+        let found = some(ok(search(&mut reader, "kiln was", most, bench.now())));
+        let order: Vec<u8> = found.hits.iter().map(|hit| hit.rank.uid.0[0]).collect();
+        let wanted: Vec<u8> = [1].into_iter().chain(vec![2; most - 1]).collect();
+        assert_eq!(order, wanted);
+        let opens: Vec<bool> = found.hits.iter().map(|hit| found.replays(hit)).collect();
+        assert!(opens[0] && !opens[1..].contains(&true), "{opens:?}");
+        for hit in &found.hits[1..] {
+            let (place, seq) = (hit.place(), Some(hit.rank.seq));
+            let text = ok(text_at(&reader, place.uid, place.at, seq));
+            assert_eq!(text, std::slice::from_ref(&hit.text));
+        }
+    }
+    let nowhere = text_at(&bench.reader(), uid(2), bench.now(), Some(999));
+    assert!(ok(nowhere).is_empty());
 }

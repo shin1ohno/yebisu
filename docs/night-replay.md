@@ -85,7 +85,7 @@ Any other terminal is not attached at all, until a `size` event comes or the siz
 who returns at the same size after the core restarted sends no event, so that terminal stays aside until its
 size changes or they leave. Meanwhile its screen is read with `terminal.read lines: 0`, which moves nothing:
 
-- Four times a second while it changes, less often when a look takes the core long (at least 100 times as long is
+- Three to four times a second while it changes, less often when a look takes the core long (at least 100 times as long is
   left between two looks at one terminal), and at most every 30 seconds while it stands still. `terminal.wait` with
   an empty `output` says at once when it prints again. Nobody notices that call, for it names no caller.
 - What it showed between two looks is not recorded. That is a `Gap` of its own cause, `ScreensOnly`, and never one
@@ -120,6 +120,10 @@ new size to terminals it observes. `headless` comes from the settings file of th
   its screen, or when its screen is blank and its program has written nothing. Otherwise a
   `BeforeRecording` gap runs from its creation to the attach.
 - While an interruption is open, only its gap may be written; other events wait behind it.
+- What a terminal passes on is recorded, not what its program wrote. On a Mac that prints flat out a line may end in two
+  carriage returns (seen on 2027-01-01 in one run, by all signs the kernel's doing); no screen shows it. And of 100
+  programs that ended at once on a Mac, two left no text that could be read: that is in their gap. It has not been
+  seen on Linux.
 - One `Output` event holds less than a screen of lines and about 4 KiB at most, so that every line stands on the
   screen of some place. A drawing is cut in the same way, with the history in front of it: its first part is the
   `Paint`, and the others are `Output` right behind it, at the same moment. What the program printed then is not
@@ -141,7 +145,7 @@ open.
 | The recorder itself restarts | The same as for a connection that ends |
 | The first paint is above 4 MiB and never comes | None |
 | Newlines counted differ from `printed` in the core's `terminals.json` when a terminal finishes | None: an `Unexplained` gap |
-| The recorder's screen differs from the core's drawing of it, taken by a second attach with history 0 (`terminal.read lines: 0` once it has ended) | None: an `Unexplained` gap and a fresh paint. After a resize, rows that are only cut otherwise are drawn again without a gap |
+| The recorder's screen differs from the core's drawing of it, taken by a second attach with history 0 (`terminal.read lines: 0` once it has ended) | The change of size explains it, see below: a fresh paint without a gap. Otherwise none: an `Unexplained` gap and a fresh paint |
 
 The last two are audits. Both screens are drawn by the emulator of the replay, which does as the core's does: where
 they disagree about a sequence, a screen differs and nothing is missing. (A core that came back from a crash has
@@ -149,6 +153,33 @@ a full-screen program on the main screen; what that prints when it leaves was su
 Audits read private or live state, so they may be unavailable; the recording
 then says that it was not audited, never that it is complete. A screen that changes and could not be
 compared for three intervals gets `Compared` with 0 rows.
+
+### Where a new size stands
+
+0.1.13 says a new size on its stream of events, and the output comes on another one. Nothing tells which bytes were
+printed before it: no offset, no number, no mark in the stream. (`size_control` of later cores is such a mark.) What
+is known comes from the way it sends:
+
+- The core passes a new size on before anything that is printed for it, and the streams take turns. So only output that
+  was read while an event may still have waited can belong behind a size that comes after it. That an event did not
+  wait is told by the same three facts as under "Where a gap starts".
+- Such output is held until it is in order: until the next frame as a rule, or the next two answers, which come every
+  second, and 2 seconds at most. It keeps its own moment, and until then nothing is proven of its terminal.
+- When a new size comes meanwhile, it is recorded before what was held if the program had been silent ten times as long
+  before this output as the word on the size came behind it. Otherwise it is recorded behind it.
+- What was printed earlier can still come behind the new size, by as much as waited in the core. So 0.3 seconds after
+  a change the screens are compared. When they differ, what came since shortly before the change (1 MiB at most) is
+  drawn again with the size at the other places. One that gives the core's screen proves that every byte is there; the
+  core's drawing is recorded as `Redrawn`, and there is no gap.
+- On the main screen the two emulators wrap rows differently, and a program that goes up some rows to paint them again
+  wipes others in each of them. Rows of the core that were all recorded, as often as they are there now, and stand
+  elsewhere only, are no gap either. What is missing then can only have wiped or moved something, and 0.1.13 drops
+  nothing without a new drawing unless a program has the whole screen.
+- Any other difference is a loss like every other: an `Unexplained` gap since the screens were last the same.
+
+Measured on 2027-01-01 with four recorders side by side on a busy host, each with 15 programs and 24 changes of size:
+of the pages that a program at rest drew for a new size, 47 of 750 stood before that size (12 runs), and now none of
+1,800 (24 runs). Of a program that draws every 20 ms 0 to 4 of 1,100 pages still do.
 
 ### Where a gap starts
 
@@ -212,6 +243,23 @@ up to 4.4 MB for each terminal that is drawing, and what was needed for all of t
 On the disk that is 75 and 250 MB an
 hour; a simulated night of 8 hours, in which twenty terminals worked for two thirds of the time, took 120 MB, and its
 report 5 seconds.
+
+### On a Mac
+
+Read in the code and in what is known of the system; only what a test says has been seen on one.
+
+- Nothing says when a terminal was made or written to, or whether a program has written at all. So every interruption
+  stays open, and a new terminal that is attached more than 10 ms after it was made has a `BeforeRecording` gap.
+  `tests/capture/kernel.py times` prints what the device of a terminal says; if that is exact there, more can be proven.
+- The settings of a core that was started with another `XDG_CONFIG_HOME` than the recorder are not found: its `headless`
+  size is taken for the one in the recorder's own.
+- The start of the host comes from `sysctl kern.boottime`, so a gap over a restart is `host_down` there, too.
+- The agent is `Interactive`, which keeps the system from slowing it down, and may have 4,096 files open, one for each open
+  terminal and some more; 256 is what an agent gets without a word. Nothing limits its memory. Its own threads all have
+  the same rank: the one that works the output off does not step back behind the programs as on Linux.
+- An excluded path counts for what its link leads to as well, looked up when the recorder starts: `/tmp` is `/private/tmp`.
+- Each of the files that are written is made to last by a flush of the whole disk (`F_FULLFSYNC`), at most every 4.3
+  seconds for each terminal. What that costs has not been measured.
 
 ## Masking
 
@@ -355,8 +403,8 @@ without the app's dependencies, and runs `install`. Running it again brings a ne
 | `pause`, `resume`, `forget` `<terminal>` | One terminal, by address, name or uid. |
 | `terminals [--from T] [--to T] --json` | One line each: uid, record, first and last moment, segments, gaps. `record` has `core`, `address` and `created`; `gaps` is a list of `{cause, from, to, lines}`. A terminal known only by a gap is listed too, and with `state: text` one of which only text is left, session records included. |
 | `report --from T --to T [--json]` | The report, as text or as JSON. |
-| `search [--limit N] --json -- <words>` | One line per hit: `uid, at, seq, until, text, from, to`, where `from` and `to` are the bytes of `text` that matched, and `origin, replays, name`. What is not in an index file yet is searched too. |
-| `screen <uid> <at> [<seq>]` | The replayed screen at that place, as text. |
+| `search [--limit N] --json -- <words>` | One line per hit: `uid, at, seq, until, text, from, to`, where `from` and `to` are the bytes of `text` that matched, and `origin, replays, name`. `replays` says that the place opens as a screen: not that of a session record, nor of a terminal whose replay is over its days. What is not in an index file yet is searched too. |
+| `screen <uid> <at> [<seq>]` | The replayed screen at that place, as text. Where there is no screen, and only the text is kept, that text: so every hit opens. |
 | `export <uid> <dir>` | Segments in the clear, the unfinished one included, for tests and for the try-it page. |
 | `verify [--json]` | Reads everything: digests, missing numbers, undeclared holes. |
 | `import [--dry-run]` | Takes in existing session records now instead of in the background. A running recorder does it, also when the settings do not allow the import in the background. Only one process imports at a time; a second one is refused with a reason. |
@@ -396,8 +444,13 @@ appeared.
   their own place: below all other rows of the normal screen, or after they were away for a quarter of a
   second there and for 10 s on the alternate screen, where a person pages to and fro. The same words come
   back 32 times, then once every 10 s.
+- What the core or the recorder draws again after an interruption is one state, like any output that comes at one
+  moment in several pieces. What was there before keeps its place, also where it is wrapped in another way or a
+  panel stands beside it now, and so do rows of a taller screen that had scrolled away long before.
 - `until` is the last moment a line is known to have been on the screen. If it equals the time of `place`,
-  the line ran through between two reads and no moment of the replay shows it.
+  the line ran through between two reads and no moment of the replay shows it. When such a line stands later, that is
+  its place; if it was handed out by then, it is written once more, with the place where it stands. What an update
+  that is held back (`?2026`) drew and wiped on its way was on no screen.
 - A row can be written twice with the same place, so that it stays beside its neighbours. The same place and
   text are one appearance.
 - In full-screen programs rows are read whole, and what a vertical line parts is also read alone where its
@@ -438,12 +491,14 @@ file and files merge in the background on the host; the iPad only receives and r
 - A result is a line with its place, the terminal's title and program, and the matched part.
 - One hit for each line in which a match ends, also when many lines came at once. The same words at the same place
   are one line: a sentence in a frame is written with the frame and without it. Hits whose signs `>` and `|` stand
-  as typed come first, then the newest. At equal words the caller puts a terminal's hit before an imported record's: the file does not.
+  as typed come first, then the newest. Of hits whose signs stand alike, `search` puts all that terminals showed before
+  all that session records say, however far apart they are. The app does so only where a record says what a terminal's
+  line says, word for word.
 - A match that runs over the end of a file is found once the files are merged; a file therefore ends at a line that
   does not go on.
 - Budget: 100 ms per keystroke with a year of text on the iPad, at most 300 MB of memory.
 - Imported session records (Claude Code, Codex) are text with origin `claude_record` or `codex_record`.
-  They open as text, not as a replay. When a terminal recording shows the same words, it comes first.
+  They open as text, not as a replay. When a terminal recording has the words, it comes first.
   At most 1 GiB of one record file, unpacked, and 16 MiB of one line are read. What is missing from a known
   record is said by a line at its place; directories that could not be looked at, and files removed before
   they were read to the end, are in the journal. An edit of a record is followed when its file did not grow

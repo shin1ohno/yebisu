@@ -93,9 +93,18 @@ impl Lines {
         goes_on: &dyn Fn() -> bool,
         sink: &mut impl FnMut(Line),
     ) {
-        let entries = match key {
-            0 => segment.entries(),
-            _ => segment.entries_from(key),
+        let entries = match segment.head().keys.get(key) {
+            Some(point) if key > 0 => {
+                // A keyframe does not say for which size it was drawn.
+                let before = segment.entries().map_while(Result::ok);
+                let before = before.take_while(|entry| entry.seq < point.seq);
+                let sizes = before.filter(|entry| matches!(entry.event, Some(Event::Size { .. })));
+                if let Some(size) = sizes.last().and_then(|entry| entry.known()) {
+                    self.extractor.skim(&size);
+                }
+                segment.entries_from(key)
+            }
+            _ => segment.entries(),
         };
         // Its entries were checked when it was unpacked; one of a newer version is
         // left out.

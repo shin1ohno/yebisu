@@ -293,6 +293,72 @@ fn a_common_word_at_one_moment_is_found_at_once() {
     }
 }
 
+/// Where terminals go first, the pages say what sorting everything says, and a page
+/// that terminals fill reads no session record.
+#[test]
+fn terminals_go_before_records_on_every_page() {
+    let some_of = |origin: Origin, from: u64| {
+        let all = (from..from + 300).map(move |at| {
+            let text = if at % 3 == 0 {
+                "kiln > hot"
+            } else {
+                "kiln hot"
+            };
+            (
+                origin,
+                line(1 + usize::from(origin.replays()), at, at, text, false),
+            )
+        });
+        all.collect::<Vec<_>>()
+    };
+    let (core, claude) = (Origin::Core, Origin::ClaudeRecord);
+    // The terminal's are the oldest and the newest but for the last records.
+    let lines = [
+        some_of(core, 0),
+        some_of(claude, 300),
+        some_of(core, 600),
+        some_of(claude, 900),
+    ];
+    let mixed = lines[1..3].concat();
+    let files: Files = [&lines[0], &mixed, &lines[3]]
+        .map(|lines| ok(IndexFile::open(build(lines))))
+        .into();
+    for typed in ["kiln", "kiln > hot"] {
+        let signs = typed.contains('>');
+        let mut wanted: Vec<(bool, bool, u64)> = lines
+            .iter()
+            .flatten()
+            .map(|(origin, line)| {
+                let agrees = !signs || line.text.contains('>');
+                (agrees, origin.replays(), line.place.at.0)
+            })
+            .collect();
+        wanted.sort_unstable_by_key(|hit| Reverse(*hit));
+        for most in [7, 250, 2_000] {
+            let (mut limits, mut behind) = (Limits::new(most), false);
+            let mut shown = Vec::new();
+            loop {
+                let hunt = hunt(&files, typed, &limits).terminals_first(behind);
+                let (hunt, _) = run(&files, hunt);
+                let hits = hunt.hits().iter();
+                let rank = |hit: &Hit| (hit.rank.agrees, hit.origin.replays(), hit.rank.at.0);
+                shown.extend(hits.map(rank));
+                match hunt.hits().last() {
+                    Some(last) if hunt.hits().len() == most => {
+                        limits.below = Some(last.rank);
+                        behind = !last.origin.replays();
+                    }
+                    _ => break,
+                }
+            }
+            assert_eq!(shown, wanted, "{typed}, {most}");
+        }
+    }
+    let first = hunt(&files, "kiln", &Limits::new(7)).terminals_first(false);
+    let (first, _) = run(&files, first);
+    assert_eq!(first.files[2].all.read, 0);
+}
+
 /// Whoever drops the hunt need not wait for its tasks.
 #[test]
 fn a_task_ends_with_its_hunt() {

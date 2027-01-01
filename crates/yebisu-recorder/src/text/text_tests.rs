@@ -138,6 +138,35 @@ fn text_that_comes_in_segments_is_that_of_the_whole_recording() {
     }
 }
 
+/// What is read once more of a long segment begins at a keyframe in the middle of it,
+/// and that does not say how wide the screen is.
+#[test]
+fn a_full_screen_keeps_its_rows_over_a_border() {
+    let bench = Bench::new();
+    let store = bench.indexed();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    ok(hand.give(Event::Size { cols: 120, rows: 5 }));
+    hand.print("\x1b[?1049h");
+    let colours = "\x1b[1m\x1b[22m".repeat(80);
+    for turn in 0..900 {
+        let row = |row: u32| {
+            let words = format!("row {row} of the turn {} is long enough", turn / 60);
+            format!("\x1b[{row};1H{colours}{words:.<110}")
+        };
+        hand.print(&(1..=5).map(row).collect::<String>());
+        bench.pass(1_000);
+        store.tick();
+    }
+    bench.pass(SETTLED);
+    store.beat();
+    ok(store.feed_text(100));
+    assert_eq!(bench.segments(uid(1)).len(), 2);
+    let ours = lines(&bench, uid(1));
+    assert_same(&ours, &at_once(&bench, uid(1)), "a full screen");
+    assert_eq!(ours.len(), 75, "{ours:#?}");
+}
+
 /// An iPad gets index files alone, so the last words of a program that waits for
 /// its owner have to be in one.
 #[test]
