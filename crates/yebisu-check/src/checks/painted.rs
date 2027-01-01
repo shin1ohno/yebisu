@@ -15,6 +15,8 @@ struct Picture<'a> {
     clause: Painted<'a>,
     /// A marked text was painted as it was.
     proved: bool,
+    /// `gone_after` came over marked text, or over its picture.
+    crossed: bool,
     /// Since when the two differ.
     wrong: Option<(u64, u64, String)>,
     /// The text of a painted part was withheld.
@@ -31,6 +33,7 @@ struct Painted<'a> {
 impl<'a> Picture<'a> {
     fn take(&mut self, event: &'a Event, wanted: Field) {
         match event {
+            _ if event.is_refused_leftover() => {}
             Event::Mark {
                 field,
                 text,
@@ -150,14 +153,18 @@ fn watch<'a>(
     for event in seen.before {
         picture.take(&event.event, field);
     }
-    // A composition from before the gesture is not its business.
-    picture.unknown = false;
+    // Of what was painted before only what is still there matters.
+    let now = [picture.composition, picture.clause];
+    picture.unknown = now.iter().any(|now| now.there && now.text.is_none());
     for (index, Stamped { ms, seq, event }) in seen.events.iter().enumerate() {
         if let Some(wrong) = picture.too_late(*ms) {
             return Err(wrong);
         }
+        // yebisu may have dropped the text just before, and not painted since.
+        let there = picture.marked.is_some() || picture.composition.there;
         picture.take(event, field);
         if gone.contains(&index) {
+            picture.crossed |= there;
             picture.marked = None;
         }
         picture.look(*ms, *seq);
@@ -170,7 +177,7 @@ pub(super) fn as_marked(seen: &Seen<'_>, field: Field, gone_after: Option<&Patte
         Ok(picture) => picture,
         Err(wrong) => return wrong,
     };
-    let over = picture.marked.is_none() && gone_after.is_none_or(|gone| seen.first(gone).is_some());
+    let over = picture.marked.is_none() && (gone_after.is_none() || picture.crossed);
     if picture.proved && over && picture.wrong.is_none() && !picture.unknown {
         Verdict::Pass
     } else {

@@ -1,6 +1,6 @@
 //! Facts: what lasts between two events, as the record tells it.
 use super::Seen;
-use crate::event::{Event, Field, Stamped};
+use crate::event::{Event, Field, Stamped, WITHHELD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -214,6 +214,32 @@ pub(super) fn now(seen: &Seen<'_>, fact: &Fact) -> Option<Value> {
 /// The fact before the event at `index` of the gesture.
 pub(super) fn before(seen: &Seen<'_>, fact: &Fact, index: usize) -> Option<Value> {
     value(fact, &seen.events[..index]).or_else(|| value(fact, seen.before))
+}
+
+/// Whether the value holds a text that was withheld. Then it may be what is
+/// wanted, and two such values may differ.
+pub(super) fn is_withheld(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text == WITHHELD,
+        Value::Array(parts) => parts.iter().any(is_withheld),
+        Value::Object(parts) => parts.values().any(is_withheld),
+        _ => false,
+    }
+}
+
+/// Whether `found` is what was wanted, as far as it is known: a withheld text
+/// may be anything.
+pub(super) fn may_be(wanted: &Value, found: &Value, slack: f64) -> bool {
+    match (wanted, found) {
+        (_, Value::String(text)) | (Value::String(text), _) if text == WITHHELD => true,
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| may_be(a, b, slack))
+        }
+        (Value::Object(a), Value::Object(b)) => a
+            .iter()
+            .all(|(key, a)| b.get(key).is_some_and(|b| may_be(a, b, slack))),
+        _ => alike(wanted, found, slack),
+    }
 }
 
 /// Whether `found` is what was wanted. Numbers may differ by `slack`; of an

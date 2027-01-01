@@ -66,6 +66,13 @@ impl Target {
         format!("{}{}", self.head, self.tail)
     }
 
+    /// Whether only a piece of the text around the clause is left. The input
+    /// method may turn the text back into its reading, but that is no piece.
+    fn lost_more(&self, text: &str) -> bool {
+        let pieces = [self.head.as_str(), self.tail.as_str()];
+        pieces.iter().any(|piece| piece.contains(text))
+    }
+
     /// What stands in the place of the clause, when the text around it is the
     /// same.
     fn instead<'a>(&self, text: &'a str) -> Option<&'a str> {
@@ -136,6 +143,11 @@ fn follow(seen: &Seen<'_>, field: Field, wanted: &Wanted) -> Result<Edit, Verdic
                     && !starts_over(seen, event.ms)
                 {
                     format!("the edit of one clause also changed what is around it: {text:?}")
+                } else if was_selected
+                    && wanted.change == Change::Deleted
+                    && target.as_ref().is_some_and(|target| target.lost_more(text))
+                {
+                    format!("more than the clause was deleted: {text:?} is left")
                 } else {
                     if let Some(next) = Target::of(text, clause, wanted.emoji) {
                         target = Some(next);

@@ -384,7 +384,7 @@ fn matches(seen: &Seen<'_>, pattern: &Pattern) -> Vec<usize> {
                 })
             }
             (Pattern::Relaunched, Event::Launch { .. }) => std::mem::replace(&mut launched, true),
-            _ => plain::is(pattern, event),
+            _ => plain::is(pattern, event, seen.is_guessing()),
         };
         if hit {
             found.push(index);

@@ -1,0 +1,554 @@
+//! What a right app and an ordinary hand leave behind must not look like a
+//! fault: a hand that rolls from key to key, throws the text, rests before it
+//! drags, or picks another word than before.
+mod support;
+
+use serde_json::{Value, json};
+use support::{Table, Tape, Want::*, drawn, rect, table, tape};
+use yebisu_check::{
+    catalog::Claim,
+    checks::{Seen, Verdict},
+    event::{
+        At, By, Event, Field, KeyPhase, Outcome, Phase, Pointer, Received,
+        TouchPhase::{Began, Ended, Moved},
+    },
+};
+
+const SETTLE: u64 = 3000;
+
+fn start() -> Tape {
+    tape().wait(300)
+}
+
+fn claim(only_if: Value, checks: Value) -> Claim {
+    let text = json!({"items": ["i/1"], "say": "x", "source": "hand",
+        "only_if": only_if, "checks": checks});
+    match serde_json::from_value(text.clone()) {
+        Ok(claim) => claim,
+        Err(error) => panic!("{text}: {error}"),
+    }
+}
+
+fn judge(claim: &Claim, tape: &Tape) -> Verdict {
+    claim.judge(&Seen::new(&tape.events, tape.start).at(tape.ms()), SETTLE)
+}
+
+fn is_open(verdict: &Verdict) -> bool {
+    matches!(verdict, Verdict::Pending | Verdict::Undecided { .. })
+}
+
+#[track_caller]
+fn stays_open(claim: &Claim, tape: &Tape) {
+    let verdict = judge(claim, tape);
+    assert!(is_open(&verdict), "wanted no answer, got {verdict:?}");
+}
+
+fn seen(what: Value) -> Value {
+    json!({"check":"seen","what":what,"times":{"at_least":1}})
+}
+
+/// The refused call of a text client that was replaced before.
+fn old_client(tape: Tape, text: &str) -> Tape {
+    tape.add(Event::Commit {
+        field: Field::Terminal,
+        text: text.into(),
+        composing: true,
+        accepted: false,
+        via: None,
+        client: Some(1),
+        retired: true,
+    })
+}
+
+fn old_mark(tape: Tape, text: &str) -> Tape {
+    tape.add(Event::Mark {
+        field: Field::Terminal,
+        text: text.into(),
+        selected: None,
+        accepted: false,
+        at: None,
+        client: Some(1),
+        retired: true,
+    })
+}
+
+/// What a replaced text client still says is refused, and changes nothing.
+#[test]
+fn a_refused_call_of_an_old_client_changes_nothing() {
+    let text = "今日";
+    let marked = || start().mark(text, (2, 2)).paints(text, None).wait(200);
+    let tables = [
+        table(
+            json!({"check":"painted_as_marked","field":"terminal"}),
+            vec![
+                ("a late confirmation", Pass, {
+                    old_client(marked(), "古い")
+                        .wait(300)
+                        .commit(text, true, true)
+                        .clears()
+                }),
+                ("a late mark", Pass, {
+                    old_mark(marked(), "古い")
+                        .wait(300)
+                        .commit(text, true, true)
+                        .clears()
+                }),
+            ],
+        ),
+        table(
+            json!({"check":"kept","fact":"composition","across":{"is":"host","did":"popup"}}),
+            vec![
+                ("a late confirmation", Pass, {
+                    old_client(marked().host("popup"), "古い")
+                }),
+                (
+                    "a late mark",
+                    Pass,
+                    old_mark(marked().host("popup"), "古い"),
+                ),
+                (
+                    "its own mark is refused",
+                    Fail,
+                    marked().host("popup").discard(),
+                ),
+            ],
+        ),
+    ];
+    let wrong: Vec<String> = tables.iter().flat_map(Table::run).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn mark_at(tape: Tape, ms: u64, text: &str) -> Tape {
+    let end = text.encode_utf16().count();
+    tape.wait(ms).mark(text, (end, end))
+}
+
+/// Two keys within a few milliseconds are two presses.
+#[test]
+fn a_hand_that_rolls_loses_no_press() {
+    let check = json!({"check":"each_press_once","min":2,"composing":true});
+    let rolled = |second: Option<&str>| {
+        let tape = mark_at(start(), 100, "k");
+        let tape = match second {
+            Some(text) => mark_at(tape, 10, text),
+            None => tape,
+        };
+        tape.up("k").up("a").wait(600)
+    };
+    let typed = |second: bool| {
+        let tape = start().wait(100).commit("a", false, true).got_text("a");
+        let tape = if second {
+            tape.wait(5).commit("b", false, true).got_text("b")
+        } else {
+            tape
+        };
+        tape.up("a").up("b").wait(600)
+    };
+    let enter = |lost: bool| {
+        let tape = start()
+            .wait(100)
+            .down("enter")
+            .up("enter")
+            .got_key("enter", KeyPhase::Down)
+            .wait(500);
+        let tape = if lost {
+            tape
+        } else {
+            tape.commit("b", false, true).got_text("b")
+        };
+        tape.up("b").wait(600)
+    };
+    let table = table(
+        check,
+        vec![
+            ("marks of both", Pass, rolled(Some("か"))),
+            ("the second gave none", Fail, rolled(None)),
+            ("letters of both", Pass, typed(true)),
+            ("the second letter was lost", Fail, typed(false)),
+            ("a receipt noted after the release", Pass, enter(false)),
+            ("it stands for one press only", Fail, enter(true)),
+            (
+                // Live conversion marks the text once more by itself.
+                "a second picture of the first press hides no lost one",
+                Fail,
+                mark_at(
+                    mark_at(mark_at(start(), 100, "に"), 60, "二").up("n"),
+                    1,
+                    "二",
+                )
+                .wait(1000)
+                .up("a")
+                .wait(600),
+            ),
+            (
+                "a commit and a new mark by one press, then a lost one",
+                Fail,
+                mark_at(start(), 100, "に")
+                    .up("n")
+                    .wait(200)
+                    .commit("に", true, true)
+                    .got_text("に")
+                    .mark("k", (1, 1))
+                    .up("k")
+                    .wait(1000)
+                    .up("a")
+                    .wait(600),
+            ),
+        ],
+    );
+    let wrong = table.run();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The owner picks another word the second time: nothing of it was lost.
+#[test]
+fn another_word_than_before_is_no_loss() {
+    let same_again = json!({"check":"composition_discarded","field":"terminal","same_again":true});
+    let marked = json!({"is":"marked","field":"terminal","refused_too":true});
+    let claim = claim(json!([seen(marked)]), json!([same_again]));
+    let dropped = || {
+        start()
+            .reading("はし")
+            .mark("橋", (0, 1))
+            .discard()
+            .wait(500)
+    };
+    let other = dropped().reading("はし").mark("箸", (0, 1)).confirm("箸");
+    stays_open(&claim, &other.wait(SETTLE + 1));
+    let same = dropped().reading("はし").mark("橋", (0, 1)).confirm("橋");
+    assert_eq!(judge(&claim, &same.wait(SETTLE + 1)), Verdict::Pass);
+    // yebisu refuses it for good: that is no hand that picks another word.
+    let refused = dropped()
+        .reading("はし")
+        .mark("橋", (0, 1))
+        .commit("橋", true, false)
+        .up("enter")
+        .wait(SETTLE + 1);
+    let verdict = judge(&claim, &refused);
+    assert!(matches!(verdict, Verdict::Fail { .. }), "{verdict:?}");
+}
+
+fn window() -> Tape {
+    tape().window(1032.0, 1376.0, 60).begin().wait(300)
+}
+
+fn finger(tape: Tape, phase: yebisu_check::event::TouchPhase, y: f32) -> Tape {
+    tape.touch(Pointer::Finger, phase, 250.0, y)
+}
+
+fn scrolled(tape: Tape, by: By, rows: f64) -> Tape {
+    tape.add(Event::Scrolled {
+        at: At {
+            host: "h1".into(),
+            pane: "p1".into(),
+        },
+        by,
+        lines: (by == By::Host).then_some(rows),
+        top: (by == By::App).then_some(rows),
+    })
+}
+
+/// A throw: twenty rows under the finger, and `first` rows right after it.
+fn throw(coast: &[f64]) -> Tape {
+    let tape = finger(window(), Began, 300.0);
+    let tape = scrolled(finger(tape.wait(95), Moved, 500.0), By::Host, 10.0);
+    let tape = scrolled(finger(tape.wait(90), Ended, 700.0), By::Host, 10.0);
+    coast
+        .iter()
+        .fold(tape, |tape, rows| scrolled(tape.wait(11), By::Host, *rows))
+}
+
+#[test]
+fn a_throw_scrolls_as_far_as_the_finger_and_then_coasts() {
+    let coast: Vec<f64> = (0..40).map(|step| 1.6 * 0.94_f64.powi(step)).collect();
+    let back: Vec<f64> = coast.iter().map(|rows| -rows).collect();
+    let cases = |how: &str, cases| table(json!({"check":"scrolls","how":how}), cases);
+    let tables = [
+        cases(
+            "follows",
+            vec![
+                ("thrown", Pass, throw(&coast).wait(2000)),
+                ("half of it was lost", Fail, {
+                    let mut tape = throw(&coast).wait(2000);
+                    tape = tape.without(|event| {
+                        matches!(event, Event::Scrolled { lines: Some(lines), .. } if *lines == 10.0)
+                    });
+                    tape
+                }),
+            ],
+        ),
+        cases(
+            "coasts",
+            vec![
+                ("thrown", Pass, throw(&coast).wait(2000)),
+                ("it coasts the other way", Fail, throw(&back).wait(2000)),
+            ],
+        ),
+    ];
+    let wrong: Vec<String> = tables.iter().flat_map(Table::run).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// On the iPad itself the text stops at the ends of the history.
+#[test]
+fn a_finger_that_goes_on_at_the_end_of_the_history_scrolls_nothing() {
+    let pan = |tape: Tape, rows: f32, moved: f64, top: f64| {
+        let mut tape = finger(tape, Began, 600.0);
+        for part in 1..=10 {
+            let part = part as f32 / 10.0;
+            tape = finger(tape.wait(95), Moved, 600.0 + rows * 20.0 * part);
+            tape = scrolled(tape, By::App, top - moved * f64::from(part));
+        }
+        finger(tape.wait(200), Ended, 600.0 + rows * 20.0).wait(2000)
+    };
+    let begin = || scrolled(window(), By::App, 500.0);
+    let table = table(
+        json!({"check":"scrolls","how":"follows"}),
+        vec![
+            (
+                "back to the newest row and further",
+                Pass,
+                pan(pan(begin(), 10.0, 10.0, 500.0), -16.0, -10.0, 490.0),
+            ),
+            (
+                "only half of the way back",
+                Fail,
+                pan(pan(begin(), 10.0, 10.0, 500.0), -16.0, -5.0, 490.0),
+            ),
+            (
+                "the oldest row",
+                Pending,
+                pan(scrolled(window(), By::App, 4.0), 10.0, 4.0, 4.0),
+            ),
+            (
+                "the first pan is lost at the newest row",
+                Fail,
+                pan(begin(), 10.0, 0.0, 500.0),
+            ),
+        ],
+    );
+    let wrong = table.run();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The finger that caught the text rests, and then pulls it on. Moves are
+/// recorded every 100 ms, so the text goes on before the record says so.
+#[test]
+fn a_finger_that_rests_and_then_drags_has_caught_the_text() {
+    let coast: Vec<f64> = (0..8).map(|step| 1.6 * 0.94_f64.powi(step)).collect();
+    let caught = || finger(throw(&coast), Began, 400.0);
+    let dragged = |rest: u64, early: bool| {
+        let tape = caught().wait(rest);
+        let tape = if early {
+            scrolled(tape, By::Host, 1.0).wait(200)
+        } else {
+            tape
+        };
+        let tape = finger(tape, Moved, 404.0);
+        let tape = scrolled(tape.wait(20), By::Host, 0.5);
+        let tape = scrolled(tape.wait(30), By::Host, 1.0);
+        finger(finger(tape.wait(50), Moved, 440.0).wait(50), Ended, 440.0).wait(1500)
+    };
+    let table = table(
+        json!({"check":"scrolls","how":"caught"}),
+        vec![
+            ("caught, then dragged", Pass, dragged(500, false)),
+            ("it went on meanwhile", Fail, dragged(300, true)),
+        ],
+    );
+    let wrong = table.run();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The hand types into the old pane just before another one switches it.
+#[test]
+fn input_from_before_a_switch_belongs_to_the_old_pane() {
+    let check = json!({"check":"during","from":{"is":"host","did":"focus_pane p2"},
+        "checks":[{"check":"lands_in","at":"h1/p2"}]});
+    let typed = |late: bool| {
+        let tape = start().letter_down('a');
+        let tape = if late {
+            tape.host("focus_pane p2").got_text("a")
+        } else {
+            tape.got_text("a").host("focus_pane p2")
+        };
+        tape.up("a").into_pane("h1/p2").types("b")
+    };
+    let table = table(
+        check,
+        vec![
+            ("before the switch", Pass, typed(false)),
+            ("after it", Fail, typed(true)),
+        ],
+    );
+    let wrong = table.run();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A record that does not say over which connection something came.
+#[test]
+fn an_unknown_connection_is_no_loss() {
+    let claim = claim(
+        json!([seen(json!({"is":"any_key","origin":"hardware"}))]),
+        json!([{"check":"receives","stream":"ab","over":"new"}]),
+    );
+    stays_open(&claim, &start().types("ab").wait(SETTLE + 1));
+    let lost = judge(
+        &claim,
+        &start().types("a").letter_down('b').wait(SETTLE + 1),
+    );
+    assert!(matches!(lost, Verdict::Fail { .. }), "{lost:?}");
+}
+
+/// A text that could name a saved host is withheld, and so decides nothing.
+#[test]
+fn a_withheld_text_decides_nothing() {
+    let line = |text: &str| {
+        start()
+            .types("a")
+            .part("status_line", text, rect(0.0, 0.0, 9.0, 9.0))
+            .wait(SETTLE + 1)
+    };
+    let typed = json!({"is":"any_key","origin":"hardware","phase":"up"});
+    let paused = json!({"is":"drawn","part":"status_line","contains":"paused"});
+    for check in [
+        json!({"check":"never","what":paused,"given":typed}),
+        json!({"check":"seen","what":paused,"times":{"exactly":1}}),
+        json!({"check":"follows","first":typed,"then":paused,"ms":1500}),
+        json!({"check":"is","fact":{"drawn":"status_line"},"value":{"text":"paused"},"given":typed}),
+    ] {
+        let claim = claim(json!([seen(typed.clone())]), json!([check]));
+        stays_open(&claim, &line("withheld"));
+        let known = [judge(&claim, &line("paused")), judge(&claim, &line("h1"))];
+        let passed = known
+            .iter()
+            .filter(|known| **known == Verdict::Pass)
+            .count();
+        let failed = known
+            .iter()
+            .filter(|known| matches!(known, Verdict::Fail { .. }))
+            .count();
+        assert_eq!((passed, failed), (1, 1), "{check}: {known:?}");
+    }
+    // Two withheld texts may be two texts.
+    let line = json!({"drawn":"status_line"});
+    let switch = json!({"is":"host","did":"popup"});
+    let across = |before: &str, after: Option<&str>| {
+        let painted =
+            |tape: Tape, text: &str| tape.part("status_line", text, rect(0.0, 0.0, 9.0, 9.0));
+        let tape = painted(start(), before).host("popup");
+        let tape = match after {
+            Some(text) => painted(tape, text),
+            None => tape,
+        };
+        tape.types("a").wait(SETTLE + 1)
+    };
+    for check in [
+        json!({"check":"kept","fact":line,"across":switch}),
+        json!({"check":"is","fact":line,"as_before":switch,"given":switch}),
+        json!({"check":"changed","fact":line,"across":switch}),
+    ] {
+        let claim = claim(json!([seen(typed.clone())]), json!([check]));
+        stays_open(&claim, &across("withheld", Some("withheld")));
+        stays_open(&claim, &across("withheld", None));
+        assert!(
+            !is_open(&judge(&claim, &across("h1", Some("h1")))),
+            "{check}"
+        );
+    }
+    let marked = json!({"check":"painted_as_marked","field":"terminal"});
+    let before = tape()
+        .mark("きょう", (3, 3))
+        .part("composition", "withheld", drawn(0, 3))
+        .begin()
+        .wait(300)
+        .up("k")
+        .wait(300)
+        .up("k");
+    let table = table(marked, vec![("from before the gesture", Pending, before)]);
+    assert_eq!(table.run(), Vec::<String>::new());
+}
+
+/// The iPad sleeps in the middle, and the record's clock with it.
+#[test]
+fn a_sleep_between_two_keys_took_its_time() {
+    let key = |chord: &str, phase: &str| json!({"is":"key","chord":chord,"phase":phase,"origin":"hardware"});
+    let lasted = |limit: &str, ms: u64| {
+        json!({"check":"seen","times":{"exactly":1},"what":{"is":"lasted","from":key("a","up"),
+            "to":key("b","down"),limit:ms}})
+    };
+    let slept = |seconds: u64, known: bool| {
+        let at = |ms: u64| known.then_some(1_800_000_000_000 + ms);
+        start()
+            .types("a")
+            .add(Event::Lifecycle {
+                phase: Phase::Background,
+                utc: at(0),
+            })
+            .wait(1000)
+            .add(Event::Lifecycle {
+                phase: Phase::Active,
+                utc: at(seconds * 1000),
+            })
+            .types("b")
+    };
+    let tables = [
+        table(
+            lasted("at_most", 5000),
+            vec![
+                ("a second", Pass, slept(1, true)),
+                ("a minute", Pending, slept(60, true)),
+                ("nobody knows", Pending, slept(1, false)),
+            ],
+        ),
+        table(
+            lasted("at_least", 50_000),
+            vec![
+                ("a second", Pending, slept(1, true)),
+                ("a minute", Pass, slept(60, true)),
+                ("nobody knows", Pending, slept(60, false)),
+            ],
+        ),
+    ];
+    let wrong: Vec<String> = tables.iter().flat_map(Table::run).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An effect that comes in the last moment came in time.
+#[test]
+fn the_last_moment_is_in_time() {
+    let tab = json!({"is":"request","method":"tab.create"});
+    let claim = claim(
+        json!([seen(
+            json!({"is":"key","chord":"cmd-t","phase":"up","origin":"hardware"})
+        )]),
+        json!([seen(tab)]),
+    );
+    let after = |ms: u64| {
+        start()
+            .key_event("cmd-t", KeyPhase::Down, Outcome::Command("new_tab".into()))
+            .up("cmd-t")
+            .wait(ms - 5)
+            .request("tab.create", json!({}))
+    };
+    assert_eq!(judge(&claim, &after(SETTLE)), Verdict::Pass);
+    let late = judge(&claim, &after(SETTLE + 1));
+    assert!(matches!(late, Verdict::Fail { .. }), "{late:?}");
+}
+
+/// A release that the host notes after the next press was let go first.
+#[test]
+fn receipts_keep_their_own_kind() {
+    let check = json!({"check":"each_press_once","min":1,"composing":true});
+    let keyed = start()
+        .wait(100)
+        .commit("a", false, true)
+        .got(Received::Key {
+            chord: "a".into(),
+            phase: KeyPhase::Down,
+        })
+        .up("a")
+        .wait(600);
+    let table = table(check, vec![("a letter that comes as a key", Pass, keyed)]);
+    assert_eq!(table.run(), Vec::<String>::new());
+}

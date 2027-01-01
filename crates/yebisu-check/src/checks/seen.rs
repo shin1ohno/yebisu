@@ -23,6 +23,8 @@ pub struct Seen<'a> {
     gesture: usize,
     questions: &'a [Question],
     quiet_ms: u64,
+    /// A withheld text counts as the one that is asked for ([`Seen::maybe`]).
+    guessing: bool,
 }
 
 impl<'a> Seen<'a> {
@@ -36,6 +38,7 @@ impl<'a> Seen<'a> {
             gesture: start,
             questions: &[],
             quiet_ms: QUIET_MS,
+            guessing: false,
         }
     }
     /// The same events judged at `ms`.
@@ -101,6 +104,21 @@ impl<'a> Seen<'a> {
     /// Positions of the events `pattern` matches.
     pub(crate) fn hits(&self, pattern: &Pattern) -> Vec<usize> {
         pattern::hits(self, pattern)
+    }
+    /// Positions of the events that `pattern` may match too: their text was
+    /// withheld, so nobody knows, and they decide nothing.
+    pub(super) fn maybe(&self, pattern: &Pattern) -> Vec<usize> {
+        let sure = self.hits(pattern);
+        let guess = Self {
+            guessing: true,
+            ..*self
+        };
+        let mut all = guess.hits(pattern);
+        all.retain(|hit| !sure.contains(hit));
+        all
+    }
+    pub(super) fn is_guessing(&self) -> bool {
+        self.guessing
     }
     pub(crate) fn first(&self, pattern: &Pattern) -> Option<usize> {
         self.hits(pattern).first().copied()

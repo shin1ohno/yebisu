@@ -175,8 +175,8 @@ fn misses(expected: &Expected, painted: &[Cells]) -> Option<String> {
     Some(format!("row {row} is highlighted too"))
 }
 
-/// What followed the drag: the last selected text, the last highlight and the
-/// last copy, each with its number.
+/// What followed the drag: the last selected text, the highlight while it was
+/// selected and the last copy, each with its number.
 #[derive(Default)]
 struct Outcome<'a> {
     text: Option<(u64, &'a str)>,
@@ -186,19 +186,31 @@ struct Outcome<'a> {
 
 fn outcome<'a>(seen: &Seen<'a>, drag: &Drag<'_>) -> Outcome<'a> {
     let mut found = Outcome::default();
+    let mut lasts = false;
+    // The text may be selected although its highlight is gone.
+    let mut vanished = false;
     for event in &seen.events[drag.began..] {
         match &event.event {
-            Event::Selection {
-                text: Some(text), ..
-            } => found.text = Some((event.seq, text)),
-            Event::Drawn { part, cells, .. } if part == "highlight" && !cells.is_empty() => {
-                found.painted = Some((event.seq, cells));
+            Event::Selection { text, .. } => {
+                lasts = text.is_some();
+                if let Some(text) = text {
+                    found.text = Some((event.seq, text));
+                }
+            }
+            Event::Drawn { part, cells, .. } if part == "highlight" => {
+                vanished = cells.is_empty();
+                if !vanished {
+                    found.painted = Some((event.seq, cells));
+                }
             }
             Event::Clipboard { text, own, .. } if *own != Some(false) => {
                 found.copied = Some((event.seq, text.as_deref()));
             }
             _ => {}
         }
+    }
+    if lasts && vanished {
+        found.painted = None;
     }
     found
 }

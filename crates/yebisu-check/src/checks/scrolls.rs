@@ -19,6 +19,11 @@ const STOP_MS: u64 = 100;
 const STAYS_MS: u64 = 1000;
 /// A finger that went this far scrolls by itself again.
 const SLOP: f32 = 10.0;
+/// Moves are recorded every 100 ms, so a finger may have gone this long before
+/// the first move that says so.
+const MOVES_MS: u64 = 150;
+/// So near to an end of the history the text is at it.
+const AT_THE_END: f64 = 0.1;
 
 /// One contact from its touch to its lift.
 #[derive(Clone, Copy, Debug)]
@@ -26,11 +31,28 @@ struct Contact {
     began: u64,
     seq: u64,
     from: f32,
-    /// When it first went further than a resting finger does.
+    /// When it last was where a resting finger is, if it went further.
     went: Option<u64>,
+    /// Its last recorded move before that.
+    near: Option<u64>,
     /// The place before the lift, for the speed.
     swing: (u64, f32),
     lifted: Option<(u64, f32)>,
+}
+
+impl Contact {
+    /// Its speed at the lift, in points a second, positive downwards; none for a
+    /// finger that rested before.
+    fn speed(&self) -> f32 {
+        let (Some((lifted, at)), (since, from)) = (self.lifted, self.swing) else {
+            return 0.0;
+        };
+        let swing = lifted.saturating_sub(since).max(1);
+        if swing > SWING_MS {
+            return 0.0;
+        }
+        (at - from) * 1000.0 / swing as f32
+    }
 }
 
 fn contacts(seen: &Seen<'_>) -> Vec<Contact> {
@@ -45,6 +67,7 @@ fn contacts(seen: &Seen<'_>) -> Vec<Contact> {
                 seq: event.seq,
                 from: *y,
                 went: None,
+                near: None,
                 swing: (event.ms, *y),
                 lifted: None,
             });
@@ -53,8 +76,11 @@ fn contacts(seen: &Seen<'_>) -> Vec<Contact> {
         let Some(contact) = all.last_mut().filter(|contact| contact.lifted.is_none()) else {
             continue;
         };
-        if (y - contact.from).abs() > SLOP {
-            contact.went.get_or_insert(event.ms);
+        if (y - contact.from).abs() <= SLOP {
+            contact.near = Some(event.ms);
+        } else {
+            let near = contact.near.filter(|near| near + MOVES_MS >= event.ms);
+            contact.went.get_or_insert(near.unwrap_or(event.ms));
         }
         match phase {
             TouchPhase::Moved => {
@@ -116,6 +142,35 @@ fn steps(seen: &Seen<'_>) -> Vec<Step> {
     if told.is_empty() { painted } else { told }
 }
 
+/// Whether the text stands at the end of the history towards which it was
+/// pulled, so that nothing more could come. Only the iPad's own picture says so:
+/// a host that is told to scroll is told the whole way. The newest row is the
+/// furthest one that was seen.
+fn is_at_the_end(seen: &Seen<'_>, until: u64, older: bool) -> bool {
+    let mut tops: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    let mut last = None;
+    for event in seen.before.iter().chain(seen.events) {
+        match &event.event {
+            Event::Scrolled { by: By::Host, .. } => return false,
+            Event::Scrolled {
+                at, top: Some(top), ..
+            } if event.ms <= until => {
+                let known = tops.entry(at.to_string()).or_insert((*top, *top));
+                *known = (*top, known.1.max(*top));
+                last = Some(*known);
+            }
+            _ => {}
+        }
+    }
+    last.is_some_and(|(top, newest)| {
+        if older {
+            top <= AT_THE_END
+        } else {
+            top >= newest - AT_THE_END
+        }
+    })
+}
+
 /// The height of a cell.
 fn row(seen: &Seen<'_>) -> Option<f32> {
     let all = seen.before.iter().chain(seen.events);
@@ -159,6 +214,7 @@ pub(super) fn judge(seen: &Seen<'_>, how: Scrolling, slack: f32) -> Verdict {
 fn follows(seen: &Seen<'_>, slack: f32) -> Verdict {
     let pans = pans(seen, slack);
     let steps = steps(seen);
+    let height = row(seen).unwrap_or_default();
     let mut verdicts = Vec::new();
     for (contact, rows) in &pans {
         let lifted = contact.lifted.map_or(contact.began, |(ms, _)| ms);
@@ -166,8 +222,29 @@ fn follows(seen: &Seen<'_>, slack: f32) -> Verdict {
             .iter()
             .filter(|step| (contact.began..=lifted + LAST_STEP_MS).contains(&step.ms));
         let went: f64 = mine.clone().map(|step| step.rows).sum();
-        let off = (went - f64::from(*rows)).abs();
-        verdicts.push(if off <= f64::from(slack) {
+        let wanted = f64::from(*rows);
+        let fits = |went: f64| (went - wanted).abs() <= f64::from(slack);
+        // After a throw the coast begins at once, and nothing tells its first
+        // steps from the last one of the finger.
+        let fast = contact.speed().abs() * LAST_STEP_MS as f32 / 1000.0 > slack / 2.0 * height;
+        let at_the_lift = || {
+            let mut so_far = 0.0;
+            // The steps up to the lift, then one more each time.
+            let sums = mine.clone().map(|step| {
+                so_far += step.rows;
+                (step.ms, so_far)
+            });
+            let sums: Vec<(u64, f64)> = sums.collect();
+            let held = sums.iter().rev().find(|(ms, _)| *ms <= lifted);
+            let late = sums.iter().filter(|(ms, _)| *ms > lifted);
+            held.into_iter().chain(late).any(|(_, rows)| fits(*rows))
+        };
+        let right = fits(went) || (fast && at_the_lift());
+        let short = went * wanted >= 0.0 && went.abs() < wanted.abs();
+        if !right && short && is_at_the_end(seen, lifted + LAST_STEP_MS, wanted > 0.0) {
+            continue;
+        }
+        verdicts.push(if right {
             if seen.now > lifted + LAST_STEP_MS {
                 Verdict::Pass
             } else {
@@ -204,17 +281,21 @@ fn coasts(seen: &Seen<'_>) -> Verdict {
     let steps = steps(seen);
     let mut coasted = false;
     for (index, contact) in all.iter().enumerate() {
-        let Some((lifted, at)) = contact.lifted else {
+        if contact.lifted.is_none() {
             continue;
-        };
-        let (_, next, after) = coast(seen, &steps, &all, index);
-        let (since, from) = contact.swing;
-        let swing = lifted.saturating_sub(since).max(1);
-        let thrown = contact.went.is_some()
-            && swing <= SWING_MS
-            && (at - from).abs() * 1000.0 / swing as f32 >= THROWN;
+        }
+        let (lifted, next, after) = coast(seen, &steps, &all, index);
+        let speed = contact.speed();
+        let thrown = contact.went.is_some() && speed.abs() >= THROWN;
+        let went: f64 = after.iter().map(|step| step.rows).sum();
+        if thrown && went * f64::from(speed) < 0.0 {
+            return Verdict::fail(
+                "the coast goes against the finger that threw it",
+                [contact.seq],
+            );
+        }
         let Some(last) = after.last().filter(|last| last.ms >= lifted + COAST_MS) else {
-            if thrown && next > lifted + LOST_MS {
+            if thrown && next > lifted + LOST_MS && !is_at_the_end(seen, next, speed > 0.0) {
                 return Verdict::fail(
                     "the text stopped with the finger that threw it",
                     [contact.seq],

@@ -136,15 +136,20 @@ impl Gesture {
             let mut noticing = claim.checks.iter().filter(|check| check.notices(need));
             noticing.any(|check| {
                 let waits = check.all().into_iter().flat_map(Check::waits_for);
-                let waits = waits.flat_map(crate::checks::Pattern::needs);
-                let needs = claim.only_if.iter().filter_map(Check::needs).flatten();
-                needs
-                    .chain(waits)
-                    .all(|other| !path.contains(&other) && self.notices(&other, path))
+                let mut waits = waits.flat_map(crate::checks::Pattern::needs);
+                self.can_fail(claim, path)
+                    && waits.all(|other| !path.contains(&other) && self.notices(&other, path))
             })
         });
         path.pop();
         noticed
+    }
+
+    /// Whether the conditions of `claim` rest on nothing of `path`, and each
+    /// that yebisu could spoil is noticed.
+    fn can_fail(&self, claim: &Claim, path: &mut Vec<Need>) -> bool {
+        let mut needs = claim.only_if.iter().filter_map(Check::needs).flatten();
+        needs.all(|other| !path.contains(&other) && self.notices(&other, path))
     }
 
     /// Conditions are for the hand, iPadOS and the practice host.
@@ -154,10 +159,11 @@ impl Gesture {
                 return Err(format!("has the condition {}, which is none", words(check)));
             };
             // Another claim that asks for the very same is open or wrong with it.
+            let mut path = needs.clone();
             let asked = self.claims.iter().any(|other| {
                 !std::ptr::eq(other, claim)
                     && other.checks.contains(check)
-                    && !other.only_if.contains(check)
+                    && self.can_fail(other, &mut path)
             });
             if asked {
                 continue;

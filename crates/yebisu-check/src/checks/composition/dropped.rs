@@ -44,6 +44,12 @@ impl<'a> Dropped<'a> {
         self.texts.contains(&text) && !(text.len() == 1 && text.is_ascii())
     }
 
+    /// Whether the confirmation `text` is a dropped one that came late and not
+    /// what is marked `now`. The input method may confirm the beginning alone.
+    fn is_late(&self, text: &str, now: Option<&&str>) -> bool {
+        self.holds(text) && !now.is_some_and(|now| now.starts_with(text))
+    }
+
     fn undecided(&self, text: &str, event: &Stamped) -> Verdict {
         Verdict::undecided(
             format!(
@@ -107,7 +113,11 @@ pub(in crate::checks) fn discarded(seen: &Seen<'_>, wanted: Field, same_again: b
             }
             Some(Step::Confirmed(text) | Step::Plain(text)) => {
                 // With its own new marks the same text is a new one.
-                let renewed = same_again && !marked.is_empty();
+                let renewed = same_again
+                    && !marked.is_empty()
+                    && !dropped
+                        .as_ref()
+                        .is_some_and(|dropped| dropped.is_late(text, marked.last()));
                 if let Some(dropped) = &mut dropped {
                     if !renewed && (!dropped.fresh || dropped.holds(text)) {
                         return if dropped.open && dropped.holds(text) {
@@ -178,23 +188,37 @@ fn copies(seen: &Seen<'_>, dropped: &Dropped<'_>) -> Verdict {
 pub(in crate::checks) fn lack(seen: &Seen<'_>, wanted: Field) -> Lack {
     let mut marked = false;
     let mut dropped = false;
-    let mut renewed = false;
-    for (_, step) in steps(seen, wanted) {
+    // What the hand confirmed since then, and whether yebisu refused some of it.
+    let mut confirmed = String::new();
+    let mut refused = false;
+    let mut since = 0;
+    for (event, step) in steps(seen, wanted) {
         match step {
-            Step::Shown { .. } => {
-                marked = true;
-                renewed |= dropped;
+            Step::Shown { .. } => marked = true,
+            Step::Discarded(_) if marked => {
+                (marked, dropped, refused) = (false, true, false);
+                confirmed.clear();
+                since = event.seq;
             }
-            Step::Discarded(_) if marked => (marked, dropped, renewed) = (false, true, false),
-            Step::Confirmed(_) | Step::Cancelled => marked = false,
+            Step::Confirmed(text) => {
+                marked = false;
+                confirmed.push_str(text);
+            }
+            Step::Plain(text) => confirmed.push_str(text),
+            // Before the new marks it is the old text, which has to be refused.
+            Step::Refused => refused |= dropped && marked,
+            Step::Cancelled => marked = false,
             _ => {}
         }
     }
+    let after = seen.events.iter().filter(|event| event.seq > since);
+    let arrived: String = after.filter_map(|event| text_in(&event.event)).collect();
     if !dropped && marked {
         Lack::Effect("the marked text was not dropped".into())
-    } else if renewed && !marked {
+    } else if dropped && (refused || arrived != confirmed) {
         Lack::Effect("the text that was typed again did not arrive".into())
     } else {
+        // All of it arrived, and it was another text than before.
         Lack::Hand
     }
 }
@@ -222,19 +246,21 @@ pub(in crate::checks) fn commits_once(seen: &Seen<'_>, times: usize) -> Verdict 
     let mut marked = false;
     let mut shown: Vec<&str> = Vec::new();
     let mut dropped: Option<Dropped<'_>> = None;
+    // What only the owner can decide hides nothing that is wrong either way.
+    let mut open: Option<Verdict> = None;
     for (event, step) in steps(seen, Field::Terminal) {
-        if let (Step::Confirmed(text) | Step::Plain(text), false, Some(dropped)) =
-            (&step, marked, &dropped)
-            && dropped.holds(text)
+        if let (Step::Confirmed(text) | Step::Plain(text), Some(dropped)) = (&step, &dropped)
+            && dropped.is_late(text, shown.last())
         {
-            return if dropped.open {
-                dropped.undecided(text, event)
-            } else {
-                Verdict::fail(
+            if !dropped.open {
+                return Verdict::fail(
                     format!("the late confirmation {text:?} of a dropped text was accepted"),
                     [dropped.seq, event.seq],
-                )
-            };
+                );
+            }
+            open.get_or_insert_with(|| dropped.undecided(text, event));
+            wanted.push_str(text);
+            continue;
         }
         let again = match step {
             Step::Shown { text, .. } => {
@@ -298,7 +324,9 @@ pub(in crate::checks) fn commits_once(seen: &Seen<'_>, times: usize) -> Verdict 
             confirmed.iter().map(|(event, _)| event.seq),
         );
     }
-    if got == wanted && times > 0 && confirmed.len() >= times {
+    if let Some(open) = open {
+        open
+    } else if got == wanted && times > 0 && confirmed.len() >= times {
         Verdict::Pass
     } else {
         Verdict::Pending

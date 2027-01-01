@@ -3,7 +3,7 @@
 //! stimulus never is.
 use super::{
     Change, Check, Fact, Pattern, Scrolling, Seen, Verdict, What, composition, during,
-    facts::{before, now},
+    facts::{before, is_withheld, may_be, now},
     painted, placed, scrolls, selects, words,
 };
 use crate::event::{Event, KeyPhase, Origin};
@@ -44,6 +44,8 @@ impl Lack {
                 None => Self::wanted(seen, first),
             },
             _ if pattern.is_outside() => Self::Hand,
+            // It may have come, and its text was withheld.
+            _ if !seen.maybe(pattern).is_empty() => Self::Unknown,
             _ => Self::Effect(format!("wanted {}, nothing came", words(pattern))),
         }
     }
@@ -63,8 +65,8 @@ fn unmoved(seen: &Seen<'_>, fact: &Fact, across: Option<usize>, pattern: &Patter
         return Lack::of(pattern);
     };
     match before(seen, fact, hit) {
-        Some(old) => Lack::effect(format!("{} stayed {old}", words(fact))),
-        None => Lack::Unknown,
+        Some(old) if !is_withheld(&old) => Lack::effect(format!("{} stayed {old}", words(fact))),
+        _ => Lack::Unknown,
     }
 }
 
@@ -113,14 +115,23 @@ impl Check {
                 if seen.first(given).is_none() {
                     return Lack::of(given);
                 }
-                match self.wanted().of(seen, fact) {
+                let found = now(seen, fact);
+                let asked = self.wanted();
+                match asked.of(seen, fact) {
+                    Some(wanted)
+                        if found.as_ref().is_some_and(|found| {
+                            may_be(&wanted, found, f64::from(asked.slack))
+                        }) =>
+                    {
+                        Lack::Unknown
+                    }
                     Some(wanted) => Lack::effect(format!(
                         "{} is {}, wanted {wanted}",
                         words(fact),
-                        told(now(seen, fact))
+                        told(found)
                     )),
                     // Of two facts that have to agree one was never told.
-                    None => match (&self.wanted().same_as, now(seen, fact)) {
+                    None => match (asked.same_as, found) {
                         (Some(other), Some(found)) => Lack::effect(format!(
                             "{} is unknown, {} is {found}",
                             words(other),

@@ -2,7 +2,7 @@
 use super::{Pattern, touched::named};
 use crate::{
     checks::Seen,
-    event::{Event, KeyPhase, Outcome, Received, base, chord},
+    event::{Event, KeyPhase, Outcome, Received, WITHHELD, base, chord},
 };
 use std::collections::BTreeMap;
 
@@ -41,7 +41,7 @@ pub(super) fn frames(seen: &Seen<'_>, pattern: &Pattern, current: Option<bool>) 
                 let now = links.get(host.as_str()).map(|now| now == generation);
                 if let Some(index) = index
                     && known(current.as_ref(), now.as_ref())
-                    && is(pattern, &stamped.event)
+                    && is(pattern, &stamped.event, seen.is_guessing())
                 {
                     found.push(index);
                 }
@@ -52,7 +52,10 @@ pub(super) fn frames(seen: &Seen<'_>, pattern: &Pattern, current: Option<bool>) 
     found
 }
 
-pub(super) fn is(pattern: &Pattern, event: &Event) -> bool {
+/// Whether `event` is what `pattern` names. When `guessing`, a withheld text is
+/// the one that is asked for.
+pub(super) fn is(pattern: &Pattern, event: &Event, guessing: bool) -> bool {
+    let hidden = |text: Option<&String>| guessing && text.is_some_and(|text| text == WITHHELD);
     match (pattern, event) {
         (Pattern::Start, Event::Gesture { .. })
         | (Pattern::AnyInput, Event::Received { .. })
@@ -241,7 +244,7 @@ pub(super) fn is(pattern: &Pattern, event: &Event) -> bool {
                 key: at,
                 value: now,
             },
-        ) => key == at && fits(value.as_ref(), now),
+        ) => key == at && (fits(value.as_ref(), now) || (guessing && now == WITHHELD)),
         (
             Pattern::Keyboard {
                 placement,
@@ -319,11 +322,12 @@ pub(super) fn is(pattern: &Pattern, event: &Event) -> bool {
             named(part, name)
                 && event.visible().is_none() == *gone
                 && known(field.as_ref(), at.as_ref())
-                && known(text.as_ref(), now.as_ref())
-                && contains.as_ref().is_none_or(|part| {
-                    let now = now.as_ref();
-                    now.is_some_and(|now| now.contains(part))
-                })
+                && (hidden(now.as_ref())
+                    || (known(text.as_ref(), now.as_ref())
+                        && contains.as_ref().is_none_or(|part| {
+                            let now = now.as_ref();
+                            now.is_some_and(|now| now.contains(part))
+                        })))
                 && known(on.as_ref(), lit.as_ref())
         }
         (
@@ -357,7 +361,7 @@ pub(super) fn is(pattern: &Pattern, event: &Event) -> bool {
             },
         ) => {
             fits(to.as_ref(), went)
-                && known(address.as_ref(), named.as_ref())
+                && (hidden(named.as_ref()) || known(address.as_ref(), named.as_ref()))
                 && fits(accepted.as_ref(), took)
         }
         (Pattern::PasteboardRead { by, own }, Event::PasteboardRead { by: who, got }) => {

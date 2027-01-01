@@ -8,8 +8,9 @@ use crate::{
 };
 use std::collections::VecDeque;
 
-/// Two effects this close come from one press: a conversion may be marked twice,
-/// first the text and then the clause.
+/// Two effects this close come from one press, unless they show by themselves
+/// that they are two ([`is_another`]): a conversion may be marked twice, first
+/// the text and then the clause.
 const SAME_MS: u64 = 30;
 /// An effect this much older than a release belongs to no press that is still
 /// to be released: the hand rolls from key to key faster.
@@ -42,6 +43,26 @@ fn gives(event: &Event) -> bool {
     }
 }
 
+/// Whether `now` comes from another press than `before`, however close they are:
+/// a hand that rolls from key to key presses two within a few milliseconds.
+fn is_another(before: &Event, now: &Event) -> bool {
+    match (before, now) {
+        (Event::Mark { text: old, .. }, Event::Mark { text: new, .. }) => {
+            !old.is_empty() && !new.is_empty() && old != new
+        }
+        // Each letter typed without marks is handed over by itself.
+        (
+            Event::Commit {
+                composing: false, ..
+            },
+            Event::Commit {
+                composing: false, ..
+            },
+        ) => true,
+        _ => false,
+    }
+}
+
 /// A press by its release.
 struct Press {
     seq: u64,
@@ -53,15 +74,30 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
     // Effects that no press has claimed yet.
     let mut given: VecDeque<u64> = VecDeque::new();
     let mut last: Option<u64> = None;
+    // The last text that UIKit handed over.
+    let mut text: Option<&Event> = None;
+    let mut released: Option<u64> = None;
+    // A receipt that a release before it has claimed.
+    let mut claimed: Option<usize> = None;
     // Presses that yebisu or the system took for itself.
     let mut elsewhere: Vec<String> = Vec::new();
     let mut count = 0;
     for (index, event) in events.iter().enumerate() {
         if gives(&event.event) {
-            if last.is_none_or(|last| event.ms > last + SAME_MS) {
+            if text == Some(&event.event) && matches!(event.event, Event::Mark { .. }) {
+                continue; // UIKit said the same once more: no press did that.
+            }
+            let handed = matches!(event.event, Event::Mark { .. } | Event::Commit { .. });
+            let another = handed && text.is_some_and(|text| is_another(text, &event.event));
+            if (another || last.is_none_or(|last| event.ms > last + SAME_MS))
+                && claimed != Some(index)
+            {
                 given.push_back(event.ms);
             }
             last = Some(event.ms);
+            if handed {
+                text = Some(&event.event);
+            }
             continue;
         }
         let Event::Key {
@@ -94,8 +130,17 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
             continue;
         }
         let sure = always_gives(&key);
-        let found = given.pop_front().is_some()
-            || (sure && receipt_follows(&events[index + 1..], event.ms));
+        // What is left from before the last release was for a key that the hand
+        // still held then, unless that is long ago: then a press gave it twice.
+        if let Some(released) = released.filter(|released| event.ms > released + ROLL_MS) {
+            given.retain(|ms| *ms > released);
+        }
+        released = Some(event.ms);
+        let mut found = given.pop_front().is_some();
+        if !found && sure {
+            claimed = receipt_after(&events[index + 1..], event.ms).map(|later| index + 1 + later);
+            found = claimed.is_some();
+        }
         given.retain(|ms| ms + ROLL_MS >= event.ms);
         count += usize::from(sure);
         if sure && !found {
@@ -109,13 +154,13 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
     (count, None)
 }
 
-/// Whether a host noted the key right after its release.
-fn receipt_follows(later: &[Stamped], released: u64) -> bool {
+/// Where a host noted the key right after its release.
+fn receipt_after(later: &[Stamped], released: u64) -> Option<usize> {
     later
         .iter()
         .take_while(|event| event.ms <= released + RECEIPT_MS)
         .take_while(|event| !matches!(event.event, Event::Key { .. }))
-        .any(|event| matches!(event.event, Event::Received { .. }))
+        .position(|event| matches!(event.event, Event::Received { .. }))
 }
 
 pub(in crate::checks) fn each_press(seen: &Seen<'_>, min: usize) -> Verdict {

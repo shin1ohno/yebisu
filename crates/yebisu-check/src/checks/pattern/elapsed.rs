@@ -24,20 +24,32 @@ pub(super) fn hits(
 
 /// The least and the greatest time that can have passed. The record's clock
 /// stands still while the iPad sleeps, so a trip away was at least as long as
-/// the record says; only the wall clock says how long at most.
+/// the record says; only the wall clock of the lifecycle events says how long at
+/// most, also when the trip lies between two other events.
 fn between(seen: &Seen<'_>, begin: usize, end: usize) -> (u64, Option<u64>) {
-    let (Some(begin), Some(end)) = (seen.events.get(begin), seen.events.get(end)) else {
+    let Some(events) = seen.events.get(begin..=end) else {
         return (0, None);
     };
-    let recorded = end.ms.saturating_sub(begin.ms);
-    match (&begin.event, &end.event) {
-        (Event::Lifecycle { utc: a, .. }, Event::Lifecycle { utc: b, .. }) => match (a, b) {
-            (Some(a), Some(b)) => {
-                let took = b.saturating_sub(*a).max(recorded);
-                (took, Some(took))
-            }
-            _ => (recorded, None),
-        },
-        _ => (recorded, Some(recorded)),
+    let (Some(first), Some(last)) = (events.first(), events.last()) else {
+        return (0, None);
+    };
+    let recorded = last.ms.saturating_sub(first.ms);
+    let trip: Vec<(u64, Option<u64>)> = events
+        .iter()
+        .filter_map(|event| match event.event {
+            Event::Lifecycle { utc, .. } => Some((event.ms, utc)),
+            _ => None,
+        })
+        .collect();
+    let (Some((left, from)), Some((back, to)), 2..) = (trip.first(), trip.last(), trip.len())
+    else {
+        return (recorded, Some(recorded));
+    };
+    match (from, to) {
+        (Some(from), Some(to)) => {
+            let slept = to.saturating_sub(*from).saturating_sub(back - left);
+            (recorded + slept, Some(recorded + slept))
+        }
+        _ => (recorded, None),
     }
 }

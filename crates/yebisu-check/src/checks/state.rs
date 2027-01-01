@@ -1,13 +1,21 @@
 //! Checks about how often, in which order and around what something happened.
 use super::{
     Fact, Pattern, Seen, Times, Verdict,
-    facts::{alike, before, carried, now, value},
+    facts::{alike, before, carried, is_withheld, now, value},
 };
 use crate::{
     catalog::Question,
     event::{Event, Stamped},
 };
 use serde_json::Value;
+
+/// Something happened that may be what the check is about: its text was withheld.
+fn withheld(seen: &Seen<'_>, at: &[usize]) -> Verdict {
+    Verdict::undecided(
+        "a text that could name a saved host was withheld",
+        at.iter().map(|hit| seen.seq(*hit)),
+    )
+}
 
 pub(super) fn seen(seen: &Seen<'_>, what: &Pattern, times: Times) -> Verdict {
     let hits = seen.hits(what);
@@ -19,7 +27,11 @@ pub(super) fn seen(seen: &Seen<'_>, what: &Pattern, times: Times) -> Verdict {
             hits.iter().map(|hit| seen.seq(*hit)),
         ),
         Times::Exactly(n) | Times::AtLeast(n) if hits.len() < n => Verdict::Pending,
-        _ => Verdict::Pass,
+        Times::Exactly(_) => match seen.maybe(what) {
+            more if more.is_empty() => Verdict::Pass,
+            more => withheld(seen, &more),
+        },
+        Times::AtLeast(_) => Verdict::Pass,
     }
 }
 
@@ -33,10 +45,15 @@ pub(super) fn never(seen: &Seen<'_>, what: &Pattern, given: &Pattern) -> Verdict
         .filter(|hit| *hit > from)
         .map(|hit| seen.seq(hit))
         .collect();
-    if hits.is_empty() {
+    if !hits.is_empty() {
+        return Verdict::fail(format!("happened {} times, wanted none", hits.len()), hits);
+    }
+    let mut maybe = seen.maybe(what);
+    maybe.retain(|hit| *hit > from);
+    if maybe.is_empty() {
         Verdict::Pass
     } else {
-        Verdict::fail(format!("happened {} times, wanted none", hits.len()), hits)
+        withheld(seen, &maybe)
     }
 }
 
@@ -56,7 +73,14 @@ pub(super) fn follows(
         while effects.get(next).is_some_and(|effect| *effect <= cause) {
             next += 1;
         }
+        // What was withheld in between may have been it.
+        let end = effects.get(next).copied().unwrap_or(usize::MAX);
+        let mut maybe = seen.maybe(then);
+        maybe.retain(|hit| (cause + 1..end).contains(hit));
         let Some(effect) = effects.get(next) else {
+            if !maybe.is_empty() {
+                return withheld(seen, &maybe);
+            }
             let waited = seen.now.saturating_sub(seen.events[cause].ms);
             return match ms {
                 Some(ms) if waited > ms => Verdict::fail(
@@ -68,6 +92,9 @@ pub(super) fn follows(
         };
         let took = seen.events[*effect].ms - seen.events[cause].ms;
         if ms.is_some_and(|ms| took > ms) {
+            if !maybe.is_empty() {
+                return withheld(seen, &maybe);
+            }
             return Verdict::fail(
                 format!("took {took} ms"),
                 [seen.seq(cause), seen.seq(*effect)],
@@ -90,6 +117,7 @@ pub(super) fn kept(
     }
     let ends = until.map(|until| seen.hits(until));
     let mut open = false;
+    let mut hidden = false;
     for (index, hit) in hits.iter().copied().enumerate() {
         let Some(old) = before(seen, fact, hit) else {
             return Verdict::Pending;
@@ -103,6 +131,7 @@ pub(super) fn kept(
             .chain(hits.get(index + 1).copied())
             .min();
         open = ends.is_some() && end.is_none();
+        hidden |= is_withheld(&old);
         // Every value counts, not only the last: a terminal that shrinks and
         // grows again was not kept. The event itself may carry the fact (a
         // geometry with its rows).
@@ -117,7 +146,10 @@ pub(super) fn kept(
             }
         }
     }
-    if open {
+    if hidden {
+        // The same word stands for whatever was withheld.
+        withheld(seen, &hits)
+    } else if open {
         Verdict::Pending
     } else {
         Verdict::Pass
@@ -165,7 +197,10 @@ pub(super) fn is(seen: &Seen<'_>, fact: &Fact, wanted: Wanted<'_>, given: &Patte
         return Verdict::Pending;
     }
     match (wanted.of(seen, fact), now(seen, fact)) {
-        (Some(wanted_now), Some(found)) if alike(&wanted_now, &found, f64::from(wanted.slack)) => {
+        // Of two withheld texts nobody knows whether they are the same.
+        (Some(wanted_now), Some(found))
+            if alike(&wanted_now, &found, f64::from(wanted.slack)) && !is_withheld(&wanted_now) =>
+        {
             Verdict::Pass
         }
         _ => Verdict::Pending,
