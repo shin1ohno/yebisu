@@ -39,6 +39,7 @@ fn picture(texts: Vec<SeenText>, rows: &[(&str, Bounds<Pixels>)]) -> Picture {
     let controls = terminal.iter().chain(rows).map(|(name, at)| Control {
         name: (*name).into(),
         at: *at,
+        begins: true,
         ends: true,
     });
     let look = Look {
@@ -230,6 +231,15 @@ fn a_question_is_the_same_while_its_end_is_out_of_sight() {
     assert!(same(&whole, &two) && same(&two, &whole));
     let other = ["1. Skip it", "2. Leave it"].map(line);
     assert!(!same(&whole, &other));
+}
+
+#[test]
+fn the_end_of_a_question_asks_for_the_rest() {
+    let end = ["into main. Shall I merge it? (y/n)", "❯", "? for shortcuts"].map(line);
+    let ja = ["よ い で す か ？", "› "].map(line);
+    let done = ["● All tests pass.", "❯", "? for shortcuts"].map(line);
+    assert!(question::ends_in_question(&end) && question::ends_in_question(&ja));
+    assert!(!question::ends_in_question(&done));
 }
 
 #[test]

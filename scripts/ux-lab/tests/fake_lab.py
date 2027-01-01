@@ -71,6 +71,8 @@ class Truth:
                 'keys': round(taps * 0.4), 'scrolls': 0,
                 'errors': {'wrong_answer': int(wrong), 'wrong_agent': 0, 'stray_keys': 0, 'dead_taps': 1, 'wrong_taps': 0},
                 'missed': int(own.random() < truth['missed']), 'notice_seconds': [1.0],
+                'answers': [{'kind': 'allow', 'seconds': seconds / 2, 'touches': 2},
+                            {'kind': 'write', 'seconds': seconds / 2, 'touches': 9}],
                 'steps': [['look', seconds / 2], ['tap', seconds / 4], ['look', seconds / 4]]}
 
 

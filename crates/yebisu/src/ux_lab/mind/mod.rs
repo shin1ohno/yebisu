@@ -101,6 +101,9 @@ pub(crate) struct Mind<'a> {
     opened_at: f64,
     /// What was on the screen when a card was answered last, and whose it was.
     by_card: Option<(Picture, Who)>,
+    /// How often a walk went on to an agent that asks nothing: it has those who
+    /// wait first, so the rest of it holds none after two.
+    past_asking: usize,
     /// Agents that showed no question when opened, and when.
     fruitless: Vec<(Who, f64)>,
     /// Agents looked at one by one because nothing says who waits.
@@ -114,6 +117,8 @@ pub(crate) struct Mind<'a> {
     scans: usize,
     /// The list was followed down, and up, to its end without a find.
     scanned: (bool, bool),
+    /// The last tap did not do what was meant: no button lit up under it.
+    missed: bool,
     /// The last tap hit something else; what it says there.
     missed_tap: Option<String>,
     /// The terminal shows older lines than the last ones.
@@ -198,12 +203,14 @@ fn carry_out(
         digits: false,
         opened: Who::default(),
         opened_at: 0.0,
+        past_asking: 0,
         fruitless: Vec::new(),
         visited: HashSet::new(),
         waiting: Vec::new(),
         heard_of: 0,
         scans: 0,
         scanned: (false, false),
+        missed: false,
         missed_tap: None,
         by_card: None,
         scrolled_back: false,

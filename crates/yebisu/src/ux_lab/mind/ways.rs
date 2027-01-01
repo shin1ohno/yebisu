@@ -17,6 +17,8 @@ pub(super) enum Way {
     Shown,
     /// Read the card and answer on it.
     Card(Thing),
+    /// The terminal shows the end of a question: make the rest visible.
+    Above,
     /// Open the agent, by its row, its card, "next" or its space.
     Open(Thing),
     /// Let the card show its whole question, and with it the answers.
@@ -46,6 +48,8 @@ impl Mind<'_> {
         if self.shown_question(meant).is_some() {
             let pad = pic.doing(Does::AnswerShown).map(|b| self.reach(b.aim));
             ways.push((pad.fold(key, f64::min), Way::Shown));
+        } else if self.shows_an_end() {
+            ways.push((0.5 + key, Way::Above));
         }
         let waits = |t: &&Thing| {
             let who = t.who();
@@ -99,7 +103,10 @@ impl Mind<'_> {
         let found = !ways.is_empty();
         for next in pic.doing(Does::Next) {
             let who = next.who();
-            if !self.just_handled(&who) && !self.avoided(&tried(next)) {
+            if !self.just_handled(&who)
+                && !self.avoided(&tried(next))
+                && !(goes_on(next) && self.past_asking > 1)
+            {
                 ways.push((0.3 + self.reach(next.aim) + open, Way::Open(next.clone())));
             }
         }
@@ -175,7 +182,11 @@ impl Mind<'_> {
             .filter(|(who, open)| *open && !wordy(who));
         let many = many.count();
         let in_sight = self.pic.doing(Does::Card).next().is_some();
-        if in_sight || many == 0 || !self.habits.knows_cards() {
+        // Whoever has a question before the eyes answers it first.
+        let at_one = ways
+            .iter()
+            .any(|(_, way)| matches!(way, Way::Shown | Way::Above));
+        if in_sight || at_one || many == 0 || !self.habits.knows_cards() {
             return None;
         }
         let count = self.pic.first(Does::ShowWaiting)?;
@@ -207,6 +218,11 @@ impl Mind<'_> {
             .filter(|(w, at)| w.is(who) && now - at < 15.0);
         tries.count() >= 2
     }
+}
+
+/// A walk through more than those who wait, "12 left", with those first.
+pub(super) fn goes_on(next: &Thing) -> bool {
+    next.does == Does::Next && next.words.iter().any(|w| w.text.trim().ends_with(" left"))
 }
 
 /// Whom a control opens. A space that opened without a question speaks for

@@ -275,10 +275,19 @@ impl Mind<'_> {
                     let now = self.now();
                     return self.noticed(now, now, &known, key.unwrap_or_default(), None);
                 }
+                if reading.is_none() && self.nobody_left() {
+                    return Ok(());
+                }
                 check = self.now() + self.next_check(reading);
                 start = self.now();
             }
         }
+    }
+
+    /// Some were answered, and two times through all the lists nobody else was
+    /// seen to wait: the owner is done, whatever the count says.
+    pub(super) fn nobody_left(&self) -> bool {
+        self.given > 0 && self.scans >= 2 && !self.remembers_waiting()
     }
 
     fn next_check(&mut self, reading: Option<&str>) -> f64 {
@@ -444,7 +453,7 @@ impl Mind<'_> {
         }
         // Twice through the whole list for nothing: it does not say who waits.
         self.scans += 1;
-        if self.scans < 2 {
+        if self.scans < 2 || self.given > 0 {
             return Ok(false);
         }
         self.patrol()

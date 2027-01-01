@@ -336,7 +336,8 @@ impl Mind<'_> {
     }
 
     /// Moves the page when this line stands in the first or last two rows of
-    /// the terminal; whether it did.
+    /// the terminal; where there are hardly more, the software keyboard goes.
+    /// Whether anything was done.
     fn away_from_edge(&mut self, line: &Words) -> Go<bool> {
         let Some(terminal) = self.pic.terminal else {
             return Ok(false);
@@ -344,6 +345,10 @@ impl Mind<'_> {
         let rows = line.size * 3.0;
         let up = line.at.y < terminal.y + rows;
         let down = line.at.bottom() > terminal.bottom() - rows;
+        if up && down && self.screen.hands.keyboard.is_up() {
+            self.hide_keyboard()?;
+            return Ok(true);
+        }
         if up == down {
             return Ok(false);
         }

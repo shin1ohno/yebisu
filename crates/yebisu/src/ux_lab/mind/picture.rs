@@ -79,7 +79,9 @@ pub(crate) struct Thing {
     pub(crate) does: Does,
     /// All of it that is visible.
     pub(crate) at: Rect,
-    /// Its lower edge is in sight: nothing of it lies further down.
+    /// Its upper edge is in sight, and its lower one: nothing of it lies
+    /// further up or down.
+    pub(crate) begins: bool,
     pub(crate) ends: bool,
     /// The part to aim at: free of the controls lying on it.
     pub(crate) aim: Rect,
@@ -288,17 +290,21 @@ fn frames(words: &[Words], terminal: Rect) -> Vec<(Rect, bool)> {
     frames
 }
 
-/// The words of the terminal on another ground than most of it.
+/// The words of the terminal on another ground than most of its rows: in a
+/// low one a long marked row holds more than the others together.
 fn marked(words: &[Words]) -> Vec<Words> {
     let near = |a: f32, b: f32| (a - b).abs() < 0.02;
-    let room = |ground: f32| {
+    let rows = |ground: f32| {
         let same = words.iter().filter(|w| near(w.ground, ground));
-        same.map(|w| w.at.w).sum::<f32>()
+        let rows: std::collections::BTreeSet<i32> = same
+            .map(|w| (w.at.centre().1 / w.size.max(1.0)) as i32)
+            .collect();
+        rows.len()
     };
     let usual = words
         .iter()
-        .map(|w| (w.ground, room(w.ground)))
-        .max_by(|a, b| a.1.total_cmp(&b.1));
+        .map(|w| (w.ground, rows(w.ground)))
+        .max_by_key(|(_, rows)| *rows);
     let Some((usual, _)) = usual else {
         return Vec::new();
     };
@@ -385,12 +391,12 @@ impl Picture {
             .iter()
             .find(|c| knows::does(&c.name).0 == Does::Terminal)
             .map(|c| rect(&c.at));
-        let mut controls: Vec<(Rect, &str, Does, bool)> = look
+        let mut controls: Vec<(Rect, &str, Does, (bool, bool))> = look
             .controls
             .iter()
             .map(|c| {
                 let does = knows::does(&c.name).0;
-                (rect(&c.at), c.name.as_str(), does, c.ends)
+                (rect(&c.at), c.name.as_str(), does, (c.begins, c.ends))
             })
             .filter(|(at, _, does, _)| *does != Does::Terminal && at.w > 8.0 && at.h > 8.0)
             // What lies behind the open terminal takes presses for the app's
@@ -400,7 +406,7 @@ impl Picture {
         // Small controls first: words belong to the innermost one.
         controls.sort_by(|a, b| (a.0.w * a.0.h).total_cmp(&(b.0.w * b.0.h)));
         let mut things: Vec<Thing> = Vec::with_capacity(controls.len());
-        for (index, (at, name, does, ends)) in controls.iter().enumerate() {
+        for (index, (at, name, does, (begins, ends))) in controls.iter().enumerate() {
             // Two parts with one effect (a row and the name on it) are one.
             let over: Vec<Rect> = controls[..index]
                 .iter()
@@ -440,6 +446,7 @@ impl Picture {
                 name: (*name).into(),
                 does: *does,
                 at: *at,
+                begins: *begins,
                 ends: *ends,
                 aim: free_part(*at, &over),
                 words: mine,
@@ -482,6 +489,7 @@ impl Picture {
             name: "terminal-input".into(),
             does: Does::Terminal,
             at,
+            begins: true,
             ends: true,
             aim: at,
             words: Vec::new(),

@@ -94,7 +94,17 @@ impl Mind<'_> {
                 self.think(format!("answer {}", card.who()))?;
                 let shown = self.shown_who();
                 self.missed_tap = None;
+                let before = self.pic.clone();
                 if self.tap(&answers[index])? == Touched::Down {
+                    if self.missed {
+                        let took = self.sent_astray(&before)?;
+                        if took.as_ref().is_none_or(|took| took.name != card.name) {
+                            if let Some(other) = took {
+                                self.handled(other.who(), other.text(), Some(other.name));
+                            }
+                            return Ok(());
+                        }
+                    }
                     self.habits.took(self.now() - self.since, true);
                     self.by_card = (!shown.is(&card.who())).then(|| (self.pic.clone(), card.who()));
                     self.handled(card.who(), read, Some(card.name));
@@ -150,6 +160,59 @@ impl Mind<'_> {
         let mut read = String::new();
         self.read_up(&lines, &mut read, &options, meant)?;
         Ok(read)
+    }
+
+    /// The finger came down beside what was meant: the card that took an answer
+    /// all the same, which can be another one. It can also open its agent.
+    fn sent_astray(&mut self, before: &Picture) -> Go<Option<Thing>> {
+        let asked: Vec<Thing> = before
+            .doing(Does::Card)
+            .filter(|card| card.asks() && before.on(card, Does::Undo).is_none())
+            .cloned()
+            .collect();
+        let sent = |p: &Picture| {
+            let took = |card: &&Thing| {
+                let now = p.find(&card.name);
+                now.is_none_or(|now| !now.asks() || p.on(now, Does::Undo).is_some())
+            };
+            asked.iter().find(took).cloned()
+        };
+        let opened = |p: &Picture| p.turned(before) && asks(p);
+        self.missed_tap = None;
+        self.watch(0.8, "what came", |p| sent(p).is_some() || opened(p))?;
+        if opened(&self.pic) {
+            self.opened = Who::default();
+            self.opened_at = self.now();
+            return Ok(None);
+        }
+        Ok(sent(&self.pic))
+    }
+
+    /// The finger was to open something and came down on an answer of a card;
+    /// the last look is from before that.
+    pub(super) fn answered_astray(&mut self) -> Go<bool> {
+        let before = self.pic.clone();
+        let Some(card) = self.sent_astray(&before)? else {
+            return Ok(false);
+        };
+        let seconds = self.person.react();
+        self.spend(seconds, "look", "answered by mistake")?;
+        self.handled(card.who(), card.text(), Some(card.name));
+        Ok(true)
+    }
+
+    /// The upper part of a card lies above the edge of its list: it is brought
+    /// into sight before the card is read or opened, once for each answer.
+    pub(super) fn bring_down(&mut self, card: &Thing) -> Go<bool> {
+        let once = format!("down to {} {}", card.name, self.given);
+        if card.does != Does::Card || card.begins || !self.visited.insert(once) {
+            return Ok(false);
+        }
+        let Some(list) = self.list() else {
+            return Ok(false);
+        };
+        self.flick(list, -0.4)?;
+        Ok(true)
     }
 
     /// The card says that it leaves something out.

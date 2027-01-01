@@ -31,7 +31,7 @@ pub(crate) struct Habits {
     /// Seconds from an answer until the next agent has opened by itself.
     pub(super) follows: Option<f64>,
     /// The top of the list shows who waits; else it is left at the agents.
-    top_tells: bool,
+    pub(super) top_tells: bool,
     /// The hosts stand above the agents in the list, as seen at its top.
     pub(super) hosts_first: Option<bool>,
     /// The space that was open when the task began, "space · host": the owner

@@ -121,6 +121,21 @@ fn input_line(lines: &[Words]) -> Option<usize> {
     Some(near + lines[near..].iter().rposition(takes)?)
 }
 
+/// The last words above the line that takes text are the end of a question.
+pub(crate) fn ends_in_question(lines: &[Words]) -> bool {
+    let Some(input) = input_line(lines).filter(|_| !at_work(lines)) else {
+        return false;
+    };
+    let telling = |line: &&Words| line.text.chars().any(char::is_alphanumeric);
+    let last = lines[..input].iter().rev().find(telling);
+    last.is_some_and(|line| {
+        let text = plain(&line.text);
+        ["?", "？", "(y/n)", "ください"]
+            .iter()
+            .any(|end| text.ends_with(end))
+    })
+}
+
 /// An agent that has stopped and waits for something to be written.
 pub(crate) fn awaits_text(lines: &[Words]) -> bool {
     !at_work(lines) && input_line(lines).is_some()

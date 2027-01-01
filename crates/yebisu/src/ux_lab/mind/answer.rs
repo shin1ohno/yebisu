@@ -7,7 +7,7 @@ use super::{
     label::{self, Fit},
     picture::{Picture, THIN, Thing, Who, Words, join},
     question::{self, Asked},
-    ways::{Way, tried},
+    ways::{Way, goes_on, tried},
 };
 use crate::ux_lab::{
     goal::Meant,
@@ -36,14 +36,20 @@ impl Mind<'_> {
         reading: Option<&str>,
         meant: &[Meant],
     ) -> Go {
-        let (mut knows, mut spare) = (false, 2);
+        let (mut knows, mut spare) = (false, 4_usize);
         loop {
             if self.handled.len() >= count && self.went_through()? {
                 self.look()?;
                 let Some(again) = self.still_waits().filter(|_| spare > 0) else {
+                    // Nobody in sight; whoever remembers one more looks where
+                    // the list shows who waits.
+                    if spare > 0 && self.remembers_waiting() && self.looks_once_more()? {
+                        spare = spare.saturating_sub(2);
+                        continue;
+                    }
                     return Ok(());
                 };
-                // Back to it: the same question again, or its next one.
+                // To it: one miscounted, the same question again, or the next.
                 spare -= 1;
                 self.search(&again)?;
                 self.open(&again)?;
@@ -51,7 +57,11 @@ impl Mind<'_> {
                 continue;
             }
             if !knows {
+                self.scans = 0;
                 self.attend(reading)?;
+                if self.nobody_left() {
+                    return Ok(());
+                }
                 self.scanned = (false, false);
                 self.since = self.now();
                 self.think("how to answer")?;
@@ -64,16 +74,24 @@ impl Mind<'_> {
         }
     }
 
-    /// The row of an agent that was answered a while ago and is still seen to
-    /// wait: the answer did not arrive, as when a finger missed its key.
-    fn still_waits(&self) -> Option<Thing> {
-        let now = self.now();
-        let old = |who: &Who| {
-            let mut handled = self.handled.iter();
-            handled.any(|h| h.who.is(who) && now - h.at >= STALE)
+    /// Moves the list to where it shows who waits; `false` when it is there.
+    fn looks_once_more(&mut self) -> Go<bool> {
+        let Some(list) = self.list().filter(|_| !self.past_waiting()) else {
+            return Ok(false);
         };
+        let page = self.page_of(list);
+        self.flick(list, if self.habits.top_tells { -2.5 } else { page })
+    }
+
+    /// The row of an agent that is still seen to wait when all should be
+    /// answered: one answer did not arrive, as when a finger missed its key,
+    /// or one was counted twice.
+    fn still_waits(&self) -> Option<Thing> {
         let row = |t: &&Thing| {
-            t.does == Does::Agent && t.asks() && old(&t.who()) && !self.just_handled(&t.who())
+            matches!(t.does, Does::Agent | Does::Card)
+                && t.asks()
+                && !self.just_handled(&t.who())
+                && !self.just_answered(t)
         };
         self.pic.things.iter().find(row).cloned()
     }
@@ -143,6 +161,17 @@ impl Mind<'_> {
             .filter(|asked| !self.is_handled(asked) && !self.was_undecided(asked))
     }
 
+    /// The agent shown waits, takes text, and what it asks is not all in sight.
+    pub(super) fn shows_an_end(&self) -> bool {
+        let who = self.shown_who();
+        let waits = self.waiting.iter().any(|(w, open)| *open && w.is(&who));
+        waits
+            && question::ends_in_question(&self.pic.lines)
+            && !self.just_handled(&who)
+            && !self.avoided(&who)
+            && !self.visited.contains(&above(&who, self.given))
+    }
+
     /// A question left aside a moment ago because nothing told what to do.
     fn was_undecided(&self, asked: &Asked) -> bool {
         let words = asked.words(&self.pic.lines);
@@ -168,12 +197,15 @@ impl Mind<'_> {
         match way {
             Way::Shown => self.answer_shown(meant)?,
             Way::Card(card) => {
-                if !self.make_room_for(&card)? {
+                if !self.make_room_for(&card)? && !self.bring_down(&card)? {
                     self.answer_card(&card, meant)?;
                 }
             }
             Way::Open(thing) => {
                 if thing.does == Does::Card {
+                    if self.bring_down(&thing)? {
+                        return Ok(true);
+                    }
                     self.sees_wordy();
                 }
                 self.search(&thing)?;
@@ -195,6 +227,18 @@ impl Mind<'_> {
                 let came = self.watch(STALE, "the next card", next)?;
                 // Nobody came after all: the others are looked for.
                 self.cards_follow = came;
+            }
+            Way::Above => {
+                let who = self.shown_who();
+                self.visited.insert(above(&who, self.given));
+                let seen = self.pic.lines.len();
+                if self.screen.hands.keyboard.is_up() {
+                    self.hide_keyboard()?;
+                } else if let Some(terminal) = self.pic.terminal {
+                    self.flick(terminal, -0.6)?;
+                }
+                let patience = self.person.patience();
+                self.watch(patience, "the question", |p| p.lines.len() > seen)?;
             }
             Way::Settle(left) => {
                 let asks = |p: &Picture| p.things.iter().filter(|t| t.asks()).count();
@@ -316,6 +360,8 @@ impl Mind<'_> {
             self.habits.opening += (took - self.habits.opening) * 0.3;
         } else {
             self.fruitless.push((tried(thing), self.now()));
+            let asks = question::ends_in_question(&self.pic.lines);
+            self.past_asking += usize::from(goes_on(thing) && !asks);
         }
         if turned {
             self.opened = who;
@@ -350,8 +396,10 @@ impl Mind<'_> {
             self.flick(terminal, -0.5)?;
         }
         let patience = self.person.patience();
+        let seen = self.pic.lines.len();
         self.watch(patience, "the question", |p| {
-            question::asked(&p.lines).is_some()
+            let text = question::awaits_text(&p.lines) && p.lines.len() > seen;
+            text || question::asked(&p.lines).is_some()
         })?;
         Ok(())
     }
@@ -486,7 +534,9 @@ impl Mind<'_> {
         // One line alike can be a rule or a bracket; two are the old page.
         let old = |two: &[Words]| two.iter().all(known);
         let end = lines.windows(2).position(old).unwrap_or(lines.len());
-        Ok(lines[..end].to_vec())
+        // Of what was read already the eyes want nothing more.
+        let read = |line: &&Words| known(line) && line.text.chars().any(char::is_alphanumeric);
+        Ok(lines[..end].iter().filter(|l| !read(l)).cloned().collect())
     }
 
     /// Finds the option among the others. "Yes" and "no" in their usual words
@@ -642,6 +692,11 @@ impl Mind<'_> {
         self.scanned = (false, false);
         self.since = at;
     }
+}
+
+/// Notes that the rest of this question was made visible, once an answer.
+fn above(who: &Who, given: usize) -> String {
+    format!("above {who} {given}")
 }
 
 /// An answer waits for its Undo to pass.

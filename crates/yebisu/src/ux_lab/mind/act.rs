@@ -25,7 +25,8 @@ const STANDING: f32 = 8.0;
 pub(super) enum Touched {
     /// The finger was lifted where it was aimed; the app decides what it hit.
     Down,
-    /// The target moved or left before the finger came down.
+    /// The target moved or left before the finger came down, or the finger
+    /// gave an answer that stands beside it.
     Gone,
 }
 
@@ -291,9 +292,12 @@ impl Mind<'_> {
         let hit = self.screen.control_at(at(landing));
         let hit = hit.filter(|hit| hit != "shell-frame");
         self.touched(1);
+        self.missed = true;
         match &hit {
-            Some(hit) if knows::same_effect(hit, &thing.name) => {}
-            Some(hit) if knows::does(hit).0 == Does::Part && thing.at.holds(landing) => {}
+            Some(hit) if knows::same_effect(hit, &thing.name) => self.missed = false,
+            Some(hit) if knows::does(hit).0 == Does::Part && thing.at.holds(landing) => {
+                self.missed = false;
+            }
             Some(hit) => {
                 self.out.wrong_taps += 1;
                 let label = self.pic.find(hit).map(|t| t.label().to_owned());
@@ -313,6 +317,14 @@ impl Mind<'_> {
         };
         if hit.as_ref().is_some_and(astray) {
             self.leave()?;
+        }
+        // What opens a card stands close to what answers one.
+        let answers = |hit: &String| knows::does(hit).0 == Does::AnswerCard;
+        if hit.as_ref().is_some_and(answers)
+            && thing.does != Does::AnswerCard
+            && self.answered_astray()?
+        {
+            return Ok(Touched::Gone);
         }
         if self.now() > self.limit {
             return Err(Stop::Limit);
