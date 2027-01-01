@@ -150,6 +150,8 @@ still-held press can arrive with `is_held == false`. On device (step 18 of
 the 2026-11-17 check) one did, and reached zsh. The latch ends on a KeyUp of
 the key (the SDK sends one for both an ended and a cancelled press) or when
 the window loses activation; a press ledger that reads empty never ends it.
+The KeyUp that ends it still asks again for a retirement that the SDK refused
+while the key was down.
 Repeats stay with the UI. A non-held KeyDown stays with the UI only while the
 window's press ledger holds a press that began before the close; otherwise
 it is a new press, which ends the latch and reaches the terminal once. Host

@@ -280,6 +280,21 @@ impl<'a> Rig<'a> {
         self.cx.run_until_parked();
     }
 
+    /// `key` closes what covers the terminal, UIKit refuses to retire the old
+    /// text view while it is down, and its release may ask again.
+    #[track_caller]
+    pub(crate) fn release_asks_again(&mut self, key: &'static str) -> bool {
+        self.key_down(key, false);
+        self.view.update(self.cx, |this, _| {
+            assert!(this.terminal.input.requires_gesture(), "nothing to retire");
+            this.retirement.reason = None;
+        });
+        self.key_up(key);
+        // This build has no UIKit, so a request leaves only its reason.
+        self.view
+            .read_with(self.cx, |this, _| this.retirement.reason.is_some())
+    }
+
     #[track_caller]
     pub(crate) fn close_native(&mut self) {
         let Some(close) = self.native.take() else {

@@ -154,3 +154,21 @@ fn a_closing_key_delivered_again_reaches_nothing(cx: &mut TestAppContext) {
     }
     assert!(wrong.is_empty(), "d20\n{}", wrong.join("\n"));
 }
+
+/// The release of the key that closed the palette asks UIKit once more, as it
+/// refused while the key was down. Without that the next key would be lost.
+#[gpui::test]
+fn the_release_of_a_closing_key_asks_for_the_text_view_again(cx: &mut TestAppContext) {
+    for herdr2 in [false, true] {
+        for (key, command) in [("escape", false), ("enter", true)] {
+            let case = format!("{key}, Herdr 2: {herdr2}");
+            let mut rig = Rig::on(cx, herdr2);
+            rig.open_palette(&case);
+            if command {
+                rig.find_row("toggle_sidebar");
+            }
+            assert!(rig.release_asks_again(key), "{case}: nobody asks");
+            rig.assert_palette(false, &case);
+        }
+    }
+}

@@ -453,6 +453,25 @@ fn a_closing_key_delivered_anew_stays_with_the_app(cx: &mut TestAppContext) {
     }
 }
 
+/// UIKit replaces no text view while a key is held, so the release of the key
+/// that closed a sheet asks once more. Without that the terminal stays paused
+/// until the next key, which is lost. Search retires its own field.
+#[gpui::test]
+fn the_release_of_a_closing_key_asks_for_the_text_view_again(cx: &mut TestAppContext) {
+    for herdr2 in [false, true] {
+        let asks = |cover: &&Cover| !matches!(cover.name, "the link card" | "Find");
+        for cover in COVERS.iter().filter(asks) {
+            let Close::Key(key) = cover.close else {
+                continue;
+            };
+            let case = format!("{}, Herdr 2: {herdr2}", cover.name);
+            let mut rig = cover.rig(cx, herdr2);
+            cover.open(&mut rig);
+            assert!(rig.release_asks_again(key), "{case}: nobody asks");
+        }
+    }
+}
+
 /// A cover that closed while the host was away leaves the keyboard for the
 /// terminal to take later. The sidebar's search, opened meanwhile, keeps it
 /// when the host is back, and the terminal follows after the search.
