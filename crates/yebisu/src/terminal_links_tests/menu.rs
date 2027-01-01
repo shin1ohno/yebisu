@@ -22,7 +22,10 @@ use gpui::{
     Bounds, Entity, Pixels, Point, Size, TestAppContext, TouchPhase, VisualTestContext, point, px,
     size,
 };
-use std::{rc::Rc, time::Duration};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
@@ -339,12 +342,12 @@ impl<'a> Buttons<'a> {
             this.settings = Some(host);
             this.settings_fonts = vec!["SauceCodePro Nerd Font Mono".into()];
         });
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(5);
         while !self.view.update(self.cx, |this, cx| {
             this.poll_settings(cx);
             this.settings.as_ref().is_some_and(SettingsHost::ready)
         }) {
-            assert!(std::time::Instant::now() < deadline, "settings not ready");
+            assert!(Instant::now() < deadline, "settings not ready");
             std::thread::sleep(Duration::from_millis(2));
         }
         fitted(&self.view, self.cx);
@@ -559,45 +562,65 @@ fn every_card_button_can_be_reached_and_works(cx: &mut TestAppContext) {
     test.report.done();
 }
 
+/// GPUI's double tap: the second finger lifts at most this long after the
+/// first, by the real clock.
+const DOUBLE_TAP: Duration = Duration::from_millis(400);
+
+/// Two quick taps where `layer` is, the first of which closes it. `false`
+/// when this machine was too slow for a double tap, which tests nothing.
+fn second_tap_is_dropped(cx: &mut TestAppContext, layer: &str) -> bool {
+    let (view, cx, wire) = connected(cx);
+    let at = match layer {
+        "the menu's backdrop" => {
+            tap_button(cx, "shell-more");
+            drawn(cx, "shell-overflow-backdrop").center()
+        }
+        _ => {
+            show(&view, cx, "plain");
+            match layer {
+                "Open" => drawn(cx, "url-card-open").center(),
+                "Cancel" => drawn(cx, "url-card-cancel").center(),
+                _ => outside(&view, cx),
+            }
+        }
+    };
+    let first = Instant::now();
+    finger(cx, at);
+    assert!(card(&view, cx).is_none(), "{layer}: the card stayed");
+    assert!(cx.debug_bounds("shell-overflow-menu").is_none(), "{layer}");
+    finger(cx, at);
+    if first.elapsed() > DOUBLE_TAP {
+        return false;
+    }
+    assert_eq!(opened(&view, cx), u64::from(layer == "Open"), "{layer}");
+    view.update(cx, |this, _| {
+        assert!(this.handoff.selection.is_none(), "{layer}: selected");
+        assert!(!this.handoff.passive_highlight, "{layer}: highlighted");
+        assert!(!this.handoff.blocks_input(), "{layer}: typing is blocked");
+    });
+    cx.simulate_input("x");
+    let typed = received(&view, cx, &wire);
+    assert_eq!(typed.len(), 1, "{layer}: typed once, got {typed:?}");
+    // A double tap that is the terminal's own still selects.
+    std::thread::sleep(DOUBLE_TAP + Duration::from_millis(10));
+    let first = Instant::now();
+    finger(cx, at);
+    finger(cx, at);
+    if first.elapsed() > DOUBLE_TAP {
+        return false;
+    }
+    let selecting = view.update(cx, |this, _| this.handoff.blocks_input());
+    assert!(selecting, "{layer}: the terminal's own double tap");
+    true
+}
+
 /// d21: the second of two quick taps on a layer that the first one closed is
 /// not the terminal's: it selects nothing, asks for no keyboard and leaves
 /// typing as it was.
 #[gpui::test]
 fn a_second_quick_tap_on_open_reaches_nothing_behind(cx: &mut TestAppContext) {
     for layer in ["Open", "Cancel", "outside the card", "the menu's backdrop"] {
-        let (view, cx, wire) = connected(cx);
-        let at = match layer {
-            "the menu's backdrop" => {
-                tap_button(cx, "shell-more");
-                drawn(cx, "shell-overflow-backdrop").center()
-            }
-            _ => {
-                show(&view, cx, "plain");
-                match layer {
-                    "Open" => drawn(cx, "url-card-open").center(),
-                    "Cancel" => drawn(cx, "url-card-cancel").center(),
-                    _ => outside(&view, cx),
-                }
-            }
-        };
-        finger(cx, at);
-        assert!(card(&view, cx).is_none(), "{layer}: the card stayed");
-        assert!(cx.debug_bounds("shell-overflow-menu").is_none(), "{layer}");
-        finger(cx, at);
-        assert_eq!(opened(&view, cx), u64::from(layer == "Open"), "{layer}");
-        view.update(cx, |this, _| {
-            assert!(this.handoff.selection.is_none(), "{layer}: selected");
-            assert!(!this.handoff.passive_highlight, "{layer}: highlighted");
-            assert!(!this.handoff.blocks_input(), "{layer}: typing is blocked");
-        });
-        cx.simulate_input("x");
-        let typed = received(&view, cx, &wire);
-        assert_eq!(typed.len(), 1, "{layer}: typed once, got {typed:?}");
-        // A double tap that is the terminal's own still selects.
-        std::thread::sleep(Duration::from_millis(410));
-        finger(cx, at);
-        finger(cx, at);
-        let selecting = view.update(cx, |this, _| this.handoff.blocks_input());
-        assert!(selecting, "{layer}: the terminal's own double tap");
+        let quick = (0..20).any(|_| second_tap_is_dropped(cx, layer));
+        assert!(quick, "{layer}: no double tap in 20 tries");
     }
 }

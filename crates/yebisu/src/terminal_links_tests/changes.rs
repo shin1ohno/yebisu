@@ -303,18 +303,18 @@ fn a_late_answer_opens_nothing_on_a_changed_screen(cx: &mut TestAppContext) {
 
 /// D4: the app leaving the front closes the card, and the status line says so
 /// after the return: to the same link within the background grace, and to a
-/// link dialed again once the grace ran out (docs/terminal-links.md).
+/// link dialed again once the grace ran out (docs/terminal-links.md). While
+/// no link is up again, the line gives the reason instead.
 #[gpui::test]
 fn leaving_the_front_closes_the_card_and_the_return_says_so(cx: &mut TestAppContext) {
     let mut report = Report::default();
-    for kept in [true, false] {
-        let name = if kept {
-            "link kept"
-        } else {
-            "link dialed again"
-        };
+    for name in ["link kept", "link dialed again", "first dial failed"] {
+        let kept = name == "link kept";
         let mut scene = Scene::new(cx, Change::Output);
         let (client, peer) = Peer::connect(Options::default());
+        if name == "first dial failed" {
+            peer.hang_up();
+        }
         let generation = scene.view.update(scene.cx, |this, _| {
             this.on_mac = false;
             this.grace.begin = if kept { seams::granted } else { seams::refused };
@@ -336,20 +336,36 @@ fn leaving_the_front_closes_the_card_and_the_return_says_so(cx: &mut TestAppCont
         phase(&mut scene, AppLifecyclePhase::Foreground);
         phase(&mut scene, AppLifecyclePhase::Active);
         activate(&scene.view, scene.cx);
-        wait(
-            &scene.view,
-            scene.cx,
-            "the terminal did not come back",
-            ready,
-        );
+        if name == "first dial failed" {
+            wait(&scene.view, scene.cx, "the dial did not fail", |this| {
+                !this.terminal.live.connected && !this.terminal.live.status.is_empty()
+            });
+            let (status, reason) = scene.view.read_with(scene.cx, |this, _| {
+                (this.terminal_status(), this.terminal.live.status.clone())
+            });
+            report.check(
+                "D4.23",
+                name,
+                status == reason,
+                &format!("{status:?} hides {reason:?}"),
+            );
+            scene.redial();
+        } else {
+            wait(
+                &scene.view,
+                scene.cx,
+                "the terminal did not come back",
+                ready,
+            );
+            if !kept {
+                scene.peers.insert(0, peer);
+            }
+        }
         settle(&scene.view, scene.cx);
         let now = scene
             .view
             .read_with(scene.cx, |this, _| this.terminal.link.generation);
         assert_eq!(now == generation, kept, "{name}: the wrong return");
-        if !kept {
-            scene.peers.insert(0, peer);
-        }
         let said = scene.said();
         report.check("D4.23", name, said.is_ok(), &format!("{said:?}"));
         let shows = scene.shows_card();

@@ -111,6 +111,16 @@
   ]
  },
  {
+  "id": "m01-text-hides-a-failed-dial",
+  "file": "crates/yebisu/src/actions.rs",
+  "old": ".map_or(terminal.live.connected, |generation| {",
+  "new": ".map_or(true, |generation| {",
+  "tests": [
+   "terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so"
+  ],
+  "items": []
+ },
+ {
   "id": "m01-turn-draws-once",
   "file": "crates/yebisu/src/terminal_view.rs",
   "old": "if terminal.url_actions.card.is_some() && !terminal.geometry.same_cells(&before) {",

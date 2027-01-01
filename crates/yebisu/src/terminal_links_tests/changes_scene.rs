@@ -549,8 +549,9 @@ impl<'a> Scene<'a> {
     }
 
     /// Whether the status line names the change: its mark is drawn, and a tap
-    /// on the line shows exactly the text. This is the one place that decides
-    /// how the owner reads it (open question q4 of device-check/questions.json).
+    /// on the line shows exactly the text. Whether the line opens some texts
+    /// by itself is the owner's open question q4 (device-check/questions.json),
+    /// so a text already open counts as read.
     pub(super) fn said(&mut self) -> Result<(), String> {
         self.cx.run_until_parked();
         let status = self.status();
@@ -560,10 +561,10 @@ impl<'a> Scene<'a> {
         if !self.drawn("shell-status-detail-mark") {
             return Err("the line has no mark".into());
         }
-        if self.drawn("shell-status-detail") {
-            return Err("the text was open before the tap".into());
+        let tapped = !self.drawn("shell-status-detail");
+        if tapped {
+            self.tap("shell-status-line");
         }
-        self.tap("shell-status-line");
         let Some(panel) = self.cx.debug_bounds("shell-status-detail") else {
             return Err("the tap showed no text".into());
         };
@@ -581,7 +582,9 @@ impl<'a> Scene<'a> {
                 "the text drawn is not {CHANGED:?}: {panel:?} for {text:?}"
             ));
         }
-        self.tap("shell-status-line");
+        if tapped {
+            self.tap("shell-status-line");
+        }
         Ok(())
     }
 
