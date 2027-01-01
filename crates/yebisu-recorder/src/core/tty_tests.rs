@@ -80,7 +80,14 @@ fn a_process_says_itself_where_its_settings_are() {
     command.arg("60").env_clear().env("HOME", "/somewhere");
     let config = |command: &mut std::process::Command| {
         let mut child = command.spawn().unwrap_or_else(|e| panic!("{e}"));
-        let found = core_config(child.id());
+        // `spawn` returns while the kernel still loads the program, and until that is
+        // done its environment reads as empty.
+        let found = (0..500).find_map(|_| {
+            core_config(child.id()).or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                None
+            })
+        });
         child.kill().unwrap_or_else(|e| panic!("{e}"));
         child.wait().unwrap_or_else(|e| panic!("{e}"));
         found
