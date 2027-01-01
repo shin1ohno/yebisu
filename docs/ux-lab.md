@@ -473,9 +473,9 @@ it costs: answers stand only beside a question that was shown whole.
   stand still, the words scroll, and the answers come when their end was on the
   screen (`Reading` in `attention/state.rs`: what the last frame showed, not an
   estimate).
-- A question of which the terminal hides a part has "Open to reply" and no
-  answers, and so has one of which nobody can tell where it begins on a full
-  screen.
+- A question of which the terminal hides a part, or of which nobody can tell where
+  it begins on a full screen, says "This may not be all of it" and has one way,
+  "Open to reply", and no answers.
 - Whether words fit is measured with the text system that draws them
   (`shell/measure.rs`).
 - The mark of `risk_mark` stands on every card and pad, also where the command
@@ -497,9 +497,20 @@ instead: `face.rs` says why.)
 
 With the facts form the dock asks first what takes a tap and then what takes
 words, but always what the terminal above it asks. While its owner writes there
-it steps aside, and puts the keyboard away afterwards. It keeps 160 points of the
-terminal free above the software keyboard: it takes one line there, and a tap on
-it puts the keyboard away.
+it steps aside, and puts the keyboard away afterwards. It has the height of an
+ordinary permission prompt with two lasting answers, whatever it asks, so that
+neither the terminal nor the answers move from one agent to the next; a longer
+question rises over the terminal, but never while somebody types. It keeps 160
+points of the terminal free above the software keyboard, by taking one line
+there (a tap on it puts the keyboard away) and by leaving out the title. With
+`quiet_keyboard` an agent opens without the software keyboard only when it waits
+for a tap.
+
+`designs/facts-at-one-place.json` has the hosts as a line each (`host_list`), so
+that the waiting agents stand in sight below them, and a title with one tap back
+(`agent_back`). `whole_tab` is not in it: the card of a link goes with every
+change of the tab's picture (`terminal_links/touch.rs`), so that no link could be
+opened while the other agent of the tab worked.
 
 `lab.py build --tests` keeps the app's own tests in the lab's program; run it
 without the virtual clock. `ux_lab/cards.rs`, `ux_lab/facts.rs` and
