@@ -65,7 +65,8 @@ pub(crate) struct Sample {
     pub(crate) controls: Option<Rect>,
     /// The buttons of the search panel, by their part's name.
     pub(crate) buttons: Vec<(&'static str, Rect)>,
-    /// How UIKit shows the panel that lies over the app, and whether it goes.
+    /// How UIKit shows the panel that lies over the app, and whether it goes. The search
+    /// panel is one, and the field that renames a tab.
     pub(crate) panel: Option<(&'static str, bool)>,
 }
 
@@ -145,7 +146,8 @@ impl State {
     pub(super) fn native_facts(&mut self) {
         let sample = &self.native.last;
         let (groups, items) = sample.assistant.unzip();
-        let (style, going) = sample.panel.unzip();
+        let panel = sample.panel.filter(|_| sample.search.is_some());
+        let (style, going) = panel.unzip();
         let keys = sample.key_row.as_ref().map(|(_, keys)| {
             let keys = keys.iter().filter(|key| key.id.starts_with(KEYS));
             keys.count()
@@ -447,7 +449,11 @@ mod uikit {
             let presenter: Option<View> = msg_send![&*shown, presentationController];
             let presenter = presenter?;
             let asked: isize = msg_send![&*presenter, presentationStyle];
-            let adapted: isize = msg_send![&*presenter, adaptivePresentationStyle];
+            // For the size it has now: without one UIKit says what a popover would be in
+            // a narrow window, also in a wide one.
+            let traits: View = msg_send![&*shown, traitCollection];
+            let adapted: isize =
+                msg_send![&*presenter, adaptivePresentationStyleForTraitCollection: &*traits];
             let going: bool = msg_send![&*shown, isBeingDismissed];
             // -1 is none: it keeps the style that was asked for.
             Some((

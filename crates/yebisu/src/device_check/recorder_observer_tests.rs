@@ -288,8 +288,17 @@ fn the_keys_of_the_row_are_counted_and_the_panels_buttons_are_parts(cx: &mut Tes
 fn the_keyboards_bar_and_the_panel_are_told(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx, &h1());
     rig.events();
+    // The field that renames a tab is such a panel too, and no search.
+    pretend::uikit(Some(Sample {
+        inline: Some(native::NativeField::default()),
+        panel: Some((native::style(5), false)),
+        ..Sample::default()
+    }));
+    rig.frame();
+    assert_eq!(facts(&rig.events(), "search.style"), Vec::<Value>::new());
     pretend::uikit(Some(Sample {
         assistant: Some((2, 7)),
+        search: Some(native::NativeField::default()),
         panel: Some((native::style(1), false)),
         ..Sample::default()
     }));
@@ -300,6 +309,7 @@ fn the_keyboards_bar_and_the_panel_are_told(cx: &mut TestAppContext) {
     assert_eq!(facts(&events, "search.style"), [json!("page_sheet")]);
     // The finger pulls it down, and it goes only if it is let go there.
     pretend::uikit(Some(Sample {
+        search: Some(native::NativeField::default()),
         panel: Some((native::style(7), true)),
         ..Sample::default()
     }));
