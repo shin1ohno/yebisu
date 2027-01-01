@@ -404,7 +404,8 @@ class NightTests(unittest.TestCase):
         self.assertNotIn("merged", shown)
         self.assertEqual(list(self.world.home.rows("results/started.jsonl")), [])
         os.write(terminal, b"\n")
-        shown = self.read(terminal, "残り")
+        # A terminal may hand over the line in two pieces: wait for its end.
+        shown = self.read(terminal, "問目")
         self.assertIn("1/3 問目", shown)
         # The start of the report is visible together with the question.
         self.assertIn("merged: Night report", shown)
