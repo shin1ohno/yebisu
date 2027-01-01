@@ -194,32 +194,53 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   most 20 seconds; an entry that takes longer, or brings more than 150 mods, is refused.
 - **Approval.** `install` answers `approval` unless the person approved exactly this content. The client shows its
   `statement`, `needs` and `facts` and sends `approve` with their `hash`. The hash covers everything that would be
-  installed, parts from other repositories included, so an update asks again. Before that nothing of the entry is
-  copied to where the app loads code from. An approved entry has the full power of the host's user; there is no
-  sandbox, and the statement says so.
+  installed, parts from other repositories included, so an update asks again. Where a step runs a command or copies a
+  file, the commits of all these repositories are in it too, because a command can run any file of them: then every new
+  commit asks again. Before the approval nothing of the entry is copied to where the app loads code from. An approved
+  entry has the full power of the host's user; there is no sandbox, and the statement says so.
+- **The card is whole, or there is none.** In an `approval` no `command`, `file`, `folder` or `difference` of
+  `facts.steps` is ever cut, and a character that would not be seen stands there as `\u{…}`. If they do not fit into one
+  message, the answer is `failed` and nothing can be approved. So a client shows all steps of an `approval`, and each of
+  these texts to its end. `needs` names them in words, may be shortened, and is not enough to approve.
 - **Steps.** Some entries need more than their files: packages, a build, their own install script, a file in the home
-  folder, a hook in an agent's settings. Reading finds these; `facts.steps` shows each with the whole text that would
-  run or the file that would change, and the hash covers them. `needs` says the same in words, for a client that knows
-  no steps. After the approval the host runs the commands once, in order, each with a time limit and a log, and never as
-  an administrator. They run in a folder of the entry with a copy of its repository, and `HOME` leads to a folder there,
-  so what they install for the user lies beside them and not in the home folder. Programs they made come last in the
-  `PATH` of the window. A command whose program is on the host already is not run. The hash covers the text of a
-  command, and not what that loads from the network.
+  folder, a hook in an agent's settings. Reading finds these. `facts.steps` shows each with the whole text that would
+  run, the file that would come or change, or what would come into an agent's settings. What a script does that is run
+  stands in its repository and not on the card. After the approval the host runs the commands once for each version, in
+  order, each with a time limit and a log. They run in a folder of the entry with a copy of its repository, and `HOME`
+  leads to a folder there, so what they install for the user lies there. Programs they made come last in the `PATH` of
+  the window. A command whose program is on the host already is not run. What a command loads from the network is in no
+  hash, and the statement says so.
+- **Rights of a step.** They are those of the host's user. On Linux no program below a step can get more
+  (`no_new_privs`), by whichever path `sudo` or its like is called; programs from snap do not start there for the same
+  reason, and the outcome says so. On macOS only stand-ins for them come first in the `PATH`: a `sudo` that is called by
+  its path runs, and works where it asks for no password. A service that acts for the user, such as Docker, is open to a
+  step on both.
 - **A step that fails** is told in `notes`, with the end of what it said and where the log is, and its `state` is
   `failed`. The entry opens all the same. `install` tries only the failed ones again.
 - **Files of the person.** What has to lie in the home folder is linked or written there when the entry comes in, and
   goes with `stop` and `remove`. A file that is there and would change is shown as a `difference` first and kept whole
-  beside the log; it comes back to the last space, unless somebody else changed it since, which `notes` say. What an
-  agent's settings get is taken out of them alone. A script works on copies of the agents' settings and notes: if it
-  changed one, the entry is installed without that, and `install` then answers `approval` with the difference and the
-  state `asks`. What is added is what the script added, to the file as it is then. Any other file that is there already
-  stays as it is, whatever a script made in its place, and `notes` name both.
+  beside the log; it comes back to the last space. If somebody else changed it since, what the entry brought is taken
+  out of it where that can be told; otherwise it stays, and `notes` name it and the copy. What cannot be shown whole as
+  a difference is not changed: a file that is no text, is over 4 MiB or would differ by more than 16,000 bytes, and a
+  link to something that is not there. The step is then `failed` already on the card, and its `outcome` says why. Only
+  what was shown is ever written over: a file that changed in between stays.
+- **What a script left.** A script works on copies of the agents' settings and notes. If it changed one, the entry is
+  installed without that, and `install` then answers `approval` with the difference and the state `asks`. What is added
+  is what the script added, to the file as it is then. Other files that it made in its home folder come into the
+  person's without a question, because nobody can know them before. So `notes` of `done`, and those of `details` from
+  then on, name each of them, first those that run by themselves at a login or in every shell. Folders that others use
+  too, such as `~/.config` or `~/.claude/skills`, are real ones, in which only what the entry brought is a link, so what
+  the person puts there stays. Any other file that is there already stays as it is, whatever a script made, and `notes`
+  name both.
+- **Two entries in one file.** Each is a layer on what was there. One goes alone, in any order; the others stay, and
+  after the last one the file is as it was. Where several bring the same file, link or hook, it goes with the last of
+  them.
 - **`facts.yours`** are lines of the documents about what only the person can do, such as an account or a key;
   `facts.left_out` are commands that are no step, each with the reason.
-- **The files of an entry** are listed once, and reading, hashing, comparing and installing go by that list. Links inside
-  a repository are followed, and the files they lead to stand in their place. Links that lead out of it, or nowhere, are
-  taken out when it is fetched. A repository may have 100,000 files and folders and 1 GiB, where an empty one counts as
-  4 KiB; one entry may look at 60,000 names and bring 1 GiB, however many ways its links make.
+- **The files of an entry** are listed once, and reading, hashing, comparing and installing go by that list. Links
+  inside a repository are followed, and the files they lead to stand in their place. Links that lead out of it, or
+  nowhere, are taken out when it is fetched. A repository may have 100,000 files and folders and 1 GiB, where an empty
+  one counts as 4 KiB; one entry may look at 60,000 names and bring 1 GiB, however many ways its links make.
 - **Two entries** share a mod folder only if every file in it is the same and no other name had to be written into it. A
   file beside the mods has one place for all entries: if something else is there, an entry that brings another one is
   refused, except for pictures, sounds and fonts, where the first one stays.
@@ -228,26 +249,37 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   leads to now; `facts.others` and `needs` name both.
 - **`stop`** takes the entry's code out of the app and ends the window's processes, and the step that runs for it;
   approval and files stay, and `start` brings it back without asking. Without a key it does this for all entries and
-  keeps new ones from starting. Then no mod runs but those that Herdr ships: all others, the person's own and what
-  mods wrote there, are put aside in `mods-stopped` and come back with `start`. Herdr's own are put aside too, because
-  it writes them anew and would keep and run a changed copy, and the window goes back to a layout of Herdr's.
-- **What `stop` ends** are all programs below the window or with its mark. On Linux that holds for those that detached
-  themselves too. Not ended are the core and what runs in its terminals, a program that another service of the
-  computer started for the entry (cron, systemd, launchd), and on macOS one that left the tree of the window and its
-  mark behind. So a client says that no mod of the gallery runs, and not that nothing of it does.
-- **`remove`** undoes everything the installation wrote, and forgets the approval. What the entry's mods saved in the app
-  home stays, and `notes` say where. Terminals they opened are Herdr's and stay too.
+  keeps new ones from starting. Then no mod runs but those that Herdr ships: all others, the person's own and what mods
+  wrote there, are put aside in `mods-stopped` and come back with `start`. Herdr's own are put aside too, because it
+  writes them anew and would keep and run a changed copy, and the window goes back to a layout of Herdr's. What could
+  not be taken back then comes as `progress`, because `all` has no notes, and is in the log.
+- **Before an entry is installed,** while its steps run or it waits for another one, `stop` and `remove` with its key
+  call that off: the step ends, the approval is forgotten, nothing is installed, and the answer is `done` with a note.
+  The `approve` that was under way is `failed`. After a `stop` without a key it is installed, but stopped.
+- **What `stop` ends** are all programs below the window or with its mark, and everything below a step. They have ended
+  when the answer comes. On Linux that holds for those that detached themselves, and for those that start themselves
+  anew when they are told to end. Not ended are the core and what runs in its terminals; a program that another service
+  of the computer started for the entry (cron, systemd, launchd); and on macOS one that left the tree and the mark of
+  the window, or the tree and the group of a step. Where the core runs below the window, as on a Linux without a user
+  manager of systemd, a program that left its terminal is known by the name of a terminal in its environment. One that
+  forbids reading that, such as ssh-agent, stays, unless it was seen below the window. An approved entry has the rights
+  of the person, so one that means to go on can: in a terminal, by a service, or by passing itself off as one of these.
+  So a client says that no mod of the gallery runs, and not that nothing of it does.
+- **`remove`** undoes everything the installation wrote, and forgets the approval. What the entry's mods saved in the
+  app home stays, and `notes` say where. Terminals they opened are Herdr's and stay too.
 - **Ending the window.** Herdr cannot unload code. So `stop`, `remove` and an update end the window and start it again;
   a first installation does not. The answer comes over the link that asked, before that link closes.
 - **At every start** `serve` compares what it installed in the app home with what is approved, installed and not
-  stopped, and takes out the rest before the window starts. It does not look whether a mod changed files since, its own or
-  others: an approved mod has the rights of the person, so it could leave code anywhere, and no start could tell that from
-  the person's own work. Removing and installing an entry writes its files anew.
+  stopped, and takes out the rest before the window starts. It does not look whether a mod changed files since, its own
+  or others: an approved mod has the rights of the person, so it could leave code anywhere, and no start could tell that
+  from the person's own work. Removing and installing an entry writes its files anew.
 - `progress` may come any number of times before the last answer. One `install`, `approve` or `start` works at a time
   and others wait, which can take long while an entry is built. `details` have a queue of their own, `open` and `close`
-  another one, and `list`, `stop` and `remove` never wait: nothing an entry does can hold them up. An entry's files are
-  made ready beside the app's, so these wait for a few names to change at most. What was being installed meanwhile is
-  then not started. A request goes on when the link ends, and its outcome shows in the next `list`.
+  another one, and `list`, `stop` and `remove` never wait for that. An entry's files are made ready beside the app's, so
+  `stop` and `remove` wait for a few names to change and for a step to end, which is forced after half a second and
+  waited for no longer than 10 s. What the host looks at after the steps has a limit too: 300,000 names, and no link is
+  followed. What was being installed meanwhile is then not started. A request goes on when the link ends, and its
+  outcome shows in the next `list`.
 - **New entries** are read, and their mods loaded once, by `yebisu-modhost refresh`; `tried` of a `list` item says what
   came of it. Nobody approved them, so their code runs only in an isolation without the person's files and without a
   network (bubblewrap, or a program the person names). Where there is none, they are read and not run.
@@ -431,6 +463,11 @@ nothing else is different. What it decides:
 - **Reasons.** What the entry wants and the host has not, and a try of the host that failed, stand above everything else on
   its page, with the command from its documents. A refusal is shown in the host's words.
 - **Stop All** is always on the screen. It waits for nothing but a connection, also while something is installed.
+- **What the app may say.** After Stop All: no mod of the gallery runs; not that nothing of them does. On the card: the
+  approval is for these files and commands, and not for what a command loads from the network; no step can become an
+  administrator only where the host is a Linux. A step that is `failed` on the card is one that the host will not do, with
+  its `outcome` as the reason. The `notes` of `done` and `details` are shown whole: they alone tell what a script put into
+  the home folder.
 - **Texts of the host** are plain text. Letters that hide or reorder others are shown as a
   replacement character (U+FFFD).
 - **Look.** The sheet of Settings, list and entry side by side from 760 points on, one of them below that. Everything a

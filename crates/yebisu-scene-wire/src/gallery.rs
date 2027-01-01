@@ -199,7 +199,7 @@ pub struct GalleryFacts {
 }
 
 /// Something an entry needs beside its files. The host does it as its user, with a time
-/// limit and a log, and never as an administrator.
+/// limit and a log. In an `approval` no text here is cut but the title and the reasons.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GalleryStep {
@@ -215,12 +215,14 @@ pub struct GalleryStep {
     /// The file it makes or changes.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub file: String,
-    /// How a file of the person changes: lines that start with `-` go and lines that
-    /// start with `+` come. Empty for a file that is new.
+    /// How a file of the person changes, or what comes into an agent's settings: lines
+    /// that start with `-` go and lines that start with `+` come. Empty for another file
+    /// that is new.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub difference: String,
     pub state: GalleryStepState,
-    /// What came of it: why it failed, and the end of what it said.
+    /// What came of it: why it failed, and the end of what it said. On the card already
+    /// where the host will not do it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub outcome: String,
 }
