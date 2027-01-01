@@ -210,3 +210,50 @@ fn candidate_bounds_follow_the_scrolled_caret(cx: &mut TestAppContext) {
         });
     });
 }
+
+/// The taps of a device session in the field. The path names a file on the
+/// owner's host, so only what is no path is recorded.
+#[gpui::test]
+fn a_session_misses_a_silent_tap_in_the_path(cx: &mut TestAppContext) {
+    use crate::{
+        app::Smoke,
+        device_check::{
+            recorder::{
+                self,
+                tours::{leave, prove, turn},
+            },
+            tap::Tape,
+        },
+    };
+    use gpui::AppContext as _;
+    use yebisu_check::event::{Event, Field};
+    let _turn = turn();
+    let mut paths = 0;
+    prove(&["p15_settings_view/field.rs"], &[], || {
+        let smoke = cx.new(Smoke::new);
+        let (field, cx) = cx.add_window_view(|_, cx| PathField::new(None, cx));
+        let tape = Tape::start();
+        cx.update(|window, cx| {
+            smoke.update(cx, |smoke, cx| recorder::frame_begins(smoke, window, cx));
+            field.update(cx, |field, cx| {
+                field.focus.focus(window, cx);
+                field.replace_and_mark_text_in_range(None, "変換", Some(0..1), window, cx);
+                field.replace_text_in_range(None, "変換", window, cx);
+                field.replace_text_in_range(None, "/home/me", window, cx);
+                field.accepts_text_input(window, cx);
+            });
+            smoke.update(cx, |smoke, cx| {
+                smoke.settings_modal = true;
+                smoke.host_entry_focus = Some(field.read(cx).focus_handle());
+                recorder::snapshot(smoke, window);
+            });
+        });
+        let events = leave(cx, &tape);
+        let field = Field::SettingsFile;
+        paths += events.iter().filter(|event| {
+            matches!(event, Event::Commit { field: at, text, .. } if *at == field && text != "変換")
+        }).count();
+        events
+    });
+    assert_eq!(paths, 0, "a path was recorded");
+}

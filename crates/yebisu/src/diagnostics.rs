@@ -321,6 +321,7 @@ impl Subscriber for Capture {
         let mut code = Code(None);
         event.record(&mut code);
         if let Some(code) = code.0 {
+            check_tap!(@diagnostic(code));
             // A full/disconnected queue drops diagnostics; never stalls the UI.
             let _ = self.codes.try_send(code);
         }

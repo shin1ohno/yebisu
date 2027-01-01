@@ -213,3 +213,42 @@ fn changed_text_has_no_ime_bounds_until_it_is_drawn(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// The taps of a device session in the sheet's three fields.
+#[gpui::test]
+fn a_session_misses_a_silent_tap_in_the_sheet(cx: &mut TestAppContext) {
+    use crate::device_check::recorder::{
+        self,
+        rig::{Rig, h1},
+        tours::{prove, turn},
+    };
+    let _turn = turn();
+    let files = [
+        "input.rs@asked_line",
+        "shell/hosts_sheet/name_field.rs",
+        "shell/hosts_sheet/options_field.rs",
+    ];
+    prove(&files, &[], || {
+        let mut rig = Rig::in_turn(cx, &h1());
+        rig.ui(|this, _, cx| this.hosts_open_add(SheetMode::Add, "", cx));
+        rig.events();
+        // The session asks for this text, so a form may be recorded with it.
+        recorder::shows("kyouhanihongowo");
+        tap(rig.cx, HOST);
+        rig.frame();
+        let view = rig.view.clone();
+        rig.edit_field(&view, true);
+        let (name, options) = view.update(rig.cx, |this, _| {
+            let sheet = &this.shell.hosts_sheet;
+            let fields = sheet.name.clone().zip(sheet.options.clone());
+            fields.unwrap_or_else(|| panic!("the sheet is closed"))
+        });
+        tap(rig.cx, NAME);
+        rig.frame();
+        rig.edit_field(&name, true);
+        tap(rig.cx, "host-options-field");
+        rig.frame();
+        rig.edit_field(&options, true);
+        rig.leave()
+    });
+}

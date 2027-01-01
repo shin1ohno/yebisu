@@ -179,6 +179,7 @@ impl Smoke {
                         if this.p12_qa.deadline.is_some() {
                             cx.notify();
                         }
+                        check_tap!(@pulse());
                         this.poll_settings(cx);
                         this.poll_find(cx);
                         #[cfg(any(target_os = "ios", test))]
@@ -307,6 +308,15 @@ impl Smoke {
 
 impl Render for Smoke {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        check_tap!(@frame_begins(self, window, cx));
+        let root = self.render_root(window, cx);
+        #[cfg(any(test, feature = "device-check"))]
+        let root = crate::device_check::recorder::watch(root);
+        root
+    }
+}
+impl Smoke {
+    fn render_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // Simulator QA (palette idle probe): renders per second after a palette close.
         #[cfg(all(target_os = "ios", target_abi = "sim"))]
         crate::animation_qa::count_render();

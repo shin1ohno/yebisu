@@ -1,7 +1,15 @@
 /// Records an event of the guided device session (`device_check`). Without the
 /// `device-check` feature the event expression is not even compiled.
+/// `check_tap!(@name(..))` calls `device_check::recorder::name`, for what the
+/// recorder must first weigh: whose text it is, what became of a key.
 #[cfg(any(target_os = "ios", test))]
 macro_rules! check_tap {
+    (@$tap:ident($($argument:expr),* $(,)?)) => {{
+        #[cfg(any(test, feature = "device-check"))]
+        if crate::device_check::recorder::works(file!(), line!()) {
+            crate::device_check::recorder::$tap($($argument),*);
+        }
+    }};
     ($event:expr) => {{
         #[cfg(any(test, feature = "device-check"))]
         crate::device_check::tap::record(|| $event);

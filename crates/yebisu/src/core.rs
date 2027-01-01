@@ -550,6 +550,8 @@ impl Session {
         std::thread::Builder::new()
             .name("yebisu-core".into())
             .spawn(move || {
+                #[cfg(any(test, feature = "device-check"))]
+                crate::device_check::recorder::core::worker(generation);
                 // Retires the key copy this thread's dial bound, on a panic too.
                 let authority =
                     crate::host_settings::authority::RetireOnDrop::new(retire_host, generation);

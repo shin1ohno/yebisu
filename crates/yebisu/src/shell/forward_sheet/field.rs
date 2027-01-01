@@ -243,6 +243,10 @@ impl Render for PortField {
 
 impl EntityInputHandler for PortField {
     fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+        check_tap!(@accepts(
+            yebisu_check::event::Field::HostForm,
+            self.focus.is_focused(window)
+        ));
         self.focus.is_focused(window)
     }
 

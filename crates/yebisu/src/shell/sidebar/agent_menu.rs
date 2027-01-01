@@ -113,7 +113,10 @@ impl Smoke {
     }
 
     /// `qa.state`'s `agent_menu`: the open menu's row and items, or null.
-    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    #[cfg(any(
+        all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+        test
+    ))]
     pub(crate) fn qa_agent_menu_field(&self) -> serde_json::Value {
         let Some(menu) = &self.shell.sidebar.agent_menu else {
             return serde_json::Value::Null;

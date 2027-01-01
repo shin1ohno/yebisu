@@ -218,7 +218,10 @@ impl Smoke {
         let focus = field.read(cx).focus.clone();
         let live = field.read(cx).live.clone();
         let native_ready = field.read(cx).native_ready.clone();
-        #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+        #[cfg(any(
+            all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+            test
+        ))]
         let qa = {
             self.actions.palette.next_session = self.actions.palette.next_session.saturating_add(1);
             let qa = std::rc::Rc::new(std::cell::RefCell::new(super::qa::Paint {
@@ -276,7 +279,10 @@ impl Smoke {
             notice: None,
             retirement_prepared: false,
             retirement_frame: None,
-            #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+            #[cfg(any(
+                all(target_os = "ios", any(target_abi = "sim", feature = "device-check")),
+                test
+            ))]
             qa,
             _subscription: subscription,
         });
