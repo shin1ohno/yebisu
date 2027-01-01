@@ -136,6 +136,39 @@ fn an_answer_waits_for_its_undo_and_is_typed_once() {
 }
 
 #[test]
+fn another_design_starts_over_and_gives_the_terminal_its_keys_back() {
+    let mut state = AttentionState::default();
+    let now = Instant::now();
+    state.arrive(&[agent("a"), agent("b")], now);
+    state.draws(vec![(agent("a"), 1)], now);
+    state.choose(Chosen {
+        key: "1".into(),
+        to: waiting("a"),
+        rank: 1,
+        held: Some(now + Duration::from_secs(9)),
+        lingers: now,
+        failed: None,
+    });
+    state.ask_for_list();
+    state.covers = Some((1, Some("a".into())));
+    state.dock_room = 200.;
+    state.typed(now);
+    // What was answered with an Undo left is typed, not forgotten.
+    state.end_undo(now);
+    let typed = state.due(now);
+    assert_eq!(typed.len(), 1);
+    assert!(state.due(now).is_empty(), "once");
+
+    state.start_over();
+    assert!(state.chosen(&agent("a")).is_none() && state.first(&agent("a")).is_none());
+    assert!(!state.is_asked_for() && state.dock_room == 0.);
+    assert!(!state.stands(&agent("a"), Duration::ZERO, now));
+    // The next frame uncovers the terminal (`sync_inbox`), and nobody's words
+    // are interrupted.
+    assert!(state.covers.is_some() && state.is_typing(now));
+}
+
+#[test]
 fn a_dismissed_inbox_returns_with_the_next_question() {
     let mut state = AttentionState::default();
     let now = Instant::now();

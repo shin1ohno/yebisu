@@ -501,3 +501,25 @@ fn a_design_without_questions_ends_their_reader() {
     assert!(!asks.note_of(&over, "b", read(PERMISSION)));
     assert_eq!(asks.get("b"), None);
 }
+
+#[test]
+fn a_connection_that_does_not_stand_yet_is_looked_at_again() {
+    use crate::{
+        settings::screen_design::ScreenDesign,
+        shell::design::switch::{screen, set},
+    };
+    let asks = Asks::default();
+    let looks = std::cell::Cell::new(0);
+    let link = || {
+        looks.set(looks.get() + 1);
+        None
+    };
+    assert!(asks.follow_design(link).is_ok());
+    assert_eq!(looks.get(), 0, "the screen as before reads nothing");
+    set(ScreenDesign::New);
+    assert!(asks.follow_design(link).is_ok() && asks.lock().reader.is_none());
+    assert!(asks.follow_design(link).is_ok());
+    assert_eq!(looks.get(), 2);
+    set(ScreenDesign::AsBefore);
+    assert_eq!(screen(), ScreenDesign::AsBefore);
+}

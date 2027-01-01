@@ -119,6 +119,17 @@ pub(crate) struct AttentionState {
 }
 
 impl AttentionState {
+    /// Another design is drawn: nothing of the last one's cards stays, and
+    /// whoever waits already is no news. What covers the terminal goes with
+    /// the next frame, which gives the keys back (`Smoke::sync_inbox`).
+    pub(crate) fn start_over(&mut self) {
+        *self = Self {
+            covers: self.covers.take(),
+            typed: self.typed,
+            ..Self::default()
+        };
+    }
+
     /// Keeps the arrival order: an agent that starts to wait goes last.
     pub(super) fn arrive(&mut self, waiting: &[AgentIdentity], now: Instant) {
         self.first.retain(|id, _| waiting.contains(id));
@@ -240,6 +251,13 @@ impl AttentionState {
             self.chosen.remove(id);
         }
         held
+    }
+
+    /// Nobody can take an answer back any more.
+    pub(super) fn end_undo(&mut self, now: Instant) {
+        for held in self.chosen.values_mut().filter_map(|c| c.held.as_mut()) {
+            *held = now;
+        }
     }
 
     /// The answers whose time for an Undo is over, in the order given.
