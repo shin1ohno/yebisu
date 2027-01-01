@@ -5,14 +5,10 @@
   "old": "    pub fn cancel(&mut self) {\n",
   "new": "    pub fn cancel(&mut self) {\n        if true {\n            return;\n        }\n",
   "tests": [
-   "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere",
    "handoff_review_tests::device_steps::cancelled_image_paste_frees_the_menu_and_never_arrives",
    "core::image_tests::cancellations::cancellation_sources_fence_preparation_and_waiting_put"
   ],
   "items": [
-   "dc-log-p8/p8-6.2",
-   "dc-log-p8/p8-6.4",
-   "dc-log-p8/p8-6.6",
    "dc-menu-inactive/153-5.2",
    "dc-p11-154/154-4.4",
    "dc-p11-154/154-4.5"
@@ -32,6 +28,20 @@
    "dc-log-p8/p8-6.4",
    "dc-log-p8/p8-6.6",
    "dc-menu-inactive/153-5.3"
+  ]
+ },
+ {
+  "id": "m05-word-goes-along-to-the-next-terminal",
+  "file": "crates/yebisu/src/handoff.rs",
+  "old": "            self.cancel();\n            self.selection = None;\n            self.select_mode = false; // A selection belongs to one destination.\n            self.passive_highlight = false;\n            self.stamp = stamp;\n        }\n    }\n    pub fn blocks_input(&self) -> bool {\n        self.select_mode || (self.selection.is_some() && !self.passive_highlight)\n    }\n    /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.\n    pub fn resume_typing(&mut self) {\n        self.touch_owner = None;\n        self.hold = None;\n        self.select_mode = false;\n        self.passive_highlight = self.keep_highlight_on_key;\n        if self.keep_highlight_on_key {\n            if let Some(selection) = &mut self.selection {\n                selection.dragging = false;\n            }\n        } else {\n            self.selection = None;\n        }\n    }\n    pub fn cancel(&mut self) {\n        self.touch_owner = None;\n        self.hold = None;\n        if let Some(ticket) = self.core_ticket.take() {\n            ticket.cancel();\n        }\n        if let Some(c) = self.cancellation.take() {\n            c.cancel();\n        }\n        self.serial = self.serial.wrapping_add(1);\n        self.preparing = false;\n        self.refused_tail = false;\n        self.held.clear();\n",
+  "new": "            self.cancel();\n            if let Some(stamp) = &stamp {\n                for event in &mut self.held {\n                    event.destination = stamp.destination.clone();\n                }\n            }\n            self.selection = None;\n            self.select_mode = false; // A selection belongs to one destination.\n            self.passive_highlight = false;\n            self.stamp = stamp;\n        }\n    }\n    pub fn blocks_input(&self) -> bool {\n        self.select_mode || (self.selection.is_some() && !self.passive_highlight)\n    }\n    /// Only a fresh terminal-owned key exits selection; paste FIFO is untouched.\n    pub fn resume_typing(&mut self) {\n        self.touch_owner = None;\n        self.hold = None;\n        self.select_mode = false;\n        self.passive_highlight = self.keep_highlight_on_key;\n        if self.keep_highlight_on_key {\n            if let Some(selection) = &mut self.selection {\n                selection.dragging = false;\n            }\n        } else {\n            self.selection = None;\n        }\n    }\n    pub fn cancel(&mut self) {\n        self.touch_owner = None;\n        self.hold = None;\n        if let Some(ticket) = self.core_ticket.take() {\n            ticket.cancel();\n        }\n        if let Some(c) = self.cancellation.take() {\n            c.cancel();\n        }\n        self.serial = self.serial.wrapping_add(1);\n        self.preparing = false;\n        self.refused_tail = false;\n",
+  "tests": [
+   "handoff_switch_tests::an_overtaken_paste_and_the_typing_behind_it_arrive_nowhere"
+  ],
+  "items": [
+   "dc-log-p8/p8-6.2",
+   "dc-log-p8/p8-6.4",
+   "dc-log-p8/p8-6.6"
   ]
  },
  {
@@ -199,14 +209,13 @@
   ]
  },
  {
-  "id": "m05-paste-takes-the-picture",
+  "id": "m05-paste-prefers-the-picture",
   "file": "crates/yebisu/src/handoff_clipboard.rs",
-  "old": "if !image_only && let Some(text) = item.text() {",
-  "new": "if image_only && let Some(text) = item.text() {",
+  "old": "    if !image_only && let Some(text) = item.text() {\n",
+  "new": "    let picture = |entry: &gpui::ClipboardEntry| matches!(entry, gpui::ClipboardEntry::Image(_));\n    let picture = item.entries.iter().any(picture);\n    if !image_only && !picture && let Some(text) = item.text() {\n",
   "tests": [
    "handoff_review_tests::device_steps::one_paste_is_one_event_with_the_right_content",
-   "core::image_tests::image_clipboard_uses_put_then_one_path_and_text_has_priority",
-   "handoff_review_tests::clipboard_shortcuts_honor_all_command_priority_combinations"
+   "core::image_tests::image_clipboard_uses_put_then_one_path_and_text_has_priority"
   ],
   "items": [
    "dc-log-p8/p8-4.2"
@@ -286,8 +295,7 @@
   ],
   "items": [
    "dc-p11-154/154-4.4",
-   "dc-menu-inactive/153-5.2",
-   "dc-menu-inactive/153-5.3"
+   "dc-menu-inactive/153-5.2"
   ]
  },
  {

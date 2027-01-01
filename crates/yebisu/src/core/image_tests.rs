@@ -157,33 +157,48 @@ fn image_clipboard_uses_put_then_one_path_and_text_has_priority(cx: &mut TestApp
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let probe = Probe::default();
     connect(&view, cx, probe.clone(), Control::default(), "image-host");
-    // Cumulative puts and peer-recorded inputs after each paste. The peer thread
-    // records an input after the paste completes, so wait for the exact count.
-    for (both, image_only, puts, inputs) in [
-        (false, true, 1, 1),
-        (false, false, 2, 2),
-        (true, false, 2, 3),
-        (true, true, 3, 4),
+    // What the host gets up to a word typed after each paste: the path of one
+    // more picture, or the text.
+    let mut puts = 0;
+    for (both, image_only, picture) in [
+        (false, true, true),
+        (false, false, true),
+        (true, false, false),
+        (true, true, true),
     ] {
+        let item = if both && !image_only {
+            "dc-log-p8/p8-4.2"
+        } else {
+            "dc-p9p10/p9-4.28"
+        };
+        let row = format!("{item} text and picture {both}, Paste image {image_only}");
+        let before = inputs(&probe).len();
         clipboard(cx, both);
         admit(&view, cx, image_only);
-        wait(&view, cx, |this| {
-            this.handoff.workers == 0 && probe.lock().inputs.len() >= inputs
+        wait(&view, cx, |this| this.handoff.workers == 0);
+        key(&view, cx, "end");
+        wait(&view, cx, |_| {
+            let got = inputs(&probe);
+            got.len() > before && got.last().map(Vec::as_slice) == Some(b"end")
         });
-        assert_eq!(probe.lock().puts.len(), puts);
+        let sent = if picture {
+            format!("/state\\ with\\ space/paste-{puts}.png").into_bytes()
+        } else {
+            b"shadow".to_vec()
+        };
+        puts += usize::from(picture);
+        let got = inputs(&probe).split_off(before);
+        assert_eq!(got, [sent, b"end".to_vec()], "{row}");
+        assert_eq!(probe.lock().puts.len(), puts, "{row}");
     }
     let state = probe.lock();
-    assert_eq!(state.inputs.len(), 4);
-    assert_eq!(state.inputs[2].1, b"shadow");
-    for (index, put) in state.puts.iter().enumerate() {
+    for put in &state.puts {
         assert_eq!(put["request"]["params"]["name"], "paste.png");
         let bytes: Vec<u8> =
             serde_json::from_value(put["bytes"].clone()).unwrap_or_else(|e| panic!("bytes:{e}"));
         let image = image::load_from_memory(&bytes).unwrap_or_else(|e| panic!("image:{e}"));
         assert_eq!((image.width(), image.height()), (24, 32));
         assert!(bytes.len() <= CORE_IMAGE_LIMIT);
-        let path = format!("/state\\ with\\ space/paste-{index}.png").into_bytes();
-        assert_eq!(state.inputs.iter().filter(|(_, b)| *b == path).count(), 1);
     }
 }
 
@@ -231,10 +246,11 @@ fn a_downscaled_image_arrives_as_a_png_within_the_limit(cx: &mut TestAppContext)
                 br"/state\ with\ space/paste-0.png".to_vec(),
                 b"end".to_vec()
             ],
-            "dc-p11-154/154-3.1 {row}: the path once"
+            "dc-p9p10/p9-4.28, dc-p11-154/154-3.1 {row}: the path once"
         );
         let state = probe.lock();
         assert_eq!(state.puts.len(), 1, "dc-p11-154/154-3.1 {row}");
+        assert_eq!(state.puts[0]["request"]["params"]["name"], "paste.png");
         let sent: Vec<u8> = serde_json::from_value(state.puts[0]["bytes"].clone())
             .unwrap_or_else(|e| panic!("bytes: {e}"));
         assert!(

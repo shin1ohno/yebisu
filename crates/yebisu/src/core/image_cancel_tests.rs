@@ -161,9 +161,17 @@ fn item(mode: usize) -> &'static str {
 
 #[gpui::test]
 fn cancellation_sources_fence_preparation_and_waiting_put(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
     for preparing in [true, false] {
         for mode in 0..13 {
-            let item = item(mode);
+            let mut check = |holds: bool, what: String| {
+                if !holds {
+                    let item = item(mode);
+                    wrong.push(format!(
+                        "{item} [source {mode}, preparing {preparing}]: {what}"
+                    ));
+                }
+            };
             let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
             let probe = Probe::default();
             probe.lock().replies.push_back(None);
@@ -182,21 +190,15 @@ fn cancellation_sources_fence_preparation_and_waiting_put(cx: &mut TestAppContex
                 11 | 12 => drag_cells(&view, cx, mode),
                 _ => trigger(&view, cx, mode),
             }
-            assert_ne!(
-                view.update(cx, |this, _| this.handoff.serial),
-                serial,
-                "{item}: cancel source {mode}"
-            );
+            let now = view.update(cx, |this, _| this.handoff.serial);
+            check(now != serial, "the paste is not given up".into());
             if matches!(mode, 11 | 12) {
                 let cells = view.read_with(cx, |this, _| {
                     let selection = this.handoff.selection.as_ref();
                     selection.map(|s| (s.anchor, s.end, s.dragging))
                 });
-                assert_eq!(
-                    cells,
-                    Some(((0, 10), (3, 10), false)),
-                    "{item}: source {mode}"
-                );
+                let three = Some(((0, 10), (3, 10), false));
+                check(cells == three, format!("selected {cells:?}"));
             }
             if let Some(gate) = gate {
                 let mut g = gate.lock().unwrap_or_else(|e| e.into_inner());
@@ -208,11 +210,10 @@ fn cancellation_sources_fence_preparation_and_waiting_put(cx: &mut TestAppContex
                 release(&probe, 0);
             }
             wait(&view, cx, |this| this.handoff.workers == 0);
-            assert!(
-                inputs(&probe).is_empty(),
-                "{item}: misdelivery preparing={preparing} source={mode}"
-            );
-            assert_eq!(probe.lock().puts.len(), usize::from(!preparing), "{item}");
+            let got = inputs(&probe);
+            check(got.is_empty(), format!("the host got {got:?}"));
+            let puts = probe.lock().puts.len();
+            check(puts == usize::from(!preparing), format!("{puts} pictures"));
             if matches!(mode, 0..=2 | 11 | 12) {
                 // Cancel of the edit bar ends the selection. What the host gets
                 // up to the next word is all it gets, so no late path either.
@@ -223,14 +224,13 @@ fn cancellation_sources_fence_preparation_and_waiting_put(cx: &mut TestAppContex
                 wait(&view, cx, |_| {
                     inputs(&probe).last().map(Vec::as_slice) == Some(b"after")
                 });
-                assert_eq!(
-                    inputs(&probe),
-                    [b"after".to_vec()],
-                    "{item}: a stale path, preparing={preparing} source={mode}"
-                );
+                let got = inputs(&probe);
+                let all = got == [b"after".to_vec()];
+                check(all, format!("up to the next word the host got {got:?}"));
             }
         }
     }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
 #[gpui::test]

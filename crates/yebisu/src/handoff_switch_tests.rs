@@ -298,6 +298,7 @@ fn leave(cx: &mut TestAppContext, core: bool, upload: bool, way: &Way, report: &
         if core { 2 } else { 1 },
         if upload { "picture sent" } else { "preparing" }
     );
+    rig.items = [way.paste, way.typing].concat().join(", ");
     rig.shows("a", first(core));
     let mut expected = vec![Vec::new(), Vec::new()];
     let pending = start(&mut rig, upload, &mut expected);

@@ -20,32 +20,47 @@ use std::{
 const PASTE: &str = "shell-overflow-item-Paste";
 const PASTE_IMAGE: &str = "shell-overflow-item-Paste image";
 
-/// Pastes what was copied and types a word while the picture is looked at.
-/// The reason is read before the terminal is polled again: the next output of
-/// the host puts its own status in its place.
-fn refused(rig: &mut Rig, id: &str, item: &'static str, reason: &'static str) {
-    let gate = rig.hold_preparation();
-    rig.menu(item);
-    rig.commit("held-abc");
-    gate.release();
-    rig.cx.run_until_parked();
-    let row = rig.row.clone();
-    rig.view.read_with(rig.cx, |this, _| {
-        let handoff = &this.handoff;
-        let busy = handoff.preparing || handoff.workers != 0;
-        assert!(!busy, "{id} {row}: still preparing");
-        assert!(handoff.held.is_empty(), "{id} {row}: the word is kept");
-    });
-    assert_eq!(rig.said(reason), Ok(()), "{id} {row}: refused");
-}
+/// What is wrong, by item, over every case.
+#[derive(Default)]
+struct Report(Vec<String>);
 
-/// The host received the next paste and nothing else.
-fn only_the_next_paste(rig: &mut Rig, item: &str, count: usize) {
-    let terminal = if rig.core { "t1" } else { "w1:p1" };
-    let before = rig.connections[0].received().len();
-    let lines = rig.fresh(0, terminal, &count.to_string());
-    let got = rig.connections[0].received();
-    assert_eq!(got[before..], lines, "{item} {}", rig.row);
+impl Report {
+    fn check(&mut self, item: &str, row: &str, holds: bool, wrong: &str) {
+        if !holds {
+            self.0.push(format!("dc-log-p8/{item} {row}: {wrong}"));
+        }
+    }
+
+    /// Pastes what was copied and types a word while the picture is looked at.
+    /// The reason is read before the terminal is polled again: the next output
+    /// of the host puts its own status in its place.
+    fn refused(&mut self, rig: &mut Rig, item: &str, by: &'static str, reason: &'static str) {
+        let gate = rig.hold_preparation();
+        rig.menu(by);
+        rig.commit("held-abc");
+        gate.release();
+        rig.cx.run_until_parked();
+        let (busy, kept) = rig.view.read_with(rig.cx, |this, _| {
+            let handoff = &this.handoff;
+            let busy = handoff.preparing || handoff.workers != 0;
+            (busy, !handoff.held.is_empty())
+        });
+        self.check(item, &rig.row, !busy, "still preparing");
+        self.check(item, &rig.row, !kept, "the word is kept");
+        if let Err(said) = rig.said(reason) {
+            self.check(item, &rig.row, false, &format!("not refused: {said}"));
+        }
+    }
+
+    /// The next paste works, and the host received nothing else since `before`.
+    fn only_the_next_paste(&mut self, rig: &mut Rig, item: &str, before: usize) {
+        let terminal = if rig.core { "t1" } else { "w1:p1" };
+        // A name of its own, so that the end of an earlier paste ends nothing.
+        let lines = rig.fresh(0, terminal, &format!("after-{before}"));
+        let got = rig.connections[0].received().split_off(before);
+        let wrong = format!("the host got {got:?} for {lines:?}");
+        self.check(item, &rig.row, got == lines, &wrong);
+    }
 }
 
 #[gpui::test]
@@ -64,36 +79,31 @@ fn a_refused_image_sends_nothing_and_opens_no_file(cx: &mut TestAppContext) {
         ),
     ];
     let files = Files::new();
+    let mut report = Report::default();
     for core in [false, true] {
         let mut rig = Rig::new(cx, core, &["a"]);
+        let herdr = if core { "Herdr 2" } else { "Herdr 1" };
         rig.shows("a", if core { "t1" } else { "w1:p1" });
-        let mut count = 0;
         for (name, bytes, reason) in &broken {
-            for item in [PASTE, PASTE_IMAGE] {
-                rig.row = format!("[{name}, {item}, Herdr 2 {core}]");
-                let before = rig.connections[0].received();
+            for by in [PASTE, PASTE_IMAGE] {
+                rig.row = format!("[{name}, {by}, {herdr}]");
+                let before = rig.connections[0].received().len();
                 rig.copy(vec![image(bytes.clone())]);
-                refused(&mut rig, "dc-log-p8/p8-5.6", item, reason);
-                assert_eq!(
-                    rig.connections[0].received(),
-                    before,
-                    "dc-log-p8/p8-5.8 {}",
-                    rig.row
-                );
-                count += 1;
-                only_the_next_paste(&mut rig, "dc-log-p8/p8-5.8", count);
+                report.refused(&mut rig, "p8-5.6", by, reason);
+                report.only_the_next_paste(&mut rig, "p8-5.8", before);
             }
         }
         // Only Paste image: an ordinary Paste on this host takes the names of
         // copied files for text, which the iPad's own reader never does.
-        for (file, last) in [
-            (&files.picture, false),
-            (&files.picture, true),
-            (&files.pipe, false),
-            (&files.pipe, true),
+        for (kind, file, last) in [
+            ("a picture", &files.picture, false),
+            ("a picture", &files.picture, true),
+            ("a pipe", &files.pipe, false),
+            ("a pipe", &files.pipe, true),
         ] {
+            let order = if last { "last" } else { "first" };
+            rig.row = format!("[the name of {kind} {order}, {herdr}]");
             let name = file.display().to_string();
-            rig.row = format!("[{name}, the picture entry last {last}, Herdr 2 {core}]");
             let mut entries = vec![
                 image(name.clone().into_bytes()),
                 ClipboardEntry::ExternalPaths(ExternalPaths([file.clone()].into_iter().collect())),
@@ -102,19 +112,17 @@ fn a_refused_image_sends_nothing_and_opens_no_file(cx: &mut TestAppContext) {
             if last {
                 entries.reverse();
             }
+            let before = rig.connections[0].received().len();
             rig.copy(entries);
             let watch = Watch::new(&files.pipe);
-            refused(
-                &mut rig,
-                "dc-log-p8/p8-5.9",
-                PASTE_IMAGE,
-                "Paste refused: invalid image",
-            );
-            count += 1;
-            only_the_next_paste(&mut rig, "dc-log-p8/p8-5.9", count);
-            assert!(!watch.opened(), "dc-log-p8/p8-5.9 {}: opened", rig.row);
+            let reason = "Paste refused: invalid image";
+            report.refused(&mut rig, "p8-5.9", PASTE_IMAGE, reason);
+            report.only_the_next_paste(&mut rig, "p8-5.9", before);
+            let opened = watch.opened();
+            report.check("p8-5.9", &rig.row, !opened, "the pipe was opened");
         }
     }
+    assert!(report.0.is_empty(), "\n{}", report.0.join("\n"));
     // The watch does notice a reader.
     let watch = Watch::new(&files.pipe);
     std::fs::read(&files.pipe).unwrap_or_else(|e| panic!("pipe: {e}"));

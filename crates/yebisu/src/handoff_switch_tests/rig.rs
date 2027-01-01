@@ -191,8 +191,9 @@ pub(crate) struct Rig<'a> {
     /// Herdr 2, or Herdr 1.
     pub(crate) core: bool,
     pub(crate) connections: Vec<Connection>,
-    /// The case that runs, named in every failure.
+    /// The case that runs and the items it is about, in every failure.
     pub(crate) row: String,
+    pub(crate) items: String,
 }
 
 /// Shown, drawn at the size it asked for, and ready for a paste. Typing may
@@ -221,6 +222,7 @@ impl<'a> Rig<'a> {
             core,
             connections: Vec::new(),
             row: String::new(),
+            items: String::new(),
         };
         for host in hosts {
             rig.connect(host);
@@ -313,7 +315,7 @@ impl<'a> Rig<'a> {
                         this.handoff.workers,
                     )
                 });
-                panic!("{}: {what}: {state}", self.row);
+                panic!("{} {}: {what}: {state}", self.items, self.row);
             }
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -434,7 +436,8 @@ impl<'a> Rig<'a> {
             }
             assert!(
                 Instant::now() < deadline,
-                "{}: {line:?} never came: {got:?}",
+                "{} {}: {line:?} never came: {got:?}",
+                self.items,
                 self.row
             );
             std::thread::sleep(Duration::from_millis(2));
