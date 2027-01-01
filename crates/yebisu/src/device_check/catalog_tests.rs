@@ -249,7 +249,7 @@ fn strangers(gesture: &Gesture) -> Vec<String> {
             }
             Act::FocusPane { host, pane } | Act::Agent { host, pane, .. } => {
                 // The hand may have opened it before a cue.
-                found.extend(missing(&hosts, host, Some(pane.as_str()).filter(|_| first)));
+                found.extend(missing(&hosts, host, first.then_some(pane.as_str())));
             }
             _ => {}
         }
