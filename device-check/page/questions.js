@@ -16,10 +16,12 @@ export async function showQuestions() {
     return;
   }
   let answers = null; // the collection, once the store answered
-  const chosen = new Map();
+  // What the owner answered elsewhere; an answer on this page replaces it.
+  const told = new Map(questions.filter(({ answer }) => answer).map(({ id, answer }) => [id, answer.choice]));
+  const chosen = new Map(told);
   const note = $("asked");
   const count = () => {
-    note.textContent = chosen.size === questions.length ? "すべて回答済みです。変えたいときは、もう一度選んでください。"
+    note.textContent = chosen.size === questions.length ? "すべて回答済みです。変えたいときは、選び直すか、会話で教えてください。"
       : `${questions.length}問のうち${chosen.size}問に回答済みです。答えがない間は、各問の下に書いた扱いで進めます。`;
   };
   const rows = questions.map(question => {
@@ -47,10 +49,11 @@ export async function showQuestions() {
       count();
     };
     const row = make("li", {}, make("h3", { textContent: question.ask_ja }), make("div", { className: "picks" }, ...buttons), status,
-      make("p", { textContent: question.recommend }), make("p", { className: "note", textContent: `答えがない間：${question.if_unanswered}` }));
+      make("p", { textContent: question.recommend }), make("p", { className: "note", textContent: question.answer ? `回答済み（${question.answer.date}）` : `答えがない間：${question.if_unanswered}` }));
     return { id: question.id, row, buttons, paint };
   });
   $("questions").replaceChildren(...rows.map(({ row }) => row));
+  rows.forEach(({ paint }) => paint());
   count();
   const db = await globalThis.claude?.use?.("db").catch(() => null);
   if (!db) {
@@ -62,6 +65,7 @@ export async function showQuestions() {
   answers.onSnapshot(snapshot => {
     clearTimeout(late);
     chosen.clear();
+    for (const [id, choice] of told) chosen.set(id, choice);
     for (const doc of snapshot.docs) {
       const { choice } = doc.data() ?? {};
       if (Number.isInteger(choice)) chosen.set(doc.id, choice);
