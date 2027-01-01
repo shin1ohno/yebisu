@@ -386,6 +386,9 @@ impl Smoke {
                         && terminal.input_indicator.moved(terminal.geometry.cursor(terminal.live.surface.as_deref()));
                     #[cfg(all(target_os = "ios", target_abi = "sim"))]
                     input_mode_qa::report(terminal, &face, window);
+                    // Before the paint, so an answer about the marked text that
+                    // is painted in a new size is recorded after that size.
+                    check_tap!(@geometry(terminal, window));
                     if let Some((snapshot, surface)) = shown.as_ref() {
                         let mut highlights = this.handoff.selection.as_ref()
                             .map(|selection| selection.surface_highlights(surface))
@@ -404,7 +407,6 @@ impl Smoke {
                     } else if let Some(frame) = retained.as_ref() {
                         terminal.paint_retained(frame, &face, bounds, window, cx);
                     }
-                    check_tap!(@geometry(&this.terminal, window));
                     (true, moved)
                 });
             if !current {

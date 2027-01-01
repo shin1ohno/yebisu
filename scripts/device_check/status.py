@@ -125,6 +125,20 @@ def sessions(folder=RESULTS):
     return [one for one in found if one["build"]["environment"] in DEVICE]
 
 
+def latest(found):
+    """Each item's result by platform. The newest one counts, but one that says
+    nothing (the item was skipped or not seen) takes no pass or failure back."""
+    results = {}
+    for session in found:
+        platform = DEVICE[session["build"]["environment"]]
+        for result in session["items"]:
+            known = results.setdefault(result["item"], {})
+            decided = platform in known and known[platform]["status"] in ("pass", "fail")
+            if result["status"] in ("pass", "fail") or not decided:
+                known[platform] = {**result, "date": session["date"], "build": session["build"]}
+    return results
+
+
 def asked(catalog=CATALOG):
     """The gestures that settle each item."""
     found = {}
@@ -196,12 +210,7 @@ def merge(catalog=CATALOG):
     for name in [*proofs, *gestures]:
         if name not in known:
             raise StatusError(f"{name} is not in the inventory")
-    results = {}
-    for session in sessions():
-        platform = DEVICE[session["build"]["environment"]]
-        for result in session["items"]:
-            results.setdefault(result["item"], {})[platform] = {
-                **result, "date": session["finished"], "build": session["build"]}
+    results = latest(sessions())
     merged = []
     for part in parts:
         steps = {step["step_id"]: step for step in part["steps"]}

@@ -50,6 +50,8 @@ pub(super) struct At {
     /// The app had left the screen, as it does before the owner closes it. An
     /// end without that is a crash.
     pub(super) left: bool,
+    /// The running attempt had failed while the app was on the screen.
+    pub(super) failed: bool,
 }
 
 /// A session that ended without its summary.
@@ -236,6 +238,7 @@ pub(super) fn results(
         "finished": finished,
         "hands": at.hands,
         "left": at.left,
+        "failed": at.failed,
         "claims": claims,
         "items": items(claims),
     })
@@ -279,7 +282,8 @@ impl Disk {
             return Ok((None, None));
         };
         let kept = dir.join(OWNER);
-        let owner = if kept.is_dir() {
+        // Half a copy means that the session had changed nothing yet.
+        let owner = if crate::settings::has_copy(&kept) {
             Some((dir.clone(), crate::settings::load_copy(&kept)?))
         } else {
             None
@@ -432,6 +436,7 @@ fn unfinished(dir: PathBuf) -> Result<Option<Unfinished>> {
     let at = At {
         hands: results["hands"] == true,
         left: results["left"] == true,
+        failed: results["failed"] == true,
     };
     let build = serde_json::from_value(results["build"].take()).ok();
     Ok(Some(Unfinished {

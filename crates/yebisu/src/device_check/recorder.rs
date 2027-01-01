@@ -47,6 +47,8 @@ mod text;
 #[path = "recorder_watch.rs"]
 mod watch;
 
+#[cfg(test)]
+pub(crate) use keys::pretend;
 pub(crate) use keys::{
     band_key, command, commit_became_key, declined, edit_key, key_command, latched, menu_command,
     menu_refused, native_edit, prefix_key, queued, refused, released, sending, typed_key,
@@ -60,7 +62,7 @@ pub(crate) use state::{
 pub(crate) use text::{
     because, copying, destination_change, discarded, dropped, marked, marking, typed, typing,
 };
-pub(crate) use watch::{frame_begins, watch};
+pub(crate) use watch::{card, frame_begins, watch};
 
 /// What the recorder remembers between two taps. GPUI and its input callbacks
 /// run on one thread, so the state is that thread's; a new tape starts it anew.
@@ -90,8 +92,12 @@ struct State {
     /// yebisu put something on the pasteboard: the text, if it may be recorded.
     copying: Option<Option<String>>,
     ask: Option<place::Ask>,
+    /// The window has a size the terminal was not painted in yet.
+    resized: bool,
     last_place: Option<&'static str>,
     contact: watch::Contact,
+    /// Where the session's own card is on the screen.
+    card: Option<gpui::Bounds<gpui::Pixels>>,
     last: state::Last,
 }
 
@@ -112,8 +118,10 @@ impl State {
             why: None,
             copying: None,
             ask: None,
+            resized: false,
             last_place: None,
             contact: watch::Contact::default(),
+            card: None,
             last: state::Last::default(),
         }
     }

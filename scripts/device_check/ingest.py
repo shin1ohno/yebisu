@@ -5,8 +5,9 @@
 
 `just ipad-session-results` copies the folder. This checks that the results
 belong to a device, to a known commit and to the inventory, and writes
-device-check/results/<finished>-<commit>.json without the event record, which
-stays in target/ and is what scripts/device_check/replay.py reads.
+device-check/results/<start time>-<commit>.json without the event record, which
+stays in target/. A session that is not finished yet can be taken in too; its
+file is replaced when it comes again.
 """
 import argparse
 import json
@@ -21,6 +22,8 @@ import inventory  # noqa: E402
 RESULTS = inventory.ROOT / "device-check" / "results"
 STATUSES = {"pass", "fail", "not_observed", "not_possible"}
 MODEL = re.compile(r"(iPad|Mac)\d+,\d+\Z")
+# The session's directory on the iPad, which the app names by its start in UTC.
+START = re.compile(r"(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z\Z")
 
 
 class IngestError(Exception):
@@ -38,14 +41,23 @@ def check(results, known, commit_exists):
         raise IngestError(f"commit {build['commit']} is not in this repository")
     if not MODEL.match(build["model"]):
         raise IngestError(f"{build['model']!r} is not a model name; a device name must not be stored")
+    start = START.match(results["session"])
+    if not start:
+        raise IngestError(f"{results['session']!r} is not the start time of a session")
     unknown = sorted({item["item"] for item in results["items"]} - set(known))
     if unknown:
         raise IngestError(f"unknown items: {', '.join(unknown[:5])}")
     wrong = [item["item"] for item in results["items"] if item["status"] not in STATUSES]
     if wrong:
         raise IngestError(f"unknown status for {wrong[0]}")
-    keep = ("build", "catalog", "started", "finished", "minutes", "items", "claims")
-    return {key: results[key] for key in keep if key in results}
+    keep = ("build", "session", "catalog", "finished", "items", "claims")
+    year, month, day, hour, minute, second = start.groups()
+    return {"date": f"{year}-{month}-{day}T{hour}:{minute}:{second}Z",
+            **{key: results[key] for key in keep}}
+
+
+def file_name(kept):
+    return f"{kept['session']}-{kept['build']['commit'][:7]}.json"
 
 
 def in_repository(commit):
@@ -63,12 +75,11 @@ def main(arguments):
     except IngestError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    stamp = re.sub(r"[^0-9T]", "", kept["finished"])[:15]
-    target = RESULTS / f"{stamp}-{kept['build']['commit'][:7]}.json"
+    target = RESULTS / file_name(kept)
     RESULTS.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(kept, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     counts = {status: sum(item["status"] == status for item in kept["items"]) for status in sorted(STATUSES)}
-    print(f"{target.relative_to(inventory.ROOT)}: {counts}")
+    print(f"{target.relative_to(inventory.ROOT)}: {counts}{'' if kept['finished'] else ', not finished yet'}")
     return 0
 
 

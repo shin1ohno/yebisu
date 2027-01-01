@@ -36,6 +36,9 @@ const ENDED: &str = "the app ended while it was on the screen";
 /// Judging reads the gesture's whole record. A longer one is judged less
 /// often, one poll later for each of these, so its cost stays the same.
 const JUDGED_AT_ONCE: usize = 1000;
+/// Time alone can settle a claim: what did not arrive by now is lost. So open
+/// ones are judged again this often although nothing new was recorded.
+const JUDGED_AGAIN: u64 = 1000;
 
 /// What does the acts of a practice host. `false` means the act is the
 /// app's own ([`acts::perform`]).
@@ -47,6 +50,17 @@ pub(crate) trait Hosts {
 pub(super) struct Clock {
     pub(super) origin: Instant,
     pub(super) base: u64,
+}
+
+/// How the process before this one ended in the running gesture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum End {
+    /// Nothing of the attempt is left to keep.
+    Apart,
+    /// The owner closed the app after the attempt had failed.
+    Failed,
+    /// The app ended by itself in the middle of the owner's turn.
+    Crashed,
 }
 
 impl Clock {
@@ -148,8 +162,10 @@ pub(super) struct Run {
     pub(super) answers: BTreeMap<String, String>,
     /// Where marked text was last drawn, while it is open.
     pub(super) composing: Option<Rect>,
-    /// The claims' standing when they were last judged.
+    /// The claims' standing when they were last judged, and when that was on
+    /// the session's clock.
     standing: Standing,
+    judged: u64,
     /// Events of the gesture so far, and polls with new ones that were not
     /// judged yet.
     events: usize,
@@ -158,8 +174,10 @@ pub(super) struct Run {
     /// for, on the session's clock.
     last_ms: u64,
     asked: u64,
-    /// The app has left the screen, so an end of the process is the owner's.
-    pub(super) left: bool,
+    /// The app has left the screen, so an end of the process is the owner's;
+    /// with it, whether the attempt had failed by then. What leaving does, such
+    /// as ending a composition, is no failure of the attempt.
+    left: Option<bool>,
     /// The owner stopped here: a relaunch is not the gesture's.
     paused: bool,
     /// Grows when the card has something new to say.
@@ -167,13 +185,12 @@ pub(super) struct Run {
 }
 
 impl Run {
-    /// A session whose running gesture begins now, or begins again. `ended`
-    /// says that the app ended by itself in that gesture.
+    /// A session whose running gesture begins now, or begins again after `end`.
     pub(super) fn new(
         session: Session,
         written: u64,
         kit: Kit,
-        ended: bool,
+        end: End,
         store: &mut Store,
     ) -> Self {
         let now = kit.clock.origin;
@@ -188,17 +205,21 @@ impl Run {
         };
         // The log gets the beginning of the first gesture before anything else.
         run.write_new(store);
-        if ended {
-            // The attempt stays in the results as a failure, and the next one
-            // counts.
-            let event = Event::Auto {
-                name: "stayed open".into(),
-                ok: false,
-                detail: ENDED.into(),
-            };
-            run.record(store, event, now);
-            run.session.again_after(ENDED);
-            run.write_new(store);
+        match end {
+            End::Apart => {}
+            End::Failed => run.keep_failure(store),
+            End::Crashed => {
+                // The attempt stays in the results as a failure, and the next
+                // one counts.
+                let event = Event::Auto {
+                    name: "stayed open".into(),
+                    ok: false,
+                    detail: ENDED.into(),
+                };
+                run.record(store, event, now);
+                run.session.again_after(ENDED);
+                run.write_new(store);
+            }
         }
         run.launched(store, now);
         run.arrive(store, now);
@@ -220,7 +241,12 @@ impl Run {
             if let Err(error) = run.kit.hosts.act(&act) {
                 run.fail(store, &act, &error, now);
             }
+            // The recorder is new as well.
+            if let Act::CopyText { text } = &act {
+                recorder::shows(text);
+            }
         }
+        run.tell_prompt();
         run.launched(store, now);
         // The app is on the screen again; an end from here on is a new one.
         run.save(store);
@@ -250,11 +276,12 @@ impl Run {
             alive: Arc::new(()),
             composing: None,
             standing: Standing::Open,
+            judged: 0,
             events: 0,
             unjudged: 1,
             last_ms: 0,
             asked: 0,
-            left: false,
+            left: None,
             paused: false,
             revision: 0,
         }
@@ -301,8 +328,14 @@ impl Run {
     /// Records an event of the app, the hand or a practice host.
     pub(super) fn record(&mut self, store: &mut Store, event: Event, at: Instant) {
         self.note(&event, at);
+        let results = self.session.results().len();
         let stamped = self.session.push(event, self.kit.clock.ms(at));
         self.recorded(store, stamped);
+        if self.session.results().len() > results {
+            // It failed the gesture before, which has to be known also when
+            // the app ends in this one.
+            self.save(store);
+        }
     }
 
     fn recorded(&mut self, store: &mut Store, stamped: Stamped) {
@@ -352,18 +385,16 @@ impl Run {
                 if self.arrange(app, store, owner_safe, now, cx) == Some(true) && self.at_rest(now)
                 {
                     self.session.hand_over();
-                    // A copy of what the card asks for may be recorded as it is.
-                    if let Some(text) = self.gesture().and_then(|gesture| gesture.text.as_deref()) {
-                        recorder::shows(text);
-                    }
                     self.start(store, now);
                 }
             }
             Phase::Doing => {
                 let ms = self.kit.clock.ms(now);
+                let again = self.standing == Standing::Open && ms >= self.judged + JUDGED_AGAIN;
                 // Until one look came after the last moment a cue can be due,
                 // however late the poll is.
                 if self.unjudged > 0
+                    || again
                     || self.asked <= self.last_ms.saturating_add(self.slowest_cue())
                 {
                     self.asked = ms;
@@ -373,7 +404,11 @@ impl Run {
                 if arranged.is_none() {
                     return;
                 }
-                self.judge_in_turn();
+                if again {
+                    self.judge();
+                } else {
+                    self.judge_in_turn();
+                }
                 if arranged == Some(true)
                     && self.standing == Standing::Settled
                     && self.session.tick(ms)
@@ -409,6 +444,7 @@ impl Run {
     fn judge(&mut self) {
         self.unjudged = 0;
         self.standing = self.session.standing();
+        self.judged = self.session.ms();
         self.revision += 1;
     }
 
@@ -500,6 +536,8 @@ impl Run {
         self.waiting = None;
         self.phase = Phase::Broken(format!("{}（{error}）", acts::undone(act)));
         self.judge();
+        // The hand's turn is over: an end of the app is no failure of it.
+        self.save(store);
     }
 
     /// The owner's turn begins: only what happens from here on is evidence.
@@ -539,7 +577,16 @@ impl Run {
         self.save(store);
     }
 
+    /// What the card asks for may be recorded as it is, also where a saved
+    /// host's address would go.
+    fn tell_prompt(&self) {
+        if let Some(text) = self.gesture().and_then(|gesture| gesture.text.as_deref()) {
+            recorder::shows(text);
+        }
+    }
+
     fn prepare(&mut self, now: Instant) {
+        self.tell_prompt();
         let prepare = self.gesture().map(|gesture| gesture.prepare.clone());
         let (autos, acts): (Vec<Act>, Vec<Act>) = prepare
             .unwrap_or_default()
@@ -580,7 +627,24 @@ impl Run {
         }
     }
 
+    /// Judges what comes next by the time `now`. No poll may have brought it
+    /// since the last event. Only for the end of an attempt, which needs no cue
+    /// any more.
+    fn catch_up(&mut self, now: Instant) {
+        drop(self.session.due(self.kit.clock.ms(now)));
+    }
+
+    /// An attempt that is given up although it failed already stays in the
+    /// results, as with [`Self::again`].
+    fn keep_failure(&mut self, store: &mut Store) {
+        if self.session.standing() == Standing::Failed {
+            self.session.again();
+            self.write_new(store);
+        }
+    }
+
     pub(super) fn again(&mut self, store: &mut Store, now: Instant) {
+        self.catch_up(now);
         self.drop_unproven();
         self.write_new(store);
         self.session.again();
@@ -589,6 +653,7 @@ impl Run {
 
     /// Ends the gesture as it stands, or as impossible for `reason`.
     pub(super) fn close(&mut self, store: &mut Store, reason: Option<&str>, now: Instant) {
+        self.catch_up(now);
         self.drop_unproven();
         self.write_new(store);
         self.session.close(reason);
@@ -636,9 +701,24 @@ impl Run {
     }
 
     /// The owner stops here for now.
-    pub(super) fn pause(&mut self, store: &mut Store) {
+    pub(super) fn pause(&mut self, store: &mut Store, now: Instant) {
+        self.catch_up(now);
+        self.drop_unproven();
+        self.write_new(store);
+        self.keep_failure(store);
         self.paused = true;
         self.save(store);
+    }
+
+    /// The app leaves the screen, or has left it already.
+    pub(super) fn leave(&mut self) {
+        let failed = self.phase == Phase::Doing && self.standing == Standing::Failed;
+        self.left.get_or_insert(failed);
+    }
+
+    /// The app is on the screen; whether it had left it.
+    pub(super) fn come_back(&mut self) -> bool {
+        self.left.take().is_some()
     }
 
     /// The state and the results so far, for a relaunch.
@@ -668,17 +748,33 @@ impl Run {
         store.finish(self.results(true));
     }
 
+    /// The results as if the owner stopped here: a running attempt that failed
+    /// already is among them.
     fn results(&self, finished: bool) -> serde_json::Value {
+        let hands = self.phase == Phase::Doing && !self.paused;
+        let failed = hands
+            && !finished
+            && self.left.unwrap_or(true)
+            && self.session.standing() == Standing::Failed;
+        let stopped = failed
+            .then(|| self.session.saved())
+            .flatten()
+            .and_then(|saved| Session::resume(self.session.catalog().clone(), saved).ok())
+            .map(|mut stopped| {
+                stopped.again();
+                stopped.results().to_vec()
+            });
         store::results(
             &self.kit.build,
             &self.kit.name,
             &self.session.catalog().id,
             finished,
             At {
-                hands: self.phase == Phase::Doing && !self.paused,
-                left: self.left,
+                hands,
+                left: self.left.is_some(),
+                failed,
             },
-            self.session.results(),
+            stopped.as_deref().unwrap_or_else(|| self.session.results()),
         )
     }
 }

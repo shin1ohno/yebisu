@@ -13,6 +13,8 @@ mod auto_native;
 mod bench_tests;
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod hand_tests;
 pub(crate) mod practice;
 pub(crate) mod recorder;
 pub(crate) mod runner;

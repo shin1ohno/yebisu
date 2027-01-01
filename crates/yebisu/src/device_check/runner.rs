@@ -10,9 +10,9 @@ use super::{
     acts, auto,
     practice::{self, Practice},
     recorder,
-    runner_step::{Clock, Hosts, Kit, Phase, Run, expects_relaunch},
+    runner_step::{Clock, End, Hosts, Kit, Phase, Run, expects_relaunch},
     store::{OwnersCopy, Reply, Store, Unfinished},
-    tap::Tape,
+    tap::{self, Tape},
     view_model::{Card, Left, Start, card},
 };
 use crate::{Result, app::Smoke, settings::Values, shell::HerdrKind};
@@ -391,13 +391,19 @@ impl DeviceCheck {
     ) -> Result<()> {
         let mut base = 0;
         let mut go_on = None;
-        let mut ended = false;
+        let mut end = End::Apart;
         let session = match found {
             None => Session::new(self.catalog()?.clone(), 0),
             Some(found) if found.build.as_ref() == Some(&auto::build()) => {
                 let session = self.session_of(&found)?;
                 base = base_after(&session, &found);
-                ended = crashed(&found);
+                end = if crashed(&found) {
+                    End::Crashed
+                } else if found.at.failed {
+                    End::Failed
+                } else {
+                    End::Apart
+                };
                 go_on = Some((found.dir, found.length));
                 session
             }
@@ -449,7 +455,7 @@ impl DeviceCheck {
             safe: false,
         };
         self.owners_view = acts::owners_view(app);
-        self.mode = Mode::Running(Box::new(Run::new(session, written, kit, ended, store)));
+        self.mode = Mode::Running(Box::new(Run::new(session, written, kit, end, store)));
         self.fresh();
         cx.notify();
         Ok(())
@@ -521,7 +527,7 @@ impl DeviceCheck {
                 return run.answer(store, &question, &choice, now);
             }
             Press::Pause => {
-                run.pause(store);
+                run.pause(store, now);
                 store.find();
                 self.mode = Mode::Loading { launch: false };
                 self.leave(app, cx);
@@ -587,20 +593,22 @@ impl DeviceCheck {
         Some(format!("記録に問題があります：{why}"))
     }
 
-    fn lifecycle(&mut self, phase: AppLifecyclePhase) {
-        let left = match phase {
+    pub(super) fn lifecycle(&mut self, phase: AppLifecyclePhase) {
+        let leaves = match phase {
             AppLifecyclePhase::Active => false,
-            // On the way back, and `left` stays until the app is there.
+            // On the way back, and it has left until the app is there.
             AppLifecyclePhase::Foreground => return,
             _ => true,
         };
-        if let (Mode::Running(run), Some(store)) = (&mut self.mode, &mut self.store)
-            && (left || run.left)
-        {
-            run.left = left;
+        if let (Mode::Running(run), Some(store)) = (&mut self.mode, &mut self.store) {
+            if leaves {
+                run.leave();
+            } else if !run.come_back() {
+                return;
+            }
             run.save(store);
             #[cfg(target_os = "ios")]
-            if left && self.background.is_none() {
+            if leaves && self.background.is_none() {
                 self.background = herdr_uikit::BackgroundTask::begin("Saving the device session");
             }
         }
@@ -661,10 +669,7 @@ impl Smoke {
     ) {
         let weak = cx.weak_entity();
         let lifecycle = cx.on_app_lifecycle(move |phase, cx| {
-            let _ = weak.update(cx, |this, cx| {
-                this.poll_device_check(cx);
-                this.device_check.lifecycle(phase);
-            });
+            let _ = weak.update(cx, |this, cx| this.device_check_lifecycle(phase, cx));
         });
         let (store, mut warning) = match Store::start(root.clone()) {
             Ok(store) => (Some(store), None),
@@ -697,9 +702,27 @@ impl Smoke {
         cx.notify();
     }
 
+    /// The app has heard of `phase` already, and what it did about it is among
+    /// the events of the next poll.
+    pub(super) fn device_check_lifecycle(
+        &mut self,
+        phase: AppLifecyclePhase,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(
+            phase,
+            AppLifecyclePhase::Active | AppLifecyclePhase::Foreground
+        ) && let Mode::Running(run) = &mut self.device_check.mode
+        {
+            run.leave();
+        }
+        self.poll_device_check(cx);
+        self.device_check.lifecycle(phase);
+    }
+
     /// Called first in the 33 ms poll.
     pub(crate) fn poll_device_check(&mut self, cx: &mut Context<Self>) {
-        self.poll_device_check_at(Instant::now(), cx);
+        self.poll_device_check_at(tap::now(), cx);
     }
 
     pub(super) fn poll_device_check_at(&mut self, now: Instant, cx: &mut Context<Self>) {
@@ -716,7 +739,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) {
         // What came before the tap was recorded before it.
-        let now = Instant::now();
+        let now = tap::now();
         let mut check = std::mem::take(&mut self.device_check);
         check.poll(self, now, cx);
         check.press(self, (drawn, press), now, cx);

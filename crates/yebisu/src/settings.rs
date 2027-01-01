@@ -122,6 +122,12 @@ pub(crate) struct SettingsHost {
 pub(crate) fn save_copy(root: &std::path::Path, values: &Values) -> Result<()> {
     store::save(root, values)
 }
+/// Whether [`save_copy`] came to its end. Without a file [`load_copy`] gives
+/// the defaults.
+#[cfg(any(test, feature = "device-check"))]
+pub(crate) fn has_copy(root: &std::path::Path) -> bool {
+    root.join("yebisu-settings.json").is_file()
+}
 #[cfg(any(test, feature = "device-check"))]
 pub(crate) fn load_copy(root: &std::path::Path) -> Result<Values> {
     store::load(root)

@@ -8,7 +8,7 @@
 //! Only a range that is not empty comes from UIKit's `firstRectForRange:`,
 //! which places the candidate window; an empty one is a caret, which GPUI asks
 //! for itself on many frames. Carets are not recorded.
-use super::{State, privacy::Whose, with};
+use super::{State, privacy::Whose, tap, with};
 use crate::input::Input;
 use gpui::{Bounds, Pixels, Point, ShapedLine, point, px, size};
 use std::{
@@ -104,6 +104,10 @@ pub(super) struct Ask {
     /// The answer was right once: what moves later is the paint.
     agreed: bool,
     recorded: Option<Event>,
+    /// This question is in the record. When the grid changed its size since, it
+    /// is `past`: what is painted now is no answer to it.
+    answered: bool,
+    past: bool,
     /// Since when the places disagree.
     since: Option<Instant>,
 }
@@ -136,6 +140,11 @@ impl Ask {
             .filter(|drawn| drawn.text == self.text)
             .and_then(|drawn| drawn.clip)
         {
+            if self.area.size != clip.size {
+                self.past |= self.answered;
+                // The same place in another grid is another answer.
+                self.recorded = None;
+            }
             self.area = clip;
         }
     }
@@ -179,7 +188,9 @@ pub(crate) fn asked<'a>(
             .as_ref()
             .filter(|last| last.range == range_in_mark && last.offered == offered)
             .and_then(|last| last.since);
-        let recorded = last.and_then(|last| last.recorded);
+        let recorded = last
+            .filter(|last| last.area.size == area.size)
+            .and_then(|last| last.recorded);
         let mut ask = Ask {
             field,
             text: input.text.clone(),
@@ -191,10 +202,12 @@ pub(crate) fn asked<'a>(
             painted: None,
             agreed: false,
             recorded,
+            answered: false,
+            past: false,
             since,
         };
         ask.look(drawn);
-        state.weigh(ask, Instant::now());
+        state.weigh(ask, tap::now());
     });
 }
 
@@ -222,7 +235,7 @@ pub(crate) fn painted(field: Field, drawn: Option<&Drawn>) {
         };
         if ask.field == field {
             ask.look(drawn);
-            state.weigh(ask, Instant::now());
+            state.weigh(ask, tap::now());
         } else {
             state.ask = Some(ask);
         }
@@ -258,10 +271,13 @@ impl State {
         if ripe && ask.agreed && !agrees {
             self.place_is(Some("old"));
         } else if agrees || ripe {
-            if ask.recorded.as_ref() != Some(&event) {
+            if !ask.past && ask.recorded.as_ref() != Some(&event) {
                 self.emit(event.clone());
                 ask.recorded = Some(event);
             }
+            // Asked before the paint in a new size, it is a question about that
+            // size, and the answer counts once it is painted there.
+            ask.answered |= !self.resized;
         } else if ask.since.is_none() {
             ask.since = Some(now);
         }

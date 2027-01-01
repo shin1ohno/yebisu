@@ -546,6 +546,9 @@ fn a_session_misses_a_silent_tap_on_the_menu(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
-        leave(cx, &tape)
+        // The layout's own facts come whenever its worker publishes them.
+        let mut events = leave(cx, &tape);
+        events.retain(|event| matches!(event, yebisu_check::event::Event::Menu { .. }));
+        events
     });
 }

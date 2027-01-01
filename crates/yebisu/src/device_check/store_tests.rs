@@ -64,6 +64,7 @@ fn session(root: &Path, name: &str, known: u64, logged: u64) -> PathBuf {
     let at = At {
         hands: true,
         left: true,
+        failed: false,
     };
     store.results(results(&build(), name, "bench", false, at, &[]));
     for seq in known + 1..=logged {
@@ -192,6 +193,28 @@ fn the_owners_settings_survive_the_process_until_they_are_given_back() {
     store.owner_restored(dir);
     assert!(wait(&mut store).is_empty());
     assert!(matches!(start(&root).1.as_slice(), [Reply::Found(_, None)]));
+    let _ = fs::remove_dir_all(root);
+}
+
+/// The app ended while the copy was being written, so the session had changed
+/// nothing yet. What is there must not be given back: the defaults are not the
+/// owner's settings.
+#[test]
+fn half_a_copy_of_the_owners_settings_is_none() {
+    let root = scratch("store-half-owner");
+    let dir = session(&root, "1", 1, 1);
+    fs::create_dir(dir.join(OWNER)).unwrap_or_else(|error| panic!("{error}"));
+    for rest in [None, Some("{\"version\":1,")] {
+        if let Some(rest) = rest {
+            fs::write(dir.join(OWNER).join("yebisu-settings.pending"), rest)
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        let (_, replies) = start(&root);
+        assert!(
+            matches!(replies.as_slice(), [Reply::Found(Some(_), None)]),
+            "{replies:?}"
+        );
+    }
     let _ = fs::remove_dir_all(root);
 }
 
