@@ -18,6 +18,7 @@ import measured  # noqa: E402
 
 
 START = 1_798_000_000_000
+HOUR = 3_600_000
 
 
 def begin(screen='new', at=START, front=True, pressed=True):
@@ -208,7 +209,7 @@ class Answers(unittest.TestCase):
                          [('new', 1), ('as-before', 1)])
 
 
-def session(rng, screen, mean, touches, answers=5, kinds=('allow',), at=0, several=False):
+def session(rng, screen, mean, touches, answers=5, kinds=('allow',), at=0, several=False, pressed=True):
     """A round of one file whose answers take about `mean` seconds each."""
     lines, now = [], 1000
     for agent in range(1, answers + 1):
@@ -221,14 +222,14 @@ def session(rng, screen, mean, touches, answers=5, kinds=('allow',), at=0, sever
         if several:
             lines.append(stops(end + 200, 100 + agent))
         now = end + 4000
-    return file_of(lines, screen=screen, at=START + at)
+    return file_of(lines, screen=screen, at=START + at, pressed=pressed)
 
 
 class Comparison(unittest.TestCase):
     def rounds(self, seed, order, ratio=0.5, **more):
         rng = random.Random(seed)
         plan = {'new': (6 * ratio, 1), 'as-before': (6, 3)}
-        files = [session(rng, screen, *plan[screen], at=at, **more) for at, screen in enumerate(order)]
+        files = [session(rng, screen, *plan[screen], at=at * HOUR // 6, **more) for at, screen in enumerate(order)]
         return [one for lines in files for one in measured.rounds_of('file', lines)]
 
     PAIRS = ['new', 'as-before', 'as-before', 'new', 'new', 'as-before', 'as-before', 'new']
@@ -243,7 +244,7 @@ class Comparison(unittest.TestCase):
         self.assertIn('better; pairs', measured.report(rounds))
 
     def test_nine_of_ten_intervals_hold_the_truth(self):
-        for order in (self.PAIRS, ['new'] * 3 + ['as-before'] * 4):
+        for order in (self.PAIRS, ['as-before', 'new'] * 3 + ['as-before']):
             held = 0
             for seed in range(60):
                 rounds = self.rounds(seed, order, several=True)
@@ -272,9 +273,91 @@ class Comparison(unittest.TestCase):
         self.assertIsNone(measured.compare(self.rounds(2, ['new', 'new', 'new']), 'cost'))
 
     def test_rounds_that_do_not_come_in_pairs_are_drawn_by_screen(self):
-        rounds = self.rounds(4, ['new', 'new', 'as-before', 'as-before', 'as-before', 'new', 'new'])
-        self.assertIsNone(measured.paired(rounds))
+        rounds = self.rounds(4, ['new', 'new', 'as-before', 'new', 'as-before', 'as-before', 'new', 'as-before', 'new'])
+        some, pairs = measured.units(rounds)
+        self.assertEqual(([len(one.answers) for one in some], pairs), ([10, 5, 5, 10, 5, 5, 5], None))
         self.assertIn('do not come in pairs', measured.report(rounds))
+
+    def days(self, rng, days, launches, spread, pressed=False):
+        """Work of every day, the screens by turns and no difference between them: days differ by `spread`, and every
+        launch begins a file."""
+        rounds = []
+        for day in range(days):
+            mean = 5 * math.exp(rng.gauss(0, spread))
+            for launch in range(rng.randint(*launches)):
+                lines = session(rng, ('new', 'as-before')[day % 2], mean, 1, at=(24 * day + launch) * HOUR, answers=4,
+                                pressed=pressed or day == launch == 0)
+                rounds += measured.rounds_of('file', lines)
+        return rounds
+
+    def test_the_launches_of_a_day_are_no_rounds(self):
+        for pressed in (False, True):
+            rounds = self.days(random.Random(5), 6, (5, 5), 0.3, pressed)
+            some, pairs = measured.units(rounds)
+            self.assertEqual(([len(one.answers) for one in some], len(pairs)), ([20] * 6, 3))
+            self.assertEqual(len(measured.compare(rounds, 'asked_front')['pairs']), 3)
+            # One day on each screen says nothing, whatever was launched in it.
+            self.assertIn('New has 20 answers in 1 rounds', measured.report(rounds[:10]))
+            self.assertIsNone(measured.compare(rounds[:10], 'asked_front'))
+
+    def test_days_that_differ_make_no_difference_between_the_screens(self):
+        rng = random.Random(11)
+        for days in (7, 14):
+            missed = 0
+            for _ in range(100):
+                found = measured.compare(self.days(rng, days, (1, 6), 0.3), 'asked_front', draws=200)
+                missed += not found['low'] <= 1 <= found['high']
+            # One in ten is right; before launches were joined it was one in three.
+            self.assertLessEqual(missed, 17, days)
+
+    def test_a_launch_goes_on_with_the_round_and_a_press_begins_one(self):
+        rng, files = random.Random(6), []
+        for at, (screen, pressed) in enumerate((('new', True), ('new', False), ('as-before', True), ('as-before', True),
+                                                ('new', True), ('new', True), ('as-before', True), ('as-before', False))):
+            files.append(session(rng, screen, 4, 1, at=at * HOUR // 6, pressed=pressed))
+            if at == 4:
+                # A press of On after which nobody was answered, and the app was launched again.
+                files += [file_of(tap(500), screen='new', at=START + 50 * HOUR // 60), files.pop()]
+                files[-1][0]['pressed'] = False
+        rounds = [one for lines in files for one in measured.rounds_of('file', lines)]
+        some, pairs = measured.units(rounds)
+        self.assertEqual([(one.screen, len(one.answers)) for one in some],
+                         [('new', 10), ('as-before', 5), ('as-before', 5), ('new', 5), ('new', 5), ('as-before', 10)])
+        self.assertEqual(len(pairs), 3)
+
+    def round_of(self, screen, alone, *others):
+        """A round in which these took so many seconds, and the first asked alone when it has any."""
+        one = measured.Round('file', screen, 0)
+        one.pressed = True
+        one.answers = [{'kind': 'allow', 'alone': at == 0, 'asked_front': value, 'cost': value, 'touches': 1}
+                       for at, value in enumerate((alone, *others)) if value is not None]
+        return one
+
+    def test_a_pair_stays_a_pair(self):
+        # New takes a tenth in each. In the first two pairs one round has nobody who asked alone.
+        pairs = [(None, 10), (2, None), (4, 40), (8, 80), (16, 160)]
+        rounds = [self.round_of(screen, value, 1, 1) for pair in pairs
+                  for screen, value in zip(('new', 'as-before'), pair)]
+        found = measured.compare(rounds, 'asked_front')
+        self.assertEqual([round(one, 6) for one in found['pairs']], [0.1] * 3)
+        self.assertAlmostEqual(found['ratio'], 0.1)
+        self.assertEqual(len(measured.compare(rounds, 'cost')['pairs']), 5)
+        self.assertIsNone(measured.compare(rounds[:8], 'asked_front'), 'two whole pairs are left')
+
+    def test_a_verdict_takes_four_pairs_and_an_interval_without_one(self):
+        def called(low, ratio, high, *pairs):
+            return measured.verdict({'ratio': ratio, 'low': low, 'high': high, 'pairs': list(pairs)})
+        self.assertEqual(called(0.3, 0.5, 0.8, 0.4, 0.5, 0.6), '')
+        self.assertEqual(called(0.3, 0.5, 0.8, 0.4, 0.5, 0.6, None), '')
+        self.assertEqual(called(0.3, 0.5, 0.8, 0.4, 0.5, 0.6, 0.5), 'better')
+        self.assertEqual(called(0.3, 0.5, 1.1, 0.4, 0.5, 0.6, 0.5), 'open')
+        self.assertEqual(called(0.3, 0.5, 0.9, 0.4, 0.5, 0.6, 1.1), 'open')
+        self.assertEqual(called(1.1, 1.5, 2.0, 1.4, 1.5, 1.6, 1.5), 'worse')
+        self.assertEqual(called(0.9, 1.5, 2.0, 1.4, 1.5, 1.6, 1.5), 'open')
+        self.assertEqual(called(0.9, 1.0, 1.1, 0.9, 1.0, 1.1, 1.0), 'the same')
+        self.assertEqual(called(0.7, 0.9, 1.1, 0.9, 1.0, 1.1, 0.8), 'open')
+        report = measured.report(self.rounds(1, self.PAIRS[:6]))
+        self.assertIn('no verdict from fewer than 4 pairs; pairs', report)
 
 
 class ForTheFit(unittest.TestCase):

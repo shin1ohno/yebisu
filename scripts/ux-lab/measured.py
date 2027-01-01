@@ -6,8 +6,13 @@
   measured.py FILE ... --fit OUT       the same work for fit.py, as recording.py would write it
 
 FILE is one `measure-….jsonl` or a folder of them: Settings > Sidebar > Measure.
-They hold times, places on the glass and names of controls, and no text. A round
-begins with every file and with every change of the screen.
+They hold times, places on the glass and names of controls, and no text.
+
+A round is a stretch with one screen. It begins when the screen is changed or the
+owner presses On, and a launch of the app goes on with it. Rounds that come two by
+two within half a day, one on each screen, are compared pair by pair. In all other
+work everything between two changes of the screen is one round, whatever was
+pressed: answers of one day are alike, and counted as many they would look sure.
 
 An answer is an agent that waited, got a touch or a key from here, and went on
 within seconds of it. Its moment is that of the last touch or key that went to it,
@@ -61,9 +66,11 @@ HANDS = ('tap', 'scroll', 'key')
 SOON = 5000
 #: Fewer say nothing: an interval from two rounds is a guess.
 ROUNDS, ANSWERS = 3, 8
+#: Rounds farther apart than this many milliseconds are no pair: other days differ.
+APART = 12 * 3600 * 1000
 DRAWS = 4000
-#: The limits of docs/ux-lab.md, "What counts".
-BETTER, WORSE = 0.8, 1.25
+#: The limits of docs/ux-lab.md, "What counts", and the pairs that a verdict takes.
+BETTER, WORSE, PAIRS = 0.8, 1.25, 4
 
 
 class NotMeasured(Exception):
@@ -118,11 +125,36 @@ def read(path):
 class Round:
     """A stretch with one screen, from `begin` to `end` in the times of its file."""
 
-    def __init__(self, path, screen, begin):
+    def __init__(self, path, screen, begin, at=0, pressed=False):
         self.path, self.screen, self.begin, self.end = path, screen, begin, begin
+        #: When it began, milliseconds since 1970, and whether by a press of On.
+        self.at, self.pressed = at, pressed
         self.answers, self.back = [], None
         #: What is no answer: who went on without a touch from here, or long after it, and whose host went away.
         self.elsewhere, self.late, self.away, self.lost = 0, 0, 0, 0
+
+    def followed_by(self, other):
+        """This round and the one that went on with it."""
+        both = Round(self.path, self.screen, self.begin, self.at, self.pressed)
+        both.answers, both.back = self.answers + other.answers, other.back or self.back
+        return both
+
+
+def joined(rounds, presses=True):
+    """The rounds with answers. One that goes on with the screen of the one
+    before is a part of it, unless the owner pressed On between them and
+    `presses` count."""
+    whole, pressed = [], False
+    for one in rounds:
+        pressed = pressed or presses and one.pressed
+        if not one.answers:
+            continue
+        if whole and whole[-1].screen == one.screen and not pressed:
+            whole[-1] = whole[-1].followed_by(one)
+        else:
+            whole.append(one)
+        pressed = False
+    return whole
 
 
 def union(spans):
@@ -192,14 +224,14 @@ def answer_of(ask, line, answered, question):
 
 def rounds_of(path, lines):
     """The rounds of a file with their answers."""
-    fronts, hands = fronts_of(lines), hands_of(lines)
-    rounds, last = [Round(path, lines[0]['screen'], 0)], lines[-1]['t']
+    fronts, hands, head = fronts_of(lines), hands_of(lines), lines[0]
+    rounds, last = [Round(path, head['screen'], 0, head['at'], head['pressed'])], lines[-1]['t']
     asks, questions, sent, waits = {}, {}, {}, []
     for line in lines:
         what, at, agent, here = line['e'], line['t'], line.get('a'), rounds[-1]
         here.end = at
         if what == 'screen' and line['now'] != here.screen:
-            rounds.append(Round(path, line['now'], at))
+            rounds.append(Round(path, line['now'], at, head['at'] + at))
         elif what == 'lost':
             here.lost += line['n']
         elif what == 'asks':
@@ -258,6 +290,18 @@ def paired(rounds):
     return pairs if fits and len(pairs) >= ROUNDS else None
 
 
+def units(rounds):
+    """What is compared and drawn as a whole: the rounds, and their pairs when
+    they come so."""
+    some = joined(rounds)
+    pairs = paired(some)
+    if not pairs or any(abs(two.at - one.at) > APART for one, two in pairs):
+        # No ordered rounds: one day is not several of them, however often On was pressed.
+        some = joined(rounds, presses=False)
+        pairs = paired(some)
+    return some, pairs
+
+
 def values_of(one, number):
     """What a round has of a number: `(kind of question, value)`."""
     if number in ('seconds', 'touches back'):
@@ -292,12 +336,17 @@ def ratio(rounds, number):
 def compare(rounds, number, draws=DRAWS):
     """The ratio with its interval (nine of ten), by drawing whole pairs, or
     whole rounds of each screen where they do not come in pairs."""
+    rounds, pairs = units(rounds)
+    if pairs:
+        # A pair stays one: without a value on one screen it goes with the other.
+        pairs = [pair for pair in pairs if all(values_of(one, number) for one in pair)]
+        rounds = [one for pair in pairs for one in pair]
     rounds = [one for one in rounds if values_of(one, number)]
     by_screen = [[one for one in rounds if one.screen == screen] for screen in SCREENS]
     middle = ratio(rounds, number)
     if middle is None or min(map(len, by_screen)) < ROUNDS:
         return None
-    pairs, rng, drawn = paired(rounds), random.Random(7), []
+    rng, drawn = random.Random(7), []
     for _ in range(draws):
         if pairs:
             some = [one for pair in rng.choices(pairs, k=len(pairs)) for one in pair]
@@ -314,23 +363,27 @@ def compare(rounds, number, draws=DRAWS):
 
 
 def verdict(found):
-    """What docs/ux-lab.md calls it, for rounds in pairs."""
+    """What docs/ux-lab.md calls it, for rounds in pairs; '' when they are too few."""
     pairs = [one for one in found['pairs'] if one is not None]
-    if not pairs:
+    if len(pairs) < PAIRS:
         return ''
-    if found['ratio'] <= BETTER and max(pairs) < 1:
+    if BETTER < found['low'] and found['high'] < WORSE:
+        return 'the same'
+    if found['ratio'] <= BETTER and max(pairs) < 1 and found['high'] < 1:
         return 'better'
-    return 'worse' if found['ratio'] >= WORSE and min(pairs) > 1 else 'the same'
+    return 'worse' if found['ratio'] >= WORSE and min(pairs) > 1 and found['low'] > 1 else 'open'
 
 
 def lacks(rounds):
     """Why these rounds are too few to compare, or ''."""
+    some, _ = units(rounds)
     for screen, name in SCREENS.items():
-        some = [one for one in rounds if one.screen == screen and one.answers]
-        answers = sum(len(one.answers) for one in some)
-        if len(some) < ROUNDS or answers < ANSWERS:
-            return (f'Too little to compare: {name} has {answers} answers in {len(some)} rounds, and it takes {ANSWERS} '
-                    f'answers in {ROUNDS} rounds on each screen. What is above is what was measured, and no result.')
+        mine = [one for one in some if one.screen == screen]
+        answers = sum(len(one.answers) for one in mine)
+        if len(mine) < ROUNDS or answers < ANSWERS:
+            return (f'Too little to compare: {name} has {answers} answers in {len(mine)} rounds, and it takes {ANSWERS} '
+                    f'answers in {ROUNDS} rounds on each screen. A round is a stretch with one screen, however often '
+                    'the app was launched in it. What is above is what was measured, and no result.')
     return ''
 
 
@@ -342,10 +395,9 @@ NUMBERS = (('asked_front', 'who asked alone, s'), ('cost', 'one of several, s'),
 BACK = (('seconds', 'found and back, s'), ('touches back', 'touches for it'))
 
 
-def report(rounds):
-    with_answers = [one for one in rounds if one.answers]
-    pairs = paired(with_answers)
-    numbers = NUMBERS + (BACK if pairs and all(one.back for one in with_answers) else ())
+def report(every_round):
+    rounds, pairs = units(every_round)
+    numbers = NUMBERS + (BACK if pairs and all(one.back for one in rounds) else ())
     lines = ['round  screen     answers' + ''.join(f'  {told:>18}' for _, told in numbers)]
     for at, one in enumerate(rounds, 1):
         cells = [middle_of([value for _, value in values_of(one, number)]) for number, _ in numbers]
@@ -371,7 +423,7 @@ def report(rounds):
                      'answered, and they are not counted.'),
             ('away', 'waited when the connection to their host ended: the time until it was back is left out.'),
             ('lost', 'lines found no room in the app\'s queue: numbers of their files may be wrong.')):
-        if number := sum(getattr(one, name) for one in rounds):
+        if number := sum(getattr(one, name) for one in every_round):
             lines.append(f'{number} {words}')
     lines.append('')
     if why := lacks(rounds):
@@ -379,10 +431,11 @@ def report(rounds):
     how = 'pairs of rounds' if pairs else 'rounds, which do not come in pairs'
     lines.append(f'New against As before, kind by kind; nine of ten drawings of whole {how}, lie between:')
     for number, told in numbers:
-        if found := compare(with_answers, number):
+        if found := compare(rounds, number):
             each = ' '.join('-' if one is None else f'{one:.2f}' for one in found['pairs'])
+            called = verdict(found) or f'no verdict from fewer than {PAIRS} pairs'
             lines.append(f'  {told:18} x{found["ratio"]:.2f}  ({found["low"]:.2f} to {found["high"]:.2f})'
-                         + (f'  {verdict(found)}; pairs {each}' if each else ''))
+                         + (f'  {called}; pairs {each}' if each else ''))
         else:
             lines.append(f'  {told:18} too few: it takes {ROUNDS} rounds on each screen with an answer of the same kind')
     lines.append('Whether the answers were right is not in these files: count wrong ones by other means.')
@@ -453,7 +506,7 @@ def main():
     rounds = [one for path, lines in files for one in rounds_of(path, lines)]
     print(report(rounds))
     if arguments.json:
-        told = [{'round': at, **answer} for at, one in enumerate(rounds, 1) for answer in one.answers]
+        told = [{'round': at, **answer} for at, one in enumerate(units(rounds)[0], 1) for answer in one.answers]
         Path(arguments.json).write_text(''.join(json.dumps(one) + '\n' for one in told), encoding='utf-8')
     if arguments.fit:
         work = together([at_work(path, lines) for path, lines in files])
