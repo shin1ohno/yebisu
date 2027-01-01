@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod device_steps;
+
 #[gpui::test]
 fn clipboard_shortcuts_honor_all_command_priority_combinations(cx: &mut TestAppContext) {
     for command_control in [false, true] {

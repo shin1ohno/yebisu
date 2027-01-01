@@ -232,7 +232,8 @@ impl Smoke {
                     }
                     Err(e) => {
                         this.handoff.cancel();
-                        this.terminal.live.status = e.to_string();
+                        // The reason alone, as on Herdr 2: no SSH operation failed.
+                        this.terminal.live.status = crate::core_paste_view::paste_error(e);
                     }
                 }
             });

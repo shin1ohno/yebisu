@@ -700,16 +700,21 @@ pub(crate) use check::*;
 #[cfg(any(test, feature = "device-check"))]
 mod check {
     // keep-sorted start
+    pub(crate) const CHECK_ABOUT: &str = "qa.check.about";
     pub(crate) const CHECK_AGAIN: &str = "qa.check.again";
     pub(crate) const CHECK_BACK: &str = "qa.check.back";
     pub(crate) const CHECK_BEGIN: &str = "qa.check.begin";
     pub(crate) const CHECK_CANNOT: &str = "qa.check.cannot";
+    pub(crate) const CHECK_CHOICE_10: &str = "qa.check.choice-10";
     pub(crate) const CHECK_CHOICE_1: &str = "qa.check.choice-1";
     pub(crate) const CHECK_CHOICE_2: &str = "qa.check.choice-2";
     pub(crate) const CHECK_CHOICE_3: &str = "qa.check.choice-3";
     pub(crate) const CHECK_CHOICE_4: &str = "qa.check.choice-4";
     pub(crate) const CHECK_CHOICE_5: &str = "qa.check.choice-5";
     pub(crate) const CHECK_CHOICE_6: &str = "qa.check.choice-6";
+    pub(crate) const CHECK_CHOICE_7: &str = "qa.check.choice-7";
+    pub(crate) const CHECK_CHOICE_8: &str = "qa.check.choice-8";
+    pub(crate) const CHECK_CHOICE_9: &str = "qa.check.choice-9";
     pub(crate) const CHECK_CLOSE: &str = "qa.check.close";
     pub(crate) const CHECK_CONTINUE: &str = "qa.check.continue";
     pub(crate) const CHECK_KEEP: &str = "qa.check.keep";

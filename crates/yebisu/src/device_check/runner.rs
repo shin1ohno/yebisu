@@ -136,6 +136,14 @@ impl DeviceCheck {
         }
     }
 
+    /// The last event that the record has, while a session runs.
+    pub(super) fn recorded(&self) -> Option<u64> {
+        match &self.mode {
+            Mode::Running(run) => Some(run.written()),
+            _ => None,
+        }
+    }
+
     /// Where text is being composed, for the card to keep clear of.
     pub(super) fn composing(&self) -> Option<yebisu_check::event::Rect> {
         match &self.mode {

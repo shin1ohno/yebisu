@@ -512,7 +512,7 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         rig.settle();
         rig.down("cmd-alt-left", false);
         // No pane takes input, and the bar no latch, before the host's answer.
-        rig.settle();
+        rig.answered();
         for _ in 0..2 {
             rig.down("cmd-shift-p", false);
             rig.up("p");
@@ -547,7 +547,7 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         rig.commit("c");
         band(&mut rig, Action::Command);
         rig.commit("d");
-        rig.settle();
+        rig.answered();
         // The Herdr prefix, from a key, from text and under the latch.
         rig.ui(|this, _, _| this.actions.herdr_prefix = true);
         rig.down("ctrl-b", false);
