@@ -154,7 +154,7 @@ fn fields(
     // a new question much later than it asked.
     let asked = evidence.base_ms + ask.asked / 1000;
     if episode.life == super::facts::life_at(evidence, ask.asked)
-        && card.asked_ms.abs_diff(asked) > 5000
+        && card.asked_ms.abs_diff(asked) > 5000 + evidence.clock_moved_ms
     {
         fault(
             "card_times",

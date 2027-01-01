@@ -33,6 +33,12 @@ pub struct Evidence {
     pub lifetime_ms: u64,
     /// Wall clock at microsecond 0.
     pub base_ms: u64,
+    /// By how much this machine's wall clock was set during the run, at most. A
+    /// Mac of the CI does that. Every comparison of a time in the record with the
+    /// runner's own clock allows for it, so a clock that stood still forgives
+    /// nothing.
+    #[serde(default)]
+    pub clock_moved_ms: u64,
     pub hub: String,
     /// The name in the program's configuration.
     pub host_name: String,

@@ -7,6 +7,7 @@ use crate::schedule::Kind;
 
 use super::super::facts::{episode, is_due};
 use super::Book;
+use super::times::{ms, slack};
 
 /// Milliseconds that a program may need besides Apple, on a busy machine.
 const SLOW: u64 = 8_000;
@@ -205,10 +206,10 @@ impl<'a> Book<'a> {
 
     fn is_line_due(&self, line: &Line) -> bool {
         let at = line.number("at_ms").unwrap_or_default();
-        is_due(
-            self.evidence,
-            at.saturating_sub(self.evidence.base_ms) * 1000,
-        )
+        let (base, moved) = (self.evidence.base_ms, self.evidence.clock_moved_ms);
+        [at.saturating_sub(moved), at.saturating_add(moved)]
+            .iter()
+            .all(|at| is_due(self.evidence, at.saturating_sub(base).saturating_mul(1000)))
     }
 
     /// `attempt` 0: nothing left the hub, and the result says why.
@@ -247,7 +248,7 @@ impl<'a> Book<'a> {
             let since = device
                 .and_then(|device| device.push_since)
                 .unwrap_or_default();
-            if at > self.evidence.base_ms + since / 1000 + 50 {
+            if at > ms(self.evidence, since) + slack(self.evidence) {
                 let text = "no_token for a device that has registered one";
                 self.fault("record_field", question, text);
             }

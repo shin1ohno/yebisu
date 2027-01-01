@@ -112,6 +112,13 @@ pub fn judge(evidence: &Evidence) -> Judgement {
     pushes::check(evidence, &mut findings);
     receipts::check(evidence, &mut findings);
     record::check(evidence, &mut findings);
+    if evidence.clock_moved_ms > 0 {
+        let text = format!(
+            "this machine's wall clock was set by {} ms meanwhile; times are compared with that much more room",
+            evidence.clock_moved_ms
+        );
+        findings.push(Finding::note("clock_was_set", None, text));
+    }
     findings.sort_by_key(|finding| std::cmp::Reverse(finding.severity));
     findings.dedup();
     let questions = evidence

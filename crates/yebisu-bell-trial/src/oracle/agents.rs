@@ -56,11 +56,17 @@ fn heard(evidence: &Evidence, ask: &AskFacts, decision: &Decision, findings: &mu
         ));
         return;
     }
-    if ask.committed_before_output == Some(false) || committed_later(evidence, ask) {
+    let unwritten = ask.committed_before_output == Some(false);
+    if unwritten || committed_later(evidence, ask) {
+        let how = if unwritten {
+            "the record did not have it at that moment"
+        } else {
+            "by the time in the record"
+        };
         findings.push(Finding::fault(
             "not_committed_first",
             question,
-            "the agent had the answer before the record said committed",
+            format!("the agent had the answer before the record said committed: {how}"),
         ));
     }
     match winner(evidence, ask, decision) {
@@ -75,17 +81,17 @@ fn heard(evidence: &Evidence, ask: &AskFacts, decision: &Decision, findings: &mu
 }
 
 /// The same by the clocks: the program and the runner share one. The margin
-/// covers rounding.
+/// covers rounding, and a clock that was set meanwhile.
 fn committed_later(evidence: &Evidence, ask: &AskFacts) -> bool {
     let Some(output) = ask.output_at else {
         return false;
     };
-    let output_ms = evidence.base_ms + output / 1000;
+    let latest = evidence.base_ms + output / 1000 + 5 + evidence.clock_moved_ms;
     let mut committed = evidence.record.iter().filter(|line| {
         line.event() == "committed"
             && episode(evidence, line.text("question")).is_some_and(|e| e.question == ask.question)
     });
-    committed.any(|line| line.number("at_ms").is_some_and(|at| at > output_ms + 5))
+    committed.any(|line| line.number("at_ms").is_some_and(|at| at > latest))
 }
 
 /// True while a hook still runs although its question is closed. The end of a

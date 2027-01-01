@@ -9,7 +9,7 @@ use super::super::facts::{ask, episode, result};
 use super::Book;
 
 /// Milliseconds by which the two may differ all the same.
-pub(super) const SLACK: u64 = 50;
+const SLACK: u64 = 50;
 
 /// Milliseconds by which wall clock and monotonic clock may drift apart
 /// during one start of the program.
@@ -18,6 +18,7 @@ const DRIFT: u64 = 500;
 impl Book<'_> {
     pub(super) fn times(&mut self) {
         let evidence = self.evidence;
+        let slack = slack(evidence);
         for line in &evidence.record {
             let Some(at) = line.number("at_ms") else {
                 continue;
@@ -34,7 +35,7 @@ impl Book<'_> {
             let is_copy = host.is_some_and(|episode| evidence.is_there(&episode.card.host))
                 && matches!(line.event(), "wait" | "resolved" | "resumed" | "proved");
             if let Some((from, to)) = window(evidence, line).filter(|_| !is_copy)
-                && (at + SLACK < ms(evidence, from) || at > ms(evidence, to) + SLACK)
+                && (at + slack < ms(evidence, from) || at > ms(evidence, to).saturating_add(slack))
             {
                 self.fault("record_time", question, format!("{}: wrong at_ms", place()));
             }
@@ -42,7 +43,7 @@ impl Book<'_> {
                 && let Some(ask) = question.and_then(|question| ask(evidence, question))
                 && line
                     .number("seen_ms")
-                    .is_none_or(|seen| seen + SLACK < ms(evidence, ask.called) || seen > at + SLACK)
+                    .is_none_or(|seen| seen + slack < ms(evidence, ask.called) || seen > at + slack)
             {
                 self.fault("record_time", question, "wait: wrong seen_ms");
             }
@@ -66,8 +67,15 @@ impl Book<'_> {
             .collect();
         all.sort_unstable();
         let middle = all.get(all.len() / 2).copied().unwrap_or(at);
-        distance(line).is_none_or(|distance| distance.abs_diff(middle) <= DRIFT)
+        distance(line).is_none_or(|distance| {
+            distance.abs_diff(middle) <= DRIFT + self.evidence.clock_moved_ms
+        })
     }
+}
+
+/// `SLACK`, and what a clock that was set meanwhile accounts for.
+pub(super) fn slack(evidence: &Evidence) -> u64 {
+    SLACK + evidence.clock_moved_ms
 }
 
 pub(super) fn ms(evidence: &Evidence, at: Micros) -> u64 {

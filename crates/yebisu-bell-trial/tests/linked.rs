@@ -9,7 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::Value;
-use yebisu_bell_trial::evidence::{Evidence, Line, Severity};
+use yebisu_bell_trial::evidence::{Evidence, Finding, Line, Severity};
 use yebisu_bell_trial::oracle::judge;
 use yebisu_bell_trial::wire::answer::Verdict;
 
@@ -192,4 +192,59 @@ fn no_line_of_either_record_can_go_missing() {
             }
         }
     }
+}
+
+/// As if somebody had set the clock of the machine by `by` ms at the first press.
+fn set_clock(evidence: &mut Evidence, by: u64) {
+    let first = evidence.asks.iter().filter_map(|ask| ask.output_at).min();
+    let since = evidence.base_ms + first.unwrap() / 1000 - 200;
+    let there = evidence.linked.as_mut().unwrap();
+    for line in evidence.record.iter_mut().chain(&mut there.record) {
+        let is_later = line.fields["at_ms"].as_u64().unwrap() >= since;
+        for name in ["at_ms", "seen_ms"].iter().filter(|_| is_later) {
+            if let Some(at) = line.fields.get(*name).and_then(Value::as_u64) {
+                line.fields[*name] = Value::from(at + by);
+            }
+        }
+    }
+}
+
+/// A Mac of the CI did this in run 53148864734, and two schedules failed for it.
+#[test]
+fn a_clock_that_is_set_meanwhile_is_no_fault_of_the_program() {
+    for by in [20, 400, 30_000] {
+        let mut evidence = recorded("link");
+        set_clock(&mut evidence, by);
+        let blind = judge(&evidence);
+        let is_named = |finding: &&Finding| finding.code == "not_committed_first";
+        assert!(
+            blind.findings.iter().any(|f| is_named(&f)),
+            "{by}: {blind:?}"
+        );
+        evidence.clock_moved_ms = by;
+        let judgement = judge(&evidence);
+        assert_eq!(judgement.worst(), None, "{by}: {:?}", judgement.findings);
+        let notes = judgement.findings.iter();
+        assert!(notes.into_iter().any(|f| f.code == "clock_was_set"));
+    }
+}
+
+/// The room is as large as the clock moved, and no larger.
+#[test]
+fn a_late_commit_is_found_although_the_clock_was_set() {
+    let mut evidence = recorded("link");
+    evidence.clock_moved_ms = 20;
+    set_clock(&mut evidence, 200);
+    let judgement = judge(&evidence);
+    let found = |code: &str| judgement.findings.iter().any(|f| f.code == code);
+    assert!(found("not_committed_first"), "{:?}", judgement.findings);
+
+    // The record at the moment of the answer needs no clock at all.
+    let mut evidence = recorded("link");
+    evidence.clock_moved_ms = 60_000;
+    let ask = evidence.asks.iter_mut().find(|ask| ask.output_at.is_some());
+    ask.unwrap().committed_before_output = Some(false);
+    let judgement = judge(&evidence);
+    let found = |code: &str| judgement.findings.iter().any(|f| f.code == code);
+    assert!(found("not_committed_first"), "{:?}", judgement.findings);
 }

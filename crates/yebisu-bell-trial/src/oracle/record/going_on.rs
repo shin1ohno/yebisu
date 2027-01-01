@@ -5,7 +5,7 @@ use crate::evidence::{AskFacts, Attempt, Episode, Evidence, Micros, Winner};
 use super::super::agents::is_heard;
 use super::super::facts::{ask, effects_on, has_twin, is_due, life_at, result, unanswered_on};
 use super::Book;
-use super::times::{SLACK, ms};
+use super::times::{ms, slack};
 
 /// The answer to this question that was told to be under way.
 fn started<'a>(evidence: &'a Evidence, episode: &'a Episode) -> Option<&'a Attempt> {
@@ -55,7 +55,9 @@ impl<'a> Book<'a> {
             .unwrap_or(u64::MAX)
             .min(line.number("at_ms").unwrap_or(u64::MAX));
         let seen = line.number("seen_ms").unwrap_or_default();
-        if seen + SLACK < ms(evidence, won.at) || seen > latest.saturating_add(SLACK) {
+        if seen + slack(evidence) < ms(evidence, won.at)
+            || seen > latest.saturating_add(slack(evidence))
+        {
             self.fault("record_time", question, "resumed: wrong seen_ms");
         }
     }
