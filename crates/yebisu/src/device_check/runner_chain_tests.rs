@@ -204,38 +204,64 @@ fn asks(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<(String, usi
         .map(|round| (round.sign, round.left, round.ready))
 }
 
+/// The round that the session is at, without a poll: how many are behind it, and whether
+/// the card asks for it. Between two rounds there is none.
+fn round(this: &Smoke) -> Option<(usize, bool)> {
+    let session = &this.device_check.run()?.session;
+    let over = session.saved()?.record;
+    let over = over
+        .iter()
+        .filter(|event| matches!(event.event, Event::Round { over: true, .. }));
+    let (behind, asked) = (over.count(), session.asked_round()?);
+    // A round that was just decided is the last one still.
+    (behind + asked.left == 4).then_some((behind, asked.ready))
+}
+
 #[gpui::test]
 fn a_cycle_sets_the_app_and_the_host_between_two_presses(cx: &mut TestAppContext) {
+    /// Between two presses of a quick hand.
+    const HAND: Duration = Duration::from_millis(80);
     let bench = Bench::new("cycle");
     let (view, cx) = bench.launch(cycle(), cx);
     press(&view, cx, Press::Begin);
     owners_turn(&view, cx);
-    let mut settings = Vec::new();
+    let (mut settings, mut pressed) = (Vec::new(), Instant::now());
     for left in (1..=4).rev() {
-        // The settings of the owner are kept on the disk before the first change.
         wait(&view, cx, "the next round", |this| {
-            let run = this.device_check.run();
-            run.and_then(|run| run.session.asked_round())
-                .is_some_and(|asked| asked.left == left)
+            round(this).is_some_and(|(behind, _)| behind + left == 4)
         });
-        poll_ahead(&view, cx, Duration::ZERO);
         let acts = host_acts();
         settings.push((option_key(&view, cx), acts.len()));
         // The card does not ask before the settings are in the record. The app's own
-        // are there with the next frame; the host's the bench has to tell.
+        // are there with the next frame; the host's the bench has to tell. It does so
+        // before the next poll: a setting that is late by then is waited for no longer.
         if !acts.is_empty() {
-            assert_eq!(asks(&view, cx), Some(("↑".to_owned(), left, false)));
+            assert_eq!(
+                view.read_with(cx, |this, _| round(this)),
+                Some((4 - left, false))
+            );
         }
         tell(&view, cx, acts);
+        // The settings of the owner are kept on the disk before the first change.
+        wait(&view, cx, "the key on the card", |this| {
+            round(this) == Some((4 - left, true))
+        });
         assert_eq!(asks(&view, cx), Some(("↑".to_owned(), left, true)));
+        // No hand presses the next key within the time that a receipt may be early or
+        // late by, and the judge would take it for the first one's.
+        std::thread::sleep(HAND.saturating_sub(pressed.elapsed()));
+        pressed = Instant::now();
         key(KeyPhase::Down);
         arrives(KeyPhase::Down);
         key(KeyPhase::Up);
         if left <= 2 {
             arrives(KeyPhase::Up);
         }
-        poll_ahead(&view, cx, Duration::ZERO);
     }
+    wait(&view, cx, "the end of the cycle", |this| {
+        let run = this.device_check.run();
+        run.is_some_and(|run| run.session.asked_round().is_none())
+    });
     assert_eq!(settings, [(false, 1), (true, 0), (false, 1), (true, 0)]);
     assert_eq!(asks(&view, cx), None);
     let claims = step(&view, cx).claims;
