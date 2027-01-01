@@ -8,7 +8,7 @@ use super::{
     question,
 };
 use crate::ux_lab::{
-    goal::{Meant, State},
+    goal::{Meant, Report, State},
     person::{Colour, Hunt, Rect},
 };
 
@@ -185,11 +185,13 @@ impl Mind<'_> {
             return Ok(false);
         }
         let query = wanted.query();
+        self.empty_field()?;
         for attempt in 0..2 {
             if !self.ready_to_type()? {
                 return Ok(false);
             }
             self.type_text(&query)?;
+            self.searched = Some(query.clone());
             let start = self.now();
             while self.visible(wanted).is_none() && self.now() - start < 0.6 {
                 self.wait(0.05)?;
@@ -218,6 +220,31 @@ impl Mind<'_> {
         Ok(false)
     }
 
+    /// The words of a search before can still stand in the field: they go
+    /// before others are typed behind them.
+    fn empty_field(&mut self) -> Go {
+        self.look()?;
+        let Some(field) = self.pic.first(Does::SearchField) else {
+            return Ok(());
+        };
+        let says = question::plain(&field.text());
+        let old = self.searched.take();
+        let Some(old) = old.filter(|old| says.contains(&question::plain(old))) else {
+            return Ok(());
+        };
+        match self.pic.on(&field, Does::ClearSearch) {
+            Some(clear) => {
+                self.search(&clear)?;
+                self.tap(&clear)?;
+                self.wait(0.2)
+            }
+            None => {
+                self.ready_to_type()?;
+                self.erase(old.chars().count())
+            }
+        }
+    }
+
     // There and back
 
     pub(super) fn find(&mut self, hint: &str, back: bool, from: Option<&str>) -> Go {
@@ -239,10 +266,11 @@ impl Mind<'_> {
     /// What tells the person later where they came from.
     fn home(&self) -> Home {
         let space = self.pic.current(Does::Space);
+        let space = space.map(|t| self.pic.place_of(t));
         let tab = self.pic.current(Does::Tab);
         let title = self.pic.doing(Does::Title).next();
         Home {
-            space: space.map(|t| self.pic.place_of(t)),
+            space: space.or_else(|| self.habits.here.clone()),
             tab: tab.map(|t| t.label().to_owned()),
             title: title.map(|t| t.label().to_owned()),
         }
@@ -317,7 +345,8 @@ impl Mind<'_> {
     /// and taps it. The list is swept with strong strokes: the hosts stand
     /// together at one end of it.
     pub(super) fn open_space(&mut self, place: Option<&str>) -> Go<bool> {
-        let (mut ends, mut up) = (0, self.hosts_first != Some(false));
+        let (mut ends, mut up) = (0, self.habits.hosts_first != Some(false));
+        let mut folds = 0;
         // The host whose name went over the upper edge on the way down.
         let mut passed: Option<String> = None;
         for _ in 0..24 {
@@ -343,7 +372,10 @@ impl Mind<'_> {
                 self.wait(0.3)?;
             } else if self.unfold_list()? {
                 continue;
-            } else if let Some(fold) = self.folded(place) {
+            } else if let Some(fold) = self.folded(place).filter(|_| folds < 2) {
+                // A line that opens nothing twice hides its rows for another
+                // reason, such as a filter told of further up.
+                folds += 1;
                 self.search(&fold)?;
                 self.tap(&fold)?;
                 self.wait(0.4)?;
@@ -352,7 +384,7 @@ impl Mind<'_> {
                     return Ok(false);
                 };
                 // The hosts stand together; past them there are only agents.
-                let away = up != self.hosts_first.unwrap_or(true);
+                let away = up != self.habits.hosts_first.unwrap_or(true);
                 let agents = self.pic.doing(Does::Agent).next().is_some();
                 let hosts = self.pic.doing(Does::Space).next().is_some();
                 if ends > 0 && away && agents && !hosts {
@@ -494,7 +526,20 @@ impl Mind<'_> {
                 .cloned()
                 .collect();
             self.read(&name, "read")?;
-            self.out.belief.states.push((row.label().into(), state));
+            // What is left of a cut name can be too little to know it by:
+            // then the owner reads where that agent is.
+            let doubtful = tells_little(row.label()) || has_double(&row, known);
+            let place = row.who().place.filter(|_| doubtful);
+            if let Some(place) = &place {
+                let words = row.words.iter().filter(|w| w.text.contains(place.as_str()));
+                let words: Vec<Words> = words.take(1).cloned().collect();
+                self.read(&words, "read")?;
+            }
+            self.out.belief.states.push(Report {
+                name: row.label().into(),
+                place,
+                state,
+            });
         }
         Ok(())
     }
@@ -541,6 +586,24 @@ impl Mind<'_> {
             check = check.max(now);
         }
     }
+}
+
+/// A cut name of which less is left than two words of the usual length, or
+/// half a dozen Japanese signs (judgement).
+fn tells_little(name: &str) -> bool {
+    let Some(left) = name.trim_end().strip_suffix('…') else {
+        return false;
+    };
+    let signs = left.chars().filter(|c| c.is_alphanumeric());
+    let size: usize = signs.map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+    size < 12
+}
+
+/// Another agent met so far has a name that is cut to the same words.
+fn has_double(row: &Thing, known: &[Who]) -> bool {
+    let who = row.who();
+    let alike = |other: &&Who| super::picture::agree(&other.name, &who.name);
+    who.name.ends_with('…') && known.iter().filter(alike).count() > 1
 }
 
 /// Rows of the list of hosts and agents are in sight. The narrow strip of

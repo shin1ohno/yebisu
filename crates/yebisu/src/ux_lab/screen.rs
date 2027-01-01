@@ -121,6 +121,10 @@ pub(crate) struct Control {
     /// The visible part, points.
     #[serde(serialize_with = "as_rect")]
     pub(crate) at: Bounds<Pixels>,
+    /// Its upper and its lower edge are in sight, and not cut off by a list or
+    /// the keyboard.
+    pub(crate) begins: bool,
+    pub(crate) ends: bool,
 }
 
 fn as_rect<S: serde::Serializer>(b: &Bounds<Pixels>, s: S) -> Result<S::Ok, S::Error> {
@@ -333,10 +337,17 @@ impl Screen {
                 };
                 let mut at = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
                 at.size.height = at.size.height.min(bottom - at.origin.y);
+                let begins = hitbox.bounds.top() >= at.top() - px(1.0);
+                let ends = hitbox.bounds.bottom() <= at.bottom() + px(1.0);
                 // Covered controls are not there for a finger.
                 let open = !at.is_empty() && window.drawn_hits_at(at.center()).contains(&hitbox.id);
                 if (target.click || target.press) && open {
-                    controls.push(Control { name, at });
+                    controls.push(Control {
+                        name,
+                        at,
+                        begins,
+                        ends,
+                    });
                 }
             }
             let mut texts = sight::runs(glyphs, 0.5);

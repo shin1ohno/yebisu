@@ -110,6 +110,12 @@ class Round:
                           'measured': task not in self.undone, 'worse': judged['worse']})
         return found
 
+    def both(self, key):
+        """The runs of the baseline and of a design on the same settings."""
+        settings = self.settings(key)
+        return ([self.records[('baseline', nights.BASELINE, *one)] for one in settings],
+                [self.records[('lab', key, *one)] for one in settings])
+
     def parts(self, key, by):
         """The same design for each device or each person alone."""
         at = {'device': 1, 'person': 2}[by]
@@ -126,6 +132,21 @@ def spent(records):
             total[kind] = total.get(kind, 0.0) + seconds
     return {kind: clean(seconds / len(records), 2) for kind, seconds in
             sorted(total.items(), key=lambda pair: -pair[1])}
+
+
+#: The kinds of questions, as the record of a run names them.
+KINDS = {'allow': 'let it do something, or not', 'choose': 'choose between explained ways', 'write': 'write an answer'}
+
+
+def kinds(before, after):
+    """What one answer of each kind costs, mean seconds and touches: a design
+    can be quick with one kind and slow with another."""
+    def of(records, kind):
+        costs = [cost for one in records for cost in one.get('answers', []) if cost['kind'] == kind]
+        return {'answers': len(costs), **{name: clean(mean(cost[name] for cost in costs), 2)
+                                          for name in ('seconds', 'touches')}}
+    found = [{'kind': kind, 'before': of(before, kind), 'after': of(after, kind)} for kind in KINDS]
+    return [one for one in found if one['before']['answers'] and one['after']['answers']]
 
 
 def failures(night, folder):
@@ -220,6 +241,7 @@ def build(folder):
         if last is None or after not in last.keys:
             return {**value, 'after': after, 'void': ['the comparison was not run in full']}
         return {**value, 'after': after, 'compared': told(last.judge(after)), 'tasks': last.tasks(after),
+                'kinds': kinds(*last.both(after)),
                 'devices': last.parts(after, 'device'), 'persons': last.parts(after, 'person'), 'void': []}
     return {**value, **of_night(folder, night, entry, last)}
 
@@ -271,9 +293,9 @@ def of_night(folder, night, entry, last):
         value['tasks'] = last.tasks(candidate)
         value['devices'], value['persons'] = last.parts(candidate, 'device'), last.parts(candidate, 'person')
         value['against_today'] = told(last.judge(candidate, today)) if today in judged else None
-        value['spent'] = {
-            'before': spent([last.records[('baseline', nights.BASELINE, *one)] for one in last.settings(candidate)]),
-            'after': spent([last.records[('lab', candidate, *one)] for one in last.settings(candidate)])}
+        before, after = last.both(candidate)
+        value['spent'] = {'before': spent(before), 'after': spent(after)}
+        value['kinds'] = kinds(before, after)
         value['parts'] = []
         for field, key in entry.get('parts', []):
             if key in judged:
@@ -313,6 +335,13 @@ def task_table(value, before, after):
     if value['undone_tasks']:
         lines += ['', 'Not measured, and in no total, because the simulated user finishes them with no design: '
                   + ', '.join(value['undone_tasks']) + '.']
+    if value['kinds']:
+        lines += ['', 'One answer, from the answer before it:', '', '| The question wants the owner to | answers | taps + keys '
+                  '| seconds |', '|---|--:|--:|--:|']
+    for one in value['kinds']:
+        old, new = one['before'], one['after']
+        lines.append(f'| {KINDS[one["kind"]]} | {old["answers"]} → {new["answers"]} | {old["touches"]:.1f} → '
+                     f'{new["touches"]:.1f} | {old["seconds"]:.1f} → {new["seconds"]:.1f} |')
     return lines
 
 

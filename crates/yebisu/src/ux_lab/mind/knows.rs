@@ -241,38 +241,146 @@ pub(crate) fn calls(text: &str) -> bool {
     state_in(text) == Some(State::Waiting) && !none
 }
 
-/// What agents say in every permission question. A daily user has read it a
-/// thousand times and only recognises it; what differs is read in full.
-pub(crate) const FAMILIAR: &[&str] = &[
+/// What the programs say in the same words every time, and this app on its
+/// cards: a daily user has met it a thousand times and recognises it at a
+/// glance; only what stands beside it is read. From `face.rs` and
+/// `tasks/questions.rs`, which follow the programs themselves, and the same
+/// for every design.
+pub(crate) const FIXED: &[&str] = &[
     // keep-sorted start
-    "Allow execution of:",
-    "Apply this change?",
+    "Allow execution of [Shell]",
+    "Allow for this session",
+    "Allow once",
+    "Apply proposed file edits",
+    "Apply this change",
+    "Ask me later",
     "Bash command",
-    "Do you want to make this edit?",
-    "Do you want to proceed?",
+    "Claude needs your permission to use",
+    "Description:",
+    "Destination:",
+    "Do you want to make this edit to",
+    "Do you want to proceed",
     "Edit file",
-    "No",
+    "Edit",
+    "enter to select",
+    "Environment: local",
+    "esc to cancel",
+    "Here is Claude's plan:",
     "No, and tell Claude what to do differently",
-    "No, tell it what to do",
-    "now",
-    "Ready to code?",
-    "Would you like to make the following edits?",
-    "Would you like to proceed?",
-    "Would you like to run the following command?",
-    "Yes",
-    "Yes, allow all edits during this session",
-    "Yes, and don't ask again",
-    "続けますか？",
+    "No, and tell Codex what to do differently",
+    "No, suggest changes",
+    "Open to reply",
+    "Press enter to confirm or esc to cancel",
+    "Ready to code",
+    "Reason:",
+    "Run in",
+    "Run",
+    "Runs in",
+    "Show all to answer",
+    "tab to amend",
+    "Tell Claude what to change",
+    "This command changes directory before running a version-control command, which can pick up \
+     untrusted hooks or repository configuration from the target directory. Approve only if you \
+     trust it.",
+    "to navigate",
+    "Type something else",
+    "Would you like to make the following edits",
+    "Would you like to proceed",
+    "Would you like to run the following command",
+    "Yes, and switch to auto mode · auto mode handles these prompts for you",
+    "Yes, and use auto mode",
+    "Yes, manually approve edits",
     // keep-sorted end
 ];
 
-/// Options every permission question has: a practised user looks for the one
-/// wanted and does not read the others.
-pub(crate) fn usual_option(text: &str) -> bool {
-    let first = text.split(|c: char| !c.is_alphanumeric()).next();
-    let first = first.unwrap_or_default().to_lowercase();
-    matches!(
-        first.as_str(),
-        "yes" | "no" | "allow" | "modify" | "はい" | "いいえ"
-    )
+/// What a reader has to do with some lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// The fixed texts met in them, each once, and what of it stands there.
+    pub(crate) known: Vec<(&'static str, String)>,
+    /// What is left of each line; empty when nothing is.
+    pub(crate) fresh: Vec<String>,
+}
+
+/// A word without the signs around it, in small letters; a colon stays, as
+/// it makes a word a label.
+fn core_of(word: &str) -> String {
+    let inner = word.trim_matches(|c: char| !c.is_alphanumeric());
+    let colon = if word.ends_with(':') && !inner.is_empty() {
+        ":"
+    } else {
+        ""
+    };
+    inner.to_lowercase().replace('’', "'") + colon
+}
+
+/// "❯ 2. Yes" without the mark and the number, which the hand needs and the
+/// eye finds by its place.
+fn without_number(line: &str) -> &str {
+    let text = line.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    if rest.len() == text.len() {
+        return line;
+    }
+    rest.strip_prefix(". ").unwrap_or(line)
+}
+
+/// Parts `lines` into fixed text and what has to be read. A fixed text can go
+/// over several lines; of a long one three words that follow each other, or a
+/// whole line, are enough to know it by. Lines without a letter or a digit,
+/// such as the edge of a box, are seen and not read.
+pub(crate) fn parted(lines: &[&str]) -> Reading {
+    /// Words that tell a longer text.
+    const ENOUGH: usize = 3;
+    let mut words: Vec<(usize, &str, String)> = Vec::new();
+    for (line, text) in lines.iter().enumerate() {
+        let text = without_number(text);
+        let cores = text.split_whitespace().map(|w| (line, w, core_of(w)));
+        words.extend(cores.filter(|(_, _, core)| !core.is_empty()));
+    }
+    let mut reading = Reading {
+        known: Vec::new(),
+        fresh: vec![String::new(); lines.len()],
+    };
+    let starts_line = |at: usize| at == 0 || words[at - 1].0 != words[at].0;
+    let ends_line = |at: usize| at + 1 == words.len() || words[at + 1].0 != words[at].0;
+    let mut at = 0;
+    while at < words.len() {
+        let met = FIXED.iter().filter_map(|text| {
+            let fixed: Vec<String> = text.split_whitespace().map(core_of).collect();
+            let fixed: Vec<&String> = fixed.iter().filter(|core| !core.is_empty()).collect();
+            // The longest run of words from here on that stands in this text.
+            let run = (0..fixed.len()).map(|from| {
+                let pairs = fixed[from..].iter().zip(&words[at..]);
+                pairs.take_while(|(a, b)| ***a == b.2).count()
+            });
+            let run = run.max().filter(|run| *run > 0)?;
+            let whole_line = starts_line(at) && ends_line(at + run - 1);
+            let all = run == fixed.len();
+            let label = run > 1 || text.ends_with(':');
+            let met = run >= ENOUGH || (all && (label || whole_line)) || (run > 1 && whole_line);
+            met.then_some((run, *text))
+        });
+        let Some((run, text)) = met.max_by_key(|(run, _)| *run) else {
+            let (line, word, _) = &words[at];
+            let rest = &mut reading.fresh[*line];
+            if !rest.is_empty() {
+                rest.push(' ');
+            }
+            rest.push_str(word);
+            at += 1;
+            continue;
+        };
+        let shown: Vec<&str> = words[at..at + run].iter().map(|w| w.1).collect();
+        let shown = shown.join(" ");
+        match reading.known.iter_mut().find(|(known, _)| *known == text) {
+            Some((_, more)) => {
+                more.push(' ');
+                more.push_str(&shown);
+            }
+            None => reading.known.push((text, shown)),
+        }
+        at += run;
+    }
+    reading
 }

@@ -79,6 +79,10 @@ pub(crate) struct Thing {
     pub(crate) does: Does,
     /// All of it that is visible.
     pub(crate) at: Rect,
+    /// Its upper edge is in sight, and its lower one: nothing of it lies
+    /// further up or down.
+    pub(crate) begins: bool,
+    pub(crate) ends: bool,
     /// The part to aim at: free of the controls lying on it.
     pub(crate) aim: Rect,
     /// In reading order, without the words of controls lying on it.
@@ -286,17 +290,21 @@ fn frames(words: &[Words], terminal: Rect) -> Vec<(Rect, bool)> {
     frames
 }
 
-/// The words of the terminal on another ground than most of it.
+/// The words of the terminal on another ground than most of its rows: in a
+/// low one a long marked row holds more than the others together.
 fn marked(words: &[Words]) -> Vec<Words> {
     let near = |a: f32, b: f32| (a - b).abs() < 0.02;
-    let room = |ground: f32| {
+    let rows = |ground: f32| {
         let same = words.iter().filter(|w| near(w.ground, ground));
-        same.map(|w| w.at.w).sum::<f32>()
+        let rows: std::collections::BTreeSet<i32> = same
+            .map(|w| (w.at.centre().1 / w.size.max(1.0)) as i32)
+            .collect();
+        rows.len()
     };
     let usual = words
         .iter()
-        .map(|w| (w.ground, room(w.ground)))
-        .max_by(|a, b| a.1.total_cmp(&b.1));
+        .map(|w| (w.ground, rows(w.ground)))
+        .max_by_key(|(_, rows)| *rows);
     let Some((usual, _)) = usual else {
         return Vec::new();
     };
@@ -383,25 +391,28 @@ impl Picture {
             .iter()
             .find(|c| knows::does(&c.name).0 == Does::Terminal)
             .map(|c| rect(&c.at));
-        let mut controls: Vec<(Rect, &str, Does)> = look
+        let mut controls: Vec<(Rect, &str, Does, (bool, bool))> = look
             .controls
             .iter()
-            .map(|c| (rect(&c.at), c.name.as_str(), knows::does(&c.name).0))
-            .filter(|(at, _, does)| *does != Does::Terminal && at.w > 8.0 && at.h > 8.0)
+            .map(|c| {
+                let does = knows::does(&c.name).0;
+                (rect(&c.at), c.name.as_str(), does, (c.begins, c.ends))
+            })
+            .filter(|(at, _, does, _)| *does != Does::Terminal && at.w > 8.0 && at.h > 8.0)
             // What lies behind the open terminal takes presses for the app's
             // own use; to the eye it is the window.
-            .filter(|(at, _, _)| !terminal.is_some_and(|terminal| holds(at, &terminal)))
+            .filter(|(at, ..)| !terminal.is_some_and(|terminal| holds(at, &terminal)))
             .collect();
         // Small controls first: words belong to the innermost one.
         controls.sort_by(|a, b| (a.0.w * a.0.h).total_cmp(&(b.0.w * b.0.h)));
         let mut things: Vec<Thing> = Vec::with_capacity(controls.len());
-        for (index, (at, name, does)) in controls.iter().enumerate() {
+        for (index, (at, name, does, (begins, ends))) in controls.iter().enumerate() {
             // Two parts with one effect (a row and the name on it) are one.
             let over: Vec<Rect> = controls[..index]
                 .iter()
-                .filter(|(_, _, does)| *does != Does::Part)
-                .filter(|(inner, other, _)| holds(at, inner) && !knows::same_effect(other, name))
-                .map(|(inner, _, _)| *inner)
+                .filter(|(_, _, does, _)| *does != Does::Part)
+                .filter(|(inner, other, ..)| holds(at, inner) && !knows::same_effect(other, name))
+                .map(|(inner, ..)| *inner)
                 .collect();
             let on = |w: &Words| {
                 let centre = w.at.centre();
@@ -435,6 +446,8 @@ impl Picture {
                 name: (*name).into(),
                 does: *does,
                 at: *at,
+                begins: *begins,
+                ends: *ends,
                 aim: free_part(*at, &over),
                 words: mine,
                 state,
@@ -476,6 +489,8 @@ impl Picture {
             name: "terminal-input".into(),
             does: Does::Terminal,
             at,
+            begins: true,
+            ends: true,
             aim: at,
             words: Vec::new(),
             state: None,
@@ -616,6 +631,37 @@ impl Picture {
     pub(crate) fn all_words(&self) -> String {
         let on_things = self.things.iter().flat_map(|t| &t.words);
         join(self.lines.iter().chain(&self.loose).chain(on_things))
+    }
+
+    /// The list of all agents: cards may stand in it, or somewhere else.
+    pub(crate) fn whole_list(&self) -> Option<Rect> {
+        self.list_of(&[Does::Agent, Does::Space, Does::Host, Does::Fold, Does::Card])
+    }
+
+    /// The list that holds things of the first of these kinds in sight. One
+    /// host alone, above its spaces, does not say how wide its list is.
+    pub(crate) fn list_of(&self, kinds: &[Does]) -> Option<Rect> {
+        const ROWS: [Does; 6] = [
+            Does::Card,
+            Does::Agent,
+            Does::Space,
+            Does::Host,
+            Does::Fold,
+            Does::AnswerCard,
+        ];
+        kinds.iter().find_map(|does| {
+            let rows = self.doing(*does).map(|t| t.at);
+            let widest = rows.max_by(|a, b| a.w.total_cmp(&b.w))?;
+            let inside = |t: &&Thing| {
+                let (left, right) = (widest.x - 2.0, widest.right() + 2.0);
+                ROWS.contains(&t.does) && t.at.x >= left && t.at.right() <= right
+            };
+            let all = || self.things.iter().filter(inside).map(|t| t.at);
+            let top = all().map(|r| r.y).fold(f32::MAX, f32::min);
+            let bottom = all().map(|r| r.bottom()).fold(0.0, f32::max);
+            let height = bottom - top;
+            (height > 80.0).then(|| Rect::new(widest.x, top, widest.w, height))
+        })
     }
 
     /// The answers lying on a card.
