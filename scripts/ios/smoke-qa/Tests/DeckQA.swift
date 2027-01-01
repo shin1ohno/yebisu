@@ -19,9 +19,17 @@ final class DeckQA: XCTestCase {
     /// The question that changes while it is on the screen: deck-check.py gives it this id.
     private static let changing = "deadbeef"
 
+    /// What XCTest records while an app.launch() runs, kept back by `start`.
+    private var launchIssues: [XCTIssue]?
+
     override class func setUp() {
         super.setUp()
         _ = QAIdleGuard.missing
+    }
+
+    override func record(_ issue: XCTIssue) {
+        if launchIssues == nil { return super.record(issue) }
+        launchIssues?.append(issue)
     }
 
     override func setUpWithError() throws {
@@ -43,9 +51,21 @@ final class DeckQA: XCTestCase {
     }
 
     /// A real window as narrow as iPadOS makes one, pulled in by its corner. It keeps its size for the
-    /// next launch, so this is the last test of its Simulator.
+    /// next launch, so only `testDeckWindowTyping` runs after it. Every card that asks for words is
+    /// answered without them here.
     func testDeckShotsWindow() throws {
         try shots("window", .landscapeLeft, pulled: true)
+    }
+
+    /// The owner's own words in the same narrow window, with the software keyboard: what sends them
+    /// must stay in sight. On its own, so that its failure hides no other.
+    func testDeckWindowTyping() throws {
+        let (app, qa) = try launch("window-typing", night: "shots", .landscapeLeft)
+        if try front(qa).text("class") != "narrow" { try pullIn(app, qa) }
+        let deck = try front(qa)
+        try reply(app, qa, deck) { self.picture(qa, "window-\($0)") }
+        try wait(qa, "the words are received", timeout: 30) { $0.received == 1 }
+        app.terminate()
     }
 
     /// The deck as wide as Split View makes a window, drawn at the left of the full one.
@@ -293,12 +313,12 @@ extension DeckQA {
                     try pressed(qa, QADeckIDs.choices[place], "the lasting choice arms") { $0.armed != nil }
                     take("armed")
                     try wait(qa, "the first step is forgotten", timeout: 12) { $0.armed == nil }
-                } else if !taken.contains("reply") {
+                } else if !pulled && !taken.contains("reply") {
                     try reply(app, qa, deck, take)
                     continue
                 }
             }
-            try goOn(qa, deck)
+            try goOn(qa, deck, words: !pulled)
         }
         let end = try wait(qa, "every answer is sent", timeout: 30) { $0.phase == "end" && $0.held == 0 }
         XCTAssertEqual(end.waiting, 0, "\(end)")
@@ -329,12 +349,15 @@ extension DeckQA {
     }
 
     /// Leaves the card as its suggestion says, or as a card without an answer is left.
-    private func goOn(_ qa: QAAx, _ deck: QADeck) throws {
+    private func goOn(_ qa: QAAx, _ deck: QADeck, words: Bool) throws {
         switch deck.type {
         case "notice", "unreadable", "undelivered":
             try pressed(qa, QADeckIDs.dismiss, "\(deck.type) is dismissed") { $0.face != deck.face }
         default:
-            let place = deck.suggestedPlace ?? 0
+            var place = deck.suggestedPlace ?? 0
+            if !words && deck.asks.isEmpty && deck.choices[place].press == "tell" {
+                place = deck.choices.firstIndex { ["stop", "decline", "plan-each"].contains($0.press) } ?? 0
+            }
             let set = ["multi", "questions"].contains(deck.asks)
             let options = deck.asks.isEmpty ? nil : deck.suggestedOptions
             say(deck, choice: set || !deck.asks.isEmpty ? "answer" : deck.choices[place].press, options: options, by: "touch")
@@ -365,12 +388,27 @@ extension DeckQA {
         return try wait(qa, "the deck after the scroll", timeout: 10) { _ in true }
     }
 
-    /// One press of a key, and what it did.
+    /// One press of a key, and what it did. Pressed again when the deck says that it came too soon.
     private func key(_ app: XCUIApplication, _ qa: QAAx, _ key: String, _ deck: QADeck) throws -> QADeck {
-        usleep(Self.read)
-        app.typeKey(key, modifierFlags: [])
-        if key == " " { return try wait(qa, "the deck after Space", timeout: 10) { $0.keys > deck.keys } }
-        return try wait(qa, "key \(key) on \(deck.card)", timeout: 10) { $0.moved(from: deck) }
+        let what = "key \(key) on \(deck.card)"
+        var keys = deck.keys
+        for _ in 1...4 {
+            usleep(Self.read)
+            app.typeKey(key, modifierFlags: [])
+            if key == " " { return try wait(qa, "the deck after Space", timeout: 10) { $0.keys > keys } }
+            let came = try wait(qa, what, timeout: 10) {
+                $0.moved(from: deck) || ($0.keys > keys && $0.ignored == "too_soon")
+            }
+            if came.moved(from: deck) { return came }
+            // What `qa.state` said of an earlier press may still have stood there.
+            usleep(Self.read)
+            if let now = qa.read()?.deck {
+                if now.moved(from: deck) { return now }
+                keys = now.keys
+            }
+            print("DECK TOO SOON \(what)")
+        }
+        throw QAAxError.timeout(what: what, seconds: 0, reads: 4, last: qa.read()?.text ?? "nil")
     }
 }
 
@@ -394,7 +432,7 @@ extension DeckQA {
         if !name.contains("Keys") { environment["YEBISU_QA_KEY_BAND_SOFTWARE_ONLY"] = "1" }
         XCUIDevice.shared.orientation = orientation
         app.launchEnvironment = environment
-        app.launch()
+        start(app, log)
         let open = try wait(qa, "the deck is open with its cards", timeout: 60) {
             $0.open && $0.total > 0 && !$0.card.isEmpty && $0.phase != "checking"
         }
@@ -402,6 +440,46 @@ extension DeckQA {
         // The first touch after a launch can reach nothing: the evidence does nothing with one.
         try qa.touchReady(QADeckIDs.evidence, what: log)
         return (app, qa)
+    }
+
+    /// app.launch(), once more when all that went wrong is that XCTest gave up waiting for it (class L,
+    /// docs/ci-simulator.md). The second launch writes lines of its own, so the driver sees that nothing
+    /// was pressed in the first. Any other issue, and one of the second launch, fails the test.
+    private func start(_ app: XCUIApplication, _ log: String) {
+        for again in [false, true] {
+            launchIssues = []
+            continueAfterFailure = true
+            app.launch()
+            continueAfterFailure = false
+            let issues = launchIssues ?? []
+            launchIssues = nil
+            let texts = issues.map(\.compactDescription)
+            if issues.isEmpty { return }
+            guard !again, texts.allSatisfy({ $0.contains("Timed out attempting to launch app") }) else {
+                for issue in issues { record(issue) }
+                return
+            }
+            QAAx.resend(kind: "launch-retry", id: log, reason: texts.joined(separator: "; "))
+            app.terminate()
+            app.launchEnvironment["YEBISU_DECK_QA_LOG"] = "deck-\(log)-again.jsonl"
+        }
+    }
+
+    /// Where the keyboard covers `id`, the app is at fault: that fails the test by name, and the
+    /// keyboard is hidden, as the owner would have to, so that the rest is still looked at.
+    private func uncover(_ qa: QAAx, _ id: String) throws {
+        let keyboard = qa.app.keyboards.firstMatch
+        guard keyboard.exists else { return }
+        let keys = keyboard.frame
+        let button = try qa.find(id).frame
+        guard keys.contains(CGPoint(x: button.midX, y: button.midY)) else { return }
+        save("keyboard-covers")
+        continueAfterFailure = true
+        XCTFail("the keyboard \(keys) covers \(id) \(button) in the window \(qa.app.frame); "
+                + "the app keeps \(qa.read()?.keyboard ?? 0) pt free for it")
+        continueAfterFailure = false
+        qa.app.keyboards.buttons["Hide keyboard"].firstMatch.tap()
+        usleep(1_500_000)
     }
 
     /// The card on the screen once it is another one than `last` (its `face`) and takes presses.
@@ -427,7 +505,8 @@ extension DeckQA {
     /// Presses `id`, which answers the card, arms it or ticks an option.
     @discardableResult
     private func answered(_ qa: QAAx, _ id: String, _ deck: QADeck) throws -> QADeck {
-        try pressed(qa, id, "\(id) on \(deck.card)") { $0.moved(from: deck) || $0.ignored == "not_shown" }
+        if id == QADeckIDs.sendText { try uncover(qa, id) }
+        return try pressed(qa, id, "\(id) on \(deck.card)") { $0.moved(from: deck) || $0.ignored == "not_shown" }
     }
 
     /// A finger down on `id` for 1.5 s while the card is replaced: nothing is answered, not even

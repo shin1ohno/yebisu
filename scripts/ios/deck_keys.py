@@ -1,9 +1,10 @@
 """The built-in night answered with this Mac's own keys, through the Simulator's hardware keyboard.
 
-XCTest's Return reaches an app only as text for a text field, so DeckQA cannot press it on a card. Here
-System Events presses real key codes, which the Simulator hands to iPadOS as its hardware keyboard, and
-the app's lines (deck_oracle.py) say what came of each. Needs Simulator.app in front; only for a runner
-or a Mac that nobody types on.
+XCTest's Return key never reaches the deck, and its line feed arrives as a Return that may have been text.
+Here System Events presses real key codes, which the program that shows the Simulator hands to iPadOS as a
+hardware keyboard, and the app's lines (deck_oracle.py) say what came of each. That program is Device Hub
+since Xcode 27 and was Simulator.app before; it must be in front, so this is only for a runner or a Mac
+that nobody types on.
 """
 import json
 import os
@@ -45,11 +46,44 @@ class Deck:
         return None
 
 
-def press(name):
-    script = ['-e', 'tell application "Simulator" to activate', '-e', f'tell application "System Events" to key code {CODES[name]}']
-    sent = subprocess.run(['osascript', *script], text=True, capture_output=True, timeout=30)
+def script(text):
+    sent = subprocess.run(['osascript', '-e', text], text=True, capture_output=True, timeout=30)
     if sent.returncode != 0:
         raise NoKeys(' '.join(sent.stderr.split()))
+    return sent.stdout.strip()
+
+
+def press(name):
+    script(f'tell application "System Events" to key code {CODES[name]}')
+
+
+def show(device):
+    """Puts `device` on this Mac's screen, in front."""
+    if subprocess.run(['open', '-a', 'DeviceHub'], timeout=60).returncode == 0:
+        time.sleep(10)
+        command = ['open', f'devices://device/open?id={device}']
+    else:
+        command = ['open', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', device]
+    opened = subprocess.run(command, text=True, capture_output=True, timeout=60)
+    if opened.returncode != 0:
+        raise NoKeys(' '.join(opened.stderr.split()))
+    time.sleep(10)
+
+
+def connect(deck, picture):
+    """Returns once a key of this Mac reaches the deck; a click on the device first when it takes none."""
+    subprocess.run(['screencapture', '-x', str(picture)], text=True, capture_output=True, timeout=60)
+    for click in (False, True):
+        if click:
+            script('tell application "System Events" to tell (first application process whose frontmost is true)\n'
+                   'set {x, y} to position of window 1\nset {w, h} to size of window 1\n'
+                   'click at {x + w div 2, y + h div 2}\nend tell')
+        count = len(deck.lines())
+        press('tab')
+        if deck.wait('first key', lambda lines: since(lines, count, 'key'), 5):
+            return
+    front = script('tell application "System Events" to get name of first application process whose frontmost is true')
+    raise NoKeys(f'no key of this Mac reached the deck; in front: {front}')
 
 
 def since(lines, count, kind):
@@ -81,21 +115,17 @@ def answer(deck, press=press):
     raise RuntimeError(f'the keys {used} did not answer {deck.front()}')
 
 
-def night(device, bundle_id, documents):
-    """Plays the night on the booted `device`; how many cards, and the keys each took."""
+def night(device, bundle_id, documents, picture):
+    """Plays the night on the booted `device`; the keys each card took. `picture` gets this Mac's screen."""
     deck = Deck(documents / LOG)
-    subprocess.run(['open', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', device], check=True, timeout=60)
-    time.sleep(10)
+    show(device)
     child = {'YEBISU_QA_AX': '1', 'YEBISU_DECK_QA': '1', 'YEBISU_DECK_QA_LOG': LOG, 'YEBISU_SMOKE_OBSERVE': '1'}
     subprocess.run(['xcrun', 'simctl', 'launch', '--terminate-running-process', device, bundle_id], check=True, timeout=120,
                    env={**os.environ, **{f'SIMCTL_CHILD_{name}': value for name, value in child.items()}})
     if deck.wait('card', lambda lines: since(lines, 0, 'front'), 60) is None:
         raise NoKeys('the deck did not open')
     time.sleep(2)
-    count = len(deck.lines())
-    press('tab')
-    if deck.wait('first key', lambda lines: since(lines, count, 'key'), 5) is None:
-        raise NoKeys('no key of this Mac reached the deck')
+    connect(deck, picture)
     taken = []
     while deck.front()['standing'] != 'end':
         taken.append(answer(deck))

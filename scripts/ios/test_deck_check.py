@@ -6,6 +6,8 @@ import io
 import json
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 import unittest.mock
 
@@ -216,7 +218,37 @@ class KeyTests(unittest.TestCase):
                 self.answer({'return': [[]]})
 
 
+    def test_the_device_is_shown_in_device_hub_or_else_in_the_simulator_app(self):
+        for code, wanted in ((0, ['open', 'devices://device/open?id=A-B']), (1, ['open', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', 'A-B'])):
+            calls = []
+
+            def run(command, **_):
+                calls.append(command)
+                return subprocess.CompletedProcess(command, code if 'DeviceHub' in command else 0, '', '')
+            with unittest.mock.patch.object(CHECK.deck_keys.time, 'sleep'), unittest.mock.patch.object(CHECK.deck_keys.subprocess, 'run', run):
+                CHECK.deck_keys.show('A-B')
+            self.assertEqual(calls, [['open', '-a', 'DeviceHub'], wanted])
+
+
 class DriverTests(unittest.TestCase):
+    def test_a_repeated_launch_is_judged_by_its_own_lines_and_only_before_any_press(self):
+        for lines, problems in (([front(FIRST)], []), ([front(FIRST), down(FIRST)], ['a launch was repeated after a press'])):
+            with tempfile.TemporaryDirectory() as folder:
+                folder = Path(folder)
+                write = lambda name, entries: (folder / name).write_text('\n'.join(map(json.dumps, numbered(entries))))
+                write('deck-night-touch.jsonl', lines)
+                self.assertEqual(ORACLE.last_launch(folder, 'night-touch'), (numbered(lines), []))
+                write('deck-night-touch-again.jsonl', [front(SECOND)])
+                self.assertEqual(ORACLE.last_launch(folder, 'night-touch'), (numbered([front(SECOND)]), problems))
+
+    def test_each_test_owes_its_own_pictures(self):
+        self.assertEqual(ORACLE.missing_pictures(set(), 'night-touch'), [])
+        self.assertEqual(ORACLE.missing_pictures(set(), 'window-typing'), ['window-reply', 'window-reply-text'])
+        window = ORACLE.missing_pictures({'window-end'}, 'shots-window')
+        self.assertEqual(len(window), len(ORACLE.STATES) - 3)
+        self.assertNotIn('window-reply', window)
+        self.assertEqual(len(ORACLE.missing_pictures(set(), 'shots-compact')), len(ORACLE.STATES))
+
     def test_every_test_and_picture_of_the_swift_file_is_run_and_judged(self):
         run = {test for _, tests in CHECK.DEVICES.values() for test in tests}
         self.assertEqual(run, set(re.findall(r'func (test\w+)\(', SWIFT)))

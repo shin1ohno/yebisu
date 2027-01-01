@@ -16,6 +16,7 @@ HOLD_MS = 500
 # Every state the specification names, as DeckQA.swift names its pictures.
 STATES = ('command', 'armed', 'alerts', 'gaps', 'note', 'reply', 'reply-text', 'short-diff', 'long-diff', 'long-diff-scrolled', 'plan', 'question',
           'questions', 'multi', 'notice', 'changed', 'changed-again', 'not-confirmed', 'unreadable', 'end')
+TYPING = ('reply', 'reply-text')
 # One slot of the built-in night for each kind of card. Nobody takes the answer to 11, and the terminal had
 # decided 05 before its answer came.
 SHOWN = ('00', '02', '03', '05', '08', '10', '11', '12', '13', '15', '16', '18', '20')
@@ -120,6 +121,16 @@ def passed_tests(output):
             if line.lower().startswith("test case '") and "' passed" in line}
 
 
+def last_launch(directory, log):
+    """The app's lines of a test, and a problem when a launch that DeckQA repeated had been pressed."""
+    first, again = directory / f'deck-{log}.jsonl', directory / f'deck-{log}-again.jsonl'
+    if not again.is_file():
+        return read_lines(first.read_text()), []
+    lines = read_lines(first.read_text()) if first.is_file() else []
+    touched = any(line['kind'] in ('down', 'key', 'answer') for line in lines)
+    return read_lines(again.read_text()), ['a launch was repeated after a press'] if touched else []
+
+
 def read_lines(text):
     """The app's lines in the order they happened, or ValueError when one is broken or missing."""
     lines = sorted((json.loads(line) for line in text.splitlines() if line.strip()), key=lambda line: line['n'])
@@ -207,5 +218,13 @@ def judge_finger(lines):
     return problems
 
 
-def missing_pictures(names, orientation):
-    return [state for state in STATES if f'{orientation}-{state}' not in names]
+def missing_pictures(names, log):
+    """The pictures that the test with these lines owes. The narrow window's typing is a test of its own."""
+    if log == 'window-typing':
+        wanted = [f'window-{state}' for state in TYPING]
+    elif log.startswith('shots-'):
+        states = [state for state in STATES if log != 'shots-window' or state not in TYPING]
+        wanted = [f'{log[len("shots-"):]}-{state}' for state in states]
+    else:
+        wanted = []
+    return [name for name in wanted if name not in names]

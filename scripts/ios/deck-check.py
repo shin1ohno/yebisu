@@ -38,7 +38,8 @@ SPEC = ROOT / 'scripts/ios/smoke-qa'
 DEVICES = {
     'ipad13': (('iPad Pro 13-inch',), {
         'testDeckShotsLandscape': 'shots-landscape', 'testDeckShotsPortrait': 'shots-portrait',
-        'testDeckShotsWindow': 'shots-window', 'testDeckNightTouch': 'night-touch', 'testDeckFingerDown': 'finger-down'}),
+        'testDeckShotsWindow': 'shots-window', 'testDeckWindowTyping': 'window-typing',
+        'testDeckNightTouch': 'night-touch', 'testDeckFingerDown': 'finger-down'}),
     'ipad-small': (('iPad mini', 'iPad Pro 11-inch', 'iPad Air 11-inch'), {
         'testDeckShotsLandscape': 'shots-landscape', 'testDeckShotsPortrait': 'shots-portrait',
         'testDeckShotsCompact': 'shots-compact', 'testDeckNightKeys': 'night-keys'}),
@@ -110,14 +111,14 @@ def judge(label, output, directory, names):
     for test, log in DEVICES[label][1].items():
         problems = [] if test in passed else ['the test did not pass']
         try:
-            lines = deck_oracle.read_lines((directory / f'deck-{log}.jsonl').read_text())
+            lines, pressed = deck_oracle.last_launch(directory, log)
+            problems += pressed
             problems += deck_oracle.judge_answers(lines, meant.get(test, []))
             if test == 'testDeckFingerDown':
                 problems += deck_oracle.judge_finger(lines)
         except (OSError, ValueError, KeyError) as error:
             problems.append(f'the lines of the app: {error!r}')
-        if log.startswith('shots-'):
-            problems += [f'no picture of {state}' for state in deck_oracle.missing_pictures(names, log[len('shots-'):])]
+        problems += [f'no picture of {name}' for name in deck_oracle.missing_pictures(names, log)]
         verdicts[test] = problems
     return verdicts
 
@@ -125,7 +126,7 @@ def judge(label, output, directory, names):
 def play_keys(device, documents, directory):
     """The problems of the night that is answered with this Mac's keys."""
     try:
-        taken = deck_keys.night(device, BUNDLE_ID, documents)
+        taken = deck_keys.night(device, BUNDLE_ID, documents, directory / 'keys-mac.png')
         print(f'DECK KEYS answered {len(taken)} cards', flush=True)
         problems = []
     except (deck_keys.NoKeys, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:

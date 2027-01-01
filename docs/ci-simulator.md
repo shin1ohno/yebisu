@@ -898,7 +898,15 @@ failure. It reads `simulator-smoke`'s Cargo cache and saves none.
   a press by `qa.state.deck` and repeats it only when the input receipts prove no touch arrived.
 - `YEBISU_DECK_QA_WIDTH=375` draws the deck as wide as Split View makes a window, at the left of the
   full one. `testDeckShotsWindow` pulls the real window in by its corner until it is as narrow; iPadOS
-  keeps that size for the next launch, so it is the last test of its Simulator.
+  keeps that size for the next launch. `testDeckWindowTyping` runs after it: in a window narrower than
+  the screen herdr-uikit (rev 70a6c3a) takes a docked software keyboard for a floating one, so the
+  keyboard covers the answer field and Send. The test fails and names that; it is apart so that this
+  failure hides no other.
+- A launch that XCTest gave up on (class L) is repeated once, as a `launch-retry` of the resend budget;
+  the app's lines must show that nothing was pressed before.
+- XCTest's Return key never reached the deck. Its line feed does, as `enter`, which herdr-uikit also
+  makes of inserted text. So `deck_keys.py` plays the night once more with key codes of the Mac, through
+  Device Hub (Xcode 27 has no Simulator.app).
 - Not shown here: a physical finger, a hardware keyboard, Japanese input, a real host.
 
 ### Palette idle stall (class C-anim)
