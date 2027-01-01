@@ -24,3 +24,4 @@ mod store;
 pub(crate) mod tap;
 pub(crate) mod view;
 mod view_model;
+mod view_words;

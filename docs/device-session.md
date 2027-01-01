@@ -43,7 +43,7 @@ happens and writes the result itself.
 | `crates/yebisu/src/device_check/practice` | Herdr 1 and Herdr 2 hosts inside the app with a small shell; can delay, refuse, switch panes, show a popup or drop on cue | the real client wire | receipts as events | same wire crates as `mock_peer` and `core_mock` |
 | `crates/yebisu/src/device_check/runner`, `runner_step`, `runner_pages` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
 | `crates/yebisu/src/device_check/acts`, `auto` | What the app does itself: open a practice host, set an option, fill the pasteboard, run a check alone | acts | events | the same functions a tap or the settings sheet uses |
-| `crates/yebisu/src/device_check/view`, `view_step`, `view_pages`, `view_place`, `view_read` | The card with the current instruction, the running evidence, the questions and the ways on; the pages before and after; where the card lies; from when on a tap counts | session progress | answers | never takes text focus; never changes the terminal's size |
+| `crates/yebisu/src/device_check/view`, `view_step`, `view_pages`, `view_place`, `view_read`, `view_words` | The card with the current instruction, the running evidence, the questions and the ways on; the pages before and after; where the card lies; from when on a tap counts | session progress | answers | never takes text focus; never changes the terminal's size |
 | `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
 | `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there |
 | `scripts/ios/session-check.py` | Runs the session in the iPad Simulator with an XCUITest, which shows that it works under UIKit and nothing else | a build for the Simulator | a verdict, the record and a picture of each step | dispatch of `ci.yml` with `scope=session`; docs/ci-simulator.md, "Guided device session" |
@@ -369,6 +369,8 @@ On the card:
 - A gesture closes by itself once every claim was seen. When one is wrong the
   card waits: 「もう一度」 repeats the gesture (the failure stays in the record),
   「失敗として記録して次へ」 keeps it and goes on. 「今はできない」 asks for a reason.
+  What was wrong is said in Japanese (`view_words.rs`), with the record's own
+  reason behind it.
 - 「操作したのに反応がない」 is for an act that had no effect. It is judged at once:
   what the hand did counts, and what is missing fails. When the record has
   nothing of the hand either, nothing fails, and the card asks to do it again.

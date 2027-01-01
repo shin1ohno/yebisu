@@ -4,6 +4,7 @@
 use super::{
     runner::Drawn,
     runner_step::{Phase, Run},
+    view_words::{plainly, record_says},
 };
 use std::collections::BTreeSet;
 use yebisu_check::{
@@ -182,6 +183,8 @@ pub(super) const REASONS: [&str; 4] = [
     "やり方がわからない",
     "今日は時間がない",
 ];
+/// What stands before the owner's own answer where that was the failure.
+pub(super) const ANSWERED: &str = "答え：";
 /// The reason of a gesture the app could not arrange.
 pub(super) const BROKEN: &str = "アプリ側の準備ができなかった";
 
@@ -346,7 +349,12 @@ fn reason(gesture: &Gesture, claim: &ClaimResult) -> String {
         .and_then(|saw| choices.into_iter().find(|choice| choice.id == saw));
     match label {
         Some(choice) => format!("{}：答えは「{}」", claim.say, choice.label),
-        None => format!("{}：{}", claim.say, claim.why),
+        None => format!(
+            "{}：{}（{}）",
+            claim.say,
+            plainly(&claim.why),
+            record_says(&claim.why)
+        ),
     }
 }
 
@@ -488,7 +496,7 @@ fn claim_line(
             State::Wrong(if answers.is_empty() {
                 why
             } else {
-                format!("答え：{}", answers.join("、"))
+                format!("{ANSWERED}{}", answers.join("、"))
             })
         }
         Verdict::Fail { why, .. } => State::Wrong(why),

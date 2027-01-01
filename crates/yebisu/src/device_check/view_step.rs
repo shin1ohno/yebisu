@@ -1,7 +1,10 @@
 //! What the card says in a session: the setup of a stage, and a gesture with its
 //! questions, its claims and the ways on.
 use super::*;
-use crate::device_check::view_model::{BROKEN, Claim, Question, REASONS};
+use crate::device_check::{
+    view_model::{ANSWERED, BROKEN, Claim, Question, REASONS},
+    view_words::{plainly, record_says},
+};
 use yebisu_check::session::Unsettled;
 
 fn bullet(mark: impl Into<SharedString>, line: impl IntoElement) -> gpui::Div {
@@ -142,7 +145,7 @@ pub(super) fn step_card(
             }
         })),
         Turn::Failed => Some(muted(
-            "記録して次へ進んでも、あとで「中断」からやり直せます。",
+            "操作や入力を間違えただけなら、「もう一度」を押します。そうでなければ記録して次へ進みます。あとで「中断」からもやり直せます。",
         )),
         Turn::Open | Turn::Settled => None,
     };
@@ -290,7 +293,14 @@ fn claim_line(claim: &Claim) -> AnyElement {
         State::Waiting => ("まだ", color::MUTED, None),
         State::Seen => ("確認できた", color::GREEN, None),
         State::Recorded => ("記録した", color::ACCENT, None),
-        State::Wrong(why) => ("違う", color::RED, Some(why.clone())),
+        // An answer of the owner's is in the owner's words already.
+        State::Wrong(why) if why.starts_with(ANSWERED) => {
+            ("違う", color::RED, Some(vec![why.clone()]))
+        }
+        State::Wrong(why) => {
+            let why = vec![plainly(why).to_owned(), record_says(why)];
+            ("違う", color::RED, Some(why))
+        }
     };
     div()
         .flex()
@@ -309,7 +319,7 @@ fn claim_line(claim: &Claim) -> AnyElement {
                 .min_w_0()
                 .child(claim.say.clone())
                 .children(claim.notes.clone().map(muted))
-                .children(why.map(muted)),
+                .children(why.into_iter().flatten().map(muted)),
         )
         .into_any_element()
 }
