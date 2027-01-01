@@ -54,6 +54,7 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) fn press(press: &Press) -> String {
     match press {
         Press::Choice(key) => key.clone(),
+        Press::Words(key) => format!("{key}_words"),
         Press::Option { ask, option } => format!("{ask}.{option}"),
         Press::Submit => "submit".into(),
         Press::Suggested => "suggested".into(),

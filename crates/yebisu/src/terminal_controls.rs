@@ -302,6 +302,12 @@ impl Smoke {
             window.prevent_default();
             return;
         }
+        if self.deck_keeps_key(event) {
+            self.actions.consumed.insert(event.keystroke.key.clone());
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // The modal (Settings or Hosts, A6) consumes every key before any
         // native edit routing below.
         if self.input_modal() {

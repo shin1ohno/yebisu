@@ -98,6 +98,7 @@ fn a_resting_finger_answers_no_card_that_comes_under_it(cx: &mut TestAppContext)
             assert_eq!(test.held(), 1, "{width} {long}");
             // The thumb was on the terminal when the deck opened.
             test.keys("escape");
+            std::thread::sleep(READ);
             test.finger(Started, at);
             test.open();
             rest(&mut test);
@@ -249,6 +250,7 @@ fn what_began_on_the_deck_ends_there(cx: &mut TestAppContext) {
             assert_eq!(test.read(app), before, "{x} {y}");
         }
         // The next pan is the terminal's.
+        std::thread::sleep(READ);
         test.terminal("");
         test.finger(Started, at);
         test.finger(Moved, down(30.));
@@ -382,4 +384,113 @@ fn keys_go_to_the_terminal_that_was_asked_for(cx: &mut TestAppContext) {
     });
     assert_eq!(focused.as_deref(), Some("t2"));
     assert_eq!(test.wired(), Vec::<String>::new());
+}
+
+/// Two quick taps on Close press nothing below it.
+#[gpui::test]
+fn a_double_tap_on_close_only_closes(cx: &mut TestAppContext) {
+    let app = |this: &Smoke| (this.actions.board_hidden, this.new_space_open());
+    for (width, height) in [(1366., 1024.), (834., 1194.), (375., 700.)] {
+        let mut test = two(cx);
+        test.resize(width, height);
+        let at = test.center("answer-deck-close");
+        let before = test.read(app);
+        test.tap(at);
+        assert!(!test.read(|this| this.answer_deck_open()));
+        test.tap(at);
+        assert_eq!(test.read(app), before, "{width}");
+    }
+}
+
+/// A scroll of the trackpad that began on the deck coasts on into nothing,
+/// and so does a wheel that is being turned.
+#[gpui::test]
+fn a_trackpad_scroll_ends_with_the_deck(cx: &mut TestAppContext) {
+    for key in ["escape", "cmd-j"] {
+        let mut test = two(cx);
+        test.resize(1366., 1024.);
+        test.terminal("\u{1b}[?1049h");
+        test.open();
+        test.pass();
+        let at = test.center("answer-deck-evidence");
+        let scroll = |test: &mut Test<'_>, phase, delta| {
+            test.cx.simulate_event(ScrollEvent {
+                position: at,
+                delta,
+                modifiers: Modifiers::none(),
+                touch_phase: phase,
+                source: ScrollSource::Pointer,
+            });
+            test.cx.run_until_parked();
+        };
+        let pixels = ScrollDelta::Pixels(point(px(0.), px(60.)));
+        let notch = ScrollDelta::Lines(point(0., 3.));
+        scroll(&mut test, Started, pixels);
+        scroll(&mut test, Moved, notch);
+        test.keys(key);
+        test.terminal("");
+        scroll(&mut test, Moved, notch);
+        for phase in [Moved, Moved, Ended] {
+            scroll(&mut test, phase, pixels);
+        }
+        assert_eq!(test.wired(), Vec::<String>::new(), "{key}");
+        // A new one is the terminal's.
+        test.terminal("");
+        scroll(&mut test, Started, pixels);
+        scroll(&mut test, Moved, pixels);
+        assert!(!test.wired().is_empty(), "{key}");
+    }
+}
+
+/// One Escape too many does not stop the agent in the terminal below.
+#[gpui::test]
+fn the_key_after_the_closing_escape_was_meant_for_the_deck(cx: &mut TestAppContext) {
+    let mut test = two(cx);
+    test.terminal("");
+    test.open();
+    test.pass();
+    test.keys("r");
+    for _ in 0..4 {
+        test.keys("escape");
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    test.keys("3");
+    assert!(!test.read(|this| this.answer_deck_open()));
+    assert_eq!(test.wired(), Vec::<String>::new());
+    // Later keys are the terminal's, and so is the first one after another
+    // way to close. The deck can be opened again at once.
+    test.terminal("");
+    test.keys("escape");
+    assert_eq!(test.wired(), ["\u{1b}"]);
+    test.keys("cmd-j");
+    assert!(test.read(|this| this.answer_deck_open()));
+    test.keys("escape cmd-j");
+    assert!(test.read(|this| this.answer_deck_open()), "at once");
+    test.keys("cmd-j");
+    test.terminal("");
+    test.keys("escape");
+    assert_eq!(test.wired(), ["\u{1b}"]);
+}
+
+/// The armed choice goes away by itself just before Escape takes it back:
+/// that is what Escape does then, and the deck stays.
+#[gpui::test]
+fn escape_after_an_armed_choice_went_away_closes_nothing(cx: &mut TestAppContext) {
+    let value = permission(1, "rm -rf build");
+    let mut test = connected(cx, "default", &[(3, value.clone())]);
+    test.open_with(1);
+    test.slowly("1");
+    assert!(test.read(|this| this.shell.deck.deck.armed(Instant::now()).is_some()));
+    let made = recommend(&value, "stop", "low");
+    test.host
+        .doc()
+        .set_named(&crate::ask::recommendation_name(3), made);
+    test.wait("the suggestion", |this| {
+        this.shell.deck.deck.armed(Instant::now()).is_none()
+    });
+    test.keys("escape");
+    assert!(test.read(|this| this.answer_deck_open()));
+    test.pass();
+    test.keys("escape");
+    assert!(!test.read(|this| this.answer_deck_open()));
 }

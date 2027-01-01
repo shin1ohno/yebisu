@@ -26,6 +26,19 @@ impl Deck {
         words.is_some_and(|words| words.values().any(|words| !words.trim().is_empty()))
     }
 
+    /// What the owner's words that wait are for, other than `but`: a choice
+    /// before a question.
+    pub(super) fn waiting_words(&self, but: Option<&Target>) -> Option<Target> {
+        let kept = self.words.get(&self.question_on_screen()?)?;
+        let waiting = kept
+            .iter()
+            .filter(|(target, words)| Some(*target) != but && !words.trim().is_empty());
+        let choice = |target: &&Target| matches!(target, Target::Choice(_));
+        let all = waiting.map(|(target, _)| target).collect::<Vec<_>>();
+        let first = all.iter().copied().find(choice);
+        first.or(all.first().copied()).cloned()
+    }
+
     pub(super) fn put_words(&mut self, target: &Target, words: &str) {
         let Some(question) = self.question_on_screen() else {
             return;

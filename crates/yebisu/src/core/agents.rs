@@ -116,6 +116,24 @@ impl Session {
         blocked.take(MAX).collect()
     }
 
+    /// Spaces that run and that could not be read: this one when its list keeps
+    /// failing, and those of the last discovery that are not `shown`. One that
+    /// is stopped has no agent that waits.
+    pub(crate) fn unread_spaces(&self, shown: &std::collections::BTreeSet<String>) -> usize {
+        let own = usize::from(self.statuses.is_lost());
+        let Ok(lists) = self.sessions.try_lock() else {
+            return own;
+        };
+        let discovery = &lists.discovery;
+        let rows = discovery.rows.iter().flatten();
+        rows.filter(|row| {
+            let known = shown.contains(&row.name) || discovery.unanswered.contains(&row.name);
+            !row.confirmed && !known
+        })
+        .count()
+            + own
+    }
+
     /// The last discovery poll failed.
     pub(crate) fn discovery_failed(&self) -> bool {
         self.sessions

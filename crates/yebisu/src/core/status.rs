@@ -116,6 +116,8 @@ pub(crate) struct StatusMailbox {
     busy: Arc<Mutex<Option<Vec<String>>>>,
     /// The processes and views of the same list, kept and cleared together.
     listing: Arc<Mutex<Listing>>,
+    /// The list keeps failing: what waits in this session is not known.
+    lost: Arc<AtomicBool>,
 }
 
 /// What one list says about its terminals beside their statuses.
@@ -220,8 +222,15 @@ impl StatusMailbox {
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) = Some(busy);
     }
 
+    /// Whether the list keeps failing. It is not before the first one had its
+    /// chance.
+    pub(crate) fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
     /// Forgets the statuses (the list keeps failing); true when there were some.
     pub(crate) fn clear(&self) -> bool {
+        self.lost.store(true, Ordering::Release);
         self.busy
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -236,6 +245,7 @@ impl StatusMailbox {
 
     /// Stores `next`; true when it differs from what was there.
     pub(crate) fn publish(&self, next: Vec<CoreStatus>) -> bool {
+        self.lost.store(false, Ordering::Release);
         let mut slot = self.statuses.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.as_ref() == Some(&next) {
             return false;

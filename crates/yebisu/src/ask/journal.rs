@@ -195,6 +195,13 @@ pub(crate) fn outcome(
         "state": state.word(), "confirmed_digest": confirmed, "noted": noted})
 }
 
+/// A note tells of an answer that the record has no open line for: it never
+/// left, or it came back before. `answer_id` is a mark of the note's own.
+pub(crate) fn unsent(answer_id: &str, host: &str, now_ms: u64) -> Value {
+    json!({"v": 2, "kind": "unsent", "at_ms": now_ms, "answer_id": answer_id, "host": host,
+        "untold": "not_sent"})
+}
+
 /// The owner read the note about it.
 pub(crate) fn told(answer_id: &str, now_ms: u64) -> Value {
     json!({"v": 2, "kind": "told", "at_ms": now_ms, "answer_id": answer_id})
@@ -281,6 +288,9 @@ impl File {
         match line["kind"].as_str() {
             Some("answer") => {
                 self.loaded.own.insert(answer_id.to_owned());
+                self.open.insert(answer_id.to_owned(), line.clone());
+            }
+            Some("unsent") => {
                 self.open.insert(answer_id.to_owned(), line.clone());
             }
             // Delivered is not the end: it can still turn out to have had no

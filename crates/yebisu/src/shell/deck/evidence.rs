@@ -21,7 +21,9 @@ use crate::{
         text_size::TextPoints as _,
     },
 };
-use gpui::{AnyElement, Context, FontWeight, Hsla, SharedString, div, list, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, FontWeight, Hsla, ListState, SharedString, div, list, prelude::*, px, rgb,
+};
 use std::time::Instant;
 
 const CODE_SIZE: f32 = 14.;
@@ -46,7 +48,16 @@ impl Smoke {
         let armed = self.shell.deck.deck.armed(Instant::now());
         let spelled = armed.map_or(0, |armed| armed.rows().len());
         let of = card.as_ref().map(|(key, _)| (key.clone(), spelled > 0));
+        let active = self.shell.deck.deck.draft().active;
+        let before = visit.ask_of.replace(active);
         if visit.rows_of == of {
+            // The next question of a set is read before it is answered.
+            if before != Some(active)
+                && spelled == 0
+                && let Some(card) = item.and_then(Item::card)
+            {
+                show_ask(&visit.rows, card, active);
+            }
             return;
         }
         let back = match (&visit.rows_of, &of) {
@@ -369,6 +380,27 @@ impl Smoke {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// Scrolls `rows` to the question at `place` of a set, unless all of its words
+/// are in sight already.
+fn show_ask(rows: &ListState, card: &Card, place: usize) {
+    let heading = card.evidence.rows.iter().position(
+        |row| matches!(row, Row::Heading(Heading::Ask { number, .. }) if *number == place + 1),
+    );
+    let Some(heading) = heading else {
+        return;
+    };
+    let view = rows.viewport_bounds();
+    let seen = rows
+        .bounds_for_item(heading + 1)
+        .is_some_and(|words| words.top() >= view.top() && words.bottom() <= view.bottom());
+    if !seen {
+        rows.scroll_to(gpui::ListOffset {
+            item_ix: heading,
+            offset_in_item: px(0.),
+        });
     }
 }
 

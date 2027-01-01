@@ -34,8 +34,12 @@ impl Smoke {
         mark: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // A note that nobody read waits for the owner as well.
-        let waiting = self.answer_deck_waiting() + self.shell.deck.deck.record().notes().len();
+        // Notes that nobody read, and answers that did not go out, wait for
+        // the owner as well.
+        let deck = &self.shell.deck.deck;
+        let unsent = self.setup.hosts.iter().map(|host| deck.unsent(host));
+        let notes = deck.record().notes().len();
+        let waiting = self.answer_deck_waiting() + notes + unsent.sum::<usize>();
         let ink = if waiting > 0 {
             color::YELLOW
         } else {

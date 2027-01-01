@@ -310,7 +310,16 @@ impl Deck {
                 let since = self.untaken.get(&key);
                 let soon =
                     since.is_none_or(|since| now.saturating_duration_since(*since) < DELIVERY);
-                soon && self.known.get(&key).is_some_and(here)
+                // The card of an own one stands for it until it is put away.
+                let mut answers = state.snapshot.answers.iter();
+                let own = answers.find(|entry| entry.drawn.id == settled.id);
+                let away = own.is_some_and(|entry| {
+                    self.dismissed.contains_key(&Key::Undelivered {
+                        host: host.to_owned(),
+                        ticket: entry.ticket,
+                    })
+                });
+                soon && !away && self.known.get(&key).is_some_and(here)
             }
             _ => false,
         })

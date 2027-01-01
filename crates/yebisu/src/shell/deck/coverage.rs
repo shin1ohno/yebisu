@@ -28,7 +28,16 @@ impl Smoke {
             for (count, id) in [
                 (deck.deck.unshown(host, now), "answer-deck-host-spaces"),
                 (deck.deck.untaken(host, now), "answer-deck-host-untaken"),
-                (deck.links.unconfirmed(host), "answer-deck-host-unconfirmed"),
+                (
+                    deck.links.unconfirmed(host) + deck.deck.earlier(host),
+                    "answer-deck-host-unconfirmed",
+                ),
+                (deck.deck.unsent(host), "answer-deck-host-unsent"),
+                (deck.deck.put_away(host), "answer-deck-host-put-away"),
+                (
+                    deck.unread.get(host).copied().unwrap_or_default(),
+                    "answer-deck-host-unread",
+                ),
             ] {
                 if count > 0 {
                     let args = [("host", name.as_str().into()), ("count", count.into())];

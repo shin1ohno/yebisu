@@ -34,6 +34,9 @@ pub(crate) const ARMED: Duration = Duration::from_secs(6);
 pub(crate) enum Press {
     /// A choice by its key.
     Choice(String),
+    /// The text field of the choice with this key, with the suggested words
+    /// in it if there are some.
+    Words(String),
     /// An option of an ask, by their places.
     Option { ask: usize, option: usize },
     /// The answers ticked so far.
@@ -158,6 +161,8 @@ enum Means {
     },
     /// Sends the armed choice.
     Confirm(Reply),
+    /// Goes on to this ask of a set: the owner has not been on it.
+    GoOn(usize),
     /// Ticks an option of a set, or takes the tick away.
     Tick {
         ask: usize,
@@ -365,20 +370,25 @@ impl Deck {
 
     /// The second step did not come; true when the button changes back.
     pub(crate) fn expire(&mut self, now: Instant) -> bool {
-        self.armed.is_some() && self.armed(now).is_none() && self.disarm()
+        let over = self.armed.is_some() && self.armed(now).is_none();
+        if over {
+            self.armed = None;
+            self.unarmed = Some(now);
+        }
+        over
     }
 
-    /// Takes the first of two steps back; false when there was none.
-    pub(crate) fn disarm(&mut self) -> bool {
-        self.armed.take().is_some()
+    /// Takes the first of two steps back; false when there was none. One
+    /// that went away by itself just before is what the owner means as well.
+    pub(crate) fn disarm(&mut self, now: Instant) -> bool {
+        let gone = self.unarmed.take();
+        let gone = gone.is_some_and(|at| now.saturating_duration_since(at) < GUARD);
+        self.armed.take().is_some() || gone
     }
 
     /// The options of the next (or previous) ask.
     pub(crate) fn turn_ask(&mut self, forward: bool) {
-        let asks = self
-            .current()
-            .and_then(Item::card)
-            .map_or(0, |card| card.question.asks.len());
+        let asks = self.asks();
         if asks > 1 {
             let step = if forward { 1 } else { asks - 1 };
             self.show_ask((self.draft.active + step) % asks);
@@ -387,7 +397,7 @@ impl Deck {
 
     pub(crate) fn show_ask(&mut self, ask: usize) {
         self.write_for(None);
-        self.draft.active = ask;
+        self.draft.go_to(ask);
         self.page = 0;
     }
 
@@ -426,6 +436,9 @@ impl Deck {
         {
             self.put_words(target, &offered);
         }
+        if let Some(Target::Ask(place)) = target {
+            self.ask_next(Some(place));
+        }
         self.draft.typing = target;
         self.armed = None;
     }
@@ -458,13 +471,21 @@ impl Deck {
             super::Content::Question { card, .. } => card,
             _ => return None,
         };
+        // Words that wait come first: the button names them, and nothing is
+        // sent past them.
+        let active = Target::Ask(self.draft.active);
+        if self.words_of(&active).trim().is_empty()
+            && let Some(waiting) = self.waiting_words(None)
+        {
+            return Some(waiting);
+        }
         let ask = card
             .question
             .asks
             .get(self.draft.active)
             .filter(|ask| card.is_form() && ask.own_words);
         match ask {
-            Some(_) => Some(Target::Ask(self.draft.active)),
+            Some(_) => Some(active),
             None => card.tell().map(|choice| Target::Choice(choice.key.clone())),
         }
     }
@@ -475,7 +496,14 @@ impl Deck {
         numbered(card, self.draft.active)
             .into_iter()
             .find(|numbered| numbered.number == number)
-            .map(|numbered| numbered.press)
+            .map(|numbered| match numbered.press {
+                // A number that wants words on one card must not send
+                // somebody else's on the next: it always opens the field.
+                Press::Choice(key) if card.choice(&key).is_some_and(|choice| choice.text) => {
+                    Press::Words(key)
+                }
+                press => press,
+            })
     }
 
     /// A finger or a key goes down for `press`.
@@ -515,7 +543,7 @@ impl Deck {
         match &down.means {
             Means::Refuse(ignored) => {
                 if *ignored == Ignored::Incomplete {
-                    self.next_ask();
+                    self.ask_next(self.draft.unanswered(self.asks()));
                 }
                 Pressed::Ignored(*ignored)
             }
@@ -544,9 +572,9 @@ impl Deck {
                         } else {
                             rows::spelled(&answer.card, reply)
                         };
-                        // A suggestion that is read before it is sent is
-                        // still what Return means.
-                        if down.press != Press::Suggested
+                        // A suggestion, or the ticks of a set, that are read
+                        // before they are sent are still what Return means.
+                        if !matches!(down.press, Press::Suggested | Press::Submit)
                             && let Some(front) = &mut self.front
                         {
                             front.confirms_only = true;
@@ -563,12 +591,16 @@ impl Deck {
                     }
                 }
             }
+            Means::GoOn(ask) => {
+                self.ask_next(Some(*ask));
+                Pressed::Picked
+            }
             Means::Tick { ask, option, .. } => {
                 let asked = self.asked(*ask).cloned();
                 if let Some(asked) = asked {
                     self.draft.pick(*ask, &asked, *option);
                     if !asked.multi {
-                        self.next_ask();
+                        self.ask_next(self.draft.untouched(self.asks()));
                     }
                 }
                 self.armed = None;
@@ -581,7 +613,7 @@ impl Deck {
                 self.put_words(&Target::Ask(*ask), "");
                 self.draft.typing = None;
                 if !words.is_empty() {
-                    self.next_ask();
+                    self.ask_next(self.draft.untouched(self.asks()));
                 }
                 self.armed = None;
                 Pressed::Picked
@@ -597,13 +629,14 @@ impl Deck {
         self.current()?.card()?.question.asks.get(place)
     }
 
-    /// Goes to the next ask without an answer.
-    fn next_ask(&mut self) {
-        let asks = self
-            .current()
-            .and_then(Item::card)
-            .map_or(0, |card| card.question.asks.len());
-        if self.draft.advance(asks) {
+    fn asks(&self) -> usize {
+        let card = self.current().and_then(Item::card);
+        card.map_or(0, |card| card.question.asks.len())
+    }
+
+    /// The options of `ask` come on the screen, if there is one to go to.
+    fn ask_next(&mut self, ask: Option<usize>) {
+        if ask.is_some_and(|ask| self.draft.go_to(ask)) {
             self.page = 0;
         }
     }
@@ -632,7 +665,7 @@ impl Deck {
     fn said_in_full(&self, press: &Press, reply: &Reply) -> bool {
         match press {
             // The owner's own words, and a button that says what it opens.
-            Press::Text | Press::Confirm => true,
+            Press::Text | Press::Words(_) | Press::Confirm => true,
             Press::Choice(key) if key == RELEASE => true,
             Press::Choice(key) if reply.text.is_none() => {
                 let card = self.current().and_then(Item::card);
@@ -642,12 +675,18 @@ impl Deck {
                     && (!lasting || self.said(&Said::Grants(key.clone())))
             }
             Press::Option { ask, option } => self.said(&Said::Option(*ask, *option)),
-            Press::Submit => self.said(&Said::Ticks),
-            Press::Suggested if self.sends_ticks() => self.said(&Said::Ticks),
+            Press::Submit => self.said_ticks(reply),
+            Press::Suggested if self.sends_ticks() => self.said_ticks(reply),
             Press::Choice(_) | Press::Suggested => {
                 self.said(&Said::Suggestion) && (reply.text.is_none() || self.said(&Said::Words))
             }
         }
+    }
+
+    /// The button says these very ticks: not those of a moment ago.
+    fn said_ticks(&self, reply: &Reply) -> bool {
+        let card = self.current().and_then(Item::card);
+        card.is_some_and(|card| self.said(&Said::Ticks(ticks(card, &reply.answers))))
     }
 
     /// Return sends the ticks of the set on the screen: unless nobody but
@@ -687,11 +726,29 @@ impl Deck {
         let kept = self.has_words();
         let reply = match press {
             Press::Confirm => return nothing,
+            Press::Words(key) => {
+                let target = Target::Choice(key.clone());
+                let known = card.choice(key).is_some_and(|choice| choice.text);
+                return if known {
+                    Means::Write { target }
+                } else {
+                    nothing
+                };
+            }
             Press::Suggested | Press::Submit if kept => {
                 return Means::Refuse(Ignored::TextLeft);
             }
             Press::Submit if !set => return nothing,
             Press::Suggested | Press::Submit if *press == Press::Submit || self.sends_ticks() => {
+                // Return takes what stands there and goes on, once the owner
+                // began to answer: no tick of somebody else goes out on a
+                // question he has not been on.
+                let next = self.draft.unvisited(self.asks());
+                if let Some(next) = next.filter(|_| self.draft.is_begun())
+                    && *press == Press::Suggested
+                {
+                    return Means::GoOn(next);
+                }
                 if !self.draft.complete(card) {
                     return Means::Refuse(Ignored::Incomplete);
                 }
@@ -714,8 +771,10 @@ impl Deck {
                 if asked.is_none_or(|ask| *option >= ask.options.len()) {
                     return nothing;
                 }
-                // Words for this very question would be left behind.
-                if !self.words_of(&Target::Ask(*place)).trim().is_empty() {
+                // Words for this very question would be left behind, and with
+                // an answer that is sent at once any other ones too.
+                let own = self.words_of(&Target::Ask(*place));
+                if !own.trim().is_empty() || (kept && !set) {
                     return Means::Refuse(Ignored::TextLeft);
                 }
                 if set {
@@ -791,6 +850,10 @@ impl Deck {
         };
         let words = self.words_of(&target).to_owned();
         let none = words.trim().is_empty();
+        let sends = !none && !(set && matches!(target, Target::Ask(_)));
+        if sends && self.waiting_words(Some(&target)).is_some() {
+            return Err(Means::Refuse(Ignored::TextLeft));
+        }
         match &target {
             Target::Ask(place) if set => Err(Means::Take {
                 ask: *place,

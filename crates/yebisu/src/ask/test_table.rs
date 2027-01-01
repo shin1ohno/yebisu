@@ -93,8 +93,10 @@ impl Table {
         &mut self,
         rows: impl IntoIterator<Item = (usize, bool, bool)>,
     ) -> bool {
-        let mut parts = BTreeSet::from([Said::Suggestion, Said::Words, Said::Ticks]);
+        let mut parts = BTreeSet::from([Said::Suggestion, Said::Words]);
         if let Some(card) = self.deck.current().and_then(Item::card) {
+            let ticks = ticks(card, &self.deck.draft().answers());
+            parts.insert(Said::Ticks(ticks));
             for choice in &card.choices {
                 parts.insert(Said::Choice(choice.key.clone()));
                 parts.insert(Said::Grants(choice.key.clone()));
@@ -104,7 +106,13 @@ impl Table {
                 parts.extend(options);
             }
         }
-        parts.retain(|part| !self.cut.contains(part));
+        // Whatever the ticks are, when they are cut.
+        let ticks = Said::Ticks(String::new());
+        let cut = |part: &Said| {
+            let any = matches!(part, Said::Ticks(_)) && self.cut.contains(&ticks);
+            any || self.cut.contains(part)
+        };
+        parts.retain(|part| !cut(part));
         let sight = Sight {
             area: self.area,
             parts,

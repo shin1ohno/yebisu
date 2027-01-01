@@ -118,6 +118,7 @@ impl Smoke {
         self.shell.deck.deck.covered(Instant::now());
         if let Some(visit) = &mut self.shell.deck.visit {
             visit.leaving = None;
+            visit.hint_until = None;
             visit.hint = why;
         }
         cx.notify();

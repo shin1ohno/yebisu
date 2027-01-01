@@ -47,6 +47,18 @@ answer-deck-host-reconnect = { $host } waits to be connected again: its question
 answer-deck-host-herdr1 = { $host } shows only Herdr 1: its agents are listed when they wait, without their questions.
 answer-deck-host-none = { $host }: no default session is running, so its questions cannot be read.
 answer-deck-host-spaces = { $host }: { $count } terminals wait in spaces that are not shown here.
+answer-deck-host-unread = { $host }: { $count ->
+    [one] 1 space could not be read just now.
+   *[other] { $count } spaces could not be read just now.
+}
+answer-deck-host-unsent = { $host }: { $count ->
+    [one] 1 of your answers did not reach it. That question waits there.
+   *[other] { $count } of your answers did not reach it. Those questions wait there.
+}
+answer-deck-host-put-away = { $host }: { $count ->
+    [one] 1 answer you put away is not confirmed.
+   *[other] { $count } answers you put away are not confirmed.
+}
 answer-deck-host-untaken = { $host }: { $count } answers of another device are not taken yet.
 answer-deck-host-unconfirmed = { $host }: { $count } answers from before the app was started again are not confirmed.
 answer-deck-host-failed = { $host } could not be read. It is tried again.
@@ -135,6 +147,7 @@ answer-deck-flag-taken-back = You took your answer back. It was not delivered.
 answer-deck-flag-maybe-decided = Its terminal waits no more: this may be decided already.
 answer-deck-flag-old-link = Not sent: the host was connected again in between.
 answer-deck-flag-link-lost = Not sent: the connection was lost.
+answer-deck-flag-left = Not sent: the app left the screen.
 answer-deck-flag-earlier = You answered this before the app was started again. That answer is void; the question still waits.
 answer-deck-flag-read-failed = Not sent: the question could not be read again.
 answer-deck-flag-refused = Not sent: the host refused it.
@@ -152,12 +165,12 @@ answer-deck-part-other = another part
 
 ## Answers that had no effect, or may not have
 
-answer-deck-note-terminal = The terminal had already decided “{ $title }”. Your “{ $choice }” did nothing.
-answer-deck-note-gone-agent = The agent of “{ $title }” was gone. Your “{ $choice }” did nothing.
-answer-deck-note-unused = The agent did not use your “{ $choice }” for “{ $title }”. It may still wait in its terminal.
-answer-deck-note-superseded = Your “{ $choice }” for “{ $title }” had no effect.
-answer-deck-note-not-sent = Your “{ $choice }” for “{ $title }” did not reach the agent: the question no longer waits.
-answer-deck-note-unseen = No receipt was seen for “{ $choice }” for “{ $title }”.
+answer-deck-note-terminal = Your “{ $choice }” did nothing: the terminal had decided already. “{ $title }”
+answer-deck-note-gone-agent = Your “{ $choice }” did nothing: the agent was gone. “{ $title }”
+answer-deck-note-unused = The agent did not use your “{ $choice }” and may still wait in its terminal. “{ $title }”
+answer-deck-note-superseded = Your “{ $choice }” had no effect. “{ $title }”
+answer-deck-note-not-sent = Your “{ $choice }” did not reach the agent; its question no longer waits. “{ $title }”
+answer-deck-note-unseen = No receipt was seen for your “{ $choice }”. “{ $title }”
 answer-deck-note-earlier = An answer you gave on { $host } before the app was started again had no effect.
 answer-deck-note-earlier-unseen = No receipt was seen for an answer you gave on { $host } before the app was started again.
 answer-deck-notes-clear = OK
@@ -220,7 +233,10 @@ answer-deck-again-not-seen = { $count ->
 }
 answer-deck-again-not-said = The answer did not fit its button. Read all of it first.
 answer-deck-incomplete = Answer every question first.
-answer-deck-text-left = This choice takes no text. Send your words, or clear them first.
+answer-deck-too-soon = Too soon. Pause, then press again.
+answer-deck-no-number = No choice here has this number.
+answer-deck-typed-nowhere = What you type goes nowhere. R opens the text field.
+answer-deck-text-left = Words of yours wait here. Reply shows them: send them, or clear them first.
 answer-deck-two-steps = Choose with its number first; ⏎ then confirms.
 answer-deck-not-shown = Not all of it was in sight yet. Go on to its end first.
 answer-deck-composing = Finish the conversion first.
@@ -234,9 +250,13 @@ answer-deck-checking = Reading { $host } again…
 answer-deck-void-changed = This question changed. Nothing was sent.
 answer-deck-void-elsewhere = This was answered without this device. Nothing was sent.
 answer-deck-void-gone = This no longer waits. Nothing was sent.
+answer-deck-void-released = Another device gave this back to its terminal. It waits there.
 answer-deck-void-delivered = Your answer was delivered after all.
 answer-deck-void-written = Your answer stands on the host after all. It waits to be taken.
-answer-deck-void-superseded = Your answer had no effect: it was decided before.
+answer-deck-void-superseded = Your answer had no effect: the terminal had decided already.
+answer-deck-void-gone-agent = Your answer had no effect: the agent was gone.
+answer-deck-void-unused = The agent did not use your answer. It may still wait in its terminal.
+answer-deck-void-no-effect = Your answer had no effect.
 answer-deck-void-taken-back = You took your answer back. The question comes again.
 answer-deck-void-not-sent = Your answer was not delivered. The question comes again.
 answer-deck-void-settled = This answer is settled.

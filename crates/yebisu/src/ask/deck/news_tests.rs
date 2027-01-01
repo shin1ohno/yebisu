@@ -373,3 +373,173 @@ fn an_answer_that_came_back_is_not_delivered() {
     table.step();
     assert_eq!(table.deck.tally().delivered, 0);
 }
+
+fn no_effect(why: &str, own: Option<&str>) -> Value {
+    let mut value = settled(1, "superseded", own);
+    value["why"] = why.into();
+    value
+}
+
+/// Nothing was sent, and the question goes before its card is seen again.
+/// One note, whichever way the answer failed.
+#[test]
+fn an_answer_that_failed_is_told_when_its_card_cannot_be() {
+    type Fail = fn(&mut Table);
+    let ways: [(&str, Fail); 4] = [
+        ("changed while it was held", |table| {
+            table
+                .reading
+                .slot(5, &permission(1, "npm test -- --all"), 2);
+            table.step();
+        }),
+        ("the write met other words", |table| {
+            let ticket = table.send()[0];
+            table.step();
+            table
+                .reading
+                .slot(5, &permission(1, "npm test -- --all"), 2);
+            table.reading.write(ticket, Wrote::Conflict);
+            table.step();
+        }),
+        ("the write met the same words again", |table| {
+            let ticket = table.send()[0];
+            table.step();
+            table.reading.slot(5, &permission(1, "npm test"), 2);
+            table.reading.write(ticket, Wrote::Conflict);
+            table.step();
+        }),
+        ("the app left the screen", |table| table.deck.drop_held()),
+    ];
+    for (way, fail) in ways {
+        for end in [Value::Null, settled(1, "superseded", None)] {
+            let mut table = three();
+            assert_eq!(table.choose("allow"), Pressed::Answered);
+            fail(&mut table);
+            table.step();
+            assert_eq!(notes(&table), [], "{way}: its card tells");
+            table.reading.slot(5, &end, 9);
+            steps(&mut table, 3);
+            let told = notes(&table);
+            assert_eq!(told.len(), 1, "{way}");
+            assert_eq!(
+                (told[0].ending, told[0].title.as_str()),
+                (Ending::Gone, "npm test")
+            );
+        }
+    }
+    // Once its card was on the screen that said it, and nothing else does.
+    let mut table = Table::new(&[(5, permission(1, "npm test"))]);
+    table.choose("allow");
+    table.deck.drop_held();
+    table.step();
+    table.deck.next(table.now);
+    table.step();
+    assert_eq!(flag(&table), Some(Flag::NotSent(NotSent::Left)));
+    table.reading.slot(5, &Value::Null, 9);
+    steps(&mut table, 2);
+    assert_eq!(notes(&table), []);
+}
+
+/// While the host is away no card can tell of the answers that did not go
+/// out: they are counted.
+#[test]
+fn answers_that_did_not_go_out_are_counted_while_their_host_is_away() {
+    let mut table = three();
+    table.choose("allow");
+    table.send();
+    table.step();
+    table.lose();
+    table.step();
+    assert_eq!(
+        (table.deck.unsent(HOST), table.deck.tally().answered),
+        (1, 0)
+    );
+    table.reconnect(2);
+    table.reading.slot(5, &permission(1, "npm test"), 1);
+    table.step();
+    assert_eq!(table.deck.unsent(HOST), 0, "its card tells");
+}
+
+/// An answer of an earlier run, whose host goes again before its slot was
+/// read: nothing of it is being sent.
+#[test]
+fn an_answer_of_an_earlier_run_is_not_on_its_way() {
+    let slot = permission(1, "npm test");
+    let unfinished = crate::ask::journal::Unfinished {
+        answer_id: "e".repeat(32),
+        drawn: Drawn {
+            host: HOST.into(),
+            boot: crate::ask::ledger::Boot {
+                core: "c0ffee".into(),
+                link: 0,
+            },
+            slot: 5,
+            version: 1,
+            id: crate::ask::test_support::id(1),
+            digest: crate::ask::test_support::digest_of(&slot),
+        },
+        choice: "allow".into(),
+        received: false,
+    };
+    let mut table = Table::closed(&[]);
+    table.reading.book.adopt([unfinished]);
+    table.lose();
+    steps(&mut table, 3);
+    assert_eq!((table.deck.earlier(HOST), table.deck.on_the_way()), (1, 0));
+    // It was made void, and its question went before the card was seen.
+    table.reconnect(2);
+    table.reading.slot(5, &slot, 3);
+    let fence = table.reading.book.to_fence(&table.reading.boot);
+    table.reading.book.fenced(fence[0].0);
+    table.sync();
+    table.reading.slot(5, &Value::Null, 5);
+    table.sync();
+    assert_eq!(notes(&table).len(), 1);
+}
+
+/// What a card says that is no longer there is what its slot proves.
+#[test]
+fn a_card_that_ended_says_how() {
+    let mut released = foreign(1, "applied", None);
+    released["choice"] = "release".into();
+    for (end, void) in [
+        (no_effect("gone", None), Void::Gone),
+        (settled(1, "superseded", None), Void::Gone),
+        (no_effect("terminal", None), Void::Elsewhere),
+        (foreign(1, "answered", None), Void::Elsewhere),
+        (foreign(1, "applied", None), Void::Elsewhere),
+        (released, Void::Released),
+    ] {
+        let mut table = three();
+        table.reading.slot(5, &end, 2);
+        table.step();
+        assert_eq!(standing(&table), Some(Standing::Void(void)), "{end}");
+        let listed = table.deck.record().elsewhere().len();
+        let decided = void == Void::Elsewhere && end["state"] != "answered";
+        assert_eq!(listed, usize::from(decided), "{end}");
+    }
+}
+
+/// The owner put the card of his unconfirmed answer away, and the terminal
+/// goes on waiting: it is a notice again, and the answer is counted.
+#[test]
+fn a_terminal_waits_on_behind_an_answer_that_was_put_away() {
+    let mut table = Table::new(&[(5, permission(1, "npm test"))]);
+    table.deck.blocked(HOST, vec![blocked("t1", 1)], sessions());
+    table.step();
+    let ticket = table.written("allow");
+    let mut own = foreign(1, "answered", None);
+    own["answer_id"] = table.reading.answer_id(ticket).into();
+    table.reading.slot(5, &own, 2);
+    table
+        .reading
+        .book
+        .tick(Instant::now() + Duration::from_secs(60));
+    steps(&mut table, 3);
+    assert_eq!(table.deck.waiting(), 1, "its own card stands for it");
+    table.deck.next(table.now);
+    table.look();
+    table.deck.dismiss(table.now);
+    steps(&mut table, 4);
+    assert_eq!((table.deck.waiting(), table.deck.put_away(HOST)), (1, 1));
+}

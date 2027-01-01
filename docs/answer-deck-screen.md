@@ -69,11 +69,15 @@ Common order: marked lines, question in the agent's words, evidence, agent's las
 | Tab / Shift-Tab | next / previous question in a set |
 | X | Cancel on a question set |
 | Right / Left | later / back, without answering |
-| R | reply field. Where it can open none it says why, and keys do nothing until none came for 2 s (Escape ends that) |
+| R | reply field. Where it can open none it says why |
 | Cmd-O | open terminal. No letter does: a word typed by mistake must not lead to one |
 | U or Cmd-Z | undo the held answer |
-| Escape | disarm, else close the field, else close the deck |
+| Escape | disarm, else close the field, else close the deck. Just after an armed choice went away by itself it only says so; for 400 ms after it closed the deck the terminal below gets no key but those with Command, and every further Escape begins that again |
 | Cmd-J | open or close the deck; returns to the same card |
+- A digit of a choice that takes words always opens the field, with the drafted words in it; a tap on that choice and Return send a draft that stands on the card.
+- A digit that came too soon is dropped, and so is every one behind it until none came for 400 ms. The deck says so.
+- Keys where no field is open: after an R that opened none, after a terminal that could not be shown, and after a letter that means nothing here, no key is a press and the deck says so. The first key after a pause of 2 s only ends that, and so does Escape.
+- In a set every tick of a one-answer question, and words of the owner, go to the next question that he has not answered since the card came; ticks of the recommendation, or of an answer that was undone, are no answers of his. Return sends the ticks as long as he changed nothing. Once he did, it takes what stands there and goes on to the questions he was not on, and sends after the last.
 - Cmd-J is unused in the pinned catalogue; Cmd-Shift-A belongs to AnnotateSelection there. Handle it beside `app_palette_key` in terminal_controls.rs with the same `command_priority_masked` check. Touch entries: status-bar chip, sidebar row, rail badge.
 - Treat full-width digits as ASCII. Kana layouts already fall back to US digits in herdr-uikit's keymap, so no Cmd-digit variants.
 - Reply field: new GPUI field of up to 8 wrapped lines on the `palette/field.rs` pattern; candidate bounds and drawing use the same shaped text. Return commits a conversion or adds a line and never sends. Cmd-Return or Send sends, only with nothing marked. A line break that arrives as text never sends. Words stay with the question id: they are sent exactly as typed, never after they were deleted, and only the owner, or the answer that carried them, removes them.
@@ -81,13 +85,13 @@ Common order: marked lines, question in the agent's words, evidence, agent's las
 
 ## 6. Guards
 1. **Frozen front card** (CHANGE: today a changed card is redrawn in place, and a vanished one is replaced). A network event may only make the front card void, never swap it.
-2. **One rule for every press** (replaces capture, the 400 ms and the rest after a recommendation). What a press means and where its button stands is a scene: card, standing, recommendation, question of the set, page of the choices, field open or closed, armed choice, note, place of the decision area. A painted scene that nothing covers is a generation; any change in it begins another one (`ask/deck/stage.rs`). A touch or click counts only if the whole of it was in the present generation and began when that was 400 ms old; so does a key that answers, confirms, dismisses or sends. Close is the one exception. The owner's own ticks begin no generation. A sheet above the deck, a terminal being opened and an app in the background cover it: what is painted then starts no age and counts no row as seen. A long press on a button is a press.
-3. **Touches from beginning to end** (`shell/deck/sequence.rs`). A listener at the app's root, there while the deck is closed too, knows a click that GPUI made of an unclaimed touch: it presses nothing on the deck. What began on the deck, a touch, its pan and coast, a mouse button or a key, reaches nothing below after the deck closed, until it ends.
+2. **One rule for every press** (replaces capture, the 400 ms and the rest after a recommendation). What a press means and where its button stands is a scene: card, standing, recommendation, question of the set, page of the choices, field open or closed, armed choice, note, place of the decision area. A painted scene that nothing covers is a generation; any change in it begins another one (`ask/deck/stage.rs`). A touch or click counts only if the whole of it was in the present generation and began when that was 400 ms old; so does a key that answers, confirms, dismisses or sends. Close is the one exception. The owner's own ticks begin no generation. A sheet above the deck, a terminal being opened and an app that is not active cover it: what is painted then starts no age and counts no row as seen. A long press on a button is a press.
+3. **Touches from beginning to end** (`shell/deck/sequence.rs`). A listener at the app's root, there while the deck is closed too, knows a click that GPUI made of an unclaimed touch: it presses nothing on the deck. What began on the deck, a touch, its pan and coast, a trackpad's or wheel's scroll, a mouse button or a key, reaches nothing below after the deck closed, until it ends; nor does a touch or click that begins within 400 ms after the close.
 4. **Two steps.** The choice arms for 6 s; then Return, or the confirm button, sends it. Needed for an approving answer when: the choice is `danger`; risk is high; hidden characters, `truncated` or unknown fields exist; a flag matches; or lines it is about were never fully painted, unless the card is a long diff or plan and the recommendation names the same choice. Refusals take one step.
 4a. **Nothing is sent that could not be read.** Words that are cut, on another page or not drawn in this generation take the second step, whatever the answer: a suggestion and its own words, a label, the rules of a lasting choice, the ticks on Send. That step spells the answer out in the place of the evidence, and confirms only after all its rows were painted; the 6 s begin when the last one was. Characters that draw nothing are written out and count as not shown. A part with a comma, semicolon or quote stands in quotes.
 5. **Flags**, computed in yebisu: recursive or forced delete, reset, drop; push, publish, deploy, upload; force or history rewrite; pipe to an interpreter, eval, decode; sudo, recursive chmod, `--no-verify`; secret paths; paths outside cwd; edits to agent, hook or CI settings. A recommendation can add a step, never remove one. If over a third of real cards need two steps, narrow this list.
 6. **Late recommendation**: fills its box, clears an armed choice, never changes ticks the owner made, and begins a generation.
-7. **Text left behind**: no press goes past words that wait. A choice that takes none, Return and Send are refused while the question has some.
+7. **Text left behind**: no press goes past words that wait, whatever they are for; Reply opens them, those of the question on the screen first. A choice that takes none, Return and Send are refused while the question has some.
 8. `Drawn` carries host, link, slot, version, id and digest. The digest is recomputed from the parsed card, never copied.
 
 ## 7. Delivery feedback
@@ -97,14 +101,16 @@ Common order: marked lines, question in the agent's words, evidence, agent's las
 - Footer counts held, sending, received, problem. `received` counts as delivered; `applied` may come much later and has no timeout.
 - Open terminal: where the dialog is hidden, write `release` first; otherwise just open it. The deck stays on the screen and keeps every key until the answers of that host are written and that very terminal is shown and focused. When it cannot be shown the deck stays and says so.
 - What is said of answers is what the ledger and the slot prove. The counts are made from the answers of this visit: one that came back is in none of them, and one whose end was not seen is not "without effect". A question is decided elsewhere from `received` on, or when the terminal decided it; the line goes when that is no longer so. An answer of another device that nobody took for 5 s is counted as not seen.
-- A note stays until it was read, over a restart too, and is in the badge. Of an answer of an earlier run it names the host alone: the device keeps no question text.
+- A note stays until it was read, over a restart too, and is in the badge. So are answers that did not reach a host that is away: no card can tell of them. It says first what became of the answer, then which question. Of an answer of an earlier run it names the host alone: the device keeps no question text.
+- A space that could not be read, the shown one included when its list keeps failing, is counted as not seen.
+- An unconfirmed answer that was put away is counted as not seen, and its terminal, when it waits, is a notice again.
 - Dismiss is about what was put away: another question of the same terminal, session or slot is there again.
 - End screen: answered, delivered, decided elsewhere, problems, time, kinds asked 3 or more times. It stays until closed; answer keys are dead; Return only shows new questions.
 
 ## 8. Changed questions and failures
 | Event | Screen |
 |---|---|
-| Front card changed, decided elsewhere or released | text stays, grey, choices gone, confirm row: "This question changed. Nothing was sent." Next (Return or tap, after 400 ms). A new version comes next as its own card |
+| Front card changed, answered elsewhere, given back to its terminal, or ended without an answer | text stays, grey, choices gone, confirm row says which of these, such as "This question changed. Nothing was sent." Next (Return or tap, after 400 ms). A new version comes next as its own card |
 | `Changed` / `Replaced` after sending | next card, "You answered Yes to an earlier version. Nothing was sent", changed parts named (`differences`) |
 | `NotSent` / `Returned` | same question again, with the reason |
 | `NotSent` / `Returned`, and the question is gone before its card was shown | a note |

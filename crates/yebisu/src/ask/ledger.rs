@@ -71,6 +71,8 @@ pub(crate) enum NotSent {
     Busy,
     /// The device could not record the answer, so it was not sent.
     Record,
+    /// The app left the screen and had no time to send it.
+    Left,
     /// It was given before the app was started again: it may have been
     /// written, and it is void now.
     Earlier,

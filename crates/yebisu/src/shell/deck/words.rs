@@ -26,15 +26,16 @@ pub(super) fn count(id: &str, count: usize) -> String {
     i18n::text_with(id, &[("count", count.into())])
 }
 
-/// What an ignored press says; nothing for one that came too soon or for a
-/// card that is no longer there.
+/// What an ignored press says; nothing for a card that is no longer there:
+/// it says itself what it is.
 pub(super) fn ignored(ignored: Ignored) -> Option<String> {
     match ignored {
         Ignored::Incomplete => Some(text("answer-deck-incomplete")),
         Ignored::TextLeft => Some(text("answer-deck-text-left")),
         Ignored::TwoSteps => Some(text("answer-deck-two-steps")),
         Ignored::NotShown => Some(text("answer-deck-not-shown")),
-        Ignored::Stale | Ignored::TooSoon | Ignored::NotLive | Ignored::Nothing => None,
+        Ignored::Stale | Ignored::TooSoon => Some(text("answer-deck-too-soon")),
+        Ignored::NotLive | Ignored::Nothing => None,
     }
 }
 
@@ -154,6 +155,7 @@ pub(super) fn flag(flag: &Flag) -> String {
             NotSent::Refused => "answer-deck-flag-refused",
             NotSent::Busy => "answer-deck-flag-busy",
             NotSent::Record => "answer-deck-flag-record",
+            NotSent::Left => "answer-deck-flag-left",
             NotSent::Earlier => "answer-deck-flag-earlier",
         }),
     }

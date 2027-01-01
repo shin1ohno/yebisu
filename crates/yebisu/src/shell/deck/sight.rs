@@ -105,9 +105,11 @@ impl Smoke {
     }
 
     fn note_deck_paint(&mut self) -> bool {
-        // Nobody sees what is painted under a sheet, or in the place of the
-        // card while a terminal is opened.
-        let covered = self.key_owner() != KeyOwner::AnswerDeck || self.deck_is_leaving();
+        // Nobody sees what is painted under a sheet, also one of the system's,
+        // or in the place of the card while a terminal is opened.
+        let covered = self.key_owner() != KeyOwner::AnswerDeck
+            || self.deck_is_leaving()
+            || self.shell.deck.away;
         let now = Instant::now();
         let deck = &mut self.shell.deck;
         let Some(visit) = &mut deck.visit else {

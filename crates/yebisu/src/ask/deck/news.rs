@@ -6,7 +6,7 @@ use super::{
 };
 use crate::ask::{
     ledger::{DELIVERY, Entry, State},
-    model::{Body, Card, Settled, Why},
+    model::{Body, Card, RELEASE, Settled, Why},
     notice::Place,
 };
 use std::{
@@ -115,6 +115,21 @@ impl Record {
             return None;
         }
         self.notes.remove(0).answer_id
+    }
+
+    /// Notes the record on the device does not have yet: each gets a mark of
+    /// its own from `mark`, and the host it is about is handed back with it.
+    pub(crate) fn unrecorded(
+        &mut self,
+        mut mark: impl FnMut() -> Option<String>,
+    ) -> Vec<(String, String)> {
+        let notes = self.notes.iter_mut();
+        let new = notes.filter(|note| note.answer_id.is_none());
+        let marked = new.filter_map(|note| {
+            note.answer_id = mark();
+            Some((note.host.clone(), note.answer_id.clone()?))
+        });
+        marked.collect()
     }
 
     /// The deck opened.
@@ -244,9 +259,7 @@ impl Deck {
     /// The card waits for another answer, so this one does not count.
     pub(super) fn came_back(&mut self, key: Key, flag: Flag, sent: Option<Sent>) {
         self.flags.insert(key.clone(), flag);
-        if let Some(sent) = sent {
-            self.back.insert(key, sent);
-        }
+        self.back.insert(key, sent);
     }
 
     fn end(&mut self, ended: &mut News, sent: Option<Sent>) {
@@ -281,7 +294,8 @@ impl Deck {
                             parts: differences(card, there),
                             answered: true,
                         };
-                        self.flags.insert(question(&host, there), flag);
+                        let key = question(&host, there);
+                        self.came_back(key, flag, sent.clone());
                     }
                     // An answer of an earlier run: its card is just a card.
                     (Some(_), None) => {}
@@ -335,7 +349,11 @@ impl Deck {
                         untaken.insert(key.clone(), since);
                         (None, false)
                     }
-                    Body::Received(settled) | Body::Applied(settled) => (Some(settled), false),
+                    // One that was given back to its terminal waits there.
+                    Body::Received(settled) | Body::Applied(settled) => {
+                        let decided = settled.choice.as_deref() != Some(RELEASE);
+                        (decided.then_some(settled), false)
+                    }
                     Body::Superseded(settled, Why::Terminal) => (Some(settled), true),
                     _ => (None, false),
                 };
@@ -386,6 +404,30 @@ impl Deck {
         let untaken = self.untaken.iter();
         untaken
             .filter(|((on, _), since)| on == host && old(since))
+            .count()
+    }
+
+    /// Answers for `host` that did not count, and whose cards cannot be shown
+    /// while it is not read.
+    pub(crate) fn unsent(&self, host: &str) -> usize {
+        let back = self.back.keys().filter(|key| key.host() == host);
+        back.filter(|key| !self.items.contains_key(key)).count()
+    }
+
+    /// Answers of an earlier run to `host` in its ledger that nobody knows
+    /// the end of.
+    pub(crate) fn earlier(&self, host: &str) -> usize {
+        let state = self.hosts.get(host);
+        let entries = state.into_iter().flat_map(|host| &host.snapshot.answers);
+        let open = entries.filter(|entry| entry.is_earlier() && entry.state.on_the_way());
+        open.count()
+    }
+
+    /// Answers to `host` that nobody confirmed and whose cards the owner put
+    /// away.
+    pub(crate) fn put_away(&self, host: &str) -> usize {
+        let keys = self.dismissed.keys().filter(|key| key.host() == host);
+        keys.filter(|key| matches!(key, Key::Undelivered { .. }))
             .count()
     }
 

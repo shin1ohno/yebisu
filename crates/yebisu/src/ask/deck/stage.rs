@@ -9,7 +9,7 @@
 //!
 //! What a generation has shown in full is kept with it, so one press never
 //! sends words that were cut, on another page or below the edge.
-use super::{Deck, Drawn, Edges, Item, Key, Note, Standing, Target, press::GUARD};
+use super::{Content, Deck, Drawn, Edges, Item, Key, Note, Standing, Target, press::GUARD};
 use crate::ask::model::{Recommendation, Reply};
 use std::{
     collections::BTreeSet,
@@ -30,8 +30,8 @@ pub(crate) enum Part {
     Suggestion,
     /// The suggestion's own words in its box, as they are sent.
     Words,
-    /// The ticks of a set on the button that sends them.
-    Ticks,
+    /// These ticks of a set on the button that sends them.
+    Ticks(String),
 }
 
 /// What one frame showed.
@@ -50,6 +50,8 @@ pub(crate) struct Sight {
 #[derive(Clone, Debug, PartialEq)]
 struct Scene {
     card: Option<(Key, Option<Drawn>, Standing)>,
+    /// What a card that is no question says: its key names only the place.
+    other: Option<(Content, u64)>,
     made: Option<Arc<Recommendation>>,
     /// The ask whose options are on the screen, and which page of them.
     active: (usize, usize),
@@ -77,6 +79,10 @@ impl Deck {
                 let drawn = front.item.drawn().cloned();
                 (front.item.key.clone(), drawn, front.standing)
             }),
+            other: self
+                .current()
+                .filter(|item| item.drawn().is_none())
+                .map(|item| (item.content.clone(), item.since_ms)),
             made: self.current().and_then(Item::recommendation).cloned(),
             active: (self.draft.active, self.page),
             typing: self.draft.typing.clone(),

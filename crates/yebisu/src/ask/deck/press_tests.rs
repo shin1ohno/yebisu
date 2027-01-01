@@ -414,7 +414,7 @@ fn a_suggested_answer_in_words_is_read_before_it_is_sent() {
         Pressed::Armed(Caution::NotSaid)
     );
     // The reply key offers them as well, to be changed.
-    table.deck.disarm();
+    table.deck.disarm(table.now);
     table.deck.write_for(Some(Target::Ask(0)));
     let typing = table.deck.typing().map(|(_, _, words)| words);
     assert_eq!(typing.as_deref(), Some("MariaDB"));
@@ -700,8 +700,20 @@ fn what_a_button_cuts_is_spelled_out_first() {
     let option = Press::Option { ask: 0, option: 1 };
     let plain = permission(1, "ls");
     for (value, made, part, press, words) in [
-        (&set, &ticked, Said::Ticks, Press::Suggested, "• unit"),
-        (&set, &ticked, Said::Ticks, Press::Submit, "• Postgres"),
+        (
+            &set,
+            &ticked,
+            Said::Ticks(String::new()),
+            Press::Suggested,
+            "• unit",
+        ),
+        (
+            &set,
+            &ticked,
+            Said::Ticks(String::new()),
+            Press::Submit,
+            "• Postgres",
+        ),
         (
             &single,
             &first,
@@ -771,7 +783,7 @@ fn a_lasting_choice_is_confirmed_with_all_its_rules_in_sight() {
             .map_or(0, |armed| armed.rows().len())
     };
     assert_eq!(rows(&table), 0, "its button says it all");
-    table.deck.disarm();
+    table.deck.disarm(table.now);
     table.deck.covered(table.now);
     table.cut = vec![Said::Grants("always".into())];
     table.look();
@@ -845,4 +857,79 @@ fn every_choice_of_a_form_has_a_button() {
     table.press(Press::Option { ask: 0, option: 0 });
     table.look();
     assert_eq!(table.press(Press::Suggested), ignored(Ignored::Incomplete));
+}
+
+/// Ticks that were on the button before are not the ticks that are sent.
+#[test]
+fn a_shorter_label_of_before_says_nothing_of_the_ticks_now() {
+    let mut table = shown(&form(1, 2));
+    table.press(Press::Option { ask: 0, option: 0 });
+    table.look();
+    let tick = |option| Press::Option { ask: 1, option };
+    table.press(tick(0));
+    table.look();
+    assert_eq!(table.press(tick(1)), Pressed::Picked);
+    // No frame with both of them yet, and then one that cuts them.
+    assert_eq!(
+        table.press(Press::Suggested),
+        Pressed::Armed(Caution::NotSaid)
+    );
+    table.deck.disarm(table.now);
+    table.cut = vec![Said::Ticks(String::new())];
+    table.look();
+    assert_eq!(
+        table.press(Press::Suggested),
+        Pressed::Armed(Caution::NotSaid)
+    );
+}
+
+/// No press goes past words that wait, whatever they are for, and the reply
+/// key shows them.
+#[test]
+fn words_for_another_target_wait_too() {
+    let with_tell = |value: &Value| {
+        with_card(value, |card| {
+            let tell = json!({"key": "tell", "n": null, "label": "No, and say what to do instead",
+                "then": "goes_on", "style": "default", "grants": [], "text": "required"});
+            if let Some(all) = card["choices"].as_array_mut() {
+                all.insert(2, tell);
+            }
+        })
+    };
+    let left = ignored(Ignored::TextLeft);
+    let mut table = shown(&with_tell(&form(1, 1)));
+    table.write(tell(), "neither yet");
+    table.look();
+    assert_eq!(table.press(Press::Option { ask: 0, option: 0 }), left);
+    assert_eq!(table.deck.reply_target(), Some(tell()));
+    // And the other way round.
+    table.write(tell(), "");
+    table.write(Target::Ask(0), "MariaDB");
+    table.deck.write_for(Some(tell()));
+    table.look();
+    assert_eq!(table.press_with(Press::Text, "ask me later"), left);
+    // In a set they stop what sends it, and can be found again.
+    let mut table = shown(&with_tell(&form(1, 2)));
+    table.write(tell(), "ask me tomorrow");
+    table.look();
+    for ask in 0..2 {
+        assert_eq!(
+            table.press(Press::Option { ask, option: 0 }),
+            Pressed::Picked
+        );
+        table.look();
+    }
+    assert_eq!(table.press(Press::Suggested), left);
+    assert_eq!(table.deck.reply_target(), Some(tell()));
+    table.write(Target::Ask(1), "both");
+    table.deck.show_ask(1);
+    assert_eq!(
+        table.deck.reply_target(),
+        Some(Target::Ask(1)),
+        "here first"
+    );
+    table.write(Target::Ask(1), "");
+    table.write(tell(), "");
+    table.look();
+    assert_eq!(table.press(Press::Suggested), Pressed::Answered);
 }

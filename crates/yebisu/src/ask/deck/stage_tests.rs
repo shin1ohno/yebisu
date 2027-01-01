@@ -81,3 +81,25 @@ fn every_change_begins_a_generation() {
         );
     }
 }
+
+/// A card that is no question has a key that names only its place. Another
+/// question there is not the one the finger went down on.
+#[test]
+fn another_unreadable_question_is_another_generation() {
+    let odd = |number: u64| {
+        let mut value = permission(number, "ls");
+        value["v"] = 9.into();
+        value
+    };
+    let mut table = Table::new(&[(4, odd(1))]);
+    let before = table.deck.ready(table.now);
+    assert!(before.is_some());
+    table.reading.slot(4, &odd(2), 2);
+    table.sync();
+    assert_eq!(table.deck.ready(table.now), None);
+    table.deck.dismiss(table.now);
+    assert_eq!(table.deck.waiting(), 1);
+    table.look();
+    let after = table.deck.ready(table.now);
+    assert!(after.is_some() && after != before);
+}

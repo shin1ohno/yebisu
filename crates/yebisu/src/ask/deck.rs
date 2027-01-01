@@ -23,8 +23,8 @@ pub(crate) use stage::{Part as Said, Sight};
 
 use super::{
     book::Snapshot,
-    ledger::{Drawn, NotSent, State},
-    model::{Card, Settled},
+    ledger::{Drawn, Entry, NotSent, State},
+    model::{Body, Card, RELEASE, Settled, Why},
     notice::{Blocked, Place},
 };
 use crate::core::agents::HostAgents;
@@ -45,8 +45,10 @@ pub(crate) const HOLD: Duration = Duration::from_secs(2);
 pub(crate) enum Void {
     /// The question says something else now; that is a card of its own.
     Changed,
-    /// It was decided at the terminal or by another device.
+    /// It was decided at the terminal, or another device answered it.
     Elsewhere,
+    /// Another device gave it back to its terminal, where it waits.
+    Released,
     /// It no longer waits.
     Gone,
     /// The unconfirmed answer the card was about is this now.
@@ -125,6 +127,15 @@ struct Sent {
     label: String,
 }
 
+impl From<&Answer> for Sent {
+    fn from(answer: &Answer) -> Self {
+        Self {
+            card: answer.card.clone(),
+            label: answer.label.clone(),
+        }
+    }
+}
+
 /// An answer that can still be undone.
 #[derive(Clone, Debug)]
 struct Held {
@@ -184,14 +195,6 @@ impl Host {
             .collect::<BTreeSet<_>>();
         places.len() == 1
     }
-
-    fn settled(&self, id: &str) -> Option<&Settled> {
-        self.snapshot
-            .slots
-            .values()
-            .filter_map(|slot| slot.settled())
-            .find(|settled| settled.id == id)
-    }
 }
 
 /// What a frame of the deck is drawn from.
@@ -235,8 +238,8 @@ pub(crate) struct Deck {
     /// The answers of this visit that are in a ledger.
     given: BTreeMap<u64, news::Given>,
     /// The cards of answers that did not count, until they are on the
-    /// screen again.
-    back: BTreeMap<Key, Sent>,
+    /// screen again, with what they showed if this run gave the answer.
+    back: BTreeMap<Key, Option<Sent>>,
     /// Since when a question stands answered by another device, by host and
     /// id, while nobody takes that answer.
     untaken: BTreeMap<(String, String), Instant>,
@@ -251,6 +254,8 @@ pub(crate) struct Deck {
     record: news::Record,
     draft: Draft,
     armed: Option<press::Armed>,
+    /// When an armed choice went away by itself.
+    unarmed: Option<Instant>,
     /// Which page of the choices is shown when they do not fit.
     page: usize,
     stage: Option<stage::Stage>,
@@ -406,7 +411,10 @@ impl Deck {
             .sent
             .keys()
             .filter(|ticket| entries().all(|entry| entry.ticket != **ticket));
-        entries().filter(|entry| entry.state.on_the_way()).count() + queued.count()
+        // What became of one of an earlier run is not known, and nothing of
+        // it is on its way (`earlier`).
+        let sending = |entry: &&Entry| entry.state.on_the_way() && !entry.is_earlier();
+        entries().filter(sending).count() + queued.count()
     }
 
     /// Builds the cards again from the last readings. Returns the answers
@@ -436,7 +444,7 @@ impl Deck {
             .map(|item| (item.key.clone(), item))
             .collect::<BTreeMap<_, _>>();
         let before = std::mem::replace(&mut self.items, items);
-        self.follow();
+        self.follow(now);
         for (key, item) in &mut self.items {
             item.flag = self.flags.get(key).cloned();
         }
@@ -506,7 +514,7 @@ impl Deck {
     /// What the last reading means for the card on the screen: the same
     /// words at another version or on another connection are the same card,
     /// and everything else takes the buttons away.
-    fn follow(&mut self) {
+    fn follow(&mut self, now: Instant) {
         let Some(front) = &mut self.front else {
             return;
         };
@@ -522,7 +530,9 @@ impl Deck {
                 return;
             }
             front.standing = standing;
-            self.armed = None;
+            if self.armed.take().is_some() {
+                self.unarmed = Some(now);
+            }
             if standing == Standing::Void(Void::Changed)
                 && let Some(old) = front.item.card()
                 && let Some(new) = host.and_then(|host| host.open(&old.id))
@@ -537,10 +547,12 @@ impl Deck {
         };
         if front.standing != Standing::Live || front.item.drawn() != item.drawn() {
             front.standing = Standing::Live;
-            self.armed = None;
+            if self.armed.take().is_some() {
+                self.unarmed = Some(now);
+            }
         }
-        if front.item.recommendation() != item.recommendation() {
-            self.armed = None;
+        if front.item.recommendation() != item.recommendation() && self.armed.take().is_some() {
+            self.unarmed = Some(now);
         }
         if front.item != *item {
             front.item = item.clone();
@@ -566,13 +578,14 @@ impl Deck {
             !read
         });
         for answer in dropped {
-            self.changed(&answer.drawn, &answer.card, &answer.label);
+            self.changed(&answer);
         }
     }
 
     /// Nothing was sent for `card`: its question says something else, or is
     /// gone.
-    fn changed(&mut self, drawn: &Drawn, card: &Card, label: &str) {
+    fn changed(&mut self, answer: &Answer) {
+        let (drawn, card, label) = (&answer.drawn, &answer.card, &answer.label);
         match self
             .hosts
             .get(&drawn.host)
@@ -584,7 +597,7 @@ impl Deck {
                     answered: true,
                 };
                 let key = question(&drawn.host, there);
-                self.flags.insert(key, flag);
+                self.came_back(key, flag, Some(answer.into()));
             }
             None => self
                 .record
@@ -612,6 +625,8 @@ impl Deck {
     pub(crate) fn drop_held(&mut self) {
         let front = self.front.as_ref().map(|front| front.item.key.clone());
         for held in std::mem::take(&mut self.held).into_iter().rev() {
+            let (key, sent) = (held.key.clone(), Sent::from(&held.answer));
+            self.came_back(key, Flag::NotSent(NotSent::Left), Some(sent));
             let item = self.bring_back(held);
             self.order.add(&item, true, front.as_ref());
         }
@@ -656,11 +671,7 @@ impl Deck {
 
     /// The answer `ticket` is in the ledger.
     pub(crate) fn queued(&mut self, ticket: u64, answer: &Answer) {
-        let sent = Sent {
-            card: answer.card.clone(),
-            label: answer.label.clone(),
-        };
-        self.sent.insert(ticket, sent);
+        self.sent.insert(ticket, answer.into());
         self.given.insert(ticket, news::Given::default());
     }
 
@@ -669,10 +680,7 @@ impl Deck {
         self.came_back(
             question(&answer.drawn.host, &answer.card),
             Flag::NotSent(reason),
-            Some(Sent {
-                card: answer.card.clone(),
-                label: answer.label.clone(),
-            }),
+            Some(answer.into()),
         );
     }
 
@@ -700,8 +708,9 @@ impl Deck {
         // its card was there again: no card will tell.
         let gone = self.back.extract_if(.., |key, _| !kept(key));
         for (key, sent) in gone.collect::<Vec<_>>() {
-            self.record
-                .note(Ending::Gone, key.host(), Some(&sent.card), &sent.label);
+            let card = sent.as_ref().map(|sent| sent.card.as_ref());
+            let label = sent.as_ref().map_or("", |sent| sent.label.as_str());
+            self.record.note(Ending::Gone, key.host(), card, label);
         }
         self.flags.retain(|key, _| kept(key));
         self.viewed.retain(|key, _| kept(key));
@@ -902,9 +911,29 @@ fn void(key: &Key, host: Option<&Host>, ended: &BTreeMap<u64, State>) -> Void {
         }
         Key::Unreadable { .. } | Key::Notice { .. } => return Void::Gone,
     };
-    match host {
-        Some(host) if host.open(id).is_some() => Void::Changed,
-        Some(host) if host.settled(id).is_some() => Void::Elsewhere,
+    let Some(host) = host else {
+        return Void::Gone;
+    };
+    if host.open(id).is_some() {
+        return Void::Changed;
+    }
+    // Only an answer, or the terminal, decides a question. One that ended
+    // otherwise just waits no more.
+    let mut slots = host.snapshot.slots.values();
+    let released = |settled: &Settled| settled.choice.as_deref() == Some(RELEASE);
+    match slots
+        .find(|slot| slot.id() == Some(id))
+        .map(|slot| &slot.body)
+    {
+        Some(Body::Received(settled) | Body::Applied(settled)) if released(settled) => {
+            Void::Released
+        }
+        Some(
+            Body::Answered(_)
+            | Body::Received(_)
+            | Body::Applied(_)
+            | Body::Superseded(_, Why::Terminal),
+        ) => Void::Elsewhere,
         _ => Void::Gone,
     }
 }

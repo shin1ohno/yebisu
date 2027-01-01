@@ -15,7 +15,7 @@ use crate::{
             press::{Numbered, Press, numbered, recommended, ticks},
         },
         ledger::State,
-        model::{Card, Choice, Reply, Style, Then, Warning},
+        model::{Card, Choice, Reply, Style, Then, Warning, Why},
     },
     qa_ax::ids,
     shell::{
@@ -240,9 +240,13 @@ impl Smoke {
                 let why = words::text(match void {
                     Void::Changed => "answer-deck-void-changed",
                     Void::Elsewhere => "answer-deck-void-elsewhere",
+                    Void::Released => "answer-deck-void-released",
                     Void::Gone => "answer-deck-void-gone",
                     Void::Answer(State::Received | State::Applied) => "answer-deck-void-delivered",
-                    Void::Answer(State::Superseded(_)) => "answer-deck-void-superseded",
+                    Void::Answer(State::Superseded(Why::Terminal)) => "answer-deck-void-superseded",
+                    Void::Answer(State::Superseded(Why::Gone)) => "answer-deck-void-gone-agent",
+                    Void::Answer(State::Superseded(Why::Unused)) => "answer-deck-void-unused",
+                    Void::Answer(State::Superseded(Why::Unsaid)) => "answer-deck-void-no-effect",
                     Void::Answer(State::Sent) => "answer-deck-void-written",
                     Void::Answer(State::TakenBack) => "answer-deck-void-taken-back",
                     Void::Answer(State::NotSent(_) | State::Changed | State::Returned) => {
@@ -313,7 +317,8 @@ impl Smoke {
             let look = if ready { Look::Main } else { Look::Quiet };
             let answers = ticks(card, &deck.draft().answers());
             let label = words::with("answer-deck-submit", "answers", &answers);
-            let said = ready.then(|| self.deck_said(Said::Ticks, &label, LABEL_LINES, cx));
+            let said = ready
+                .then(|| self.deck_said(Said::Ticks(answers.clone()), &label, LABEL_LINES, cx));
             return row
                 .child(
                     button_as(

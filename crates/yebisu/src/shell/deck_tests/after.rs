@@ -247,3 +247,135 @@ fn an_answer_of_another_device_that_nobody_takes_is_no_end(cx: &mut TestAppConte
     });
     assert!(test.gap("not taken yet"));
 }
+
+impl Test<'_> {
+    fn discovered(&mut self, rows: &[Value]) {
+        let agents = json!({"agents": {"helper": true, "watch": true, "codex": false,
+            "waiting": [], "silent": [], "more": 0}});
+        let rows = rows.iter().chain([&agents]);
+        let output = rows.map(|row| format!("{row}\n")).collect::<String>();
+        self.view.update(self.cx, |this, _| {
+            let core = this.terminal.core.as_ref();
+            core.unwrap_or_else(|| panic!("core"))
+                .publish_discovery(None, HOST, output.as_bytes())
+                .unwrap_or_else(|e| panic!("{e}"));
+        });
+    }
+}
+
+/// An answer that never left, or that came back, and then its question went.
+#[gpui::test]
+fn a_note_of_an_answer_that_did_not_arrive_outlives_the_app(cx: &mut TestAppContext) {
+    for written in [false, true] {
+        let root = folder(if written { "came-back" } else { "never-left" });
+        let host = host_with(&[(3, permission(1, "npm test"))]);
+        let mut test = recorded(cx, &host, &root);
+        test.open_with(1);
+        test.keys("1");
+        if written {
+            test.sent(1);
+            test.keys("escape");
+            test.slot(3, permission(1, "npm test"));
+            test.wait("the card", |this| this.answer_deck_waiting() == 1);
+        }
+        test.slot(3, Value::Null);
+        let noted = |this: &Smoke| this.shell.deck.deck.record().notes().len() == 1;
+        test.wait("the note", noted);
+        killed(test);
+        let mut test = recorded(cx, &host, &root);
+        test.wait("the note of before", noted);
+        assert!(test.notes()[0].contains("pro-dev"), "{written}");
+        test.open();
+        test.pass();
+        test.click("answer-deck-notes-clear");
+        killed(test);
+        let mut test = recorded(cx, &host, &root);
+        test.wait("the reading", |this| {
+            !this.deck_gaps().iter().any(|gap| gap.contains("Reading"))
+        });
+        assert_eq!(test.notes(), Vec::<String>::new(), "it was read");
+        killed(test);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// The link was dead already when the owner answered.
+#[gpui::test]
+fn answers_to_a_host_that_is_away_are_not_gone_without_a_word(cx: &mut TestAppContext) {
+    let slots = [(3, permission(1, "npm test")), (4, permission(2, "make"))];
+    let mut test = connected(cx, "default", &slots);
+    test.open_with(2);
+    test.slowly("1");
+    test.keys("1");
+    test.drop_link();
+    test.wait("their end", |this| {
+        let deck = &this.shell.deck.deck;
+        deck.held() == 0 && deck.tally().answered == 0
+    });
+    assert_eq!(test.written(), Vec::<Value>::new());
+    assert!(test.gap("2 of your answers did not reach it"));
+    test.keys("escape");
+    test.pass();
+    assert!(
+        test.drawn("answer-deck-badge"),
+        "the closed deck tells of it"
+    );
+    test.connect_again();
+    test.wait("the cards", |this| this.answer_deck_waiting() == 2);
+    assert!(!test.gap("did not reach it"));
+}
+
+/// The app starts on another space and the host's questions cannot be read.
+#[gpui::test]
+fn an_answer_of_an_earlier_run_is_told_until_it_is_settled(cx: &mut TestAppContext) {
+    let root = folder("unread");
+    let host = host_with(&[(3, permission(1, "npm test"))]);
+    let mut test = recorded(cx, &host, &root);
+    test.open_with(1);
+    test.keys("1");
+    test.sent(1);
+    killed(test);
+    let journal = Journal::start(Some(root.clone()));
+    let mut test = start(cx, "space-1", host, |this| {
+        this.shell.deck.journal = Some(journal);
+        this.shell.deck.links.dial = Some(std::sync::Arc::new(|_: &str| {
+            Err(crate::Error::Ssh("timed out".into()))
+        }));
+    });
+    test.open();
+    test.wait("the failure", |this| {
+        let gaps = this.deck_gaps();
+        gaps.iter().any(|gap| gap.contains("could not be read"))
+    });
+    assert!(test.gap("not confirmed"));
+    assert_eq!(test.read(|this| this.shell.deck.deck.on_the_way()), 0);
+    killed(test);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A space whose server did not answer in time may hold an agent that waits.
+#[gpui::test]
+fn a_space_that_was_not_read_is_counted(cx: &mut TestAppContext) {
+    let mut test = connected(cx, "default", &[]);
+    test.discovered(&[
+        json!(["default", ["c0ffee", [], 1]]),
+        json!(["space-1", "unknown"]),
+    ]);
+    test.open();
+    test.wait("the gap", |this| {
+        let gaps = this.deck_gaps();
+        gaps.iter()
+            .any(|gap| gap.contains("1 space could not be read"))
+    });
+    // The list of the shown session keeps failing as well.
+    let mailbox = test.read(|this| {
+        let core = this.terminal.core.as_ref();
+        core.unwrap_or_else(|| panic!("core")).statuses_mailbox()
+    });
+    mailbox.clear();
+    test.wait("both", |this| {
+        let gaps = this.deck_gaps();
+        gaps.iter()
+            .any(|gap| gap.contains("2 spaces could not be read"))
+    });
+}

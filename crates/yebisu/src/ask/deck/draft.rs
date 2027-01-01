@@ -5,6 +5,7 @@ use crate::ask::{
     deck::press::recommended,
     model::{Ask, Card, Given},
 };
+use std::collections::BTreeSet;
 
 /// What the owner's words go to.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,6 +25,12 @@ pub(crate) struct Draft {
     picks: Vec<Given>,
     /// The owner changed them: no later recommendation does.
     touched: bool,
+    /// The asks the owner answered since the card came on the screen. Ticks
+    /// of the recommendation, or of an answer that came back, are not his
+    /// answers of now: the deck still goes to those asks.
+    own: BTreeSet<usize>,
+    /// The asks whose options were on the screen.
+    been: BTreeSet<usize>,
 }
 
 impl Draft {
@@ -97,6 +104,7 @@ impl Draft {
 
     fn ask(&mut self, place: usize) -> &mut Given {
         self.touched = true;
+        self.own.insert(place);
         if self.picks.len() <= place {
             self.picks.resize_with(place + 1, Given::default);
         }
@@ -129,12 +137,36 @@ impl Draft {
         }
     }
 
-    /// Goes to the next ask without an answer, from the active one on; true
-    /// when that is another one.
-    pub(super) fn advance(&mut self, asks: usize) -> bool {
-        let next = (0..asks)
-            .map(|step| (self.active + step) % asks)
-            .find(|ask| !self.answered(*ask));
-        next.is_some_and(|next| std::mem::replace(&mut self.active, next) != next)
+    /// Shows the options of `ask`; true when that is another one.
+    pub(super) fn go_to(&mut self, ask: usize) -> bool {
+        let before = std::mem::replace(&mut self.active, ask);
+        self.been.extend([before, ask]);
+        before != ask
+    }
+
+    /// The owner began to answer since the card came.
+    pub(super) fn is_begun(&self) -> bool {
+        !self.own.is_empty()
+    }
+
+    /// The next of `asks` asks, from the active one on and around the end.
+    fn next(&self, asks: usize, wanted: impl Fn(&usize) -> bool) -> Option<usize> {
+        let mut order = (0..asks).map(|step| (self.active + step) % asks);
+        order.find(wanted)
+    }
+
+    /// The one the owner did not answer himself.
+    pub(super) fn untouched(&self, asks: usize) -> Option<usize> {
+        self.next(asks, |ask| !self.own.contains(ask))
+    }
+
+    /// The one without any answer.
+    pub(super) fn unanswered(&self, asks: usize) -> Option<usize> {
+        self.next(asks, |ask| !self.answered(*ask))
+    }
+
+    /// The one that was not on the screen yet.
+    pub(super) fn unvisited(&self, asks: usize) -> Option<usize> {
+        self.next(asks, |ask| *ask != self.active && !self.been.contains(ask))
     }
 }
