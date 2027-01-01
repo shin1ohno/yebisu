@@ -21,6 +21,10 @@
     "m19-rejection-is-only-a-state",
     "m19-herdr2-refusal-is-dropped"
    ],
+   "review": {
+    "agree": true,
+    "note": "The quote asks for the error of a rejected move and the owner's answer for no tap. The peer answers the real request with an API error, and the exact text is read from the drawn panel before any further touch, again after one more frame, and it is gone after the next tap. Each break names this item. Herdr 2 asks no host before it moves, so its row uses a refused pane close: more than the item asks, and the same way to the screen. With a Japanese composition open when the tab was tapped I saw the same reason and nothing sent."
+   },
    "break_result": {
     "killed": true
    }
@@ -46,6 +50,10 @@
     "m19-size-request-hides-the-version",
     "m19-herdr2-row-says-not-connected"
    ],
+   "review": {
+    "agree": true,
+    "note": "The row is read with its exact words, the panel with the exact reason, on both ways to the host. The record had Herdr 1 only. On Herdr 2 the claim was false: after the first tap the reason was `input queue is full` and the hidden row said `Not connected`. Repaired, and the second test reads the same claim there. The step lets the mismatch arrive after a trip to the background; the test lets it arrive while the host is hidden. Both end in the link's stop reason, which is what is drawn when the host is shown."
+   },
    "break_result": {
     "killed": true
    }
@@ -63,6 +71,10 @@
     "m19-reason-waits-for-a-tap",
     "m01-closes-silently"
    ],
+   "review": {
+    "agree": true,
+    "note": "The text is read from the element that draws it, in the frames after the change and without a touch. With the text only behind the mark (m19-reason-waits-for-a-tap) and with a card that closes without a word (m01-closes-silently) the message names this item. The text is there when host a is shown again and never on host b, as the reviewed plan reads the sentence."
+   },
    "break_result": {
     "killed": true
    }
@@ -80,6 +92,10 @@
     "m19-reason-waits-for-a-tap",
     "m01-closes-silently"
    ],
+   "review": {
+    "agree": true,
+    "note": "The text is read from the element that draws it, in the frames after the change and without a touch. With the text only behind the mark (m19-reason-waits-for-a-tap) and with a card that closes without a word (m01-closes-silently) the message names this item. On Herdr 1 it is read after the host's answer, on Herdr 2 at once."
+   },
    "break_result": {
     "killed": true
    }
@@ -97,6 +113,10 @@
     "m19-reason-waits-for-a-tap",
     "m01-closes-silently"
    ],
+   "review": {
+    "agree": true,
+    "note": "The text is read from the element that draws it, in the frames after the change and without a touch. With the text only behind the mark (m19-reason-waits-for-a-tap) and with a card that closes without a word (m01-closes-silently) the message names this item. The other pane is chosen in the ... menu, as the step says."
+   },
    "break_result": {
     "killed": true
    }
@@ -115,6 +135,10 @@
     "m01-closes-silently",
     "m19-output-wipes-the-reason"
    ],
+   "review": {
+    "agree": true,
+    "note": "The text is read from the element that draws it, in the frames after the change and without a touch. With the text only behind the mark (m19-reason-waits-for-a-tap) and with a card that closes without a word (m01-closes-silently) the message names this item. The second line of output does not wipe it; m19-output-wipes-the-reason makes all three rows fail."
+   },
    "break_result": {
     "killed": true
    }
@@ -132,6 +156,10 @@
     "m19-reason-waits-for-a-tap",
     "m01-closes-silently"
    ],
+   "review": {
+    "agree": true,
+    "note": "The text is read from the element that draws it, in the frames after the change and without a touch. With the text only behind the mark (m19-reason-waits-for-a-tap) and with a card that closes without a word (m01-closes-silently) the message names this item. Find is open while it is read. What is typed into Find did not end the text; that is repaired and has a test of its own."
+   },
    "break_result": {
     "killed": true
    }
@@ -149,6 +177,10 @@
     "m19-reason-waits-for-a-tap",
     "m01-closes-silently"
    ],
+   "review": {
+    "agree": true,
+    "note": "The text is read from the element that draws it, in the frames after the change and without a touch. With the text only behind the mark (m19-reason-waits-for-a-tap) and with a card that closes without a word (m01-closes-silently) the message names this item. Under the sheet only the stored text is read, because the sheet covers the line; the drawn one is read once the sheet is closed."
+   },
    "break_result": {
     "killed": true
    }
@@ -166,6 +198,10 @@
     "m19-reason-waits-for-a-tap",
     "m01-closes-silently"
    ],
+   "review": {
+    "agree": true,
+    "note": "The text is read from the element that draws it, in the frames after the change and without a touch. With the text only behind the mark (m19-reason-waits-for-a-tap) and with a card that closes without a word (m01-closes-silently) the message names this item. The popup is open while it is read."
+   },
    "break_result": {
     "killed": true
    }
@@ -184,6 +220,10 @@
     "m01-front-closes-silently",
     "m01-return-hides-the-text"
    ],
+   "review": {
+    "agree": true,
+    "note": "Read after the return on the kept link, on a link dialed again and after a dial that failed first. Without the text at the front change or without its way over the new link the message names this item for the returns it breaks. While no link is up the line says why not, which m01-text-hides-a-failed-dial proves."
+   },
    "break_result": {
     "killed": true
    }
@@ -201,6 +241,10 @@
     "m19-reason-waits-for-a-tap",
     "m01-closes-silently"
    ],
+   "review": {
+    "agree": true,
+    "note": "The text is read from the element that draws it, in the frames after the change and without a touch. With the text only behind the mark (m19-reason-waits-for-a-tap) and with a card that closes without a word (m01-closes-silently) the message names this item. It is read before the next link is up, as the plan says, and the new link does not name the old card."
+   },
    "break_result": {
     "killed": true
    }
@@ -218,6 +262,10 @@
     "m19-reason-waits-for-a-tap",
     "m01-closes-silently"
    ],
+   "review": {
+    "agree": true,
+    "note": "The text is read from the element that draws it, in the frames after the change and without a touch. With the text only behind the mark (m19-reason-waits-for-a-tap) and with a card that closes without a word (m01-closes-silently) the message names this item. Both directions, with and without the host's answer to the new size. That a real turn reaches yebisu as a new size is dc-p3/5.10."
+   },
    "break_result": {
     "killed": true
    }
@@ -236,6 +284,10 @@
     "m19-output-wipes-the-reason",
     "m05-second-paste-is-silent"
    ],
+   "review": {
+    "agree": true,
+    "note": "Busy is reported for Paste and for Paste image on both Herdrs, drawn without a tap and still after the host's next update; the clipboard is read once and only the first paste arrives. The plan wanted the text gone when the first paste is through. The test now asks that it stays until the next act. I agree: it says why there is no second paste, and a text that goes with the first one could be too short to read. Each of the three breaks names this item."
+   },
    "break_result": {
     "killed": true
    }
@@ -253,6 +305,10 @@
     "m19-known-key-is-not-named",
     "m19-key-trusted-just-now-is-called-known"
    ],
+   "review": {
+    "agree": true,
+    "note": "The words are read where they are drawn, above the sign-in step, and are absent before the Scan, before and right after Trust, and for a new and a changed key. Pins, route and alias are checked by the app's own code over files; only the key a host offers is given."
+   },
    "break_result": {
     "killed": true
    }
@@ -269,6 +325,10 @@
    "breaks": [
     "m19-known-key-without-its-fingerprint"
    ],
+   "review": {
+    "agree": true,
+    "note": "The drawn fingerprint is compared with the one Trust showed for the first address and with the one computed from the key, and a shortened one fails with this item in the message."
+   },
    "break_result": {
     "killed": true
    }
@@ -285,6 +345,10 @@
    "breaks": [
     "m19-new-route-waits-for-the-next-reconnect"
    ],
+   "review": {
+    "agree": true,
+    "note": "The generation of the link changes within the tap on Connect, exactly one dial is counted after the table with the jump was published, the old peer sees its connection end, and neither peer is asked to end or start anything. That the program goes on is shown by what the app sends and by the count it then draws; the program itself is made up. The break leaves the old link up and the message names the item."
+   },
    "break_result": {
     "killed": true
    }
@@ -302,6 +366,10 @@
     "m19-unknown-kind-borrows-an-icon",
     "m19-unknown-kind-is-told-in-words"
    ],
+   "review": {
+    "agree": true,
+    "note": "The claim has two halves and the test read only the icon. It now also compares the words of every row: with the same title, status and space they are the same for a known and an unknown kind. m19-unknown-kind-is-told-in-words puts `Unknown harness` into the name, and only the new half notices it."
+   },
    "break_result": {
     "killed": true
    }
@@ -319,6 +387,10 @@
     "m19-unknown-kind-borrows-an-icon",
     "m19-every-row-has-the-first-agents-icon"
    ],
+   "review": {
+    "agree": true,
+    "note": "Two hosts use the same pane IDs with the kinds in another order, so a row that took its kind from the other host or from a neighbour is wrong. Both breaks are noticed. The states of step 4 are dc-p5p6/p6-4.2 and 4.4."
+   },
    "break_result": {
     "killed": true
    }
@@ -336,6 +408,10 @@
     "m19-a-pane-keeps-ten-thousand-rows",
     "m19-a-fresh-view-gets-no-rows"
    ],
+   "review": {
+    "agree": true,
+    "note": "All five layouts are filled past the limit through the production decoder; the count is exact and the rows are compared with what was printed, in full after the return and at twenty places of the 50,000. Both limits, when broken, fail every case and name this item."
+   },
    "break_result": {
     "killed": true
    }
@@ -352,6 +428,10 @@
    "breaks": [
     "m19-cases-share-one-host"
    ],
+   "review": {
+    "agree": true,
+    "note": "The claim is about how each case begins, and the old break was about the rows, which is run.9. The test now reads that every pane is attached for the first time on its host and begins without a row, and m19-cases-share-one-host makes all five cases fail with this item in the message."
+   },
    "break_result": {
     "killed": true
    }
