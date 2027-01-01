@@ -106,12 +106,15 @@ fn the_suggestion_and_the_second_step_fit_their_places(cx: &mut TestAppContext) 
     ] {
         test.cx.simulate_resize(size(px(width), px(height)));
         test.pass();
-        test.keys("2");
-        test.cx.run_until_parked();
-        for (part, place) in [
-            ("answer-deck-headline", "answer-deck-recommendation"),
-            ("answer-deck-confirm", "answer-deck-confirm-row"),
+        // The row that confirms takes the box's place in a narrow window.
+        for (arms, part, place) in [
+            (false, "answer-deck-headline", "answer-deck-recommendation"),
+            (true, "answer-deck-confirm", "answer-deck-confirm-row"),
         ] {
+            if arms {
+                test.keys("2");
+                test.cx.run_until_parked();
+            }
             let bounds = test.cx.debug_bounds(part).zip(test.cx.debug_bounds(place));
             let (part_at, place_at) = bounds.unwrap_or_else(|| panic!("{part} at {width}"));
             assert!(
@@ -122,6 +125,7 @@ fn the_suggestion_and_the_second_step_fit_their_places(cx: &mut TestAppContext) 
                 "{part} at {width}x{height}: {part_at:?} in {place_at:?}"
             );
         }
+        test.keys("escape");
     }
 }
 

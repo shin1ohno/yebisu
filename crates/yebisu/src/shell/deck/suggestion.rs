@@ -43,12 +43,16 @@ impl Smoke {
             .rounded(px(radius::CARD))
             .border_1();
         let (Some(card), Some(made)) = (item.card(), item.recommendation()) else {
-            let empty = matches!(item.content, Content::Question { .. })
-                .then(|| words::text("answer-deck-recommendation-none"));
+            // What is no question gets none, and no empty box for it.
+            let question = matches!(item.content, Content::Question { .. });
             return area
-                .border_color(rgb(color::RAISED))
+                .border_color(rgb(if question {
+                    color::RAISED
+                } else {
+                    color::SURFACE
+                }))
                 .text_color(rgb(color::MUTED))
-                .children(empty)
+                .children(question.then(|| words::text("answer-deck-recommendation-none")))
                 .into_any_element();
         };
         let short = height <= HEADLINE;

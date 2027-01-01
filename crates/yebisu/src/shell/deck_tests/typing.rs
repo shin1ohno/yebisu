@@ -193,8 +193,9 @@ fn suggested_words_are_read_before_they_are_sent(cx: &mut TestAppContext) {
     assert_eq!((test.held(), test.typing()), (0, true));
     assert_eq!(test.field(), "Run the linter first.");
     test.keys("escape");
-    // Wide again, but it is cut off at the edge of its box.
-    test.resize(1366., 1024.);
+    // Wide again, but it is cut off at the edge of its box, which is low in a
+    // low window.
+    test.resize(1366., 680.);
     made["text"] = ["Run the linter first, then again."; 7].join(" ").into();
     test.recommend(3, made.clone());
     test.slowly("enter");

@@ -38,7 +38,7 @@ fn a_refusal_says_what_follows() {
     assert_eq!(detail(stop, false, 0), "Asks the agent to stop");
     let main = card(&form(1, 1));
     let press = Press::Choice("stop".into());
-    assert_eq!(refusal(&main, &press), "Cancel: asks the agent to stop");
+    assert_eq!(refusal(&main, &press), "Cancel: asks it to stop");
     let subagent = with_card(&form(1, 1), |card| {
         card["choices"][1] = json!({"key": "decline", "n": null, "label":
             "No, carry on without it", "then": "goes_on", "style": "default", "grants": [],

@@ -138,7 +138,10 @@ fn a_note_moves_no_button(cx: &mut TestAppContext) {
         test.cx.simulate_resize(size(px(width), px(height)));
         test.pass();
         let before = places(&mut test);
-        assert!(before.iter().all(Option::is_some), "{before:?}");
+        // The row that confirms stands in the box's place in a narrow
+        // window, and there is nothing to confirm.
+        let missing = before.iter().filter(|place| place.is_none()).count();
+        assert_eq!(missing, usize::from(width < 560.), "{before:?}");
         for (slot, value) in [3, 4].into_iter().zip(&written) {
             let own = value["answer_id"].as_str();
             let number = u64::from(slot) - 2;

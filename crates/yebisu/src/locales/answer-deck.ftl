@@ -16,6 +16,7 @@ answer-deck-problem-count = { $count ->
    *[other] { $count } problems
 }
 answer-deck-keys = 1–9 choose · ⏎ suggested · R reply · ⌘O terminal · U undo · → later
+answer-deck-keys-typing = ⌘⏎ send · ⎋ choices
 answer-deck-hold-left = Goes back to the terminal in { $count } min
 
 ## After the last card
@@ -196,7 +197,7 @@ answer-deck-terminal-says = The terminal also says: { $line }
 answer-deck-submit = Send: { $answers }
 answer-deck-reply = Reply
 answer-deck-reply-kept = Reply (kept)
-answer-deck-cancel = Cancel: asks the agent to stop
+answer-deck-cancel = Cancel: asks it to stop
 answer-deck-no-terminal = This agent has no terminal here.
 answer-deck-attach = No terminal here. On the host: { $command }
 answer-deck-text = Your own words
@@ -208,7 +209,7 @@ answer-deck-leave-field = Choices
 answer-deck-confirm = Confirm: { $choice }
 answer-deck-again-lasting = This also allows it from now on.
 answer-deck-again-high-risk = High risk. Look once more.
-answer-deck-again-flagged = Marked above. Look once more.
+answer-deck-again-flagged = Marked in yellow. Look once more.
 answer-deck-again-marks = Something in it cannot be shown as it is.
 answer-deck-again-not-seen = { $count } lines were never on the screen.
 answer-deck-again-not-said = The answer did not fit its button. Read all of it first.

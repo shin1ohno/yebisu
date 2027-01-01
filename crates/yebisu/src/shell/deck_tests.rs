@@ -893,7 +893,14 @@ fn the_parts_of_the_decision_do_not_overlap(cx: &mut TestAppContext) {
                     );
                 }
             }
-            places.push((drawn[0].1, drawn[1].1));
+            // In a narrow window the row stands in the place of the box.
+            let boxes = drawn.iter().take(2).map(|(_, bounds)| *bounds);
+            places.push(if width < 560. {
+                let first = boxes.take(1).map(|first| (first.left(), first.center()));
+                (first.collect::<Vec<_>>(), Vec::new())
+            } else {
+                (Vec::new(), boxes.collect::<Vec<_>>())
+            });
             test.keys("right");
         }
         assert!(

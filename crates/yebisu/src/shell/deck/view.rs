@@ -25,6 +25,8 @@ const HEADER: f32 = 52.;
 const FOOTER: f32 = 44.;
 /// Two lines of a note.
 const NOTE: f32 = 52.;
+/// A filled button there, with the footer's edges around it.
+const FOOTER_BUTTON: f32 = 36.;
 /// The header says when a question goes back to its terminal this long
 /// before.
 const HOLD_SOON_MS: u64 = 5 * 60_000;
@@ -370,7 +372,8 @@ impl Smoke {
                             words::text("answer-deck-undo"),
                             Look::Main,
                         )
-                        .child(self.deck_tap(Tap::Undo, cx))
+                        .h(px(FOOTER_BUTTON))
+                        .child(tall(self.deck_tap(Tap::Undo, cx)))
                         .children(crate::qa_ax::mark(ids::DECK_UNDO, "Undo")),
                     )
                     .child(div().min_w_0().truncate().child(sent))
@@ -402,11 +405,28 @@ impl Smoke {
                         .flex_none()
                         .text_points(text::SMALL)
                         .text_color(rgb(color::MUTED))
-                        .child(words::text("answer-deck-keys")),
+                        .child(words::text(if deck.draft().typing.is_some() {
+                            "answer-deck-keys-typing"
+                        } else {
+                            "answer-deck-keys"
+                        })),
                 )
             })
             .into_any_element()
     }
+}
+
+/// `tap` for a button of the footer, as high as the footer is.
+fn tall(tap: AnyElement) -> AnyElement {
+    let beyond = px((FOOTER_BUTTON - FOOTER) / 2.);
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(beyond)
+        .bottom(beyond)
+        .child(tap)
+        .into_any_element()
 }
 
 /// When the host gives the question back to the terminal, if that is soon.

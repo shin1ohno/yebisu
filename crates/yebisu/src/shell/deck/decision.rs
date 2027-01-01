@@ -31,15 +31,21 @@ const NARROW_COLUMN: f32 = 340.;
 /// Below this width the column is the narrower one.
 const COLUMN_FROM: f32 = 1300.;
 const PANEL: f32 = 320.;
+/// A panel below gets one more choice from this height on.
+const PANEL_FROM: f32 = 1000.;
 /// A narrow window's panel takes at most this much of the height.
 const PANEL_SHARE: f32 = 0.62;
 const NARROW_PANEL: f32 = 396.;
-const RECOMMENDATION: f32 = 176.;
+/// The recommendation in the column, by the height that is there: more of
+/// its reason, and still room for four choices.
+const RECOMMENDATION: [(f32, f32); 3] = [(800., 236.), (620., 196.), (0., 176.)];
 /// The recommendation in two lines, where there is no room for more.
 pub(super) const HEADLINE: f32 = 60.;
 const CONFIRM: f32 = 56.;
 const ACTIONS: f32 = metric::TOUCH;
 const CHOICE: f32 = 60.;
+/// Three lines of it fit a choice.
+const LABEL_LINE: f32 = 18.;
 const OPTION: f32 = 72.;
 const LOW_CHOICE: f32 = 48.;
 const GAP: f32 = metric::INLINE_GAP;
@@ -91,6 +97,7 @@ impl Smoke {
             .child(self.watch_deck_decision(cx));
         let panel = match frame.class {
             Class::Wide => 0.,
+            Class::Stacked if frame.body >= PANEL_FROM => PANEL + LOW_CHOICE + GAP,
             Class::Stacked => PANEL,
             Class::Narrow => NARROW_PANEL.min(frame.body * PANEL_SHARE),
         };
@@ -117,11 +124,13 @@ impl Smoke {
         };
         match frame.class {
             Class::Wide => {
-                let fixed = RECOMMENDATION + CONFIRM + ACTIONS + 3. * GAP + 2. * PADDING;
+                let high = RECOMMENDATION.iter().find(|(from, _)| frame.body >= *from);
+                let high = high.map_or(0., |(_, height)| *height);
+                let fixed = high + CONFIRM + ACTIONS + 3. * GAP + 2. * PADDING;
                 let choices = self.deck_choices(item, frame, frame.body - fixed, cx);
                 area.border_l_1().w(px(column_width(frame))).h_full().child(
                     column(frame.body)
-                        .child(self.deck_recommendation(item, RECOMMENDATION, cx))
+                        .child(self.deck_recommendation(item, high, cx))
                         .child(confirm)
                         .child(choices)
                         .child(actions),
@@ -151,18 +160,44 @@ impl Smoke {
                     )
             }
             Class::Narrow => {
-                let fixed = HEADLINE + CONFIRM + ACTIONS + 3. * GAP + 2. * PADDING;
+                // One row for both, so four choices stand on one page: what
+                // comes next is said in the place of the recommendation.
+                let fixed = HEADLINE + ACTIONS + 2. * GAP + 2. * PADDING;
                 let choices = self.deck_choices(item, frame, panel - fixed, cx);
-                area.border_t_1().w_full().h(px(panel)).child(
-                    column(panel)
-                        .child(self.deck_recommendation(item, HEADLINE, cx))
+                let first = if self.deck_row_speaks(item) {
+                    div()
+                        .flex_none()
+                        .h(px(HEADLINE))
+                        .flex()
+                        .flex_col()
+                        .justify_center()
                         .child(confirm)
-                        .child(choices)
-                        .child(actions),
-                )
+                        .into_any_element()
+                } else {
+                    self.deck_recommendation(item, HEADLINE, cx)
+                };
+                area.border_t_1()
+                    .w_full()
+                    .h(px(panel))
+                    .child(column(panel).child(first).child(choices).child(actions))
             }
         }
         .into_any_element()
+    }
+
+    /// Whether the row of `deck_confirm_row` has anything to say.
+    fn deck_row_speaks(&self, item: &Item) -> bool {
+        let deck = &self.shell.deck.deck;
+        let set = item.drawn().is_some()
+            && item
+                .card()
+                .is_some_and(|card| card.is_form() && !card.is_single());
+        set || deck
+            .front()
+            .is_some_and(|front| front.standing != Standing::Live)
+            || deck.armed(Instant::now()).is_some()
+            || matches!(item.content, Content::Undelivered { .. })
+            || self.deck_hint().is_some()
     }
 
     /// One row that always says what comes next: the second step, why
@@ -503,7 +538,13 @@ impl Smoke {
             color::SEPARATOR
         };
         let number = button.number;
-        let lines = if shown.detail.is_empty() { 2 } else { 1 };
+        // A label of two lines and one line below it fit where the button
+        // is not low; an option's description has two lines of its own.
+        let lines = if shown.detail.is_empty() || height == CHOICE {
+            2
+        } else {
+            1
+        };
         let part = match &button.press {
             Press::Option { ask, option } => Some(Said::Option(*ask, *option)),
             Press::Choice(key) => Some(Said::Choice(key.clone())),
@@ -548,6 +589,7 @@ impl Smoke {
                         div()
                             .relative()
                             .text_points(text::NAME)
+                            .when(height == CHOICE, |label| label.line_height(px(LABEL_LINE)))
                             .font_weight(weight::SEMIBOLD)
                             .line_clamp(lines)
                             .text_ellipsis()
@@ -558,6 +600,9 @@ impl Smoke {
                         div()
                             .relative()
                             .text_points(text::SECONDARY)
+                            .when(height == CHOICE, |detail| {
+                                detail.line_height(px(LABEL_LINE))
+                            })
                             .text_color(rgb(color::MUTED))
                             .line_clamp(more_lines)
                             .text_ellipsis()

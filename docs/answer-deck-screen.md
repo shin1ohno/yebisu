@@ -22,10 +22,10 @@ Checked by reading code, not by running it: the pinned GPUI, herdr-uikit, yebisu
 | Class | When | Evidence | Decision area |
 |---|---|---|---|
 | Wide | width >= 1100 and height >= 600 | left, rest of width | right column, 360 (340 below 1300) |
-| Stacked | 560-1099, or Wide too low | top | bottom panel 320: recommendation left half, choices right half |
-| Narrow | < 560 | top, wrapped, never sideways | bottom panel: headline (2 lines), confirm row 48, choices 48 high, action row 44 |
+| Stacked | 560-1099, or Wide too low | top | bottom panel 320 (376 where 1000 or more are between header and footer): recommendation left half, choices right half |
+| Narrow | < 560 | top, wrapped, never sideways | bottom panel: headline (2 lines) or, when it has something to say, the confirm row in its place; choices 48 high, action row 44 |
 - Do not use `compact_window` for this; it only triggers below 352. If the terminal's "Window too small" applies, show that and accept no answer.
-- Decision area, top to bottom, positions identical on every card: recommendation box 176 (reserved when empty); confirm row 56 (hint, confirm button or void notice); choices 60 high with 8 gaps, anchored to the bottom; action row 44 (Reply, Open terminal). Options with descriptions are 72 high. In Stacked, choices are 48.
+- Decision area, top to bottom, positions identical on every card: recommendation box 176, in a higher column 196 or 236 (its place stays when there is none); confirm row 56 (hint, confirm button or void notice); choices 60 high with 8 gaps, anchored to the bottom; action row 44 (Reply, Open terminal). Options with descriptions are 72 high. In Stacked, choices are 48.
 - The decision area never scrolls. Overflow becomes a "2 more choices" row that turns the page.
 - Typing mode (Reply open): the decision area shows only the target-choice chip 44, the field (44-132) and Send 52. Evidence shrinks to at least 96. Use the keyboard rect as the palette does (`palette_usable_viewport`).
 - Evidence: code 14 on 20 pt rows, body 15, smallest 13, via `text_points`. Rows are wrapped to the column count on a worker (CJK counts 2), keyed by digest and columns, drawn with `uniform_list` (new to this app). Prepare the next two cards early.

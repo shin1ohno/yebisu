@@ -526,6 +526,13 @@ fn draw_row(row: &Row, looked: Option<String>, mono: &SharedString) -> AnyElemen
     }
 }
 
+/// A rule a terminal draws across its width: it says nothing, and one that is
+/// wrapped looks like two.
+fn is_rule(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty() && text.chars().all(|ch| matches!(ch, '\u{2500}'..='\u{257f}'))
+}
+
 fn draw_line(line: &Line, mono: &SharedString) -> AnyElement {
     let words = SharedString::from(line.text.clone());
     let tinted = |rgb: u32| Hsla::from(Tint { rgb, alpha: 0.16 });
@@ -569,7 +576,16 @@ fn draw_line(line: &Line, mono: &SharedString) -> AnyElement {
                 .text_color(rgb(color::MUTED))
                 .child(number),
         )
-        .child(div().flex_1().min_w_0().text_color(rgb(ink)).child(words))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(rgb(ink))
+                .when(is_rule(&line.text), |rule| {
+                    rule.overflow_hidden().whitespace_nowrap()
+                })
+                .child(words),
+        )
         .into_any_element()
 }
 
