@@ -57,6 +57,9 @@ impl Smoke {
         let (left, top, usable_width, usable_height) = self.palette_usable_viewport(window);
         let width = (usable_width - 32.).min(680.);
         let max_height = (usable_height - 32.).min(780.);
+        // The lowest the list gets: one whole row. In a narrow panel its
+        // reason takes three lines. The lines below the list give way.
+        let least_list = if width < 480. { 108. } else { 80. };
         let rows = self.palette_catalog();
         let query = session.field.read(cx).query().map(str::to_owned);
         let selection = session.selected;
@@ -65,7 +68,7 @@ impl Smoke {
         let mut list = div()
             .id("palette-results")
             .flex_1()
-            .min_h_0()
+            .min_h(px(least_list))
             .track_scroll(&session.scroll)
             .overflow_y_scroll();
         if let Some(query) = query {
@@ -208,7 +211,11 @@ impl Smoke {
                     .shortcut_notice(&self.terminal, self.actions.use_server_keybindings)
             })
             .flatten();
+        // In a low window this scrolls by itself, so the row stays whole.
         let footer = div()
+            .id("palette-footer")
+            .min_h_0()
+            .overflow_y_scroll()
             .child(
                 div()
                     .debug_selector(|| "palette-footer-keys".into())
@@ -328,6 +335,7 @@ impl Smoke {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
+                    .flex_none()
                     .px_4()
                     .min_h(px(metric::TOUCH))
                     .flex()
@@ -353,7 +361,7 @@ impl Smoke {
                             })),
                     ),
             )
-            .child(field)
+            .child(div().flex_none().child(field))
             .child(list)
             .child(footer)
             .children(check_part!("palette", own(host_kind), None));

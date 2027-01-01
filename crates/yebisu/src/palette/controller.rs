@@ -244,7 +244,12 @@ impl Smoke {
                         session.selected = query
                             .as_deref()
                             .and_then(|query| selections(&rows, query).first().copied());
-                        session.scroll.scroll_to_item(0);
+                        let first = query.as_deref().zip(session.selected);
+                        let first = first.and_then(|(query, row)| visual_index(&rows, query, row));
+                        // From the top, and only as far down as the row needs: a
+                        // low list does not hold it below its heading.
+                        session.scroll.set_offset(gpui::Point::default());
+                        session.scroll.scroll_to_item(first.unwrap_or_default());
                         session.notice = None;
                     }
                 }
