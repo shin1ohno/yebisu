@@ -1,6 +1,9 @@
 //! What the app reads off UIKit's text view (recordings F1 to F21).
 use super::support::{Desk, terminal};
-use crate::{app::Smoke, input_port::native::View};
+use crate::{
+    app::Smoke,
+    input_port::native::{KeysDown, Ledger, View},
+};
 use gpui::{EntityInputHandler as _, Modifiers, TestAppContext};
 
 fn keys_down(desk: &mut Desk<'_>, keyed: usize) -> usize {
@@ -123,5 +126,79 @@ fn a_letter_beside_a_chord_is_routed(cx: &mut TestAppContext) {
         this.input_key_down(&chord, window, cx);
         assert_eq!(this.marked_text_range(window, cx), None, "the letter");
         assert_eq!(this.marked_text_range(window, cx), Some(0..1), "a callback");
+    });
+}
+
+/// A Command-click on an address brings another app to the front, and Command
+/// goes up there: its press stays in the ledger, and GPUI has the modifier
+/// until the next key says otherwise. One key too many was down from then on,
+/// and Escape in a composition did not reach the input source.
+#[test]
+fn a_modifier_released_in_another_app_is_no_key() {
+    let mut keys = KeysDown::default();
+    let mut count = |active, keyed, command| {
+        keys.count(Ledger {
+            keyed,
+            modifiers: if command {
+                Modifiers::command()
+            } else {
+                Modifiers::none()
+            },
+            active,
+            known: true,
+        })
+    };
+    assert_eq!(count(true, 0, false), 0);
+    assert_eq!(count(true, 1, true), 0, "Command goes down");
+    assert_eq!(count(false, 1, true), 0);
+    assert_eq!(count(true, 1, true), 0, "back, and nobody said it is up");
+    assert_eq!(count(true, 2, false), 1, "the first key says so");
+    assert_eq!(count(true, 1, false), 0, "that is up");
+    // The same Command key again, and up for good.
+    assert_eq!(count(true, 1, true), 0);
+    assert_eq!(count(true, 0, false), 0);
+    assert_eq!(count(true, 1, false), 1);
+    // Command was down before, and its press is not in the ledger.
+    for active in [false, true] {
+        assert_eq!(count(active, 0, true), 0);
+    }
+    assert_eq!(count(true, 1, true), 1, "a key beside it");
+}
+
+/// GPUI draws a window that waits for it before it hands on the event, as for
+/// Caps Lock that the next key reports as off. The press is in the ledger by
+/// then and the question where it goes still to come.
+#[gpui::test]
+fn a_frame_inside_a_press_leaves_its_question_open(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.update(|this, _, _| this.shell.fit.hardware_keyboard_attached = true);
+    assert_eq!(keys_down(&mut desk, 0), 0);
+    desk.mark("か");
+    let view = desk.view.clone();
+    desk.cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.input_port.view = Some(View {
+                responder: true,
+                keyed: 1,
+                complete: true,
+            });
+            cx.notify();
+        });
+        window.refresh();
+        let event = gpui::ModifiersChangedEvent::default();
+        window.dispatch_event(gpui::PlatformInput::ModifiersChanged(event), cx);
+        view.update(cx, |this, cx| {
+            assert_eq!(this.marked_text_range(window, cx), None, "the question");
+            let key = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke {
+                    key: "left".into(),
+                    ..gpui::Keystroke::default()
+                },
+                is_held: false,
+                prefer_character_input: false,
+            };
+            this.input_key_down(&key, window, cx);
+            assert_eq!(this.marked_text_range(window, cx), Some(0..1), "a callback");
+        });
     });
 }

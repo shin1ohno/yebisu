@@ -3,7 +3,11 @@
 //! their test beside what they are about; scripts/input-app-mutations.py
 //! puts each one back.
 use super::support::{Desk, herdr_2, popup, press_keys, terminal, terminal_on, typed_until_ctrl_e};
-use crate::{edit_menu::EditAction, input_port::Surface, shell::add_host::SheetMode};
+use crate::{
+    edit_menu::EditAction,
+    input_port::{Surface, world::field},
+    shell::add_host::SheetMode,
+};
 use gpui::{ClipboardItem, EntityInputHandler as _, TestAppContext, px, size};
 
 fn w1(events: &[&str]) -> Vec<String> {
@@ -407,5 +411,26 @@ fn a_reconnect_under_add_host_leaves_its_field_alone(cx: &mut TestAppContext) {
         desk.update(|this, _, _| this.host_text().to_owned()),
         "host"
     );
+    assert_eq!(desk.received(), [""; 0]);
+}
+
+/// Zoom and closing another tab are requests as well, and leave the searched
+/// terminal where it is. Find closed with them, and the rest of the query
+/// went to the shell.
+#[gpui::test]
+fn find_stays_while_a_request_that_moves_nobody_runs(cx: &mut TestAppContext) {
+    let mut desk = searchable(cx);
+    desk.both(|live| live.methods.push("pane.zoom".into()));
+    open(&mut desk, Surface::Find);
+    desk.insert("err");
+    desk.update(|this, _, _| {
+        this.run_action(sheprd_commands::Command::Zoom)
+            .unwrap_or_else(|e| panic!("zoom: {e}"));
+        assert!(this.terminal.navigating.is_some());
+    });
+    desk.update(|this, _, cx| this.poll_find(cx));
+    desk.insert("or");
+    let query = desk.update(|this, _, _| this.field_text(field::FIND).map(str::to_owned));
+    assert_eq!(query.as_deref(), Some("error"));
     assert_eq!(desk.received(), [""; 0]);
 }

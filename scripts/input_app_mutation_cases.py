@@ -35,9 +35,8 @@ CASES = (
     Case("F11", 0, ((CONTROLS, "            paste: self.terminal_has_keys()\n",
                      "            paste: !self.hardware_keyboard_attached()\n                && self.terminal_has_keys()\n"),)),
     # It is looked at twice: when the state changes, and when the command runs.
-    Case("F11", 1, ((SRC + "edit_menu.rs", "(action == EditAction::Copy && ticket.selection.as_ref() == selection)",
-                     "(action == EditAction::Copy && (selection.is_some() || ticket.selection.is_none()))"),
-                    (SRC + "edit_menu.rs", "            || ticket.selection != selection\n", ""))),
+    Case("F11", 1, ((SRC + "edit_menu.rs", "now.stamp.is_some() && ticket.scene == *now", "ticket.scene.stamp == now.stamp"),
+                    (SRC + "edit_menu.rs", "            || then.selection != now.selection\n", ""))),
     # The end of a paste that was given up tells nobody.
     Case("F12", 0, ((PASTE, "        self.show_unsent(why);\n        cx.notify();\n    }\n\n    /// Drops the content",
                      "        self.show_unsent(why);\n    }\n\n    /// Drops the content"),

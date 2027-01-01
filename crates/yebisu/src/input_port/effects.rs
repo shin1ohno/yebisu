@@ -25,6 +25,11 @@ impl Smoke {
         }
         cx.notify();
         for effect in waited.into_iter().chain(effects) {
+            if let Effect::Send(target, Item::Key(stroke, Phase::Release)) = &effect
+                && !self.input_port.releases.owes(target, &stroke.key)
+            {
+                continue;
+            }
             #[cfg(test)]
             if let Some(log) = &mut self.input_port.log {
                 log.push(effect.clone());
@@ -50,6 +55,7 @@ impl Smoke {
                 }
             }
         }
+        self.publish_pastes(cx);
         if window.is_none() && !self.input_port.later.is_empty() {
             self.carry_out_later(cx);
         }
@@ -76,8 +82,11 @@ impl Smoke {
         let event = match item {
             Item::Text(text) => ClientPaneInputEvent::TextCommit(text),
             Item::Key(stroke, phase) => {
-                // Only a program that asked for releases gets one.
-                let tracked = phase == Phase::Release || self.reports_all(target);
+                // Only a program that asked for releases gets one, and the
+                // host keeps a press until then.
+                let asked = phase == Phase::Press && self.reports_all(target);
+                let releases = &mut self.input_port.releases;
+                let tracked = releases.tracks(target, &stroke.key, phase, asked);
                 match wire::key(&stroke, phase, tracked) {
                     Some(event) => event,
                     None => return,
@@ -94,6 +103,9 @@ impl Smoke {
         let receipt = receipt(target, &event);
         match self.send_input(target, event) {
             Ok(()) => {
+                if typed {
+                    self.input_port.refused.end_run();
+                }
                 #[cfg(all(target_os = "ios", target_abi = "sim"))]
                 self.observation.record(receipt);
             }
@@ -113,13 +125,11 @@ impl Smoke {
     /// counted, never with what it was.
     pub(super) fn refuse_input(&mut self, why: Why) {
         self.show_refused(why);
-        self.note_refusal_in_palette();
         if why == Why::FieldRefused && self.field_takes_text(field::SETTINGS_PATH) {
             self.refuse_host_entry_input();
         }
         self.observation
             .record(serde_json::json!({"kind": "input-dropped", "reason": why.code()}));
-        self.forget_refused_pastes();
     }
 
     fn run_app_command(
@@ -161,6 +171,9 @@ impl Smoke {
     ) {
         if event == FieldEvent::Paste {
             return self.paste_into_field(id, window, cx);
+        }
+        if event == FieldEvent::Changed {
+            self.input_port.refused.end_run();
         }
         match (id, event) {
             (field::FIND, _) => self.find_field_event(event, window, cx),
@@ -230,6 +243,36 @@ impl Smoke {
             Some(()) // else the window is gone
         })
         .detach();
+    }
+}
+
+/// The presses that went out with the promise of a release.
+#[derive(Default)]
+pub(crate) struct Releases(Vec<(Target, String)>);
+
+impl Releases {
+    fn owes(&self, target: &Target, key: &str) -> bool {
+        self.0.iter().any(|(to, of)| to == target && of == key)
+    }
+    /// Whether the host is to keep this key, or has it. `asked`: the program
+    /// wants its release.
+    fn tracks(&mut self, target: &Target, key: &str, phase: Phase, asked: bool) -> bool {
+        let owes = self.owes(target, key);
+        match phase {
+            Phase::Repeat => return owes,
+            Phase::Press | Phase::Release if owes => {
+                self.0.retain(|(to, of)| to != target || of != key);
+            }
+            Phase::Press | Phase::Release => {}
+        }
+        if asked {
+            self.0.push((target.clone(), key.to_owned()));
+        }
+        asked || phase == Phase::Release
+    }
+    /// Nothing is owed to a connection that is gone.
+    pub(crate) fn keep(&mut self, current: impl Fn(u64) -> bool) {
+        self.0.retain(|(to, _)| current(to.generation));
     }
 }
 

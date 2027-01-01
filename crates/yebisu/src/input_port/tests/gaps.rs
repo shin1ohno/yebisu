@@ -1,9 +1,11 @@
 //! Moments in which the terminal on screen cannot take a key at once: its
 //! frame is on the way (SH1-420), it ended, or its host went.
 use super::support::{Desk, tap, terminal};
-use gpui::TestAppContext;
+use crate::app::Smoke;
+use gpui::{TestAppContext, px, size};
 use sheprd_client::{ClientEvent, VersionMismatch};
 use std::sync::Arc;
+use yebisu_input::Why;
 
 fn w1(events: &[&str]) -> Vec<String> {
     events.iter().map(|e| format!("w1:p1:{e}")).collect()
@@ -137,4 +139,63 @@ fn the_typing_record_is_copied_without_what_was_typed(cx: &mut TestAppContext) {
     for typed in ["Zürich", "ひ", "秘", "密", "w1:p1", "boot-v1"] {
         assert!(!copied.contains(typed), "{typed} is in {copied}");
     }
+}
+
+/// Nobody saw a notice outside of a wide window's status line: a compact
+/// window, a sheet and the first run have none.
+#[gpui::test]
+fn a_notice_is_drawn_wherever_something_was_refused(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.cx.simulate_resize(size(px(420.), px(1000.)));
+    desk.frames();
+    desk.both(|live| {
+        live.apply(ClientEvent::Disconnected {
+            reason: "test".into(),
+            ssh: None,
+        });
+    });
+    desk.press("x");
+    assert!(desk.notice().is_some(), "in a compact window");
+    desk.click_on("input-notice");
+    assert_eq!(desk.notice(), None, "a tap on it");
+
+    let (view, cx) = desk.cx.add_window_view(|_, cx| Smoke::new(cx));
+    let (_, wire) = std::sync::mpsc::channel();
+    let mut desk = Desk { view, cx, wire };
+    desk.update(|this, _, cx| {
+        this.setup.busy = false;
+        this.hosts_open_add(crate::shell::add_host::SheetMode::Add, "", cx);
+    });
+    desk.update(|this, _, cx| {
+        this.setup.busy = true;
+        cx.notify();
+    });
+    desk.press("x");
+    assert!(
+        desk.notice().is_some(),
+        "while a job runs at the first start"
+    );
+}
+
+/// A line in the log for each refused key kept the length and the rhythm of
+/// what was typed on disk.
+#[gpui::test]
+fn a_run_of_refusals_is_one_line_in_the_log(cx: &mut TestAppContext) {
+    let mut desk = terminal(cx);
+    desk.update(|this, _, _| {
+        let refused = &mut this.input_port.refused;
+        let lines = |refused: &mut crate::input_port::report::Refused, why| {
+            (0..10).filter(|_| refused.count(why)).count()
+        };
+        assert_eq!(lines(refused, Why::NoCursor), 1);
+        assert_eq!(lines(refused, Why::FieldRefused), 1, "another reason");
+        assert_eq!(lines(refused, Why::FieldRefused), 0, "the same run");
+    });
+    desk.press("a"); // arrives
+    desk.update(|this, _, _| {
+        assert!(
+            this.input_port.refused.count(Why::FieldRefused),
+            "a new run"
+        );
+    });
 }

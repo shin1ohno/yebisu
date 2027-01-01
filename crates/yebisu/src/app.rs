@@ -256,17 +256,7 @@ impl Smoke {
             #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
             history_lifecycle(phase);
             let _ = weak.update(cx, |this, cx| {
-                if matches!(
-                    phase,
-                    gpui::AppLifecyclePhase::Inactive
-                        | gpui::AppLifecyclePhase::Background
-                        | gpui::AppLifecyclePhase::Disconnected
-                ) {
-                    this.host_entry_suspended = true;
-                    this.retire_host_entry();
-                } else {
-                    this.host_entry_suspended = false;
-                }
+                this.host_entry_lifecycle(phase, cx);
                 this.lifecycle(phase, cx)
             });
         }));
@@ -355,6 +345,7 @@ impl Render for Smoke {
             .map(|error| self.settings_error_banner(error));
         // Everything that opened or closed above has done so.
         self.settle_input(window, cx);
+        let notice = self.render_input_notice(window, cx);
         let screen = div()
             .relative()
             .size_full()
@@ -364,6 +355,7 @@ impl Render for Smoke {
             .children(sheet)
             .children(panel)
             .children(error)
+            .children(notice)
             .into_any_element();
         div()
             .size_full()

@@ -110,7 +110,7 @@ SPECS = (
          ((PRESS, "                || stroke.mods.has(Mods::COMMAND)\n", ""),)),
     # Tab and a function key.
     Spec("tab-stays-in-its-field", "hosts others 20000 ipad", ("lost",),
-         ((FIELD_RS, "                self.next_field(id, mods.has(Mods::SHIFT), out);\n", ""),)),
+         ((FIELD_RS, "                self.next_field(id, mods.has(Mods::SHIFT));\n", ""),)),
     Spec("tab-in-a-field-goes-to-the-terminal", "find others 20000 ipad", ("doubled",),
          ((PRESS, "                Place::Field(id) => self.press_field(id, stroke, may_pass, out),\n",
            "                Place::Field(id) => match self.world.dest.clone() {\n"

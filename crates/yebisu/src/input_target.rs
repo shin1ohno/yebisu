@@ -12,7 +12,7 @@ mod switch;
 pub(crate) use dest::{Drawn, Shown, dest, place};
 pub(crate) use reach::Reach;
 pub(crate) use refused::Refusals;
-pub(crate) use send::{Backlog, QUEUE, typed};
+pub(crate) use send::{Backlog, QUEUE, Turn, typed, why};
 pub(crate) use switch::{Switch, Until};
 
 use crate::{terminal::InputTarget, terminal_input::Destination};

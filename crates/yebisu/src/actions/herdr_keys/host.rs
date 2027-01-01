@@ -219,7 +219,7 @@ impl HostKeys {
         server: bool,
         key: &Keystroke,
     ) -> Route {
-        if !enabled || !connected(terminal) {
+        if !enabled {
             self.clear_press();
             return Route::Native;
         }
@@ -264,7 +264,8 @@ impl HostKeys {
                     result
                 };
                 if self.result.is_some() {
-                    self.clear_press();
+                    // A prefix pressed meanwhile stays: its second key must
+                    // not fall into the shell.
                     cx.notify();
                 }
             }

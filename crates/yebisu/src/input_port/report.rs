@@ -6,21 +6,32 @@ use yebisu_input::Why;
 
 /// How often each refusal was told since the app started.
 #[derive(Default)]
-pub(crate) struct Refused([u32; Why::ALL.len()]);
+pub(crate) struct Refused {
+    counts: [u32; Why::ALL.len()],
+    /// The reason of the run of refusals that goes on.
+    run: Option<Why>,
+}
 
 impl Refused {
-    pub(crate) fn count(&mut self, why: Why) {
-        for (count, one) in self.0.iter_mut().zip(Why::ALL) {
+    /// Whether it begins a run. Only that goes to the log: a line for each
+    /// key would keep the length and the rhythm of a password on disk.
+    pub(crate) fn count(&mut self, why: Why) -> bool {
+        for (count, one) in self.counts.iter_mut().zip(Why::ALL) {
             if one == why {
                 *count = count.saturating_add(1);
             }
         }
+        self.run.replace(why) != Some(why)
+    }
+    /// Something typed arrived.
+    pub(crate) fn end_run(&mut self) {
+        self.run = None;
     }
     /// One line for each reason that occurred.
     fn text(&self) -> String {
         let lines: Vec<String> = Why::ALL
             .into_iter()
-            .zip(self.0)
+            .zip(self.counts)
             .filter(|(_, count)| *count > 0)
             .map(|(why, count)| format!("{count} x {}", refused::text(why)))
             .collect();

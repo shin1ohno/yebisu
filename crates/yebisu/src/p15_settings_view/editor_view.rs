@@ -11,7 +11,7 @@ use crate::{
     settings_sheet::button,
     shell::style::{color, metric, radius},
 };
-use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, AppLifecyclePhase, Context, Window, div, prelude::*, px, rgb};
 use std::time::Instant;
 use yebisu_input::{Field, FieldEvent};
 
@@ -25,7 +25,7 @@ impl Smoke {
         let Some(root) = settings_root() else {
             return;
         };
-        if target.is_empty() || self.host_entry_suspended {
+        if target.is_empty() {
             return;
         }
         self.host_entry_generation = self.terminal.link.generation;
@@ -95,12 +95,12 @@ impl Smoke {
         }
     }
 
+    /// The draft is for the host and the page that are shown. Whether the
+    /// host can be read now is no part of it: the person goes on typing the
+    /// path while the app is away or the connection is lost.
     pub(super) fn host_entry_current(&self) -> bool {
         self.settings_modal
             && self.settings_page == Page::Appearance
-            && !self.host_entry_suspended
-            && self.host_entry_generation == self.terminal.link.generation
-            && self.host_entry_connected == self.terminal.live.connected
             && self.host_entry.draft.as_ref().is_some_and(|draft| {
                 draft.identity.target == self.terminal.reconnect.target
                     && draft.token.as_ref().is_none_or(|token| {
@@ -116,13 +116,49 @@ impl Smoke {
             self.host_entry
                 .reconcile_saved_hosts(&root, &self.setup.hosts);
         }
-        let should_open = self.settings_modal
-            && self.settings_page == Page::Appearance
-            && !self.host_entry_suspended;
+        let should_open = self.settings_modal && self.settings_page == Page::Appearance;
         if self.host_entry_open() && !self.host_entry_current() {
             self.retire_host_entry();
         }
+        let connection = (self.terminal.link.generation, self.terminal.live.connected);
+        if self.host_entry_open()
+            && (self.host_entry_generation, self.host_entry_connected) != connection
+        {
+            self.reload_host_entry(cx);
+        }
         if should_open && !self.host_entry_open() && !self.terminal.reconnect.target.is_empty() {
+            self.open_host_entry(cx);
+        }
+    }
+
+    /// The app is away: what was read is hidden and nothing is read. Back
+    /// again the file is read anew.
+    pub(crate) fn host_entry_lifecycle(
+        &mut self,
+        phase: AppLifecyclePhase,
+        cx: &mut Context<Self>,
+    ) {
+        let away = !matches!(
+            phase,
+            AppLifecyclePhase::Active | AppLifecyclePhase::Foreground
+        );
+        let was = std::mem::replace(&mut self.host_entry_suspended, away);
+        if away {
+            self.invalidate_host_entry();
+        } else if was && self.host_entry_open() {
+            self.reload_host_entry(cx);
+        }
+    }
+
+    /// Reads the saved path and the file again. A path that the person began
+    /// to change stays as it is.
+    fn reload_host_entry(&mut self, cx: &mut Context<Self>) {
+        let edited = self.host_entry.draft.as_ref().is_some_and(|d| d.dirty);
+        if edited || self.host_entry_marked() {
+            self.invalidate_host_entry();
+            self.host_entry_generation = self.terminal.link.generation;
+            self.host_entry_connected = self.terminal.live.connected;
+        } else {
             self.open_host_entry(cx);
         }
     }
@@ -161,6 +197,7 @@ impl Smoke {
     fn dispatch_host_entry_read(&mut self, identity: super::worker::Identity) {
         self.invalidate_host_entry();
         if !self.host_entry_current()
+            || self.host_entry_suspended
             || !self.terminal.live.connected
             || self.host_entry_marked()
             || self.host_entry_invalid

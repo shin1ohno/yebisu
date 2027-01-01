@@ -74,19 +74,13 @@ fn direct_native_insertion_is_bounded_and_can_recover(cx: &mut TestAppContext) {
     let (view, cx, _wire) = opened(cx, false);
     type_text(&view, cx, "東京😀");
     type_text(&view, cx, &"a".repeat(MAX_SEARCH_QUERY_BYTES + 1));
-    let notice = |this: &Smoke| {
-        let session = this.actions.palette.session.as_ref();
-        session.and_then(|session| session.notice.clone())
-    };
-    view.read_with(cx, |this, _| {
-        assert_eq!(field(this).text(), "東京😀");
-        assert!(notice(this).is_some(), "nobody was told");
-    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("input-notice").is_some(), "nobody was told");
+    view.read_with(cx, |this, _| assert_eq!(field(this).text(), "東京😀"));
     type_text(&view, cx, "x");
-    view.read_with(cx, |this, _| {
-        assert_eq!(field(this).text(), "東京😀x");
-        assert_eq!(notice(this), None);
-    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("input-notice").is_none());
+    view.read_with(cx, |this, _| assert_eq!(field(this).text(), "東京😀x"));
 }
 
 #[gpui::test]

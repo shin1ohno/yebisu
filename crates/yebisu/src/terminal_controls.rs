@@ -106,7 +106,7 @@ impl Smoke {
                 // reason stays visible until the next key (L57).
                 let failure = self.run_shortcut(command, herdr, window, cx).err();
                 self.actions.key_status = failure.map(|error| {
-                    crate::actions::KeyStatus::new(
+                    crate::actions::KeyStatus::of_input(
                         format!("{}: {error}", command_name(command)),
                         &self.terminal,
                         self.board.selection,

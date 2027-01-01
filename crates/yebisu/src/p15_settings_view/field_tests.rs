@@ -6,7 +6,7 @@ use crate::{
     hosts::Store,
     input_port::tests::support::{self, Desk},
 };
-use gpui::{EntityInputHandler, TestAppContext, size};
+use gpui::{AppLifecyclePhase, EntityInputHandler, TestAppContext, size};
 use std::{fs, path::PathBuf};
 
 const PATH: &str = "host-settings-path";
@@ -149,24 +149,41 @@ fn closing_a_marked_field_drops_its_late_commit_and_types_on(cx: &mut TestAppCon
     assert_eq!(desk.received().concat(), "w1:p1:fw1:p1:resh");
 }
 
-/// Another connection reloads the path: what was typed for the old one is
-/// not the new one's, and the cursor stays in the field.
+/// A connection that is lost, or a look at another app, threw away the path
+/// that was being typed and took the cursor out of the field. Another host
+/// has a path of its own.
 #[gpui::test]
-fn another_connection_reloads_the_path(cx: &mut TestAppContext) {
-    if !alone("another_connection_reloads_the_path") {
+fn a_typed_path_stays_until_another_host_is_shown(cx: &mut TestAppContext) {
+    if !alone("a_typed_path_stays_until_another_host_is_shown") {
         return;
     }
     let (mut desk, _root) = path_field(cx);
     desk.insert("/tmp/typed");
+    let typed = |desk: &mut Desk<'_>, what: &str| {
+        desk.frames();
+        assert_eq!(text(desk).as_deref(), Some("/tmp/typed"), "{what}");
+        desk.update(|this, _, _| {
+            assert!(this.field_has_cursor(field::SETTINGS_PATH), "{what}");
+            assert_eq!(this.host_entry_path(), "/tmp/typed", "{what}");
+        });
+    };
     desk.update(|this, _, cx| {
         this.terminal.live.connected = false;
         cx.notify();
     });
-    assert_eq!(text(&mut desk).as_deref(), Some(""));
-    desk.update(|this, _, _| {
-        assert!(this.field_has_cursor(field::SETTINGS_PATH));
-        assert_eq!(this.host_entry_path(), "");
+    typed(&mut desk, "disconnected");
+    for phase in [AppLifecyclePhase::Inactive, AppLifecyclePhase::Active] {
+        desk.update(|this, _, cx| this.host_entry_lifecycle(phase, cx));
+        typed(&mut desk, "away and back");
+    }
+    desk.insert("/on");
+    assert_eq!(text(&mut desk).as_deref(), Some("/tmp/typed/on"));
+    desk.update(|this, _, cx| {
+        this.terminal.reconnect.target = "user@another".into();
+        cx.notify();
     });
+    desk.frames();
+    assert_eq!(text(&mut desk).as_deref(), Some(""));
 }
 
 /// AGENTS.md: the candidate window and the drawing share coordinates, also

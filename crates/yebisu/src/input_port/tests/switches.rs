@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Sender};
 
 /// A terminal whose peer answers a switch before it shows the result, and
 /// shows it only on `release`.
-fn slow_host(cx: &mut TestAppContext) -> (Desk<'_>, Sender<()>) {
+pub(super) fn slow_host(cx: &mut TestAppContext) -> (Desk<'_>, Sender<()>) {
     let (client, wire, release) =
         mock_peer::connect_response_first().unwrap_or_else(|e| panic!("peer: {e}"));
     let mut desk = terminal_on(cx, client, wire);
@@ -14,7 +14,7 @@ fn slow_host(cx: &mut TestAppContext) -> (Desk<'_>, Sender<()>) {
     (desk, release)
 }
 
-fn answered(desk: &mut Desk<'_>, release: &Sender<()>) {
+pub(super) fn answered(desk: &mut Desk<'_>, release: &Sender<()>) {
     release.send(()).unwrap_or_else(|e| panic!("release: {e}"));
     desk.until("the other pane", |this| {
         let snapshot = this.terminal.live.snapshot.as_ref();
@@ -225,4 +225,19 @@ fn a_popup_takes_only_what_is_typed_after_it_opened(cx: &mut TestAppContext) {
             "w1:p1:四"
         ]
     );
+}
+
+/// A key goes down and up before the switch is answered. The program it leads
+/// to asked for releases: it got the press with the promise of one, and the
+/// release never came.
+#[gpui::test]
+fn a_key_typed_during_a_switch_is_released_for_its_program(cx: &mut TestAppContext) {
+    let (mut desk, release) = slow_host(cx);
+    desk.switch_to("w2:p2");
+    desk.press("down");
+    desk.both(|live| live.keyboard_report_all = true);
+    answered(&mut desk, &release);
+    desk.both(|live| live.keyboard_report_all = false);
+    desk.press("up");
+    assert_eq!(desk.received(), ["w2:p2:Down", "w2:p2:Down^", "w2:p2:Up"]);
 }

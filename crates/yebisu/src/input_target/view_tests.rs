@@ -144,7 +144,7 @@ fn an_unanswered_command_ends(cx: &mut TestAppContext) {
     let view = cx.new(Smoke::new);
     let (client, _wire) = mock_peer::connect_quiet().unwrap_or_else(|e| panic!("peer: {e}"));
     let generation = herdr1(&view, cx, "sandbox", client);
-    view.update(cx, |this, _| {
+    view.update(cx, |this, cx| {
         this.navigate_board(
             "sandbox",
             Board::Agent("w2:p2".into()),
@@ -156,9 +156,9 @@ fn an_unanswered_command_ends(cx: &mut TestAppContext) {
         let Dest::Expected(asked) = before.dest else {
             panic!("{before:?}");
         };
-        this.poll_input_transport(Instant::now() + Duration::from_secs(4));
+        this.poll_input_transport(Instant::now() + Duration::from_secs(4), cx);
         assert_eq!(this.shown_terminal().dest, before.dest);
-        this.poll_input_transport(Instant::now() + Duration::from_secs(6));
+        this.poll_input_transport(Instant::now() + Duration::from_secs(6), cx);
         let after = this.shown_terminal();
         assert_eq!(after.dest, Dest::Live(pane(generation, "w1:p1")));
         assert_eq!(this.terminal.switch.led_to(asked), None);
@@ -176,7 +176,7 @@ fn an_acknowledged_command_without_a_projection_is_no_answer(cx: &mut TestAppCon
         let (client, _wire, _release) =
             mock_peer::connect_controlled().unwrap_or_else(|e| panic!("peer: {e}"));
         let generation = herdr1(&view, cx, "sandbox", client);
-        view.update(cx, |this, _| {
+        view.update(cx, |this, cx| {
             this.run_action(sheprd_commands::Command::SplitRight)
                 .unwrap_or_else(|e| panic!("split: {e}"));
             let Dest::Expected(asked) = this.shown_terminal().dest else {
@@ -198,7 +198,7 @@ fn an_acknowledged_command_without_a_projection_is_no_answer(cx: &mut TestAppCon
                 .navigating
                 .as_ref()
                 .map(|navigation| navigation.request.clone());
-            this.poll_input_transport(Instant::now() + Duration::from_secs(6));
+            this.poll_input_transport(Instant::now() + Duration::from_secs(6), cx);
             let after = this.shown_terminal();
             assert_eq!(after.dest, Dest::Live(pane(generation, "w1:p1")));
             assert_eq!(this.terminal.switch.led_to(asked).is_some(), !named);

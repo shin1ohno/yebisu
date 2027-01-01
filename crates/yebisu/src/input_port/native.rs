@@ -9,13 +9,17 @@ use yebisu_input::Native;
 
 /// The keys that are down, modifiers not counted, from herdr-uikit's ledger
 /// of presses. The ledger never forgets a press whose release it missed
-/// (`press_ledger.rs`), and releases are missed while the app is not active.
+/// (`press_ledger.rs`), and releases are missed while the app is not active:
+/// a Command-click on an address opens another app, where Command goes up.
 #[cfg(any(target_os = "ios", test))]
 #[derive(Default)]
 pub(super) struct KeysDown {
     active: bool,
-    /// Presses that began before the app became active.
+    /// Presses that began before the app became active, modifiers too.
     old: usize,
+    /// The modifiers that were said to be down then and are still: their
+    /// presses are among `old`, or not in the ledger.
+    stale: Modifiers,
     /// How many of the presses herdr-uikit asked where to send
     /// (`is_routing`).
     routed: Cell<usize>,
@@ -25,49 +29,46 @@ pub(super) struct KeysDown {
 #[cfg(any(target_os = "ios", test))]
 #[derive(Clone, Copy)]
 pub(super) struct Ledger {
-    /// Modifiers are not in it any more.
-    keys: usize,
-    active: bool,
+    /// Presses of keys and modifiers.
+    pub keyed: usize,
+    pub modifiers: Modifiers,
+    pub active: bool,
     /// A hardware keyboard is there and the ledger is right.
-    known: bool,
+    pub known: bool,
 }
 
+/// The modifiers of both, or of `all` alone.
 #[cfg(any(target_os = "ios", test))]
-impl Ledger {
-    pub(super) fn new(keyed: usize, modifiers: Modifiers, active: bool, known: bool) -> Self {
-        let Modifiers {
-            control,
-            alt,
-            shift,
-            platform,
-            function,
-        } = modifiers;
-        let modifiers = [control, alt, shift, platform, function];
-        let modifiers = modifiers.into_iter().filter(|down| *down).count();
-        Self {
-            keys: keyed.saturating_sub(modifiers),
-            active,
-            known,
-        }
+fn modifiers(all: Modifiers, others: Modifiers, in_both: bool) -> Modifiers {
+    Modifiers {
+        control: all.control && others.control == in_both,
+        alt: all.alt && others.alt == in_both,
+        shift: all.shift && others.shift == in_both,
+        platform: all.platform && others.platform == in_both,
+        function: all.function && others.function == in_both,
     }
 }
 
 #[cfg(any(target_os = "ios", test))]
 impl KeysDown {
+    /// The keys that are down now.
     pub(super) fn count(&mut self, now: Ledger) -> usize {
         if !std::mem::replace(&mut self.active, now.active) {
-            self.old = now.keys;
+            self.old = now.keyed;
+            self.stale = now.modifiers;
         }
-        self.old = self.old.min(now.keys);
+        self.old = self.old.min(now.keyed);
+        self.stale = modifiers(self.stale, now.modifiers, true);
         let down = self.down(now);
-        // The app is told: what is asked from here on is not about routing.
-        self.routed.set(down);
+        self.routed.set(self.routed.get().min(down));
         down
     }
 
     fn down(&self, now: Ledger) -> usize {
         if now.active && self.active && now.known {
-            now.keys.saturating_sub(self.old)
+            let held = modifiers(now.modifiers, self.stale, false);
+            let held = usize::from(held.number_of_modifiers());
+            now.keyed.saturating_sub(self.old + held)
         } else {
             0
         }
@@ -79,7 +80,7 @@ impl KeysDown {
     /// each press. What is asked later is asked for one of UIKit's callbacks,
     /// which can come for a press the app was never told of. Before UIKit asks
     /// for the text it marked itself it has marked text or asked for the
-    /// selection (F18, F19, herdr-uikit `text_state.rs`), and `count` or
+    /// selection (F18, F19, herdr-uikit `text_state.rs`), and
     /// `is_callback` was called.
     fn is_routing(&self, now: Ledger) -> bool {
         let (down, routed) = (self.down(now), self.routed.get());
@@ -128,12 +129,12 @@ impl Smoke {
 
     #[cfg(any(target_os = "ios", test))]
     fn ledger(&self, view: View, window: &Window) -> Ledger {
-        Ledger::new(
-            view.keyed,
-            window.modifiers(),
-            window.is_window_active(),
-            view.complete && self.hardware_keyboard_attached(),
-        )
+        Ledger {
+            keyed: view.keyed,
+            modifiers: window.modifiers(),
+            active: window.is_window_active(),
+            known: view.complete && self.hardware_keyboard_attached(),
+        }
     }
 
     /// `before_input` for a press the app is offered. Another one can be in
@@ -158,7 +159,7 @@ impl Smoke {
         let _ = asked;
     }
 
-    /// UIKit asks for something else than where a press goes.
+    /// UIKit calls, or asks for something else than where a press goes.
     pub(super) fn asked_by_uikit(&self, window: &Window) {
         #[cfg(any(target_os = "ios", test))]
         if let Some(view) = self.view(window) {

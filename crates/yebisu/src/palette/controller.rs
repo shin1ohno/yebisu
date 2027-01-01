@@ -108,15 +108,6 @@ impl Smoke {
         cx.notify();
     }
 
-    /// The status line that says what was refused is behind the palette.
-    pub(crate) fn note_refusal_in_palette(&mut self) {
-        if let (Some(session), Some(status)) = (
-            self.actions.palette.session.as_mut(),
-            &self.actions.key_status,
-        ) {
-            session.notice = Some(status.text.clone());
-        }
-    }
     pub(crate) fn toggle_palette(
         &mut self,
         window: &mut Window,

@@ -378,9 +378,16 @@ impl Desk<'_> {
     }
     /// What the person is told in place of what did not arrive.
     pub(crate) fn notice(&mut self) -> Option<String> {
-        self.view.update(self.cx, |this, _| {
-            this.actions.key_status.as_ref().map(|s| s.text.clone())
-        })
+        self.cx.run_until_parked();
+        let text = self.view.update(self.cx, |this, _| {
+            let status = this.actions.key_status.as_ref();
+            let status =
+                status.filter(|s| s.input && s.current(&this.terminal, this.board.selection));
+            status.map(|status| status.text.clone())
+        });
+        let drawn = self.cx.debug_bounds("input-notice").is_some();
+        assert_eq!(drawn, text.is_some(), "drawn, {text:?}");
+        text
     }
 
     /// Everything the peer got since the last call, as `pane:what`.
