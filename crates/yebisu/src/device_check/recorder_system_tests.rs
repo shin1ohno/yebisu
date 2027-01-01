@@ -514,11 +514,11 @@ fn conditions_are_read_where_they_are_in_force(cx: &mut TestAppContext) {
         None,
         "a selection is no mode"
     );
-    rig.ui(|this, window, cx| {
+    rig.ui(|this, _, cx| {
         this.terminal.input.options.option_alt = true;
         this.handoff.selection = None;
         this.toggle_selection();
-        this.begin_settings_modal(window, cx);
+        cx.notify();
     });
     rig.frame();
     let changed = rig.events();
@@ -527,7 +527,10 @@ fn conditions_are_read_where_they_are_in_force(cx: &mut TestAppContext) {
         fact(&changed, "mode.options.option_key"),
         Some("alt".into())
     );
-    assert!(fact(&changed, "mode.settings.section").is_some_and(|page| page.is_string()));
+    rig.ui(|this, window, cx| this.begin_settings_modal(window, cx));
+    rig.frame();
+    let open = rig.events();
+    assert!(fact(&open, "mode.settings.section").is_some_and(|page| page.is_string()));
 }
 
 /// A composition in the terminal is where UIKit's own unmark finds it.

@@ -79,6 +79,8 @@ pub(crate) use system::{notified, opened, pasted, pasted_text, put_on_the_pasteb
 pub(crate) use text::{
     because, copying, destination_change, discarded, dropped, marked, marking, typed, typing,
 };
+#[cfg(test)]
+pub(crate) use watch::frame_done;
 pub(crate) use watch::{card, frame_begins, ground, watch};
 
 /// What the recorder remembers between two taps. GPUI and its input callbacks
@@ -257,3 +259,6 @@ mod tests;
 #[cfg(test)]
 #[path = "recorder_tours_tests.rs"]
 pub(crate) mod tours;
+#[cfg(all(test, not(target_os = "ios")))]
+#[path = "recorder_views_tests.rs"]
+mod views_tests;

@@ -87,7 +87,7 @@ pub(crate) fn watch(root: AnyElement) -> AnyElement {
 }
 
 /// The frame that began with [`frame_begins`] is painted.
-fn frame_done() {
+pub(crate) fn frame_done() {
     parts::frame_done();
     with(|state| {
         let now = tap::now();

@@ -633,7 +633,7 @@ impl Smoke {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod toast_width_tests;

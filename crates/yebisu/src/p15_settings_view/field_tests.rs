@@ -248,6 +248,10 @@ fn a_session_misses_a_silent_tap_in_the_path(cx: &mut TestAppContext) {
                 recorder::snapshot(smoke, window);
             });
         });
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("変換".into()));
+        cx.simulate_keystrokes("cmd-v");
+        // No root of the app closes the frame here.
+        recorder::frame_done();
         let events = leave(cx, &tape);
         let field = Field::SettingsFile;
         paths += events.iter().filter(|event| {

@@ -495,6 +495,8 @@ fn a_session_misses_a_silent_tap_on_the_card(cx: &mut TestAppContext) {
     let files = [
         "terminal_controls.rs@command(\"close_link_card\")",
         "terminal_links/menu.rs",
+        "terminal_links/open.rs",
+        "upstream/terminal_painter.rs@@underlined",
     ];
     prove(&files, &[], || {
         let (view, cx, _wire) = connected(cx);
@@ -503,6 +505,14 @@ fn a_session_misses_a_silent_tap_on_the_card(cx: &mut TestAppContext) {
         show(&view, cx, "plain");
         activate(&view, cx);
         cx.simulate_keystrokes("escape");
+        let at = target(&view, cx, "osc8");
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        for held in [command(), Modifiers::none()] {
+            cx.simulate_modifiers_change(held);
+            cx.run_until_parked();
+        }
+        show(&view, cx, "osc8");
+        tap_button(cx, "url-card-open");
         leave(cx, &tape)
     });
 }

@@ -413,7 +413,12 @@ impl Smoke {
             .into_any_element();
         Some(bar)
     }
-    fn close_find_click(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_find_click(
+        &mut self,
+        _: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         check_tap!(@closing("find", "close_button"));
         self.close_find(window, cx);
     }

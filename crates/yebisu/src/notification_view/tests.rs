@@ -606,3 +606,12 @@ fn a_minimised_mac_window_still_posts_to_the_system(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// The system's answer to a request arrives.
+pub(crate) fn answer(result: Result<(), Failure>) {
+    let mut state = State::default();
+    let epoch = state.epoch;
+    let sent = state.sender.try_send((epoch, result));
+    sent.unwrap_or_else(|e| panic!("fixture: {e}"));
+    assert!(state.poll());
+}
