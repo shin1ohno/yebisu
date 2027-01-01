@@ -129,8 +129,45 @@
    "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
   ],
   "items": [
+   "dc-r3r4/r4-2.3"
+  ],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-frame-before-the-answer-never-ends",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "                        self.observe_answered_navigation();\n",
+  "new": "",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
+   "dc-r3r4/r4-2.3"
+  ],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-lost-target-blocks-the-next-move",
+  "file": "crates/yebisu/src/board.rs",
+  "old": "        if s.boot_id != boot || terminal.link.generation != generation {\n",
+  "new": "        if s.boot_id != boot\n            || terminal.link.generation != generation\n            || live.navigation.as_ref().is_some_and(|nav| !nav.matches(s))\n        {\n",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [
    "dc-r3r4/r4-2.4"
   ],
+  "defect": "d02"
+ },
+ {
+  "id": "m09-older-frame-of-the-old-pane-ends-a-move",
+  "file": "crates/yebisu/src/live.rs",
+  "old": "        if shown != self.left_pane.as_ref() {\n",
+  "new": "        if shown.is_some() {\n",
+  "tests": [
+   "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins"
+  ],
+  "items": [],
   "defect": "d02"
  },
  {
@@ -166,6 +203,73 @@
   ],
   "items": [],
   "defect": "d01"
+ },
+ {
+  "id": "m09-press-without-a-pane-is-unknown",
+  "file": "crates/yebisu/src/held_press.rs",
+  "old": "            Some(None) => true,\n",
+  "new": "            Some(None) => false,\n",
+  "tests": [
+   "discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane",
+   "actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-press-under-a-sheet-is-not-heard",
+  "file": "crates/yebisu/src/held_press.rs",
+  "old": "                if !event.is_held {\n",
+  "new": "                if event.is_held {\n",
+  "tests": [
+   "actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
+  ],
+  "items": [],
+  "defect": "d01"
+ },
+ {
+  "id": "m09-sheet-gives-the-keys-to-nobody",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        } else if self.terminal.open {\n            self.terminal.restore_keys = true;\n",
+  "new": "        } else if self.terminal.open && self.terminal.live.connected {\n            self.terminal.restore_keys = true;\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-sheet-over-a-command-drops-the-keyboard",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "            self.terminal.restore_keys = true;\n            self.restore_terminal_keys(window, cx, reason);\n",
+  "new": "            self.restore_terminal_keys(window, cx, reason);\n",
+  "tests": [
+   "actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_a_command_was_out"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-closed-find-holds-the-apps-keys",
+  "file": "crates/yebisu/src/terminal_controls.rs",
+  "old": "        if self.find_handoff.paused && !self.runs_without_host(&event.keystroke) {\n",
+  "new": "        if self.find_handoff.paused {\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away"
+  ],
+  "items": [],
+  "defect": "d04"
+ },
+ {
+  "id": "m09-search-leaves-the-palette-deaf",
+  "file": "crates/yebisu/src/input_retirement.rs",
+  "old": "        if self.terminal.input.release_after_native_search(revision) {\n            self.retirement.reason = None;\n",
+  "new": "        if self.terminal.input.release_after_native_search(revision) {\n",
+  "tests": [
+   "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away"
+  ],
+  "items": [],
+  "defect": "d04"
  },
  {
   "id": "m09-pending-size-counts-as-sent",

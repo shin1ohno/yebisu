@@ -267,19 +267,14 @@
     {
      "kind": "host-test",
      "name": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins",
-     "shows": "In both cases `b` typed after p3 is shown arrives at p3 once, without another click."
+     "shows": "p2's row is clicked and the host ends at p3. In all five orders of answer, snapshot and surface, also with the merged frame before the answer, `b` typed after p3 is shown arrives at p3 once, without another click; letters typed before that arrive nowhere."
     }
    ],
    "breaks": [
-    "m09-short-stay-is-forgotten"
-   ],
-   "review": {
-    "agree": false,
-    "note": "The test and its break are right for two orders, but the step names no order and in a third one the claim is false in the app. The refused order: the host merges both changes into one frame and sends it before the answer. I ran it: p3 is painted, `Navigating` stays, and a letter typed at p3 reaches no pane until the host publishes again. The fix of d02 looks only at snapshots that come after the answer (live.rs, observe_navigation). Needed: end the move when its answer finds a newer snapshot on another pane than the one it left, then this order as a row with a letter and a second move."
-   },
-   "break_result": {
-    "killed": true
-   }
+    "m09-short-stay-is-forgotten",
+    "m09-merged-focus-never-ends",
+    "m09-frame-before-the-answer-never-ends"
+   ]
   },
   {
    "item": "dc-r3r4/r4-2.4",
@@ -287,19 +282,12 @@
     {
      "kind": "host-test",
      "name": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins",
-     "shows": "In both cases a click on p1's space row sends exactly one more workspace.focus, p1 is shown and typing arrives there."
+     "shows": "In the same five orders a click on p1's row, its space or its agent, sends exactly one more focus request, p1 is shown and `c` arrives there."
     }
    ],
    "breaks": [
-    "m09-merged-focus-never-ends"
-   ],
-   "review": {
-    "agree": false,
-    "note": "Right for two orders, false in the app for a third one that the step does not exclude. The refused order: the host merges both changes into one frame and sends it before the answer. I ran it: p3 is painted, `Navigating` stays, and a click on p1's row sends no request until the host publishes again. Same cause and same repair as r4-2.3."
-   },
-   "break_result": {
-    "killed": true
-   }
+    "m09-lost-target-blocks-the-next-move"
+   ]
   },
   {
    "item": "dc-p7/7.3",
@@ -909,24 +897,16 @@
   {
    "id": "d01",
    "real": true,
-   "what_the_user_saw": "Ctrl-C was held down in one pane while another client moved the focus, a popup opened or the owner showed another host: the key went on repeating in the pane that came up and interrupted the program there; with report-all its release arrived there too.",
-   "fix": "fix(input): stop a held key when the focus moves to another pane",
-   "test": "discard_recovery_tests::a_held_key_does_not_follow_a_remote_focus_change",
-   "review": {
-    "sound": false,
-    "note": "Right for a key pressed in a pane: surrounding tests pass and a repeat in its own pane goes on. Missed: a key pressed while nothing takes input (a move or a command waits) has no known press, so when it is still held its repeats go to the pane that comes up; Ctrl-C during `Navigating` arrived at p2 as a repeat. Remember that press as one without a pane."
-   }
+   "what_the_user_saw": "Ctrl-C was held down in one pane while another client moved the focus, a popup opened or the owner showed another host: the key went on repeating in the pane that came up and interrupted the program there; with report-all its release arrived there too. A key pressed while a move or a command was waiting, or under a sheet, Find or the palette, went on in the pane that took input next.",
+   "fix": "fix(input): stop a held key when the focus moves to another pane; fix(input): keep a press that no pane took out of the next one",
+   "test": "discard_recovery_tests::a_held_key_does_not_follow_a_remote_focus_change; discard_recovery_tests::a_key_pressed_while_nothing_takes_input_reaches_no_pane; actions::availability_tests::covers::a_key_pressed_under_a_cover_never_repeats_behind_it"
   },
   {
    "id": "d02",
    "real": true,
    "what_the_user_saw": "A row was tapped and another client moved the focus on before the host published it: the new pane was shown, but the status stayed at `Navigating… · input paused`, typing went nowhere and every further tap was refused until a reconnect. Whether a real daemon merges two focus changes like that is not known.",
-   "fix": "fix(state): end a move that the host merged with a later one",
-   "test": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins",
-   "review": {
-    "sound": false,
-    "note": "Right when the answer comes before the merged frame. Missed: the merged frame before the answer, where the app stays at `Navigating` as before (dc-r3r4/r4-2.3 and r4-2.4 are refused for it). It also rests on the host never sending, after its answer, a snapshot it took before the move; typing would then go to the old pane. Nothing here shows that."
-   }
+   "fix": "fix(state): end a move that the host merged with a later one; fix(state): end a move whose merged frame came before the answer",
+   "test": "navigation_order_tests::a_focus_change_by_another_client_right_after_the_tap_wins; navigation_order_tests::a_move_answered_over_another_clients_pane_still_ends_at_its_target; board::tests::a_snapshot_of_another_boot_ends_no_move"
   },
   {
    "id": "d03",
@@ -938,6 +918,13 @@
     "sound": true,
     "note": "The command waits for the first newer frame after its answer, only when it moves the focus; zoom, an arrow at the edge and a tap on the shown tab still end with the answer, which the test covers, and a close does by the same rule. New tab, split and new space ask the host for the focus, so the frame comes. Surrounding tests pass."
    }
+  },
+  {
+   "id": "d04",
+   "real": true,
+   "what_the_user_saw": "With the host away, or a command on its way, Settings, New space or Forward a port was opened and closed: Command-B, Command-Shift-P, the … menu's Command palette and the OS menu did nothing until the terminal was tapped. The same after Find when the host was lost under it, for the two keys. After the sidebar's search the palette opened, but its field took no text.",
+   "fix": "fix(input): give the keys back to the terminal without a host; fix(palette): take text after a native field closed without a host",
+   "test": "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away; actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_a_command_was_out; shell::footer::tests::keys::a_sheet_returns_the_keys_to_an_open_find_bar"
   }
  ]
 }
