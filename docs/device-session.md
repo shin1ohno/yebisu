@@ -113,7 +113,8 @@ Parts of `drawn`:
   to the field is the line yebisu would copy, never the key), `menu:NAME` (`tab`, `row`, `agent`, `forward`,
   `rail`, `overflow`). All of these menus but `forward` also have `menu` events
   with their entries, the pick and the end, as the edit menu of UIKit (`edit`),
-  the edit bar and the link card have.
+  the edit bar and the link card have. The edit bar stays open behind a pick, so its
+  pick comes with the entries and its end later.
 
 `covered` means that an opaque panel of yebisu's, painted later, lies over the
 middle of the part. The veil behind a dialog is none, because one can read
@@ -297,7 +298,7 @@ device, and need no gesture.
 | Field | What it is for | Example |
 |---|---|---|
 | `goes_on` | goes on where the gesture before ended, with nothing arranged and no pause. `prepare` is done only when it is repeated alone, or when the one before did not pass | `"goes_on": true, "prepare": [{"do":"open","host":"h1"}, {"do":"run","command":"find"}]` |
-| `keeps` | lets a later gesture ask about this one, by the fact `{"kept":"GESTURE/NAME"}`: a fact at a moment (`at`), an answer (`question`) or how an item went (`item`: `pass`, `fail`, `open`). It is gone with `until` | in `mini.split`: `"keeps": [{"name":"halves","what":{"question":"halves"},"until":{"is":"keyboard","placement":"docked"}}]`, later `"only_if": [{"check":"is","fact":{"kept":"mini.split/halves"},"value":"two","given":{"is":"start"}}]` |
+| `keeps` | lets a later gesture ask about this one, by the fact `{"kept":"GESTURE/NAME"}`: a fact at a moment (`at`), an answer (`question`) or how an item went (`item`: `pass`, `fail`, `open`). It is gone with `until`. A gesture of which every claim asks for something that is not there is passed over, and the last page says which one has to be done first | in `mini.split`: `"keeps": [{"name":"halves","what":{"question":"halves"},"until":{"is":"keyboard","placement":"docked"}}]`, later `"only_if": [{"check":"is","fact":{"kept":"mini.split/halves"},"value":"two","given":{"is":"start"}}]` |
 | `words` | `{word}` in the gesture stands for the first of them in the first attempt, the second in the next: a text the owner did not see before, or a simpler case after a failure | `"words": ["links long 150", "links plain"]`, `{"do":"shell","host":"h2","line":"{word}"}` |
 | `instead_of` (of a claim) | counts only where the named gesture decided nothing about the item | `"instead_of": "float.soft_detach"` |
 | `hints` | a line on the card (`say`), or a ring around the last place of a part (`at`), from `when` to `until`. A finger goes through the ring | `{"say":"元のメニューの Paste を選びます。", "when":{"is":"lifecycle","phase":"active"}, "until":{"is":"menu","name":"edit","picked":"paste"}}`, `{"at":"link_card.open"}` |
@@ -309,8 +310,13 @@ An item that several gestures name passes only when each of them passed.
 
 The same motion again and again, while the app changes what it is done under. The
 card shows the key, the two marks or the word, large, with how many are left, and
-goes on by itself. A round begins when the app is through with its part. A missed
-press leaves the round open, a doubled one fails it, and neither spoils the next.
+goes on by itself. A round begins when the app is through with its part. What the hand
+missed or did twice comes again, marks at once and a key behind the others, and
+neither spoils the next. What yebisu did wrong in any of these presses stays a
+failure, and the card goes on with the rest: 「失敗として記録して次へ」 comes only
+behind the last round. Where nothing came at all, because iPadOS kept the key for
+itself, 「操作したのに反応がない」 leads on to the next one, and that key comes once
+more at the end.
 
 ```json
 "cycle": {"host": "h1",
@@ -334,8 +340,26 @@ press leaves the round open, a doubled one fails it, and neither spoils the next
 - `asks` are single words, such as the controls of a sheet, or ロック as the last:
   `{"name":"compact","say":"Compact","hand":{"is":"touched","on":"setting:density-Compact","phase":"ended"},"done":{"is":"drawn","part":"setting:density-Compact","on":true}}`.
   Judged by `in_round` too.
-- `before` arranges something for the rounds of a state, `before` and `after` of a
-  target or a word for that one. `rest_ms` waits for what must not come.
+- A mark is one cell. `near` lets so many columns beside it count: a finger needs 1 or
+  2, and no `near` is for an item about the very half of a character
+  (`"from":{"column":1,"near":1}`). A finger has to rest for half a second before it
+  moves, unless Select text is on; a tap, a scroll and a click are no selection and
+  leave the round open. A text that `print` prints lies on the first rows, where the
+  edit bar comes: print empty lines before it, `{"do":"print","host":"h1","text":"\n\n\n\n"}`.
+- An end with Copy of the edit bar is `{"is":"menu","name":"edit_bar","picked":"Copy"}`,
+  by the word on the button; any copy is `{"is":"copied"}`. Without `set`, `copy_on_select`,
+  `drag_select`, `command_key` and `terminal_priority` are the owner's.
+- A control that is chosen already shows nothing when it is touched. So `before` or
+  `prepare` sets another value, also for the second attempt:
+  `"before":[{"do":"set","option":"compact","value":false}]`. The sides of a choice are
+  `setting:density-Compact`, `density-Regular`, `sidebar-Dense` and `sidebar-Roomy`, and
+  of `option-key`, `command-key`, `shortcut-priority`, `japanese-candidates`,
+  `start-selection`, `copy` and `return` the one with `-1` is Alt, Ctrl, Terminal, At the
+  caret, Drag, On selection and Automatic, the one with `-0` the other.
+- `before` arranges something for the rounds of a state, before its options are set;
+  `before` and `after` of a target or a word do it for that one. The range that one text
+  left still stands at the next, and a hold inside it selects nothing: print the text
+  anew for each. `rest_ms` waits for what must not come.
 - `noted` with `"what": "rounds"` writes down which chords came for each key.
 
 ### What a claim can ask
@@ -386,7 +410,8 @@ behind a letter too.
   "sample"` puts a box, an underlined line and an image beside it, drawn by GPUI on
   this screen; `{"parts":["key_row","terminal"]}` draws where the parts lay.
 - `text` is set in the terminal's font.
-- A setup page with `ready_when` begins by itself once that is so, and `copy` puts a
+- A setup page with `ready_when` begins by itself once that is so by what was recorded
+  since the session was begun or gone on with, and `copy` puts a
   text on the pasteboard for another app:
   `"ready_when": {"check":"is","fact":"hardware_keyboard","value":true,"given":{"is":"start"}}`.
 
@@ -474,7 +499,7 @@ while the app arranges was asked for by nobody, so it fails the attempt.
 The app's own checks (`auto`) run in the owner's turn, and a result that comes
 after the attempt is over is dropped. An option set for one gesture goes back
 before the next, also one that a command of `run` changed (`toggle_sidebar`, the
-app zoom). An option that is not set has the owner's value, so a gesture that
+app zoom) or the hand, because the card said so. An option that is not set has the owner's value, so a gesture that
 depends on one sets it, also to its default. An act that cannot be done, also
 one of which its host says so later (`failed print on p9`), or whose effect is
 not there within 20 seconds (a practice host on the screen, an arrangement
@@ -500,7 +525,8 @@ The card must not hide what a gesture looks at. It keeps clear of the row with
 the cursor, so a practice program shows what the owner has to read near it:
 `edit` has its mode on the first row, not on the last as vi does. It also keeps
 clear of every part that a claim or a question of the gesture names (`part`,
-`on`, `ended_on`, `above`, `clear_of`), where that was painted last; `terminal`
+`on`, `ended_on`, `above`, `clear_of`), that a cycle has the hand touch, that ends a
+step or that a hint has a ring around, where that was painted last; `terminal`
 and `pane:ID` are none, because the card has to lie on something. So name the
 part in a claim, or the card may cover it.
 
@@ -602,7 +628,7 @@ output unused, loses its own link and no other.
 | The app's tab, pane and zoom on a Herdr 2 host | with the next `open`: the host is then opened as for the first time |
 | Settings, command palette, Find, rename, the host sheets, the forward sheet, New space, the menus of a row, the link card, Resize panes, Select text | with the next `open`, after a gesture with `run`, and at the end. The search field closes by the hand only, so no act opens it |
 | The focus that `release_focus` or the hand took from the terminal | with the next `open` |
-| A setting that a command of `run` changed | before the next gesture is arranged |
+| A setting that a command of `run` or the hand changed | before the next gesture is arranged |
 | The tabs of a Herdr 2 practice host, which the app writes into its container like those of any other (`core-…-default.json`), and agents pinned on a practice host | at the end or a pause of the session, and at the next launch when the app was killed in the middle; the pins also with the next `open` |
 | The pasteboard | never ("Running it" below) |
 
