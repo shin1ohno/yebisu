@@ -1,6 +1,6 @@
 //! The palette's rows over a Herdr 2 host (docs/command-palette.md, step 5),
 //! read from what is painted.
-use super::rig::{Peer, Received, Rig};
+use super::rig::{PATIENCE, Peer, Received, Rig};
 use crate::{actions, app::Smoke, core::TabInfo};
 use gpui::{Keystroke, Modifiers, TestAppContext, px, size};
 use sheprd_commands::Command;
@@ -812,7 +812,7 @@ fn keycaps(
 
 /// Waits until the view shows `want`, or gives back what it shows instead.
 fn settle(rig: &mut Rig, before: &Seen, want: &Seen) -> Seen {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         rig.cx.run_until_parked();
         let seen = rig.view.update(rig.cx, |this, cx| {

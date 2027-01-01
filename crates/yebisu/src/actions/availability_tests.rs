@@ -293,7 +293,7 @@ fn local_commands_work_while_a_request_is_held(cx: &mut TestAppContext) {
         rig.pump("the host took the request", |_| {
             runs.as_ref().is_none_or(|runs| runs.waiting() == 1)
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + rig::PATIENCE;
         while !herdr2 && sent.is_empty() {
             assert!(std::time::Instant::now() < deadline, "no split request");
             sent.extend(rig.received().requests);

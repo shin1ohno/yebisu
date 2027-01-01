@@ -58,7 +58,8 @@ pub(crate) struct Rig<'a> {
     read: (usize, usize),
 }
 
-const PATIENCE: Duration = Duration::from_secs(30);
+/// How long a state may take on a busy machine; a wait ends with the state.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 
 fn window(cx: &mut TestAppContext, width: f32) -> (Entity<Smoke>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));

@@ -296,6 +296,8 @@ fn serve(
                     if cfg!(target_abi = "sim") && std::env::var_os("YEBISU_P12_QA").is_some() {
                         120
                     } else {
+                        // A test may draw many frames while it holds one request;
+                        // the client fails the link after 60 s.
                         50
                     };
                 let released = gate.recv_timeout(Duration::from_secs(timeout));

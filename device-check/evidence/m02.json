@@ -115,7 +115,8 @@
     }
    ],
    "breaks": [
-    "m02-rename-without-a-layout"
+    "m02-rename-without-a-layout",
+    "m02-rename-pane-on-herdr2"
    ]
   },
   {
@@ -130,7 +131,9 @@
    "breaks": [
     "m02-one-pane-names-tabs",
     "m02-zoom-blames-the-host",
-    "m02-layout-blames-the-host"
+    "m02-layout-blames-the-host",
+    "m02-priority-is-not-named",
+    "m02-failed-dial-still-waits"
    ]
   },
   {
@@ -236,7 +239,8 @@
     }
    ],
    "breaks": [
-    "m02-backdrop-below-the-tabs-herdr1"
+    "m02-backdrop-below-the-tabs-herdr1",
+    "m02-backdrop-beside-the-sidebar-herdr1"
    ]
   },
   {
@@ -249,7 +253,8 @@
     }
    ],
    "breaks": [
-    "m02-backdrop-below-the-tabs-herdr2"
+    "m02-backdrop-below-the-tabs-herdr2",
+    "m02-backdrop-beside-the-sidebar-herdr2"
    ]
   },
   {

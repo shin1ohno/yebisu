@@ -4,10 +4,11 @@ use super::{
     row_color,
 };
 use crate::{
-    actions::availability_tests::rig::{Received, Rig, Sidebar},
+    actions::availability_tests::rig::{PATIENCE, Received, Rig, Sidebar},
     shell::style::color,
 };
 use gpui::{Hsla, Pixels, TestAppContext, point, px, rgb};
+use std::time::{Duration, Instant};
 
 const TWO_SPACES: &str = include_str!("../../fixtures/herdr-app/two-spaces.json");
 
@@ -175,12 +176,12 @@ fn a_tapped_row_runs_its_command_and_a_grey_one_looks_grey(cx: &mut TestAppConte
             rig.click_on(&format!("palette-row-{name}"));
             rig.assert_palette(false, &case);
             if more_tabs + more_panes > 0 {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                let deadline = Instant::now() + PATIENCE;
                 while (tabs(rig), panes(rig)) == (tabs_before, panes_before)
-                    && std::time::Instant::now() < deadline
+                    && Instant::now() < deadline
                 {
                     rig.pump("one poll", |_| true);
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::thread::sleep(Duration::from_millis(5));
                 }
             }
             let received = rig.received_until_now();
@@ -362,7 +363,7 @@ fn the_closing_tap_does_nothing_behind_the_backdrop(cx: &mut TestAppContext) {
         for target in [tab, space] {
             let before = behind(rig);
             rig.click_on(target);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = Instant::now() + PATIENCE;
             loop {
                 rig.pump("one poll", |_| true);
                 let after = behind(rig);
@@ -370,7 +371,7 @@ fn the_closing_tap_does_nothing_behind_the_backdrop(cx: &mut TestAppContext) {
                     break;
                 }
                 assert!(
-                    std::time::Instant::now() < deadline,
+                    Instant::now() < deadline,
                     "{item}: without the palette a tap on {target} does nothing either"
                 );
             }

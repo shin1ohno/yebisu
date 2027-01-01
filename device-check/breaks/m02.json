@@ -108,6 +108,18 @@
   ]
  },
  {
+  "id": "m02-rename-pane-on-herdr2",
+  "file": "crates/yebisu/src/shell/rename/herdr2.rs",
+  "old": "        return Some(HERDR2);\n    }\n    if !terminal.live.connected",
+  "new": "        return None;\n    }\n    if !terminal.live.connected",
+  "tests": [
+   "actions::availability_tests::herdr2_rows::the_right_rows_are_drawn_as_available_in_every_state"
+  ],
+  "items": [
+   "pal/5.10"
+  ]
+ },
+ {
   "id": "m02-one-pane-names-tabs",
   "file": "crates/yebisu/src/actions/availability.rs",
   "old": "\"At least two panes are required\"",
@@ -136,6 +148,30 @@
   "file": "crates/yebisu/src/actions.rs",
   "old": "        return Err(R::ProtectedLayout);\n    }\n    if tab.zoomed",
   "new": "        return Err(R::Unsupported);\n    }\n    if tab.zoomed",
+  "tests": [
+   "actions::availability_tests::herdr2_rows::every_disabled_row_states_its_true_reason"
+  ],
+  "items": [
+   "pal/5.11"
+  ]
+ },
+ {
+  "id": "m02-priority-is-not-named",
+  "file": "crates/yebisu/src/actions.rs",
+  "old": "let reason = availability::UnavailableReason::TerminalPriority;",
+  "new": "let reason = availability::UnavailableReason::Context;",
+  "tests": [
+   "actions::availability_tests::herdr2_rows::every_disabled_row_states_its_true_reason"
+  ],
+  "items": [
+   "pal/5.11"
+  ]
+ },
+ {
+  "id": "m02-failed-dial-still-waits",
+  "file": "crates/yebisu/src/actions/availability.rs",
+  "old": "core.is_none() && awaited {",
+  "new": "core.is_none() && (awaited || !awaited) {",
   "tests": [
    "actions::availability_tests::herdr2_rows::every_disabled_row_states_its_true_reason"
   ],
@@ -257,6 +293,30 @@
   "file": "crates/yebisu/src/palette/view.rs",
   "old": "                .debug_selector(|| \"palette-backdrop\".into())\n                .absolute()\n                .inset_0()",
   "new": "                .debug_selector(|| \"palette-backdrop\".into())\n                .absolute()\n                .left_0()\n                .right_0()\n                .bottom_0()\n                .top(px(if self.terminal.core_mode { 100. } else { 0. }))",
+  "tests": [
+   "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop"
+  ],
+  "items": [
+   "pal/4.22"
+  ]
+ },
+ {
+  "id": "m02-backdrop-beside-the-sidebar-herdr1",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                .debug_selector(|| \"palette-backdrop\".into())\n                .absolute()\n                .inset_0()",
+  "new": "                .debug_selector(|| \"palette-backdrop\".into())\n                .absolute()\n                .top_0()\n                .right_0()\n                .bottom_0()\n                .left(px(if !self.terminal.core_mode { 300. } else { 0. }))",
+  "tests": [
+   "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop"
+  ],
+  "items": [
+   "pal/4.9"
+  ]
+ },
+ {
+  "id": "m02-backdrop-beside-the-sidebar-herdr2",
+  "file": "crates/yebisu/src/palette/view.rs",
+  "old": "                .debug_selector(|| \"palette-backdrop\".into())\n                .absolute()\n                .inset_0()",
+  "new": "                .debug_selector(|| \"palette-backdrop\".into())\n                .absolute()\n                .top_0()\n                .right_0()\n                .bottom_0()\n                .left(px(if self.terminal.core_mode { 300. } else { 0. }))",
   "tests": [
    "palette::view::tests::the_closing_tap_does_nothing_behind_the_backdrop"
   ],
