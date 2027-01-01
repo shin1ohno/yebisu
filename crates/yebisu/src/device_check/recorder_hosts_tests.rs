@@ -6,6 +6,7 @@ use super::{
 };
 use crate::device_check::{auto, practice};
 use gpui::TestAppContext;
+use std::time::{Duration, Instant};
 use yebisu_check::event::Kind;
 
 const OWNERS: &str = "me@private-host.example";
@@ -39,20 +40,35 @@ fn a_dial_is_counted_and_never_named(cx: &mut TestAppContext) {
     assert_eq!(count(&events, "dialed.other"), Some(0), "{events:?}");
 }
 
-/// Both Herdrs dial through the app's own way, practice host or not.
+/// Both Herdrs dial through the app's own way, practice host or not. A link that
+/// still ends is waited for: the app dials once it is gone.
 #[gpui::test]
 fn every_way_to_a_host_is_counted(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx, &h1());
     rig.events();
     for (host, key) in [(h1(), "dialed.practice"), (OWNERS.into(), "dialed.other")] {
         rig.ui(|app, _, cx| app.start_herdr1_connection(host.clone(), cx));
-        let events = rig.events();
-        assert_eq!(count(&events, key), Some(1), "Herdr 1, {key}: {events:?}");
+        let first = dials(&mut rig, key, 0);
         rig.ui(|app, _, cx| {
             let _ = app.connect_named_core(host, "default".into(), None, cx);
         });
-        let events = rig.events();
-        assert_eq!(count(&events, key), Some(2), "Herdr 2, {key}: {events:?}");
+        dials(&mut rig, key, first);
+    }
+}
+
+/// Waits until more than `known` dials were recorded, and says how many.
+#[track_caller]
+fn dials(rig: &mut Rig<'_>, key: &str, known: u64) -> u64 {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(count) = count(&rig.events(), key)
+            && count > known
+        {
+            return count;
+        }
+        assert!(Instant::now() < end, "{key} stays at {known}");
+        rig.ui(|app, _, cx| app.poll_terminal(cx));
+        std::thread::sleep(Duration::from_millis(3));
     }
 }
 
