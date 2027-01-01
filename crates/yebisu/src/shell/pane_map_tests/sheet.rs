@@ -14,7 +14,7 @@ use crate::{
 };
 use gpui::{Entity, TouchEvent, TouchId, TouchPhase, VisualTestContext};
 use sheet::Shown;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAP: &str = "shell-tab-map-0";
 
@@ -137,6 +137,28 @@ fn given(host: &Host, of: impl Fn(&str) -> bool) -> (usize, usize) {
     (theirs.len(), resized)
 }
 
+/// As `given`, once nothing is resized any more: the drawn tab may still be
+/// getting the size that its first paint asked for.
+fn rested(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    host: &Host,
+    of: impl Fn(&str) -> bool,
+) -> (usize, usize) {
+    let end = Instant::now() + Duration::from_secs(20);
+    let (mut last, mut since) = (given(host, &of), Instant::now());
+    while since.elapsed() < Duration::from_millis(600) {
+        assert!(Instant::now() < end, "the sizes never rest: {last:?}");
+        draw(view, cx);
+        std::thread::sleep(Duration::from_millis(5));
+        let now = given(host, &of);
+        if now != last {
+            (last, since) = (now, Instant::now());
+        }
+    }
+    last
+}
+
 /// (a) of the design. The map of the tab on the screen shows both panes live
 /// without an attach or a resize, and a tap on the second one goes there.
 #[gpui::test]
@@ -145,7 +167,8 @@ fn a_tap_on_the_tabs_map_shows_its_panes_and_a_tap_on_one_goes_there(cx: &mut Te
     let (view, second, cx) = herdr2(cx, &host, 1200.);
     let first = view.read_with(cx, |this, _| focused(this));
     let drawn = [first.unwrap_or_else(|| panic!("the first pane")), second];
-    let before = given(&host, |terminal| drawn.iter().any(|id| id == terminal));
+    let before = rested(&view, cx, &host, |id| drawn.iter().any(|pane| pane == id));
+    let sizes = host.viewers().resizes();
     tap(cx, MAP);
     assert!(view.read_with(cx, |this, _| this.pane_map_open()));
     draw(&view, cx);
@@ -166,7 +189,8 @@ fn a_tap_on_the_tabs_map_shows_its_panes_and_a_tap_on_one_goes_there(cx: &mut Te
     assert_eq!(
         given(&host, |terminal| drawn.iter().any(|id| id == terminal)),
         before,
-        "the map of the drawn tab attaches and resizes nothing"
+        "the map of the drawn tab attaches and resizes nothing: {sizes:?}, then {:?}",
+        host.viewers().resizes()
     );
     tap(cx, "pane-map-pane-2");
     assert!(!view.read_with(cx, |this, _| this.pane_map_open()));

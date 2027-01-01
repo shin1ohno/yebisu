@@ -305,11 +305,23 @@ fn issue_1568_a_tap_types_the_agents_command_once(cx: &mut TestAppContext) {
         cx.debug_bounds("resume-command").is_some(),
         "what the tap types is shown first"
     );
-    // The window may still be changing the terminal's size.
-    shared.until(cx, "the terminal", |this| this.terminal.input.ready);
-    let row = cx.debug_bounds(ROW);
-    let at = row.unwrap_or_else(|| panic!("no Resume row")).center();
-    cx.simulate_click(at, Modifiers::none());
+    // While the window changes the terminal's size the tap types nothing and
+    // says so; the person taps again.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let at = loop {
+        shared.until(cx, "the terminal", |this| this.terminal.input.ready);
+        open_menu(&shared.view, cx);
+        let row = cx.debug_bounds(ROW);
+        let at = row.unwrap_or_else(|| panic!("no Resume row")).center();
+        cx.simulate_click(at, Modifiers::none());
+        let said = shared
+            .view
+            .read_with(cx, |this, _| this.terminal.live.status.clone());
+        if !said.contains("tap the terminal first") {
+            break at;
+        }
+        assert!(Instant::now() < deadline, "{said}");
+    };
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
     let text = |this: &Smoke| {
