@@ -167,3 +167,30 @@ fn catalog_availability(terminal: &TerminalView, row: &actions::Action) -> bool 
         .find(|catalog| catalog.label == row.label)
         .is_some_and(|catalog| catalog.available)
 }
+
+/// With Command key: Ctrl the program gets the keys that came later, so no
+/// list names them as the app's.
+#[test]
+fn keys_that_the_program_gets_are_not_listed_as_the_apps() {
+    let mut terminal = TerminalView {
+        open: true,
+        core_mode: true,
+        ..TerminalView::default()
+    };
+    let actions = Actions::default();
+    for control in [false, true] {
+        terminal.input.options.command_control = control;
+        let rows = shortcut_rows(&terminal, &actions);
+        let agents = rows
+            .iter()
+            .find(|row| row.shortcuts == [crate::shell::agent_keys::SHORTCUTS])
+            .unwrap_or_else(|| panic!("no row for the agents"));
+        assert_eq!(agents.available, !control);
+        assert_eq!(agents.reason.as_deref(), control.then_some(SENT_TO_PROGRAM));
+        let find = actions::catalog(&terminal);
+        let find = find.iter().find(|row| row.info.command == Command::Find);
+        let find = find.unwrap_or_else(|| panic!("no Find"));
+        let keys = actions::presentation::shortcut_labels(&terminal, &actions, find);
+        assert_eq!(keys.is_empty(), control, "{keys:?}");
+    }
+}

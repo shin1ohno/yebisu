@@ -45,6 +45,8 @@ pub(crate) struct UrlActions {
     pub(crate) swallow_up: bool,
     /// A press still to be asked about (`resolve.rs`).
     pub(super) ask: Option<super::resolve::Ask>,
+    /// What a quick second press may still do (`repeat.rs`).
+    pub(crate) repeat: super::repeat::Repeat,
     /// Addresses the card opened, and actions refused as stale: receipts
     /// for QA and tests (`qa.state` carries them as `url_card`).
     pub(crate) opened: u64,
@@ -423,6 +425,10 @@ impl Smoke {
         // The native menu's gesture is not this one: its Cancelled must not
         // dismiss a menu this press never showed.
         self.edit_menu.gesture = None;
+        // A finger's hold is a gesture of its own: the card takes the next tap.
+        if card.held {
+            self.terminal.url_actions.repeat.end();
+        }
         self.terminal.url_actions.card = Some(card);
         self.url_card_receipt("shown");
         crate::qa_ax::count("url_card_shown");

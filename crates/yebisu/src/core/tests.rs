@@ -277,9 +277,9 @@ fn core_wire_receives_uikit_callbacks_for_all_input_options(cx: &mut TestAppCont
         } else {
             expected.extend_from_slice(b"core-clipboard");
         }
-        // The native Paste, then Paste image, which takes the text when the
-        // clipboard has no image (#1285).
-        expected.extend_from_slice(b"core-clipboardcore-clipboardEND");
+        // The native Paste. Paste image sends nothing: there is no image, and
+        // no agent that would get the text instead (#1285).
+        expected.extend_from_slice(b"core-clipboardEND");
         assert_eq!(bytes, expected, "option bits={bits}");
         view.update(cx, |this, _| {
             this.terminal.core.take();

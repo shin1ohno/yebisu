@@ -14,8 +14,8 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, Context, Div, MouseButton, Pixels, Rgba, Role, Stateful, Toggled, Window, canvas,
-    div, prelude::*, px, rgb,
+    AnyElement, Context, Div, MouseButton, Pixels, Rgba, Role, SharedString, Stateful, Toggled,
+    Window, canvas, div, prelude::*, px, rgb, transparent_black,
 };
 use std::time::Duration;
 use yebisu_parity::compose::{Attachment, AttachmentState, Dictating, Msg, Phase};
@@ -407,6 +407,7 @@ impl Smoke {
                         this.tell_compose(Msg::DictateToggle, window, cx);
                     })),
             )
+            .children(self.dictation_language(cx))
             .child(div().flex_1())
             .child(
                 tool(
@@ -451,6 +452,29 @@ impl Smoke {
                         }
                     })),
             )
+    }
+
+    /// The language that dictation hears, beside Stop. A tap changes it.
+    fn dictation_language(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let field = self.shell.compose.open.as_ref()?.field.read(cx);
+        let hearing = self.shell.compose.hears.now.clone()?;
+        if !matches!(field.composer().view().dictating, Dictating::Listening(_)) {
+            return None;
+        }
+        let more = hearing.languages.next().is_some();
+        Some(
+            tool("compose-language", hearing.name.clone())
+                .aria_label(format!("Dictation language: {}", hearing.name))
+                .when(!more, |label| {
+                    label.role(Role::Label).bg(transparent_black())
+                })
+                .children(qa_ax::mark(ids::COMPOSE_LANGUAGE, hearing.name))
+                .when(more, |button| {
+                    button.on_click(cx.listener(|this, _, window, cx| {
+                        this.change_dictation_language(window, cx);
+                    }))
+                }),
+        )
     }
 
     /// Gives the open sheet a message of one of its buttons.
@@ -536,7 +560,8 @@ fn measured(cx: &Context<Smoke>, of: fn(&mut Drawn) -> &mut Pixels) -> impl Into
     .inset_0()
 }
 
-fn text_button(id: &'static str, label: &'static str) -> Stateful<Div> {
+fn text_button(id: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -546,11 +571,11 @@ fn text_button(id: &'static str, label: &'static str) -> Stateful<Div> {
         .flex()
         .items_center()
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .child(label)
 }
 
-fn tool(id: &'static str, label: &'static str) -> Stateful<Div> {
+fn tool(id: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
     text_button(id, label)
         .px(px(metric::INSET))
         .flex_none()

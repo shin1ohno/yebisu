@@ -410,6 +410,7 @@ impl PagedCensus {
             title: visible.title.clone(),
             scroll: visible.scroll,
             mouse_reporting: visible.mouse_reporting,
+            alternate: visible.alternate,
             pictures: visible.pictures.clone(),
             cursor: Default::default(),
         };

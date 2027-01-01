@@ -20,6 +20,9 @@ pub(crate) struct Live {
     pub input_epoch: u64,
     /// Herdr 2: the tab is drawn at the size it has on the computer.
     pub watching: bool,
+    /// Herdr 2: the program with the keys is known to draw on the alternate
+    /// screen. Its panes on `surface` never say so.
+    pub alternate_screen: bool,
     /// `input_epoch` as of the last completed `apply`, readable without this
     /// mailbox's lock. Shared with Link like `version_mismatch`.
     pub published_epoch: Arc<AtomicU64>,

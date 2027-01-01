@@ -103,7 +103,7 @@ impl Smoke {
                 let Some(number) = agent_number(&event.keystroke) else {
                     return;
                 };
-                if this.terminal_claims_command_keys(window)
+                if this.program_gets_later_keys(window)
                     || this.input_modal()
                     || this.actions.palette.is_open()
                     || this.terminal.input.composition.marked.is_some()

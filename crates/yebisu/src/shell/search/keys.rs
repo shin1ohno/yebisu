@@ -14,11 +14,11 @@ pub(in crate::shell) fn is(event: &KeyDownEvent, shortcut: &'static str) -> bool
 }
 
 impl Smoke {
-    /// Whether the app's own ⌘ keys work now: not under a sheet or Find, not
+    /// Whether search's own ⌘ keys work now: not under a sheet or Find, not
     /// during a composition, and not while ⌘ belongs to the terminal.
     pub(in crate::shell) fn app_keys_free(&self, window: &Window) -> bool {
         crate::actions::catalog_context_available(&self.terminal)
-            && !crate::actions::command_priority_masked(&self.terminal, &self.actions)
+            && !crate::actions::later_keys_to_program(&self.terminal)
             && !self.input_modal()
             && !self.search_open()
             && self.find.is_none()

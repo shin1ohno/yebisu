@@ -225,3 +225,19 @@ fn a_copy_not_yet_taken_survives_newer_views(cx: &mut TestAppContext) {
     waiting(&|live| text(live).contains("LATER"));
     copied(&view, cx, "hello");
 }
+
+/// Option and a click ask it of the program with the keys
+/// (`terminal_view/caret_click.rs`), not of the one beside it.
+#[gpui::test]
+fn only_the_pane_with_the_keys_says_that_it_is_full_screen(cx: &mut TestAppContext) {
+    let (view, peer, cx) = open(cx);
+    send(&view, cx, Command::Split);
+    wait(&view, cx, "two panes", |live| panes(live) == 2);
+    peer.print("t3", "\x1b[?1049hEDITOR");
+    wait(&view, cx, "the editor", |live| {
+        text(live).contains("EDITOR")
+    });
+    assert!(!view.read_with(cx, |this, _| this.terminal.live.alternate_screen));
+    send(&view, cx, Command::FocusAddress("t3".into()));
+    wait(&view, cx, "the keys there", |live| live.alternate_screen);
+}

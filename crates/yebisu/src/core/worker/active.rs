@@ -388,6 +388,7 @@ impl Active {
         if let Some(pictures) = self.terminals[index].pictures() {
             self.screens[index].pictures = pictures;
         }
+        self.screens[index].alternate = self.terminals[index].alternate_screen();
         Ok(())
     }
 

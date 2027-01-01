@@ -1,6 +1,6 @@
 //! Changes: a read-only view of what git sees changed in a space's folder,
 //! by repository, and one file's difference at a time (issues 61, 1600 and
-//! 1464). The Space menu and a space row's menu open it.
+//! 1464), whose lines can be copied (`select.rs`, issue 62). The Space menu and a space row's menu open it.
 //!
 //! Nothing runs before that tap, and nothing repeats on its own: opening the
 //! view, Refresh and choosing a file each ask the host once, on a worker over
@@ -12,6 +12,8 @@ mod diff;
 mod host;
 mod kept;
 mod listing;
+mod select;
+mod select_view;
 mod syntax;
 mod text;
 mod view;
@@ -22,6 +24,7 @@ use crate::{app::Smoke, board::snapshot};
 use gpui::{Context, FocusHandle, Window};
 use host::Run;
 use kept::{FileId, Kept, SpaceKey, Spaces};
+use select::Selection;
 use worker::{Answer, Ask, Found, Request, Worker};
 
 /// The script that lists the changes, for the login shell wrapper's test.
@@ -81,6 +84,8 @@ pub(crate) struct ChangesState {
     list_error: Option<Error>,
     file_error: Option<Error>,
     focus: Option<FocusHandle>,
+    /// The lines chosen to be copied.
+    lines: Selection,
 }
 
 impl std::fmt::Debug for ChangesState {
@@ -289,6 +294,7 @@ impl Smoke {
     pub(crate) fn close_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.shell.changes;
         state.stop();
+        state.lines.clear();
         state.open = None;
         state.focus = None;
         self.return_keys_to_terminal(window, cx);
@@ -377,6 +383,7 @@ impl Smoke {
                 cx.notify();
             }
         }
+        self.poll_changes_selection(cx);
         crate::qa_ax::report("changes", || self.changes_qa());
     }
 
@@ -391,6 +398,7 @@ impl Smoke {
             "repositories": kept.listing.as_ref().map(|listing| listing.repos.len()),
             "selected": kept.selected.is_some(),
             "lines": kept.diff.as_ref().map(|diff| diff.lines.len()),
+            "chosen": self.changes_copied().map(|copied| copied.lines),
             "error": state.list_error.is_some() || state.file_error.is_some(),
         })
     }

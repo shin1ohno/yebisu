@@ -3,11 +3,13 @@
 //! ground and from the other kind, and all text on it reads. Any theme can be
 //! imported, so this holds for every ground, not only for the app's own.
 use super::{diff::Kind, syntax::Token};
-use crate::{terminal_contrast::ratio as contrast, theme::Theme};
+use crate::{shell::style::color, terminal_contrast::ratio as contrast, theme::Theme};
 
 /// The least contrast of a changed row with the ground, and between an added
 /// and a removed row.
 pub(super) const ROW: f32 = 1.3;
+/// The least contrast of a chosen row with the same row before.
+pub(super) const CHOSEN: f32 = 1.5;
 /// The least contrast of text with its row (WCAG AA).
 pub(super) const TEXT: f32 = 4.5;
 const STEPS: u32 = 64;
@@ -87,6 +89,21 @@ impl Colors {
             plain: Row::new(ground, theme),
             added: Row::new(added, theme),
             removed: Row::new(removed, theme),
+        }
+    }
+
+    /// The same rows once a person chose them to be copied.
+    pub(crate) fn selected(&self, theme: &Theme) -> Self {
+        let row = |row: &Row| {
+            let ground = tint(row.ground, color::ACCENT, |color| {
+                contrast(color, row.ground) >= CHOSEN
+            });
+            Row::new(ground, theme)
+        };
+        Self {
+            plain: row(&self.plain),
+            added: row(&self.added),
+            removed: row(&self.removed),
         }
     }
 

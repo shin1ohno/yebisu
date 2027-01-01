@@ -32,6 +32,40 @@ pub(super) fn code(bytes: &[u8]) -> String {
     out
 }
 
+/// A line of a file for the clipboard, where the drawn one differs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Source {
+    /// Tabs, blanks and every other character as they are. Only the return of
+    /// a Windows line end is left out, which nothing on the screen shows; and
+    /// bytes that are no text are U+FFFD here too.
+    pub(super) text: String,
+    /// The drawn line ends in "…" before this one does.
+    pub(super) cut: bool,
+    /// It has a character that is drawn as a mark, since it shows nothing by
+    /// itself.
+    pub(super) hidden: bool,
+}
+
+/// What the file has where `drawn`, the [`code`] of `bytes`, is not it.
+pub(super) fn source(bytes: &[u8], drawn: &str) -> Option<Source> {
+    let text = String::from_utf8_lossy(bytes.strip_suffix(b"\r").unwrap_or(bytes));
+    if text == drawn {
+        return None;
+    }
+    let mut before = None;
+    let mut hidden = false;
+    for c in text.chars() {
+        let as_drawn = if c == '\t' { ' ' } else { seen(c, before) };
+        hidden |= c != '\t' && as_drawn != c;
+        before = Some(as_drawn);
+    }
+    Some(Source {
+        cut: drawn.chars().count() > MAX_COLUMNS && drawn.ends_with('…'),
+        hidden,
+        text: text.into_owned(),
+    })
+}
+
 /// A path, a branch or an error on one line.
 pub(super) fn line(text: &str) -> String {
     code(text.as_bytes())

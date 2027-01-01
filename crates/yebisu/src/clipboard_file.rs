@@ -19,6 +19,8 @@ const MOST: usize = 10;
 const NAME_LIMIT: usize = 120;
 /// The name of a file whose own cannot be read.
 const UNNAMED: &str = "pasted-file";
+/// The most characters of a name in a notice, which has room for one line.
+const SHOWN_NAME: usize = 40;
 /// Stands for the name in a refusal, when the clipboard gives none.
 const NO_NAME: &str = "one of the copied items";
 const CHUNK: usize = 256 * 1024;
@@ -106,6 +108,7 @@ pub(crate) enum Refused {
 impl Refused {
     /// What the person reads about the file `name`.
     fn about(self, name: &str) -> Error {
+        let name = shown_name(name);
         match self {
             Self::Stopped => Error::Ssh(CANCELLED.into()),
             #[cfg(any(target_os = "ios", test))]
@@ -121,6 +124,27 @@ fn refused(why: &str) -> Error {
     Error::Ssh(format!("Paste refused: {why}"))
 }
 
+/// `name` for a notice.
+pub(crate) fn shown_name(name: &str) -> String {
+    short(name, SHOWN_NAME)
+}
+
+/// At most `most` characters of `text`: a long one loses its middle, so that
+/// a name keeps its start and its extension.
+pub(crate) fn short(text: &str, most: usize) -> String {
+    let count = text.chars().count();
+    if count <= most {
+        return text.to_owned();
+    }
+    let end = most / 2;
+    let start = most.saturating_sub(end + 1);
+    let mut chars = text.chars();
+    let mut shown: String = chars.by_ref().take(start).collect();
+    shown.push('…');
+    shown.extend(chars.skip(count - start - end));
+    shown
+}
+
 fn admit_count(count: usize) -> Result<()> {
     if count > MOST {
         return Err(refused(&format!("{count} files; {MOST} at most")));
@@ -128,19 +152,20 @@ fn admit_count(count: usize) -> Result<()> {
     Ok(())
 }
 
-/// `name` as it goes to a host: its last component without control, joining,
-/// line or direction characters, short enough for every file system. It comes from
-/// another app.
+/// Whether `c` draws nothing, turns the text around it or ends a line.
+fn hides(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+            | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}')
+}
+
+/// `name` as it goes to a host: its last component without a character that
+/// `hides`, short enough for every file system. It comes from another app.
 fn clean_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let shown: String = last
-        .chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-                    | '\u{2060}'..='\u{206f}' | '\u{feff}')
-        })
-        .collect();
+    let shown: String = last.chars().filter(|c| !hides(*c)).collect();
     let shown = shown.trim();
     if shown.trim_matches('.').is_empty() {
         return UNNAMED.to_owned();
@@ -160,11 +185,16 @@ fn clean_name(name: &str) -> String {
 }
 
 /// The name of a file that came as `path`: its `own`, which can lack the
-/// extension that the system gave to its copy.
+/// extension that the system gave to its copy. Digits after the last point
+/// are of a version or a date, unless the copy ends in them too.
 fn full_name(own: Option<&str>, path: &Path) -> String {
     let name = clean_name(own.unwrap_or(UNNAMED));
-    match (extension(Path::new(&name)), extension(path)) {
-        (None, Some(extension)) => clean_name(&format!("{name}.{extension}")),
+    let digits = |text: &String| text.bytes().all(|byte| byte.is_ascii_digit());
+    let own = extension(Path::new(&name));
+    match extension(path) {
+        Some(copy) if own.as_ref().is_none_or(|own| digits(own) && *own != copy) => {
+            clean_name(&format!("{name}.{copy}"))
+        }
         _ => name,
     }
 }
@@ -206,11 +236,12 @@ fn is_mark(kind: &str) -> bool {
     kind == FILE_URL || kind.starts_with(FILES_APP)
 }
 
-/// An address, or a type made up for an extension that iPadOS does not know:
-/// neither has the contents of a file.
+/// An address, a type made up for an extension that iPadOS does not know, or
+/// what a clipboard manager says of an item: none has the contents of a file.
 #[cfg(any(target_os = "ios", test))]
 fn is_bare(kind: &str) -> bool {
-    is_mark(kind) || kind.starts_with("public.url") || kind.starts_with("dyn.")
+    const BARE: [&str; 3] = ["public.url", "dyn.", "org.nspasteboard."];
+    is_mark(kind) || BARE.iter().any(|bare| kind.starts_with(bare))
 }
 
 /// The type that has the bytes of a file, a public one before Apple's own.
@@ -260,8 +291,8 @@ fn is_picture_copy(types: &[String]) -> bool {
 #[cfg(any(target_os = "ios", test))]
 pub(crate) fn file_items(items: &[Vec<String>]) -> Vec<(usize, Kind)> {
     const FOLDERS: [&str; 3] = ["public.folder", "public.directory", "public.volume"];
-    /// Text, links and system objects that are no file.
-    const NO_FILE: [&str; 10] = [
+    /// Text, links, system objects and secrets that are no file.
+    const NO_FILE: [&str; 11] = [
         "public.text",
         "public.plain-text",
         "public.utf",
@@ -272,6 +303,7 @@ pub(crate) fn file_items(items: &[Vec<String>]) -> Vec<(usize, Kind)> {
         "com.apple.rtfd",
         "com.apple.webarchive",
         "com.apple.uikit.",
+        "org.nspasteboard.ConcealedType",
     ];
     let marked = |types: &[String]| types.iter().any(|kind| is_mark(kind));
     // Among files a picture is a file, so that none is left out.
@@ -447,7 +479,7 @@ impl Files {
             };
             if as_png {
                 file.bytes = pictures::png(file.bytes, most)
-                    .map_err(|reason| refused(&format!("{}: {reason}", file.name)))?;
+                    .map_err(|reason| refused(&format!("{}: {reason}", shown_name(&file.name))))?;
                 if alone {
                     return Ok(Content::Picture(file.bytes));
                 }

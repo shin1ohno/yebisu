@@ -12,13 +12,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn focused(this: &Smoke) -> Option<String> {
+pub(super) fn focused(this: &Smoke) -> Option<String> {
     let snapshot = this.terminal.live.snapshot.as_ref()?;
     snapshot.focused_pane_id.clone()
 }
 
 /// Polls as the app does until `t1` is in front.
-fn wait_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext, address: &str) {
+pub(super) fn wait_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext, address: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         cx.run_until_parked();
@@ -36,7 +36,12 @@ fn wait_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext, address: &str)
 
 /// Puts `t1` in front, tells the view what the core runs, and shows `text`
 /// on row 2 from column 1.
-fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str, live: &[(&str, &str)]) {
+pub(super) fn show(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    text: &str,
+    live: &[(&str, &str)],
+) {
     view.update(cx, |this, _| {
         this.try_core_command(crate::core::Command::FocusAddress("t1".into()))
             .unwrap_or_else(|error| panic!("{error}"));
@@ -81,9 +86,9 @@ fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, text: &str, live: &[(&
     cx.run_until_parked();
 }
 
-const TEXT: &str = "sent to t2, not t9 or at2, t1.";
+pub(super) const TEXT: &str = "sent to t2, not t9 or at2, t1.";
 
-fn cell_of(word: &str) -> (u16, u16) {
+pub(super) fn cell_of(word: &str) -> (u16, u16) {
     let at = TEXT.find(word).unwrap_or_else(|| panic!("{word}"));
     (u16::try_from(at).unwrap_or(0) + 2, 2)
 }

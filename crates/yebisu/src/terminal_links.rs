@@ -26,6 +26,7 @@ pub(crate) mod plain;
 mod preview;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod qa;
+mod repeat;
 pub(crate) mod resolve;
 mod terminal;
 pub(crate) mod touch;

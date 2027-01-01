@@ -32,6 +32,8 @@ pub(super) struct Screen {
     pub scroll: Option<ScrollPosition>,
     /// Whether the program reads the mouse, so the wheel reaches it.
     pub mouse_reporting: bool,
+    /// Whether the program is known to draw on the alternate screen.
+    pub alternate: bool,
     /// The pictures its program printed, in its own cells.
     pub pictures: Arc<[Item]>,
     /// The program's cursor while it is hidden for a moment.
@@ -640,6 +642,7 @@ pub(super) fn publish_for(
     live.connected = screens.iter().any(|s| s.frame.is_some() || s.ended);
     live.input_epoch = epoch;
     live.watching = saved.watched.is_some();
+    live.alternate_screen = screens.get(saved.active).is_some_and(|s| s.alternate);
     live.snapshot = Some(Arc::new(snapshot));
     live.surface = Some(Arc::new(surface));
     live.keyboard_report_all = screens

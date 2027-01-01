@@ -215,7 +215,11 @@ impl Smoke {
                     .child(
                         button("feedback-open", OPEN, written)
                             .when(written, |open| {
-                                open.on_click(move |_, _, cx| {
+                                open.on_click(move |event, _, cx| {
+                                    // The second tap of a double tap is no second page.
+                                    if event.click_count() > 1 {
+                                        return;
+                                    }
                                     cx.open_url(&opened.url());
                                     qa_ax::count("feedback_open");
                                 })

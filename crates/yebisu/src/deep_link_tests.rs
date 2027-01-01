@@ -1,6 +1,6 @@
 //! `yebisu://` links (parity #1826) on a view whose private Herdr 2 core runs
 //! `t1` and `t2`: what one may move, and all it may not do.
-use super::{DeepLink, Inbox, WAIT, parse, written};
+use super::{DeepLink, Inbox, WAIT, herdr_mark, parse, written};
 use crate::{
     app::Smoke,
     core::Command,
@@ -10,14 +10,19 @@ use crate::{
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::time::{Duration, Instant};
 
-const HOST: &str = "private-core";
+pub(super) const HOST: &str = "private-core";
 
-fn focused(this: &Smoke) -> Option<String> {
+/// The mark of the mock core (`core_mock.rs`), as a link to an address has it.
+pub(super) fn mark() -> String {
+    herdr_mark("c0ffee")
+}
+
+pub(super) fn focused(this: &Smoke) -> Option<String> {
     let snapshot = this.terminal.live.snapshot.as_ref()?;
     snapshot.focused_pane_id.clone()
 }
 
-fn wait_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext, address: &str) {
+pub(super) fn wait_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext, address: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         cx.run_until_parked();
@@ -34,7 +39,7 @@ fn wait_focused(view: &Entity<Smoke>, cx: &mut VisualTestContext, address: &str)
 }
 
 /// What the core's last list says it runs, `(address, name)`.
-fn list(this: &Smoke, terminals: &[(&str, Option<&str>)]) {
+pub(super) fn list(this: &Smoke, terminals: &[(&str, Option<&str>)]) {
     let listed: Vec<_> = terminals
         .iter()
         .map(|(address, name)| {
@@ -54,7 +59,7 @@ fn list(this: &Smoke, terminals: &[(&str, Option<&str>)]) {
 
 /// The view with `t1` in front, `t2` named "review", and two saved hosts, of
 /// which only the first is connected.
-fn ready(
+pub(super) fn ready(
     cx: &mut TestAppContext,
 ) -> (
     Entity<Smoke>,
@@ -79,7 +84,7 @@ fn ready(
 }
 
 /// Hands `url` over as the system does and polls once.
-fn deliver(view: &Entity<Smoke>, cx: &mut VisualTestContext, url: &str) -> String {
+pub(super) fn deliver(view: &Entity<Smoke>, cx: &mut VisualTestContext, url: &str) -> String {
     let url = url.to_owned();
     view.update(cx, |this, cx| {
         this.notifications.set_status("");
@@ -115,7 +120,11 @@ fn issue_1826_a_link_shows_the_terminal_it_names(cx: &mut TestAppContext) {
     );
     assert_eq!(said, "");
     wait_focused(&view, cx, "t2");
-    deliver(&view, cx, "yebisu://open?machine=private-core&terminal=t1");
+    let url = format!(
+        "yebisu://open?machine=private-core&terminal=t1&herdr={}",
+        mark()
+    );
+    assert_eq!(deliver(&view, cx, &url), "");
     wait_focused(&view, cx, "t1");
     let mut typed = String::new();
     wire.drain_text(&mut typed);
@@ -301,7 +310,7 @@ fn issue_1826_a_link_makes_no_tab(cx: &mut TestAppContext) {
     view.update(cx, |this, _| {
         list(this, &[("t1", None), ("t77", Some("loose"))]);
     });
-    for terminal in ["loose", "t77"] {
+    for terminal in ["loose".to_owned(), format!("t77&herdr={}", mark())] {
         let url = format!("yebisu://open?machine=private-core&terminal={terminal}");
         let said = deliver(&view, cx, &url);
         assert!(said.contains("is in no tab"), "{said}");
@@ -330,22 +339,18 @@ fn issue_1826_copy_link_leads_back_to_its_row(cx: &mut TestAppContext) {
     wait_focused(&view, cx, "t2");
     view.update(cx, |this, _| {
         let link = |this: &Smoke, pane| this.deep_link_to(&row(pane));
-        assert_eq!(
-            link(this, "t1").as_deref(),
-            Some("yebisu://open?machine=private-core&terminal=t1")
-        );
-        assert_eq!(
-            link(this, "space-7\0t1").as_deref(),
-            Some("yebisu://open?machine=private-core&session=space-7&terminal=t1")
-        );
+        let address = |terminal: &str| {
+            let mark = mark();
+            Ok(format!(
+                "yebisu://open?machine=private-core&terminal={terminal}&herdr={mark}"
+            ))
+        };
+        assert_eq!(link(this, "t1"), address("t1"));
         // A name two terminals share is no way back.
         list(this, &[("t1", Some("review")), ("t2", Some("review"))]);
-        assert_eq!(
-            link(this, "t2").as_deref(),
-            Some("yebisu://open?machine=private-core&terminal=t2")
-        );
+        assert_eq!(link(this, "t2"), address("t2"));
         this.setup.hosts.clear();
-        assert_eq!(link(this, "t2"), None);
+        assert_eq!(link(this, "t2"), Err("No link: save this host first"));
     });
 }
 
@@ -355,10 +360,12 @@ fn issue_1826_a_link_is_read_as_untrusted_text() {
         machine: "studio 日本 & more".into(),
         session: None,
         terminal: "box/t7=%".into(),
+        herdr: None,
     };
     assert_eq!(parse(&written(&link)), Some(link.clone()));
     let session = DeepLink {
         session: Some("space-7".into()),
+        herdr: Some(mark()),
         ..link
     };
     assert_eq!(parse(&written(&session)), Some(session));
@@ -380,6 +387,10 @@ fn issue_1826_a_link_is_read_as_untrusted_text() {
         "yebisu://open?machine=a&terminal=b%0d",
         "yebisu://open?machine=a&terminal=%E2%80%AEb",
         "yebisu://open?machine=a&terminal=%ff",
+        "yebisu://open?machine=a&terminal=t1&herdr=",
+        "yebisu://open?machine=a&terminal=t1&herdr=1234567",
+        "yebisu://open?machine=a&terminal=t1&herdr=1234567G",
+        "yebisu://open?machine=a&terminal=t1&herdr=12345678&herdr=12345678",
         "yebisu://opens?machine=a&terminal=b",
         "herdr://open?machine=a&terminal=b",
         "https://yebisu/open?machine=a&terminal=b",
@@ -396,6 +407,7 @@ fn issue_1826_a_link_is_read_as_untrusted_text() {
             machine: "a".into(),
             session: None,
             terminal: "b".into(),
+            herdr: None,
         })
     );
 }
@@ -448,3 +460,6 @@ fn issue_1826_typing_or_another_host_ends_a_waiting_link(cx: &mut TestAppContext
     });
     listed(&view, cx, "elsewhere");
 }
+
+#[path = "deep_link_address_tests.rs"]
+mod address;

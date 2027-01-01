@@ -50,6 +50,11 @@ pub(crate) fn cases(folder: &Folder) -> Vec<Case> {
     let note = folder.file("メモ 1.txt", b"note");
     let pdf = folder.file("report 1.pdf", b"%PDF-1.7");
     let table = folder.file("table.csv", b"a,b");
+    let snap = folder.file("snap.jpg", &picture_of(Jpeg, 30, 20));
+    let rich = folder.file("letter.rtf", b"{\\rtf1 bold}");
+    let contact = folder.file("Kate Bell.vcf", b"BEGIN:VCARD");
+    let event = folder.file("Lunch.ics", b"BEGIN:VCALENDAR");
+    let secret = folder.file("secret", b"hunter2");
     let odd = folder.file("notes.xyzzy", b"odd");
     let docs = folder.path("docs");
     std::fs::create_dir_all(&docs).unwrap_or_else(|e| panic!("{e}"));
@@ -221,6 +226,103 @@ pub(crate) fn cases(folder: &Folder) -> Vec<Case> {
                 ("shot 1.png", "file-3.png", picture_of(Png, 40, 10)),
             ]),
         },
+        Case {
+            what: "a photo and a PDF",
+            items: vec![
+                file(&["public.jpeg", ADDRESS], &snap),
+                file(&["com.adobe.pdf", ADDRESS], &pdf),
+            ],
+            expected: Files(vec![
+                ("snap.jpg", "file-1.jpg", picture_of(Jpeg, 30, 20)),
+                ("report 1.pdf", "file-2.pdf", words("%PDF-1.7")),
+            ]),
+        },
+        Case {
+            what: "two photos and a text file",
+            items: vec![
+                file(&["public.jpeg", ADDRESS], &snap),
+                file(&["public.png", ADDRESS], &shot),
+                file(&[MARK, "public.plain-text"], &note),
+            ],
+            expected: Files(vec![
+                ("snap.jpg", "file-1.jpg", picture_of(Jpeg, 30, 20)),
+                ("shot 1.png", "file-2.png", picture_of(Png, 40, 10)),
+                ("メモ 1.txt", "file-3.txt", words("note")),
+            ]),
+        },
+        one(
+            "a rich text file from Files",
+            vec![
+                (MARK, Vec::new()),
+                ("public.rtf", words("{\\rtf1 bold}")),
+                (TEXT, words("bold")),
+            ],
+            Some(&rich),
+            Files(vec![("letter.rtf", "file-1.rtf", words("{\\rtf1 bold}"))]),
+        ),
+        one(
+            "a picture from Safari with its address",
+            vec![
+                ("public.jpeg", jpeg.clone()),
+                ("public.url", words("https://example.com/a.jpg")),
+                (TEXT, words("https://example.com/a.jpg")),
+            ],
+            None,
+            Picture(20, 30),
+        ),
+        one(
+            "a contact",
+            bare(&["public.vcard"]),
+            Some(&contact),
+            Files(vec![("Kate Bell.vcf", "file-1.vcf", words("BEGIN:VCARD"))]),
+        ),
+        one(
+            "a contact with its text",
+            vec![
+                ("public.vcard", words("BEGIN:VCARD")),
+                (TEXT, words("Kate Bell")),
+            ],
+            Some(&contact),
+            Text("Kate Bell"),
+        ),
+        one(
+            "a calendar entry",
+            bare(&["com.apple.ical.ics"]),
+            Some(&event),
+            Files(vec![("Lunch.ics", "file-1.ics", words("BEGIN:VCALENDAR"))]),
+        ),
+        one(
+            "a place from Maps",
+            vec![
+                ("com.apple.mapkit.map-item", words("place")),
+                ("public.vcard", words("BEGIN:VCARD")),
+                ("public.url", words("https://maps.apple.com/?q=a")),
+                (TEXT, words("https://maps.apple.com/?q=a")),
+            ],
+            None,
+            Text("https://maps.apple.com/?q=a"),
+        ),
+        one(
+            "a password",
+            vec![
+                ("org.nspasteboard.ConcealedType", Vec::new()),
+                (TEXT, words("hunter2")),
+            ],
+            None,
+            Text("hunter2"),
+        ),
+        one(
+            "a password without its text",
+            bare(&["org.nspasteboard.ConcealedType", "com.example.password"]),
+            Some(&secret),
+            Refused(NOTHING),
+        ),
+        one(
+            "a PDF with the mark of a clipboard manager",
+            bare(&["org.nspasteboard.source", "com.adobe.pdf"]),
+            Some(&pdf),
+            Files(the_pdf()),
+        ),
         one(
             "a file of an unknown type",
             bare(&[MARK, "dyn.ah62d4rv4ge81u5pe"]),

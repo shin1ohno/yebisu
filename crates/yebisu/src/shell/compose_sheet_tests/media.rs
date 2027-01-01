@@ -1,9 +1,11 @@
 //! The photo picker and the microphone, with services that the test drives.
 use super::*;
-use crate::shell::compose_sheet::services::{Heard, PhotoPicker, Picked, Speech};
+use crate::shell::compose_sheet::services::{
+    Heard, Hearing, Keyboards, PhotoPicker, Picked, Speech,
+};
 use gpui::{VisualTestContext, Window};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
-use yebisu_parity::compose::{AttachFailure, DictateFailure};
+use yebisu_parity::compose::{AttachFailure, DictateFailure, Languages, Spoken};
 
 #[derive(Default)]
 struct Script {
@@ -12,6 +14,7 @@ struct Script {
     heard: Vec<Heard>,
     refuse: bool,
     pickers: u64,
+    keyboard: Option<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -53,10 +56,24 @@ impl PhotoPicker for Fake {
 }
 
 impl Speech for Fake {
-    fn start(&mut self) -> Result<(), DictateFailure> {
+    fn keyboards(&self, _: &Window) -> Keyboards {
+        Keyboards {
+            current: self.0.borrow().keyboard.map(Into::into),
+            all: vec!["ja-JP".into(), "emoji".into(), "en-US".into()],
+        }
+    }
+    /// An iPad with English first.
+    fn start(&mut self, spoken: Spoken) -> Result<(), DictateFailure> {
         self.call("start");
         if self.0.borrow().refuse {
             return Err(DictateFailure::Unavailable);
+        }
+        let supported = ["en-US", "ja-JP"].map(str::to_owned);
+        if let Some(languages) = Languages::choose(&spoken, &supported[..1], &supported) {
+            self.0.borrow_mut().heard.push(Heard::In(Hearing {
+                name: languages.now().to_owned().into(),
+                languages,
+            }));
         }
         Ok(())
     }
@@ -267,6 +284,72 @@ fn dictated_words_replace_each_other_and_go_after_the_typed_text(cx: &mut TestAp
     press_return(&view, cx, true);
     tap(cx, "compose-send");
     assert_eq!(peer.wait(&view, cx, 2), ["paste:fix the test", "key:enter"]);
+}
+
+/// What the sheet says it listens in.
+fn language(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<String> {
+    tick(view, cx);
+    cx.run_until_parked();
+    cx.debug_bounds("compose-language")?;
+    view.read_with(cx, |this, _| {
+        let hearing = this.shell.compose.hears.now.as_ref();
+        hearing.map(|hearing| hearing.name.to_string())
+    })
+}
+
+/// With English first on the iPad, Japanese was heard as English.
+#[gpui::test]
+fn dictation_listens_in_the_language_of_the_keyboard(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let fake = faked(&view, cx);
+    open(&view, cx);
+    for (keyboard, heard) in [
+        (Some("ja-JP"), "ja-JP"),
+        (Some("en-US"), "en-US"),
+        (Some("emoji"), "en-US"),
+        (None, "en-US"),
+    ] {
+        fake.0.borrow_mut().keyboard = keyboard;
+        assert_eq!(language(&view, cx), None, "the microphone is off");
+        tap(cx, "compose-dictate");
+        assert_eq!(language(&view, cx).as_deref(), Some(heard), "{keyboard:?}");
+        tap(cx, "compose-dictate");
+        hear(&view, cx, &fake, Heard::Done);
+    }
+}
+
+#[gpui::test]
+fn a_tap_changes_the_language_that_dictation_listens_in(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = connected(cx, false);
+    let fake = faked(&view, cx);
+    open(&view, cx);
+    fake.0.borrow_mut().keyboard = Some("ja-JP");
+    tap(cx, "compose-dictate");
+    assert_eq!(language(&view, cx).as_deref(), Some("ja-JP"));
+    hear(&view, cx, &fake, words("直して", false));
+    fake.calls();
+    tap(cx, "compose-language");
+    assert_eq!(fake.calls(), ["cancel", "start"]);
+    assert_eq!(language(&view, cx).as_deref(), Some("en-US"));
+    hear(&view, cx, &fake, words("now", false));
+    assert_eq!(text(&view, cx), "直してnow", "what was heard stays");
+    tap(cx, "compose-dictate");
+    hear(&view, cx, &fake, Heard::Done);
+    // The same keyboard begins with the chosen one, another one with its own.
+    tap(cx, "compose-dictate");
+    assert_eq!(language(&view, cx).as_deref(), Some("en-US"));
+    tap(cx, "compose-language");
+    assert_eq!(language(&view, cx).as_deref(), Some("ja-JP"));
+    tap(cx, "compose-language");
+    tap(cx, "compose-dictate");
+    hear(&view, cx, &fake, Heard::Done);
+    for keyboard in ["en-US", "ja-JP"] {
+        fake.0.borrow_mut().keyboard = Some(keyboard);
+        tap(cx, "compose-dictate");
+        assert_eq!(language(&view, cx).as_deref(), Some(keyboard));
+        tap(cx, "compose-dictate");
+        hear(&view, cx, &fake, Heard::Done);
+    }
 }
 
 #[gpui::test]

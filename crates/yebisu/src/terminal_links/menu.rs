@@ -323,15 +323,18 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
         }))
         .child(label)
         .when(enabled, |button| {
-            button.on_click(cx.listener(move |this, _, window, cx| match kind {
-                CardButton::Open => this.url_card_open(token, window, cx),
-                CardButton::Go => this.url_card_go(token, window, cx),
-                CardButton::File => this.url_card_file(token, window, cx),
-                CardButton::CopyLink | CardButton::CopyPath => {
-                    this.url_card_copy(token, window, cx)
+            button.on_click(cx.listener(move |this, _, window, cx| {
+                this.terminal.url_actions.repeat.take();
+                match kind {
+                    CardButton::Open => this.url_card_open(token, window, cx),
+                    CardButton::Go => this.url_card_go(token, window, cx),
+                    CardButton::File => this.url_card_file(token, window, cx),
+                    CardButton::CopyLink | CardButton::CopyPath => {
+                        this.url_card_copy(token, window, cx)
+                    }
+                    CardButton::CopyPaste => this.url_card_copy_paste(token, window, cx),
+                    CardButton::Cancel => this.url_card_cancel(token, cx),
                 }
-                CardButton::CopyPaste => this.url_card_copy_paste(token, window, cx),
-                CardButton::Cancel => this.url_card_cancel(token, cx),
             }))
         })
         .children(mark)

@@ -14,7 +14,7 @@ const PLAIN: &str = "https://example.org/b";
 /// Replaces the shown Herdr 2 frame with three links: a labelled OSC 8 link,
 /// a plain address, and one of 100 characters its marks prove wrapped. The
 /// plain address is there twice. Returns the wrapped address.
-fn three_links(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
+pub(super) fn three_links(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
     let long = format!("https://example.net/{}", "x".repeat(80));
     view.update(cx, |this, cx| {
         let Some(shown) = this.terminal.live.surface.as_ref() else {

@@ -58,7 +58,7 @@ pub(super) fn free_port() -> NonZeroU16 {
 }
 
 /// `HOST`'s terminal showing `url`, and the point to press on it.
-fn showing<'a>(
+pub(super) fn showing<'a>(
     cx: &'a mut TestAppContext,
     url: &str,
 ) -> (Entity<Smoke>, &'a mut VisualTestContext, Point<Pixels>) {

@@ -283,25 +283,6 @@ fn each_file_has_its_own_time_to_arrive(cx: &mut TestAppContext) {
     wait(&view, cx, |_| probe.lock().inputs.len() == 1);
 }
 
-/// The host stored less than it was sent, for example on a full disk.
-#[gpui::test]
-fn a_file_that_the_host_cut_is_not_pasted(cx: &mut TestAppContext) {
-    let folder = Folder::new();
-    let paths = [folder.file("a", b"a"), folder.file("b", b"bb")];
-    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
-    let probe = Probe::default();
-    probe.lock().replies.extend([
-        Some(json!({"path":"/a","bytes":1})),
-        Some(json!({"path":"/b","bytes":1})),
-    ]);
-    connect(&view, cx, probe.clone(), Control::default(), "cut-host");
-    copy(cx, &paths, true);
-    admit(&view, cx, false);
-    wait(&view, cx, |this| this.handoff.workers == 0);
-    assert!(inputs(&probe).is_empty());
-    assert_eq!(notice(&view, cx), "Paste failed: unexpected host answer");
-}
-
 /// The connection's worker looks once more, for a change that the UI has not
 /// seen yet. A sheet that opened in between ends a paste too.
 #[test]

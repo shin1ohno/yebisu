@@ -56,4 +56,5 @@ browser demo run the same code. The app side is under `crates/yebisu/src/shell/`
 Compose is `shell/compose_sheet.rs` and its folder. Apple's photo picker and recognizer are in `crates/yebisu-native`,
 the one new place with `unsafe` code; its crate has no GPUI and is empty on other systems. The app reads both through
 the traits of `compose_sheet/services.rs`, which the host tests replace. Dictation uses Apple's recognizer, on the iPad
-where it can; a speech model to download is not part of yebisu. `docs/device-check.md` has the owner's steps.
+where it can; a speech model to download is not part of yebisu. It hears the language of the keyboard in use, then the
+iPad's own order; the language is beside Stop, and a tap there changes it for that keyboard. `docs/device-check.md` has the owner's steps.

@@ -384,6 +384,8 @@ pub(crate) const SETTINGS_START_DOUBLE_TAP: &str = "qa.settings.start-selection.
 pub(crate) const SETTINGS_START_DRAG: &str = "qa.settings.start-selection.drag";
 pub(crate) const SETTINGS_COPY_MANUAL: &str = "qa.settings.copy.manual";
 pub(crate) const SETTINGS_COPY_ON_SELECTION: &str = "qa.settings.copy.on-selection";
+pub(crate) const SETTINGS_CONTROL_V_PASTE: &str = "qa.settings.control-v.paste";
+pub(crate) const SETTINGS_CONTROL_V_PROGRAM: &str = "qa.settings.control-v.program";
 /// The Display page's Pictures in Herdr 2 terminals.
 pub(crate) const SETTINGS_PICTURES_OFF: &str = "qa.settings.pictures.off";
 pub(crate) const SETTINGS_PICTURES_ON: &str = "qa.settings.pictures.on";
@@ -624,6 +626,9 @@ pub(crate) const SIDEBAR_SPACE_CLOSE_CANCEL: &str = "qa.sidebar.space-close-canc
 /// A space row's menu's Changes (shell/changes.rs) and the view's Close.
 pub(crate) const SIDEBAR_SPACE_CHANGES: &str = "qa.sidebar.space-changes";
 pub(crate) const CHANGES_CLOSE: &str = "qa.changes.close";
+/// The bar over chosen lines of a difference (shell/changes/select_view.rs).
+pub(crate) const CHANGES_COPY: &str = "qa.changes.copy";
+pub(crate) const CHANGES_DESELECT: &str = "qa.changes.deselect";
 /// Delete Host (#250, shell/hosts_sheet/delete_view.rs): the saved-host
 /// fixture's Hosts row (a left swipe on it shows its Delete), that Delete,
 /// the Edit sheet's Delete Host, and the confirmation's two buttons.
@@ -720,6 +725,7 @@ pub(crate) const COMPOSE_FIELD: &str = "qa.compose.field";
 pub(crate) const COMPOSE_PHOTO: &str = "qa.compose.photo";
 pub(crate) const COMPOSE_SCREENSHOT: &str = "qa.compose.screenshot";
 pub(crate) const COMPOSE_DICTATE: &str = "qa.compose.dictate";
+pub(crate) const COMPOSE_LANGUAGE: &str = "qa.compose.language";
 pub(crate) const COMPOSE_PASTE: &str = "qa.compose.paste";
 pub(crate) const COMPOSE_REMOVE: &str = "qa.compose.remove";
 pub(crate) const COMPOSE_RETURN: &str = "qa.compose.return";

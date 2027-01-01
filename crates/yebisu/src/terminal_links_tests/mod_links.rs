@@ -22,14 +22,27 @@ use std::sync::Arc;
 
 /// `HOST`'s terminal beside a mod whose text is one link to `url`, and the
 /// point to tap on it.
-fn showing<'a>(
+pub(super) fn showing<'a>(
     cx: &'a mut TestAppContext,
     url: &str,
+) -> (Entity<Smoke>, &'a mut VisualTestContext, Point<Pixels>) {
+    showing_text(cx, url, true)
+}
+
+/// The same; the person can select the text or not.
+pub(super) fn showing_text<'a>(
+    cx: &'a mut TestAppContext,
+    url: &str,
+    selectable: bool,
 ) -> (Entity<Smoke>, &'a mut VisualTestContext, Point<Pixels>) {
     let (view, cx, _wire) = connected(cx);
     cx.simulate_resize(size(px(1376.), px(1032.)));
     touch::activate(&view, cx);
     let scene = Fixture::Text.nodes().and_then(|mut nodes| {
+        if !selectable {
+            // Its size and its padding stay.
+            nodes[0].ops.truncate(2);
+        }
         nodes[0].text = Some(format!("[the preview server]({url})"));
         Session::named("preview")?.adopt(publication(1, 1, nodes)?)
     });

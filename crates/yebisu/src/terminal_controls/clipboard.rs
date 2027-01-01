@@ -101,14 +101,32 @@ pub(crate) fn read(image_only: bool, cx: &mut App) -> crate::Result<Payload> {
 }
 
 impl Smoke {
-    /// Whether the terminal that takes the keys runs an agent, as its host
-    /// says.
+    /// The clipboard for a paste into the terminal at `destination`. `read`
+    /// makes its choices for an agent, which looks at pictures. A shell or an
+    /// editor gets the text that was copied, also when it is the address or
+    /// the name of the picture beside it, and Paste image types no text there.
+    pub(crate) fn read_for(
+        &self,
+        destination: &Destination,
+        image_only: bool,
+        cx: &mut App,
+    ) -> crate::Result<Payload> {
+        if self.runs_agent(destination) {
+            read(image_only, cx)
+        } else {
+            handoff_clipboard::read(image_only, cx)
+        }
+    }
+
+    /// Whether the terminal that takes the keys runs an agent.
     fn types_into_agent(&self) -> bool {
-        let Some(Destination {
-            target: InputTarget::Pane(id),
-            ..
-        }) = &self.terminal.input.destination
-        else {
+        let destination = self.terminal.input.destination.as_ref();
+        destination.is_some_and(|destination| self.runs_agent(destination))
+    }
+
+    /// Whether the terminal at `destination` runs an agent, as its host says.
+    fn runs_agent(&self, destination: &Destination) -> bool {
+        let InputTarget::Pane(id) = &destination.target else {
             return false;
         };
         if let Some(core) = &self.terminal.core {
@@ -154,9 +172,14 @@ impl Smoke {
     /// clipboard (#2099, #1758): the agent would read the clipboard of its
     /// host, where nothing was copied. Shells and editors get ^V, which
     /// they use themselves (Vim's block selection), and so does an agent
-    /// when the clipboard is empty. Returns whether it was a paste.
+    /// when the clipboard is empty, and always with Settings › Input,
+    /// Control-V in an agent: To the program. Returns whether it was a paste.
     pub(super) fn paste_for_control_v(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if key.key != "v" || !key.modifiers.control || key.modifiers.number_of_modifiers() != 1 {
+        if self.handoff.control_v_program
+            || key.key != "v"
+            || !key.modifiers.control
+            || key.modifiers.number_of_modifiers() != 1
+        {
             return false;
         }
         self.refresh_terminal_input();
@@ -193,7 +216,7 @@ impl Smoke {
         let Some(stamp) = self.handoff.stamp.clone() else {
             return false;
         };
-        let Ok(Payload::Text(text)) = read(image_only, cx) else {
+        let Ok(Payload::Text(text)) = self.read_for(&stamp.destination, image_only, cx) else {
             return false;
         };
         if !self.terminal.core_mode && text.len() > QUEUED_TEXT_LIMIT {

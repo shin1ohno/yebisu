@@ -207,7 +207,8 @@ pub(crate) fn came_later(command: Command) -> bool {
 /// Escape, ⌘N as Control-N and so on: the commands added later take none of
 /// the keys it had.
 fn default_shortcuts(terminal: &TerminalView, info: &CommandInfo) -> &'static [&'static str] {
-    if came_later(info.command) && terminal.input.options.command_control {
+    let later = came_later(info.command) || info.command == Command::Find && terminal.core_mode;
+    if later && later_keys_to_program(terminal) {
         return &[];
     }
     info.default_shortcuts()
@@ -238,6 +239,15 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
 /// row runs then (the keys belong to the terminal).
 pub(crate) fn command_priority_masked(terminal: &TerminalView, state: &Actions) -> bool {
     state.terminal_priority && terminal.input.options.command_control
+}
+
+/// Command-held control: the ⌘ keys the app took on after people had set it
+/// (⌘E, ⌘P, ⇧⌘M, ⌥⌘1 to 9, and those of `default_shortcuts`) stay the
+/// program's Control chords, whatever the priority. Their functions are in the
+/// menus, the palette and the sidebar. A ⌘ key added from now on belongs here
+/// too.
+pub(crate) fn later_keys_to_program(terminal: &TerminalView) -> bool {
+    terminal.input.options.command_control
 }
 
 fn mask_catalog(terminal: &TerminalView, masked: bool) -> Vec<Action> {

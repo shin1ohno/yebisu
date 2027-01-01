@@ -460,6 +460,8 @@ impl Render for Smoke {
                     cx.stop_propagation();
                 }
             }))
+            // First, so that it sees a press before what is on the screen.
+            .child(self.link_repeats(cx))
             .child(screen)
             // QA accessibility layer: qa.state from the first frame (qa_ax.rs).
             .children(self.qa_ax_root(cx))

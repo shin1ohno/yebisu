@@ -631,6 +631,34 @@ fn native_pin_uses_the_drawn_agent_and_refreshes_to_unpin(cx: &mut TestAppContex
     });
 }
 
+/// The Terminal menu names ⌘E only while it is the app's.
+#[gpui::test]
+fn the_menu_bar_names_command_e_while_it_is_the_apps(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+    let view = cx.new(Smoke::new);
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.terminal = terminal();
+            let plain = compose_sheet::LABEL.to_owned();
+            let with_key = with_shortcut(compose_sheet::LABEL, compose_sheet::SHORTCUT);
+            for (as_control, wanted) in [(false, &with_key), (true, &plain), (false, &with_key)] {
+                this.terminal.input.options.command_control = as_control;
+                this.install_native_menus(window, cx);
+                let menus = cx.get_menus().unwrap_or_default();
+                let items = menus.iter().flat_map(|menu| &menu.items);
+                let names: Vec<_> = items
+                    .filter_map(|item| match item {
+                        gpui::OwnedMenuItem::Action { name, .. } => Some(name),
+                        _ => None,
+                    })
+                    .filter(|name| name.starts_with(compose_sheet::LABEL))
+                    .collect();
+                assert_eq!(names, [wanted], "Command as Control: {as_control}");
+            }
+        });
+    });
+}
+
 #[gpui::test]
 fn copy_as_one_line_is_in_the_edit_menu_with_option_command_c(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
@@ -727,6 +755,12 @@ fn hint_native_menu_refreshes_after_read_and_omits_unbound_and_disconnected_keys
             .any(|(_, label, _)| label.contains("ctrl+"))
     );
     assert_eq!(copy_as_one_line_row(true, true).1, COPY_ONE_LINE_LABEL);
+    assert_eq!(compose_row(true, true).1, compose_sheet::LABEL);
+    assert!(
+        compose_row(true, false)
+            .1
+            .ends_with(compose_sheet::SHORTCUT)
+    );
     assert_eq!(copy_as_one_line_row(true, false).1, "Copy as One Line　⌥⌘C");
 }
 

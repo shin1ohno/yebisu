@@ -23,7 +23,7 @@ fn row(space: &str) -> PressedRow {
 }
 
 /// Long-presses the space's row and picks Changes.
-fn open(view: &Entity<Smoke>, cx: &mut VisualTestContext, space: &str) {
+pub(super) fn open(view: &Entity<Smoke>, cx: &mut VisualTestContext, space: &str) {
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.sidebar_long_press(row(space), point(px(10.), px(10.)));
@@ -34,12 +34,12 @@ fn open(view: &Entity<Smoke>, cx: &mut VisualTestContext, space: &str) {
     cx.run_until_parked();
 }
 
-fn close(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(super) fn close(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| view.update(cx, |this, cx| this.close_changes(window, cx)));
     cx.run_until_parked();
 }
 
-fn tap(cx: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn tap(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not drawn"));
@@ -47,7 +47,7 @@ fn tap(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
-fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+pub(super) fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.debug_bounds(selector).is_some()
 }
 

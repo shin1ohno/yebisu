@@ -175,6 +175,8 @@ enum QAIds {
     static let startDoubleTap = "qa.settings.start-selection.double-tap"
     static let startDrag = "qa.settings.start-selection.drag"
     static let copyOnSelection = "qa.settings.copy.on-selection"
+    static let controlVPaste = "qa.settings.control-v.paste"
+    static let controlVProgram = "qa.settings.control-v.program"
     static let picturesOff = "qa.settings.pictures.off"
     static let picturesOn = "qa.settings.pictures.on"
     // S4: SH1-152 (EditMenuQA). Begin keeps its identifier while it reads "Begun".
@@ -233,6 +235,7 @@ enum QAIds {
     static let composePhoto = "qa.compose.photo"
     static let composeScreenshot = "qa.compose.screenshot"
     static let composeDictate = "qa.compose.dictate"
+    static let composeLanguage = "qa.compose.language"
     static let composePaste = "qa.compose.paste"
     static let composeRemove = "qa.compose.remove"
     static let composeReturn = "qa.compose.return"
@@ -249,6 +252,8 @@ enum QAIds {
     static let hostMenuForward = "qa.host-menu.forward"
     static let sidebarSpaceChanges = "qa.sidebar.space-changes"
     static let changesClose = "qa.changes.close"
+    static let changesCopy = "qa.changes.copy"
+    static let changesDeselect = "qa.changes.deselect"
     // Option B: the touch-and-hold link card (SmokeQA+UrlTouch.swift).
     static let urlCard = "qa.url-card"
     static let urlCardFile = "qa.url-card.file"

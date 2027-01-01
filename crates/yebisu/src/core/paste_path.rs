@@ -5,8 +5,12 @@ pub(crate) fn escape(path: &str) -> Result<String, String> {
         .map_err(|_| "Paste refused: unsafe path from host".into())
 }
 
-/// The text of one paste: every path of the host, a space between two.
+/// The text of one paste: every path of the host, a space between two. Two
+/// files at one path are one file, and the other is lost.
 pub(crate) fn join(paths: &[String]) -> Result<String, String> {
+    if (1..paths.len()).any(|at| paths[..at].contains(&paths[at])) {
+        return Err("Paste refused: the host stored two files as one".into());
+    }
     let escaped: Result<Vec<_>, _> = paths.iter().map(|path| escape(path)).collect();
     escaped.map(|paths| paths.join(" "))
 }

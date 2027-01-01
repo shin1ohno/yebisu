@@ -78,8 +78,8 @@ printf '%*s' "$(($(tput cols) - 2))" '' | tr ' ' .; cat
 
 | # | Min | Do | You must see | Row |
 |---|---|---|---|---|
-| 9 | 1.5 | Go back to `work`. In AGENTS swipe the counting Herdr 1 agent to the **left** over most of the row, and the finished Herdr 2 agent to the **right**. Then open Inbox and scroll the list with a finger that starts on a row. At its top pull the list down until it says `Release to search`, let go, and tap Cancel. | The row follows the finger. Left: that agent stops, the row says `Esc sent`, and the terminal in front stays. Right: the blue dot goes. Scrolling runs nothing. The pull opens the search, and nothing opens by itself. | IN1, IN2, IN4 (parts). The pull has no row yet |
-| 10 | 2 | Swipe across the free part of the tab row, left and right. End `cat` with ctrl and c of the key row and run `sh pic.sh`, flick back up to the red block and stop the page with a finger; then hold a word, drag along the row, lift and tap Copy. | One swipe, one pane. The red block stands between `a` and `b`. The page stops under the finger, and nothing is typed or marked. After the lift there is one menu only, and the marked cells are the ones under the finger. | PI1, PI2 (part); "Finger drag selection" (scrolling and catch); selection-device-check.md HW1. The tab row swipe has no row yet |
+| 9 | 1.5 | Go back to `work`. In AGENTS swipe the counting Herdr 1 agent to the **left** over most of the row, and the finished Herdr 2 agent to the **right**. Then open Inbox and scroll the list with a finger that starts on a row. At its top pull the list down until it says `Release to search`, let go, and tap Cancel. | The row follows the finger. Left: that agent stops, the row says `Esc sent`, and the terminal in front stays. Right: the blue dot goes. Scrolling runs nothing. The pull opens the search, and nothing opens by itself. | IN1, IN2, IN4, SP1 (parts) |
+| 10 | 2 | Swipe across the free part of the tab row, left and right. End `cat` with ctrl and c of the key row and run `sh pic.sh`, flick back up to the red block and stop the page with a finger; then hold a word, drag along the row, lift and tap Copy. | One swipe, one pane. The red block stands between `a` and `b`. The page stops under the finger, and nothing is typed or marked. After the lift there is one menu only, and the marked cells are the ones under the finger. | PI1, PI2 (part); "Finger drag selection" (scrolling and catch); selection-device-check.md HW1; TS1 (finger) |
 | 11 | 1.5 | Open `wide`, only look and tap a word; then type `x` once. Then tap the small map on the current tab, tap `work` in it and then its left pane. | The tab is drawn whole with `Computer's size, … × …`, vim's cursor goes to the word, and the window on the computer keeps its size. `x` deletes one character and gives the tab the iPad's size. The map moves with the clock and leads to that pane. | WT1, WT2 (software half), PM1 and PM2 (parts) |
 
 ### Keys and shortcuts, key row
@@ -122,7 +122,7 @@ printf '%*s' "$(($(tput cols) - 2))" '' | tr ' ' .; cat
 
 | # | Min | Do | You must see | Row |
 |---|---|---|---|---|
-| 19 | 0.5 | Feel the back of the iPad and look at the battery. In iPad Settings open Privacy & Security › Analytics & Improvements › Analytics Data. | yebisu never closed by itself in the half hour, and the iPad is warm at most. No file of today begins with `yebisu`. Write down the percent of battery used, and the name of a `JetsamEvent` file with a time in this half hour, if there is one; do not read it now. | PI5 and the ship gate of scrollback.md (small parts). Heat has no row yet |
+| 19 | 0.5 | Feel the back of the iPad and look at the battery. In iPad Settings open Privacy & Security › Analytics & Improvements › Analytics Data. | yebisu never closed by itself in the half hour, and the iPad is warm at most. No file of today begins with `yebisu`. Write down the percent of battery used, and the name of a `JetsamEvent` file with a time in this half hour, if there is one; do not read it now. | PI5 and the ship gate of scrollback.md (small parts); HT1 |
 
 Sum: 18 + 5 + 6.5 = 29.5 minutes, 19 steps.
 
@@ -150,7 +150,7 @@ the next day.
 | Japanese for 30 minutes without a break | Typing #562 | Takes the whole half hour. Daily use shows it |
 | Other languages, layouts and input methods | RK1, RK3, RK4, Typing #1940, #93, #231, #392, #239, #766, #1252, #1128; issues.json #4, review 11048544912; a dictation keyboard of another maker (JD3) | Need Korean, Chinese, Vietnamese or German input, or SKK |
 | Trackpad, mouse and Pencil | RK5, all of "Pointer selection", SH1-152 2, P8 review repairs, secondary click | Needs a trackpad or mouse; a host test sends the same events |
-| Links | Option B D1 to D6, terminal-links.md O1 to O6 and O9 | Touch and hold was in yebisu before this work, and the rules have host tests. O7 and O8 wait for the owner's yes to `yebisu://`, O10 and O11 for a build with a fixture |
+| Links | Option B D1 to D6, terminal-links.md O1 to O6 and O9 | Touch and hold was in yebisu before this work, and the rules have host tests. O7, O8 and O13 wait for the owner's yes to `yebisu://`, O10 and O11 for a build with a fixture |
 | More of selection and the edit menu | selection-device-check.md HW2 to HW7, the rest of "Finger drag selection", P8 / M5 1 to 3 and 7, SH1-150, SH1-151, SH1-152 1 and 3 to 14, SH1-153, RK9 | In yebisu before this work; step 10 takes the most used way |
 | Search, Find and the palette | #138 D1 to D17, P13, command-palette.md, Typing #196 | Simulator checks exist for the fields; a failure there loses a search, not text |
 | More keys | P4 2 to 4, P7 4, R6, P8 extra-modifier regression, Enter 1 to 5, JD2, Typing #1795, #1217, #890, #891 | Rare chords or settings; Enter 1 to 5 also need a Mac |
@@ -160,5 +160,6 @@ the next day.
 | Time in the background, in detail | background-grace-device-check.md 2 and 4 to 7, SH1-155, CF5 | Needs the log, a second host or a monitor; steps 14, 16 and 17 take the daily ways |
 | Long memory runs | PI5 for ten minutes, scrollback.md "Ship gate" | Needs measuring tools on a Mac; the tool that drives it is not finished |
 | The first screens of the project | P0, P1, P3, P4 1, 11 and 12, P5 1 and 2, P6, R1, SH1-146 / SH1-147 | Written for the first builds; the steps above use what is left of them |
-| Reports still open that name a device | issues.json #1567, #1802, #1857, #1964, #2056, #2136 | Not repaired or not complete yet; a check comes with the repair |
+| Reports still open that name a device | issues.json #1567, #1802, #1964, #2056, #2136 | Not repaired or not complete yet; a check comes with the repair |
+| Idle window, heat without use, the rest of the swipes | ID1 (#1857), HT2, TS2, TS3, SP2 | ID1 needs Display Zoom changed or an external display, HT2 takes 20 minutes |
 | A web page beside the terminal | web-view.md | Designed, not built |

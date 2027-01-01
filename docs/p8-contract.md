@@ -20,10 +20,11 @@ Copy reads and that does not pause typing (`terminal_view/kept_selection.rs`,
 issue 1521). Paste from a menu opened over an unfocused pane focuses that pane
 first (`edit_menu_target.rs`, issue 6).
 
-Pastes reserve FIFO order before acquisition. Normal paste prefers text, except
-text that only names the image beside it (one path, file URL, web address or file
-name of an image): then the image is pasted. Paste image ignores text while there
-is an image, and pastes the text when there is none. UIKit access stays on the main thread. Image
+Pastes reserve FIFO order before acquisition. Normal paste prefers text. Only in a
+pane whose host reports an agent, text that only names the image beside it (one
+path, file URL, web address or file name of an image) gives way to that image. Paste image ignores text while there
+is an image. When there is none it pastes the text into a pane that runs an agent
+(#1285); elsewhere it says that there is no image and sends nothing. UIKit access stays on the main thread. Image
 decoding/encoding and transfer execute off-thread. One outstanding paste preparation (below the reference ceiling of four) and
 256 held input events are accepted. A second paste is visibly refused while busy; only input after that refusal is discarded. Keys made after an unfinished
 paste wait behind it. While the terminal waits for a frame of its new size, a
@@ -124,8 +125,8 @@ native editing focus; text callbacks themselves enforce selection/input isolatio
 Physical clipboard chords match exact modifier sets: Command-C copies;
 Command-V is the normal paste above; Command-Shift-V is Paste image.
 Control-V alone, also from the key row, is the normal paste in a pane whose host
-reports an agent, unless the clipboard is empty; in every other pane it is the
-key ^V. Command-Shift-C is not a clipboard chord. Adding Option, Control or Function
+reports an agent, unless the clipboard is empty or Settings > Input, Control-V in
+an agent, says To the program; in every other pane it is the key ^V. Command-Shift-C is not a clipboard chord. Adding Option, Control or Function
 to any chord bypasses clipboard access and follows the existing terminal path.
 The Command: Ctrl plus Terminal priority exclusion still applies to all physical
 clipboard chords. Native edit actions retain their independent SDK-origin route.
@@ -145,7 +146,9 @@ line, joined where the terminal wrapped it; a pointer drag from either grows by
 the same unit. `:`, `/` and `=` are parts of a word, so `localhost:3000` comes
 whole and no setting is needed. Option + drag with a pointer selects a block, the
 same columns on every row (`terminal_view/selection_shape.rs`); with **Start:
-Double tap** a drag starts no selection, and so none with Option. Control-Shift-C
+Double tap** a drag starts no selection, and so none with Option. There a double
+press and drag with Option held selects from the character pressed, inside a word
+too; without a drag it takes the word, as without Option. Control-Shift-C
 and Control-Insert copy a selection too; without one the program gets them.
 
 A right click on a pane whose Herdr 1 setting sends right clicks to the pane

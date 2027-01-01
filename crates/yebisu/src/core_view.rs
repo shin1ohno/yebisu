@@ -287,7 +287,7 @@ impl Smoke {
         if let Some(files) = crate::clipboard_file::copied(cx) {
             return self.start_core_files(files, cx);
         }
-        match crate::terminal_controls::clipboard::read(image_only, cx) {
+        match self.read_for(&destination, image_only, cx) {
             Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {
                 // Acquisition is bounded on the UI thread; mode-aware encoding
                 // and wire publication run in the same FIFO worker as keys.

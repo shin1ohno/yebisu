@@ -1,4 +1,4 @@
-//! L1: the radio rows of the Input page (eight and one), and the Connection page
+//! L1: the radio rows of the Input page (nine and one), and the Connection page
 //! (Return, q7). Each row is a two-way choice over one `Values` field; the
 //! labels are the canvas text (`Settings.dc.html`).
 use crate::settings::Values;
@@ -9,6 +9,7 @@ pub(crate) enum Choice {
     CommandKey,
     ShortcutPriority,
     JapaneseCandidates,
+    ControlV,
     StartSelection,
     Copy,
     AfterCopy,
@@ -31,19 +32,20 @@ pub(crate) enum Choice {
 }
 
 /// The Input page's rows, in canvas order.
-pub(crate) const INPUT: [Choice; 8] = [
+pub(crate) const INPUT: [Choice; 9] = [
     Choice::OptionKey,
     Choice::CommandKey,
     Choice::ShortcutPriority,
     Choice::JapaneseCandidates,
+    Choice::ControlV,
     Choice::StartSelection,
     Choice::Copy,
     Choice::AfterCopy,
     Choice::ClipboardReads,
 ];
 
-pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(4).0;
-pub(crate) const SELECTION: &[Choice] = INPUT.split_at(4).1;
+pub(crate) const HARDWARE_KEYBOARD: &[Choice] = INPUT.split_at(5).0;
+pub(crate) const SELECTION: &[Choice] = INPUT.split_at(5).1;
 
 /// The Input page's last group.
 pub(crate) const TYPING: [Choice; 1] = [Choice::TypingPulse];
@@ -80,6 +82,7 @@ impl Choice {
             Self::CommandKey => "command-key",
             Self::ShortcutPriority => "shortcut-priority",
             Self::JapaneseCandidates => "japanese-candidates",
+            Self::ControlV => "control-v",
             Self::StartSelection => "start-selection",
             Self::Copy => "copy",
             Self::TypingPulse => "typing-pulse",
@@ -108,6 +111,7 @@ impl Choice {
             Self::CommandKey => "Command key",
             Self::ShortcutPriority => "Shortcut priority",
             Self::JapaneseCandidates => "Japanese candidates",
+            Self::ControlV => "Control-V in an agent",
             Self::StartSelection => "Start a selection",
             Self::Copy => "Copy",
             Self::TypingPulse => "Typing pulse",
@@ -138,6 +142,9 @@ impl Choice {
                 "With Command as Ctrl, choose whether ⌘ chords run app actions first."
             }
             Self::JapaneseCandidates => "Where the conversion window opens.",
+            Self::ControlV => {
+                "Paste sends what this iPad copied. Other programs always get the key."
+            }
             Self::StartSelection => "Default: drag on the terminal, as in other iPad apps.",
             Self::Copy => "Default: copy with the edit bar or ⌘C.",
             Self::TypingPulse => "With several panes, light the frame of the one you type in.",
@@ -179,6 +186,7 @@ impl Choice {
             Self::CommandKey => ["Local", "Ctrl"],
             Self::ShortcutPriority => ["App", "Terminal"],
             Self::JapaneseCandidates => ["At the clause", "At the caret"],
+            Self::ControlV => ["Paste", "To the program"],
             // `drag_select` is true for Drag, so Drag is the `true` label.
             Self::StartSelection => ["Double tap", "Drag"],
             Self::Copy => ["Manual", "On selection"],
@@ -216,6 +224,7 @@ impl Choice {
             Self::CommandKey => values.command_control,
             Self::ShortcutPriority => super::keyboard::terminal_priority(values),
             Self::JapaneseCandidates => values.caret_anchor,
+            Self::ControlV => values.control_v_program,
             Self::StartSelection => values.drag_select,
             Self::Copy => values.copy_on_select,
             Self::TypingPulse => values.typing_pulse,
@@ -246,6 +255,7 @@ impl Choice {
                 super::keyboard::set_terminal_priority(values, value);
             }
             Self::JapaneseCandidates => values.caret_anchor = value,
+            Self::ControlV => values.control_v_program = value,
             Self::StartSelection => values.drag_select = value,
             Self::Copy => values.copy_on_select = value,
             Self::TypingPulse => values.typing_pulse = value,

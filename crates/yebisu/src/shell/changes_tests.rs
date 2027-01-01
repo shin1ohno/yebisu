@@ -2,6 +2,10 @@
 //! remembers, and what it never does.
 #[path = "changes_tests/colors.rs"]
 mod colors;
+#[path = "changes_tests/copy.rs"]
+mod copy;
+#[path = "changes_tests/copy_text.rs"]
+mod copy_text;
 #[path = "changes_tests/diff.rs"]
 mod diff;
 #[path = "changes_tests/fake.rs"]

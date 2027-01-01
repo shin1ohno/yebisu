@@ -22,7 +22,7 @@ use std::{
 };
 
 /// Writes `text` on `row`, a wide character with an empty second cell.
-fn write(surface: &mut PaneSurfaceFrame, row: u16, text: &str) {
+pub(super) fn write(surface: &mut PaneSurfaceFrame, row: u16, text: &str) {
     let width = usize::from(surface.frame.width);
     let start = usize::from(row) * width;
     let cells = &mut surface.frame.cells[start..start + width];
@@ -68,31 +68,41 @@ fn issue_465_a_wide_character_is_one_press_and_the_end_is_the_texts() {
         // The program's own caret stops at the end of a shorter row.
         ((30, 2), [("down", 2), ("right", 0)]),
     ] {
-        assert_eq!(arrows(&surface, to), Some(expected), "{to:?}");
+        assert_eq!(arrows(&surface, to, true), Some(expected), "{to:?}");
     }
     if let Some(cursor) = &mut surface.frame.cursor {
         (cursor.x, cursor.y) = (8, 1);
     }
-    assert_eq!(arrows(&surface, (6, 0)), Some([("up", 1), ("left", 2)]));
+    assert_eq!(
+        arrows(&surface, (6, 0), true),
+        Some([("up", 1), ("left", 2)])
+    );
     if let Some(cursor) = &mut surface.frame.cursor {
         (cursor.x, cursor.y) = (11, 1);
     }
     // Up leaves it behind d, column 8: five characters to b, not eight.
-    assert_eq!(arrows(&surface, (1, 0)), Some([("up", 1), ("left", 5)]));
+    assert_eq!(
+        arrows(&surface, (1, 0), true),
+        Some([("up", 1), ("left", 5)])
+    );
+    // Only a full-screen program has rows that Up and Down go to.
+    for to in [(6, 0), (3, 2)] {
+        assert_eq!(arrows(&surface, to, false), None, "{to:?}");
+    }
     // A program that hides the cursor draws its own somewhere else.
     if let Some(cursor) = &mut surface.frame.cursor {
         cursor.visible = false;
     }
-    assert_eq!(arrows(&surface, (6, 0)), None);
+    assert_eq!(arrows(&surface, (6, 0), true), None);
 }
 
-fn click(cx: &mut VisualTestContext, at: Point<Pixels>, modifiers: Modifiers) {
+pub(super) fn click(cx: &mut VisualTestContext, at: Point<Pixels>, modifiers: Modifiers) {
     cx.simulate_mouse_move(at, None, modifiers);
     cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
     cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
 }
 
-fn editing<'a>(
+pub(super) fn editing<'a>(
     cx: &'a mut TestAppContext,
     host: &str,
 ) -> (Entity<Smoke>, &'a mut VisualTestContext, Wire) {
@@ -125,7 +135,7 @@ fn showing<'a>(
 }
 
 /// The keys pressed, and nothing else received.
-fn keys(events: Vec<ClientPaneInputEvent>) -> Vec<ClientKeyCode> {
+pub(super) fn keys(events: Vec<ClientPaneInputEvent>) -> Vec<ClientKeyCode> {
     events
         .into_iter()
         .filter_map(|event| match event {
@@ -315,7 +325,7 @@ fn issue_465_a_click_in_a_popup_moves_the_popups_caret() {
         // Outside the popup.
         ((8, 5), None),
     ] {
-        assert_eq!(arrows(&surface, to), expected, "{to:?}");
+        assert_eq!(arrows(&surface, to, false), expected, "{to:?}");
     }
 }
 
@@ -358,7 +368,11 @@ fn long_line(surface: &mut PaneSurfaceFrame) {
     );
 }
 
-fn show(view: &Entity<Smoke>, cx: &mut VisualTestContext, edit: fn(&mut PaneSurfaceFrame)) {
+pub(super) fn show(
+    view: &Entity<Smoke>,
+    cx: &mut VisualTestContext,
+    edit: fn(&mut PaneSurfaceFrame),
+) {
     view.update(cx, |this, _| {
         let shown = this.terminal.live.surface.as_ref();
         let mut surface = shown.map_or_else(|| panic!("surface"), |shown| (**shown).clone());

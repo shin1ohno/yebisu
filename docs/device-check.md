@@ -856,6 +856,10 @@ UIKit, a Japanese IME, the photo library or a microphone. Use a disposable termi
 - [ ] **Dictation.** Tap Dictate and allow both questions. Speak Japanese, wait two seconds, speak again: the first
   words stay. Edit a word by keyboard: the microphone stops (the orange dot goes). A notification sound still plays
   after dictation. Repeat after refusing in Settings: the sheet says what to allow.
+- [ ] **Dictation language.** With English first in the iPad's languages and a Japanese and an English keyboard: change
+  to the Japanese keyboard, tap Dictate and speak Japanese. Japanese is written, and `Japanese (Japan)` is beside Stop.
+  Tap it: `English (United States)`, and English is heard; the words before stay. Repeat with the English keyboard, with
+  the emoji keyboard up (the iPad's first language), and with only a hardware keyboard, after Control-Space.
 - [ ] **Keyboard dictation.** The microphone key of the software keyboard writes into the sheet, too.
 - [ ] **Quote (#1110, #691).** Copy a word in Notes. Drag over two lines of an agent's answer with a finger, then with
   the trackpad, and tap Quote: the sheet opens with the keyboard up and the caret below the quote, and Japanese typed
@@ -1220,8 +1224,8 @@ the device, iPadOS version, SHA and each result.
 | RK3 (#1356) | Press Control-Command-Space on the iPad and on the Mac Designed for iPad, with Command key on Local, then on Ctrl; pick an emoji | The system's emoji picker opens each time; the emoji is typed once and the program gets no Control-Space |
 | RK4 (#4, #69) | Option: Native, German hardware layout: type `@`, `\`, `{`, `}` with Option, then the dead key ´ and e | `@\{}é`, each once, no Escape byte (`cat -v`) |
 | RK5 (#76) | Rest the pointer on a sidebar row and press Back, then Forward, on a five-button mouse | Nothing under the pointer is clicked. Expected to fail until herdr-uikit maps the two buttons |
-| RK6 (#2099, #1758) | In a pane that runs Claude Code, on Herdr 1 and on Herdr 2, copy text on the iPad and press Control-V; do the same with a screenshot copied; then press Control-V in Vim | The text, then the image's path, once each; Vim starts block selection |
-| RK7 (#104) | Copy one image in Files, one in Safari and one on a Mac through Universal Clipboard, and press Command-V after each | The image is uploaded and its path on the host is typed, not the name or address it was copied with. Note any copy that still types text |
+| RK6 (#2099, #1758) | In a pane that runs Claude Code, on Herdr 1 and on Herdr 2, copy text on the iPad and press Control-V; do the same with a screenshot copied; then press Control-V in Vim. Set Settings > Input > Control-V in an agent to To the program and press it in Claude Code again | The text, then the image's path, once each; Vim starts block selection; at the end nothing of the iPad is pasted |
+| RK7 (#104) | Copy one image in Files, one in Safari and one on a Mac through Universal Clipboard, and press Command-V after each in a pane that runs an agent; then press it in a shell with the image from Safari | In the agent the image is uploaded and its path on the host is typed, not the name or address it was copied with. Note any copy that still types text. The shell gets the address if Safari copied one |
 | RK8 (review 10018315133) | Hide the software keyboard with the row's Hide key, then tap the terminal, with Start: Drag and with Start: Select | The keyboard comes back at the first tap |
 | RK9 (review 14725627305) | Tap the terminal so that the software keyboard comes up, and paste at once from the edit menu | The text arrives; "Paste refused" does not show |
 
@@ -1378,7 +1382,11 @@ reports for a trackpad with a hardware keyboard.
       a word in Safari and run Neovim's `"+p` with its osc52 provider. Note
       whether iPadOS asks each time. With Never, nothing is pasted.
 - [ ] #465: in a shell type a line with Japanese in it, then hold Option and
-      click a character with the trackpad. The caret goes there.
+      click a character with the trackpad. The caret goes there. A click on an
+      old row of output changes nothing; in Vim it goes to that row.
+- [ ] With Settings > Input > Start a selection on Double tap, hold Option,
+      double-click inside a word with the trackpad and drag. The selection starts
+      at that character. Without Option it takes whole words.
 
 ## Connection failures (owner, physical iPad)
 
@@ -1434,6 +1442,24 @@ swipe feels, nor a real daemon's answer to Esc.
 | IN3 | The same for a Herdr 2 agent in another tab, and in another space of the host | The agent stops; the row says Esc sent; the terminal on the computer keeps its size |
 | IN4 | Let an agent finish while another one is open, then open it | A blue dot, also on the rail's Inbox button; it goes when the agent is on screen |
 | IN5 | At Slide Over and at a Split View third, open the Inbox | The drawer, or the list beside the rail, opens and closes |
+
+## Tab row swipe, pull to search, heat, idle window (owner, physical iPad; pending)
+
+Host tests cover which pane a swipe goes to (`shell/header_swipe_tests.rs`), how
+far the list is pulled (`shell/search_tests/jump.rs`) and that an idle redraw
+moves nothing in yebisu's own layout (`issue_1857_*`). They show neither the feel
+of a finger, nor heat, nor what the display does with a frame.
+
+| ID | Do | Pass |
+|---|---|---|
+| TS1 | In a tab with three panes swipe across the free part of the tab row, to the left and to the right, slowly and as a flick; the same with two fingers on a trackpad | One swipe goes one pane: left to the next, right to the one before. The terminal under it does not scroll and gets no key |
+| TS2 | With more tabs than fit, drag the tabs themselves sideways, to the end and beyond it | The tabs scroll, and no swipe over them changes the pane |
+| TS3 | Write half a Japanese word with the software keyboard, then swipe on the tab row | The pane stays, and the composition goes on |
+| SP1 | At the top of the sidebar's list pull down slowly past the first rows; go back up before the lift; then pull again and lift | The line above the list follows the finger and says `Release to search`. Without the lift there nothing opens; after the second one search is open with the keyboard |
+| SP2 | Scroll the list up with a flick and let it run to its top; do the same in the drawer of a narrow window | Search does not open by itself |
+| HT1 | Unplugged, at the usual brightness, use yebisu for 30 minutes with an agent at work in view; note the percent of battery before and after, and feel the back | Warm at most; the display does not dim by itself and typing stays as quick as at the start. Write down the percent |
+| HT2 | Leave yebisu in front for 10 minutes with nothing running, then 10 minutes with one agent whose status changes; note the percent after each | The back is as cool as before the first ten minutes. Write down both numbers |
+| ID1 | Settings › Display & Brightness › Display Zoom: More Space, then an external display at a scaled size (herdr-app#1857). Record the screen for 30 seconds while nothing is touched and one agent's status changes | In the recording, frame by frame, the tab titles and the terminal's first column stay at the same pixel |
 
 ## Terminal font (owner, physical iPad; pending)
 
@@ -1634,3 +1660,18 @@ prompt of a Herdr 1 and of a Herdr 2 host, unless it names one.
 | PF9 | On Herdr 1, paste ten files of 4 MiB over a link of about 5 Mbit/s, and scroll and type meanwhile | Scrolling works while they are sent, and what was typed follows the ten paths, though it takes longer than a minute | Pending |
 | PF10 | Copy text, rich text from Notes, and a link in Safari, and paste each | As before: the text, the address; a link that has no text is refused, with the notice | Pending |
 | PF11 | Copy a PDF in Files, open a message and tap Paste | `A message takes text and pictures. Paste files into the terminal`; a file in iCloud is not downloaded | Pending |
+| PF12 | Copy and paste each: a contact, a calendar entry, a place in Maps, a password from a password manager, a picture in Safari, a photo and a video together in Photos, and a PDF whose name has a point before its last digits (`report v1.2`) | Text when the app gives text, one PNG for the picture, otherwise a file such as `.vcf` or `.ics` with its own name; a password is never a file on the host. Note the types when something else comes, and whether the video of the pair is left out without a word. The PDF ends in `report v1.2.pdf` | Pending |
+
+## Copy lines from Changes (herdr-app#62, physical iPad)
+
+Open Changes from a space's menu and choose a file with added and removed
+lines, one with tabs, and one longer than the screen.
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| CC1 | Hold a line with a finger for half a second, move down and lift | The line is marked while the finger is down, then every line up to the finger. After the lift a bar says how many lines there are; nothing of it shows before | Pending |
+| CC2 | Tap Copy and paste in Notes; then choose only removed, only added, and both kinds | The code without + and -, tabs as tabs; with both kinds each line has its sign, and the bar says `With + and -` | Pending |
+| CC3 | Hold a line and move to the lower and the upper edge, and stay there | The list goes on by itself, at a speed one can stop at a line with, and the marked lines follow | Pending |
+| CC4 | Flick and drag the list with a finger, also sideways on a long line | It scrolls as before and marks nothing | Pending |
+| CC5 | With a trackpad press and drag over lines, then ⌘C on the hardware keyboard; again, then Escape twice | ⌘C copies and the bar goes. The first Escape ends the marking, the second closes Changes. The terminal behind got nothing | Pending |
+| CC6 | The same in a narrow window (Split View), in portrait, and in a light theme | The bar fits, is not over the marked lines where there is room, and the marked lines read | Pending |

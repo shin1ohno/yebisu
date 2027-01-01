@@ -1,7 +1,8 @@
 //! Selections other than cell by cell from the press to the pointer: a double
 //! press takes the word or link under it, a triple press the whole line, and
-//! a drag from either grows by the same unit. An Option press drags out a
-//! block, the same columns on every row.
+//! a drag from either grows by the same unit. With Option a drag from a double
+//! press goes cell by cell, from inside the word too, and one from a single
+//! press drags out a block, the same columns on every row.
 use crate::{
     app::Smoke,
     handoff::{Selection, cells},
@@ -21,6 +22,9 @@ pub(crate) enum Shape {
     Cells,
     /// By word; the word pressed, which the selection always keeps.
     Words(Cell, Cell),
+    /// The word of a double press with Option, until the pointer leaves the
+    /// cell pressed: from there on it is cell by cell from that cell.
+    Loose { word: (Cell, Cell), from: Cell },
     /// By line, with the line pressed.
     Lines(Cell, Cell),
     /// A block from this cell, for the selection that starts there.
@@ -155,7 +159,7 @@ impl Shape {
         match self {
             Self::Words(..) => Some(word_at(surface, cell, marked)),
             Self::Lines(..) => Some(line_at(surface, cell, marked)),
-            Self::Cells | Self::Block(_) => None,
+            Self::Cells | Self::Block(_) | Self::Loose { .. } => None,
         }
     }
 
@@ -280,14 +284,19 @@ impl Smoke {
             return;
         }
         let cell = selection.anchor;
+        let option = event.modifiers.alt && event.modifiers.number_of_modifiers() == 1;
         self.terminal.shape = match Shape::pressed(surface, cell, event.click_count, marked) {
             Some((shape, start, end)) => {
                 (selection.anchor, selection.end) = (start, end);
-                shape
+                match shape {
+                    Shape::Words(..) if option => Shape::Loose {
+                        word: (start, end),
+                        from: cell,
+                    },
+                    shape => shape,
+                }
             }
-            None if event.modifiers.alt && event.modifiers.number_of_modifiers() == 1 => {
-                Shape::Block(cell)
-            }
+            None if option => Shape::Block(cell),
             None => Shape::Cells,
         };
     }
@@ -298,6 +307,10 @@ impl Smoke {
         self.caret_moved(event.position);
         self.selection_move(event, cx);
         let shape = self.terminal.shape;
+        if let Shape::Loose { word, from } = shape {
+            self.loose_moved(event, word, from);
+            return;
+        }
         let (Shape::Words(first, last) | Shape::Lines(first, last)) = shape else {
             return;
         };
@@ -327,6 +340,25 @@ impl Smoke {
             (first, end)
         };
         cx.notify();
+    }
+
+    fn loose_moved(&mut self, event: &MouseMoveEvent, word: (Cell, Cell), from: Cell) {
+        let (Some(selection), Some(surface)) =
+            (&mut self.handoff.selection, &self.terminal.live.surface)
+        else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) || !selection.dragging {
+            return;
+        }
+        let geometry = &self.terminal.geometry;
+        let cell = geometry.cell_at(surface, event.position, Some(from));
+        if let Some(cell) = cell.filter(|cell| *cell != from) {
+            (selection.anchor, selection.end) = (from, cell);
+            self.terminal.shape = Shape::Cells;
+        } else {
+            (selection.anchor, selection.end) = word;
+        }
     }
 
     /// The first cell and the last with text of the popup, the pane an open
@@ -404,3 +436,7 @@ mod tests;
 #[cfg(test)]
 #[path = "selection_shape_review_tests.rs"]
 mod review_tests;
+
+#[cfg(test)]
+#[path = "selection_loose_tests.rs"]
+mod loose_tests;

@@ -1,4 +1,5 @@
-//! Settings › Shortcuts and gestures: every touch gesture the app answers. A new gesture
+//! Settings › Shortcuts and gestures: every touch gesture the app answers, and the pointer
+//! gesture that nothing on the screen tells of. A new gesture
 //! gets one row in `GESTURES`; the test fails for a source file that listens
 //! for touches and has no row here.
 
@@ -31,6 +32,7 @@ const PANES: &str = "PANES";
 const MODS: &str = "MODS";
 const SIDEBAR: &str = "SIDEBAR";
 const HOSTS: &str = "HOSTS";
+const CHANGES: &str = "CHANGES";
 const KEYS: &str = "TERMINAL KEYS";
 
 /// The rows in drawing order; rows of one place stay together.
@@ -65,6 +67,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "Drag after choosing Select text",
         "Selects text",
         "handoff_view/touch_selection.rs",
+    ),
+    row(
+        TERMINAL,
+        "Double-click and drag with Option held",
+        "Selects from the character pressed, not by word",
+        "terminal_view/selection_shape.rs",
     ),
     row(
         TERMINAL,
@@ -156,6 +164,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "Swipe a host left",
         "Shows Delete",
         "shell/hosts_sheet/delete_view.rs",
+    ),
+    row(
+        CHANGES,
+        "Touch and hold a line, then move",
+        "Marks lines to copy",
+        "shell/changes/select_view.rs",
     ),
     row(
         KEYS,

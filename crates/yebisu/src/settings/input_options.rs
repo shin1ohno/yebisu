@@ -132,6 +132,17 @@ const CLIPBOARD_READS: Field = Field {
     set: |v, on| v.clipboard_reads = on,
 };
 
+/// Settings › Input: what Control-V does in a pane that runs an agent
+/// (`terminal_controls/clipboard.rs`).
+pub(crate) const CONTROL_V: Field = Field {
+    key: "control_v",
+    off: "paste",
+    on: "program",
+    default: false,
+    get: |v| v.control_v_program,
+    set: |v, on| v.control_v_program = on,
+};
+
 const SHORTCUT_STYLE: Field = Field {
     key: "shortcut_style",
     off: "ipad",
@@ -204,6 +215,7 @@ pub(crate) const FIELDS: &[&Field] = &[
     &super::terminal_look::TERMINAL_TEXT,
     &super::sidebar_look::OPEN_SIDEBAR,
     &super::sidebar_look::WORKING_AGENTS,
+    &CONTROL_V,
 ];
 
 /// Reads every field of `document` into `values`.

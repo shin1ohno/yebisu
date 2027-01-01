@@ -33,8 +33,9 @@ pub(crate) const EDIT_BAR_HEIGHT: f32 = metric::TOUCH;
 const COPY_HINT: &str = "⌘C copies";
 const ELLIPSIS: char = '…';
 // Estimated button widths at the design's 16 px padding, until a frame has
-// measured them (`measure`). They decide whether Paste image and Quote still
-// fit one row (plan v2 7.10, narrow widths).
+// measured them (`measure`). They decide whether Quote and Paste image still
+// fit one row (plan v2 7.10, narrow widths). A bar that these widths fit
+// keeps Paste image with larger text too, and scrolls.
 const COPY_WIDTH: f32 = 64.0;
 const COPY_ONE_LINE_WIDTH: f32 = 140.0;
 pub(crate) const COPY_ONE_LINE_LABEL: &str = "Copy as One Line";
@@ -196,25 +197,31 @@ pub(crate) fn edit_bar_fit(selecting: bool, width: f32) -> EditBarFit {
     fit(edit_bar_items(selecting), width, EditBarItem::width)
 }
 
-/// One row at `width`: in a narrow bar Paste image, then Quote, remain in the
-/// `…` menu only.
-fn fit(
-    mut shown: Vec<EditBarItem>,
-    width: f32,
-    width_of: impl Fn(EditBarItem) -> f32,
-) -> EditBarFit {
-    let mut overflow = Vec::new();
+/// The width of a row of `items`, its margins and its rules.
+fn needed(items: &[EditBarItem], width_of: impl Fn(EditBarItem) -> f32) -> f32 {
+    BAR_MARGIN * 2.0
+        + items.iter().map(|item| width_of(*item)).sum::<f32>()
+        + metric::LINE * items.len().saturating_sub(1) as f32
+}
+
+/// One row at `width`: in a narrow bar Quote goes first, then Paste image,
+/// and each is in the `…` menu then. Quote stands only in room that the other
+/// buttons leave.
+fn fit(items: Vec<EditBarItem>, width: f32, width_of: impl Fn(EditBarItem) -> f32) -> EditBarFit {
+    let mut left_out = vec![EditBarItem::Quote, EditBarItem::PasteImage];
+    let whole = needed(&edit_bar_items(true), EditBarItem::width);
     for item in [EditBarItem::PasteImage, EditBarItem::Quote] {
-        let needed = BAR_MARGIN * 2.0
-            + shown.iter().map(|item| width_of(*item)).sum::<f32>()
-            + metric::LINE * shown.len().saturating_sub(1) as f32;
-        if width >= needed {
-            break;
-        }
-        if let Some(at) = shown.iter().position(|shown| *shown == item) {
-            overflow.push(shown.remove(at));
+        let row: Vec<_> = items
+            .iter()
+            .filter(|shown| **shown == item || !left_out.contains(shown))
+            .copied()
+            .collect();
+        let as_designed = item == EditBarItem::PasteImage && width >= whole;
+        if as_designed || width >= needed(&row, &width_of) {
+            left_out.retain(|left| *left != item);
         }
     }
+    let (overflow, shown) = items.into_iter().partition(|item| left_out.contains(item));
     EditBarFit { shown, overflow }
 }
 
@@ -279,14 +286,21 @@ impl Smoke {
         let mut bar = edit_bar_surface().when_some(available_width, |bar, width| {
             bar.max_w(px((width - BAR_MARGIN * 2.).max(0.)))
         });
-        for (index, item) in items.into_iter().enumerate() {
-            bar = bar.child(edit_bar_button(item, index > 0, cx));
+        // Cancel stays in view while the others scroll.
+        let (pinned, scrolled): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|item| *item == EditBarItem::Cancel);
+        let mut row = edit_bar_row();
+        for (index, item) in scrolled.into_iter().enumerate() {
+            row = row.child(edit_bar_button(item, index > 0, cx));
         }
-        bar = self
-            .shell
-            .edges
-            .edit_bar
-            .on(bar, color::RAISED, radius::EDIT_BAR);
+        // No text is in a fade's round corners, so the one beside Cancel has
+        // the bar's corners too.
+        let edge = &self.shell.edges.edit_bar;
+        bar = bar.child(edge.on(row, color::RAISED, radius::EDIT_BAR));
+        for item in pinned {
+            bar = bar.child(edit_bar_button(item, true, cx));
+        }
         Some(match origin {
             // Next to the touch range, as iPadOS places its edit menu.
             Some(origin) => anchored()
@@ -336,10 +350,18 @@ fn edit_bar_surface() -> gpui::Stateful<gpui::Div> {
         .rounded(radius::of(radius::EDIT_BAR))
         .shadow(vec![shadow::EDIT_BAR.box_shadow()])
         .font_weight(weight::MEDIUM)
+        .occlude()
+}
+
+/// The buttons before Cancel.
+fn edit_bar_row() -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("edit-bar-row")
+        .flex()
+        .min_w_0()
         .overflow_x_scroll()
         // A vertical swipe does not move the bar sideways.
         .restrict_scroll_to_axis()
-        .occlude()
 }
 
 fn edit_bar_button(item: EditBarItem, divider: bool, cx: &mut Context<Smoke>) -> AnyElement {

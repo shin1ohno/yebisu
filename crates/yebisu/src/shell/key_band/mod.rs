@@ -610,6 +610,8 @@ mod pager_room_tests;
 #[cfg(test)]
 mod quick_tests;
 #[cfg(test)]
+mod report_tests;
+#[cfg(test)]
 mod swipe_tests;
 #[cfg(test)]
 pub(crate) mod tests;

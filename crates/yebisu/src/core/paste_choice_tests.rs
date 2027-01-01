@@ -113,6 +113,19 @@ fn issue_1758_control_v_attaches_the_ipads_image_to_an_agent(cx: &mut TestAppCon
     assert_eq!(state.puts[0]["request"]["params"]["terminal"], ADDRESS);
 }
 
+/// Settings › Input, Control-V in an agent: To the program. The agent gets ^V
+/// also with a picture on the clipboard, and nothing is uploaded.
+#[gpui::test]
+fn control_v_for_the_program_uploads_nothing(cx: &mut TestAppContext) {
+    let (view, cx, probe) = focused(cx, true);
+    view.update(cx, |this, _| this.handoff.control_v_program = true);
+    for (text, image) in [(Some("abc"), false), (None, true), (Some("abc"), true)] {
+        write(cx, text, image);
+        assert_eq!(press(&view, cx, &probe, "ctrl-v"), ["\u{16}"], "{text:?}");
+    }
+    assert!(probe.lock().puts.is_empty());
+}
+
 #[gpui::test]
 fn issue_1758_control_v_in_a_shell_or_an_editor_stays_a_key(cx: &mut TestAppContext) {
     let (view, cx, probe) = focused(cx, false);
@@ -125,7 +138,7 @@ fn issue_1758_control_v_in_a_shell_or_an_editor_stays_a_key(cx: &mut TestAppCont
 
 #[gpui::test]
 fn issue_104_an_image_copied_with_its_path_is_attached(cx: &mut TestAppContext) {
-    let (view, cx, probe) = focused(cx, false);
+    let (view, cx, probe) = focused(cx, true);
     let names = [
         "/Users/a/Pictures/shot.png",
         "/Users/a/My Pictures/Screen Shot 1.PNG\n",
@@ -150,9 +163,22 @@ fn issue_104_an_image_copied_with_its_path_is_attached(cx: &mut TestAppContext) 
     assert_eq!((image.width(), image.height()), (24, 32));
 }
 
+/// No agent there: Paste types the address, as it always did, and Paste
+/// image is the way to the picture.
+#[gpui::test]
+fn a_picture_copied_with_its_address_gives_a_shell_the_address(cx: &mut TestAppContext) {
+    let (view, cx, probe) = focused(cx, false);
+    for name in ["shot.png", "~/shot.jpeg", "https://example.com/a/shot.webp"] {
+        write(cx, Some(name), true);
+        assert_eq!(press(&view, cx, &probe, "cmd-v"), [name]);
+    }
+    assert!(probe.lock().puts.is_empty());
+    assert_eq!(press(&view, cx, &probe, "cmd-shift-v"), [uploaded(0)]);
+}
+
 #[gpui::test]
 fn issue_104_text_that_is_more_than_an_images_name_is_typed(cx: &mut TestAppContext) {
-    let (view, cx, probe) = focused(cx, false);
+    let (view, cx, probe) = focused(cx, true);
     // With an image: words, a file that is no image, a page's address.
     for text in [
         "shadow",
@@ -174,7 +200,7 @@ fn issue_104_text_that_is_more_than_an_images_name_is_typed(cx: &mut TestAppCont
 
 #[gpui::test]
 fn issue_1285_paste_image_with_only_text_pastes_the_text_on_herdr_2(cx: &mut TestAppContext) {
-    let (view, cx, probe) = focused(cx, false);
+    let (view, cx, probe) = focused(cx, true);
     write(cx, Some("plain text"), false);
     assert_eq!(press(&view, cx, &probe, "cmd-shift-v"), ["plain text"]);
     assert!(probe.lock().puts.is_empty());
@@ -231,6 +257,21 @@ fn issue_1867_a_file_pasted_during_a_resize_is_not_its_name(cx: &mut TestAppCont
     });
     wait(&view, cx, |_| !probe.lock().inputs.is_empty());
     assert_eq!(inputs(&probe), [uploaded(0).into_bytes()]);
+}
+
+/// A shell would run the text: it gets nothing, and the notice says why.
+#[gpui::test]
+fn paste_image_with_only_text_sends_a_shell_nothing_on_herdr_2(cx: &mut TestAppContext) {
+    let (view, cx, probe) = focused(cx, false);
+    write(cx, Some("rm notes\n"), false);
+    let nothing: [&str; 0] = [];
+    assert_eq!(press(&view, cx, &probe, "cmd-shift-v"), nothing);
+    assert!(probe.lock().puts.is_empty());
+    let notice = view.read_with(cx, |this, _| this.paste_notice_text().map(str::to_owned));
+    assert_eq!(
+        notice.as_deref(),
+        Some("No supported clipboard representation")
+    );
 }
 
 /// An image waits for no frame of the new size either, unless keys typed

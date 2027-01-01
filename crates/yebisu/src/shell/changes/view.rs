@@ -6,7 +6,8 @@ use super::{
     diff::{Diff, Kind, Line},
     kept::{FileId, Kept},
     listing::{File, Listing, Repo, Status},
-    text as host_text,
+    select::Rows,
+    select_view, text as host_text,
 };
 use crate::shell::text_size::{TextPoints as _, drawn, line as line_height};
 use crate::{
@@ -16,9 +17,12 @@ use crate::{
 };
 use gpui::{
     AnyElement, Context, Div, HighlightStyle, KeyDownEvent, ListHorizontalSizingBehavior,
-    MouseButton, Rgba, StyledText, Window, div, prelude::*, px, rgb, uniform_list,
+    Modifiers, MouseButton, Rgba, StyledText, Window, div, prelude::*, px, rgb, uniform_list,
 };
-use std::{ops::Range, sync::Arc};
+use std::{
+    ops::{Range, RangeInclusive},
+    sync::Arc,
+};
 
 pub(super) const CLOSE: &str = "Close";
 pub(super) const FILES: &str = "Files";
@@ -36,10 +40,13 @@ const LIST_WIDTH: f32 = 300.;
 const MAX_WIDTH: f32 = 1_200.;
 /// A narrower view shows the files or the difference, not both.
 const BOTH_WIDTH: f32 = 700.;
-const LINE_HEIGHT: f32 = 20.;
+pub(super) const LINE_HEIGHT: f32 = 20.;
 const NUMBER_WIDTH: f32 = 48.;
 const MARK_WIDTH: f32 = 20.;
 const CODE_FONT: &str = "SauceCodePro Nerd Font Mono";
+
+/// The rows chosen to be copied, and their colours.
+type Chosen = Option<(RangeInclusive<usize>, Colors)>;
 
 /// One row of the file list; every row has the same height.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,7 +103,10 @@ impl Smoke {
         let height = (f32::from(available.size.height) - 2. * margin).max(0.);
         let both = width >= BOTH_WIDTH;
         let file_shown = kept.selected.is_some();
-        let colors = Colors::new(&self.terminal_theme());
+        let theme = self.terminal_theme();
+        let colors = Colors::new(&theme);
+        let chosen = kept.diff.as_ref().and_then(|diff| state.lines.rows(diff));
+        let chosen = chosen.map(|rows| (rows, colors.selected(&theme)));
         let body = div()
             .flex_1()
             .min_h_0()
@@ -113,7 +123,7 @@ impl Smoke {
                 )
             })
             .when(both || file_shown, |body| {
-                body.child(diff_pane(state, kept, colors))
+                body.child(diff_pane(state, kept, colors, chosen, cx))
             });
         let panel = div()
             .id("changes")
@@ -134,7 +144,13 @@ impl Smoke {
             .shadow(vec![shadow::SHEET.box_shadow()])
             .overflow_hidden()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
+                let key = &event.keystroke;
+                if key.key == "c" && key.modifiers == Modifiers::command() {
+                    this.copy_changes(cx);
+                } else if key.key == "escape" && this.changes_copied().is_some() {
+                    // The selection first, then the view.
+                    this.changes_deselect(cx);
+                } else if key.key == "escape" {
                     this.close_changes(window, cx);
                 }
                 cx.stop_propagation();
@@ -381,7 +397,13 @@ fn file_row(line: Div, file: &File) -> Div {
     )
 }
 
-fn diff_pane(state: &ChangesState, kept: &Kept, colors: Colors) -> Div {
+fn diff_pane(
+    state: &ChangesState,
+    kept: &Kept,
+    colors: Colors,
+    chosen_rows: Chosen,
+    cx: &mut Context<Smoke>,
+) -> Div {
     let plain = colors.plain;
     let ground = plain.ground;
     let chosen = kept.selected.as_ref().map(|file| {
@@ -419,13 +441,32 @@ fn diff_pane(state: &ChangesState, kept: &Kept, colors: Colors) -> Div {
         .children(chosen)
         .children(error)
         .children(waiting.map(|text| words("changes-waiting", text.into(), plain.quiet)))
-        .children(kept.diff.clone().map(|diff| diff_list(diff, kept, colors)))
+        .children(
+            kept.diff
+                .clone()
+                .map(|diff| diff_list(diff, state, kept, colors, chosen_rows, cx)),
+        )
 }
 
-fn diff_list(diff: Arc<Diff>, kept: &Kept, colors: Colors) -> impl IntoElement {
+fn diff_list(
+    diff: Arc<Diff>,
+    state: &ChangesState,
+    kept: &Kept,
+    colors: Colors,
+    chosen: Chosen,
+    cx: &mut Context<Smoke>,
+) -> Div {
     let widest = diff.widest;
+    let list = Rows::new(&kept.diff_scroll, &diff);
+    let bar = select_view::bar(
+        &state.lines,
+        state.lines.copied(&diff),
+        chosen.as_ref().map(|(rows, _)| (list, rows.clone())),
+        cx,
+    );
     div()
         .debug_selector(|| "changes-diff".into())
+        .relative()
         .flex_1()
         .min_h_0()
         .child(
@@ -435,7 +476,14 @@ fn diff_list(diff: Arc<Diff>, kept: &Kept, colors: Colors) -> impl IntoElement {
                     .unwrap_or_default()
                     .iter()
                     .zip(range)
-                    .map(|(line, at)| diff_row(line, at, colors.row(line.kind)))
+                    .map(|(line, at)| {
+                        let chosen = chosen.as_ref().filter(|(rows, _)| {
+                            // What is not copied is not drawn as chosen.
+                            rows.contains(&at) && line.number.is_some()
+                        });
+                        let colors = chosen.map_or(&colors, |(_, colors)| colors);
+                        diff_row(line, at, colors.row(line.kind), chosen.is_some())
+                    })
                     .collect::<Vec<_>>()
             })
             .track_scroll(&kept.diff_scroll)
@@ -443,9 +491,11 @@ fn diff_list(diff: Arc<Diff>, kept: &Kept, colors: Colors) -> impl IntoElement {
             .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
             .size_full(),
         )
+        .child(select_view::presses(cx))
+        .children(bar)
 }
 
-fn diff_row(line: &Line, at: usize, row: &RowColors) -> AnyElement {
+fn diff_row(line: &Line, at: usize, row: &RowColors, chosen: bool) -> AnyElement {
     let label = match line.kind {
         Kind::Added => "Added: ",
         Kind::Removed => "Removed: ",
@@ -463,6 +513,7 @@ fn diff_row(line: &Line, at: usize, row: &RowColors) -> AnyElement {
         .id(("changes-line", at))
         .debug_selector(move || format!("changes-line-{at}"))
         .aria_label(format!("{label}{}", line.text))
+        .aria_selected(chosen)
         .h(line_height(LINE_HEIGHT))
         .min_w_full()
         .flex()

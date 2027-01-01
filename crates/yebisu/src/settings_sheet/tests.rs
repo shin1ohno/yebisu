@@ -70,11 +70,22 @@ fn modal_native_input_has_zero_wire_events_between_positive_controls(cx: &mut Te
         assert!(Instant::now() < deadline, "surface timeout");
         std::thread::sleep(Duration::from_millis(5));
     }
+    // A read while the reader publishes keeps what was known, here nothing;
+    // the app reads again with its next poll.
+    let find_terminal = |this: &mut Smoke| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        this.refresh_terminal_input();
+        while !this.terminal.input.ready {
+            assert!(Instant::now() < deadline, "no terminal takes the keys");
+            std::thread::sleep(Duration::from_millis(1));
+            this.refresh_terminal_input();
+        }
+    };
     cx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.terminal_focus.focus(window, cx);
             this.terminal.size = None;
-            this.refresh_terminal_input();
+            find_terminal(this);
             this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "before", window, cx);
             this.begin_settings_modal(window, cx);
@@ -118,7 +129,9 @@ fn modal_native_input_has_zero_wire_events_between_positive_controls(cx: &mut Te
                 cx,
             );
             this.terminal.size = None;
-            this.refresh_terminal_input();
+            find_terminal(this);
+            // `end_settings_modal` leaves the focus to the next frame then.
+            this.terminal_focus.focus(window, cx);
             this.terminal.input.fresh_gesture();
             this.replace_text_in_range(None, "after", window, cx);
             this.flush_terminal();

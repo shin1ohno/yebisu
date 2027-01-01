@@ -212,7 +212,7 @@ impl Drop for Picker {
 }
 
 /// The view controller of a window, to show a panel over it.
-fn controller(window: &impl HasWindowHandle) -> Result<Retained<UIViewController>> {
+pub(crate) fn controller(window: &impl HasWindowHandle) -> Result<Retained<UIViewController>> {
     let handle = window.window_handle().map_err(|_| Error::NoWindow)?;
     let RawWindowHandle::UiKit(handle) = handle.as_raw() else {
         return Err(Error::NoWindow);

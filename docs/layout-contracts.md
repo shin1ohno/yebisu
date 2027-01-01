@@ -412,6 +412,9 @@ it (so the stream does not need to edit them).
 - **Tests:** `edit_bar_only_while_selecting`, `cancel_resumes_typing`,
   `chrome_stays_usable_while_selecting`, `status_explains_paused_typing`.
 - **Constraint:** `EditMenuQA.swift` and the edit-menu job stay unchanged.
+- **Widths:** a button that stood on the bar at a width in 2c5fd08 stands there
+  with every text size (`edit_bar_tests/widths.rs`). Quote takes only room that
+  is left. Where larger text needs more, the row scrolls and Cancel stays in view.
 
 ### L6 — Shortcuts and menus (plan v2 7.11)
 

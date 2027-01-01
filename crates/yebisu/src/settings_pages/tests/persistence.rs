@@ -13,7 +13,7 @@ const NEW_INPUT: [Choice; 3] = [
 
 #[test]
 fn input_options_survive_restart() {
-    for choice in NEW_INPUT {
+    for choice in NEW_INPUT.into_iter().chain([Choice::ControlV]) {
         let root = directory(choice.id());
         let mut host = open(&root);
         assert!(
