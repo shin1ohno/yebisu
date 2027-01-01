@@ -198,7 +198,7 @@ that are missing here were such, and are judged now.
 | | Not judged | Why |
 |---|---|---|
 | E3 | A letter that a Delete took back before it arrived at a terminal | It may arrive all the same. Then the Delete has to follow it, in its place, and that is judged |
-| E4 | A held letter that repeats just as its place changes, and Return, Escape or Delete right behind such a repeat. Return, Escape, an arrow, Tab, a function key or a Control key behind the repeat of a Delete that is held in a composition | The app is not told of repeats. So the key may end the composition, or act by itself once the repeat has emptied it. No text is lost there |
+| E4 | A held letter that repeats just as its place changes, and Return, Escape or Delete right behind such a repeat. And once a Delete or another key of the input source was pressed in a composition while a repeat was on its way: until that composition is over, a Return, Escape, arrow, Tab, function or Control key | The app is not told of repeats, so the core can count one Delete too few or too many. The key may act on the composition or by itself, or do nothing. The letters are judged all the same |
 | E5 | The character of an accent key that is pressed with no first responder | What it would have typed is not known |
 | E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
 | E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |

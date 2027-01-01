@@ -194,6 +194,7 @@ impl<M: Machine> Sim<M> {
         }
         self.observe(&mut events, &mut faults);
         self.act(step, &mut events, &mut faults);
+        self.uikit.unsure &= !self.uikit.marked.is_empty() || self.uikit.types();
         if self.uikit.queue.is_empty() {
             self.ghost.tokens.retain(|token| {
                 let key = matches!(token.what, What::Key(_));
