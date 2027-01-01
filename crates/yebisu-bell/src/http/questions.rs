@@ -59,7 +59,10 @@ pub(super) async fn state(
         let _ = tokio::time::timeout(poll.wait(), news).await;
         let mut state = (**states.borrow()).clone();
         state.now_ms = app.clock.wall_ms();
-        fit::state(state, MAX_JSON)
+        // Read after the state: a removal that it does not show yet is followed by
+        // another revision.
+        let watches = app.watches_of(&session.device);
+        fit::state(state, watches.as_deref(), MAX_JSON)
     };
     app.guarded(&session, work).await
 }

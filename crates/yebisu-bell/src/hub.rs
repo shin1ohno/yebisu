@@ -300,6 +300,17 @@ impl Hub {
         });
     }
 
+    /// Something that only the replies of some devices show has changed: whoever
+    /// waits for news gets the state once more.
+    pub(crate) fn stir(&self) {
+        self.0.state.send_modify(|current| {
+            let mut next = State::clone(current);
+            next.rev = next.rev.saturating_add(1);
+            next.now_ms = self.0.clock.wall_ms();
+            *current = Arc::new(next);
+        });
+    }
+
     /// What the devices see. `now_ms` is the time of the last change; whoever
     /// sends it sets the current time.
     pub fn state(&self) -> watch::Receiver<Arc<State>> {

@@ -3,6 +3,7 @@
 
 use super::{
     Limits, blocking, devices, endorsements,
+    fit::Watch,
     listener::Peer,
     places::{Guest, Place, Places},
     questions,
@@ -14,7 +15,7 @@ use crate::{
     Error, Result,
     auth::{Auth, Session},
     clock::SharedClock,
-    devices::{Devices, NewDevice},
+    devices::{DeviceKind, Devices, NewDevice},
     hub::{Hub, SharedRecord},
 };
 use axum::{
@@ -198,7 +199,7 @@ impl App {
     /// Without its line in the record a device is not paired. One that was paired
     /// before stays as it was.
     async fn store_now(&self, new: NewDevice) -> Result<DeviceId> {
-        let kind = new.kind.name().to_owned();
+        let (kind, is_watch) = (new.kind.name().to_owned(), new.enrolled_by.is_some());
         let (devices, now) = (Arc::clone(&self.devices), self.clock.wall_ms());
         let (device, before) = blocking(move || devices.enter(new, now)).await?;
         let line = Event::DevicePaired {
@@ -211,7 +212,26 @@ impl App {
             self.save().await?;
             return Err(error);
         }
+        if is_watch {
+            // Its phone waits to hear of it.
+            self.hub.stir();
+        }
         Ok(device)
+    }
+
+    /// The watches that `phone` enrolled, for its questions: a watch reads through
+    /// its phone, which has to know whom it may show them. Nothing for a watch.
+    pub(super) fn watches_of(&self, phone: &DeviceId) -> Option<Vec<Watch>> {
+        let all = self.devices.list();
+        let asks = all.iter().find(|known| &known.device == phone)?;
+        let own = all.iter().filter(|known| known.enrolled_by == Some(*phone));
+        (asks.kind != DeviceKind::Watch).then(|| {
+            own.map(|watch| Watch {
+                device: watch.device,
+                keys: watch.keys.clone(),
+            })
+            .collect()
+        })
     }
 
     pub(super) async fn save(&self) -> Result<()> {
@@ -226,6 +246,8 @@ impl App {
         for device in &gone {
             self.places.forget(Guest::Device(*device));
         }
+        // The phone of a watch must not show that one anything from now on.
+        self.hub.stir();
         if gone.is_empty() {
             let open = self.devices.unfinished().into_iter();
             gone.extend(open.map(|one| one.device).filter(|one| one == device));

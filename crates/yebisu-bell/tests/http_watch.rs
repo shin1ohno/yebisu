@@ -166,3 +166,37 @@ async fn a_watch_that_cannot_be_recorded_again_stays_paired() {
     let reloaded = Devices::load(state.path()).unwrap();
     assert_eq!(reloaded.list().len(), 2);
 }
+
+/// A watch reads through its phone. The hub tells the phone which of its watches
+/// are still paired, and at once when one is not any more.
+#[tokio::test]
+async fn a_phone_hears_which_of_its_watches_are_paired() {
+    let state = http_support::private_dir();
+    let rig = Rig::start(state.path()).await;
+    let (phone, other) = (rig.signed_in(1).await, rig.signed_in(2).await);
+    assert_eq!(phone.state().await["watches"], json!([]));
+    let wait = |rev: &serde_json::Value| {
+        let (client, token) = (rig.client.clone(), phone.token.clone());
+        let path = format!("/v1/state?since={rev}&wait=25");
+        tokio::spawn(async move { client.get(&path, &token).await.ok() })
+    };
+
+    let news = wait(&phone.state().await["rev"]);
+    let mut watch = watch(&rig, 3);
+    let body = phone.vouch(&watch).await;
+    let done = rig.client.post_as(PATH, &phone.token, &body).await.ok();
+    watch.device = serde_json::from_value(done["device"].clone()).unwrap();
+    let limit = std::time::Duration::from_secs(3);
+    let told = tokio::time::timeout(limit, news).await.unwrap().unwrap();
+    let everyday = http_support::device::public(&watch.everyday);
+    let listed = json!([{ "device": watch.device, "keys": { "everyday": everyday } }]);
+    assert_eq!(told["watches"], listed);
+    assert_eq!(other.state().await["watches"], json!([]), "not its own");
+    watch.sign_in().await;
+    assert!(watch.state().await["watches"].is_null());
+
+    let news = wait(&phone.state().await["rev"]);
+    rig.server.revoke(&watch.device).await.unwrap();
+    let told = tokio::time::timeout(limit, news).await.unwrap().unwrap();
+    assert_eq!(told["watches"], json!([]));
+}
