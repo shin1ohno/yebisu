@@ -313,18 +313,49 @@ fn the_apps_own_keys_work_after_every_cover_while_the_host_is_away(cx: &mut Test
     }
 }
 
-/// A cover that closes while a command waits for its answer has no pane to
-/// give the keys to. They follow when the command is done, without a tap.
+/// Records the app's requests for the terminal's keyboard from now on.
+fn keyboard_requests(rig: &mut Rig) -> impl Fn() -> usize + use<> {
+    let (send, records) = sync_channel(1 << 16);
+    rig.view.update(rig.cx, |this, _| {
+        this.observation = Observation::injected(send);
+    });
+    move || {
+        let records = records.try_iter();
+        let asked = records.filter(|record| record["kind"] == "keyboard-request");
+        asked.count()
+    }
+}
+
+/// A cover that closes while the host is away has no pane to give the keyboard
+/// to. It follows when the host is back, without a tap. After a field of its
+/// own UIKit gives the keyboard back itself.
+#[gpui::test]
+fn typing_follows_a_cover_that_closed_while_the_host_was_away(cx: &mut TestAppContext) {
+    for herdr2 in [false, true] {
+        let own = |cover: &&Cover| cover.offline && !cover.native;
+        for cover in COVERS.iter().filter(own) {
+            let case = format!("{}, Herdr 2: {herdr2}", cover.name);
+            let mut rig = Rig::on(cx, herdr2);
+            rig.lose_host();
+            let requests = keyboard_requests(&mut rig);
+            cover.open(&mut rig);
+            cover.close(&mut rig);
+            assert_eq!(requests(), 0, "{case}: a keyboard for no pane");
+            rig.reconnect();
+            assert_eq!(requests(), 1, "{case}: requests for the keyboard");
+            rig.received_until_now();
+        }
+    }
+}
+
+/// The same while a command waits for its answer.
 #[gpui::test]
 fn typing_follows_a_cover_that_closed_while_a_command_was_out(cx: &mut TestAppContext) {
     for cover in COVERS.iter().filter(|cover| cover.offline) {
         let (client, received, answer) =
             mock_peer::connect_controlled().unwrap_or_else(|e| panic!("peer: {e}"));
         let mut rig = Rig::herdr1(cx, (client, received));
-        let (send, records) = sync_channel(1 << 16);
-        rig.view.update(rig.cx, |this, _| {
-            this.observation = Observation::injected(send);
-        });
+        let requests = keyboard_requests(&mut rig);
         rig.press_shortcut("split_right");
         cover.open(&mut rig);
         cover.close(&mut rig);
@@ -333,16 +364,12 @@ fn typing_follows_a_cover_that_closed_while_a_command_was_out(cx: &mut TestAppCo
             .read_with(rig.cx, |this, _| this.terminal.navigating.is_some());
         assert!(pending, "{}: the command was answered", cover.name);
         rig.uikit_retires();
-        records.try_iter().for_each(drop);
+        assert_eq!(requests(), 0, "{}: a keyboard for no pane", cover.name);
         answer
             .send(())
             .unwrap_or_else(|e| panic!("{}: {e}", cover.name));
         rig.ready();
-        let keyboard = records
-            .try_iter()
-            .filter(|record| record["kind"] == "keyboard-request")
-            .count();
-        assert_eq!(keyboard, 1, "{}: requests for the keyboard", cover.name);
+        assert_eq!(requests(), 1, "{}: requests for the keyboard", cover.name);
         rig.received_until_now();
     }
 }

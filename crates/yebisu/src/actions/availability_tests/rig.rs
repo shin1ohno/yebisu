@@ -451,6 +451,29 @@ impl<'a> Rig<'a> {
         self.pump("the lost host reaches the view", link_ended);
     }
 
+    /// The host is back, and the app dials it as its redial does.
+    #[track_caller]
+    pub(crate) fn reconnect(&mut self) {
+        let fail = |error: crate::Error| -> ! { panic!("peer: {error}") };
+        self.view.update(self.cx, |this, cx| {
+            self.peer = if this.terminal.core_mode {
+                let (host, probe) = (Host::default(), Probe::default());
+                let dialed = host.with_paste(false, probe.clone());
+                let (backend, _) = dialed.unwrap_or_else(|e| fail(e));
+                this.terminal.core_test_backend = Some(backend);
+                self.read = (0, 0);
+                Peer::Herdr2(host, probe)
+            } else {
+                let dialed = mock_peer::connect_recorded(1);
+                let (client, received) = dialed.unwrap_or_else(|e| fail(e));
+                this.terminal.test_client = Some(client);
+                Peer::Herdr1(received)
+            };
+            this.start_host_connection("rig".into(), cx);
+        });
+        self.ready();
+    }
+
     /// The app's own redial one second after the loss, and a dial that hangs
     /// until the returned value ends it. The redial's clock is stopped again
     /// afterwards, so no second dial starts by itself.

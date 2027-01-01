@@ -924,7 +924,7 @@
    "real": true,
    "what_the_user_saw": "With the host away, or a command on its way, Settings, New space or Forward a port was opened and closed: Command-B, Command-Shift-P, the … menu's Command palette and the OS menu did nothing until the terminal was tapped. The same after Find when the host was lost under it, for the two keys. After the sidebar's search the palette opened, but its field took no text.",
    "fix": "fix(input): give the keys back to the terminal without a host; fix(palette): take text after a native field closed without a host",
-   "test": "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away; actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_a_command_was_out; shell::footer::tests::keys::a_sheet_returns_the_keys_to_an_open_find_bar"
+   "test": "actions::availability_tests::covers::the_apps_own_keys_work_after_every_cover_while_the_host_is_away; actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_the_host_was_away; actions::availability_tests::covers::typing_follows_a_cover_that_closed_while_a_command_was_out; shell::footer::tests::keys::a_sheet_returns_the_keys_to_an_open_find_bar"
   }
  ]
 }
