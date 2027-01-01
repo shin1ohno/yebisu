@@ -913,30 +913,8 @@ pub(crate) fn forget_host_layouts(root: Option<&std::path::Path>, host: &str) ->
 }
 
 #[cfg(test)]
-thread_local! {
-    /// The layout directory of a test that is about it; the others save none.
-    pub(crate) static TEST_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(not(target_os = "ios"))]
-pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
-    #[cfg(test)]
-    return TEST_ROOT.with(|root| root.borrow().clone());
-    #[cfg(not(test))]
-    None
-}
-
-#[cfg(target_os = "ios")]
-pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
-    let root = sheprd_client::local_path::state_dir()?.join("herdr2");
-    #[cfg(target_abi = "sim")]
-    if std::env::var_os("YEBISU_CORE_QA").is_some() {
-        // Keep a mock namespace across reconnects in the same process.
-        return Some(root.join(format!("qa-{}", std::process::id())));
-    }
-    Some(root)
-}
+pub(crate) use store::TEST_ROOT;
+pub(crate) use store::workspace_root;
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(

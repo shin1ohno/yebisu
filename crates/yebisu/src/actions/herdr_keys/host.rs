@@ -371,7 +371,7 @@ fn practice(target: &str) -> Option<Result<Profile, Fallback>> {
 #[cfg(target_os = "ios")]
 fn read(target: &str, cancelled: &AtomicBool) -> Result<Profile, Fallback> {
     use sheprd_client::{Error, ssh};
-    #[cfg(feature = "device-check")]
+    #[cfg(any(test, feature = "device-check"))]
     if let Some(profile) = practice(target) {
         return profile;
     }
