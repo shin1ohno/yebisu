@@ -767,7 +767,7 @@ impl Run {
         store::results(
             &self.kit.build,
             &self.kit.name,
-            &self.session.catalog().id,
+            self.session.catalog(),
             finished,
             At {
                 hands,

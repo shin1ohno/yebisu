@@ -12,7 +12,7 @@ use yebisu_check::{
         At, By, Event, Field, KeyPhase, Origin, Outcome, Over, Phase, Placement, Pointer, Received,
         Rect, TouchPhase,
     },
-    result::{Status, items},
+    result::{Status, items, items_so_far},
     session::{Session, Standing},
 };
 
@@ -391,6 +391,32 @@ fn an_item_that_a_later_gesture_settles_as_well_is_open_when_that_is_not_reached
         both.is_some_and(|item| item.status == Status::NotObserved),
         "{found:?}"
     );
+}
+
+/// `results.json` of a paused session goes into the repository as well.
+#[test]
+fn half_of_an_item_is_no_pass_while_the_session_goes_on() {
+    let mut two = word("two", "b");
+    two["claims"][0]["items"] = json!(["i/one", "i/two"]);
+    let catalog = catalog(json!([word("one", "a"), two]));
+    let mut session = Session::new(catalog.clone(), 0);
+    let standing = |session: &Session| -> Vec<(String, Status)> {
+        items_so_far(&catalog, session.results())
+            .into_iter()
+            .map(|item| (item.item, item.status))
+            .collect()
+    };
+    assert_eq!(standing(&session), []);
+    session.push(press("a", KeyPhase::Down), 100);
+    session.push(got("a"), 104);
+    assert!(session.tick(3000));
+    // Nobody came to `i/two` yet, so nothing is said about it.
+    assert_eq!(standing(&session), [("i/one".into(), Status::NotObserved)]);
+    session.push(press("b", KeyPhase::Down), 4000);
+    session.push(got("b"), 4004);
+    assert!(session.tick(8000));
+    let passed = ["i/one", "i/two"].map(|item| (item.to_owned(), Status::Pass));
+    assert_eq!(standing(&session), passed);
 }
 
 /// A session that began in the middle says so about what lies before.

@@ -122,6 +122,15 @@ pub fn not_reached(catalog: &Catalog, claims: &[ClaimResult], ms: u64) -> Vec<Cl
         .collect()
 }
 
+/// The same for a session that is not over: an item that a gesture ahead names
+/// too has not passed yet. Items nobody came to are left out.
+pub fn items_so_far(catalog: &Catalog, claims: &[ClaimResult]) -> Vec<ItemResult> {
+    let mut all = claims.to_vec();
+    all.extend(not_reached(catalog, claims, 0));
+    let begun = |item: &ItemResult| claims.iter().any(|claim| claim.items.contains(&item.item));
+    items(&all).into_iter().filter(begun).collect()
+}
+
 /// The items' standing. An attempt passes an item only when every claim of it
 /// that names the item passed. Of a gesture's attempts the last one that
 /// decided counts: an attempt that showed nothing does not take a failure

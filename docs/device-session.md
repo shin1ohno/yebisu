@@ -263,7 +263,7 @@ commit, so it begins a new session at the gesture where the old one stopped.
 |---|---|
 | `events.jsonl` | every event, in order, without a gap |
 | `state.json` | `yebisu_check::session::Saved`; replaced at every gesture and whenever the app leaves the foreground; gone once the session ended |
-| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached"), `items`, and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among `claims`) |
+| `results.json` | `build`, `session` (the start time), `catalog`, `finished` (true or false), `claims` (with the `notes` of what was only recorded; at the end of the session also every claim of a gesture that was "not reached"), `items` (an item that a gesture ahead names too has not passed yet), and for the next launch `hands` (the running gesture had come to the owner's turn), `left` (the app had left the screen) and `failed` (the running attempt had failed before that; its claims are among `claims`) |
 | `owner/` | the owner's settings while the session changes them; removed when they are back, never collected. Half a copy counts as none: nothing is changed before the whole one is there |
 
 `environment` in `build` is decided by the build: `device` only from the iPadOS
