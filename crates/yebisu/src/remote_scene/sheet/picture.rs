@@ -1,11 +1,9 @@
 //! Pictures from the host for a sheet. What comes is untrusted, so the room that
 //! unpacking takes is bounded.
+use crate::picture_file::{KINDS, PictureFile};
 use gpui::RenderImage;
-use image::{Frame, ImageFormat, ImageReader, Limits, RgbaImage};
-use std::{
-    io::Cursor,
-    sync::{Arc, Mutex, PoisonError},
-};
+use image::{Frame, ImageFormat, RgbaImage};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Of the picture, each way.
 pub(crate) const MAX_SIDE: u32 = 8_192;
@@ -48,23 +46,14 @@ fn coded(bytes: &[u8]) -> u64 {
 
 /// Unpacks a file, not on the UI thread. Of a moving picture the first one.
 pub(crate) fn unpack(bytes: &[u8]) -> Option<RgbaImage> {
-    let open = || {
-        let reader = ImageReader::new(Cursor::new(bytes));
-        reader.with_guessed_format().ok()
-    };
-    let (mut reader, head) = (open()?, open()?);
-    let format = reader.format()?;
-    if room(format, head.into_dimensions().ok()?, bytes) > MAX_ROOM {
+    // The head of a file can take as much as the picture. A decoder that gave up on
+    // another one has left nothing behind.
+    let _one = UNPACKING.lock().unwrap_or_else(PoisonError::into_inner);
+    let file = PictureFile::open(bytes, KINDS, MAX_SIDE, MAX_ROOM).ok()?;
+    if room(file.kind(), file.size(), bytes) > MAX_ROOM {
         return None;
     }
-    // A decoder that gave up on another picture has left nothing behind.
-    let _one = UNPACKING.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_ROOM);
-    reader.limits(limits);
-    let picture = reader.decode().ok()?;
+    let picture = file.picture().ok()?;
     let (width, height) = SHOWN;
     let picture = if picture.width() > width || picture.height() > height {
         picture.thumbnail(width, height)

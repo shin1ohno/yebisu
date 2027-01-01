@@ -1,0 +1,12 @@
+# The file of a picture is untrusted. crates/yebisu/src/picture_file.rs gives its reader
+# limits before anything of it is read, and everything else opens one through that.
+disallowed-methods = [
+  { path = "image::ImageReader::new", reason = "use picture_file" },
+  { path = "image::ImageReader::open", reason = "use picture_file" },
+  { path = "image::ImageReader::with_format", reason = "use picture_file" },
+  { path = "image::load", reason = "use picture_file" },
+  { path = "image::load_from_memory", reason = "use picture_file" },
+  { path = "image::load_from_memory_with_format", reason = "use picture_file" },
+  { path = "image::open", reason = "use picture_file" },
+  { path = "image::DynamicImage::from_decoder", reason = "use picture_file" },
+]

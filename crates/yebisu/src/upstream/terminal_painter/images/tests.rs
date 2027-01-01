@@ -63,7 +63,7 @@ fn png_is_decoded_under_limits_and_garbage_is_an_error() {
     let mut png = Vec::new();
     RgbaImage::from_raw(2, 1, vec![10, 20, 30, 40, 50, 60, 70, 80])
         .unwrap()
-        .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+        .write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png)
         .unwrap();
     let mut asset = key(SurfaceGraphicsFormat::Png, 2, 1);
     asset.data_len = png.len() as u64;

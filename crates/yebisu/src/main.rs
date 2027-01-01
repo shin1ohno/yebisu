@@ -131,6 +131,9 @@ mod handoff_clipboard;
 mod handoff_ticket;
 #[cfg(any(target_os = "ios", test))]
 mod handoff_view;
+// The one reader of files of pictures.
+#[cfg(any(target_os = "ios", test))]
+mod picture_file;
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod handoff_qa;

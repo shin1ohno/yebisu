@@ -399,9 +399,9 @@ What it decides:
 - **Showing files.** `open_file` is a question first, with the name and the whole place. Then a folder opens the same sheet,
   which answers nothing there, and asks with `browse` and the `id` 0, because no `pick` is open. A file opens in a sheet of
   its own. What it is, is told from its first bytes, never from its name: a text (its first MiB, every letter that hides
-  shown as a mark), a PNG, JPEG, GIF or WebP up to 12 MiB, unpacked on a worker. A PDF and everything else is only handed
-  on: "Share" gives a copy, 32 MiB at most, to the system's share sheet. Nothing is run and there is no web view. Questions
-  of the host wait while the person looks at a file.
+  shown as a mark), a PNG, JPEG, GIF or WebP up to 12 MiB, unpacked on a worker, one at a time in 192 MiB. A PDF and
+  everything else is only handed on: "Share" gives a copy, 32 MiB at most, to the system's share sheet. Nothing is run and
+  there is no web view. Questions of the host wait while the person looks at a file.
 - **`clipboard_file`** is fetched, 12 MiB at most, and goes to the iPad's clipboard as a text or a picture, unless something
   newer was copied meanwhile or the link has ended.
 - **Sounds** are `done`, `blocked`, or a file of the host that is fetched, 3 MiB at most: WAV or MP3, anything else is the
@@ -447,7 +447,8 @@ nothing else is different. What it decides:
   host answers go into the next search. A composition is searched for once it is finished. Old rows stay, paler, until
   newer ones are there.
 - **Reading** follows the entry on the screen: entries that were passed over while the host fetched another are not asked
-  for. The picture comes with `fetch`, at most 12 MiB, is unpacked off the UI thread and is kept no larger than shown.
+  for. The picture comes with `fetch`, at most 12 MiB, is unpacked like a file that is shown, and is kept no larger than
+  shown.
 - **Deeds** (install, approve, open, close, remove, stop, start) go one at a time and are never repeated by themselves. If
   the link ends before the answer, the person is told so, and the next list says what came of it.
 - **Approval.** The card says "runs with full power on" and yebisu's own name of the host, then everything the host said

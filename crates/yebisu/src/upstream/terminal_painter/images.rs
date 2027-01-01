@@ -7,9 +7,12 @@
 //! decoding is capped in pixels and memory, and textures are scaled down to a
 //! size every GPU atlas accepts.
 
-use crate::{Error, Result};
+use crate::{
+    Error, Result,
+    picture_file::{BESIDE, PictureFile},
+};
 use gpui::{App, Bounds, Pixels, RenderImage, Window, point, px, size};
-use image::{Frame, ImageFormat, ImageReader, Limits, RgbaImage, imageops::FilterType};
+use image::{Frame, ImageFormat, RgbaImage, imageops::FilterType};
 use sheprd_client::{
     MAX_IMAGE_SIDE, SurfaceImage, SurfaceImages,
     protocol::{
@@ -19,13 +22,12 @@ use sheprd_client::{
 };
 use std::{
     collections::HashMap,
-    io::Cursor,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
-/// Decoded bytes one PNG may allocate.
-const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
+/// Decoded bytes one PNG may allocate, and what it keeps beside them.
+const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024 + BESIDE;
 /// Textures are scaled to fit this side, which every GPUI atlas accepts.
 const MAX_TEXTURE_SIDE: u32 = 4_096;
 /// Decoded texture bytes kept per window.
@@ -176,18 +178,10 @@ pub(crate) fn decode(key: &SurfaceGraphicsAssetKey, data: &[u8]) -> Result<RgbaI
         ),
         SurfaceGraphicsFormat::Rgba => RgbaImage::from_raw(width, height, data.to_vec()),
         SurfaceGraphicsFormat::Png => {
-            let mut reader = ImageReader::with_format(Cursor::new(data), ImageFormat::Png);
-            let mut limits = Limits::default();
-            limits.max_image_width = Some(MAX_IMAGE_SIDE);
-            limits.max_image_height = Some(MAX_IMAGE_SIDE);
-            limits.max_alloc = Some(MAX_DECODE_BYTES);
-            reader.limits(limits);
-            Some(
-                reader
-                    .decode()
-                    .map_err(Error::PaneImageDecode)?
-                    .into_rgba8(),
-            )
+            let kinds = [ImageFormat::Png];
+            let picture = PictureFile::open(data, &kinds, MAX_IMAGE_SIDE, MAX_DECODE_BYTES)
+                .and_then(PictureFile::picture);
+            Some(picture.map_err(Error::PaneImageDecode)?.into_rgba8())
         }
     };
     Ok(fit_bgra(pixels.ok_or(Error::PaneImageLimit)?))

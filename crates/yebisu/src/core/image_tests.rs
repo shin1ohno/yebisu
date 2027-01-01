@@ -179,7 +179,8 @@ fn image_clipboard_uses_put_then_one_path_and_text_has_priority(cx: &mut TestApp
         assert_eq!(put["request"]["params"]["name"], "paste.png");
         let bytes: Vec<u8> =
             serde_json::from_value(put["bytes"].clone()).unwrap_or_else(|e| panic!("bytes:{e}"));
-        let image = image::load_from_memory(&bytes).unwrap_or_else(|e| panic!("image:{e}"));
+        let image =
+            crate::picture_file::tests::unpacked(&bytes).unwrap_or_else(|e| panic!("image:{e}"));
         assert_eq!((image.width(), image.height()), (24, 32));
         assert!(bytes.len() <= CORE_IMAGE_LIMIT);
         let path = format!("/state\\ with\\ space/paste-{index}.png").into_bytes();
@@ -300,7 +301,7 @@ fn image_limit_boundary_and_acquisition_cap_are_exact() -> crate::Result<()> {
         panic!("image")
     };
     assert_eq!(
-        image::load_from_memory(&full)
+        crate::picture_file::tests::unpacked(&full)
             .map_err(|e| crate::Error::Ssh(e.to_string()))?
             .width(),
         24
@@ -309,7 +310,7 @@ fn image_limit_boundary_and_acquisition_cap_are_exact() -> crate::Result<()> {
         panic!("image")
     };
     assert!(
-        image::load_from_memory(&small)
+        crate::picture_file::tests::unpacked(&small)
             .map_err(|e| crate::Error::Ssh(e.to_string()))?
             .width()
             < 24
