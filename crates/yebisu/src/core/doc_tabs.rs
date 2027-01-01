@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, HashSet};
 mod adopt;
 mod arrange;
 mod drawing;
+mod left;
 mod migrate;
 mod names;
 mod reopen;
@@ -74,6 +75,8 @@ pub(super) struct DocTabs {
     /// Terminals of other machines closed on this iPad while the machine did
     /// not answer: not drawn again on this connection until one is opened.
     closed_here: HashSet<String>,
+    /// What ended here since the terminals of the last read were asked for.
+    left: left::Left,
     /// A space this iPad created, drawn as soon as a read has it.
     pending: Option<String>,
     /// The last New space's ticket and the id it made.
@@ -117,7 +120,8 @@ const NO_VARIABLES: &str = "Started without this host's variables; they could no
 impl DocTabs {
     /// Takes a read. True when it changed what the session shows; the
     /// caller attaches again when `drawn` changed.
-    pub(super) fn take(&mut self, snapshot: DocSnapshot, workspace: &mut Workspace) -> bool {
+    pub(super) fn take(&mut self, mut snapshot: DocSnapshot, workspace: &mut Workspace) -> bool {
+        self.left.correct(&mut snapshot);
         self.taken = match snapshot.read {
             Read::Readable(view) => Some(Taken::Readable {
                 view: herdr_doc_twins::merged(view),
@@ -338,7 +342,7 @@ impl DocTabs {
     /// so. One of this core can come back as an iPad-only tab
     /// (`reconcile_live`), another machine's does not.
     pub(super) fn close_space(
-        &self,
+        &mut self,
         backend: &CoreBackend,
         writer: Option<&DocWriter>,
         id: &str,
@@ -364,6 +368,8 @@ impl DocTabs {
             if let Err(error) = backend.core().kill(address) {
                 tracing::warn!(%error, "Herdr 2 Close Space kill");
                 failed += 1;
+            } else {
+                self.left(address);
             }
         }
         if failed > 0 {
@@ -454,6 +460,17 @@ impl DocTabs {
         if self.drawing_space() {
             self.closed_here.insert(address.to_owned());
         }
+    }
+
+    /// `address` ended, closed here or by its own program: a read that is on
+    /// its way may not know yet.
+    pub(super) fn left(&mut self, address: &str) {
+        self.left.note(address);
+    }
+
+    /// Whether the last read was from before something ended here.
+    pub(super) fn outdated(&self) -> bool {
+        self.left.outdated()
     }
 
     /// Whether a document space is drawn (`NewTab` and `Split` wait).

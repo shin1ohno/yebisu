@@ -213,15 +213,15 @@ impl Active {
 
     /// Closes the panes whose program ended while another pane of the tab
     /// remains; the last pane keeps its final screen, and a pane whose
-    /// terminal may still run waits for `rejoin`. True when one closed.
+    /// terminal may still run waits for `rejoin`. Returns those that closed.
     pub(super) fn close_ended(
         &mut self,
         saved: &mut Saved,
         statuses: Option<&StatusMailbox>,
-    ) -> crate::Result<bool> {
+    ) -> crate::Result<Vec<TerminalId>> {
         let now = Instant::now();
         let before = saved.ids.get(saved.active).cloned();
-        let mut closed = false;
+        let mut closed = Vec::new();
         while self.screens.len() > 1 {
             let panes = self.screens.iter().zip(&mut self.terminals);
             let closing = panes.zip(&saved.ids).position(|((screen, viewer), id)| {
@@ -233,11 +233,11 @@ impl Active {
                 break;
             };
             self.remove(index);
+            closed.extend(saved.ids.get(index).cloned());
             ended::remove_pane(saved, index);
-            closed = true;
         }
         // The pane that takes over tells its program it has the focus.
-        if closed
+        if !closed.is_empty()
             && saved.ids.get(saved.active) != before.as_ref()
             && !self.screens[saved.active].ended
         {

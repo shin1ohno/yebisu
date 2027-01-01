@@ -274,6 +274,9 @@ pub(super) fn run(
                 // desktop app): `changed` sends each its new size.
                 changed |= arranged != doc_tabs::arranged(&workspace);
                 persist = doc_view != workspace.doc_view || migrated != workspace.migrated;
+                if let Some(mailbox) = doc_mailbox.as_ref().filter(|_| doc.outdated()) {
+                    mailbox.again();
+                }
                 refresh(&mut sessions, &name, &workspace, &doc);
                 rows_changed = true;
                 command_error = doc.notice(&listing);
@@ -817,8 +820,10 @@ pub(super) fn run(
         }
         // A pane whose program ended closes at once; the session goes on.
         if let Some(saved) = active_layout_mut(&mut workspace)
-            && active.close_ended(saved, statuses.as_ref())?
+            && let closed = active.close_ended(saved, statuses.as_ref())?
+            && !closed.is_empty()
         {
+            closed.iter().for_each(|id| doc.left(id.as_str()));
             if view.drives() {
                 active.resize(saved, size, column.latest())?;
             }

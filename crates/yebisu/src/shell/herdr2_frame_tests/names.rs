@@ -201,7 +201,7 @@ fn issue_227_a_git_outside_the_ssh_path_still_names_the_space() -> std::io::Resu
 #[cfg(unix)]
 #[test]
 fn issue_208_linked_homes_and_curly_apostrophes_are_named() {
-    let root = std::env::temp_dir().join(format!("yebisu-names-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("yebisu-linked-homes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let notes = "Shin\u{2019}s notes";
     std::fs::create_dir_all(root.join("real/u").join(notes)).unwrap_or_else(|e| panic!("{e}"));

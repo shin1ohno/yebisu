@@ -105,6 +105,12 @@ fn received(view: &Entity<Smoke>, cx: &mut VisualTestContext, wire: &Wire) -> St
     let mut all = String::new();
     loop {
         cx.run_until_parked();
+        // A paint may ask for another size: the rest waits for a later poll.
+        view.update(cx, |this, cx| {
+            this.terminal.size = None;
+            this.refresh_terminal_input();
+            this.poll_terminal(cx);
+        });
         match wire {
             Wire::Legacy(messages) => {
                 for message in messages.try_iter() {
