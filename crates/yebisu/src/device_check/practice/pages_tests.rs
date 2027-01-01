@@ -44,6 +44,24 @@ fn each_link_has_a_page_and_each_opening_is_a_request() {
     );
 }
 
+/// Any app on the device can connect, and what it says may be somebody's text.
+#[test]
+fn only_what_a_browser_asks_is_written_down() {
+    let _turn = turn();
+    let tape = Tape::start();
+    let pages = Pages::start().unwrap_or_else(|e| panic!("{e}"));
+    let mut stream = TcpStream::connect(pages.address()).unwrap_or_else(|e| panic!("{e}"));
+    write!(stream, "my-own-host is here\r\n\r\n").unwrap_or_else(|e| panic!("{e}"));
+    let mut answer = String::new();
+    let read = stream.read_to_string(&mut answer);
+    assert!(
+        read.is_ok() && answer.starts_with("HTTP/1.1 404"),
+        "{answer}"
+    );
+    let events: Vec<Event> = tape.take().into_iter().map(|(_, event)| event).collect();
+    assert_eq!(requests(&events, "pages"), [("other", "other")]);
+}
+
 #[test]
 fn an_idle_browser_connection_holds_nobody_up_and_the_end_closes_the_port() {
     let _turn = turn();

@@ -123,7 +123,9 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
     let (Some(method), Some(path)) = (words.next(), words.next()) else {
         return Ok(());
     };
-    let (method, page) = (method.to_owned(), page(path));
+    // Any app on this device can connect, and say anything.
+    let method = (["GET", "HEAD"].into_iter()).find(|known| *known == method);
+    let (method, page) = (method.unwrap_or("other"), page(path));
     // The rest of the head; a browser that sees its request cut off would
     // call the page broken.
     while head.read_line(&mut String::new())? > 2 {}
@@ -131,7 +133,7 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
     if path != "/favicon.ico" {
         tap::record(|| Event::Request {
             host: "pages".to_owned(),
-            method: method.clone(),
+            method: method.to_owned(),
             // Any other path may be somebody's own text.
             target: Some(page.map_or("other", |_| path).to_owned()),
             args: serde_json::Map::new(),

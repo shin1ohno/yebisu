@@ -296,10 +296,17 @@ impl Herdr1 {
         snapshot
     }
 
+    /// Whether anybody hears what the host tells its viewers.
+    fn has_viewer(&self) -> bool {
+        self.seats.iter().any(|seat| seat.size.is_some())
+    }
+
     /// Tells every viewer about the board, without a frame.
     fn announce(&mut self) {
         self.revision += 1;
-        if let Ok(snapshot) = serde_json::to_string(&self.snapshot()) {
+        if self.has_viewer()
+            && let Ok(snapshot) = serde_json::to_string(&self.snapshot())
+        {
             self.orders.did("sent snapshot");
             for seat in self.seats.iter_mut().filter(|seat| seat.size.is_some()) {
                 Self::control(seat, ENDPOINT_SNAPSHOT_KIND, snapshot.clone());

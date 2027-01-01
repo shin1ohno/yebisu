@@ -557,3 +557,26 @@ fn a_dial_stays_slow_over_a_restart() {
         rig.wait_did(host, "fault slow_dial");
     }
 }
+
+/// The record says what went out. Without a viewer nothing did.
+#[test]
+fn nothing_is_recorded_as_sent_while_nobody_is_connected() {
+    let rig = Rig::start();
+    for act in [
+        r#"{"do":"focus_pane","host":"h1","pane":"p2"}"#,
+        r#"{"do":"agent","host":"h1","pane":"p1","state":"blocked"}"#,
+    ] {
+        rig.act(act);
+    }
+    let events = rig.wait("both acts", |events| {
+        hosts_record(events, "h1").contains(&"agent p1 blocked")
+    });
+    drop(events);
+    // The next act comes after all that the one before it did.
+    rig.act(r#"{"do":"refuse","host":"h1"}"#);
+    rig.wait_did("h1", "refuse");
+    assert_eq!(
+        hosts_record(&rig.events(), "h1"),
+        ["focus_pane p2", "agent p1 blocked", "refuse"]
+    );
+}

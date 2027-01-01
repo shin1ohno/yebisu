@@ -199,6 +199,9 @@ impl Herdr1 {
         if in_front && self.seats.iter().any(watched) {
             return self.orders.did(&format!("withheld {what}"));
         }
+        if !self.has_viewer() {
+            return;
+        }
         self.orders.did(&format!("notified {what}"));
         let place = self.board.place_of(pane);
         let message = ServerMessage::SemanticNotification(SemanticNotification {
