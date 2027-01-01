@@ -3,14 +3,11 @@ name: Remote scene
 # plays a recording of real frames and judges what the app shows and sends. A workflow of its own
 # rather than a job in ci.yml, so that it runs by itself on demand and only for changes of the
 # surface. No Simulator job runs on a pull request (docs/ci-simulator.md, owner decision
-# 2026-11-26), and this one neither: it runs for main. The branch named below is the one that
-# brings the surface. No Mac has run this check on it, so its pushes do; its name goes with its
-# merge.
+# 2026-11-26), and this one neither: it runs for main.
 on:
   push:
     branches:
       - main
-      - claude/gifted-babbage-365zqp
     paths:
       - 'crates/yebisu-scene-wire/**'
       - 'crates/yebisu-scene-client/**'
@@ -25,7 +22,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# macOS runners are few: a newer push of the branch takes the place of the one before.
+# macOS runners are few: a newer run for a branch takes the place of the one before.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}

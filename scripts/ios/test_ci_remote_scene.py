@@ -50,8 +50,8 @@ class CIRemoteSceneTests(unittest.TestCase):
         events = workflow.split('\non:\n', 1)[1].split('\npermissions:', 1)[0]
         named = [line.strip() for line in events.splitlines() if line.startswith('  ') and not line.startswith('   ')]
         self.assertEqual(named, ['push:', 'workflow_dispatch:'])
-        self.assertIn("      - main\n", events)
-        self.assertNotIn("'**'", events)
+        branches = events.split("    branches:\n", 1)[1].split("    paths:\n", 1)[0]
+        self.assertEqual(branches, "      - main\n")
 
     def test_the_paths_of_the_workflow_exist(self):
         root = HERE.parents[1]
