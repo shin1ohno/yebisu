@@ -208,3 +208,43 @@ fn a_name_outlives_the_replay_and_goes_when_the_terminal_is_forgotten() {
     ok(catalog.change(Change::Forgotten(uid(1)), &mut leaving));
     assert!(catalog.card(uid(1)).is_none());
 }
+
+/// Text of a session record is all there is of it here, so its name comes with the list
+/// of files. A terminal's own recording knows better.
+#[test]
+fn the_list_names_what_has_no_segment_here() {
+    let mut catalog = filled();
+    let called = |number, name: &str, to| Called {
+        uid: uid(number),
+        origin: Origin::ClaudeRecord,
+        name: name.to_owned(),
+        address: "0a1b2c".to_owned(),
+        program: "/usr/bin/claude".to_owned(),
+        cwd: "/home/somebody/lemon-tree/".to_owned(),
+        from: Moment(1),
+        to: Moment(to),
+    };
+    catalog.learn(vec![
+        called(1, "another name", 900),
+        called(2, "", 5),
+        called(3, "forgotten", 5),
+        called(5, "", 5),
+        called(6, "a\nplan", 5),
+    ]);
+    let name = |catalog: &Catalog, number| catalog.card(uid(number)).map(|card| card.name.clone());
+    assert_eq!(name(&catalog, 1).as_deref(), Some("夜の端末"));
+    assert_eq!(name(&catalog, 2).as_deref(), Some("lemon-tree"));
+    assert_eq!(name(&catalog, 3), None);
+    assert_eq!(name(&catalog, 5).as_deref(), Some("lemon-tree"));
+    let card = some(catalog.card(uid(6))).clone();
+    assert_eq!((&*card.name, &*card.program), ("a plan", "claude"));
+    assert_eq!((card.origin, card.seen), (Origin::ClaudeRecord, Moment(5)));
+    // A later word counts, an earlier one does not.
+    catalog.learn(vec![called(6, "older", 4), called(5, "a title", 9)]);
+    assert_eq!(name(&catalog, 6).as_deref(), Some("a plan"));
+    assert_eq!(name(&catalog, 5).as_deref(), Some("a title"));
+    assert_eq!(ok(Catalog::decode(&catalog.encode())), catalog);
+    let mut leaving = Leaving::default();
+    ok(catalog.change(Change::Forgotten(uid(5)), &mut leaving));
+    assert_eq!(name(&catalog, 5), None);
+}

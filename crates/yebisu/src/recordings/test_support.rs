@@ -31,7 +31,9 @@ use yebisu_recall::{
     screen::Screen,
     sealed::Key,
     segment::{Builder, Segment, digest},
-    sync::{self, Action, Ask, Change, FileInfo, FileName, Frames, Health, Kind, Refusal, Tell},
+    sync::{
+        self, Action, Ask, Called, Change, FileInfo, FileName, Frames, Health, Kind, Refusal, Tell,
+    },
 };
 
 pub(crate) const HOST: HostId = HostId([7; 16]);
@@ -331,6 +333,8 @@ struct Inner {
     last: u64,
     start: u64,
     report: Option<serde_json::Value>,
+    /// What it says to everyone who learns of an index file.
+    named: Vec<Called>,
 }
 
 impl Inner {
@@ -403,6 +407,10 @@ impl Host {
         let mut inner = lock(&self.inner);
         inner.files.remove(name);
         inner.change(Change::Gone(name.clone()));
+    }
+
+    pub(crate) fn name(&self, called: Called) {
+        lock(&self.inner).named.push(called);
     }
 
     /// Writes the text of closed segments into an index file, as the recorder
@@ -511,8 +519,18 @@ impl Host {
                     .last()
                     .filter(|_| more)
                     .map_or(inner.last, |(number, _)| *number);
+                let changes = page.into_iter().map(|(_, change)| change);
+                let changes: Vec<_> = changes.collect();
+                let is_text = |change: &Change| match change {
+                    Change::Added(info) => matches!(info.name, FileName::Index { .. }),
+                    _ => false,
+                };
                 Tell::Changes {
-                    changes: page.into_iter().map(|(_, change)| change).collect(),
+                    named: match changes.iter().any(is_text) {
+                        true => inner.named.clone(),
+                        false => Vec::new(),
+                    },
+                    changes,
                     next,
                     more,
                     reset: !known,

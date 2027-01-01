@@ -25,8 +25,7 @@ fn page(changes: Vec<Change>, next: u64) -> Listed {
     Listed {
         changes,
         next,
-        more: false,
-        reset: false,
+        ..Listed::default()
     }
 }
 

@@ -13,7 +13,7 @@ use crate::recordings::{
         uid, until,
     },
 };
-use yebisu_recall::sync::{Action, FileName};
+use yebisu_recall::sync::{Action, Called, FileName};
 
 const START: Moment = Moment(NOW.0 - HOUR);
 
@@ -125,10 +125,22 @@ fn an_imported_record_is_only_in_an_index_file_and_opens_as_text() {
     host.add_segments(uid(1), &made);
     let import = imported(uid(2), START.plus(300), 1000, &words);
     host.index(&[text_of(&made), import], &[]);
+    host.name(Called {
+        uid: uid(2),
+        origin: Origin::ClaudeRecord,
+        name: "夜の記録".to_owned(),
+        address: "0a1b".to_owned(),
+        program: "claude".to_owned(),
+        cwd: "/work".to_owned(),
+        from: START,
+        to: NOW,
+    });
     let pad = Pad::new(&[(TARGET, &host)]);
     let mut recordings = pad.start();
     go(&mut recordings, &[TARGET]);
     let found = answer(&recordings, "same words", 1);
+    let named = (&*found.hits[1].name, &*found.hits[1].program);
+    assert_eq!(named, ("夜の記録", "claude"));
     let hits: Vec<_> = found
         .hits
         .iter()
@@ -158,6 +170,7 @@ fn an_imported_record_is_only_in_an_index_file_and_opens_as_text() {
         },
     );
     assert_eq!(page.origin, Origin::ClaudeRecord);
+    assert_eq!(page.name, "夜の記録");
     let (line, range) = some(page.mark.clone());
     assert_eq!((line, &page.lines[line].text[range]), (2, "words"));
 }

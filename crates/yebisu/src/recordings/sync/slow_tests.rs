@@ -443,6 +443,7 @@ fn a_list_that_goes_in_circles_is_given_up_at_once() {
                 next: 2_000,
                 more: true,
                 reset: after.is_some(),
+                named: vec![],
             };
             Some(ok(sync::tell(&tell)))
         }

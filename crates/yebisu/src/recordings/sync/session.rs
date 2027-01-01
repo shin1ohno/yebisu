@@ -447,13 +447,14 @@ impl<'a> Session<'a> {
             let after = self.store.with(self.id, |shelf| shelf.catalog.cursor);
             let after = after.flatten();
             let answer = self.ask(&Ask::List { after })?;
-            let (changes, next, more, reset) = match answer {
+            let (changes, next, more, reset, named) = match answer {
                 Answer::Tell(Tell::Changes {
                     changes,
                     next,
                     more,
                     reset,
-                }) => (changes, next, more, reset),
+                    named,
+                }) => (changes, next, more, reset, named),
                 Answer::Tell(Tell::Refused { .. }) => {
                     return Err(Fault::Broken(Broken::Unreachable));
                 }
@@ -484,6 +485,7 @@ impl<'a> Session<'a> {
                 more,
                 // From nothing, whatever is here must be named again.
                 reset: reset || after.is_none(),
+                named,
             };
             self.is_stale |= !page.changes.is_empty();
             let went = self.store.apply(self.id, page, now())?;

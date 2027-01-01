@@ -27,8 +27,7 @@ fn listed(name: &FileName, bytes: &[u8], to: Moment) -> Listed {
     Listed {
         changes: vec![Change::Added(info)],
         next: 1,
-        more: false,
-        reset: false,
+        ..Listed::default()
     }
 }
 
@@ -239,7 +238,7 @@ fn a_list_of_many_files_is_read_and_thinned_out_in_one_pass() {
             changes,
             next: u64::from(page) + 1,
             more: true,
-            reset: false,
+            ..Listed::default()
         };
         ok(store.apply(HOST, page, NOW));
     }

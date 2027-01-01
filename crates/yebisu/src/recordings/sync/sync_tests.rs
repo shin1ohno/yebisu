@@ -310,6 +310,7 @@ fn hostile_answers_end_the_line_and_store_nothing() {
         next,
         more,
         reset: false,
+        named: vec![],
     };
     let tell = |tell: &Tell| ok(sync::tell(tell));
     let forged: Vec<Vec<u8>> = vec![

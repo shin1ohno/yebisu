@@ -55,7 +55,7 @@ use yebisu_recall::{
     codec::{Reader, Writer},
     model::{HostId, Moment, TerminalUid},
     sealed::{Key, Opened, seal},
-    sync::{Change, FileName, MAX_GET},
+    sync::{Called, Change, FileName, MAX_GET},
 };
 
 /// Bytes of one piece in the clear: what one request brings, so that every
@@ -516,6 +516,7 @@ impl Store {
                 }
             }
             if bad.is_none() {
+                shelf.catalog.learn(page.named);
                 if !page.more {
                     shelf.catalog.finish(now, &mut leaving);
                 }
@@ -913,6 +914,8 @@ pub(crate) struct Listed {
     pub(crate) next: u64,
     pub(crate) more: bool,
     pub(crate) reset: bool,
+    /// Whose text is in the index files among the changes.
+    pub(crate) named: Vec<Called>,
 }
 
 /// What a sealed file is bound to: one cannot stand in for another.

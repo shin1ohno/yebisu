@@ -7,7 +7,7 @@ use yebisu_recall::{
     model::{Event, MAX_TEXT, Moment, Origin, TerminalUid},
     report::Report,
     segment::Segment,
-    sync::{Action, Change, FileInfo, FileName},
+    sync::{Action, Called, Change, FileInfo, FileName},
 };
 
 const VERSION: u64 = 1;
@@ -397,6 +397,31 @@ impl Catalog {
         new
     }
 
+    /// Names that the list tells with the index files. Those of a terminal whose
+    /// recording was read are better: they know its title and who ran last.
+    pub(crate) fn learn(&mut self, named: Vec<Called>) {
+        for called in named {
+            if self.forgotten.contains(&called.uid) {
+                continue;
+            }
+            let uid = called.uid;
+            let has_segments = self.terminals.contains_key(&uid);
+            let known = self.card(uid).map(|card| card.seen);
+            let is_older = |seen: Moment| has_segments || seen > called.to;
+            if known.is_some_and(|seen| seen > Moment(0) && is_older(seen)) {
+                continue;
+            }
+            let mut card = Card::called(&called);
+            match self.terminals.get_mut(&uid) {
+                Some(terminal) => {
+                    card.seen = Moment(0);
+                    terminal.card = Some(card);
+                }
+                None => self.name(uid, card),
+            }
+        }
+    }
+
     /// Takes the marks off files that only a newer app reads: this may be it.
     pub(crate) fn take_newer(&mut self) -> Vec<FileName> {
         let marked = self.items().filter(|(_, item)| item.newer);
@@ -611,6 +636,26 @@ pub(crate) fn short(text: &str) -> String {
 }
 
 impl Card {
+    /// What the host says of one whose text it has. A session record that nobody
+    /// named goes by its folder: its address is a number.
+    fn called(called: &Called) -> Self {
+        let folder = match called.origin {
+            Origin::ClaudeRecord | Origin::CodexRecord => base(called.cwd.trim_end_matches('/')),
+            Origin::Core | Origin::Herdr1 => "",
+        };
+        let names = [&called.name, folder, &called.address].map(short);
+        let mut names = names.into_iter().filter(|name| !name.is_empty());
+        Self {
+            name: names.next().unwrap_or_default(),
+            address: short(&called.address),
+            program: short(base(&called.program)),
+            origin: called.origin,
+            paused: false,
+            // One without any moment is still better than none.
+            seen: called.to.max(Moment(1)),
+        }
+    }
+
     /// What a segment says at its end.
     pub(crate) fn of(segment: &Segment) -> Self {
         let mut card = Self {
