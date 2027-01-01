@@ -138,6 +138,25 @@ impl<'a> Ipad<'a> {
         self.arrive();
     }
 
+    /// The hand rests until the practice host `did` what a cue of the gesture
+    /// asks. At most a frame of what follows is skipped.
+    #[track_caller]
+    pub(super) fn cue(&mut self, did: &str) {
+        let done = |ipad: &mut Self| {
+            let record = ipad.record();
+            record
+                .iter()
+                .any(|event| matches!(&event.event, Event::Host { did: what, .. } if what == did))
+        };
+        for _ in 0..2000 {
+            if done(self) {
+                return;
+            }
+            self.wait(33);
+        }
+        panic!("no cue made the host {did}");
+    }
+
     /// Nobody does anything for `ms`, and nothing is under way.
     pub(super) fn idle(&mut self, ms: u64) {
         self.arrive();

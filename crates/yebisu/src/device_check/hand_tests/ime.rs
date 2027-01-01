@@ -75,8 +75,7 @@ pub(super) fn escape(hand: &mut Hand<'_>) {
 pub(super) fn pane_switch(hand: &mut Hand<'_>) {
     hand.ipad.type_kana("ふるいきろく");
     hand.ipad.convert(&["古い", "記録"], 0);
-    // The cue comes 7 seconds after the first letter.
-    hand.ipad.wait(5000);
+    hand.ipad.cue("focus_pane p2");
     let other = "h1/p2 $";
     hand.ipad.until(|ipad| ipad.last_row().starts_with(other));
     hand.ipad.wait(500);

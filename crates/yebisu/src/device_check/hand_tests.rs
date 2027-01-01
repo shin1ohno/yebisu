@@ -27,9 +27,10 @@
 //! 3. Add rows to `faults!`, until every claim has one that fails it
 //!    (`every_gesture_is_played_and_every_claim_can_fail`).
 //!
-//! Wait for what the hand would wait for with `ipad.until`, and rest with
-//! `ipad.wait`, which costs no real time. A failed test prints the session's
-//! log; `cargo test -p yebisu hand_tests::keys_cat` runs one gesture.
+//! Wait for what the hand would wait for with `ipad.until`, for a cue of the
+//! gesture with `ipad.cue`, and rest with `ipad.wait`; the last two cost no real
+//! time. A failed test prints the session's log;
+//! `cargo test -p yebisu hand_tests::keys_cat` runs one gesture.
 use gpui::TestAppContext;
 use std::{collections::BTreeSet, process::Command};
 use yebisu_check::{
@@ -301,6 +302,32 @@ fn a_late_confirmation_reaches_no_pane(cx: &mut TestAppContext) {
     }
 }
 
+/// The late Return alone fails `dc-p4/7.2` ([`NOT_HERE`]): were a tap needed
+/// before a key reaches the new pane, the step would hold as it is written, and
+/// so would the rest.
+#[gpui::test]
+fn without_the_late_return_nothing_reaches_the_new_pane(cx: &mut TestAppContext) {
+    const KEPT: Bends = &[(Moment::Dropped, faults::refuse)];
+    if alone(concat!(
+        module_path!(),
+        "::without_the_late_return_nothing_reaches_the_new_pane"
+    )) {
+        let player = Player {
+            bends: KEPT,
+            ..Player::default()
+        };
+        let results = play(&["ime.pane_switch"], player, cx);
+        let passed = results.claims.iter().filter(|c| c.status == Status::Pass);
+        assert_eq!(
+            passed.count(),
+            4,
+            "{:#?}\n{}",
+            results.claims,
+            results.log()
+        );
+    }
+}
+
 /// The owner looks at another app in the middle of a word.
 #[gpui::test]
 fn the_home_screen_in_the_middle_of_a_gesture(cx: &mut TestAppContext) {
@@ -336,7 +363,7 @@ fn a_late_double_fails_the_gesture_it_came_from(cx: &mut TestAppContext) {
     let mut first = true;
     while let Some(gesture) = hand.turn() {
         if !std::mem::take(&mut first) {
-            faults::send_text(&mut hand.ipad, "fresh");
+            faults::send_late(&mut hand.ipad, "fresh");
             let failed = |claim: &ClaimResult| claim.status == Status::Fail;
             hand.ipad.must("the late text", |ipad| {
                 ipad.app(|this, _, _| {

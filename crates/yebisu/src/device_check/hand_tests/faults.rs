@@ -18,18 +18,28 @@ pub(super) struct Fault {
 
 // ---- what yebisu could do wrong
 
-/// yebisu sends `event` to the pane that has the focus, asked by nobody. The
-/// record does not know of it, so this waits until the host has it.
-fn send(ipad: &mut Ipad<'_>, event: ClientPaneInputEvent) {
-    ipad.arrive();
-    let before = ipad.arrived();
+/// yebisu sends `event` to the pane that has the focus, asked by nobody.
+fn slip(ipad: &mut Ipad<'_>, event: ClientPaneInputEvent) {
     ipad.app(|this, _, _| {
         this.refresh_terminal_input();
         if let Some(destination) = this.terminal.input.destination.clone() {
             this.send_terminal(GeneratedInput { destination, event });
         }
     });
+}
+
+/// [`slip`] within a gesture. The record does not know of it, so this waits
+/// until the host has it.
+fn send(ipad: &mut Ipad<'_>, event: ClientPaneInputEvent) {
+    ipad.arrive();
+    let before = ipad.arrived();
+    slip(ipad, event);
     ipad.until(|ipad| ipad.arrived() > before);
+}
+
+/// A text of the gesture before, which the running one does not get to see.
+pub(super) fn send_late(ipad: &mut Ipad<'_>, text: &str) {
+    slip(ipad, ClientPaneInputEvent::TextCommit(text.into()));
 }
 
 pub(super) fn send_text(ipad: &mut Ipad<'_>, text: &str) {
@@ -53,13 +63,14 @@ fn send_key(ipad: &mut Ipad<'_>, code: ClientKeyCode, kind: ClientKeyKind) {
     );
 }
 
-/// yebisu refuses input, as in a window too small for a pane.
-fn refuse(ipad: &mut Ipad<'_>) {
-    ipad.app(|this, _, _| this.terminal.input.hold_for_size(true));
+/// yebisu refuses input until a tap on the terminal, or [`accept`]. Unlike the
+/// hold of a window that is too small, the next frame does not end it.
+pub(super) fn refuse(ipad: &mut Ipad<'_>) {
+    ipad.app(|this, _, _| this.terminal.input.hold_until_tap("a deliberate fault"));
 }
 
 fn accept(ipad: &mut Ipad<'_>) {
-    ipad.app(|this, _, _| this.terminal.input.hold_for_size(false));
+    ipad.app(|this, _, _| this.terminal.input.fresh_gesture());
 }
 
 fn drop_composition(ipad: &mut Ipad<'_>) {
@@ -239,11 +250,14 @@ faults! {
             }
         },],
         fails ["dc-r1r2/r2-3.1", "dc-r1r2/r2-3.2", "dc-r1r2/r2-3.4"], open [];
+    // The late Return is refused, so `dc-p4/7.2` fails for the old text alone.
     the_old_text_is_replayed_into_the_new_pane: "ime.pane_switch",
         [Moment::Dropped => |ipad| {
             new_pane(ipad);
             ipad.app(|this, _, _| this.terminal.input.fresh_gesture());
             ipad.insert_text("古い記録");
+            ipad.arrive();
+            refuse(ipad);
         },],
         fails ["dc-p4/7.1", "dc-r1r2/r2-4.1", "dc-p4/7.2", "dc-p4/7.3"], open [];
     the_candidates_are_beside_a_clause_at_the_edge: "ime.right_edge",
