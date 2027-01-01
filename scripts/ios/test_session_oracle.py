@@ -51,6 +51,13 @@ class Scene:
             self.event("key", phase="up", chord=chord, origin="hardware", outcome="input_method")
             self.keys.append(name)
 
+    def type_special(self, *names):
+        """typeText: a key of the software keyboard, without a release."""
+        for name in names:
+            self.event("key", phase="down", chord=name, origin="software", outcome="terminal")
+            self.event("received", at={"host": "h1", "pane": "p1"}, what={"key": {"chord": name, "phase": "down"}})
+            self.keys.append("typed-" + name)
+
     def type(self, text):
         self.strike(*("space" if letter == " " else letter for letter in text))
 
@@ -70,7 +77,7 @@ def good():
     at.step("keys.printf-card-pill", {"pill": True, "card": [430.0, 1300.0, 176.0, 44.0]})
     at.step("keys.printf-card-after")
     at.type("'M1-once\\n'z")
-    at.strike("backspace", "enter")
+    at.type_special("backspace", "enter")
     at.rows = ["h1/p1 $ printf 'M1-once\\n'", "M1-once", "h1/p1 $"]
     at.step("keys.printf-typed")
     at.event("answer", question="lines", choice="one_each")
@@ -109,11 +116,13 @@ def good():
     at.step("keys.ctrl_held-typed")
     at.begin("keys.cat")
     at.type("nekox")
-    at.strike("backspace", "enter", "left", "right", "up", "down", "ctrl-c")
+    at.type_special("backspace", "enter")
+    at.strike("left", "right", "up", "down", "ctrl-c")
     at.rows = ["h1/p1 $ cat", "neko", "neko", "h1/p1 $"]
     at.step("keys.cat-typed")
     at.begin("keys.escape")
-    at.strike("i", "k", "escape")
+    at.strike("i", "k")
+    at.type_special("escape")
     at.rows = ["NORMAL  i 入力", "k"] + ["~"] * 58
     at.step("keys.escape-typed")
     at.step("japanese", {"page": "setup"}, composes=True)
@@ -190,12 +199,14 @@ BREAKS = {
     ],
     "struck keys are recorded as hardware keys, down and up": [
         ("they pass for the software keyboard", lambda run: swap(run, "n", {"origin": "software"}), "FAIL", "from software"),
-        ("one release is missing", lambda run: drop(run, event(run, "key", phase="up", chord="escape")), "FAIL", "2 up from hardware"),
-        ("one is recorded twice", lambda run: event(run, "key", phase="up", chord="escape").update(phase="down"), "FAIL", "4 down"),
+        ("one release is missing", lambda run: drop(run, event(run, "key", phase="up", chord="ctrl-c")), "FAIL", "9 up from hardware"),
+        ("one is recorded twice", lambda run: event(run, "key", phase="up", chord="ctrl-c").update(phase="down"), "FAIL", "11 down"),
         ("nothing was struck", lambda run: [step.update(keys=[]) for step in run.steps], "NOT SHOWN", "no key"),
     ],
     "struck keys arrive at the practice host": [
         ("one is lost", lambda run: drop(run, event(run, "received", what={"text": "f"})), "FAIL", "received \"print '"),
+        ("Backspace is lost", lambda run: drop(run, event(run, "received", what={"key": {"chord": "backspace", "phase": "down"}})), "FAIL",
+         "<enter>\""),
         ("another pane gets one", lambda run: event(run, "received").update(at={"host": "h1", "pane": "p2"}), "FAIL", "h1/p2"),
     ],
     "rotation is recorded": [

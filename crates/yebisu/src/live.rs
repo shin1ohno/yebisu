@@ -41,6 +41,8 @@ pub(crate) struct Live {
     /// One correlated receipt survives later focus snapshots until the next move.
     pub completed_request: Option<String>,
     pub navigation: Option<crate::board::Navigation>,
+    /// The pane that had the focus when `navigation` began.
+    left_pane: Option<String>,
     /// Reader-side history survives coalescing and focus moving on again.
     pub observed_navigation: Option<(String, u64)>,
     pub dirty: bool,
@@ -56,6 +58,7 @@ impl Live {
     pub fn begin_navigation(&mut self, navigation: Option<crate::board::Navigation>) {
         self.pending_request = navigation.as_ref().map(|n| n.request.clone());
         self.navigation = navigation;
+        self.left_pane = crate::board::snapshot(self).and_then(|s| s.focused_pane_id.clone());
         self.completed_request = None;
         self.failed_request = None;
         self.observed_navigation = None;
@@ -74,6 +77,16 @@ impl Live {
             && self.observed_navigation.is_none()
         {
             self.observed_navigation = Some((nav.request.clone(), s.revision));
+        }
+    }
+    /// The frame into which the host merged the move and another client's can
+    /// also come before the answer, and no other may follow. One that shows
+    /// the pane the move left can be older than the move, so it ends nothing:
+    /// typing would go to the old pane until the move's own frame.
+    fn observe_answered_navigation(&mut self) {
+        let shown = crate::board::snapshot(self).and_then(|s| s.focused_pane_id.as_ref());
+        if shown != self.left_pane.as_ref() {
+            self.observe_navigation();
         }
     }
 
@@ -119,6 +132,7 @@ impl Live {
                         self.status = format!("Navigation rejected: {error}");
                     } else {
                         self.completed_request = Some(request_id);
+                        self.observe_answered_navigation();
                     }
                 }
             }

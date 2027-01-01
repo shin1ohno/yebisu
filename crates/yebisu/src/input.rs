@@ -337,6 +337,9 @@ impl Smoke {
             // Typing ends an earlier key binding's failure reason (L57).
             self.actions.key_status = None;
             self.refresh_terminal_input();
+            if self.typed_on_elsewhere(text, window) {
+                return;
+            }
             let composing = self.terminal.input.composition.marked.is_some();
             if let Some(event) = self.terminal.input.replace(range, text) {
                 let latched = !composing && self.key_band_can_apply(window);

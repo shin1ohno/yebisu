@@ -377,11 +377,9 @@ fn f22_current_destination_rechecked_after_host_generation_boot_and_pane_change(
                             event: ClientPaneInputEvent::TextCommit("stale".into())
                         })
                 );
-                if change == "host" {
-                    assert!(this.focus.is_focused(window));
-                } else {
-                    assert!(this.terminal_focus.is_focused(window));
-                }
+                // Also for a host without a connection: the app's own keys
+                // act on the focused terminal.
+                assert!(this.terminal_focus.is_focused(window));
                 if change != "host" {
                     this.terminal.size = None;
                     this.refresh_terminal_input();

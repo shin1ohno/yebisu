@@ -97,6 +97,9 @@ def install(device, app):
     run("bash", "-c", 'source scripts/ios/lib.sh; ios_sim_boot "$1" >/dev/null', "boot", device)
     run("xcrun", "simctl", "spawn", device, "defaults", "write", "-g", "AppleKeyboards", "-array", *input_mode.KEYBOARDS)
     run("xcrun", "simctl", "spawn", device, "defaults", "write", "-g", "AppleKeyboardsExpanded", "-int", "1")
+    # Its keyboard had started without them: in run 53139560115 no Control-Space brought Japanese.
+    run("xcrun", "simctl", "shutdown", device)
+    run("bash", "-c", 'source scripts/ios/lib.sh; ios_sim_boot "$1" >/dev/null', "boot", device)
     started = time.monotonic()
     run("xcrun", "simctl", "install", device, app)
     say(f"installed after {time.monotonic() - started:.0f} s")

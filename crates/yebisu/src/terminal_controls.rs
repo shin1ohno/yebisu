@@ -134,6 +134,29 @@ impl Smoke {
         window.notify_text_input_changed(&self.terminal_focus);
     }
 
+    /// What covered the terminal closed: whoever had the keys before gets
+    /// them back. That is an open Find bar, or the terminal, also while no
+    /// pane takes input (`restore_terminal_keys`), when its keyboard follows
+    /// with the destination.
+    pub(crate) fn give_keys_back(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        reason: &'static str,
+    ) {
+        if let Some(bar) = &self.find {
+            bar.focus_handle().focus(window, cx);
+            window.request_virtual_keyboard();
+        } else if self.terminal.open {
+            self.terminal.restore_keys = true;
+            self.restore_terminal_keys(window, cx, reason);
+        } else {
+            self.focus.focus(window, cx);
+        }
+        window.notify_text_input_changed(self.active_focus());
+        cx.notify();
+    }
+
     /// Runs a restore a switch or a finished navigation left pending
     /// (`TerminalView::restore_keys`) once nothing else owns the keys.
     pub(crate) fn restore_pending_terminal_keys(
@@ -146,7 +169,9 @@ impl Smoke {
             || self.terminal.navigating.is_some()
             || self.find.is_some()
             || self.input_modal()
-            || self.actions.palette.is_open()
+            // The palette, or UIKit's own search or rename field: it would
+            // lose the keyboard under the typing hand.
+            || self.native_field_open()
         {
             return;
         }
@@ -356,7 +381,7 @@ impl Smoke {
             window.prevent_default();
             return;
         }
-        if self.find_handoff.paused {
+        if self.find_handoff.paused && !self.runs_without_host(&event.keystroke) {
             if self.terminal_focus.is_focused(window) {
                 cx.stop_propagation();
                 window.prevent_default();
@@ -538,11 +563,7 @@ impl Smoke {
             return;
         }
         if !event.is_held {
-            let key = event.keystroke.key.clone();
-            match self.terminal.input.destination.clone() {
-                Some(here) => self.actions.pressed.insert(key, here),
-                None => self.actions.pressed.remove(&key),
-            };
+            self.claim_press(&event.keystroke.key);
         }
         let input = self
             .terminal
@@ -574,8 +595,8 @@ impl Smoke {
         }
     }
     /// Command-Shift-P, Command-/ and Command-B while no terminal can take a
-    /// key. With the host away the palette's text client stays unretired until
-    /// the host is back, and these act on the app alone.
+    /// key. With the host away the text client of a closed palette or Find
+    /// stays unretired until the host is back, and these act on the app alone.
     fn runs_without_host(&self, key: &Keystroke) -> bool {
         self.terminal.input.destination.is_none()
             && (is_palette_key(key)
@@ -584,15 +605,6 @@ impl Smoke {
                         == Some(sheprd_commands::Command::ToggleSidebar))
     }
 
-    /// Whether this key went down while another pane, popup or host was typed
-    /// into. A key without a known press (an IME took it) is not held back.
-    fn pressed_elsewhere(&self, event: &KeyDownEvent) -> bool {
-        self.actions
-            .pressed
-            .get(&event.keystroke.key)
-            .zip(self.terminal.input.destination.as_ref())
-            .is_some_and(|(pressed, here)| !pressed.same_target(here))
-    }
     fn herdr_prefix_context(&self) -> bool {
         self.actions.herdr_prefix
             && self.terminal.live.connected

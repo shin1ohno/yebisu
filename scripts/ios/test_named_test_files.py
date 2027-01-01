@@ -289,7 +289,7 @@ HELPER_USERS = {
     "mock_peer/kind.rs": ["mock_peer.rs"],
     "mock_peer/resize.rs": ["mock_peer.rs"],
     "mock_peer/split.rs": ["mock_peer.rs"],
-    "mock_peer/test_end.rs": ["core_mock.rs", "mock_peer.rs"],
+    "mock_peer/test_end.rs": ["core_mock.rs", "find/peer.rs", "mock_peer.rs"],
     "mock_commands.rs": ["mock_peer.rs"],
     "core_mock.rs": ["palette/tests/entry_points.rs", "palette/tests/support.rs", "shell/herdr2_frame/new_space_tests.rs"],
     "core_mock/agent_menu.rs": ["core_mock.rs"],
