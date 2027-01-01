@@ -582,12 +582,12 @@ with a pass or a failure, and are open while there is none.
 |---|---|
 | `date:`, `commit:`, `sdk:`, `model:`, `system:ITEMS` | each attempt has it; the model and the system fit the environment |
 | `started:ITEMS` | the results' date is that of the first of these gestures |
-| `kind:`, `protocol:`, `herdr2:`, `prefix:ITEMS` | the host on the screen named its kind and its version, and every host that got input is of a known kind; it was a Herdr 2; its prefix is the one it was started with |
+| `kind:`, `protocol:`, `herdr2:`, `prefix:ITEMS` | the host on the screen named its kind and its version, and every host that got input is of a known kind; it was a Herdr 2 (open when it was no practice host); its prefix is the one it was started with |
 | `keyboard:`, `language:`, `report_all:`, `reports_on:`, `highlight:`, `settings:`, `composed:`, `empty_start:ITEMS` | the condition is in the header and agrees with the events after it |
-| `hold_kind:`, `hold_size:ITEMS` | the same for each finger that was held for half a second, with a menu or without |
+| `hold_kind:`, `hold_size:ITEMS` | the host's kind, and the size of the painted pane under the finger, for each finger that was held for half a second, with a menu or without |
 | `receipts:`, `whole_to:ITEMS` | every receipt lies inside the events that the results name; nothing was lost up to `after-156` |
-| `trip_kind:`, `trip_phases:`, `trip_times:`, `trip_policy:`, `trip_links:`, `trip_log:ITEMS` | each trip away is inactive only or in the background, and has its times by the wall clock, the Return policy, the links before and after, its log lines |
-| `restored:`, `settings_state:ITEMS` | density, shortcut priority and sidebar are the same after a relaunch; the settings file was saved, or failed, on each return |
+| `trip_kind:`, `trip_phases:`, `trip_times:`, `trip_policy:`, `trip_links:`, `trip_log:ITEMS` | each trip away is inactive only or in the background, and has its times by the wall clock, the Return policy, the links before and after, its log lines. `trip_times` is open until a Return went to the terminal after the last trip |
+| `restored:`, `settings_state:ITEMS` | density, shortcut priority and sidebar are the same after a relaunch; the settings file was saved, or failed, on each return, as this process says it |
 | `only_practice:ITEMS` | no other address was dialed and no other host was on the screen meanwhile |
 | `only_prepared:ITEMS` | the same, but another dial leaves it open: it may have been the prepared host |
 | `results_complete:ITEM`, `results_decided:ITEM` | each item that ITEM is about (`crates/yebisu-check/scopes.json`, written by `scripts/device_check/scopes.py`) has a dated result from this device, and a failure its reason; with `decided` each is a pass or a failure. An item that no gesture asks for yet leaves it open |
@@ -597,8 +597,8 @@ with a pass or a failure, and are open while there is none.
 | `reports_follow:h1` | the app followed each switch of the key reports, and a key it sent gave a release only while they were on |
 | `delays:h1/p1=10` | each of ten changes of the agent was painted within 5 s; the detail has all of them |
 | `quiet:h1,h2` | each of these sessions is new and stood for a second, two seconds after it was painted, without a status that asks for a tap, in the bar or behind its mark. A host test fails: only UIKit gives the input back after the Hosts sheet |
-| `image_read:WxH`, `image_sent:WxH` | yebisu read a picture between 16 and 128 MiB; one of at most 16 MiB and fewer pixels arrived |
-| `key_row:LOOK` | `on_keyboard`, `pager`, `no_gap`, `status`, and for an iPad mini with the English keyboard `mini_on_keyboard`, `mini_widths`, `mini_apart`, `mini_whole`, `mini_ctrl`: 15 keys, edges that touch within 1 pt. Open without a docked software keyboard, in landscape or on another iPad |
+| `image_read:WxH`, `image_sent:WxH` | yebisu read the picture of this size that the gesture had put there, of between 16 and 128 MiB; one of at most 16 MiB and fewer pixels arrived |
+| `key_row:LOOK` | `on_keyboard`, `pager`, `no_gap`, `status`, and for an iPad mini with the English keyboard `mini_on_keyboard`, `mini_widths`, `mini_apart`, `mini_whole`, `mini_ctrl`: 15 keys, edges that touch within 1 pt while the row is at the keyboard. Open without a docked software keyboard, in landscape or on another iPad |
 
 `run` sends a key of its own with `key:ctrl-enter` and opens a practice host while
 the Hosts sheet is over the terminal with `open_from_sheet:h1b`. Both are recorded
