@@ -580,3 +580,37 @@ fn nothing_is_recorded_as_sent_while_nobody_is_connected() {
         ["focus_pane p2", "agent p1 blocked", "refuse"]
     );
 }
+
+/// A host arranged before the app comes (after a relaunch, or behind the shown
+/// one) has the same screen as one arranged under its eyes.
+#[test]
+fn an_arrangement_looks_the_same_however_often_it_is_made() {
+    let rig = Rig::start();
+    let plan = r#"{"do":"arrange","host":"h1","panes":4,"lines":40}"#;
+    rig.act(plan);
+    rig.wait_did("h1", "arrange");
+    let shown = |app: &mut Viewer| {
+        app.wait("four panes", |live| {
+            live.surface
+                .as_ref()
+                .is_some_and(|surface| surface.panes.len() == 4 && surface.frame.width == 120)
+        });
+        let scroll: Vec<_> = app.panes().into_iter().map(|pane| pane.scroll).collect();
+        (app.lines(), scroll)
+    };
+    let mut app = Viewer::dial("h1");
+    app.resize(120, 50);
+    let first = shown(&mut app);
+    for _ in 0..2 {
+        open(&rig);
+        app.wait("the first board", |live| {
+            live.surface
+                .as_ref()
+                .is_some_and(|surface| surface.panes.len() == 1)
+        });
+        rig.act(plan);
+        let (lines, scroll) = shown(&mut app);
+        assert_eq!(lines, first.0);
+        assert_eq!(scroll, first.1);
+    }
+}

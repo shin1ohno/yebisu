@@ -226,13 +226,13 @@ impl Herdr1 {
             for (id, area) in &areas {
                 if let Some(pane) = self.panes.get_mut(*id) {
                     let inner = frame::inner(*area, areas.len() > 1, pane.screen.alternate());
-                    pane.resize(inner.width, inner.height);
+                    pane.fit(inner.width, inner.height);
                 }
             }
         }
         if let Some((_, pane)) = &mut self.popup {
             let size = frame::popup_size(self.size);
-            pane.resize(size.cols, size.rows);
+            pane.fit(size.cols, size.rows);
         }
         self.tell_blocks();
         let tab = self.board.tab();

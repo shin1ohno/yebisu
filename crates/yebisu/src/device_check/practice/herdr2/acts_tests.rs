@@ -310,3 +310,36 @@ fn a_document_is_newer_than_all_before_it() {
     let after = core_doc(&dial()).1;
     assert!(after > before, "{after} is not after {before}");
 }
+
+/// The first arrangement finds terminals with the app's size, the next one
+/// starts its own. Both look the same once the app has them.
+#[test]
+fn an_arrangement_looks_the_same_however_often_it_is_made() {
+    let rig = Rig::start();
+    let plan = r#"{"do":"arrange","host":"h2","panes":3,"lines":40}"#;
+    let shown = |core: &sheprd_core_client::CoreBackend| {
+        ["p1", "p2", "p3"].map(|pane| {
+            let mut app = Viewer::attach(core, pane, 50, 40);
+            app.wait_line(&format!("h2/{pane} $"));
+            app.wait_line("00040 番号の行");
+            (app.lines(), app.history)
+        })
+    };
+    let core = dial();
+    let sized = ["p1", "p2"].map(|pane| Viewer::attach(&core, pane, 50, 40));
+    rig.act(plan);
+    rig.wait_did("h2", "arrange");
+    let first = shown(&core);
+    drop((sized, core));
+    for _ in 0..2 {
+        open(&rig);
+        rig.wait_did("h2", "open");
+        rig.act(plan);
+        rig.wait("the plan", |events| {
+            let did = hosts_record(events, "h2");
+            did.last() == Some(&"arrange")
+        });
+        let core = dial();
+        assert_eq!(shown(&core), first);
+    }
+}

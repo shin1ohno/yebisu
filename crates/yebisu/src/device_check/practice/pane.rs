@@ -10,6 +10,9 @@ pub(super) struct Pane {
     /// The text printed last to be selected, and where the host last said that
     /// it lies.
     block: Option<(String, Option<Place>)>,
+    /// The prompt's name and what the shell began with, until anything is asked
+    /// of it.
+    start: Option<(String, Greeting)>,
 }
 
 /// The row and column of a text on the pane's view, and the pane's columns.
@@ -22,6 +25,7 @@ impl Pane {
             shell: Shell::new(name, cols, rows, greeting),
             screen: Screen::new(cols, rows),
             block: None,
+            start: Some((name.to_owned(), greeting.clone())),
         };
         pane.read();
         pane
@@ -47,15 +51,18 @@ impl Pane {
 
     /// `bytes` is what `what` came as, where it came as bytes.
     pub(super) fn input(&mut self, what: &Received, bytes: Option<&[u8]>) -> Vec<u8> {
+        self.start = None;
         self.screen.scroll_to(0);
         self.shell.input(what, bytes);
         self.read()
     }
     pub(super) fn run_from_host(&mut self, line: &str) -> Vec<u8> {
+        self.start = None;
         self.shell.run_from_host(line);
         self.read()
     }
     pub(super) fn indent(&mut self, left: u16) -> Vec<u8> {
+        self.start = None;
         self.shell.indent(left);
         self.read()
     }
@@ -64,17 +71,20 @@ impl Pane {
     pub(super) fn anew(&mut self, name: &str, greeting: &Greeting) -> Vec<u8> {
         self.shell = Shell::new(name, self.screen.cols(), self.screen.rows(), greeting);
         self.block = None;
+        self.start = Some((name.to_owned(), greeting.clone()));
         let mut printed = b"\x1bc".to_vec();
         printed.extend(self.shell.take());
         self.screen.feed(&printed);
         printed
     }
     pub(super) fn print(&mut self, text: &str) -> Vec<u8> {
+        self.start = None;
         self.shell.print(text);
         self.read()
     }
     /// A sequence that only changes a mode, past the shell.
     pub(super) fn set_mode(&mut self, sequence: &str) -> Vec<u8> {
+        self.start = None;
         self.screen.feed(sequence.as_bytes());
         sequence.as_bytes().to_vec()
     }
@@ -85,6 +95,19 @@ impl Pane {
         self.screen.resize(cols, rows);
         self.shell.resize(self.screen.cols(), self.screen.rows());
         self.read()
+    }
+    /// [`Pane::resize`] where the host itself draws. A shell of which nothing was
+    /// asked yet shows what it would have if it had begun with this size: the
+    /// way a terminal folds its lines over depends on the size before, and an
+    /// arrangement has to look the same in every attempt.
+    pub(super) fn fit(&mut self, cols: u16, rows: u16) {
+        let before = (self.screen.cols(), self.screen.rows());
+        self.resize(cols, rows);
+        let resized = before != (self.screen.cols(), self.screen.rows());
+        let begins = resized && self.screen.offset() == 0;
+        if let Some((name, greeting)) = self.start.take_if(|_| begins) {
+            self.anew(&name, &greeting);
+        }
     }
     pub(super) fn step(&mut self, now: Instant) -> Vec<u8> {
         self.shell.step(now);
