@@ -75,3 +75,7 @@ pub(crate) fn texture(pixels: RgbaImage) -> Arc<RenderImage> {
 #[cfg(test)]
 #[path = "picture_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "picture_room_tests.rs"]
+mod room_tests;
