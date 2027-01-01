@@ -23,7 +23,7 @@ const PASTE_IMAGE: &str = "shell-overflow-item-Paste image";
 /// Pastes what was copied and types a word while the picture is looked at.
 /// The reason is read before the terminal is polled again: the next output of
 /// the host puts its own status in its place.
-fn refused(rig: &mut Rig, item: &'static str, reason: &'static str) {
+fn refused(rig: &mut Rig, id: &str, item: &'static str, reason: &'static str) {
     let gate = rig.hold_preparation();
     rig.menu(item);
     rig.commit("held-abc");
@@ -33,10 +33,10 @@ fn refused(rig: &mut Rig, item: &'static str, reason: &'static str) {
     rig.view.read_with(rig.cx, |this, _| {
         let handoff = &this.handoff;
         let busy = handoff.preparing || handoff.workers != 0;
-        assert!(!busy, "dc-log-p8/p8-5.6 {row}: still preparing");
-        assert!(handoff.held.is_empty(), "dc-log-p8/p8-5.8 {row}: kept");
+        assert!(!busy, "{id} {row}: still preparing");
+        assert!(handoff.held.is_empty(), "{id} {row}: the word is kept");
     });
-    assert_eq!(rig.said(reason), Ok(()), "dc-log-p8/p8-5.6 {row}");
+    assert_eq!(rig.said(reason), Ok(()), "{id} {row}: refused");
 }
 
 /// The host received the next paste and nothing else.
@@ -73,7 +73,7 @@ fn a_refused_image_sends_nothing_and_opens_no_file(cx: &mut TestAppContext) {
                 rig.row = format!("[{name}, {item}, Herdr 2 {core}]");
                 let before = rig.connections[0].received();
                 rig.copy(vec![image(bytes.clone())]);
-                refused(&mut rig, item, reason);
+                refused(&mut rig, "dc-log-p8/p8-5.6", item, reason);
                 assert_eq!(
                     rig.connections[0].received(),
                     before,
@@ -86,16 +86,30 @@ fn a_refused_image_sends_nothing_and_opens_no_file(cx: &mut TestAppContext) {
         }
         // Only Paste image: an ordinary Paste on this host takes the names of
         // copied files for text, which the iPad's own reader never does.
-        for file in [&files.picture, &files.pipe] {
-            rig.row = format!("[{}, Herdr 2 {core}]", file.display());
+        for (file, last) in [
+            (&files.picture, false),
+            (&files.picture, true),
+            (&files.pipe, false),
+            (&files.pipe, true),
+        ] {
             let name = file.display().to_string();
-            rig.copy(vec![
+            rig.row = format!("[{name}, the picture entry last {last}, Herdr 2 {core}]");
+            let mut entries = vec![
                 image(name.clone().into_bytes()),
                 ClipboardEntry::ExternalPaths(ExternalPaths([file.clone()].into_iter().collect())),
                 ClipboardEntry::String(format!("file://{name}").into()),
-            ]);
+            ];
+            if last {
+                entries.reverse();
+            }
+            rig.copy(entries);
             let watch = Watch::new(&files.pipe);
-            refused(&mut rig, PASTE_IMAGE, "Paste refused: invalid image");
+            refused(
+                &mut rig,
+                "dc-log-p8/p8-5.9",
+                PASTE_IMAGE,
+                "Paste refused: invalid image",
+            );
             count += 1;
             only_the_next_paste(&mut rig, "dc-log-p8/p8-5.9", count);
             assert!(!watch.opened(), "dc-log-p8/p8-5.9 {}: opened", rig.row);

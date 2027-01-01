@@ -375,12 +375,12 @@ fn a_fresh_text_is_pasted_after_a_reconnect(cx: &mut TestAppContext) {
     report.done();
 }
 
-/// A picture of more than 16 MiB, and letters typed before the app had any
-/// time to work on it.
+/// A PNG of more than 16 MiB, as the step asks for, and letters typed before
+/// the app had any time to work on it.
 #[gpui::test]
 fn letters_typed_behind_a_large_image_follow_it_in_order(cx: &mut TestAppContext) {
     let large = noise(2200, 2200);
-    assert!(large.len() > sheprd_client::protocol::MAX_CLIPBOARD_IMAGE_PAYLOAD);
+    assert!(large.len() > 16 * 1024 * 1024, "{} bytes", large.len());
     for core in [false, true] {
         let mut rig = Rig::new(cx, core, &["a"]);
         rig.row = format!("dc-log-p8/p8-5.4, Herdr 2 {core}");

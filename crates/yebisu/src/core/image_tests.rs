@@ -187,6 +187,76 @@ fn image_clipboard_uses_put_then_one_path_and_text_has_priority(cx: &mut TestApp
     }
 }
 
+/// dc-p9p10/p9-4.29 and 4.33 and dc-p11-154/154-3.1, read where the host
+/// gets the picture: what is stored there are these bytes.
+#[gpui::test]
+fn a_downscaled_image_arrives_as_a_png_within_the_limit(cx: &mut TestAppContext) {
+    use crate::handoff_switch_tests::rig::noise;
+    use image::ImageFormat::{Jpeg, Png};
+
+    for (width, height, format) in [(2732, 2048, Png), (1300, 1000, Jpeg)] {
+        let row = format!("{width} x {height} {format:?}");
+        let mut bytes = noise(width, height);
+        if format == Jpeg {
+            let picture = image::load_from_memory(&bytes).unwrap_or_else(|e| panic!("{e}"));
+            let mut jpeg = std::io::Cursor::new(Vec::new());
+            picture
+                .to_rgb8()
+                .write_to(&mut jpeg, Jpeg)
+                .unwrap_or_else(|e| panic!("jpeg: {e}"));
+            bytes = jpeg.into_inner();
+        }
+        let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+        let probe = Probe::default();
+        connect(&view, cx, probe.clone(), Control::default(), "large");
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::Image(gpui::Image::from_bytes(
+                if format == Jpeg {
+                    gpui::ImageFormat::Jpeg
+                } else {
+                    gpui::ImageFormat::Png
+                },
+                bytes,
+            ))],
+        });
+        admit(&view, cx, true);
+        wait(&view, cx, |this| this.handoff.workers == 0);
+        key(&view, cx, "end");
+        wait(&view, cx, |_| {
+            inputs(&probe).last().map(Vec::as_slice) == Some(b"end")
+        });
+        assert_eq!(
+            inputs(&probe),
+            [
+                br"/state\ with\ space/paste-0.png".to_vec(),
+                b"end".to_vec()
+            ],
+            "dc-p11-154/154-3.1 {row}: the path once"
+        );
+        let state = probe.lock();
+        assert_eq!(state.puts.len(), 1, "dc-p11-154/154-3.1 {row}");
+        let sent: Vec<u8> = serde_json::from_value(state.puts[0]["bytes"].clone())
+            .unwrap_or_else(|e| panic!("bytes: {e}"));
+        assert!(
+            sent.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "dc-p9p10/p9-4.33 {row}: {:?}",
+            image::guess_format(&sent)
+        );
+        assert!(
+            sent.len() <= 2 * 1024 * 1024,
+            "dc-p9p10/p9-4.29, dc-p11-154/154-3.1 {row}: {} bytes",
+            sent.len()
+        );
+        let small = image::load_from_memory_with_format(&sent, Png)
+            .unwrap_or_else(|e| panic!("dc-p9p10/p9-4.33 {row}: {e}"));
+        let (w, h) = (small.width(), small.height());
+        assert!(w < width && h < height, "{row}: {w} x {h}");
+        // The same proportions, within one pixel of the height.
+        let off = (i64::from(h) * i64::from(width) - i64::from(w) * i64::from(height)).abs();
+        assert!(off <= i64::from(width), "{row}: {w} x {h}");
+    }
+}
+
 #[gpui::test]
 fn pending_put_holds_keys_fifo_and_refuses_double_tap(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));

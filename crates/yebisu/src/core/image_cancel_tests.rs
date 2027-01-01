@@ -100,10 +100,70 @@ fn preparation_gate(
     gate
 }
 
+/// The centre of a cell of row 10, below the edit bar that a beginning
+/// selection puts over the first rows.
+fn cell(
+    view: &Entity<Smoke>,
+    cx: &mut gpui::VisualTestContext,
+    column: f32,
+) -> gpui::Point<gpui::Pixels> {
+    let g = view.read_with(cx, |this, _| this.terminal.geometry);
+    g.grid.origin
+        + gpui::point(
+            gpui::px((column + 0.5) * g.cell_width),
+            gpui::px(10.5 * g.cell_height),
+        )
+}
+
+/// Three cells selected as a finger does it (11: touch and hold, then drag)
+/// or a pointer with Start: Drag (12), through the window's own events.
+fn drag_cells(view: &Entity<Smoke>, cx: &mut gpui::VisualTestContext, mode: usize) {
+    use gpui::{Modifiers, MouseButton, TouchEvent, TouchId, TouchPhase};
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let (from, to) = (cell(view, cx, 0.), cell(view, cx, 3.));
+    if mode == 11 {
+        for (phase, position) in [
+            (TouchPhase::Started, from),
+            (TouchPhase::Moved, to),
+            (TouchPhase::Ended, to),
+        ] {
+            cx.simulate_event(TouchEvent {
+                id: TouchId(11),
+                phase,
+                position,
+                predicted_position: None,
+                force: None,
+            });
+            if phase == TouchPhase::Started {
+                // Past GPUI's long-press time.
+                cx.executor().advance_clock(Duration::from_millis(501));
+            }
+            cx.run_until_parked();
+        }
+    } else {
+        view.update(cx, |this, _| this.handoff.drag_select = true);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+    }
+}
+
+/// The items a cancel source stands for, named in every failure.
+fn item(mode: usize) -> &'static str {
+    match mode {
+        0 | 11 | 12 => "dc-p11-154/154-4.4",
+        1 | 2 => "dc-p11-154/154-4.5",
+        _ => "cancel",
+    }
+}
+
 #[gpui::test]
 fn cancellation_sources_fence_preparation_and_waiting_put(cx: &mut TestAppContext) {
     for preparing in [true, false] {
-        for mode in 0..11 {
+        for mode in 0..13 {
+            let item = item(mode);
             let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
             let probe = Probe::default();
             probe.lock().replies.push_back(None);
@@ -117,16 +177,27 @@ fn cancellation_sources_fence_preparation_and_waiting_put(cx: &mut TestAppContex
                 wait(&view, cx, |_| probe.lock().puts.len() == 1);
             }
             let serial = view.update(cx, |this, _| this.handoff.serial);
-            if mode == 10 {
-                open_search(&view, cx);
-            } else {
-                trigger(&view, cx, mode);
+            match mode {
+                10 => open_search(&view, cx),
+                11 | 12 => drag_cells(&view, cx, mode),
+                _ => trigger(&view, cx, mode),
             }
             assert_ne!(
                 view.update(cx, |this, _| this.handoff.serial),
                 serial,
-                "cancel source {mode}"
+                "{item}: cancel source {mode}"
             );
+            if matches!(mode, 11 | 12) {
+                let cells = view.read_with(cx, |this, _| {
+                    let selection = this.handoff.selection.as_ref();
+                    selection.map(|s| (s.anchor, s.end, s.dragging))
+                });
+                assert_eq!(
+                    cells,
+                    Some(((0, 10), (3, 10), false)),
+                    "{item}: source {mode}"
+                );
+            }
             if let Some(gate) = gate {
                 let mut g = gate.lock().unwrap_or_else(|e| e.into_inner());
                 g.0 = true;
@@ -139,9 +210,25 @@ fn cancellation_sources_fence_preparation_and_waiting_put(cx: &mut TestAppContex
             wait(&view, cx, |this| this.handoff.workers == 0);
             assert!(
                 inputs(&probe).is_empty(),
-                "misdelivery preparing={preparing} source={mode}"
+                "{item}: misdelivery preparing={preparing} source={mode}"
             );
-            assert_eq!(probe.lock().puts.len(), usize::from(!preparing));
+            assert_eq!(probe.lock().puts.len(), usize::from(!preparing), "{item}");
+            if matches!(mode, 0..=2 | 11 | 12) {
+                // Cancel of the edit bar ends the selection. What the host gets
+                // up to the next word is all it gets, so no late path either.
+                cx.update(|window, cx| {
+                    view.update(cx, |this, cx| this.cancel_selection(window, cx));
+                });
+                type_when_ready(&view, cx, "after");
+                wait(&view, cx, |_| {
+                    inputs(&probe).last().map(Vec::as_slice) == Some(b"after")
+                });
+                assert_eq!(
+                    inputs(&probe),
+                    [b"after".to_vec()],
+                    "{item}: a stale path, preparing={preparing} source={mode}"
+                );
+            }
         }
     }
 }
