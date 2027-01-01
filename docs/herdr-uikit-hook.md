@@ -1,7 +1,8 @@
 # Two additions to herdr-uikit that the input core needs
 
-A proposal for the owner. Nothing in the fork was changed. It is written against
-herdr-uikit `70a6c3a`, the revision yebisu pins.
+Both are in https://github.com/shin1ohno/herdr-uikit/pull/52, which the owner
+allowed on 2026-12-25 and has not merged yet. yebisu pins its commit `8975609`.
+The table says what went wrong with `70a6c3a`, the revision before it.
 
 The input core (`docs/input-core.md`) gets every order of keys right as long as
 its block on the main queue runs before the next key. Two things remain that
@@ -26,25 +27,26 @@ nothing is marked while herdr-uikit routes a press, so it hears of every key.
 pub fn run_before_next_input(task: impl FnOnce() + 'static);
 ```
 
-A thread-local queue of tasks. The function appends and posts one block to the
-main queue that empties it. `__presses_began`, `__presses_ended` and the touch
-entries of `window/view.rs` empty it as their first act, before `modal_fences`,
-`record_presses` or a dispatch to GPUI. A task that adds another one runs it in
-the same go, at most eight times, so that a mistake cannot hang the app.
+A thread-local queue of tasks (`src/before_input.rs`). The function appends and
+posts one block to the main queue that empties it. `sendEvent:` of the
+application class empties it as well, before it hands an event on, so it covers
+keys, touches and key commands in one place. An event inside another one does
+not, because GPUI can be borrowed then. A task that adds another one has it run
+in the same go, at most eight times, so that a mistake cannot hang the app.
 
-The app then answers `Effect::AskQuiet` with this function instead of the main
-queue. Nothing else changes, and assumption A4 is true by construction.
+The app answers `Effect::AskQuiet` with this function instead of the main queue
+(`input_port/effects.rs`), and assumption A4 is true by construction.
 
 ## 2. A Delete that finds nothing is a key
 
 In `delete_in_handler`, where `previous_char` returns `None` and nothing is
-marked or selected: `self.tap_key(keymap::backspace())` instead of `return`.
+marked or selected, a hardware Delete is sent on with
+`self.tap_key(keymap::backspace())`, where it used to be dropped.
 The terminal gets the Delete; an empty field ignores it.
 
 ## What it costs and what it proves
 
-About 60 lines and their tests, no change of behaviour for an app that does not
-call the function of 1; 2 changes an ignored key into a delivered one. With 1
-the search with stalls of the main thread (`sweep ... stall`) has to become as
-clean as `ipad`, and E10 leaves the table in `docs/input-core.md`; with 2, E9
-does.
+No change of behaviour for an app that does not call the function of 1; 2
+changes an ignored key into a delivered one. With 1 the search with stalls of
+the main thread (`sweep ... stall`) has to become as clean as `ipad`, and E10
+leaves the table in `docs/input-core.md`; with 2, E9 does.

@@ -112,9 +112,12 @@ impl Group {
             Step::Press(Key::Command) => Self::Command,
             Step::Press(Key::Prefix) => Self::Prefix,
             Step::Press(Key::Space | Key::Comma) => Self::Words,
-            Step::SwitchSource | Step::Accept | Step::AcceptPart | Step::Remark | Step::Abandon => {
-                Self::Compose
-            }
+            Step::SwitchSource
+            | Step::Accept
+            | Step::AcceptPart
+            | Step::Remark
+            | Step::Refresh
+            | Step::Abandon => Self::Compose,
             Step::SwitchKorean => Self::Korean,
             Step::SoftLetter
             | Step::SoftReturn

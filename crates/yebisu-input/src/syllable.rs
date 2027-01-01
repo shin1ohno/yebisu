@@ -242,7 +242,11 @@ impl<T: Clone + PartialEq> Core<T> {
     /// The text of the oldest press came.
     pub(crate) fn pop_text(&mut self) {
         let came = self.coming.pop_front_if(|one| *one != Coming::Delete);
-        self.typed = came.is_some();
+        // What a key began is typed by keys: UIKit marks it again to convert or
+        // to accept it, and goes on with the rest of it. And nobody types on
+        // the glass while a key is down or waits.
+        let goes_on = self.typed && (self.is_marked() || !self.rest.is_empty());
+        self.typed = came.is_some() || goes_on || self.letters_down() > 0 || !self.late.is_empty();
     }
 
     /// Text comes that was typed after these, or UIKit has nothing left, so

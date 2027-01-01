@@ -164,6 +164,7 @@ impl<M: Machine> Sim<M> {
         }
         if step.is_by_hand() && !matches!(step, Step::Lift(_)) {
             self.uikit.overdue = self.uikit.tell || self.untold();
+            self.uikit.forget_done();
         }
         self.observe(&mut events, &mut faults);
         self.act(step, &mut events, &mut faults);
@@ -203,7 +204,14 @@ impl<M: Machine> Sim<M> {
             }
         }
         if !stays(before) {
-            self.ghost.word = Word::Begins;
+            // Back before UIKit was told, it goes on with the word.
+            let coming = self.uikit.has_letters() && self.ghost.waits_at(cursor);
+            let open = cursor.is_some() && self.uikit.word_spot == cursor;
+            self.ghost.word = if coming || open {
+                Word::Unknown
+            } else {
+                Word::Begins
+            };
         }
         let gone = |spot: &mut Spot| !self.app.exists(*spot);
         self.uikit.accent_astray |= self.uikit.accent_spot.take_if(gone).is_some();
@@ -229,6 +237,7 @@ impl<M: Machine> Sim<M> {
             } else if self.uikit.timing == Timing::Pad && !stays(before) {
                 // A held key repeated just as the place changed: before it or
                 // after it, nobody can tell.
+                self.uikit.by_key = false; // L20
                 self.ghost.loosen(&self.uikit.holds());
             }
         }
@@ -238,6 +247,11 @@ impl<M: Machine> Sim<M> {
         let fields = self.fields();
         let mut held = self.input.holds();
         held.push_str(&self.uikit.holds());
+        if self.uikit.queue.contains(&Job::Marker) && self.ghost.may_come(ACCENT) {
+            // An accent key with no first responder waits for the block, and
+            // has no text to show.
+            held.push_str(ACCENT);
+        }
         let down: Vec<_> = self
             .uikit
             .down
@@ -331,6 +345,11 @@ impl<M: Machine> Sim<M> {
                     return;
                 };
                 let down = self.uikit.down.remove(at);
+                if self.uikit.again && key.is_letter() {
+                    // Its repeat comes with no key down, as a touch would: that
+                    // such a word comes again is not searched (L20).
+                    self.uikit.by_key = false;
+                }
                 if self.uikit.repeating == Some(key) {
                     self.uikit.repeating = None;
                 }
@@ -359,6 +378,7 @@ impl<M: Machine> Sim<M> {
                 }
                 self.typed_nowhere(cursor);
                 self.latched &= composing;
+                self.uikit.by_key = false;
                 self.run(Job::Letter(char), events, faults);
             }
             Step::Dictate => {
@@ -466,6 +486,14 @@ impl<M: Machine> Sim<M> {
                 if marker.and_then(|at| queue.remove(at)).is_some() {
                     self.block(events, faults);
                 }
+            }
+            Step::Refresh => {
+                self.uikit.marked = std::mem::take(&mut self.uikit.done);
+                self.uikit.whole = self.uikit.done_whole;
+                self.uikit.forget_done();
+                self.uikit.by_key = false;
+                let out = self.input.mark(&self.app, &self.says());
+                self.take(out, events, faults);
             }
             Step::Remark => {
                 let out = self.input.mark(&self.app, &self.says());
@@ -605,9 +633,10 @@ impl<M: Machine> Sim<M> {
                 if let Some(name) = app.older.take().or_else(|| app.asked.take()) {
                     let term = app.term(name);
                     self.ghost.answered(term);
-                    let spot = &mut self.uikit.accent_spot;
-                    if *spot == Some(Spot::Switch(term)) {
-                        *spot = Some(Spot::Terminal(term));
+                    for spot in [&mut self.uikit.accent_spot, &mut self.uikit.word_spot] {
+                        if *spot == Some(Spot::Switch(term)) {
+                            *spot = Some(Spot::Terminal(term));
+                        }
                     }
                     app.shown = name;
                     app.waiting = step == Step::AnswerEarly;

@@ -19,6 +19,8 @@ class Keyboard:
         self.pace = PERSON if pace == "person" else FAST
         self.down = []
         self.sent = 0
+        # Steps that belong together, as one block for simkeys; None when every step is sent at once.
+        self.block = None
 
     def resolve(self, name):
         """The HID usages to hold for `name`, the key itself last."""
@@ -37,8 +39,22 @@ class Keyboard:
             held = [*held, "shift"]
         return [*(MODIFIERS[modifier] for modifier in held), JAPANESE.get(key) or usage(key)]
 
+    def collect(self):
+        """What comes next is sent by `flush`, so that nothing of the runner comes between two steps."""
+        if self.block is None:
+            self.block = []
+
+    def flush(self):
+        lines, self.block = self.block, None
+        self._send(lines)
+
+    def wait(self, milliseconds):
+        self._send([f"sleep {milliseconds}"])
+
     def _send(self, lines):
-        if lines:
+        if self.block is not None:
+            self.block += lines
+        elif lines:
             try:
                 self.typer._send(*lines)
             except ProbeError as error:
@@ -63,6 +79,7 @@ class Keyboard:
 
     def lift_all(self):
         """What a failed scenario left down must not reach the next one."""
+        self.block = None
         for name, _ in list(self.down):
             self.lift(name)
 

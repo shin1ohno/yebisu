@@ -131,6 +131,9 @@ pub struct Core<T> {
     /// The composition that ended last, if keys typed it and none came since.
     /// UIKit can mark it once more as its candidates come (F78).
     pub(crate) done: String,
+    /// Another key went down since, or its place was left: a letter that is
+    /// still down does not repeat any more, so nobody types that word again.
+    pub(crate) done_for_good: bool,
     /// UIKit ended the composition while a key waited that can be meant for
     /// it. It is still marked here.
     pub(crate) ended: bool,
@@ -194,6 +197,7 @@ impl<T> Default for Core<T> {
             ending: Ending::No,
             typed: false,
             done: String::new(),
+            done_for_good: false,
             ended: false,
             rest: String::new(),
             given: String::new(),
@@ -319,8 +323,10 @@ impl<T: Clone + PartialEq> Core<T> {
             if let Place::Field(id) = self.front
                 && let Some(document) = self.document_mut(id)
             {
-                // UIKit goes on with it until it is told.
+                // UIKit goes on with it until it is told. What is composed has
+                // been used or closed on purpose; only more of it is refused.
                 self.scratch = std::mem::take(document);
+                self.refused = self.front_text().to_owned();
             }
             self.given.clear();
             self.late.clear();
@@ -404,15 +410,23 @@ impl<T: Clone + PartialEq> Core<T> {
             && self.front_text().is_empty()
     }
 
+    /// See `done_for_good`.
+    pub(crate) fn no_letter_repeats(&mut self) {
+        self.done_for_good = !self.done.is_empty();
+    }
+
     /// The front is the place shown now.
     fn follow(&mut self) {
         if self.front != self.place {
             self.front = self.place.clone();
+            self.no_letter_repeats();
             self.scratch = Document::default();
             self.given.clear();
             self.stale |= self.syllable || self.drained;
             self.refused.clear();
-            self.deaf = self.world.options.arrival == Arrival::NextTurn && self.has_own_key();
+            self.deaf = self.world.options.arrival == Arrival::NextTurn
+                && self.has_own_key()
+                && !self.has_dead_key();
         }
     }
 
@@ -516,6 +530,9 @@ impl<T: Clone + PartialEq> Core<T> {
             if self.late.is_empty() && (waited || self.front != self.place) {
                 self.finish(&mut out);
                 self.follow();
+            }
+            if waited {
+                self.no_letter_repeats();
             }
         }
         self.outbox.flush(&self.world, &mut out);

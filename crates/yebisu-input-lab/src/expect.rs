@@ -48,12 +48,17 @@ impl<M: Machine> Sim<M> {
         }
     }
 
-    /// Control-C: the person takes the composition back, and a letter still
-    /// held was part of it.
+    /// Control-C: the person takes the composition at the cursor back, and a
+    /// letter still held was part of it.
     pub(crate) fn interrupt(&mut self) {
+        let cursor = self.app.cursor();
+        let here = |char| {
+            let mut tokens = self.ghost.tokens.iter();
+            tokens.any(|token| token.what == What::Char(char) && token.spot == cursor)
+        };
         // What a Return before it accepts is not taken back.
         let mut text = self.input.marked(&self.app);
-        text.retain(|char| !self.uikit.ended.contains(char));
+        text.retain(|char| !self.uikit.ended.contains(char) && here(char));
         if !text.is_empty() {
             self.ghost.void(&text);
             for down in self
@@ -196,7 +201,7 @@ impl<M: Machine> Sim<M> {
     }
 
     /// A surface is open, or will be when the shortcuts that wait have run.
-    fn has_top(&self) -> bool {
+    pub(crate) fn has_top(&self) -> bool {
         let to_be = self.app_to_be();
         to_be.as_ref().unwrap_or(&self.app).top().is_some()
     }

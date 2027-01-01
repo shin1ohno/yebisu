@@ -51,6 +51,10 @@ impl<M: Machine> Sim<M> {
         } else if !self.uikit.queue.is_empty() {
             steps.push(Step::Turn);
         }
+        if self.uikit.timing == Timing::Pad && self.uikit.marks_again() {
+            // Recorded on an iPad only (F78, F84).
+            steps.push(Step::Refresh);
+        }
         if self.uikit.tell || self.untold() {
             steps.push(Step::Told(Reset::Forgets));
             // Not seen on an iPad (docs/uikit-facts.md F7).
@@ -91,6 +95,19 @@ impl<M: Machine> Sim<M> {
             // A shortcut that waits may act or not, since its place was left:
             // nobody can say what a key behind it is for.
             steps.retain(|step| !matches!(step, Step::Press(_)));
+        }
+        if self.holds_an_accent() {
+            // What these make of a dead key is not recorded on a Mac.
+            steps.retain(|step| {
+                !matches!(
+                    step,
+                    Step::SwitchSource
+                        | Step::SwitchKorean
+                        | Step::Resign
+                        | Step::Detach
+                        | Step::Press(Key::Space | Key::Comma)
+                )
+            });
         }
         if self.uikit.told_early {
             // What the host says comes over the main queue as well, behind
@@ -148,11 +165,18 @@ impl<M: Machine> Sim<M> {
                 steps.extend([Step::Frame, Step::Drop]);
             }
         }
-        steps.push(if app.hardware {
-            Step::Detach
-        } else {
-            Step::Attach
-        });
+        if !app.hardware {
+            steps.push(Step::Attach);
+        } else if !self.holds_an_accent() {
+            steps.push(Step::Detach);
+        }
+    }
+
+    /// UIKit on a Mac has a dead key whose letter did not come yet.
+    fn holds_an_accent(&self) -> bool {
+        let accent = |job: &Job| matches!(job, Job::Accent(_));
+        self.uikit.timing.is_mac()
+            && (self.uikit.accent.is_some() || self.uikit.queue.iter().any(accent))
     }
 
     /// UIKit has a composition that the app ended.
@@ -439,7 +463,13 @@ impl<M: Machine> Sim<M> {
             Some(top) => {
                 steps.push(Step::TapClose);
                 if self.input.strict() && top.surface.has_a_job() {
-                    steps.push(if app.busy { Step::JobDone } else { Step::Job });
+                    if !app.busy {
+                        steps.push(Step::Job);
+                    } else if self.uikit.queue.is_empty() {
+                        // It talks to another computer: it takes longer than
+                        // the letters that were on their way.
+                        steps.push(Step::JobDone);
+                    }
                 }
                 for field in 0..top.surface.fields() {
                     if top.cursor != Some(field) {

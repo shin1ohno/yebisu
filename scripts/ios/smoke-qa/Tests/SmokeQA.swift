@@ -5,13 +5,18 @@ import XCTest
 /// (QAAx.swift). The one screenshot text check left is P15's host block, where the text is the
 /// subject (SmokeQA+Theme.swift, `p15Host`).
 final class SmokeQA: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        _ = QAIdleGuard.missing
+    }
+
     // P9 takes about 72 s on the Mac mini. On a hosted runner it took 96-121 s with the
     // Herdr 2 band, and 209.8 s in run 44276079121 once L8 moved the band into the ...
     // menu: about 30 s more for five menu trips (OCR, removed in S6) and one 60.09 s wait
     // for an animation (CASDFElementLayer) that did not end, the C-anim signature below.
-    // The allowance keeps room for the body (about 130 s hosted) plus one such 60 s wait,
-    // as the 3 minutes did before L8 (96 + 60 s), while a hang (every query waiting 60 s)
-    // still fails the test here instead of running into the 50-minute job timeout.
+    // The allowance keeps room for the body (about 130 s hosted) plus one 60 s wait. A run
+    // loop that never gets idle (60 s before and after each event) still fails the test here
+    // instead of running into the 50-minute job timeout; animation waits end in QAIdleGuard.
     // p9-check.py passes -test-timeouts-enabled YES; XCTest rounds the allowance up to
     // whole minutes (210 s is 4 minutes).
     override func setUpWithError() throws {
