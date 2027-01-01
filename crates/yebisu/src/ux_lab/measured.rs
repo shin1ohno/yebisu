@@ -436,6 +436,96 @@ fn no_word_gets_into_the_file_and_no_length_of_one() {
     }
 }
 
+fn until(screen: &mut Screen, at: f64) {
+    let left = (at - screen.world.now()).max(0.);
+    screen.hands.wait(Duration::from_secs_f64(left));
+}
+
+/// The lines about keys, each with its tenths of a second since `begin`.
+fn keys(lines: &[(f64, Value)], begin: f64) -> Vec<String> {
+    let base = lines.first().map_or(0., |(at, _)| *at);
+    let tenths = |at: f64| (10. * (at - begin)).round() as i64;
+    let of = |(at, line): &(f64, Value)| {
+        let until = line["until"].as_f64();
+        let until = until.map_or(-1, |until| tenths(base + until / 1000.));
+        let whose = if line["a"].is_null() { "nobody" } else { "it" };
+        let (at, word, n) = (tenths(*at), &line["e"], &line["n"]);
+        format!("{at} to {until}: {word} {n} {whose}")
+    };
+    let lines = lines
+        .iter()
+        .filter(|(_, line)| line["e"] == "key" || line["e"] == "sent");
+    lines.map(of).collect()
+}
+
+/// Six other agents ask and go on while somebody types, one of them at every
+/// letter: first to an agent that waits, then where a password would go. Of a
+/// long word the file tells the same as of a short one.
+#[test]
+#[ignore = "UX lab"]
+fn others_that_ask_and_go_on_do_not_count_the_letters() {
+    let fleet = || {
+        let busy = |n: usize| {
+            let ask = || Step::Ask(run(&format!("{TESTS} {n}"), None));
+            let pause = 1. + 0.13 * n as f64;
+            let plan = (0..12).flat_map(|_| [work(pause), ask()]).collect();
+            agent(&format!("busy {n}"), plan)
+        };
+        let question = Step::Ask(chosen(&["SQLite", "Postgres"], &[]));
+        let store = agent("store", vec![work(4.), question, work(900.)]);
+        let mut agents = vec![agent("notes", vec![Step::Idle]), store];
+        agents.extend((0..6).map(busy));
+        FleetSpec {
+            hosts: vec![host("studio", 40, agents)],
+        }
+    };
+    for new in [false, true] {
+        let typed = |letters: usize| {
+            let device = Device {
+                hardware_keyboard: true,
+                ..Device::default()
+            };
+            let mut screen = open(&fleet(), device, new);
+            measure(&mut screen, true);
+            until(&mut screen, 7.);
+            let mut begins = Vec::new();
+            for who in ["t2", "t1"] {
+                press(
+                    &mut screen,
+                    &format!("sidebar-core-agent-studio-{who}"),
+                    1.5,
+                );
+                let begin = screen.world.now();
+                begins.push(begin);
+                for n in 0..letters {
+                    until(&mut screen, begin + 6. * n as f64 / (letters as f64 - 1.));
+                    assert!(screen.hands.insert("x"));
+                    let other = format!("t{}", 3 + n * 7 % 6);
+                    screen.world.type_at("studio", &other, "1");
+                }
+            }
+            let lines = written(&mut screen);
+            let since = |at: f64| {
+                let of = |line: &&(f64, Value)| line.0 > at - 0.1 && line.0 < at + 6.5;
+                lines.iter().filter(of).cloned().collect::<Vec<_>>()
+            };
+            let stops = all(&since(begins[0]), "stops").len();
+            assert!(stops >= letters / 2, "the others go on: {stops}");
+            let (one, two) = (since(begins[0]), since(begins[1]));
+            let first = lines[0].clone();
+            let with_first = |lines: Vec<(f64, Value)>| [vec![first.clone()], lines].concat();
+            (
+                keys(&with_first(one), begins[0]),
+                keys(&with_first(two), begins[1]),
+            )
+        };
+        let short = typed(6);
+        assert_eq!(short, typed(24), "new: {new}");
+        assert_eq!(short.0, ["0 to 60: \"key\" 4 it"], "new: {new}");
+        assert_eq!(short.1, ["0 to -1: \"key\" 4 nobody"], "new: {new}");
+    }
+}
+
 /// The mark is the only thing that changes on the screen, and it lies where
 /// nothing else is drawn: no word, no mark, no edge, on any device and sheet.
 #[test]

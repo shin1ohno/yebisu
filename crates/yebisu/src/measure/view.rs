@@ -4,6 +4,7 @@ use super::{
     Recorder, hand, here,
     line::{Device, Head, Keyboard, Kind, Line},
     now,
+    waits::Wait,
 };
 use crate::{
     app::Smoke,
@@ -47,6 +48,8 @@ pub(crate) struct State {
     device: Option<Device>,
     new: bool,
     shows: Option<u32>,
+    /// The last agent that was shown, also while nobody is.
+    shown: Option<u32>,
     /// The question of each agent that waits, and how often it was told.
     questions: BTreeMap<u32, ((Kind, u32), u32)>,
     looked: Option<Instant>,
@@ -85,7 +88,7 @@ impl Smoke {
     /// file: the owner's next round.
     pub(crate) fn measure(&mut self, on: bool, cx: &mut Context<Self>) {
         let recorder = here();
-        hand::rest(&recorder, true);
+        hand::tell(&recorder);
         if on {
             let device = self.measured_device();
             let new = is_new();
@@ -102,6 +105,7 @@ impl Smoke {
             self.measuring.device = Some(device);
             self.measuring.new = new;
             self.measuring.shows = None;
+            self.measuring.shown = None;
             self.measuring.questions.clear();
             self.watch_keys(cx);
         } else {
@@ -204,7 +208,7 @@ impl Smoke {
             self.hear_herdr_1(&recorder);
             self.tell_questions(&recorder);
         }
-        hand::rest(&recorder, false);
+        hand::rest(&recorder);
     }
 
     fn tell_changes(&mut self, recorder: &Recorder) {
@@ -221,12 +225,17 @@ impl Smoke {
         let shows = self.measured_agent(recorder).map(|(agent, _)| agent);
         if self.measuring.shows != shows {
             self.measuring.shows = shows;
+            // Not when one is only away for a moment, as its host is.
+            if shows.is_some() && self.measuring.shown != shows {
+                self.measuring.shown = shows;
+                hand::turns(recorder);
+            }
             recorder.write(now(), Line::Shows { agent: shows });
         }
     }
 
-    /// The agent whose terminal takes the keys, and whether it waits.
-    fn measured_agent(&self, recorder: &Recorder) -> Option<(u32, bool)> {
+    /// The agent whose terminal takes the keys, and what it waits for.
+    fn measured_agent(&self, recorder: &Recorder) -> Option<(u32, Option<Wait>)> {
         let view = &self.terminal;
         let snapshot = crate::board::snapshot(&view.live)?;
         let pane = snapshot.focused_pane_id.as_deref()?;
@@ -240,9 +249,9 @@ impl Smoke {
         let recorder = here();
         if recorder.is_on()
             && !matches!(event, ClientPaneInputEvent::Mouse { .. })
-            && let Some((agent, true)) = self.measured_agent(&recorder)
+            && let Some((_, Some(wait))) = self.measured_agent(&recorder)
         {
-            hand::sent(&recorder, agent);
+            hand::sent(&recorder, wait);
         }
     }
 
@@ -250,9 +259,9 @@ impl Smoke {
     pub(crate) fn measure_answer(&self, id: &crate::shell::sidebar::AgentIdentity) {
         let recorder = here();
         if recorder.is_on()
-            && let Some((agent, _)) = hand::number(&recorder, id)
+            && let Some((_, Some(wait))) = hand::number(&recorder, id)
         {
-            hand::sent(&recorder, agent);
+            hand::sent(&recorder, wait);
         }
     }
 
@@ -313,7 +322,7 @@ impl Smoke {
         }
         self.measuring.away = !front;
         let recorder = here();
-        hand::rest(&recorder, true);
+        hand::tell(&recorder);
         recorder.write(now(), Line::Front { front });
     }
 

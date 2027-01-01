@@ -17,15 +17,31 @@ use sheprd_core_client::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A question of an agent, as far as it can be told from its next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Wait {
+    pub(super) agent: u32,
+    /// When it was told that it asks.
+    pub(super) since: Ms,
+}
+
 /// An agent as far as its host has told of it.
 #[derive(Clone, Copy, Debug)]
 struct Known {
     number: u32,
-    waits: bool,
+    /// Since when it was told that it waits, when it does.
+    waits: Option<Ms>,
     /// Its process, as the last list had it.
     pid: Option<i32>,
     /// When this was last said by an event, or first by a list.
     since: Ms,
+}
+
+impl Known {
+    fn wait(&self) -> Option<Wait> {
+        let agent = self.number;
+        self.waits.map(|since| Wait { agent, since })
+    }
 }
 
 /// The agents of one session of a host.
@@ -239,8 +255,8 @@ impl News {
             },
             |known| known.number,
         );
-        let waited = known.is_some_and(|known| known.waits);
-        if waited != waits {
+        let waited = known.and_then(|known| known.waits);
+        if waited.is_some() != waits {
             let line = if waits {
                 Line::Asks {
                     agent: number,
@@ -256,8 +272,9 @@ impl News {
             };
             self.lines.push((at, line));
         }
-        let changed = known.is_none() || waited != waits || when == When::At;
+        let changed = known.is_none() || waited.is_some() != waits || when == When::At;
         let since = known.filter(|_| !changed).map_or(at, |known| known.since);
+        let waits = waits.then(|| waited.unwrap_or(at));
         let pid = known.and_then(|known| known.pid);
         host.agents.insert(
             address.to_owned(),
@@ -272,7 +289,7 @@ impl News {
 
     fn leaves(&mut self, host: &mut Host, address: &str, at: Ms, when: When) {
         if let Some(known) = host.agents.remove(address)
-            && known.waits
+            && known.waits.is_some()
         {
             let end = End::Gone;
             let agent = known.number;
@@ -282,12 +299,24 @@ impl News {
 }
 
 impl Recorder {
-    /// The number of an agent in the open file, and whether it waits.
-    pub(super) fn agent(&self, host: &str, session: &str, address: &str) -> Option<(u32, bool)> {
+    /// The number of an agent in the open file, and what it waits for.
+    pub(super) fn agent(
+        &self,
+        host: &str,
+        session: &str,
+        address: &str,
+    ) -> Option<(u32, Option<Wait>)> {
         let state = self.state();
         let host = state.hosts.get(&(host.to_owned(), session.to_owned()))?;
         let known = host.agents.get(address)?;
-        Some((known.number, known.waits))
+        Some((known.number, known.wait()))
+    }
+
+    /// Whether this is still asked.
+    pub(super) fn waits(&self, wait: Wait) -> bool {
+        let state = self.state();
+        let mut agents = state.hosts.values().flat_map(|host| host.agents.values());
+        agents.any(|known| known.wait() == Some(wait))
     }
 
     /// The agents of every other host, each by its address and its process: on
@@ -307,7 +336,7 @@ impl Recorder {
         let hosts = state.hosts.iter();
         hosts
             .flat_map(|((host, session), of)| {
-                let waiting = of.agents.iter().filter(|(_, known)| known.waits);
+                let waiting = of.agents.iter().filter(|(_, known)| known.waits.is_some());
                 waiting.map(|(address, known)| {
                     let name = (host.clone(), session.clone(), address.clone());
                     (name.0, name.1, name.2, known.number)

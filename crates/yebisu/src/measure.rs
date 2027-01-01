@@ -5,8 +5,9 @@
 //! screen; while it is on, a mark at the upper edge says so (`view.rs`).
 //!
 //! **No text.** A line holds numbers and this program's own words (`line.rs`):
-//! no name, host, folder, command, title or key. Of keys it is told that some
-//! were pressed, up to four, because more would tell how long a text was.
+//! no name, host, folder, command, title or key. Of all that is typed in one go
+//! it is told that it was up to four keys, because more would tell how long a
+//! text was; and to an agent that waits, until when.
 //!
 //! **Both screens alike.** The screen as before lists the statuses of a host
 //! once a second, the new one as soon as the host tells of a change. Neither
@@ -61,8 +62,6 @@ struct Inner {
     told: Arc<Told>,
     /// The worker was asked how many files there are.
     looks: AtomicBool,
-    /// Lines accepted so far: a run of keys ends when another line comes.
-    lines: AtomicU64,
     /// Lines the full queue refused, and nobody was told of yet.
     lost: AtomicU64,
     state: Mutex<State>,
@@ -134,10 +133,6 @@ impl Recorder {
             self.look();
         }
         known.then_some(files)
-    }
-
-    fn lines(&self) -> u64 {
-        self.0.lines.load(Ordering::Acquire)
     }
 
     /// Another folder than the app's documents, for tests and the lab.
@@ -234,9 +229,7 @@ impl Recorder {
             self.0.lost.fetch_add(lines + 1, Ordering::AcqRel);
             return;
         }
-        if send(line) {
-            self.0.lines.fetch_add(1, Ordering::AcqRel);
-        } else {
+        if !send(line) {
             self.0.lost.fetch_add(1, Ordering::AcqRel);
         }
     }

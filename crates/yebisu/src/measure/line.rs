@@ -114,13 +114,15 @@ pub(crate) enum Line {
         on: &'static str,
         agent: Option<u32>,
     },
-    /// Keys, one after the other: how many, up to `KEYS`.
+    /// Keys, one after the other: how many, up to `KEYS` of all that is typed
+    /// in one go (`hand.rs`).
     Keys {
         count: u32,
         /// The agent that waited and got them, and when it got the last.
         to: Option<(u32, Ms)>,
     },
-    /// The touch of this moment answered an agent that waited.
+    /// What the hand did at this moment answered an agent that waited: a
+    /// touch, or keys of which no more is told.
     Sent {
         agent: u32,
     },

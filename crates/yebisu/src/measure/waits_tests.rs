@@ -5,6 +5,12 @@ use crate::measure::line::Head;
 use sheprd_core_client::event::Event;
 use std::path::PathBuf;
 
+/// The number of an agent and whether it waits.
+fn number(recorder: &Recorder, host: &str, address: &str) -> Option<(u32, bool)> {
+    let known = recorder.agent(host, "default", address);
+    known.map(|(number, wait)| (number, wait.is_some()))
+}
+
 /// A recorder whose file nobody reads: the lines are read where they begin.
 fn recorder(name: &str) -> (Recorder, PathBuf) {
     let root = crate::measure::reading::directory(name);
@@ -150,7 +156,7 @@ fn a_terminal_that_ends_waits_no_more_and_another_run_has_other_agents() {
     })]);
     std::thread::sleep(std::time::Duration::from_millis(5));
     watch.listed(watch.asks(), &[]);
-    assert_eq!(recorder.agent("studio", "default", "t2"), None);
+    assert_eq!(number(&recorder, "studio", "t2"), None);
     // The host started again: its t1 is another agent.
     watch.listed(watch.asks(), &[terminal("t1", "idle")]);
     watch.connected("two");
@@ -208,7 +214,7 @@ fn nothing_is_kept_while_nobody_measures() {
     assert_eq!(watch.asks(), None);
     watch.listed(watch.asks(), &[terminal("t1", "blocked")]);
     watch.heard(&[event("t1", "blocked")]);
-    assert_eq!(recorder.agent("studio", "default", "t1"), None);
+    assert_eq!(number(&recorder, "studio", "t1"), None);
     assert!(recorder.waiting().is_empty());
     // And a connection that belongs to no recorder is none of its business.
     Watch::default().heard(&[event("t1", "blocked")]);
@@ -221,12 +227,12 @@ fn the_numbers_of_the_agents_are_new_in_every_file() {
     let other = Watch::new(recorder.clone(), "mini", "default");
     watch.listed(watch.asks(), &[terminal("t7", "idle")]);
     other.listed(other.asks(), &[terminal("t7", "idle")]);
-    assert_eq!(recorder.agent("studio", "default", "t7"), Some((1, false)));
-    assert_eq!(recorder.agent("mini", "default", "t7"), Some((2, false)));
+    assert_eq!(number(&recorder, "studio", "t7"), Some((1, false)));
+    assert_eq!(number(&recorder, "mini", "t7"), Some((2, false)));
     begin(&recorder);
-    assert_eq!(recorder.agent("studio", "default", "t7"), None);
+    assert_eq!(number(&recorder, "studio", "t7"), None);
     other.listed(other.asks(), &[terminal("t7", "blocked")]);
     watch.listed(watch.asks(), &[terminal("t7", "idle")]);
-    assert_eq!(recorder.agent("mini", "default", "t7"), Some((1, true)));
-    assert_eq!(recorder.agent("studio", "default", "t7"), Some((2, false)));
+    assert_eq!(number(&recorder, "mini", "t7"), Some((1, true)));
+    assert_eq!(number(&recorder, "studio", "t7"), Some((2, false)));
 }

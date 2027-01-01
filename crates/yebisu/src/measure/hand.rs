@@ -9,6 +9,7 @@ use super::{
     Recorder, here,
     line::{KEYS, Line, Ms, Touch},
     now, places,
+    waits::Wait,
 };
 use crate::shell::{HerdrKind, herdr2_frame::session::split_pane_identity, sidebar::AgentIdentity};
 use gpui::{
@@ -36,15 +37,25 @@ struct Mark {
     at: Hitbox,
 }
 
-/// Keys without anything else between them.
+/// Everything that is typed until the hand does something else: touches the
+/// glass, goes to another terminal, or rests. Of all its keys `KEYS` are told.
+/// What agents do meanwhile changes nothing of that: if each of their lines
+/// let it begin anew, they would count the letters of a word.
+#[derive(Clone, Copy, Debug)]
+struct Typing {
+    last: Ms,
+    /// Keys that may still be told.
+    left: u32,
+    run: Option<Run>,
+}
+
+/// Keys that were not told yet.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     first: Ms,
-    last: Ms,
     count: u32,
-    /// The recorder's lines when it began.
-    lines: u64,
-    to: Option<(u32, Ms)>,
+    /// The question they answer, and when it got the last of them.
+    to: Option<(Wait, Ms)>,
 }
 
 /// A finger that is down.
@@ -62,7 +73,7 @@ struct Hand {
     marks: Vec<Mark>,
     finger: Option<Finger>,
     wheel: Ms,
-    run: Option<Run>,
+    typing: Option<Typing>,
     /// When the last touch came down: what it starts is its doing.
     touched: Ms,
 }
@@ -84,8 +95,8 @@ pub(crate) fn of_agent(on: &'static str, id: &AgentIdentity) -> Option<AnyElemen
     here().is_on().then(|| marker(on, Some(id.clone())))
 }
 
-/// The number of an agent in the open file, and whether it waits.
-pub(super) fn number(recorder: &Recorder, id: &AgentIdentity) -> Option<(u32, bool)> {
+/// The number of an agent in the open file, and what it waits for.
+pub(super) fn number(recorder: &Recorder, id: &AgentIdentity) -> Option<(u32, Option<Wait>)> {
     let (session, address) = match id.kind {
         HerdrKind::Herdr1 => (super::view::HERDR_1, id.pane.as_str()),
         HerdrKind::Herdr2 => split_pane_identity(&id.pane),
@@ -116,59 +127,116 @@ pub(crate) fn key() {
 }
 
 /// Input went to an agent that waits: whatever the hand did last sent it.
-pub(super) fn sent(recorder: &Recorder, agent: u32) {
-    HAND.with_borrow_mut(|hand| hand.sent(recorder, agent, now()));
+pub(super) fn sent(recorder: &Recorder, to: Wait) {
+    HAND.with_borrow_mut(|hand| hand.sent(recorder, to, now()));
 }
 
-/// Ends a run of keys that something else has followed.
-pub(super) fn rest(recorder: &Recorder, over: bool) {
+/// Writes down what is over: looked at with the other polls.
+pub(super) fn rest(recorder: &Recorder) {
+    HAND.with_borrow_mut(|hand| hand.settle(recorder, now()));
+}
+
+/// Writes down the keys so far. Whoever types on is not told more of.
+pub(super) fn tell(recorder: &Recorder) {
     HAND.with_borrow_mut(|hand| {
-        let followed = |run: &Run| run.lines != recorder.lines() || now() - run.last > PAUSE;
-        if over || hand.run.as_ref().is_some_and(followed) {
-            hand.end_run(recorder);
+        if let Some(typing) = &mut hand.typing {
+            typing.tell(recorder);
         }
     });
 }
 
+/// Another terminal takes the keys.
+pub(super) fn turns(recorder: &Recorder) {
+    HAND.with_borrow_mut(|hand| hand.end_typing(recorder));
+}
+
+impl Typing {
+    /// Writes down the keys that were not told, as many as may be. Beyond
+    /// those only the moment of an answer is told, once for its question.
+    fn tell(&mut self, recorder: &Recorder) {
+        let Some(run) = self.run.take() else {
+            return;
+        };
+        let count = run.count.min(self.left);
+        self.left -= count;
+        if count > 0 {
+            let to = run.to.map(|(wait, until)| (wait.agent, until));
+            recorder.write(run.first, Line::Keys { count, to });
+        } else if let Some((wait, until)) = run.to {
+            let agent = wait.agent;
+            recorder.write(until, Line::Sent { agent });
+        }
+    }
+}
+
 impl Hand {
     fn key(&mut self, recorder: &Recorder, at: Ms) {
-        if let Some(run) = &mut self.run {
-            if at - run.last <= SAME_KEY {
-                run.last = at;
-                return;
-            }
-            if run.lines == recorder.lines() && at - run.last <= PAUSE {
-                run.last = at;
-                run.count += 1;
-                return;
-            }
+        if let Some(typing) = &mut self.typing
+            && at - typing.last <= SAME_KEY
+        {
+            typing.last = at;
+            return;
         }
-        self.end_run(recorder);
-        self.run = Some(Run {
-            first: at,
+        self.settle(recorder, at);
+        let typing = self.typing.get_or_insert(Typing {
             last: at,
-            count: 1,
-            lines: recorder.lines(),
+            left: KEYS,
+            run: None,
+        });
+        let run = typing.run.get_or_insert(Run {
+            first: at,
+            count: 0,
             to: None,
         });
+        run.count = run.count.saturating_add(1);
+        typing.last = at;
     }
 
-    fn end_run(&mut self, recorder: &Recorder) {
-        if let Some(run) = self.run.take() {
-            let count = run.count.min(KEYS);
-            recorder.write(run.first, Line::Keys { count, to: run.to });
+    /// Ends what is over at `at`: the typing after a long rest, and a run of
+    /// keys with the question it answered.
+    fn settle(&mut self, recorder: &Recorder, at: Ms) {
+        let Some(typing) = &mut self.typing else {
+            return;
+        };
+        let to = typing.run.and_then(|run| run.to);
+        if at - typing.last > PAUSE {
+            self.end_typing(recorder);
+        } else if to.is_some_and(|(wait, _)| !recorder.waits(wait)) {
+            typing.tell(recorder);
         }
     }
 
-    fn sent(&mut self, recorder: &Recorder, agent: u32, at: Ms) {
-        if let Some(run) = &mut self.run {
-            run.to = Some((agent, run.last));
+    fn end_typing(&mut self, recorder: &Recorder) {
+        if let Some(mut typing) = self.typing.take() {
+            typing.tell(recorder);
+        }
+    }
+
+    fn sent(&mut self, recorder: &Recorder, to: Wait, at: Ms) {
+        if let Some(typing) = &mut self.typing
+            && let Some(mut run) = typing.run
+        {
+            let last = typing.last;
+            let all = run.to.map_or(run.first >= to.since, |(wait, _)| wait == to);
+            if !all {
+                // Of these keys the last alone is for this question.
+                run.count = run.count.saturating_sub(1);
+                typing.run = Some(run);
+                typing.tell(recorder);
+                run = Run {
+                    first: last,
+                    count: 1,
+                    to: None,
+                };
+            }
+            run.to = Some((to, last));
+            typing.run = Some(run);
             return;
         }
         // A menu of the system sends without a touch that the app sees.
         let caused = at - self.touched <= CAUSE;
         let at = if caused { self.touched } else { at };
-        recorder.write(at, Line::Sent { agent });
+        recorder.write(at, Line::Sent { agent: to.agent });
     }
 
     /// What is under `place`: the inner one of the marks the last frame drew.
@@ -215,7 +283,7 @@ impl Hand {
             self.key(recorder, finger.at);
             return;
         }
-        self.end_run(recorder);
+        self.end_typing(recorder);
         let scale = crate::text_scale::content_scale(window);
         let points = |length: Pixels| (f32::from(length) * scale).round() as i32;
         recorder.write(
@@ -296,3 +364,7 @@ fn begins(event: &ScrollEvent) -> bool {
     }
     event.touch_phase == TouchPhase::Started || (notch && begins)
 }
+
+#[cfg(test)]
+#[path = "hand_tests.rs"]
+mod tests;
