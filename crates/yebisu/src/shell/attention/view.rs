@@ -453,7 +453,7 @@ impl Smoke {
             let rest = self.rest(card, &form.shown(), look, cx);
             // The name comes first where both have no room.
             let (beside, below) = match wide {
-                _ if shared => (None, None),
+                _ if shared => (None, self.common_place(card, design)),
                 true => (Some(place), None),
                 false => (None, Some(place_line(place).flex_none())),
             };
@@ -492,7 +492,7 @@ impl Smoke {
                 };
                 // In the facts form the place is where that form has it.
                 let (beside, above, below) = match design.question_form {
-                    _ if shared => (None, None, None),
+                    _ if shared => (None, self.common_place(card, design), None),
                     QuestionForm::Whole => (None, None, Some(row(Some(place_line(place))))),
                     QuestionForm::Facts if wide => (Some(place), None, None),
                     QuestionForm::Facts => (None, Some(place_line(place).flex_none()), None),

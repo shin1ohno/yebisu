@@ -12,7 +12,8 @@
 //! answer allows nothing.
 //!
 //! The rows stand between what is asked and the answers, so that nobody comes
-//! to the answers without passing the folders.
+//! to the answers without passing what tells one folder from the other. What
+//! the folders have in common stands at the top, as the place of one agent.
 use super::{AgentIdentity, CardOf, Phase, Waiting, facts, verbs, view::control};
 use crate::{
     app::Smoke,
@@ -323,6 +324,14 @@ impl Smoke {
         Places::of(&agents)
     }
 
+    /// Where all agents of a shared card are, under its title: there a single
+    /// card has its place. It wraps, for no part of a folder is cut off.
+    pub(super) fn common_place(&self, card: &CardOf, design: &Design) -> Option<Div> {
+        let words = self.places(card).common.filter(|_| card.is_shared())?;
+        let line = div().w_full().flex_none();
+        Some(line.text_points(facts::small(design)).child(words))
+    }
+
     /// A row for everybody on a shared card.
     pub(super) fn members(
         &self,
@@ -334,12 +343,6 @@ impl Smoke {
             return None;
         }
         let places = self.places(card);
-        let common = places.common.map(|words| {
-            div()
-                .w_full()
-                .text_points(facts::small(design))
-                .child(words)
-        });
         let open = card.phase == Phase::Open;
         let rows = card.with.iter().zip(places.rest);
         let rows = rows.map(|(member, (folder, host))| {
@@ -433,7 +436,6 @@ impl Smoke {
                 .flex_none()
                 .flex_col()
                 .w_full()
-                .children(common)
                 .children(rows)
                 .into_any_element(),
         )
