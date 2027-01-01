@@ -61,7 +61,7 @@ impl Repo {
 
     fn read(&self) -> Repository {
         let mut all = ask(&[&self.path()], &Exclude::default());
-        assert_eq!(all.unread, []);
+        assert!(all.unread.is_empty() && all.excluded.is_empty());
         some(all.all.pop())
     }
 }
@@ -341,15 +341,14 @@ fn folders_that_are_not_asked_about() {
     let gone = plain.path().join("gone");
     let why = |folder: &Path, exclude: &Exclude| {
         let all = ask(&[folder], exclude);
-        assert!(all.all.is_empty() && all.places.is_empty());
+        assert!(all.all.is_empty() && all.places.is_empty() && all.excluded.is_empty());
         all.unread.first().map(|one| one.why)
     };
-    assert_eq!(why(&repo.path(), &exclude), Some(Why::Excluded));
-    assert_eq!(
-        why(&repo.path().join("below"), &exclude),
-        Some(Why::Excluded)
-    );
-    assert_eq!(why(&link, &exclude), Some(Why::Excluded));
+    for folder in [&repo.path(), &repo.path().join("below"), &link] {
+        let all = ask(&[folder], &exclude);
+        assert!(all.all.is_empty() && all.places.is_empty() && all.unread.is_empty());
+        assert_eq!(all.excluded, [folder.display().to_string()]);
+    }
     assert_eq!(why(&gone, &exclude), Some(Why::Gone));
     // No repository is nothing to tell.
     assert_eq!(why(plain.path(), &exclude), None);

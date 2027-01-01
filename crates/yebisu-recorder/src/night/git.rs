@@ -52,6 +52,7 @@ enum Found {
     /// In no repository.
     Plain,
     Unread(Why),
+    Excluded,
     In(Tree),
 }
 
@@ -105,6 +106,10 @@ pub(super) fn repositories(folders: &[String], wanted: &Wanted<'_>) -> Repositor
     for (at, one) in &found {
         let why = match one {
             Found::Plain => continue,
+            Found::Excluded => {
+                all.excluded.push(folders[*at].clone());
+                continue;
+            }
             Found::Unread(why) => *why,
             Found::In(tree) => match places.get(tree) {
                 Some(index) => {
@@ -191,7 +196,7 @@ fn is_out(path: &Path, exclude: &Exclude) -> bool {
 fn look(folder: &Path, git: Option<&Git<'_>>, wanted: &Wanted<'_>) -> Found {
     let is_out = |path: &Path| is_out(path, wanted.exclude);
     if is_out(folder) {
-        return Found::Unread(Why::Excluded);
+        return Found::Excluded;
     }
     if !folder.is_absolute() {
         return Found::Plain;
@@ -201,7 +206,7 @@ fn look(folder: &Path, git: Option<&Git<'_>>, wanted: &Wanted<'_>) -> Found {
         return Found::Unread(Why::Gone);
     };
     if is_out(&real) {
-        return Found::Unread(Why::Excluded);
+        return Found::Excluded;
     }
     if is_plain(&real) {
         return Found::Plain;
@@ -210,7 +215,7 @@ fn look(folder: &Path, git: Option<&Git<'_>>, wanted: &Wanted<'_>) -> Found {
         return Found::Unread(Why::NoGit);
     };
     match tree(git, &real) {
-        Some(tree) if is_out(&tree.top) || is_out(&tree.common) => Found::Unread(Why::Excluded),
+        Some(tree) if is_out(&tree.top) || is_out(&tree.common) => Found::Excluded,
         // A repository can claim a working tree anywhere on the disk.
         Some(tree) if real.starts_with(&tree.top) => Found::In(tree),
         _ => Found::Unread(Why::Unreadable),

@@ -90,7 +90,13 @@ fn a_night_with_a_crash_in_it() {
         let pid = some(installed.pid(), "pid");
         let environment = ok(fs::read(format!("/proc/{pid}/environ")));
         let environment = String::from_utf8_lossy(&environment);
-        assert!(environment.contains("MALLOC_ARENA_MAX=1"));
+        let heap = environment.split('\0');
+        let mut heap: Vec<&str> = heap.filter(|one| one.starts_with("MALLOC_")).collect();
+        heap.sort_unstable();
+        assert_eq!(
+            heap,
+            ["MALLOC_ARENA_MAX=1", "MALLOC_MMAP_THRESHOLD_=262144"]
+        );
     }
     // From here on nothing readable may be in any file, at any time.
     let watcher = Watcher::start(

@@ -456,3 +456,44 @@ fn a_gap_that_was_written_later_is_known() {
     );
     assert!(gaps(Moment(resumed.0 + 600_000), bench.now()).is_empty());
 }
+
+/// The owner excluded a folder after an agent had been in it. The report says that
+/// Git was not asked everywhere, but not where: the name of a folder can be what
+/// nobody should read.
+#[test]
+fn an_excluded_folder_is_counted_and_not_named() {
+    let bench = Bench::new();
+    let store = bench.store();
+    let mut hand = Hand::new(&bench, &store, uid(1));
+    hand.begin();
+    let agent = Record {
+        argv: vec!["claude".to_owned()],
+        ..record("t1")
+    };
+    ok(hand.give(Event::Record(Box::new(agent))));
+    for folder in ["acme-private", "acme-private/deep"] {
+        ok(hand.give(Event::Foreground(Some(Box::new(Foreground {
+            name: "claude".to_owned(),
+            cwd: format!("/clients/{folder}"),
+            ..Foreground::default()
+        })))));
+        bench.pass(MINUTE);
+    }
+    hand.print("everything is built\r\n");
+    bench.pass(12_000);
+    store.beat();
+    let settings = "[exclude]\ndirectories = [\"/clients/acme-private\"]\n";
+    ok(fs::write(bench.path().join("config.toml"), settings));
+    let report = ok(night(&bench).report(Moment(START), bench.now())).0;
+    assert_eq!(report.rows.len(), 1, "{report:#?}");
+    let json = ok(serde_json::to_string(&report));
+    let text = yebisu_recall::report::plain::render(&report, 0);
+    for told in [&json, &text] {
+        assert!(!told.contains("acme"), "{told}");
+    }
+    assert!(json.contains("\"excluded\":2"), "{json}");
+    assert!(
+        text.contains("* not asked about 2 folders that you excluded\n"),
+        "{text}"
+    );
+}

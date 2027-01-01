@@ -24,6 +24,7 @@ pub struct View<'a> {
 static NOTHING: Beside = Beside {
     repositories: Vec::new(),
     unread: Vec::new(),
+    excluded: 0,
     answered: Vec::new(),
     records: Vec::new(),
     omitted_beside: 0,

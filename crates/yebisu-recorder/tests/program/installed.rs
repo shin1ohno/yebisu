@@ -16,7 +16,8 @@ use std::{
     time::Duration,
 };
 
-/// Does what the tests need of `systemctl --user` and `launchctl`.
+/// Does what the tests need of `systemctl --user` and `launchctl`. A unit's own
+/// variables hold for the program, as with systemd.
 const MANAGER: &str = r#"#!/bin/sh
 stop() {
     [ -f "$HOME/pid" ] || return 0
@@ -25,6 +26,8 @@ stop() {
     while kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
 }
 start() {
+    unit="$XDG_CONFIG_HOME/systemd/user/yebisu-recorder.service"
+    [ -f "$unit" ] && eval "$(sed -n 's/^Environment=/export /p' "$unit")"
     "$HOME/.local/bin/yebisu-recorder" run >>"$HOME/log" 2>&1 </dev/null &
     echo $! > "$HOME/pid"
 }

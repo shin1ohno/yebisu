@@ -19,6 +19,8 @@ fn a_unit_takes_any_path() {
     );
     assert!(text.contains("\nEnvironment=\"XDG_STATE_HOME=/home/a b/<state>\"\n"));
     assert!(text.lines().all(|line| !line.starts_with(' ')), "{text}");
+    // `memory::one_heap` leaves a program alone that has such a setting.
+    assert!(!text.contains("MALLOC_"), "{text}");
 }
 
 #[test]

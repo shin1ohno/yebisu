@@ -95,7 +95,8 @@ impl Page<'_> {
         };
         let (all, quiet): (Vec<&Repository>, Vec<&Repository>) =
             self.beside.repositories.iter().partition(|one| told(one));
-        if self.beside.repositories.is_empty() && self.beside.unread.is_empty() {
+        let excluded = self.beside.excluded;
+        if self.beside.repositories.is_empty() && self.beside.unread.is_empty() && excluded == 0 {
             return Ok(());
         }
         writeln!(out, "\nGIT, as it is now")?;
@@ -131,11 +132,14 @@ impl Page<'_> {
         for one in &self.beside.unread {
             let why = match one.why {
                 Why::Gone => "the folder is gone",
-                Why::Excluded => "you excluded it",
                 Why::NoGit => "Git is not installed",
                 Why::Unreadable => "Git could not read it",
             };
             writeln!(out, "* not asked about {}: {why}", one.folder)?;
+        }
+        if excluded > 0 {
+            let folders = many(excluded, "folder");
+            writeln!(out, "* not asked about {folders} that you excluded")?;
         }
         Ok(())
     }

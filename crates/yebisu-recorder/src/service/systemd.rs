@@ -24,8 +24,6 @@ pub fn text(places: &Places) -> String {
          RestartSec=3\n\
          UMask=0077\n\
          NoNewPrivileges=true\n\
-         # Gives the memory of a large segment back at once (glibc).\n\
-         Environment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=262144\n\
          # An open terminal takes about 3 MB, so a host with 4 GB has room for\n\
          # some 300. The recorder must never take the host down.\n\
          MemoryMax=25%\n\

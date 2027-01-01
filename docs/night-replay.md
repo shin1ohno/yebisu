@@ -205,7 +205,8 @@ out runs 19 to 34% longer with any viewer attached to 0.1.13, the recorder inclu
 a quarter of the recorder's work, it was 5.1% and 10.2%, and 210 to 240 MB at the most. Faster masks brought the
 processor time down the same day, in runs taken in turns: 3.6 to 2.1% at 2 KiB/s and 7.1 to 3.7% at 8 KiB/s (medians of
 three runs of 25 seconds, too short to show the merging of the index). A quarter of the memory was what the allocator of
-GNU/Linux keeps in a heap for each thread; since 2027-01-01 the daemon starts itself once more with one heap, and 22
+GNU/Linux keeps in a heap for each thread; since 2027-01-01 the daemon starts itself once more with one heap (under
+systemd too, whose unit had set two before; that took as much), and 22
 agents of a real night take 145 MB instead of 190 to 196, with the same processor time. Most of the rest is the screens,
 up to 4.4 MB for each terminal that is drawing, and what was needed for all of them at once is not given back.
 On the disk that is 75 and 250 MB an
@@ -331,7 +332,9 @@ body   one zstd frame of entries (`event_code`); the first is a `Record`, the se
 - Excluded paths are compared without `.`, `..` and double slashes; links are not followed. They apply to session
   records line by line, by the directory each line was written in. A tool
   output in a file of its own is left out when its session worked in an excluded path, and a record whose
-  directory nobody knows is left out while any path is excluded.
+  directory nobody knows is left out while any path is excluded. Git is not asked in them, also not through a link,
+  and a report does not name them: it has their number, `excluded`, for commits can be missing from it. What a terminal showed
+  before its path was excluded stays, with the names in it, until it is forgotten.
 
 Defaults until the owner chooses: keep 400 days of text, 30 days of replay, at most 50 GB per host.
 When the limit is reached the oldest replay goes first, then the oldest text, and the journal says so.
@@ -452,7 +455,7 @@ file and files merge in the background on the host; the iPad only receives and r
 `(outcome, task, terminal, from, until, facts)`. A fact is structured data with evidence of its own; the
 first fact is the reason for the outcome.
 
-What stands beside the rows is in the same JSON object, and a client that does not know it skips it: `repositories` and `unread` (Git),
+What stands beside the rows is in the same JSON object, and a client that does not know it skips it: `repositories`, `unread` and `excluded` (Git),
 `records`, and `answered`. In the code that is `report::full`, and `report::night` is the same without it. Who takes a forgotten terminal out of a
 report takes it out of these lists too (`Beside::leave_out`).
 
@@ -462,7 +465,7 @@ report takes it out of these lists too (`Beside::leave_out`).
 | --- | --- | --- |
 | Events of the recording | exit codes, ends, a program's own status, waits, silence | always |
 | The agent's own record of its session (Claude Code, Codex) | each prompt and its turn, every command and how it ended, pull requests, questions with their answers, interruptions, limits, and all of its closing words | only with `import = true` |
-| Git | commits with id, subject and branch, which id replaced which, what is in the main branch, what is pushed, tags, what is not committed | always, unless the folder is excluded or gone or Git is missing: the report says so |
+| Git | commits with id, subject and branch, which id replaced which, what is in the main branch, what is pushed, tags, what is not committed | always, unless the folder is gone or Git is missing, which the report says with its name, or it is excluded, which it only counts |
 | The screen | the same as the record, as far as it was shown | for programs without a record, and without `import` |
 
 - **Records** are read anew when a report is made, from the files of the agents: those that were written to since `from`,

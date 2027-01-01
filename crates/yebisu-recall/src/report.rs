@@ -97,6 +97,9 @@ pub struct Beside {
     /// that a screen or a record showed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<Unread>,
+    /// How many more there are because the owner excluded them. Their names are not told.
+    #[serde(skip_serializing_if = "none")]
+    pub excluded: u32,
     /// Waits for a person that were answered, in the order of their beginning.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub answered: Vec<Answered>,
@@ -561,6 +564,7 @@ impl Beside {
     pub fn join(&mut self, other: Self) {
         self.repositories.extend(other.repositories);
         self.unread.extend(other.unread);
+        self.excluded = self.excluded.saturating_add(other.excluded);
         self.answered.extend(other.answered);
         self.records.extend(other.records);
         self.omitted_beside = self.omitted_beside.saturating_add(other.omitted_beside);

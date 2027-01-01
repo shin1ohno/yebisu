@@ -71,7 +71,8 @@ pub struct Commit {
     pub by: Option<TerminalUid>,
 }
 
-/// A folder about which Git could not be asked.
+/// A folder about which Git could not be asked. One that the owner excluded is only
+/// counted, in [`super::Beside::excluded`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unread {
     pub folder: String,
@@ -83,8 +84,6 @@ pub struct Unread {
 pub enum Why {
     /// It is not there any more.
     Gone,
-    /// The owner excluded it.
-    Excluded,
     /// There is no Git on the host.
     NoGit,
     /// Git refused, failed, or took too long.
@@ -99,6 +98,9 @@ pub struct Repositories {
     /// Folders, each with the index of its repository.
     pub places: Vec<(String, usize)>,
     pub unread: Vec<Unread>,
+    /// Folders that the owner excluded, as they were asked about. A name can be what
+    /// nobody should read, so a report has only their number.
+    pub excluded: Vec<String>,
 }
 
 /// Git writes seconds, and a command is over a little later than its commit.
@@ -202,16 +204,18 @@ pub(super) fn credit(all: &mut [Read], found: &mut Repositories) {
                     own.push(*index);
                 }
             }
-            let unread = |one: &Unread| folders.contains(&one.folder);
-            (own, found.unread.iter().any(unread))
+            let unread = found.unread.iter().map(|one| &one.folder);
+            let mut unread = unread.chain(&found.excluded);
+            (own, unread.any(|folder| folders.contains(folder)))
         })
         .collect();
     // A folder that only a command names may never have been there.
-    let is_own = |one: &Unread| {
-        all.iter()
-            .any(|read| own(&read.history).any(|own| own == one.folder))
+    let is_own = |folder: &str| {
+        let mut all = all.iter();
+        all.any(|read| own(&read.history).any(|own| own == folder))
     };
-    found.unread.retain(is_own);
+    found.unread.retain(|one| is_own(&one.folder));
+    found.excluded.retain(|folder| is_own(folder));
     let mut made: Vec<Vec<Mark>> = vec![Vec::new(); all.len()];
     for (index, repository) in found.all.iter_mut().enumerate() {
         let there = |at: &usize| places[*at].0.contains(&index);

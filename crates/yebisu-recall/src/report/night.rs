@@ -133,6 +133,7 @@ pub(super) fn night(source: &mut impl Source, from: Moment, to: Moment) -> Resul
     let mut beside = Beside {
         records,
         unread: found.unread,
+        excluded: count(found.excluded.len()),
         ..Beside::default()
     };
     let mut screens = Screens::new(source);

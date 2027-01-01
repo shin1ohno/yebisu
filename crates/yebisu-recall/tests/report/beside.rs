@@ -404,7 +404,7 @@ fn repository(commits: Vec<Commit>) -> Repositories {
             ..Repository::default()
         }],
         places: vec![(HOME.to_owned(), 0)],
-        unread: Vec::new(),
+        ..Repositories::default()
     }
 }
 
@@ -500,7 +500,7 @@ fn a_folder_without_git_is_named() {
     let git = Repositories {
         unread: vec![Unread {
             folder: HOME.to_owned(),
-            why: Why::Excluded,
+            why: Why::Gone,
         }],
         ..Repositories::default()
     };
@@ -515,8 +515,39 @@ fn a_folder_without_git_is_named() {
         &text(&report),
         &[
             "At least 1 commit: notes 1\n",
-            "* not asked about /home/night/project: you excluded it\n",
+            "* not asked about /home/night/project: the folder is gone\n",
         ],
+    );
+}
+
+/// One that the owner excluded counts the same, and has no name on the page. One that
+/// only a command names may never have been there.
+#[test]
+fn an_excluded_folder_is_only_counted() {
+    let git = Repositories {
+        excluded: [HOME, "/home/night/never"].map(str::to_owned).to_vec(),
+        ..Repositories::default()
+    };
+    let play = agent(
+        "t1",
+        "notes",
+        "Sort them",
+        "Sorted by date. Committed as 1a2b3c4.",
+    );
+    let report = with(vec![play], Vec::new(), git);
+    let text = text(&report);
+    has(
+        &text,
+        &[
+            "At least 1 commit: notes 1\n",
+            "* not asked about 1 folder that you excluded\n",
+        ],
+    );
+    has_not(&text, &[HOME, "never"]);
+    let json = serde_json::to_string(&report).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        json.contains("\"excluded\":1") && !json.contains(HOME),
+        "{json}"
     );
 }
 

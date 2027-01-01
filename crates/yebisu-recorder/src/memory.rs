@@ -5,7 +5,7 @@
 //! megabytes for a moment: with 22 agents that was a quarter of its memory (190 to
 //! 196 MB, and 145 MB with one heap, measured on 2027-01-01 with the same processor
 //! time). The settings are read before a program begins, so it starts itself once
-//! more.
+//! more. Only here are they made, for every way in which the recorder is started.
 
 /// Goes on as a program with one heap; it stays the same process. Returns when it is
 /// one already, where there is nothing to set, and when it does not work.
@@ -31,6 +31,6 @@ pub(crate) fn one_heap() {
     }
 }
 
-/// Also set by who wants it otherwise.
+/// Also set by who wants it otherwise. The service must not: then this does nothing.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 const ONE: &str = "MALLOC_ARENA_MAX";
