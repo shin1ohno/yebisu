@@ -3,12 +3,15 @@
 This is the only file that knows a build's controls. Controls are found by QA identifier in `qa.state` and touched at
 their frame; UIKit's own fields and menus are found in the accessibility tree.
 """
+import re
 import time
 
 from bench import BenchError  # First: it puts the probe's folder on the path.
 from client import ProbeError, SoftTyper
 import layouts
 
+# The first keys of the band, from the left.
+BAND = ("ctrl", "alt", "esc", "tab")
 # Surface -> the controls to touch one after the other; "hold:" keeps the finger down for a menu.
 OPEN = {
     "find": ("qa.tabs.more", "qa.menu.find"),
@@ -187,6 +190,22 @@ class Screen:
         self.touch_at(x + width * 0.8, y + 30)
 
     # The software keyboard
+
+    def band_key(self, name):
+        """A touch on a key of the band above it. The app draws the band, or UIKit does as an input accessory; that one
+        has no `qa` control, and its keys are as wide as `qa.state` says."""
+        state = self.bench.state()
+        if f"qa.keyband.{name}" in state.get("frames", {}):
+            return self.touch(f"qa.keyband.{name}")
+        bar = state.get("key_bar") or {}
+        found = re.search(r"key_width=([\d.]+) frame=Some\(\(([-\d.]+), ([-\d.]+), ([-\d.]+), ([-\d.]+)\)\)",
+                          bar.get("sample") or "")
+        if not found or name not in BAND:
+            raise BenchError(f"the key band has no {name} to touch")
+        width, x, y, _, height = map(float, found.groups())
+        self.touch_at(x + 6 + (BAND.index(name) + 0.5) * (width + 6), y + height / 2)
+        return self.bench.wait(f"{name} of the key band is latched or used",
+                               lambda state: (state.get("key_bar") or {}).get("presses", 0) > bar.get("presses", 0), 4.0)
 
     def soft_key(self, name, language):
         """A touch on a key of the software keyboard; its keys are read again whenever the source changed."""

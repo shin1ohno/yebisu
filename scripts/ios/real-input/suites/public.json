@@ -675,8 +675,8 @@
       "about": "Return comes some 480 ms after the last letter; the word is there once, and the next one starts clean.",
       "language": "ko",
       "surface": "terminal",
-      "steps": ["type:ㅎㅏㄴㄱㅡㄹ", "wait:340", "key:return", "type:ㄴㅏ"],
-      "expect": {"terminals": {"A": ["한글", {"key": "return"}, "나"]}}
+      "steps": ["type:ㅎㅏㄴㄱㅡㄹ", "wait:340", "key:return", "type:ㄴㅏ", "key:return"],
+      "expect": {"terminals": {"A": ["한글", {"key": "return"}, "나", {"key": "return"}]}}
     },
     {
       "id": "ko.find.late-return",

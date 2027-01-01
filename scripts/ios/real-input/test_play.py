@@ -164,6 +164,23 @@ class PlayTest(unittest.TestCase):
         self.assertIn(f"down {usage('g')}", self.app.sent)
 
 
+class FirstLanguageTest(unittest.TestCase):
+    def test_the_source_of_the_scenario_before_is_left(self):
+        for used, presses in ((["ja-JP"], 0), (["en-US", "ja-JP"], 1), ([None], 0)):
+            bench = mock.Mock()
+            bench.state.side_effect = [{"key_bar": {"language": language}} for language in used]
+            player = mock.Mock(languages=["ja", "en"], bench=bench)
+            with mock.patch.object(play.time, "sleep"):
+                play.Player.use_first_language(player)
+            self.assertEqual(player.keyboard.key.call_count, presses, used)
+
+    def test_a_source_that_never_comes_is_said(self):
+        player = mock.Mock(languages=["ja", "en"])
+        player.bench.state.return_value = {"key_bar": {"language": "en-US"}}
+        with mock.patch.object(play.time, "sleep"), self.assertRaises(play.BenchError):
+            play.Player.use_first_language(player)
+
+
 class TwiceTest(unittest.TestCase):
     def decide(self, *verdicts, steps=(), held=()):
         """`held`: for how long a key was down in each try, in ms."""
@@ -194,6 +211,7 @@ class TwiceTest(unittest.TestCase):
         self.assertEqual(self.decide("pass", held=(900,)), "pass")
         # Here the scenario holds the key.
         self.assertEqual(self.decide("fail", "pass", steps=["press:n"], held=(900, 900)), "unstable")
+        self.assertEqual(self.decide("fail", "pass", steps=["press:n"], held=(9000, 900)), "pass")
 
     def test_three_launches_that_fail_are_enough(self):
         def results(*at):
