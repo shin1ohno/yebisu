@@ -346,3 +346,27 @@ fn a_number_that_reached_no_host_may_be_used_up() {
     let findings = judge(&evidence).findings;
     assert!(findings.iter().any(|f| f.code == "refused_open"));
 }
+
+/// A device that was let in while the link was cut, and revoked before it stood
+/// again. The linked host never hears of it, and owes no line.
+#[test]
+fn a_device_that_was_gone_before_the_host_heard_needs_no_line() {
+    let missed = |gone: bool| {
+        let mut evidence = recorded("vouched");
+        let mut devices = evidence.devices.iter_mut();
+        let device = devices.find(|device| device.vouched_by.is_some()).unwrap();
+        let (id, there) = (device.id.clone(), device.there.unwrap());
+        if gone {
+            device.revoked = Some(Span {
+                from: there.from + 1,
+                to: there.to + 1,
+            });
+        }
+        let record = &mut evidence.linked.as_mut().unwrap().record;
+        record.retain(|line| line.event() != "device_paired" || line.text("device") != id);
+        number(record);
+        let findings = judge(&evidence).findings;
+        findings.iter().any(|f| f.text == "no device_paired line")
+    };
+    assert!(missed(false) && !missed(true));
+}

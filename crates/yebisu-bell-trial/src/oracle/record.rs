@@ -250,12 +250,16 @@ impl<'a> Book<'a> {
     }
 
     /// On a linked host: who came in after it had joined, by whose word. Those
-    /// that were there before need no line.
+    /// that were there before need no line, and one that was revoked before this host
+    /// had heard of it may never have come in.
     fn members(&mut self) {
         let evidence = self.evidence;
         for facts in &evidence.devices {
-            let is_new = facts.vouched_by.is_some();
-            let line = self.single("device_paired", "device", &facts.id, None, is_new);
+            let stayed = facts
+                .there
+                .is_some_and(|there| facts.revoked.is_none_or(|revoked| there.before(revoked)));
+            let is_due = facts.vouched_by.is_some() && stayed;
+            let line = self.single("device_paired", "device", &facts.id, None, is_due);
             let by = facts.vouched_by.as_deref().unwrap_or_default();
             if line
                 .is_some_and(|line| line.text("kind") != facts.kind.word() || line.text("by") != by)
