@@ -7,6 +7,60 @@ use yebisu_check::{
     checks::Check,
 };
 
+/// What the recorder does not write yet, by the names of patterns, facts and
+/// checks. "It never happened" would be true of each.
+const NOT_RECORDED: &[&str] = &[
+    // keep-sorted start
+    "drawn",
+    "frame",
+    "log",
+    "opened",
+    "painted_as_marked",
+    "pasteboard_read",
+    "picture",
+    "placed",
+    "scrolled",
+    "scrolls",
+    "selects",
+    // keep-sorted end
+];
+
+/// What of a claim reads something the recorder does not write.
+fn unrecorded(claim: &Claim) -> Vec<String> {
+    fn names(value: &serde_json::Value, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(parts) => {
+                for (name, part) in parts {
+                    match (name.as_str(), part.as_str()) {
+                        ("is" | "check" | "fact" | "same_as", Some(named)) => {
+                            found.push(named.to_owned());
+                        }
+                        ("fact" | "same_as", None) => {
+                            let named = part.as_object().and_then(|fact| fact.keys().next());
+                            found.extend(named.cloned());
+                        }
+                        _ => {}
+                    }
+                    names(part, found);
+                }
+            }
+            serde_json::Value::Array(parts) => parts.iter().for_each(|part| names(part, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for check in claim.only_if.iter().chain(&claim.checks) {
+        names(&serde_json::json!(check), &mut found);
+    }
+    found.retain(|name| NOT_RECORDED.contains(&name.as_str()));
+    found.sort();
+    found.dedup();
+    let named = found.into_iter();
+    named
+        .map(|name| format!("nobody records {name} yet"))
+        .collect()
+}
+
 /// The gesture `{"id":"g",...}` with these acts before it.
 fn with_acts(acts: &str) -> Vec<String> {
     let text = format!(
@@ -51,6 +105,9 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
             }
             _ => {}
         }
+    }
+    for claim in &gesture.claims {
+        found.extend(unrecorded(claim));
     }
     for check in gesture.claims.iter().flat_map(Claim::every_check) {
         if let Check::Auto { name } = check
@@ -108,4 +165,44 @@ fn an_act_the_app_cannot_do_yet_is_named() {
         with_acts(r#"{"do": "copy_image", "width": 6, "height": 4}, {"do": "open", "host": "h2"}"#),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn a_claim_about_what_nobody_records_yet_is_named() {
+    let of = |check: serde_json::Value| {
+        let claim = serde_json::json!({"items": ["m/1"], "say": "x", "source": "hand",
+            "checks": [check]});
+        let claim: Claim = serde_json::from_value(claim).unwrap_or_else(|error| panic!("{error}"));
+        unrecorded(&claim)
+    };
+    let given = serde_json::json!({"is": "rotated"});
+    for (check, says) in [
+        (
+            serde_json::json!({"check": "never", "what": {"is": "drawn", "part": "x"}, "given": given}),
+            "drawn",
+        ),
+        (
+            serde_json::json!({"check": "kept", "fact": "frame", "across": given}),
+            "frame",
+        ),
+        (
+            serde_json::json!({"check": "changed", "fact": {"drawn": "x"}, "across": given}),
+            "drawn",
+        ),
+        (
+            serde_json::json!({"check": "during", "from": given, "checks": [
+                {"check": "scrolls", "how": "caught"}]}),
+            "scrolls",
+        ),
+        (
+            serde_json::json!({"check": "never", "given": given, "what": {"is": "after",
+                "first": given, "then": {"is": "log", "code": "connecting"}}}),
+            "log",
+        ),
+    ] {
+        assert_eq!(of(check), [format!("nobody records {says} yet")]);
+    }
+    // The app's own check of that name reads the file itself.
+    let own = serde_json::json!({"check": "auto", "name": "log"});
+    assert_eq!(of(own), Vec::<String>::new());
 }
