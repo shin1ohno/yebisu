@@ -14,7 +14,8 @@ This works on Herdr 1 and Herdr 2 panes.
 | An explicit OSC 8 hyperlink whose target is `http` or `https` | Opens its target, once the person saw it: the pane draws the address itself, over as many rows as it takes, or the preview below shows it beside the pointer. Otherwise the link card (below) names it and asks |
 | A web address with a user name or password (`https://user@host/`) | Nothing; `Not opened: the address has a user name or password in it` |
 | Another scheme (`mailto:`, `ssh://`, `javascript:` ...), as text or as an OSC 8 target | Nothing; the status line says `Not opened: <scheme>: link · only http and https addresses open` |
-| A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `c.rs:12:5`, `C:\a.txt`, `\\server\share`) or a `file:` address | Nothing; `Not opened: a file path is on the host · only web addresses open` |
+| A file path (`/etc/hosts`, `~/a`, `./b`, `src/c.rs:12`, `c.rs:12:5`) or a `file:` address | The file, read only, at the line named (below); a link whose text is not the path shows the card first. Without a known folder a relative path opens nothing and says so |
+| A Windows path (`C:\a.txt`, `\\server\share`) | Nothing; `Not opened: a file path is on the host · only web addresses open` |
 | The address of another live Herdr 2 terminal of this host, as a whole word (`t1q`, `box/t7`) | The link card names the terminal and offers Go to Terminal; nothing moves before that tap |
 | An OSC 8 hyperlink with no readable target | Nothing; `Not opened: the link names no web address` |
 | Anything else | The press is an ordinary tap or click |
@@ -56,7 +57,8 @@ it`), with or without a keyboard attached. Owner decision 2026-12-01.
 | Open in Browser | Enabled only after the finger lifted and the address is proven; a fresh tap opens it once and closes the card |
 | Copy Link | Writes the whole address to the clipboard, never the label, and closes the card. Enabled after the lift, for a proven address and for a whole link yebisu does not open (`ssh://`, `mailto:`), which the person may take elsewhere |
 | Copy Path | In its place for a file path: the path as a terminal on the host finds it. A relative path goes on from the folder of the pane's foreground program, as the host last reported it; without one it is copied as shown. The `:12:3` after it is left out. A path with a control character is not copied, nor one whose end is not proven: the card names it whole and leaves the button off |
-| Go to Terminal | In place of Open in Browser for a terminal's address: the view moves there, as a tap on its AGENTS row moves it. A word is an address only while the host lists a live terminal with exactly that address; the pane's own is none, nor is one that touches the pane's right edge |
+| Show File | In place of Open in Browser for a file path: reads that file from the pane's host and shows it |
+| Go to Terminal | In place of Open in Browser for a terminal's address: the view moves there, as a tap on its AGENTS row moves it. A word is an address only while the host lists a live terminal with exactly that address; the pane's own is none, nor is one that touches the pane's right edge or ends a word that wrapped |
 | Copy/Paste… | Closes the card and opens the native edit menu where the press was, as a long press elsewhere does |
 | Cancel | Closes the card; nothing else changes |
 
@@ -154,7 +156,9 @@ name.
 
 After a cold launch or a return to the app its hosts connect on their own. A
 link then waits up to 20 s for its host, but only while the shown terminal is
-itself not connected, so a view someone can type in is never taken away late.
+itself not connected, or for the list of terminals of a connected host. Typing
+or going to another host ends the wait, so a view someone uses is never taken
+away late.
 
 The scheme is yebisu's own; the official app's `herdr://` is not claimed. A
 `yebisu://` link printed in a terminal is refused like any other scheme.
@@ -333,3 +337,20 @@ first row, as an address from its top-left cell stays refused.
 | O10 | A build with `YEBISU_MOD_FIXTURE=text`: touch and hold the link in the mod's text, lift, Open: Safari shows the card's address. A tap on the link opens nothing | | | | any | not run |
 | O11 | The same with a trackpad and hardware keyboard: Command held over the link shows its address, Command and click opens it, a two-finger tap shows the card; Command and a finger tap shows the card | | | | any | not run |
 | O6 | A Herdr 1 pane behaves as before (the daemon's `pane.link.resolve`) | | | | 1 | not run |
+
+## Files on the host (parity #958, #452, #228, #1577)
+
+A Command press on a path, or Show File on the card, opens the read-only files
+sheet at the line named (docs/host-files.md). Only that tap reads anything.
+
+- A relative path starts at the folder of the program in the pane. Without a
+  known one it is refused, as is a Windows path.
+- The line after a path is marked: `a.rs:12`, `a.rs:12:3`, `a.rs#L12`,
+  `a.rs#L12-L20`, and `#12` after a `file:` address. A Markdown file opens
+  formatted, or as its source when a line is named.
+- Only the pane's own host is read, and only when it is saved. A pane of a
+  machine that the Herdr core added (`box/t7`), or that shows such a terminal
+  (`hc attach`), is refused.
+- A shell that went on to another computer with `ssh` cannot be told apart; the
+  sheet names the host it read. A `file:` address that names another machine
+  shows the card with that name first, also on a Command press.

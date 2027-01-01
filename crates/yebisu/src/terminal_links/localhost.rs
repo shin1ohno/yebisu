@@ -4,14 +4,19 @@
 //! (docs/port-forward.md). Terminal text never starts a forward: without one
 //! the Forward port sheet opens with the port filled in, and its Forward is
 //! the user's word for it.
-use super::plain;
-use crate::{app::Smoke, forwards::State};
+use crate::{
+    app::Smoke,
+    core::other_machine,
+    forwards::State,
+    shell::herdr2_frame::session::{one_line, split_pane_identity},
+};
 use gpui::{Context, Window};
 use std::{
-    net::{Ipv4Addr, Ipv6Addr},
+    net::Ipv4Addr,
     num::NonZeroU16,
     time::{Duration, Instant},
 };
+use url::{Host, Url};
 
 /// How long an address waits for its forward to listen.
 const WAIT: Duration = Duration::from_secs(60);
@@ -35,46 +40,36 @@ struct Loopback<'a> {
     after: &'a str,
 }
 
-/// The IPv4 address a browser reads in a host of numbers, as the URL standard
-/// does: `127.1`, `0x7f000001` and `0` are addresses too.
-fn ipv4(name: &str) -> Option<Ipv4Addr> {
-    let parts = name.split('.').map(|part| {
-        let hex = part.strip_prefix("0x");
-        let octal = part.strip_prefix('0').filter(|rest| !rest.is_empty());
-        let (digits, radix) = match (hex, octal) {
-            (Some(""), _) => return Some(0),
-            (Some(hex), _) => (hex, 16),
-            (None, Some(octal)) => (octal, 8),
-            (None, None) => (part, 10),
-        };
-        let digits = Some(digits).filter(|digits| !digits.starts_with('+'))?;
-        u32::from_str_radix(digits, radix).ok()
-    });
-    let parts = parts.collect::<Option<Vec<_>>>()?;
-    let (last, before) = parts.split_last().filter(|(_, before)| before.len() < 4)?;
-    let mut address = 0;
-    for (part, shift) in before.iter().zip([24, 16, 8]) {
-        address |= u32::from(u8::try_from(*part).ok()?) << shift;
+/// Whether the machine that opens `url` finds itself there, as the URL
+/// standard reads the host: `127.1`, `0x7f000001`, `%6cocalhost` and full-width
+/// letters name it too.
+fn itself(url: &str) -> bool {
+    let own = |ip: Ipv4Addr| ip.is_loopback() || ip.is_unspecified();
+    let url = Url::parse(url).ok();
+    match url.as_ref().and_then(Url::host) {
+        Some(Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Some(Host::Ipv4(ip)) => own(ip),
+        Some(Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(own)
+        }
+        None => false,
     }
-    let room = u32::MAX >> (8 * before.len());
-    (*last <= room).then(|| Ipv4Addr::from(address | last))
 }
 
-/// Whether the machine that opens `name` finds itself there.
-fn itself(name: &str) -> bool {
-    let own = |ip: Ipv4Addr| ip.is_loopback() || ip.is_unspecified();
-    name == "localhost"
-        || name.ends_with(".localhost")
-        || ipv4(name).is_some_and(own)
-        || name.parse::<Ipv6Addr>().is_ok_and(|ip| {
-            ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(own)
-        })
+/// The machine that `url`, shown in `pane`, names as its own, when that is
+/// not the host of the connection: a Herdr 2 core also shows terminals of the
+/// machines it added.
+pub(super) fn elsewhere(url: &str, pane: Option<&str>) -> Option<String> {
+    let (_, address) = split_pane_identity(pane?);
+    let (machine, _) = other_machine(address)?;
+    loopback(url).map(|_| one_line(machine))
 }
 
 fn loopback(url: &str) -> Option<Loopback<'_>> {
-    let host = plain::host(url)?;
-    let name = host.trim_end_matches('.').to_ascii_lowercase();
-    if !itself(&name) {
+    if !itself(url) {
         return None;
     }
     let start = url.find("://")? + 3;
@@ -105,11 +100,24 @@ fn through(url: &str, local: u16) -> Option<String> {
 impl Smoke {
     /// Takes `url` when it names the pressed terminal's own machine: opens it
     /// through that host's forward, now or once it listens, or asks for one.
-    pub(super) fn open_on_host(&mut self, url: &str, cx: &mut Context<Self>) -> bool {
+    /// `machine` is that machine when only the host's core reaches it: a
+    /// forward of the host would show the port of another machine.
+    pub(super) fn open_on_host(
+        &mut self,
+        url: &str,
+        machine: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.forwards.page = None;
         let Some(Loopback { port, .. }) = loopback(url) else {
             return false;
         };
+        if let Some(machine) = machine {
+            self.link_status(format!(
+                "Not opened: port {port} is on {machine} · forward it from there"
+            ));
+            return true;
+        }
         let host = self.terminal.reconnect.target.clone();
         let state = self.forwards.get(&host, port.get()).map(|f| f.state);
         let ask = matches!(state, None | Some(State::Ended(_)));

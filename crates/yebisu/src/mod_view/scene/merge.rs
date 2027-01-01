@@ -82,6 +82,7 @@ fn is_plain(node: &SceneNode) -> bool {
         && node.size.is_none()
         && node.layout.is_none()
         && node.children.is_empty()
+        && node.loops.is_empty()
         && node.view.is_none()
         && node.look == Look::default()
         && node.style == only_colours

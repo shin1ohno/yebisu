@@ -1,25 +1,26 @@
 //! A picture node: the picture once it is here, and until then its place.
-use super::look::named;
+use super::{Painter, look::named};
 use crate::{
     mod_view::{
         SceneNode,
-        pictures::{Pictures, Shown},
+        pictures::{Playing, Shown},
     },
     shell::style::{color, radius},
 };
-use gpui::{Div, Stateful, canvas, div, prelude::*, px, rgb};
+use gpui::{Div, Stateful, Styled, div, prelude::*, px, rgb};
+use std::rc::Rc;
 
 pub(super) fn draw(
     mut element: Stateful<Div>,
     index: usize,
     node: &SceneNode,
-    pictures: &Pictures,
+    painter: &Painter,
 ) -> Stateful<Div> {
     let Some(picture) = node.look.picture.clone() else {
         return element;
     };
     let (style, asset) = (node.style, picture.asset.as_ref());
-    let shown = pictures.shown(index);
+    let shown = painter.pictures.shown(index);
     if let Some((width, height)) = asset.map(|asset| asset.size()) {
         // Without a size it is as large as its pixels, and no wider than its
         // place; with one side, the other follows.
@@ -33,12 +34,26 @@ pub(super) fn draw(
     }
     match shown {
         Shown::Picture => {
-            let pictures = pictures.clone();
-            let paint = canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| pictures.paint(index, &picture, bounds, window, cx),
-            );
-            element.child(paint.size_full())
+            let pictures = &painter.pictures;
+            let still = pictures.element(index, picture.clone(), painter.ms.unwrap_or_default());
+            let Some(motions) = painter.motions.as_ref().filter(|_| pictures.plays(index)) else {
+                return element.child(still);
+            };
+            // The motion layer draws its frames, and this place only while
+            // something lies over it.
+            let key = painter.key("picture", index);
+            let playing = Playing {
+                pictures: pictures.clone(),
+                node: index,
+                picture,
+            };
+            element.child(
+                div()
+                    .size_full()
+                    .when(motions.takes(&key), Styled::invisible)
+                    .child(still)
+                    .child(motions.slot(key, true, Rc::new(playing))),
+            )
         }
         Shown::Coming => element
             .debug_selector(move || format!("mod-picture-coming-{index}"))

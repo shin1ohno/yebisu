@@ -196,6 +196,11 @@ impl Store {
                 })
             }
             #[cfg(test)]
+            "terminal.run" if self.lock().records.refusal(params).is_some() => {
+                let (kind, message) = self.lock().records.refusal(params)?;
+                Some(Err(refusal(kind, &message)))
+            }
+            #[cfg(test)]
             "terminal.run" if self.lock().records.folder_missing(params) => {
                 Some(Err(refusal("invalid_params", "no such directory")))
             }
@@ -596,6 +601,12 @@ fn qa_fixture(name: &str) -> Option<Value> {
     let text = match name {
         "tree-three-panes" => include_str!("../../fixtures/herdr-app/tree-three-panes.json"),
         "two-spaces" => include_str!("../../fixtures/herdr-app/two-spaces.json"),
+        // herdr-app #345: `two-spaces` with a colour emoji in the first name.
+        "emoji-space" => {
+            let text = include_str!("../../fixtures/herdr-app/two-spaces.json");
+            let text = text.replacen("\"Build\"", "\"\u{1f49c} test\"", 1);
+            return serde_json::from_str(&text).ok();
+        }
         "unknown-fields" => include_str!("../../fixtures/herdr-app/unknown-fields.json"),
         "unreadable-root" => include_str!("../../fixtures/herdr-app/unreadable-root.json"),
         _ => return None,

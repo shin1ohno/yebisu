@@ -5,9 +5,12 @@ use super::super::*;
 use super::{REPORT_MOUSE, pump, start, typed};
 use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
 
-/// A click whose press activates the window, one that does not, and a tap.
-fn press(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    for first_mouse in [true, false] {
+/// A click whose press activates the window. On a pane in the `back` also one
+/// that does not, and a tap; in front those are the program's
+/// (`terminal_tap.rs`).
+fn press(cx: &mut VisualTestContext, at: Point<Pixels>, back: bool) {
+    let clicks: &[bool] = if back { &[true, false] } else { &[true] };
+    for &first_mouse in clicks {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
             position: at,
@@ -22,7 +25,8 @@ fn press(cx: &mut VisualTestContext, at: Point<Pixels>) {
             click_count: 1,
         });
     }
-    for phase in [TouchPhase::Started, TouchPhase::Ended] {
+    let touches = [TouchPhase::Started, TouchPhase::Ended];
+    for phase in touches.into_iter().filter(|_| back) {
         cx.simulate_event(TouchEvent {
             id: TouchId(1412),
             phase,
@@ -49,7 +53,7 @@ fn issue_1412_an_activating_click_sends_nothing_to_a_herdr1_program(cx: &mut Tes
     for pane in [FOCUSED, OTHER] {
         let at = over(&view, cx, pane);
         ready(&view, cx);
-        press(cx, at);
+        press(cx, at, pane == OTHER);
         assert!(terminal_has_focus(&view, cx), "{pane}: no focus");
         let input: Vec<_> = messages(&view, cx, &wire)
             .into_iter()
@@ -78,7 +82,7 @@ fn issue_1412_an_activating_click_sends_nothing_to_a_herdr2_program(cx: &mut Tes
         super::focused(this).unwrap_or_else(|| panic!("focus"))
     });
     let at = over(&view, cx, &pane);
-    press(cx, at);
+    press(cx, at, false);
     assert!(terminal_has_focus(&view, cx));
     let (_, writes) = typed(&view, cx, &wire, "after-click");
     assert_eq!(writes.len(), 1, "the click reached the program: {writes:?}");

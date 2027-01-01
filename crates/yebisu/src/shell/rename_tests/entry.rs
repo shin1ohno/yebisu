@@ -64,12 +64,15 @@ fn rename_enabled_on_another_space_row() {
         entries.iter().any(|e| e.item == close && e.enabled),
         "Close on another space's row: {entries:?}"
     );
+    // So does New tab (herdr-app #1513).
+    let new_tab = MenuItemId::Space(SpaceMenuItem::NewTab);
+    assert!(entries.iter().any(|e| e.item == new_tab && e.enabled));
     assert!(
         entries
             .iter()
             .filter(|e| {
                 let changes = MenuItemId::Space(SpaceMenuItem::Changes);
-                e.item != RENAME && e.item != close && e.item != changes
+                ![RENAME, close, new_tab, changes].contains(&e.item)
             })
             .all(|e| !e.enabled && e.reason == Some("Open this space first")),
         "the other items still need their space open"

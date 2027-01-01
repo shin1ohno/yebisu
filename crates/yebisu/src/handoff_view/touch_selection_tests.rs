@@ -428,6 +428,30 @@ fn issue_943_a_copied_selection_goes_and_typing_works_at_once(cx: &mut TestAppCo
     }
 }
 
+/// #943: the one cell a plain tap leaves highlighted is not copied, and with
+/// Clear it goes, as every selection does.
+#[gpui::test]
+fn issue_943_a_plain_tap_leaves_nothing_highlighted(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx, "touch-943-tap");
+    let at = cell(&view, cx, 1, 7);
+    for clear in [false, true] {
+        view.update(cx, |this, _| {
+            this.end_selection();
+            this.handoff.drag_select = true;
+            this.handoff.copy_on_select = true;
+            this.handoff.clear_after_copy = clear;
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+        ready(&view, cx);
+        cx.simulate_click(at, Default::default());
+        assert_eq!(clipboard(cx).as_deref(), Some("sentinel"), "{clear}");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.handoff.selection.is_none(), clear, "{clear}");
+            assert!(!this.handoff.blocks_input(), "{clear}");
+        });
+    }
+}
+
 /// #943 with an Option + drag: a block is copied and goes, whatever stands
 /// beside it in the rows it crosses.
 #[gpui::test]

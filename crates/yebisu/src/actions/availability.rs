@@ -20,7 +20,10 @@ pub(crate) enum UnavailableReason {
     MissingTab { number: u8, count: usize },
     NeedTwoTabs,
     NeedTwoPanes,
+    NoOtherTab,
+    NothingClosed,
     WrongOrientation,
+    OnePaneShown,
     AlreadyFocused,
     ForcedSidebar,
     Rename(&'static str),
@@ -44,8 +47,11 @@ impl fmt::Display for UnavailableReason {
             Self::CoreSession => "Waiting for Herdr 2 session",
             Self::MissingTab { .. } => return Err(fmt::Error),
             Self::NeedTwoTabs => "At least two tabs are required",
+            Self::NoOtherTab => "No other tab was shown",
+            Self::NothingClosed => "Nothing was closed here",
             Self::NeedTwoPanes => "At least two panes are required",
             Self::WrongOrientation => "No pane in that direction",
+            Self::OnePaneShown => crate::core::ONE_SHOWN,
             Self::AlreadyFocused => "That pane is already focused",
             Self::ForcedSidebar => crate::shell::rail::WINDOW_TOO_NARROW,
             Self::Rename(reason) => reason,
@@ -60,6 +66,20 @@ pub(super) fn request(command: Command, shown: &ClientShellSnapshot) -> Option<(
         return Some((Method::WorkspaceCreate, serde_json::json!({"focus": true})));
     }
     sheprd_commands::request(command, shown)
+}
+
+fn resizes(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        ResizeLeft | ResizeRight | ResizeUp | ResizeDown | ResizeMode
+    )
+}
+
+/// Whether the column draws one pane alone now, for want of room or Zoom.
+pub(crate) fn one_pane_shown(terminal: &TerminalView) -> bool {
+    let surface = terminal.live.surface.as_ref();
+    surface.is_some_and(|surface| surface.panes.len() == 1)
 }
 
 pub(super) fn evaluate(
@@ -80,6 +100,15 @@ pub(super) fn evaluate(
     }
     if local(command) {
         return Ok(());
+    }
+    // On any host, also while this one is not connected.
+    let [back, forward] = terminal.visits;
+    match command {
+        Command::Back if !back => return Err(R::NoOtherTab),
+        Command::Forward if !forward => return Err(R::NoOtherTab),
+        Command::Back | Command::Forward => return Ok(()),
+        Command::ReopenClosedTab if !terminal.core_mode => return Err(R::Unsupported),
+        _ => {}
     }
     if terminal.core_mode && command == Command::Workspace {
         return Err(R::Unsupported);
@@ -123,6 +152,13 @@ pub(super) fn evaluate(
             Err(R::MissingMethod)
         };
     }
+    if command == Command::NewWorktree {
+        return crate::shell::worktree::origin(terminal, None).map(|_| ());
+    }
+    if command == Command::CopyMode {
+        let shown = terminal.live.surface.is_some();
+        return shown.then_some(()).ok_or(R::MissingTarget);
+    }
     if command == Command::Find {
         return if crate::find_view::available(terminal) {
             Ok(())
@@ -132,10 +168,22 @@ pub(super) fn evaluate(
     }
     if terminal.core_mode {
         let session = core.ok_or(R::CoreSession)?;
-        if command == Command::ResizeMode {
-            return super::resize_mode_check(session);
+        if command == Command::ReopenClosedTab
+            && !crate::core::closed::any(&terminal.reconnect.target, &session.name)
+        {
+            return Err(R::NothingClosed);
         }
-        return core_action(command, session).map(|_| ());
+        if command == Command::ResizeMode {
+            super::resize_mode_check(session)?;
+        } else {
+            core_action(command, session)?;
+        }
+        // The tab has a line to move, but no room to show it (#1593).
+        return if resizes(command) && one_pane_shown(terminal) {
+            Err(R::OnePaneShown)
+        } else {
+            Ok(())
+        };
     }
     if terminal.navigating.is_some() {
         return Err(R::Pending);
@@ -158,6 +206,12 @@ pub(super) fn evaluate(
         if usize::from(number) > count {
             return Err(R::MissingTab { number, count });
         }
+    }
+    if request.is_none()
+        && shown.focused_tab_id.is_some()
+        && matches!(command, Command::MoveTabPrevious | Command::MoveTabNext)
+    {
+        return Err(R::NeedTwoTabs);
     }
     let (method, _) = request.ok_or(R::MissingTarget)?;
     if terminal

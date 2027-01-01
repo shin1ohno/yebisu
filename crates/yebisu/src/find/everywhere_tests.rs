@@ -1,5 +1,5 @@
 //! Issue 1633: Find in every open terminal.
-use super::Everywhere;
+use super::{Everywhere, HIDDEN, Outcome};
 use crate::{
     app::Smoke,
     core_mock::Host,
@@ -67,6 +67,22 @@ fn issue_1633_a_match_in_another_terminal_is_listed_and_opened(cx: &mut TestAppC
     assert!(view.read_with(cx, |this, _| list(this).is_none()));
     let typed = wire.try_iter().map(|(_, bytes)| bytes).collect::<Vec<_>>();
     assert!(typed.is_empty(), "a terminal got {typed:?}");
+}
+
+/// Settings › Display, Terminal text: Hidden. The list says how many there
+/// are, not what a terminal shows.
+#[gpui::test]
+fn a_match_in_hidden_text_is_only_counted(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let found = Outcome::Found {
+        total: 3,
+        line: "token=secret".into(),
+    };
+    view.update(cx, |this, _| {
+        assert_eq!(this.shown_match(&found), (3, "token=secret".into()));
+        this.terminal_look.text_hidden = true;
+        assert_eq!(this.shown_match(&found), (3, HIDDEN.into()));
+    });
 }
 
 #[gpui::test]
@@ -177,6 +193,17 @@ fn issue_1633_typing_or_moving_on_ends_the_waiting_search(cx: &mut TestAppContex
         jump(this);
         this.core_command(crate::core::Command::FocusAddress("t1".into()));
         assert!(this.find_jump.is_none(), "moved on");
+        // The same address on another host is another terminal.
+        jump(this);
+        if let Some(jump) = this.find_jump.as_mut() {
+            jump.host = "other".into();
+        }
+    });
+    view.update(cx, |_, cx| cx.notify());
+    settle(&view, cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.find_jump.is_none(), "another host");
+        assert!(this.find.is_none(), "searched on another host");
     });
 }
 

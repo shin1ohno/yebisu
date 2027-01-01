@@ -108,8 +108,10 @@ fn issue_976_the_current_space_stays_in_view(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let inside = |cx: &mut VisualTestContext, id: &'static str| {
-        let (row, list) = (bounds(cx, id), bounds(cx, "shell-sidebar-list"));
-        row.top() >= list.top() && row.bottom() <= list.bottom()
+        let list = bounds(cx, "shell-sidebar-list");
+        // A row out of sight is not built (issue 1240).
+        cx.debug_bounds(id)
+            .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
     };
     let last = "sidebar-space-A-w16";
     focus(&view, cx, 1);

@@ -196,6 +196,38 @@ fn issue_227_a_git_outside_the_ssh_path_still_names_the_space() -> std::io::Resu
     Ok(())
 }
 
+/// herdr-app #208: a folder with a curly apostrophe keeps its name, and a
+/// home reached through a link is still the home. The host's script runs.
+#[cfg(unix)]
+#[test]
+fn issue_208_linked_homes_and_curly_apostrophes_are_named() {
+    let root = std::env::temp_dir().join(format!("yebisu-names-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let notes = "Shin\u{2019}s notes";
+    std::fs::create_dir_all(root.join("real/u").join(notes)).unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink("real", root.join("link")).unwrap_or_else(|e| panic!("{e}"));
+    let path = |at: &str| root.join(at).to_string_lossy().into_owned();
+    let folders = [
+        path("link/u"),
+        path("real/u"),
+        path(&format!("link/u/{notes}")),
+        path("gone/deep"),
+    ];
+    let output = std::process::Command::new("sh")
+        .args(["-c", &command(&folders)])
+        .env("HOME", root.join("link/u"))
+        // The checkout this test may run in is no part of it.
+        .env("GIT_CEILING_DIRECTORIES", std::env::temp_dir())
+        .output()
+        .unwrap_or_else(|e| panic!("sh: {e}"));
+    let _ = std::fs::remove_dir_all(&root);
+    let names = parse(&output.stdout);
+    let named = folders
+        .each_ref()
+        .map(|folder| names.get(folder).map(String::as_str));
+    assert_eq!(named, [Some("~"), Some("~"), Some(notes), Some("deep")]);
+}
+
 /// #130: spaces and parentheses in a folder's name, for a plain folder and
 /// for a checkout below one, with the host's own sh, python3 and git.
 #[cfg(unix)]

@@ -150,6 +150,12 @@ impl ModWindows {
         }
     }
 
+    pub(in crate::shell) fn end_unfinished_selections(&mut self) {
+        for open in &mut self.open {
+            open.state.end_unfinished_selection();
+        }
+    }
+
     pub(in crate::shell) fn any(&self) -> bool {
         !self.open.is_empty()
     }
@@ -325,13 +331,15 @@ impl Smoke {
         let safe = self.mod_window_area(window);
         let windows = &mut self.shell.mod_windows;
         let front_layers = self.front_layers.clone();
+        let motions = self.motions.clone();
         let mut drawn = Vec::with_capacity(windows.open.len());
         for open in &mut windows.open {
             let place = windows.places.get(&open.key).copied().unwrap_or_default();
             let rect = place.drawn(&open.window, safe);
             open.state.faded = faded || open.refused;
             open.state.copy_on_select = copies;
-            drawn.push(draw(open, rect, front_layers.clone(), cx));
+            let over = (front_layers.clone(), &motions);
+            drawn.push(draw(open, rect, over, cx));
         }
         if windows.drag.is_some() {
             drawn.push(follow_pointer(cx));
@@ -386,7 +394,7 @@ impl Smoke {
 fn draw(
     open: &mut Open,
     rect: Rect,
-    front_layers: crate::front_layer::FrontLayers,
+    (front_layers, motions): (crate::front_layer::FrontLayers, &crate::motion::Motions),
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let focus = open.state.focus_handle(cx);
@@ -396,6 +404,11 @@ fn draw(
         let _ = weak.update(cx, |this, cx| this.mod_window_hit(&key, hit, window, cx));
     });
     let bar = title_bar(open, rect, cx);
+    // Within its line, below the bar.
+    let inside = mod_view::Region {
+        width: rect.width - 2. * metric::LINE,
+        height: rect.height - 2. * metric::LINE - metric::TOUCH,
+    };
     let corner = open.window.resizable;
     let corner = corner.then(|| resize_corner(open, rect, cx));
     let frame = div()
@@ -420,12 +433,13 @@ fn draw(
     let surface = ModSurface::Window(open.key.0.clone(), open.key.1.clone());
     region(frame, surface, front_layers, cx)
         .child(bar)
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(mod_view::slot(&open.state, &focus, route)),
-        )
+        .child(div().flex_1().min_h_0().child(mod_view::slot(
+            &open.state,
+            inside,
+            motions,
+            &focus,
+            route,
+        )))
         .children(corner)
         .into_any_element()
 }

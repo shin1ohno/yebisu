@@ -29,6 +29,24 @@ struct Asked {
     /// and one dialed or left since is not dialed again.
     generation: u64,
     probe: Probe,
+    /// The bytes it had received at the last read, and for how long no more
+    /// have come.
+    heard: u64,
+    silent: Duration,
+}
+
+impl Asked {
+    /// One [`TICK`] later: whether the link has been silent too long.
+    fn expired(&mut self) -> bool {
+        let heard = self.probe.heard();
+        self.silent = if heard == self.heard {
+            self.silent + TICK
+        } else {
+            Duration::ZERO
+        };
+        self.heard = heard;
+        self.silent >= DEADLINE
+    }
 }
 
 /// The requests of the latest return.
@@ -72,7 +90,9 @@ fn ask(view: &mut TerminalView) -> Option<Asked> {
     };
     Some(Asked {
         generation: view.link.generation,
+        heard: probe.heard(),
         probe,
+        silent: Duration::ZERO,
     })
 }
 
@@ -126,8 +146,8 @@ impl Smoke {
         }
     }
 
-    /// Reads the answers of `asked` until each answered, failed or ran out
-    /// of time; replaces the reads of an earlier return.
+    /// Reads the answers of `asked` until each answered, failed or stayed
+    /// silent for [`DEADLINE`]; replaces the reads of an earlier return.
     fn await_answers(&mut self, asked: Vec<Asked>, cx: &mut Context<Self>) {
         let liveness = &mut self.grace.liveness;
         liveness.round = liveness.round.wrapping_add(1);
@@ -137,13 +157,10 @@ impl Smoke {
         }
         let round = liveness.round;
         cx.spawn(async move |weak, cx| {
-            let mut waited = Duration::ZERO;
             loop {
                 cx.background_executor().timer(TICK).await;
-                waited += TICK;
-                let expired = waited >= DEADLINE;
                 let done = weak
-                    .update(cx, |this, cx| this.read_answers(round, expired, cx))
+                    .update(cx, |this, cx| this.read_answers(round, cx))
                     .unwrap_or(true);
                 if done {
                     break;
@@ -153,9 +170,9 @@ impl Smoke {
         .detach();
     }
 
-    /// Dials again each asked link that failed, and once `expired` each
-    /// that has not answered. Whether nothing is left to read.
-    fn read_answers(&mut self, round: u64, expired: bool, cx: &mut Context<Self>) -> bool {
+    /// Dials again each asked link that failed, and each that has neither
+    /// answered nor sent anything for [`DEADLINE`]. Whether nothing is left to read.
+    fn read_answers(&mut self, round: u64, cx: &mut Context<Self>) -> bool {
         if self.grace.liveness.round != round {
             return true;
         }
@@ -163,13 +180,13 @@ impl Smoke {
         self.grace
             .liveness
             .asked
-            .retain(|asked| match asked.probe.answer() {
+            .retain_mut(|asked| match asked.probe.answer() {
                 Some(true) => false,
                 Some(false) => {
                     unanswered.push(asked.generation);
                     false
                 }
-                None if expired => {
+                None if asked.expired() => {
                     unanswered.push(asked.generation);
                     false
                 }

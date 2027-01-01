@@ -128,14 +128,15 @@ extension SmokeQA {
     }
 
     /// Holds `name`, whose card must be refused: Open opens nothing, yebisu stays in front.
-    private func touchRefuses(_ app: XCUIApplication, _ qa: QAAx, _ name: String, _ n: Int, _ reason: String) throws {
+    private func touchRefuses(_ app: XCUIApplication, _ qa: QAAx, _ name: String, _ n: Int, _ reason: String,
+                              open: String? = QAIds.urlCardOpen) throws {
         marker(app, "qs\(n)q")
         let shown = try holdLink(app, qa, name)
         XCTAssertEqual(cardPhase(shown), "Refused", "\(name)")
         let said = card(shown)["refused"] as? String ?? ""
         XCTAssertTrue(said.hasPrefix(reason), "\(name): '\(said)'")
         save("url-touch-\(name)-refused")
-        try tapCard(qa, QAIds.urlCardOpen)
+        if let open { try tapCard(qa, open) }
         sleep(2)
         let after = try XCTUnwrap(qa.read())
         XCTAssertEqual(after.count("url_open"), shown.count("url_open"), "\(name): a refused card opened")
@@ -166,7 +167,8 @@ extension SmokeQA {
         try touchOpens(app, qa, "osc8", 2) { $0 == "https://example.com/l66/osc8" }
         try touchOpens(app, qa, "wrapped", 3) { $0 == "https://example.com/l66/wrapped/0123456789abcdef" }
         try touchRefuses(app, qa, "mailto", 4, "Not opened: mailto: link")
-        try touchRefuses(app, qa, "path", 5, "Not opened: a file path")
+        // Its button is Show File, which reads the file (parity #958).
+        try touchRefuses(app, qa, "path", 5, "Not opened: a file path", open: nil)
     }
 
     func testUrlTouchHerdr2() throws {

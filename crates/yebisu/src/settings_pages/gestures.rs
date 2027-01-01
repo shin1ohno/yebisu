@@ -38,6 +38,18 @@ pub(crate) const GESTURES: &[Gesture] = &[
     row(TERMINAL, "Swipe up or down", "Scrolls", "terminal_wheel.rs"),
     row(
         TERMINAL,
+        "Touch and hold the scroll bar, then drag",
+        "Moves through the history",
+        "terminal_wheel/scrollbar.rs",
+    ),
+    row(
+        TERMINAL,
+        "Tap a button that a program draws",
+        "Presses it",
+        "terminal_tap.rs",
+    ),
+    row(
+        TERMINAL,
         "Touch and hold",
         "Opens the edit menu",
         "edit_menu_gestures.rs",
@@ -84,6 +96,12 @@ pub(crate) const GESTURES: &[Gesture] = &[
         "Drag a divider in Resize Panes",
         "Resizes the panes beside it",
         "shell/pane_controls.rs",
+    ),
+    row(
+        PANES,
+        "Drag a pane by the top edge of its frame",
+        "Moves the pane beside another one",
+        "shell/pane_grip.rs",
     ),
     row(
         MODS,

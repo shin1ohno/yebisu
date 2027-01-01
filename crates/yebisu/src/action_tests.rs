@@ -99,6 +99,46 @@ fn shortcuts_leave_terminal_prefix_extra_modifiers_and_composition_alone() {
     t.open = false;
     assert_eq!(shortcut(&t, &state, &key), None);
 }
+/// The pinned catalog's keys: New Worktree is ⌘N and New Space ⇧⌘N. The
+/// keys a terminal program reads stay its own, and so do these chords once
+/// the terminal comes first. With Command as Control a program had ⌘[ as
+/// Escape, ⌘], ⌘N and ⇧⌘T before the app did, and it keeps them.
+#[test]
+fn new_worktree_back_forward_and_reopen_take_no_terminal_key() {
+    let mut t = terminal();
+    let mut state = Actions::default();
+    let read = |t: &TerminalView, state: &Actions, chord: &'static str| {
+        let key = Keystroke::parse(chord).unwrap_or_else(|e| panic!("{chord}: {e}"));
+        shortcut_candidate(t, state, &key)
+    };
+    let app = |t: &TerminalView, state: &Actions, chord| {
+        shortcut_candidate(t, state, &uikit_event(chord))
+    };
+    let chords = [
+        ("cmd-n", Command::NewWorktree),
+        ("cmd-shift-n", Command::Workspace),
+        ("cmd-[", Command::Back),
+        ("cmd-]", Command::Forward),
+        ("cmd-shift-t", Command::ReopenClosedTab),
+        ("cmd-alt-[", Command::PreviousPane),
+        ("cmd-alt-]", Command::NextPane),
+    ];
+    for control in [false, true] {
+        t.input.options.command_control = control;
+        for (chord, command) in chords {
+            let had = ["cmd-n", "cmd-[", "cmd-]", "cmd-shift-t"].contains(&chord);
+            let expected = (!control || !had).then_some(command);
+            assert_eq!(app(&t, &state, chord), expected, "{chord}");
+        }
+        for chord in ["ctrl-n", "ctrl-[", "ctrl-]", "escape", "alt-["] {
+            assert_eq!(read(&t, &state, chord), None, "{chord}");
+        }
+    }
+    state.terminal_priority = true;
+    for (chord, _) in chords {
+        assert_eq!(app(&t, &state, chord), None, "{chord}");
+    }
+}
 fn ready(view: &gpui::Entity<Smoke>, cx: &mut TestAppContext) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {

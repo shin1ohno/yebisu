@@ -6,6 +6,7 @@
 //! bar). L0 `layout::compute` decides every size; the frame only places the
 //! slots in that order. The legacy toolbar and bands stay inside the
 //! terminal body until L2b retires them (plan v2 5.1 rule 1).
+use super::list_window::ListView;
 use super::{ChromeState, HerdrKind, fit, key_band, rail::SidebarMode, style::color};
 use crate::{
     app::Smoke,
@@ -466,6 +467,7 @@ impl Smoke {
         let dock = self.render_mod_dock(layout.m2, cx);
         let inbox = self.render_inbox_drawer(&layout, window, cx);
         let mod_windows = self.render_mod_windows(window, cx);
+        let drawer = self.render_sidebar_drawer(&layout, window, cx);
         div()
             .id("shell-frame")
             .size_full()
@@ -483,6 +485,7 @@ impl Smoke {
                 frame.child(key_band::render_pager_band(band.height, pager))
             })
             .children(mod_windows)
+            .children(drawer)
             .into_any_element()
     }
 
@@ -505,7 +508,7 @@ impl Smoke {
     }
 
     /// The sidebar column, or `None` when it draws nothing.
-    fn render_sidebar_column(
+    pub(in crate::shell) fn render_sidebar_column(
         &mut self,
         layout: &Layout,
         cx: &mut Context<Self>,
@@ -526,7 +529,8 @@ impl Smoke {
             .indicators
             .sidebar
             .share(&self.shell.rename.sidebar_scroll);
-        let list = self.render_sidebar_list(cx);
+        let list = ListView::new(&self.shell.rename.sidebar_scroll, layout.sidebar.height);
+        let list = self.render_sidebar_list(list, cx);
         Some(
             div()
                 .id("shell-sidebar")

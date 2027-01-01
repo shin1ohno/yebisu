@@ -8,7 +8,10 @@
 //! wide character in one column: writing one panics, and shrinking a screen
 //! that has one never ends and takes all memory. Here the size comes from a
 //! list the caller has anyway, and the emulator keeps two columns at least.
-use super::pictures::{self, PictureTerminal};
+use super::{
+    pictures::{self, PictureTerminal},
+    replay::Replay,
+};
 use crate::settings::pictures::Switch;
 use sheprd_backend::{
     Backend as _, ClientMouseKind, ClientPaneInputEvent, Exit, KeyReporting, Role, ScrollPosition,
@@ -44,6 +47,8 @@ pub(in crate::core) struct Observer {
     /// `size`: a host that keeps listing another one is not asked again.
     asked: Option<Size>,
     emulator: Emulator,
+    /// Leaves out what the attach brings of its own.
+    replay: Replay,
     ended: Option<End>,
     /// Since when nothing was painted. Until the first bytes the emulator is
     /// blank, which is no screen.
@@ -100,6 +105,7 @@ impl Observer {
             size,
             asked: None,
             emulator: emulator(size),
+            replay: Replay::new(size),
             ended: None,
             unpainted: Some(Instant::now()),
             sync: None,
@@ -130,6 +136,7 @@ impl Observer {
         self.attachment = attachment;
         self.size = size;
         self.emulator = emulator(size);
+        self.replay = Replay::new(size);
         self.unpainted = Some(Instant::now());
         self.sync = None;
         (self.keys, self.reporting, self.scroll) = (None, None, None);
@@ -241,7 +248,12 @@ impl Terminal for Observer {
             }
             self.unpainted = None;
         }
-        self.emulator.feed(&chunk.bytes);
+        let shown = if chunk.bytes.is_empty() {
+            self.replay.rest()
+        } else {
+            self.replay.next(&chunk.bytes)
+        };
+        self.emulator.feed(&shown);
         self.release_stale_sync();
         let mut updates = self.updates();
         match &chunk.end {

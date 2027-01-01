@@ -170,6 +170,7 @@ fn doc_space(tabs: usize, busy: &[&str]) -> DocSpace {
         id: "sp1".into(),
         name: "Build".into(),
         auto_name: false,
+        unconfirmed: false,
         folder: "/src".into(),
         tabs: (0..tabs)
             .map(|i| TabInfo {
@@ -183,6 +184,7 @@ fn doc_space(tabs: usize, busy: &[&str]) -> DocSpace {
                 tree: None,
                 zoomed: false,
                 protected: false,
+                blocks: Default::default(),
             })
             .collect(),
         busy: busy.iter().map(|t| (*t).to_owned()).collect(),
@@ -488,5 +490,37 @@ fn f25_the_setting_and_ended_terminals_skip_a_spaces_question(cx: &mut gpui::Tes
             assert!(!this.close_question_open(), "ended {ended}");
         });
         assert_eq!(closes(&view, cx, &wire).len(), 2, "ended {ended}");
+    }
+}
+
+/// herdr-app #1513, on Herdr 1: New tab on another space's row creates it
+/// there and asks for no focus; on the open space's row it is New tab.
+#[gpui::test]
+fn issue_1513_herdr1_new_tab_in_another_space_takes_no_focus(cx: &mut gpui::TestAppContext) {
+    let (view, receipts, cx) = terminal(cx);
+    let host = host(&view, cx);
+    let new_tab = MenuItemId::Space(SpaceMenuItem::NewTab);
+    requests(&view, &receipts, cx, "tab.create");
+    for (space, wanted) in [
+        (
+            "w1",
+            serde_json::json!({"workspace_id": "w1", "focus": true}),
+        ),
+        (
+            "w2",
+            serde_json::json!({"workspace_id": "w2", "focus": false}),
+        ),
+    ] {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                this.sidebar_long_press(space_row(&host, space), point(px(40.), px(200.)));
+                this.pick_long_press(new_tab, window, cx)
+                    .unwrap_or_else(|e| panic!("{space}: {e}"));
+            })
+        });
+        let sent = requests(&view, &receipts, cx, "tab.create");
+        assert_eq!(sent.len(), 1, "{space}");
+        assert_eq!(sent[0]["workspace_id"], wanted["workspace_id"]);
+        assert_eq!(sent[0]["focus"], wanted["focus"], "{space}: {}", sent[0]);
     }
 }

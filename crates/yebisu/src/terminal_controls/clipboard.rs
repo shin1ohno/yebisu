@@ -2,8 +2,9 @@
 //! and a paste made while the terminal waits for a frame of its new size.
 use crate::{
     app::Smoke,
+    clipboard_file,
     handoff::Payload,
-    handoff_clipboard,
+    handoff_clipboard::{self, IMAGES},
     paste_notice::NO_INPUT,
     shell::herdr2_frame::core_status_to_sidebar,
     terminal::InputTarget,
@@ -11,14 +12,10 @@ use crate::{
 };
 use gpui::{App, Context, Keystroke};
 
-const TEXT: &[&str] = &["public.utf8-plain-text"];
-/// The image types `handoff_clipboard::read` takes.
-const IMAGES: &[&str] = &[
-    "public.png",
-    "public.jpeg",
-    "com.compuserve.gif",
-    "org.webmproject.webp",
-];
+const TEXT: &[&str] = &[handoff_clipboard::TEXT];
+/// What the compose sheet says about a copied file.
+pub(crate) const NO_FILES: &str =
+    "A message takes text and pictures. Paste files into the terminal";
 const IMAGE_ENDINGS: &[&str] = &[
     ".avif", ".bmp", ".gif", ".heic", ".heif", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp",
 ];
@@ -28,8 +25,16 @@ const QUEUED_TEXT_LIMIT: usize = 64 * 1024;
 
 /// Whether the clipboard has one of `kinds`. It asks for the types only, so
 /// iPadOS shows no question about pasting from another app.
+fn holds(kinds: &[&str], cx: &App) -> bool {
+    #[cfg(test)]
+    if let Some(found) = handoff_clipboard::board::holds(kinds) {
+        return found;
+    }
+    holds_there(kinds, cx)
+}
+
 #[cfg(target_os = "ios")]
-fn holds(kinds: &[&str], _: &App) -> bool {
+fn holds_there(kinds: &[&str], _: &App) -> bool {
     use objc2_foundation::{NSArray, NSString};
     use objc2_ui_kit::UIPasteboard;
     let board = UIPasteboard::generalPasteboard();
@@ -39,7 +44,7 @@ fn holds(kinds: &[&str], _: &App) -> bool {
     })
 }
 #[cfg(not(target_os = "ios"))]
-fn holds(kinds: &[&str], cx: &App) -> bool {
+fn holds_there(kinds: &[&str], cx: &App) -> bool {
     let images = kinds == IMAGES;
     cx.read_from_clipboard().is_some_and(|item| {
         item.entries.iter().any(|entry| match entry {
@@ -73,7 +78,13 @@ fn names_an_image(text: &str) -> bool {
 /// The clipboard for a paste. Text comes first, but not when it only names
 /// the image beside it. `image_only` (Paste image) ignores text while there
 /// is an image, and takes the text when that is all there is (#1285).
+///
+/// This is for a message, which takes no other file than a picture, and for a
+/// terminal when `clipboard_file` found none. The files are not touched here.
 pub(crate) fn read(image_only: bool, cx: &mut App) -> crate::Result<Payload> {
+    if !holds(TEXT, cx) && !holds(IMAGES, cx) && clipboard_file::held(cx) {
+        return Err(crate::Error::Ssh(NO_FILES.into()));
+    }
     if image_only {
         let text_only = !holds(IMAGES, cx) && holds(TEXT, cx);
         return handoff_clipboard::read(!text_only, cx);
@@ -152,7 +163,7 @@ impl Smoke {
         if self.terminal.input.held_until_tap().is_some()
             || !self.terminal.input.composition.text.is_empty()
             || !self.types_into_agent()
-            || !(holds(TEXT, cx) || holds(IMAGES, cx))
+            || !(holds(TEXT, cx) || holds(IMAGES, cx) || clipboard_file::held(cx))
         {
             return false;
         }
@@ -175,6 +186,7 @@ impl Smoke {
             || self.new_space_open()
             || !holds(TEXT, cx)
             || (image_only && holds(IMAGES, cx))
+            || clipboard_file::held(cx)
         {
             return false;
         }

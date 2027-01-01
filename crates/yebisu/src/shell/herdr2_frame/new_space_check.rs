@@ -1,15 +1,22 @@
 //! New space asks a picked host which Herdr versions it has. A check that
 //! could not reach the host is a failure with its reason, never "no Herdr"
 //! (issue 186), and what the last check found is shown at once while the
-//! next one runs (issue 250).
+//! next one runs (issue 250). A check starts programs on the host, so what one
+//! found is not asked again for [`KEPT`] (issue 292).
 use super::super::HerdrKind;
 use crate::hosts::key_refused;
 use gpui::{Context, Task};
 use sheprd_client::ssh::HostProbe;
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 /// The Herdr versions a host has, or why they could not be read.
 pub(super) type Checked = Result<Vec<HerdrKind>, String>;
+
+/// How long a host's answer is used without asking again.
+pub(super) const KEPT: Duration = Duration::from_secs(60);
 
 /// Longest reason shown; the text can come from the SSH library.
 const REASON_LIMIT: usize = 200;
@@ -71,19 +78,26 @@ fn shown(reason: &str) -> String {
 
 /// What the last finished check of each host found, while the app runs.
 #[derive(Debug, Default)]
-pub(crate) struct KnownKinds(BTreeMap<String, Vec<HerdrKind>>);
+pub(crate) struct KnownKinds(BTreeMap<String, (Instant, Vec<HerdrKind>)>);
 
 impl KnownKinds {
-    pub(super) fn record(&mut self, host: &str, kinds: &[HerdrKind]) {
+    pub(super) fn record(&mut self, host: &str, kinds: &[HerdrKind], now: Instant) {
         if kinds.is_empty() {
             self.0.remove(host);
         } else {
-            self.0.insert(host.to_owned(), kinds.to_vec());
+            self.0.insert(host.to_owned(), (now, kinds.to_vec()));
         }
     }
 
     pub(super) fn of(&self, host: &str) -> &[HerdrKind] {
-        self.0.get(host).map_or(&[], Vec::as_slice)
+        self.0.get(host).map_or(&[], |(_, kinds)| kinds)
+    }
+
+    /// Whether `host` answered lately enough not to be asked again.
+    pub(super) fn fresh(&self, host: &str, now: Instant) -> bool {
+        self.0
+            .get(host)
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) < KEPT)
     }
 
     pub(crate) fn forget(&mut self, host: &str) {

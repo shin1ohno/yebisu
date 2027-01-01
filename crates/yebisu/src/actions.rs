@@ -2,6 +2,7 @@
 //! Keyless native menus and Settings labels also derive from this catalog.
 pub(crate) mod availability;
 pub(crate) mod herdr_keys;
+pub(crate) mod moves;
 pub(crate) mod presentation;
 
 use crate::{
@@ -33,6 +34,9 @@ pub(crate) struct Actions {
     /// Why the last key binding's command did not run. Kept apart from the
     /// live status, which each live update replaces (L57).
     pub key_status: Option<KeyStatus>,
+    /// The publication (connection, epoch) drawn when a change of the
+    /// Herdr 2 panes was sent (`moves.rs`).
+    pub panes_changing: Option<(u64, u64)>,
 }
 
 /// A key binding's failure reason, for the terminal it happened on: another
@@ -74,6 +78,7 @@ impl Default for Actions {
             host_keys: herdr_keys::HostKeys::default(),
             key_style: herdr_keys::Style::default(),
             key_status: None,
+            panes_changing: None,
         }
     }
 }
@@ -123,9 +128,12 @@ pub(crate) fn supported(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Find | Tab
+        Find | CopyMode
+            | Tab
             // New space (plan v2 7.6): a Herdr 1 workspace, from the footer.
             | Workspace
+            // Of the open space (`shell/worktree.rs`).
+            | NewWorktree
             | SplitRight
             | SplitDown
             | NextTab
@@ -146,6 +154,12 @@ pub(crate) fn supported(command: Command) -> bool {
             | ResizeDown
             | ResizeMode
             | CloseTab
+            | ReopenClosedTab
+            | MoveTabPrevious
+            | MoveTabNext
+            // Through the tabs shown before (`shell/tab_history.rs`).
+            | Back
+            | Forward
             | TabNumber(1..=9)
             | ToggleSidebar
             | Palette
@@ -180,6 +194,17 @@ pub(crate) fn catalog_context_available(terminal: &TerminalView) -> bool {
             .is_none_or(|s| s.popup.is_none())
         && terminal.input.composition.text.is_empty()
 }
+/// The keys of `info`. With Settings › Command key: Ctrl a program gets ⌘[ as
+/// Escape, ⌘N as Control-N and so on: the commands added later take none of
+/// the keys it had.
+fn default_shortcuts(terminal: &TerminalView, info: &CommandInfo) -> &'static [&'static str] {
+    use Command::*;
+    let later = matches!(info.command, Back | Forward | NewWorktree | ReopenClosedTab);
+    if later && terminal.input.options.command_control {
+        return &[];
+    }
+    info.default_shortcuts()
+}
 pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
     let core = current_core_session(terminal);
     sheprd_commands::COMMANDS
@@ -194,7 +219,7 @@ pub(crate) fn catalog(terminal: &TerminalView) -> Vec<Action> {
             Action {
                 info,
                 label,
-                shortcuts: info.default_shortcuts(),
+                shortcuts: default_shortcuts(terminal, info),
                 available,
                 reason,
                 unavailable_reason,
@@ -255,8 +280,15 @@ fn core_recognizes(command: Command) -> bool {
     use Command::*;
     matches!(
         command,
-        Find | Tab
+        Find | CopyMode
+            | Tab
             | CloseTab
+            | NewWorktree
+            | ReopenClosedTab
+            | MoveTabPrevious
+            | MoveTabNext
+            | Back
+            | Forward
             | SplitRight
             | SplitDown
             | TabNumber(1..=9)
@@ -341,6 +373,14 @@ fn core_action(
             };
             select(index)
         }
+        MoveTabPrevious | MoveTabNext => {
+            if session.tabs.len() < 2 {
+                return Err(R::NeedTwoTabs);
+            }
+            let tab = current.ok_or(R::MissingTarget)?;
+            Ok(CoreCommand::MoveTab(tab.id.clone(), command == MoveTabNext))
+        }
+        ReopenClosedTab => Ok(CoreCommand::Reopen),
         NextPane | PreviousPane | FocusLeft | FocusRight | FocusUp | FocusDown => {
             focus_action(command, current.ok_or(R::MissingTarget)?)
         }
@@ -562,8 +602,16 @@ impl Smoke {
         if matches!(command, Command::CloseTab | Command::ClosePane) {
             self.note_close();
         }
-        self.handoff.cancel();
+        // Copy mode types nothing, so a message on its way goes on.
+        if command != Command::CopyMode {
+            self.handoff.cancel();
+        }
         self.handoff.selection = None;
+        if let Some(step) = moves::step(command)
+            && moves::follows_pane_change(&self.terminal, &self.actions, command)
+        {
+            return self.try_core_command(CoreCommand::FocusPane(step));
+        }
         if !catalog(&self.terminal)
             .iter()
             .any(|a| a.info.command == command && a.available)
@@ -586,7 +634,12 @@ impl Smoke {
             }
             command if rename(command) => return self.run_rename_command(command),
             // `run_command` runs these.
-            Command::IncreaseFontSize | Command::DecreaseFontSize | Command::ResetFontSize => {
+            Command::IncreaseFontSize
+            | Command::DecreaseFontSize
+            | Command::ResetFontSize
+            | Command::NewWorktree
+            | Command::Back
+            | Command::Forward => {
                 return Err(crate::Error::PaletteUiContext);
             }
             // Asks first (`close_ask.rs`); the answer sends it.
@@ -594,6 +647,10 @@ impl Smoke {
                 if let Some(asked) = self.ask_close_command(command) {
                     return asked;
                 }
+            }
+            Command::CopyMode => {
+                self.start_copy_mode();
+                return Ok(());
             }
             Command::ResizeMode if self.terminal.core_mode => {
                 self.toggle_resize_mode();
@@ -614,7 +671,10 @@ impl Smoke {
                 }
                 // Close Pane asks first; the confirmation sends it.
                 CoreCommand::ClosePane(pane) => self.ask_close_pane(pane),
-                _ => self.try_core_command(action)?,
+                _ => {
+                    let step = moves::step(command).map(CoreCommand::FocusPane);
+                    self.try_core_command(step.unwrap_or(action))?;
+                }
             }
             return Ok(());
         }

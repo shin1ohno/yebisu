@@ -1,14 +1,18 @@
-//! The offer in the … menu, and what a tap on it types (issue 288).
+//! The offer in the … menu, and what a tap on it types (issues 288 and 1568).
 use crate::{
     app::Smoke,
-    core::resume::{Agent, Place},
+    core::resume::{Agent, Offer, Place},
     core_mock::{Host, paste::Probe},
     shell::{
-        HerdrKind, herdr2_frame::sidebar::herdr2_hosts, sidebar::AgentIdentity,
+        HerdrKind,
+        herdr2_frame::sidebar::herdr2_hosts,
+        shared_doc_rig::{Shared, block, redraw, tab},
+        sidebar::AgentIdentity,
         sidebar_status::SidebarStatus,
     },
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use serde_json::{Value, json};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -159,7 +163,7 @@ fn issue_288_the_offer_types_the_command_once_and_only_when_tapped(cx: &mut Test
     });
     wait(&view, cx, |this| this.terminal.input.ready);
     view.read_with(cx, |this, _| {
-        assert_eq!(this.resume_offer(), Some((pane, Agent::Claude)));
+        assert_eq!(this.resume_offer(), Some((pane, Agent::Claude.into())));
         assert_eq!(
             this.notifications.visible_status_at(Instant::now()),
             "claude ended when the host restarted · Resume is in the … menu"
@@ -178,6 +182,149 @@ fn issue_288_the_offer_types_the_command_once_and_only_when_tapped(cx: &mut Test
     view.update(cx, |this, _| this.accept_resume_offer());
     wait(&view, cx, |this| this.terminal.input.ready);
     assert_eq!(typed(&probe), "claude --continue\r", "typed twice");
+}
+
+fn focused(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |this, _| {
+        let snapshot = this.terminal.live.snapshot.as_ref();
+        let pane = snapshot.and_then(|snapshot| snapshot.focused_pane_id.clone());
+        pane.unwrap_or_else(|| panic!("no pane"))
+    })
+}
+
+fn publish(view: &Entity<Smoke>, cx: &mut VisualTestContext, pane: &str, offer: Offer) {
+    view.read_with(cx, |this, _| {
+        let core = this.terminal.core.as_ref();
+        let core = core.unwrap_or_else(|| panic!("no session"));
+        core.resume_offers().publish(pane, offer);
+    });
+}
+
+/// The line under the row is what a tap types: when another agent ended in
+/// the pane meanwhile, the menu has to show its line first.
+#[gpui::test]
+fn issue_1568_only_the_line_that_was_shown_is_typed(cx: &mut TestAppContext) {
+    let (view, host, probe, cx) = window(cx);
+    let pane = focused(&view, cx);
+    line::prints((&view, &host, &pane), cx, "\r\n$ ", "$ ");
+    publish(&view, cx, &pane, Agent::Claude.into());
+    open_menu(&view, cx);
+    let line = cx.debug_bounds("resume-command");
+    assert!(line.is_some(), "what the tap types is shown first");
+    publish(&view, cx, &pane, Agent::Codex.into());
+    view.update(cx, |this, _| this.accept_resume_offer());
+    let status = view.read_with(cx, |this, _| this.terminal.live.status.clone());
+    assert_eq!(status, "Not resumed: open the menu again");
+    assert_eq!(typed(&probe), "");
+    open_menu(&view, cx);
+    view.update(cx, |this, _| this.accept_resume_offer());
+    wait(&view, cx, |_| typed(&probe).ends_with('\r'));
+    assert_eq!(typed(&probe), "codex resume --last\r");
+}
+
+/// An agent yebisu cannot start again is named, and nothing offers to type.
+#[gpui::test]
+fn issue_1568_an_agent_without_a_command_is_only_named(cx: &mut TestAppContext) {
+    let (view, _host, probe, cx) = window(cx);
+    let pane = focused(&view, cx);
+    let goose = Offer {
+        app: "goose".into(),
+        folder: "/w/app".into(),
+    };
+    publish(&view, cx, &pane, goose.clone());
+    wait(&view, cx, |this| {
+        this.notifications.visible_status_at(Instant::now())
+            == "goose ended when the host restarted · it ran in /w/app"
+    });
+    open_menu(&view, cx);
+    assert!(cx.debug_bounds("resume-command").is_none());
+    view.update(cx, |this, _| this.accept_resume_offer());
+    assert_eq!(typed(&probe), "");
+    // AGENTS names it too, and does not say that it can be resumed.
+    let pane = list(&view, cx, 200, ("zsh", "/w/app"), None);
+    publish(&view, cx, &pane, goose);
+    let title = "goose ended when the host restarted".to_owned();
+    view.read_with(cx, |this, _| {
+        assert_eq!(agents(this), [(pane, title, SidebarStatus::Unknown)]);
+    });
+}
+
+/// From the host's lists to the terminal: one tap types the command into that
+/// terminal once.
+#[gpui::test]
+fn issue_1568_a_tap_types_the_agents_command_once(cx: &mut TestAppContext) {
+    let doc = json!({"spaces": [{"id": "sp1", "tabs": [
+        tab("tb1", "row", vec![block("t1"), block("t2")]),
+    ]}]});
+    let (shared, cx) = Shared::open(cx, "resume", doc, &["t1", "t2"]);
+    let list = |pid: i32, extra: Value| {
+        let terminal = |address: &str| {
+            let mut terminal = json!({"address": address, "state": "live", "argv": ["zsh"],
+                "cwd": "/w/app", "pid": pid});
+            if address == "t1"
+                && let (Some(terminal), Some(extra)) = (terminal.as_object_mut(), extra.as_object())
+            {
+                terminal.extend(extra.clone());
+            }
+            terminal
+        };
+        json!([terminal("t1"), terminal("t2")])
+    };
+    let note = |cx: &mut VisualTestContext, list: Value| {
+        let list: Vec<sheprd_core_client::wire::Terminal> =
+            serde_json::from_value(list).unwrap_or_else(|e| panic!("list: {e}"));
+        shared.view.update(cx, |this, cx| {
+            let core = this.terminal.core.as_ref();
+            let core = core.unwrap_or_else(|| panic!("core"));
+            core.statuses_mailbox().publish_list(&list);
+            cx.notify();
+        });
+        redraw(cx);
+    };
+    // It is kept in the iPad's file for the next connection. A list that
+    // comes while the file's store is in use leaves that to the next one.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !shared.saved().contains("claude") {
+        assert!(Instant::now() < deadline, "the agent was never kept");
+        let runs = json!({"status": {"app": "claude", "state": "idle"}});
+        note(cx, list(1, runs));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    open_menu(&shared.view, cx);
+    assert!(cx.debug_bounds(ROW).is_none(), "the agent runs");
+    note(cx, list(2, json!({"reason": "stopped_by_restart"})));
+    line::prints(
+        (&shared.view, &shared.host, "t1"),
+        cx,
+        "\x1b[2J\x1b[H$ ",
+        "$ ",
+    );
+    note(cx, list(2, json!({"reason": "stopped_by_restart"})));
+    open_menu(&shared.view, cx);
+    assert!(
+        cx.debug_bounds("resume-command").is_some(),
+        "what the tap types is shown first"
+    );
+    let row = cx.debug_bounds(ROW);
+    let at = row.unwrap_or_else(|| panic!("no Resume row")).center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    let text = |this: &Smoke| {
+        let surface = this.terminal.live.surface.clone();
+        let cells = surface.iter().flat_map(|surface| &surface.frame.cells);
+        cells.map(|cell| cell.symbol.as_str()).collect::<String>()
+    };
+    // The mock echoes what a terminal reads.
+    shared.until(cx, "the command", |this| {
+        text(this).contains("claude --continue")
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    shared.until(cx, "the rest", |_| true);
+    let shown = shared.view.read_with(cx, |this, _| text(this));
+    assert_eq!(shown.matches("claude --continue").count(), 1);
+    open_menu(&shared.view, cx);
+    assert!(cx.debug_bounds(ROW).is_none());
 }
 
 /// The Herdr 2 rows of AGENTS: pane, shown name, status.
@@ -262,7 +409,10 @@ fn issue_99_an_ended_agent_keeps_its_row_and_starts_once_in_its_folder(cx: &mut 
     });
     assert!(!inbox(&view, cx), "an ended agent is no finished one");
     view.update(cx, |this, _| {
-        assert_eq!(this.resume_row(), Some(Agent::Claude));
+        assert_eq!(
+            this.resume_row(),
+            Some((Agent::Claude.label(), Agent::Claude.command()))
+        );
         this.accept_resume_offer();
         assert_eq!(
             this.terminal.live.status,

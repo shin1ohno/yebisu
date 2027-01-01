@@ -15,7 +15,7 @@ use crate::{
         Refusal, Target,
         copy::path,
         plain, qa,
-        touch::{Phase, Proof},
+        touch::{CHANGED, Phase, Proof},
     },
 };
 use gpui::{
@@ -231,6 +231,26 @@ fn issue_426_copy_path_goes_on_from_the_programs_folder(cx: &mut TestAppContext)
 }
 
 #[test]
+fn issue_452_the_line_after_a_path_is_read() {
+    use crate::terminal_links::copy::line;
+    for (text, want) in [
+        ("a.rs:12", Some(12)),
+        ("a.rs:12:3", Some(12)),
+        ("a.rs#L12", Some(12)),
+        ("a.rs#L12-L20", Some(12)),
+        ("a.rs#L12C3", Some(12)),
+        ("a.rs#L-", None),
+        ("file:///a.rs#L12", Some(12)),
+        ("file:///a.rs#12", Some(12)),
+        ("file:///a.rs:12", Some(12)),
+        ("a.rs", None),
+        ("a#b", None),
+    ] {
+        assert_eq!(line(text), want, "{text}");
+    }
+}
+
+#[test]
 fn issue_426_a_path_is_read_as_its_host_would() {
     let folder = Some("/home/me/project/");
     for (text, folder, want) in [
@@ -243,12 +263,20 @@ fn issue_426_a_path_is_read_as_its_host_would() {
         ("src/c.rs:12", None, Some("src/c.rs")),
         ("src/c.rs", Some("relative"), Some("src/c.rs")),
         ("file:///tmp/a%20b", None, Some("/tmp/a b")),
+        ("file:///src/a.rs#L12", None, Some("/src/a.rs")),
+        ("file:///src/a.rs:12", None, Some("/src/a.rs")),
+        ("/src/a.rs#L12", None, Some("/src/a.rs")),
+        ("/src/notes#12", None, Some("/src/notes#12")),
         ("file://devbox/tmp/a", folder, Some("/tmp/a")),
         // A line break would run in a shell once pasted.
         ("file:///tmp/a%0Areboot", folder, None),
         ("src/\u{202e}sr.c", folder, None),
         ("src/c.rs", Some("/home/\nme"), None),
         ("file://devbox", folder, None),
+        // Whole already, as a program in WSL or a log names it.
+        ("C:\\a\\b.rs:12:3", folder, Some("C:\\a\\b.rs")),
+        ("E:/a/b.rs", folder, Some("E:/a/b.rs")),
+        ("\\\\srv\\share\\b", folder, Some("\\\\srv\\share\\b")),
     ] {
         assert_eq!(path(text, folder).as_deref(), want, "{text:?} {folder:?}");
     }
@@ -276,10 +304,16 @@ fn an_address_with_credentials_or_unseen_characters_never_opens() {
         plain::web(page).map(plain::target),
         Some(Target::Web(page.into()))
     );
-    for hidden in ['\u{200b}', '\u{202e}', '\u{2066}', '\u{feff}', '\u{ad}'] {
+    for hidden in [
+        '\u{200b}', '\u{202e}', '\u{2066}', '\u{feff}', '\u{ad}',
+        // Letters and signs that draw a blank: they push what follows away.
+        '\u{34f}', '\u{115f}', '\u{1160}', '\u{2028}', '\u{2800}', '\u{3164}', '\u{ffa0}',
+        '\u{fffa}',
+    ] {
         let text = format!("https://example.com/{hidden}x");
         assert_eq!(plain::web(&text), None, "{hidden:?}");
         assert!(!plain::copyable(&text), "{hidden:?}");
+        assert!(!super::super::all_shown(&text), "{hidden:?}");
     }
 }
 
@@ -304,4 +338,106 @@ fn a_pressed_address_with_credentials_opens_nothing(cx: &mut TestAppContext) {
     view.update(cx, |this, _| {
         assert_eq!(this.terminal_status(), Refusal::Credentials.reason());
     });
+}
+
+/// The second half of a wide character may not carry the link: a press there
+/// is a press on the character.
+#[gpui::test]
+fn a_refused_link_names_its_address_from_both_halves_of_a_character(cx: &mut TestAppContext) {
+    let (view, cx, _wire, (x, y)) = core_text(cx, "??", serde_json::json!([]));
+    view.update(cx, |this, cx| {
+        let Some(shown) = this.terminal.live.surface.as_ref() else {
+            panic!("surface");
+        };
+        let mut surface = (**shown).clone();
+        surface.frame.hyperlinks = vec!["ssh://devbox/".into()];
+        let first = usize::from(y) * usize::from(surface.frame.width) + usize::from(x);
+        surface.frame.cells[first].symbol = "\u{8cc7}".into();
+        surface.frame.cells[first].hyperlink = Some(0);
+        surface.frame.cells[first + 1].symbol = String::new();
+        this.terminal.live.surface = Some(Arc::new(surface));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for half in [x, x + 1] {
+        let at = core_open::at(&view, cx, (half, y));
+        hold(cx, at);
+        lift(cx, at);
+        let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+        assert_eq!(shown.shown_target(), Some("ssh://devbox/"), "{half}");
+        tap_button(cx, "url-card-copy-link");
+        assert_eq!(clipboard(cx).as_deref(), Some("ssh://devbox/"), "{half}");
+        cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+    }
+}
+
+/// What the card copies is what the screen still shows, and only text whose
+/// every character the card can show.
+#[gpui::test]
+fn issue_1362_a_card_copies_nothing_changed_or_hidden(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+    let at = target(&view, cx, "osc8");
+    let shown = show(&view, cx, "osc8");
+    assert!(shown.copies().is_some(), "fixture");
+    // The tap meets a newer screen that no draw has seen yet.
+    cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            let Some(drawn) = this.terminal.live.surface.as_ref() else {
+                panic!("surface");
+            };
+            let mut surface = (**drawn).clone();
+            for link in &mut surface.frame.hyperlinks {
+                *link = "ssh://devbox/\u{202e}x".into();
+            }
+            this.terminal.live.surface = Some(Arc::new(surface));
+            this.url_card_copy(shown.token, window, cx);
+        });
+    });
+    assert_eq!(clipboard(cx).as_deref(), Some("sentinel"), "changed");
+    view.update(cx, |this, _| assert_eq!(this.terminal_status(), CHANGED));
+    right_click(cx, at);
+    let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(shown.proof, Proof::Refused(Refusal::Scheme("ssh".into())));
+    assert_eq!(shown.copies(), None, "hidden characters");
+}
+
+/// Herdr 1 says both the folder a pane started in and the one its program is
+/// in now.
+#[gpui::test]
+fn issue_426_a_herdr_1_path_goes_on_from_the_programs_folder(cx: &mut TestAppContext) {
+    let (view, cx, _wire) = connected(cx);
+    let at = target(&view, cx, "path");
+    view.update(cx, |this, _| {
+        let live = &mut this.terminal.live;
+        let (Some(surface), Some(snapshot)) = (&live.surface, &live.snapshot) else {
+            panic!("no frame");
+        };
+        let (mut surface, mut snapshot) = ((**surface).clone(), (**snapshot).clone());
+        let row = this.terminal.geometry.cell_at(&surface, at, None);
+        let row = usize::from(row.unwrap_or_else(|| panic!("cell")).1);
+        let width = usize::from(surface.frame.width);
+        for cell in &mut surface.frame.cells[row * width..(row + 1) * width] {
+            if cell.symbol == "/" {
+                // `/etc/hosts` becomes `./tc/hosts`.
+                cell.symbol = ".".into();
+                break;
+            }
+        }
+        let from = surface.frame.cells[row * width..(row + 1) * width]
+            .iter()
+            .position(|cell| cell.symbol == ".");
+        let from = row * width + from.unwrap_or_else(|| panic!("no path"));
+        surface.frame.cells[from + 1].symbol = "/".into();
+        for pane in &mut snapshot.panes {
+            pane.cwd = Some("/home/me".into());
+            pane.foreground_cwd = Some("/home/me/project".into());
+        }
+        live.surface = Some(Arc::new(surface));
+        live.snapshot = Some(Arc::new(snapshot));
+    });
+    hold(cx, at);
+    lift(cx, at);
+    let shown = card(&view, cx).unwrap_or_else(|| panic!("no card"));
+    assert_eq!(shown.shown_target(), Some("/home/me/project/tc/hosts"));
 }

@@ -12,14 +12,33 @@ use crate::{
         sidebar_list::{HostConnection, ListHost},
     },
 };
-use gpui::{Entity, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, px, size};
+use gpui::{
+    Entity, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext, px,
+    size,
+};
 use std::{
     sync::mpsc::{Receiver, sync_channel},
     time::{Duration, Instant},
 };
 
-/// Two taps in this time are surely a double tap.
-const QUICK: Duration = Duration::from_millis(200);
+/// A double tap: its second press says that it is the second, as GPUI makes it
+/// of two touches. Touches sent here would be counted by the real time between
+/// them, which a busy machine stretches.
+fn double_tap(cx: &mut VisualTestContext, position: Point<Pixels>) {
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+        cx.simulate_event(MouseUpEvent {
+            position,
+            click_count,
+            ..Default::default()
+        });
+    }
+    cx.run_until_parked();
+}
 
 fn host(connections: &[(HerdrKind, bool)], selected: bool) -> ListHost {
     ListHost {
@@ -117,31 +136,21 @@ fn f27_one_tap_starts_one_space_on_herdr1(cx: &mut TestAppContext) {
 /// machine.
 #[gpui::test]
 fn f27_a_double_tap_starts_one_space(cx: &mut TestAppContext) {
-    // Taps further apart are two taps, for a person as on a busy machine.
-    for _ in 0..20 {
-        let (view, cx, _wire) = connected(cx, false);
-        let records = record(&view, cx);
-        offer_workspace(&view, cx);
-        draw(&view, cx);
-        assert_eq!(created(&records), 0);
-        let generation = view.read_with(cx, |this, _| this.terminal.link.generation);
-        let at = bounds(cx, "sidebar-host-add-sandbox")
-            .unwrap_or_else(|| panic!("no +"))
-            .center();
-        let first = Instant::now();
-        tap_at(cx, at);
-        tap_at(cx, at);
-        if first.elapsed() > QUICK {
-            continue;
-        }
-        assert_eq!(created(&records), 1);
-        view.read_with(cx, |this, _| {
-            assert_eq!(this.terminal.link.generation, generation);
-            assert!(this.terminal.live.connected);
-        });
-        return;
-    }
-    panic!("no two taps were quick enough");
+    let (view, cx, _wire) = connected(cx, false);
+    let records = record(&view, cx);
+    offer_workspace(&view, cx);
+    draw(&view, cx);
+    assert_eq!(created(&records), 0);
+    let generation = view.read_with(cx, |this, _| this.terminal.link.generation);
+    let at = bounds(cx, "sidebar-host-add-sandbox")
+        .unwrap_or_else(|| panic!("no +"))
+        .center();
+    double_tap(cx, at);
+    assert_eq!(created(&records), 1);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.terminal.link.generation, generation);
+        assert!(this.terminal.live.connected);
+    });
 }
 
 /// A saved machine without a connection keeps its row and its +, which
@@ -198,16 +207,7 @@ fn f27_a_quick_double_tap_is_one_space_on_herdr2(cx: &mut TestAppContext) {
     let at = bounds(cx, "sidebar-host-add-pro-dev")
         .unwrap_or_else(|| panic!("no +"))
         .center();
-    cx.executor().advance_clock(Duration::from_secs(1));
-    for phase in [TouchPhase::Started, TouchPhase::Ended].repeat(2) {
-        cx.simulate_event(TouchEvent {
-            id: TouchId(1),
-            phase,
-            position: at,
-            predicted_position: None,
-            force: None,
-        });
-    }
+    double_tap(cx, at);
     let settle = Instant::now() + Duration::from_secs(2);
     while Instant::now() < settle {
         draw(&view, cx);

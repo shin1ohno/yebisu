@@ -41,7 +41,11 @@ fn issue_99_only_the_agents_bare_shell_is_offered_with_its_folder() {
         ]
     };
     mailbox.publish_list(&shell("/w"));
-    assert_eq!(offers.all(), BTreeMap::from([("t7".into(), Agent::Claude)]));
+    let claude = Offer {
+        app: "claude".into(),
+        folder: "/w".into(),
+    };
+    assert_eq!(offers.all(), BTreeMap::from([("t7".into(), claude)]));
     assert_eq!(offers.away("t7"), None, "its shell is where claude was");
     // `claude --continue` would open another folder's conversation there.
     mailbox.publish_list(&shell("/elsewhere"));
@@ -59,7 +63,8 @@ fn issue_99_a_terminal_that_reports_a_status_has_no_offer() {
     assert!(offers.is_empty());
     // It ended before it was seen running: the shell is bare again.
     mailbox.publish_list(&[terminal("t7", 200, "zsh", "/w", None)]);
-    assert_eq!(offers.get("t7"), Some(Agent::Claude));
+    let offer = offers.get("t7").and_then(|offer| offer.command());
+    assert_eq!(offer, Some(Agent::Claude.command()));
 }
 
 #[test]

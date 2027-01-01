@@ -288,8 +288,9 @@ fn sh1_156_first_letter_after_settings_sheet_reaches_the_terminal(cx: &mut TestA
     typed(&view, cx, "a");
     typed(&view, cx, "b");
     assert_eq!(
-        text(&received(&view, cx, &wire)),
-        ["a", "b"],
+        // Letters that wait together leave as one (issue 310).
+        text(&received(&view, cx, &wire)).concat(),
+        "ab",
         "first letters after the settings sheet"
     );
     discard_composition(&view, cx);

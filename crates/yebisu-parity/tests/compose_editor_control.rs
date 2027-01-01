@@ -177,3 +177,46 @@ fn issue_196_a_chord_that_removes_text_ends_dictation() -> Result<()> {
     }
     Ok(())
 }
+
+/// Each word or line that a chord removes comes back by itself; characters
+/// that are removed one by one come back together.
+#[test]
+fn issue_196_undo_brings_back_what_each_chord_removed() -> Result<()> {
+    let mut text = Editor::with_text("one two three\nfour")?;
+    text.select(13..13, false);
+    let mut seen = vec![text.text().to_owned()];
+    for key in ["w", "w", "k", "u"] {
+        assert!(press(&mut text, key));
+        seen.push(text.text().to_owned());
+    }
+    assert_eq!(
+        seen,
+        [
+            "one two three\nfour",
+            "one two \nfour",
+            "one \nfour",
+            "one four",
+            "four"
+        ]
+    );
+    for before in seen.iter().rev().skip(1) {
+        assert!(text.undo());
+        assert_eq!(text.text(), before);
+    }
+    for after in &seen[1..] {
+        assert!(text.redo());
+        assert_eq!(text.text(), after);
+    }
+
+    let mut text = Editor::with_text("one two")?;
+    text.select(7..7, false);
+    for key in ["h", "h", "w", "h"] {
+        assert!(press(&mut text, key));
+    }
+    assert_eq!(text.text(), "one");
+    for before in ["one ", "one t", "one two"] {
+        assert!(text.undo());
+        assert_eq!(text.text(), before);
+    }
+    Ok(())
+}

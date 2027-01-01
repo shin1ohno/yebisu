@@ -36,11 +36,24 @@ pub(crate) fn depth_left(tree: Option<&Node>, terminal: &str, axis: Axis) -> Res
     }
 }
 
+/// Whether the official app keeps `node` in the tab without drawing it.
+pub(super) fn hidden(node: &Value) -> bool {
+    node.get("hidden") == Some(&Value::Bool(true))
+}
+
+/// Whether anything of `node` is drawn: a hidden node takes no room, and a
+/// row or column of hidden nodes only does not either.
+pub(super) fn shown(node: &Value) -> bool {
+    let children = node.get("children").and_then(Value::as_array);
+    !hidden(node)
+        && children.is_none_or(|children| children.is_empty() || children.iter().any(shown))
+}
+
 /// The tab tree yebisu draws, or `None` when it holds anything but
 /// terminal blocks in rows and columns. A container with one child is that
 /// child (the official app's new tab is a row of one block).
 pub(crate) fn project(root: &Value) -> Option<Node> {
-    if root.get("floating").is_some_and(|f| !f.is_null()) {
+    if hidden(root) || root.get("floating").is_some_and(|f| !f.is_null()) {
         return None;
     }
     let id = root.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -63,7 +76,7 @@ pub(crate) fn project(root: &Value) -> Option<Node> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let mut nodes = Vec::with_capacity(children.len());
-            for child in children {
+            for child in children.iter().filter(|child| shown(child)) {
                 nodes.push(Child {
                     extent: extent(child),
                     node: project(child)?,
@@ -152,14 +165,19 @@ pub(crate) fn holds_container(node: &Value, id: &str) -> bool {
             .is_some_and(|children| children.iter().any(|c| holds_container(c, id)))
 }
 
-/// Sets each child's `weight` of container `id` (Resize). The number of
-/// weights must be its number of children; a `px` child becomes a weight.
+/// Sets each shown child's `weight` of container `id` (Resize). The number
+/// of weights must be the number of those; a `px` child becomes a weight.
 /// False (nothing changed) when the sizes are already these.
 pub(crate) fn set_weights(root: &mut Value, id: &str, weights: &[f64]) -> Result<bool, DocError> {
     let container = container_mut(root, id).ok_or(DocError::Missing("container"))?;
     let Some(Value::Array(children)) = container.get_mut("children") else {
         return Err(DocError::Missing("container"));
     };
+    // The drawn tree has no hidden children: their sizes stay.
+    let mut children = children
+        .iter_mut()
+        .filter(|child| shown(child))
+        .collect::<Vec<_>>();
     if children.len() != weights.len() {
         return Err(DocError::Undrawable);
     }

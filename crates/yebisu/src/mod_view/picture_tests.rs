@@ -260,7 +260,8 @@ fn issue_1767_the_bytes_must_be_what_the_manifest_says_and_name_no_file() -> Mad
     let node = scene.nodes[2].look.picture.clone();
     let asset = node.and_then(|it| it.asset).ok_or("no asset")?;
     let bytes = fixtures::fetch(&asset)?;
-    let read = |asset: &scene::Asset, bytes: &[u8]| Decoded::read(asset, bytes, &[], &vectors());
+    let read =
+        |asset: &scene::Asset, bytes: &[u8]| Decoded::read(asset, bytes, (&[], 0), &vectors());
     assert!(read(&asset, &bytes).is_ok());
     assert!(matches!(
         read(&asset, bytes.get(..20).unwrap_or_default()),
@@ -313,7 +314,7 @@ fn decoded(scene: &Scene) -> (String, std::result::Result<Decoded, PictureError>
     let asset = named.and_then(|it| it.asset.clone());
     let asset = asset.unwrap_or_else(|| panic!("no asset"));
     let bytes = fixtures::fetch(&asset).unwrap_or_else(|e| panic!("{e}"));
-    let decoded = Decoded::read(&asset, &bytes, &[], &vectors());
+    let decoded = Decoded::read(&asset, &bytes, (&[], 0), &vectors());
     (asset.digest().to_owned(), decoded)
 }
 

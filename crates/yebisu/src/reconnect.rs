@@ -80,6 +80,8 @@ impl Smoke {
         // returns early while suspended.
         if phase != AppLifecyclePhase::Active && phase != AppLifecyclePhase::Foreground {
             self.end_unfinished_presses(cx);
+            // The window may draw no more frame that would say so.
+            self.terminal.link.output.hide();
         }
         self.actions.away_at = Some(cx.background_executor().now());
         self.input_transition(|this| this.lifecycle_inner(phase, connections, cx));

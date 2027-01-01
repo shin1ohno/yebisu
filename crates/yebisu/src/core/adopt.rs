@@ -72,6 +72,18 @@ impl Adopter {
     }
 }
 
+impl Adopter {
+    /// Whether `terminal`, in no tab of `view`, gets its place back here.
+    pub(super) fn takes(&self, view: &View, terminal: &Terminal) -> bool {
+        let label = |name| terminal.labels.get(name).filter(|id| usable(id));
+        let (Some(space), Some(tab)) = (label("herdr.space"), label("herdr.tab")) else {
+            return false;
+        };
+        !self.placed.contains(&terminal.address)
+            && place(view, space, tab, &terminal.address).is_some()
+    }
+}
+
 /// `terminal` in `tab` of `space`: a new tab, or a pane after the last one of
 /// a tab that is there and that yebisu may change.
 fn place(view: &View, space: &str, tab: &str, terminal: &str) -> Option<Intent> {

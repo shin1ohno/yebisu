@@ -3,7 +3,8 @@
 //! painting, the IME's candidate bounds and hit testing share one layout.
 //! What stands after the cursor moves aside for the text being composed, as
 //! in any text field, instead of disappearing under it.
-use super::{Ground, TerminalPainter, byte_index, composition, composition_origin, fit::Fitted};
+use super::fit::{Fitted, Ink};
+use super::{Ground, TerminalPainter, byte_index, composition, composition_origin};
 use crate::{handoff::cells::continuations, input::Input};
 use gpui::{
     App, Bounds, ContentMask, Font, Pixels, Point, ShapedLine, Size, Window, fill, point, px, rgb,
@@ -157,7 +158,9 @@ impl Composed {
                     let line = &cluster.line;
                     // On the baseline of the cells beside it.
                     let metrics = painter.line_metrics.unwrap_or((line.ascent, line.descent));
-                    Fitted::new(line, at, cluster.width, height, metrics).paint(line, color, window)
+                    let ink = Ink::advance(line);
+                    Fitted::new(line, ink, at, cluster.width, height, metrics)
+                        .paint(line, color, window)
                 });
                 if painted.is_err() {
                     tracing::warn!(category = "glyph_paint", "IME composition paint failed");

@@ -196,3 +196,28 @@ fn issue_497_a_space_of_an_unreachable_host_can_be_put_away(cx: &mut TestAppCont
     assert_eq!(kept.ok().as_deref(), Some(b"[]".as_slice()));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// "Not in a space" is one row for whatever has no space, now or later: put
+/// away, it would take terminals along that nobody has seen (#1976).
+#[gpui::test]
+fn issue_497_the_row_of_terminals_in_no_space_is_never_put_away(cx: &mut TestAppContext) {
+    let host = mock();
+    host.set_live(&["t1", "t2", "t30", "t40"]);
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    connect(&host, &view, cx);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let row = loop {
+        view.update(cx, |this, cx| this.poll_terminal(cx));
+        let rows = spaces(&view, cx).into_iter();
+        if let Some(row) = rows.into_iter().find(|(name, _)| name == "Not in a space") {
+            break row;
+        }
+        assert!(Instant::now() < deadline, "the row never came");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    view.update(cx, |this, _| this.detach_core());
+    let before = spaces(&view, cx);
+    assert!(before.contains(&row), "gone with the connection");
+    assert!(!pick(&view, cx, space_row(&row), HIDE));
+    assert_eq!(spaces(&view, cx), before);
+}

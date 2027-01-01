@@ -251,20 +251,16 @@ fn without_command_a_press_on_a_link_is_todays_press(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn other_schemes_and_paths_open_nothing_and_say_why(cx: &mut TestAppContext) {
+fn other_schemes_open_nothing_and_say_why(cx: &mut TestAppContext) {
     let (view, cx, wire) = connected(cx);
-    for (name, refusal) in [
-        ("mailto", Refusal::Scheme("mailto".into())),
-        ("path", Refusal::Path),
-    ] {
-        let at = target(&view, cx, name);
-        press(cx, at, command());
-        assert_eq!(cx.opened_url(), None, "{name}");
-        view.update(cx, |this, _| {
-            assert_eq!(this.terminal_status(), refusal.reason(), "{name}");
-            assert!(this.handoff.selection.is_none(), "{name}: no selection");
-        });
-    }
+    let at = target(&view, cx, "mailto");
+    press(cx, at, command());
+    assert_eq!(cx.opened_url(), None);
+    view.update(cx, |this, _| {
+        let refusal = Refusal::Scheme("mailto".into());
+        assert_eq!(this.terminal_status(), refusal.reason());
+        assert!(this.handoff.selection.is_none(), "no selection");
+    });
     // Command over text that is no link: today's press.
     let plain = target(&view, cx, "plain");
     let word = plain

@@ -105,6 +105,13 @@ fn rename(name: &str) -> Intent {
 fn seeded(name: &str) -> Host {
     let host = Host::default();
     host.doc().set_silent(fixture(name));
+    // A read later than one period takes ended terminals out of the document
+    // (`ended_spaces`): one write more, when a loaded machine is that slow.
+    let mut live = vec!["t1".to_owned(), "t2".to_owned()];
+    live.extend(host.doc().named_terminals());
+    let mut known = std::collections::BTreeSet::new();
+    live.retain(|address| known.insert(address.clone()));
+    host.set_live(&live.iter().map(String::as_str).collect::<Vec<_>>());
     host
 }
 
@@ -730,6 +737,10 @@ fn issue_510_a_deleted_folder_stops_no_new_tab_pane_or_space() {
     healthy(&mine, "New iPad-only tab");
 }
 
+/// Closed tabs that come back, and tabs that move.
+#[path = "herdr_doc_write_tests/reopen.rs"]
+mod reopen;
+
 /// Reports about where a tab's terminal starts and which tab is drawn.
 #[path = "herdr_doc_write_tests/reports.rs"]
 mod reports;
@@ -737,3 +748,15 @@ mod reports;
 /// A layout that others rearrange or fill.
 #[path = "herdr_doc_write_tests/others.rs"]
 mod others;
+
+/// A core that refuses to start a terminal.
+#[path = "herdr_doc_write_tests/spawn_refused.rs"]
+mod spawn_refused;
+
+/// A new terminal with a name, a program or a space of its own.
+#[path = "herdr_doc_write_tests/started.rs"]
+mod started;
+
+/// Terminals the document does not hold, or no longer.
+#[path = "herdr_doc_write_tests/unplaced.rs"]
+mod unplaced;

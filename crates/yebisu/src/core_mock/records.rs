@@ -10,6 +10,7 @@ pub(super) struct Records {
     runs: Vec<(String, Value)>,
     missing: BTreeSet<String>,
     ended: BTreeSet<String>,
+    refused: Option<(&'static str, String)>,
 }
 
 impl Records {
@@ -18,6 +19,17 @@ impl Records {
         params["cwd"]
             .as_str()
             .is_some_and(|cwd| self.missing.contains(cwd))
+    }
+
+    /// Why `terminal.run` with these params is refused: every run is, or its
+    /// name is another terminal's.
+    pub(super) fn refusal(&self, params: &Value) -> Option<(&'static str, String)> {
+        let taken = params["name"].as_str().filter(|name| {
+            let named = |fields: &Map<String, Value>| fields.get("name") == Some(&params["name"]);
+            !name.is_empty() && self.fields.values().any(named)
+        });
+        let taken = taken.map(|name| ("name_taken", format!("the name {name} is taken")));
+        self.refused.clone().or(taken)
     }
 
     /// Whether `terminal.attach` with these params comes after the end.
@@ -45,6 +57,12 @@ impl Store {
     /// `terminal.run` in `folder` is refused from now on.
     pub(crate) fn lose_folder(&self, folder: &str) {
         self.lock().records.missing.insert(folder.to_owned());
+    }
+
+    /// Every `terminal.run` is refused with `message` from now on; `None`
+    /// starts terminals again.
+    pub(crate) fn refuse_runs(&self, message: Option<&str>) {
+        self.lock().records.refused = message.map(|text| ("spawn_failed", text.to_owned()));
     }
 
     /// `address` has always ended by the time it is attached.

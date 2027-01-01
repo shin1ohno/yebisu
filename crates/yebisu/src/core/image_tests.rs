@@ -17,7 +17,7 @@ mod file_put;
 #[path = "file_put_partial_tests.rs"]
 mod file_put_partial;
 
-fn png() -> Vec<u8> {
+pub(super) fn png() -> Vec<u8> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(24, 32)
         .write_to(&mut bytes, image::ImageFormat::Png)
@@ -371,6 +371,10 @@ mod cancellations;
 mod choice;
 #[path = "image_failure_tests.rs"]
 mod failures;
+#[path = "file_paste_tests.rs"]
+mod files;
+#[path = "paste_table_tests.rs"]
+mod table;
 
 #[test]
 fn empty_corrupt_unsupported_and_excess_pixel_images_are_refused() {

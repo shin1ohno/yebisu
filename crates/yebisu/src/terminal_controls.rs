@@ -217,6 +217,7 @@ impl Smoke {
         // input unready here held it behind later requests (P13 D5) and made
         // start_paste refuse a paste during a publication (L14).
         if let Ok(live) = terminal.link.inbox.try_lock() {
+            terminal.input.guards_focus = !terminal.core_mode;
             terminal
                 .input
                 .sync(&live, terminal.link.generation, terminal.size);
@@ -226,6 +227,7 @@ impl Smoke {
     /// taken: what belongs after a refused event must not be sent.
     pub(crate) fn send_terminal(&mut self, event: GeneratedInput) -> bool {
         self.find_jump = None;
+        self.deep_links.forget_waiting();
         if self.find.is_some() || self.find_handoff.paused {
             return false;
         }
@@ -234,6 +236,8 @@ impl Smoke {
         if self.handoff.blocks_input() {
             return false;
         }
+        // Text of the on-screen keyboard comes with no key press.
+        self.terminal.blink.restart();
         if self.handoff.preparing {
             return self.hold_for_paste(event);
         }
@@ -394,6 +398,7 @@ impl Smoke {
             self.actions.host_keys.clear_press();
             return;
         }
+        self.terminal.blink.restart();
         if self.actions.palette.retiring.is_some()
             && (self.terminal.input.requires_gesture() || self.retirement.reason.is_some())
         {
@@ -403,7 +408,7 @@ impl Smoke {
         }
         // An open link card: Escape only closes it; other keys close it
         // and go on as before (option B).
-        if self.url_card_key(&event.keystroke.key, cx) {
+        if self.url_card_key(&event.keystroke.key, cx) || self.grip_key(&event.keystroke.key, cx) {
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();
             window.prevent_default();
@@ -439,7 +444,9 @@ impl Smoke {
         }
         // Only repeats belong to the previous UI-owned press. A new press
         // recovers if its release was lost while another screen had focus.
-        if !event.is_held {
+        // Copy mode's own keys repeat (`copy_mode_key`).
+        let repeats = self.handoff.copy_mode.is_some() && !event.keystroke.modifiers.platform;
+        if !event.is_held || repeats {
             self.actions.consumed.remove(&event.keystroke.key);
         }
         if event.is_held && self.actions.consumed.contains(&event.keystroke.key) {
@@ -482,6 +489,9 @@ impl Smoke {
         if self.search_key(event, window, cx) {
             return;
         }
+        if self.copy_mode_key(event, window, cx) {
+            return;
+        }
         if self.terminal.input.is_ime_newline(event) {
             self.actions.consumed.insert(event.keystroke.key.clone());
             cx.stop_propagation();
@@ -519,11 +529,16 @@ impl Smoke {
             && !event.keystroke.modifiers.control
             && !event.keystroke.modifiers.function
             && ((event.keystroke.key == "v" && !event.keystroke.modifiers.alt)
+                || (event.keystroke.key == "a"
+                    && !self.terminal.input.options.command_control
+                    && event.keystroke.modifiers.number_of_modifiers() == 1)
                 || (event.keystroke.key == "c" && !event.keystroke.modifiers.shift))
             && !(self.actions.terminal_priority && self.terminal.input.options.command_control)
         {
             if !event.is_held {
-                if event.keystroke.key == "c" {
+                if event.keystroke.key == "a" {
+                    self.select_all(window, cx);
+                } else if event.keystroke.key == "c" {
                     if event.keystroke.modifiers.alt {
                         self.copy_selection_as_one_line(cx);
                     } else {
@@ -573,6 +588,12 @@ impl Smoke {
         if event.is_held && self.handoff.blocks_input() {
             cx.stop_propagation();
             window.prevent_default();
+            return;
+        }
+        if self.page_key(&event.keystroke) {
+            cx.stop_propagation();
+            window.prevent_default();
+            cx.notify();
             return;
         }
         let input = self

@@ -116,6 +116,12 @@ fn without_symbols(title: &str) -> String {
     rest.to_owned()
 }
 
+/// Whether `title` is the `user@host: folder` a shell sets at its prompt.
+pub(super) fn at_prompt(title: &str) -> bool {
+    let who = title.split_once(':').map(|(who, _)| who);
+    who.is_some_and(|who| who.contains('@') && !who.contains(' '))
+}
+
 impl Fact {
     /// The title when it says what the terminal does: not only its program's
     /// name, a folder, or the `user@host: folder` a shell sets.
@@ -126,12 +132,9 @@ impl Fact {
             !name.is_empty() && plain(title) == plain(name)
         };
         let known = AgentIcon::from_app(Some(&title.replace(' ', "-"))) != AgentIcon::Generic;
-        let shell = title
-            .split_once(':')
-            .is_some_and(|(who, _)| who.contains('@') && !who.contains(' '));
         (!title.is_empty()
             && !title.starts_with(['/', '~'])
-            && !shell
+            && !at_prompt(title)
             && !known
             && !same(app)
             && !same(&self.program))

@@ -85,6 +85,10 @@ fn font_look_and_imported_theme_survive_a_restart_together(cx: &mut TestAppConte
     });
     let length = fs::metadata(root.join(FILE)).map(|file| file.len());
     let length = length.unwrap_or_else(|e| panic!("{e}"));
+    // A list of families is only ever written by hand. The longest fits too,
+    // as the file above says; what a person can choose leaves room.
+    let by_hand = json!(expected.font.fallbacks).to_string().len() as u64;
+    let length = length - by_hand;
     assert!(length <= 3072, "{length} of 4,096 bytes");
 
     let again = launched(cx, &root);

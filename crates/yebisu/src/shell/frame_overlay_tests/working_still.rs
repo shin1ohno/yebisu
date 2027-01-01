@@ -9,7 +9,7 @@ use std::{cell::Cell, rc::Rc};
 const POLL: Duration = Duration::from_millis(33);
 
 /// What was asked of the window: `cx.notify` calls and frames drawn.
-struct Costs {
+pub(super) struct Costs {
     notified: Rc<Cell<usize>>,
     _watch: gpui::Subscription,
 }
@@ -25,13 +25,13 @@ impl Costs {
         }
     }
 
-    fn now(&self, view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (usize, u64) {
+    pub(super) fn now(&self, view: &Entity<Smoke>, cx: &mut VisualTestContext) -> (usize, u64) {
         let frames = view.read_with(cx, |this, _| this.find_handoff.frames);
         (self.notified.get(), frames)
     }
 
     /// Polls until the peer's last answers are drawn.
-    fn settle(&self, view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    pub(super) fn settle(&self, view: &Entity<Smoke>, cx: &mut VisualTestContext) {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut quiet = 0;
         while quiet < 30 {
@@ -61,10 +61,24 @@ fn poll(cx: &mut VisualTestContext) {
 }
 
 /// The window with its one agent and tab at work, drawn.
-fn working(cx: &mut TestAppContext) -> (Entity<Smoke>, Costs, &mut VisualTestContext) {
+pub(super) fn working(cx: &mut TestAppContext) -> (Entity<Smoke>, Costs, &mut VisualTestContext) {
     let (view, cx) = terminal(cx);
     let costs = Costs::watch(&view, cx);
     costs.settle(&view, cx);
+    let before = costs.now(&view, cx);
+    all_agents(&view, cx, AgentStatus::Working);
+    poll(cx);
+    assert_ne!(
+        costs.now(&view, cx),
+        before,
+        "positive control: a change is drawn"
+    );
+    costs.settle(&view, cx);
+    (view, costs, cx)
+}
+
+/// The host says that every agent and tab is in `status` now.
+pub(super) fn all_agents(view: &Entity<Smoke>, cx: &mut VisualTestContext, status: AgentStatus) {
     view.update(cx, |this, _| {
         let mut live = this
             .terminal
@@ -78,23 +92,14 @@ fn working(cx: &mut TestAppContext) -> (Entity<Smoke>, Costs, &mut VisualTestCon
             .cloned()
             .unwrap_or_else(|| panic!("snapshot"));
         for agent in &mut snapshot.agents {
-            agent.agent_status = AgentStatus::Working;
+            agent.agent_status = status;
         }
         for tab in &mut snapshot.tabs {
-            tab.agent_status = AgentStatus::Working;
+            tab.agent_status = status;
         }
         live.snapshot = Some(Arc::new(snapshot));
         live.dirty = true;
     });
-    let before = costs.now(&view, cx);
-    poll(cx);
-    assert_ne!(
-        costs.now(&view, cx),
-        before,
-        "positive control: a change is drawn"
-    );
-    costs.settle(&view, cx);
-    (view, costs, cx)
 }
 
 /// Every yellow dot of `side` drawn, in drawing order.

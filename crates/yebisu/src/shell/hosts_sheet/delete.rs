@@ -167,7 +167,9 @@ impl Smoke {
     /// OK: disconnect, move the selection, then delete in the background.
     pub(crate) fn hosts_confirm_delete(&mut self, cx: &mut Context<Self>) {
         // A jump of another host is refused before anything disconnects.
+        // So does a write of its variables, which must not land after it.
         if self.setup.busy
+            || self.shell.hosts_sheet.env.busy()
             || self
                 .shell
                 .hosts_sheet
@@ -227,6 +229,7 @@ impl Smoke {
                 // hidden ones and is closed below.
                 self.select_host(&next);
             } else {
+                self.terminal.painter.retire_images(cx);
                 self.input_transition(Self::clear_selected_terminal);
             }
         }
@@ -237,6 +240,7 @@ impl Smoke {
         .into_iter()
         .flatten()
         {
+            view.painter.retire_images(cx);
             disconnect(&mut view);
         }
         self.shell.herdr2.forget_host(host);

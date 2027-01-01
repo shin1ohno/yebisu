@@ -8,11 +8,14 @@ use std::{
     sync::{Arc, OnceLock, atomic::AtomicU64},
 };
 
+pub(crate) mod cursor_hold;
+
 #[derive(Clone, Default)]
 pub(crate) struct Live {
     pub notifications: crate::notifications::Inbox,
     pub connected: bool,
     pub search: crate::find::adapter::Mailbox,
+    pub read_all: Option<crate::handoff_view::select_all::Ticket>,
     /// Preserves target changes even when the latest-state mailbox skips a frame.
     pub input_epoch: u64,
     /// Herdr 2: the tab is drawn at the size it has on the computer.
@@ -28,6 +31,8 @@ pub(crate) struct Live {
     /// Herdr 2: the pictures on `surface`, read by this app itself.
     pub pictures: Arc<[crate::terminal_painter::PlacedReady]>,
     future_surface: Option<Arc<PaneSurfaceFrame>>,
+    /// `surface` while it is drawn with a cursor just hidden.
+    held_surface: Option<cursor_hold::HeldSurface>,
     pub keyboard_report_all: bool,
     pub status: String,
     /// Shared with Link and retired inboxes; UI polling cannot lose a stop.
@@ -43,6 +48,9 @@ pub(crate) struct Live {
     /// The one rename in flight and Herdr's answer, apart from navigation's
     /// `pending_request` so navigation goes on while it waits (issue #143).
     pub rename: Option<crate::shell::rename::RenameTicket>,
+    /// The `pane.scroll` of a dragged scroll thumb until Herdr answers it: the
+    /// link has one request on its way at a time, and what is typed waits too.
+    pub scroll_request: Option<String>,
     pub failed_request: Option<String>,
     /// One correlated receipt survives later focus snapshots until the next move.
     pub completed_request: Option<String>,
@@ -52,6 +60,8 @@ pub(crate) struct Live {
     /// The last space Herdr said it made, by the request that asked for it.
     pub created_space: Option<(String, String)>,
     pub dirty: bool,
+    /// The link's `output`: whoever replaces a mailbox's state keeps it.
+    pub output: Arc<crate::output_wake::Output>,
     /// L66: the one `pane.link.resolve` in flight and Herdr's answer.
     pub link_resolve: crate::terminal_links::resolve::Mailbox,
 }
@@ -110,9 +120,11 @@ impl Live {
             } => {
                 crate::find::adapter::receive(self, &request_id, &response);
                 crate::terminal_links::resolve::receive(self, &request_id, &response);
+                crate::handoff_view::select_all::receive(self, &request_id, &response);
                 if let Some(id) = crate::shell::space_groups::created_space(&response) {
                     self.created_space = Some((request_id.clone(), id));
                 }
+                self.scroll_request.take_if(|asked| *asked == request_id);
                 if crate::shell::rename::RenameTicket::answer(
                     &mut self.rename,
                     &request_id,
@@ -133,6 +145,8 @@ impl Live {
                 }
             }
             ClientEvent::CommandRejected { request_id, reason } => {
+                self.scroll_request
+                    .take_if(|asked| Some(&*asked) == request_id.as_ref());
                 // A rename's rejection is its own: the status bar's text and
                 // navigation's slot stay as they are.
                 if crate::shell::rename::RenameTicket::reject(
@@ -157,6 +171,7 @@ impl Live {
                 self.connected = false;
                 self.search.clear();
                 self.rename = None;
+                self.scroll_request = None;
                 if self.version_mismatch.get().is_none() {
                     self.status = format!("Disconnected: {reason}");
                 }
@@ -221,6 +236,7 @@ impl Live {
     /// navigation slots, and the status text.
     fn reject_command(&mut self, request_id: Option<String>, reason: String) {
         crate::terminal_links::resolve::reject(self, request_id.as_deref());
+        crate::handoff_view::select_all::reject(self, request_id.as_deref());
         if self
             .search
             .ticket
@@ -258,7 +274,7 @@ impl Live {
             if coherent(&snapshot, &future) {
                 self.snapshot = Some(snapshot);
                 self.pending_snapshot = None;
-                self.surface = Some(future);
+                self.show_surface(future, std::time::Instant::now());
                 if let Some(images) = self.pending_surface_images.take() {
                     self.surface_images = images;
                 }
@@ -329,7 +345,7 @@ impl Live {
             if let Some(images) = self.pending_surface_images.take() {
                 self.surface_images = images;
             }
-            self.surface = Some(surface);
+            self.show_surface(surface, std::time::Instant::now());
         }
     }
 }
@@ -398,5 +414,7 @@ fn input_panes(
         })
 }
 
+#[cfg(test)]
+mod cursor_hold_tests;
 #[cfg(test)]
 mod tests;

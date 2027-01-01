@@ -4,6 +4,8 @@ use super::*;
 use fixture::*;
 use gpui::{EntityInputHandler, TestAppContext, TextInputConfiguration, point, px, size};
 
+#[path = "compose_sheet_tests/copied.rs"]
+mod copied;
 #[path = "compose_sheet_tests/edges.rs"]
 mod edges;
 #[path = "compose_sheet_tests/field.rs"]

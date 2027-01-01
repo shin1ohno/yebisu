@@ -1,7 +1,13 @@
 //! What the app asks of a Herdr 2 worker, in the order it was asked.
 #[cfg(test)]
 use super::publication_probe;
-use super::{escape, find, find_all, pane_tree, paste::Upload, tab_program, vacate};
+use super::{
+    Start, escape, find, find_all,
+    herdr_doc_move::{Moved, Side},
+    pane_tree,
+    paste::Upload,
+    read_all, tab_program, vacate,
+};
 use crate::terminal_input::Destination;
 use sheprd_backend::{ClientPaneInputEvent, Size};
 use std::sync::mpsc::SyncSender;
@@ -30,15 +36,32 @@ pub(crate) enum Command {
     Resize(Size),
     /// Fit to iPad: the drawn tab takes this iPad's size (`keep.rs`).
     TakeSize,
-    /// The app, or this host in it, is in front again (`keep.rs`).
+    /// The app, its window or this host is in front again (`keep.rs`).
     Returned,
+    /// The size this view would be drawn at, while another host is on screen.
+    Refit(Size),
+    /// The view is on screen from now on (`worker/view.rs`).
+    Show,
     Split,
     SplitInDirection(bool),
     NewTab,
     /// A new tab that runs `tab_program`'s program.
     RunTab(tab_program::TabProgram),
+    /// New tab with a name, a program or a space of its own.
+    Open(Start),
     SelectTab(String),
+    /// Closes a tab that hides no pane; `CloseTabHiding` when it does.
     CloseTab(String),
+    /// Closes the tab `id` with the panes it hides, which are `hidden`: the
+    /// person was asked about them. Another one there ends nothing.
+    CloseTabHiding {
+        id: String,
+        hidden: Vec<String>,
+    },
+    /// The tab of this id moves one place, to the right for `true` (#1003).
+    MoveTab(String, bool),
+    /// The tab or pane closed last comes back (`closed.rs`).
+    Reopen,
     FocusAddress(String),
     /// Draws a document space of the `default` session, or the iPad-only
     /// tabs for `None` (#144 D2, owner answer D2-1).
@@ -46,6 +69,8 @@ pub(crate) enum Command {
     /// Herdr 2's New space: a space in the `default` core's document, never
     /// another session (#144 decision 10). `DocCatalog::made` names it.
     NewDocSpace(u64),
+    /// The same, in this folder of the host.
+    NewDocSpaceIn(u64, String),
     /// Renames a space of the `default` core's document; "" is the
     /// automatic name (#144 D3, Design E).
     RenameSpace {
@@ -59,6 +84,8 @@ pub(crate) enum Command {
     Find(find::Ask),
     /// Searches every terminal of the connection.
     FindAll(find_all::AskAll),
+    /// Select All, then Copy (parity #871).
+    ReadAll(read_all::Ask),
     /// Close Space on the connected `space-<ms>` session (#249): its live
     /// terminals end, then its server is stopped as an empty space is
     /// (`vacate.rs`). `asked` are the busy terminals the user agreed to end;
@@ -79,6 +106,8 @@ pub(crate) enum Command {
         name: String,
     },
     Focus(usize),
+    /// Next, Previous or an arrow, from the pane focused when it runs.
+    FocusPane(pane_tree::PaneStep),
     Orientation,
     /// Zoom (N panes): the focused pane alone, or the tiled panes back.
     ToggleZoom,
@@ -96,6 +125,19 @@ pub(crate) enum Command {
         path: Vec<usize>,
         index: usize,
         at: u16,
+    },
+    /// A tab or a pane goes to the side of terminal `beside`'s pane, with
+    /// everything running in it.
+    Move {
+        what: Moved,
+        beside: String,
+        side: Side,
+    },
+    /// `command`, pressed while `pane` was the one in use: refused when it
+    /// is not any more (`worker/aim.rs`).
+    At {
+        pane: String,
+        command: Box<Command>,
     },
     #[cfg(test)]
     PauseInput(crate::handoff::PublicationGate),

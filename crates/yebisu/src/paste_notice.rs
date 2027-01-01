@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 /// over it holds the keys.
 pub(crate) const NO_INPUT: &str = "Not pasted: the terminal takes no input now";
 
+/// Two rows of the Simulator's QA strip.
+const QA_STRIP: f32 = 96.;
+
 /// Long enough to read two lines.
 const SHOWN: Duration = Duration::from_secs(8);
 
@@ -64,6 +67,13 @@ impl Smoke {
         } else {
             0.
         };
+        // So have the controls of the Simulator's QA strip, which a test
+        // presses while the notice still shows.
+        let strip = if crate::shell::qa_strip::qa_strip_enabled() {
+            QA_STRIP
+        } else {
+            0.
+        };
         Some(
             div()
                 .id("paste-notice")
@@ -71,7 +81,9 @@ impl Smoke {
                 .role(Role::Alert)
                 .aria_label(notice.text.clone())
                 .absolute()
-                .bottom(overlay_bottom(&window.insets()) + self.toast_lift(window) + px(above))
+                .bottom(
+                    overlay_bottom(&window.insets()) + self.toast_lift(window) + px(above + strip),
+                )
                 .right(px(metric::INLINE_GAP))
                 .max_w(self.toast_max_width(window))
                 .p(px(metric::INSET))

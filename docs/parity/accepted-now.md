@@ -76,7 +76,8 @@ On disk: the named groups of spaces, by host (74db7bb5: `issue_1136_*`).
 | Commit | Accepted now | Test |
 | --- | --- | --- |
 | 1ef8b967 | A tapped web address on the host itself (`localhost`, 127.0.0.1) opens on 127.0.0.1 through the port forward of the host whose terminal showed it. No text starts a forward: without one the Forward port sheet asks. | `issue_1307_*`, `issue_1192_*`, `issue_441_*` |
-| 1ef8b967 | The same address written another way (`127.1`, `0x7f.1`, `[::ffff:127.0.0.1]`) opened the iPad's own 127.0.0.1, where the forwards of other hosts listen. Fixed with this page. | `an_address_a_browser_reads_as_the_machine_itself_is_loopback_too` |
+| 1ef8b967 | The same address written another way (`127.1`, `0x7f.1`, `[::ffff:127.0.0.1]`, and with `%6c` or full-width letters) opened the iPad's own 127.0.0.1, where the forwards of other hosts listen. Fixed with this page; the host is read by the `url` crate, as a browser reads it. | `an_address_a_browser_reads_as_the_machine_itself_is_loopback_too` |
+| 1ef8b967 | The same address in a terminal of another machine, which only the host's core reaches, opened the port of the host. Fixed: it opens nothing, and the status line names the machine. | `issue_1192_an_address_of_another_machines_terminal_opens_no_port_of_the_host` |
 | a5cefaea, 1ef8b967 | The same for a link in a mod's text. | `issue_1307_a_mods_localhost_link_*` |
 | a5cefaea | A link in a mod's text with a user name or password in its address opened, which a link in the terminal does not. Fixed with this page. | `a_mods_link_with_a_user_name_or_password_opens_nothing` |
 | e811f664, 16a0516f, 4a99b5f5 | A program on Herdr 2 reads the iPad's clipboard (OSC 52), only with a setting that is off by default, and only from a pane in sight, with nothing over it, in an app in use. Text over the limit gets no answer, and answers are 250 ms apart. | `issue_373_*` |
@@ -120,7 +121,7 @@ make yebisu draw a mod today, and the rows on mods are for the day it can.
 | --- | --- | --- |
 | 95564f40, 53d954eb | Changes runs one fixed, read-only Python program on the host, after a tap; host text reaches it only as hex. git is told to run no filter, monitor, hook, text converter or outside diff of a repository and to fetch nothing. A filter it cannot be told to skip keeps the repository from being read. | `looking_runs_no_*`, `a_filter_that_cannot_be_switched_off_is_not_run`, `a_partial_clone_fetches_nothing`, `the_command_carries_host_text_only_as_hex` |
 | 95564f40 | The same with hooks that newer gits take from the settings (`hook.*`): nothing here writes an index, so none should run. | none that shows it: git here is 2.43, without them |
-| fac7fd94, e80a1a79 | Resume types one of four fixed commands and Return, after a tap, into the pane the row was drawn for, if nothing was typed or pasted on that line here and the cursor stands at what looks like an empty prompt, or at the prompt that followed a Ctrl-C from here. | `issue_288_*` |
+| fac7fd94, e80a1a79 | Resume types one of four fixed commands and Return, after a tap on the row with that whole line under it, into the pane the row was drawn for, if nothing was typed or pasted on that line here and the cursor stands at what looks like an empty prompt, or at the prompt that followed a Ctrl-C from here. When the new shell is in another folder than the agent was, nothing is typed and the folder is named. | `issue_288_*`, `issue_1568_*` |
 | fac7fd94 | Resume would still add to a line typed elsewhere that nothing on the screen tells from a prompt: typed after the newest frame, not echoed, or ending like a prompt (`echo $`) behind a prompt without a usual end. | none: not visible |
 | 10fb6b2d | A theme's JSON is read from the clipboard, after a tap, and kept in a file of its own. | `issue_197_*`, `issue_1100_*` |
 | a5cefaea | A mod's text can hold links, under the rule of a link in a terminal: Command opens one whose address was seen; otherwise, and after a long press or a secondary click, a card names the address and asks. A plain tap is the mod's. | `mod_links::tests::*`, `issue_1071_*`, `only_checked_web_addresses_are_links` |
@@ -134,5 +135,5 @@ make yebisu draw a mod today, and the rows on mods are for the day it can.
 | ef0d8c7b, c37bfaaa | A mod's own default keys work, below the host's bindings, and it learns which space, tab and pane the person is on when they tap or press a key in it. | `issue_1806_*`, `issue_1652_*` |
 
 On disk: a marker while a mod loads (its digest and how often it ended the app), a record of the terminals that run an
-agent (the core's id, the terminal's address, the agent's name and process number, no text of the host), the imported
+agent (the core's id, the terminal's address, the agent's name, process number and folder; the last is the host's word), the imported
 theme and the setting for the typing pulse. The places of a mod's windows are not kept.

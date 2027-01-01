@@ -7,7 +7,7 @@ use crate::{
 };
 use gpui::{Entity, EntityInputHandler, TestAppContext, VisualTestContext};
 use std::time::Duration;
-use yebisu_parity::compose::{MAX_TEXT_BYTES, Msg};
+use yebisu_parity::compose::{DraftKey, MAX_DRAFTS, MAX_TEXT_BYTES, Msg};
 
 /// Closes the sheet as a tap beside it does, waits until a second tap is a new
 /// one, and lets the terminal go on.
@@ -189,4 +189,43 @@ fn issue_1110_the_end_of_a_long_draft_is_in_view_after_a_quote(cx: &mut TestAppC
         scrolled.is_some_and(|y| y <= gpui::px(-50. * 22.)),
         "{scrolled:?}"
     );
+}
+
+/// Compose has no place for another draft and asks about the old ones. Once
+/// they are deleted, the quote that the sheet was opened for is in it; after
+/// Cancel it is forgotten.
+#[gpui::test]
+fn a_quote_waits_for_the_question_about_old_drafts(cx: &mut TestAppContext) {
+    let (view, cx, wire) = showing(cx, "quote-full", &[(5, "100 records")]);
+    let fill = |view: &Entity<Smoke>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| {
+            for n in 0..MAX_DRAFTS {
+                let key = DraftKey {
+                    host: "1:quote-full".into(),
+                    target: format!("pane:w9:p{n}"),
+                };
+                let desk = &mut this.shell.compose.desk;
+                let sheet = desk.open(&key, true);
+                let mut sheet = sheet.unwrap_or_else(|error| panic!("{error}"));
+                sheet.update(Msg::Paste("old".into()));
+                assert_eq!(desk.keep(&sheet), Ok(()));
+            }
+        });
+    };
+    fill(&view, cx);
+    drag(&view, cx, (0, 5), (10, 5));
+    tap(cx, "edit-bar-quote");
+    tap(cx, "close-ask-cancel");
+    cx.update(|window, cx| view.update(cx, |this, cx| this.open_compose(window, cx)));
+    cx.run_until_parked();
+    tap(cx, "close-ask-confirm");
+    assert_draft(&view, cx, "");
+    close(&view, cx);
+
+    fill(&view, cx);
+    drag(&view, cx, (0, 5), (10, 5));
+    tap(cx, "edit-bar-quote");
+    tap(cx, "close-ask-confirm");
+    assert_draft(&view, cx, "> 100 records\n\n");
+    assert_eq!(received(&view, cx, &wire), []);
 }

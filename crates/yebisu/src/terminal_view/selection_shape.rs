@@ -233,7 +233,7 @@ fn block(selection: &Selection) -> Vec<(u16, Range<u16>)> {
 }
 
 /// A block's text, a line for each row without the blanks that fill it up.
-fn block_text(selection: &Selection) -> Option<String> {
+pub(crate) fn block_text(selection: &Selection) -> Option<String> {
     let mut text = String::new();
     for (index, (row, columns)) in block(selection).into_iter().enumerate() {
         if index > 0 {

@@ -14,6 +14,8 @@ pub(crate) mod hidden;
 pub(crate) mod machine_rows;
 pub(crate) mod names;
 mod new_space;
+#[cfg(test)]
+pub(crate) use new_space::folder_script;
 pub(crate) mod panes;
 mod removed;
 pub(crate) mod session;
@@ -25,8 +27,14 @@ pub(crate) const HERDR2_SESSION: &str = "default";
 pub(crate) struct Herdr2State {
     selected: BTreeMap<String, String>,
     new_space: Option<new_space::Chooser>,
-    host_probe: Option<gpui::Task<()>>,
+    /// The sheet of the last Herdr 2 space asked for, its connection and number: it
+    /// comes back with the reason when the host refuses the space.
+    asked_space: Option<(new_space::Chooser, u64, u64)>,
+    /// Draws again once the user stopped typing, for that sheet.
+    refusal_wait: Option<gpui::Task<()>>,
     known_kinds: new_space::KnownKinds,
+    /// The hosts being asked now, whether New space is open or not.
+    host_checks: BTreeMap<String, gpui::Task<()>>,
     #[cfg(test)]
     test_check: Option<new_space::TestCheck>,
     #[cfg(all(target_os = "ios", target_abi = "sim", not(test)))]
@@ -59,6 +67,7 @@ impl Herdr2State {
 
     /// A deleted saved host (#250): no space of it is selected any more.
     pub(crate) fn forget_host(&mut self, host: &str) {
+        self.host_checks.remove(host);
         self.selected.remove(host);
         self.known_kinds.forget(host);
     }

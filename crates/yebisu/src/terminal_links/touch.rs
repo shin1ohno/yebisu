@@ -67,6 +67,8 @@ pub(crate) struct Card {
     pub(crate) destination: Option<String>,
     /// The path a refused file link names on the pane's host (`copy.rs`).
     pub(crate) path: Option<String>,
+    /// Another machine than the pane's host that a file link names.
+    pub(crate) machine: Option<String>,
     pub(crate) context: ReadFrom,
 }
 
@@ -144,6 +146,8 @@ pub(crate) enum Blocker {
     Field,
     Navigating,
     Suspended,
+    /// The card would show an address the terminal hides.
+    TextHidden,
 }
 
 /// The context a card was shown in, compared whole (`PartialEq`) before any
@@ -204,6 +208,8 @@ impl Smoke {
             Blocker::Navigating
         } else if self.terminal.reconnect.suspended {
             Blocker::Suspended
+        } else if self.terminal_look.text_hidden {
+            Blocker::TextHidden
         } else {
             return None;
         };
@@ -332,10 +338,20 @@ impl Smoke {
                 unproven: true,
                 ..
             }) => (Proof::Resolving, None),
-            Some(Link {
-                target: Target::Refused(refusal),
-                ..
-            }) => (Proof::Refused(refusal.clone()), None),
+            // A path is shown as the card's target; its own text when it differs.
+            Some(
+                link @ Link {
+                    target: Target::Refused(refusal),
+                    ..
+                },
+            ) => {
+                let file = *refusal == Refusal::Path;
+                let shown = file.then(|| label(&surface, link, context.hyperlink));
+                let shown = shown
+                    .flatten()
+                    .filter(|text| destination.as_ref() != Some(text));
+                (Proof::Refused(refusal.clone()), shown)
+            }
             Some(Link {
                 target: Target::Terminal(address),
                 ..
@@ -351,6 +367,9 @@ impl Smoke {
             held,
             proof,
             label,
+            machine: destination
+                .as_deref()
+                .and_then(|text| super::file::other_machine_named(text, &context.host)),
             destination,
             path,
             context: ReadFrom::Pane(Box::new(context)),
@@ -393,6 +412,7 @@ impl Smoke {
             label: link.label().map(str::to_owned),
             destination: Some(link.url.clone()),
             path: None,
+            machine: None,
             context: ReadFrom::Mod(read),
         };
         self.show_url_card(card, cx);
@@ -468,16 +488,17 @@ impl Smoke {
             cx.notify();
             return;
         }
-        let link = match &card.context {
-            ReadFrom::Pane(context) => context.link.as_ref(),
-            ReadFrom::Mod(_) => None,
+        let (link, pane) = match &card.context {
+            ReadFrom::Pane(context) => (context.link.as_ref(), context.pane.as_ref()),
+            ReadFrom::Mod(_) => (None, None),
         };
+        let machine = super::localhost::elsewhere(&url, pane.map(|(pane, ..)| pane.as_str()));
         let joined = link
             .is_some_and(|link| !link.continued.is_empty())
             .then_some(url.as_str());
         crate::qa_ax::count("url_card_open");
         self.terminal.url_actions.opened += 1;
-        self.open_web_link(&url, joined, cx);
+        self.open_web_link(&url, joined, machine.as_deref(), cx);
         self.url_card_receipt("opened");
         cx.notify();
     }
@@ -707,7 +728,7 @@ impl CardContext {
 
 /// The pane holding frame cell `cell`: its ID, inner rectangle and content
 /// revision; `None` for a surface without panes.
-fn pane_identity(
+pub(super) fn pane_identity(
     surface: &PaneSurfaceFrame,
     (column, row): (u16, u16),
 ) -> Option<(String, SurfaceRect, u64)> {
@@ -724,12 +745,12 @@ fn explicit_destination(surface: &PaneSurfaceFrame, cell: (u16, u16)) -> Option<
 }
 
 fn hyperlink(surface: &PaneSurfaceFrame, (column, row): (u16, u16)) -> Option<&String> {
+    let (columns, _) = super::pane_area(surface, column, row)?;
     let frame = &surface.frame;
-    let width = usize::from(frame.width);
-    let cell = frame
-        .cells
-        .get(usize::from(row) * width + usize::from(column))?;
-    let index = cell.hyperlink?;
+    let (cells, selected, source) =
+        super::link_cell(frame, column, row, columns.start, columns.end)?;
+    // As `frame_link`: a wide glyph's second cell may not carry the link.
+    let index = cells[selected].hyperlink.or(cells[source].hyperlink)?;
     frame.hyperlinks.get(index as usize)
 }
 

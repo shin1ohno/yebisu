@@ -198,6 +198,9 @@ fn mailbox_hands_each_change_once() {
         busy: Vec::new(),
         names: BTreeMap::new(),
         stats: WriteStats::default(),
+        seen: Default::default(),
+        stranded: Vec::new(),
+        unlabelled: Vec::new(),
     };
     let mut seen = 0;
     assert!(mailbox.since(&mut seen).is_none());

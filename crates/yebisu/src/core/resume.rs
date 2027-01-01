@@ -1,4 +1,4 @@
-//! Agents a host restart ended (issue 288).
+//! Agents a host restart ended (issues 288 and 1568).
 //!
 //! herdr-core keeps a terminal over a restart, but its program is gone and a
 //! new shell runs in its place, so the tab looks alive and does nothing. The
@@ -10,6 +10,7 @@
 //!
 //! herdr-core's hello names no server process and no boot, so the evidence is
 //! the terminal's own process: only a new shell in the terminal changes it.
+//! Where the core says why, a reason other than its restart is none.
 use super::{running, store};
 use serde_json::{Value, json};
 use sheprd_core_client::wire::Terminal;
@@ -26,6 +27,11 @@ use std::{
 /// How long a list says what a terminal runs. The next one comes a second
 /// later; while lists fail or hang, nobody knows that the shell still waits.
 const FRESH: Duration = Duration::from_secs(5);
+
+/// Why a kept terminal has a new shell, as the core says it.
+const RESTARTED: &str = "stopped_by_restart";
+/// The longest program name remembered.
+const LONGEST_NAME: usize = 64;
 
 /// The agents that can continue their last conversation in a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,26 +75,78 @@ impl Agent {
         }
     }
 
+    /// The agent of this program, or of this name in a report of its own.
     fn named(name: &str) -> Option<Self> {
+        let name = match name {
+            "claude-code" => "claude",
+            name => name,
+        };
         Self::ALL.into_iter().find(|agent| agent.name() == name)
     }
 }
 
+/// An agent that ran in a terminal until the host restarted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Offer {
+    /// The program's name.
+    pub(crate) app: String,
+    /// The folder it ran in, to be shown; empty when it is not known.
+    pub(crate) folder: String,
+}
+
+impl Offer {
+    /// What goes on with it, without the Return after it. `None` for a
+    /// program yebisu does not know.
+    pub(crate) fn command(&self) -> Option<&'static str> {
+        Agent::named(&self.app).map(Agent::command)
+    }
+
+    /// The … menu's row, when there is something to type.
+    pub(crate) fn label(&self) -> Option<&'static str> {
+        Agent::named(&self.app).map(Agent::label)
+    }
+}
+
+#[cfg(test)]
+impl From<Agent> for Offer {
+    fn from(agent: Agent) -> Self {
+        Self {
+            app: agent.name().to_owned(),
+            folder: String::new(),
+        }
+    }
+}
+
+/// `app` as a program's plain name; anything else is no agent.
+fn plain_name(app: &str) -> Option<&str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    let known = Agent::named(app).map_or(app, |agent| agent.name());
+    (!app.is_empty() && app.len() <= LONGEST_NAME && app.chars().all(plain)).then_some(known)
+}
+
 /// What a terminal's foreground says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Runs {
-    Agent(Agent),
+enum Runs<'a> {
+    Agent(&'a str),
     Shell,
     Other,
     /// No foreground is known: nothing is concluded.
     Unknown,
 }
 
-/// Reads the foreground only: a kept terminal's own command line still names
-/// the agent it was started with after a shell replaced it.
-fn runs(terminal: &Terminal) -> Runs {
+/// Reads the foreground, and what an agent reports of itself: a kept
+/// terminal's own command line still names the agent it was started with after
+/// a shell replaced it.
+fn runs(terminal: &Terminal) -> Runs<'_> {
+    let reported = terminal.status.as_ref();
+    let reported = reported.and_then(|status| plain_name(&status.app));
     let Some(foreground) = &terminal.foreground else {
-        return Runs::Unknown;
+        let restarted = terminal.reason.as_deref() == Some(RESTARTED);
+        return match reported {
+            Some(app) => Runs::Agent(app),
+            None if restarted && !running::runs_program(terminal) => Runs::Shell,
+            None => Runs::Unknown,
+        };
     };
     let program = foreground.argv.first().unwrap_or(&foreground.name);
     // An agent written in JavaScript can show its runtime first.
@@ -100,18 +158,21 @@ fn runs(terminal: &Terminal) -> Runs {
         .into_iter()
         .flatten()
         .find_map(|name| Agent::named(running::base(name)));
-    match agent {
-        Some(agent) => Runs::Agent(agent),
-        None if program.is_empty() => Runs::Unknown,
-        None if running::is_shell(program) => Runs::Shell,
-        None => Runs::Other,
+    match (agent, reported) {
+        (Some(agent), _) => Runs::Agent(agent.name()),
+        // A shell in front: the report is of a program that is gone.
+        (None, _) if running::is_shell(program) => Runs::Shell,
+        (None, Some(app)) => Runs::Agent(app),
+        (None, None) if program.is_empty() => Runs::Unknown,
+        (None, None) => Runs::Other,
     }
 }
 
-/// The folder the terminal's program works in; empty when it is not known.
+/// The folder the terminal's program works in; empty when it is not known. A
+/// core that names no foreground says where the terminal began.
 fn folder(terminal: &Terminal) -> String {
-    let folder = terminal.foreground.as_ref().map(|now| now.cwd.as_str());
-    checked_folder(folder.unwrap_or_default())
+    let front = terminal.foreground.as_ref().map(|now| now.cwd.as_str());
+    checked_folder(front.unwrap_or(&terminal.cwd))
 }
 
 /// `folder` as it is remembered: one that is no plain, bounded line is not
@@ -128,19 +189,22 @@ fn checked_folder(folder: &str) -> String {
 /// What the file keeps of one terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Kept {
-    agent: Agent,
+    app: String,
     pid: i32,
     folder: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Seen {
-    agent: Agent,
+    app: String,
     /// The terminal's process while the agent ran in it.
     pid: i32,
     /// Where the agent worked: its last conversation is that folder's. It is
     /// compared and shown, never typed.
     folder: String,
+    /// Only its own report told of it: a list without one, and without a
+    /// foreground, shows that it ended.
+    reported: bool,
     /// The last list no longer showed it. A stopping server ends its programs
     /// one by one, so one list alone forgets nothing.
     doubted: bool,
@@ -149,7 +213,7 @@ struct Seen {
 impl Seen {
     fn kept(&self) -> Kept {
         Kept {
-            agent: self.agent,
+            app: self.app.clone(),
             pid: self.pid,
             folder: self.folder.clone(),
         }
@@ -160,7 +224,7 @@ impl Seen {
 /// thread never waits for a file.
 #[derive(Debug, Default)]
 struct Shown {
-    offers: BTreeMap<String, Agent>,
+    offers: BTreeMap<String, Offer>,
     /// The offered terminals whose shell is in another folder than the agent
     /// was, with the agent's.
     away: BTreeMap<String, String>,
@@ -178,16 +242,16 @@ impl Offers {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The agent the terminal `address` can continue.
-    pub(crate) fn get(&self, address: &str) -> Option<Agent> {
+    /// The agent that ran in the terminal `address`.
+    pub(crate) fn get(&self, address: &str) -> Option<Offer> {
         self.at(address, Instant::now())
     }
 
-    fn at(&self, address: &str, now: Instant) -> Option<Agent> {
+    fn at(&self, address: &str, now: Instant) -> Option<Offer> {
         let shown = self.lock();
         let listed = shown.listed?;
         let fresh = now.saturating_duration_since(listed) < FRESH;
-        shown.offers.get(address).copied().filter(|_| fresh)
+        shown.offers.get(address).filter(|_| fresh).cloned()
     }
 
     /// The folder the agent of `address` worked in, when the shell there now
@@ -197,7 +261,7 @@ impl Offers {
     }
 
     /// Every terminal with an offer, for the AGENTS rows.
-    pub(crate) fn all(&self) -> BTreeMap<String, Agent> {
+    pub(crate) fn all(&self) -> BTreeMap<String, Offer> {
         let shown = self.lock();
         let listed = shown.listed.filter(|listed| listed.elapsed() < FRESH);
         listed.map_or_else(BTreeMap::new, |_| shown.offers.clone())
@@ -208,20 +272,20 @@ impl Offers {
     }
 
     #[cfg(test)]
-    pub(crate) fn publish(&self, address: &str, agent: Agent) {
+    pub(crate) fn publish(&self, address: &str, offer: impl Into<Offer>) {
         let mut shown = self.lock();
-        shown.offers.insert(address.to_owned(), agent);
+        shown.offers.insert(address.to_owned(), offer.into());
         // It stays, however slowly the test draws.
         shown.listed = Some(Instant::now() + Duration::from_secs(600));
     }
 
     /// Accepts the offer of `address`: the caller types its command. Only
     /// the first call gets it.
-    pub(crate) fn take(&self, address: &str) -> Option<Agent> {
+    pub(crate) fn take(&self, address: &str) -> Option<Offer> {
         let mut shown = self.lock();
-        let agent = shown.offers.remove(address)?;
+        let offer = shown.offers.remove(address)?;
         shown.taken.insert(address.to_owned());
-        Some(agent)
+        Some(offer)
     }
 }
 
@@ -263,9 +327,10 @@ impl Watch {
             .iter()
             .map(|(address, kept)| {
                 let seen = Seen {
-                    agent: kept.agent,
+                    app: kept.app.clone(),
                     pid: kept.pid,
                     folder: kept.folder.clone(),
+                    reported: false,
                     doubted: false,
                 };
                 (address.clone(), seen)
@@ -291,38 +356,45 @@ impl Watch {
             let Some(pid) = terminal.pid else { continue };
             let address = &terminal.address;
             listed.insert(address.as_str());
+            let restarted = (terminal.reason.as_deref()).is_none_or(|why| why == RESTARTED);
             match (runs(terminal), self.seen.get_mut(address)) {
-                (Runs::Agent(agent), _) => {
+                (Runs::Agent(app), _) => {
                     if self.seen.len() < MAX_SEEN || self.seen.contains_key(address) {
                         let seen = Seen {
-                            agent,
+                            app: app.to_owned(),
                             pid,
                             folder: folder(terminal),
+                            reported: terminal.foreground.is_none(),
                             doubted: false,
                         };
                         self.seen.insert(address.clone(), seen);
                     }
                 }
-                (Runs::Shell, Some(seen)) if seen.pid != pid => {
+                (Runs::Shell, Some(seen)) if seen.pid != pid && restarted => {
                     seen.doubted = false;
                     // A program that reports a status is no bare shell.
                     if terminal.status.is_none() {
-                        offers.insert(address.clone(), seen.agent);
+                        let offer = Offer {
+                            app: seen.app.clone(),
+                            folder: seen.folder.clone(),
+                        };
+                        offers.insert(address.clone(), offer);
                         let here = folder(terminal);
                         if !here.is_empty() && !seen.folder.is_empty() && here != seen.folder {
                             away.insert(address.clone(), seen.folder.clone());
                         }
                     }
                 }
+                (Runs::Unknown, Some(seen)) if !seen.reported => {}
                 // The agent ended by itself, or another program followed it.
-                (Runs::Shell | Runs::Other, Some(seen)) => {
+                (Runs::Shell | Runs::Other | Runs::Unknown, Some(seen)) => {
                     if seen.doubted {
                         self.seen.remove(address);
                     } else {
                         seen.doubted = true;
                     }
                 }
-                (Runs::Unknown, _) | (_, None) => {}
+                (_, None) => {}
             }
         }
         self.seen.retain(|address, seen| {
@@ -365,7 +437,7 @@ impl Watch {
                 let left = room.checked_sub(kept.folder.len());
                 room = left.unwrap_or(room);
                 let folder = left.map_or("", |_| kept.folder.as_str());
-                let entry = json!({"agent": kept.agent.name(), "pid": kept.pid, "folder": folder});
+                let entry = json!({"agent": kept.app, "pid": kept.pid, "folder": folder});
                 (address.clone(), entry)
             })
             .collect::<serde_json::Map<_, _>>();
@@ -391,11 +463,11 @@ fn read(value: &Value) -> BTreeMap<String, Kept> {
         .iter()
         .take(MAX_SEEN)
         .filter_map(|(address, entry)| {
-            let agent = Agent::named(entry["agent"].as_str()?)?;
+            let app = plain_name(entry["agent"].as_str()?)?.to_owned();
             let pid = i32::try_from(entry["pid"].as_i64()?).ok()?;
             // A record of an older version has no folder.
             let folder = checked_folder(entry["folder"].as_str().unwrap_or_default());
-            Some((address.clone(), Kept { agent, pid, folder }))
+            Some((address.clone(), Kept { app, pid, folder }))
         })
         .collect()
 }

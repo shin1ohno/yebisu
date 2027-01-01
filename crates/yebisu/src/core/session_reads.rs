@@ -49,7 +49,6 @@ impl Session {
     pub(crate) fn names(&self) -> std::collections::BTreeMap<String, String> {
         self.statuses.names()
     }
-    #[cfg(test)]
     pub(crate) fn statuses_mailbox(&self) -> status::StatusMailbox {
         self.statuses.clone()
     }

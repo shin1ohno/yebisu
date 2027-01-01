@@ -337,26 +337,33 @@ impl Editor {
             (selected.end, selected.start)
         };
         let to = match key {
-            EditKey::Backspace if caret => return self.remove(self.before(head)..head),
-            EditKey::Delete if caret => return self.remove(head..self.after(head)),
-            EditKey::RemoveWord if caret => return self.remove(self.word_before(head)..head),
+            EditKey::Backspace if caret => {
+                return self.remove(self.before(head)..head, Cause::Removed);
+            }
+            EditKey::Delete if caret => {
+                return self.remove(head..self.after(head), Cause::Removed);
+            }
+            // A word or a line that goes is a step of its own for Undo.
+            EditKey::RemoveWord if caret => {
+                return self.remove(self.word_before(head)..head, Cause::Whole);
+            }
             // At the start of a line, this joins it to the line before.
             EditKey::RemoveLine if caret => {
                 let start = self.line_start(head).min(self.before(head));
-                return self.remove(start..head);
+                return self.remove(start..head, Cause::Whole);
             }
             EditKey::RemoveShellWord if caret => {
-                return self.remove(self.shell_word_before(head)..head);
+                return self.remove(self.shell_word_before(head)..head, Cause::Whole);
             }
             EditKey::RemoveToLineStart if caret => {
-                return self.remove(self.line_start(head)..head);
+                return self.remove(self.line_start(head)..head, Cause::Whole);
             }
             EditKey::RemoveToLineEnd if caret => {
                 let end = self.line_end(head);
                 let end = if end == head { self.after(head) } else { end };
-                return self.remove(head..end);
+                return self.remove(head..end, Cause::Whole);
             }
-            key if key.removes() => return self.remove(selected),
+            key if key.removes() => return self.remove(selected, Cause::Removed),
             EditKey::Left if !caret && !extend => selected.start,
             EditKey::Right if !caret && !extend => selected.end,
             EditKey::Left => self.before(head),
@@ -485,13 +492,13 @@ impl Editor {
         })
     }
 
-    fn remove(&mut self, bytes: Range<usize>) {
+    fn remove(&mut self, bytes: Range<usize>, cause: Cause) {
         if bytes.is_empty() {
             return;
         }
         let cause = match self.marked {
             Some(_) => Cause::More,
-            None => Cause::Removed,
+            None => cause,
         };
         // Text that gets shorter is never refused.
         if let Ok(change) = self.apply(bytes, "", cause) {
