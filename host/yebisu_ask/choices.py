@@ -5,6 +5,7 @@ import json
 import os
 import re
 import unicodedata
+from urllib.parse import quote, urlsplit
 
 TEXT_LIMIT = 64 * 1024
 STOP = "The owner said no. Stop here and wait for them."
@@ -14,6 +15,9 @@ PLACES = {"localSettings": "this project's own settings on this host (.claude/se
           "projectSettings": "this project's shared settings (.claude/settings.json)",
           "userSettings": "your settings for every project (~/.claude/settings.json)",
           "session": "this session only"}
+
+
+HINT = "(shift+tab)"  # Some versions draw a shorter `No` over it and leave its end standing.
 
 
 class Refused(Exception):
@@ -77,6 +81,8 @@ def dialog(screen, tool, data, cwd="/", change=None):
     found = options(lines[ask + 1:end], strict=not ends)
     labels = [(n, re.sub(r"\s*(\((shift\+tab|esc|tab)\)|shift\+tab to .*)\s*$", "", label).strip())
               for n, label in found]
+    hinted = any(label.rstrip().endswith(HINT) for _, label in found)
+    labels = [(n, "No" if hinted and label[:2] == "No" and label[2:] and HINT.endswith(label[2:]) else label) for n, label in labels]
     noes = [label for _, label in labels if label.startswith(("No", "Type here"))]
     if len(labels) < 2 or tool != "ExitPlanMode" and (not noes or any(re.match(r"No(?!,|$)", label) for label in noes)):
         return None  # Still being drawn: every permission dialog has a No, and none has one that runs into other text.
@@ -145,16 +151,18 @@ def shows(lines, tool, data, whole=True, cwd="/", change=None):
         # Of a dialog that is higher than the screen, everything up to the command's end must be the command.
         return not whole and any(len(seen[:end]) >= 12 and text.endswith(seen[:end]) for end in ends)
     if data.get("url"):
-        return there(str(data["url"]), closed=True)
+        return any(there(form, closed=True) for form in addresses(str(data["url"])))
     home = os.path.expanduser("~")
     if path and tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         # Edits of one file, or of files with one name, follow each other, and the dialog before may still be up.
         path = str(path)
         named = {visible(form) for form in (path, os.path.relpath(path, cwd), path.replace(home, "~", 1))} & {visible(line) for line in lines}
-        drawn = drawn_lines(lines)
+        new = (change or {}).get("change") == "add"
+        drawn = drawn_lines(lines, signs=not new)
         ours = {mark: visible("".join(text for hunk in (change or {}).get("hunks", []) for one, text in hunk["lines"] if one == mark))
                 for mark in "+-"}
-        new = tool == "Write" and not any(mark for mark, _ in drawn)  # A new file is drawn without marks.
+        if tool == "Write" and not any(mark for mark, _ in drawn):  # A new file is drawn without signs.
+            new, drawn = True, drawn_lines(lines, signs=False)
         known = [text in ours[mark or "+"] for mark, text in drawn if mark or new]
         # A long change moves the path off the screen. Then the change itself must show whose dialog it is.
         return there(os.path.basename(path)) and all(known if change else []) and bool(named or (known and change))
@@ -164,9 +172,21 @@ def shows(lines, tool, data, whole=True, cwd="/", change=None):
     return all(there(text) or there(json.dumps(text, ensure_ascii=False)[1:-1]) for text in texts) and bool(texts or there(tool.split("__")[-1]))
 
 
-def drawn_lines(lines):
-    """[(mark, text)] of the numbered lines of a change that a dialog shows. mark: +, - or nothing."""
-    found = [re.match(r"\s*\d+ +(?:([+-]) ?)?(.*)$", line) for line in lines]
+def addresses(url):
+    """The address as it was asked for, and as Claude Code draws it once it has parsed it."""
+    forms = [url, quote(url, safe="%:/?#[]@!$&'()*+,;=-._~|^`{}\\")]
+    try:
+        host = urlsplit(url).hostname or ""
+        forms.append(forms[1].replace(quote(host), host.encode("idna").decode(), 1))
+    except (UnicodeError, ValueError):
+        pass
+    return forms
+
+
+def drawn_lines(lines, signs=True):
+    """[(sign, text)] of the numbered lines of a change that a dialog shows. sign: +, - or nothing.
+    It stands right after the number and a space; one further on belongs to the text."""
+    found = [re.match(r"\s*\d+ ([+-])?(.*)$" if signs else r"\s*\d+ ()(.*)$", line) for line in lines]
     return [(one.group(1) or "", visible(one.group(2))) for one in found if one and visible(one.group(2))]
 
 

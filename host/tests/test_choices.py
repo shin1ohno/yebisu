@@ -100,6 +100,42 @@ class Dialogs(unittest.TestCase):
         self.assertFalse(found(screen("../p/a.py", " 1 x = 2"), "/w/p/a.py", ("+", "x = 3"), tool="Write"))
         self.assertFalse(found(screen("", "…"), "/w/p/a.py", *ours), "nothing shows whose it is")
 
+    def test_a_line_of_an_edit_that_begins_with_a_sign(self):
+        """The sign of a change stands right after the number's space. A new file is drawn without signs."""
+        def screen(title, *lines):
+            return "\n".join(["─" * 60, title, " n.md", "╌" * 60, *lines, "╌" * 60, " Do you want to make this edit to n.md?",
+                              " ❯ 1. Yes", "   2. No", "", " Esc to cancel"])
+
+        def found(tool, shown, kind, *change):
+            entry = {"change": kind, "hunks": [{"lines": [[mark, text] for mark, text in change]}]}
+            return dialog(shown, tool, {"file_path": "/w/n.md"}, "/w", entry) is not None
+        edit = screen(" Edit file", " 1  - first", " 2 -- old", " 2 +- new", " 3  + third")
+        ours = ((" ", "- first"), ("-", "- old"), ("+", "- new"), (" ", "+ third"))
+        self.assertTrue(found("Edit", edit, "edit", *ours))
+        self.assertFalse(found("Edit", edit, "edit", *ours[:2], ("+", "- other"), ours[3]))
+        made = screen(" Create file", " 1 - first", " 2 + second", " 3 third")
+        self.assertTrue(found("Write", made, "add", ("+", "- first"), ("+", "+ second"), ("+", "third")))
+        self.assertFalse(found("Write", made, "add", ("+", "- first"), ("+", "second else"), ("+", "third")))
+
+    def test_an_address_is_drawn_percent_encoded(self):
+        def screen(shown):
+            return f"{'─' * 60}\n Fetch\n\n   url: {shown}\n   prompt: p\n\n Do you want to allow Claude to fetch this content?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
+        for asked, shown in (("https://e.org/日本/a?q=é b", "https://e.org/%E6%97%A5%E6%9C%AC/a?q=%C3%A9%20b"),
+                             ("https://bücher.example/a", "https://xn--bcher-kva.example/a"), ("https://e.org/a%2Fb", "https://e.org/a%2Fb")):
+            self.assertIsNotNone(dialog(screen(shown), "WebFetch", {"url": asked}), asked)
+        self.assertIsNone(dialog(screen("https://e.org/a%2Fb"), "WebFetch", {"url": "https://e.org/a/b"}))
+        self.assertIsNone(dialog(screen("https://e.org/%E6%97%A5/a"), "WebFetch", {"url": "https://e.org/本/a"}))
+
+    def test_a_no_drawn_over_the_hint_of_the_line_above(self):
+        """In a narrow terminal some versions leave the end of `(shift+tab)` behind a shorter `No`."""
+        def screen(no, hint="(shift+tab)"):
+            return f"{'─' * 45}\n Edit file\n a.py\n Do you want to make this edit to a.py?\n ❯ 1. Yes\n   2. Yes, allow all edits during this\n      session {hint}\n   3. {no}\n\n Esc to cancel\n"
+        for no in ("No", "Noift+tab)", "Notab)", "No)"):
+            found = dialog(screen(no), "Edit", {"file_path": "/w/a.py"}, "/w")
+            self.assertEqual(found and found[1][-1], (3, "No"), no)
+        for no, hint in (("Nome/dev/work/x", "(shift+tab)"), ("Noift+tab)", ""), ("Nothing", "(shift+tab)")):
+            self.assertIsNone(dialog(screen(no, hint), "Edit", {"file_path": "/w/a.py"}, "/w"), no)
+
     def test_a_second_pane_without_a_frame(self):
         """As 2.1.286 draws it in a wide terminal when it has nothing to show there."""
         beside = {3: "No", 5: "Nothing to diff", 9: "against"}
