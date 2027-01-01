@@ -201,7 +201,7 @@ fn the_sink_hears_of_every_proof_after_the_events_it_is_about() {
 #[test]
 fn a_recorder_that_comes_back_begins_where_it_was_heard_last() {
     let known = Known {
-        last: yebisu_recall::event_code::Cursor {
+        last: Cursor {
             at: Moment(1000),
             seq: 40,
         },

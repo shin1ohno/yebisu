@@ -17,7 +17,10 @@ use std::{
     path::Path,
     sync::{Mutex, PoisonError},
 };
-use yebisu_recall::model::{Gap, GapCause, HostId, PaintReason};
+use yebisu_recall::{
+    event_code::Cursor,
+    model::{Gap, GapCause, HostId, PaintReason},
+};
 
 #[derive(Clone, Default)]
 struct Shelf {
@@ -508,6 +511,49 @@ fn a_recorder_that_comes_back_joins_its_masked_recording() {
     assert_eq!(*found, gap(GapCause::RecorderDown, 900, 1001, Some(0)));
     let text = String::from_utf8_lossy(bytes);
     assert!(!text.contains("line 00189") && text.contains("line 00190"));
+}
+
+/// Its last moment is days ahead of the clock, which was set right since. It gets the
+/// time that the others have; the sink knows how to go on with it.
+#[test]
+fn a_recording_days_ahead_does_not_stop_the_time() {
+    let far = 5_000 + 72 * 60 * 60 * 1_000;
+    let mut play = Play::new(Some(Known {
+        last: Cursor {
+            at: Moment(far),
+            seq: 9,
+        },
+        at: Moment(far - 500),
+        tail: lines(0..10).lines().map(str::to_owned).collect(),
+        cols: 200,
+        rows: 120,
+        ended: false,
+    }));
+    play.worker.work(Item::Notice {
+        at: Moment(5_000),
+        notice: Box::new(Notice::Missed(Snapshot {
+            channel: None,
+            terminals: vec![terminal("t1")],
+        })),
+    });
+    play.attach(5_001, Opening::Again, &paint("", &lines(0..12)));
+    for at in [6_000, 7_000, 8_000] {
+        play.data(at, 1, b"more\r\n");
+    }
+    let kept = play.shelf.events.lock();
+    let kept = kept.unwrap_or_else(PoisonError::into_inner).clone();
+    let printed = kept.iter().rev().take(3).map(|(at, _)| at.0);
+    assert_eq!(printed.collect::<Vec<_>>(), [8_000, 7_000, 6_000]);
+    for (at, event) in &kept {
+        assert!(at.0 < far, "{at:?} {event:?}");
+        if let Event::Gap(gap) = event {
+            assert!(gap.from <= gap.to && gap.to.0 < far, "{gap:?}");
+            assert_eq!(gap.lines, None);
+        }
+    }
+    let heard = play.shelf.heard.lock();
+    let heard = heard.unwrap_or_else(PoisonError::into_inner);
+    assert!(heard.iter().all(|until| *until < far), "{heard:?}");
 }
 
 #[test]

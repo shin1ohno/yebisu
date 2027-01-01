@@ -6,12 +6,13 @@ use super::{
     context, decode,
     keys::{self, Before},
     page::{Page, is_frame},
+    paths,
     qr::{self, CodeRow},
     quiet::{Quiet, Voice},
     rules::{CONTEXT, KEY_BLOCK, Rules, Shape, Span, Wants},
     scan::{COLOURFUL, Scanner},
     shape,
-    t1::{lone_secrets, public_prefix},
+    t1::{lone_in_prose, lone_secrets, public_prefix},
     taint::Draft,
 };
 use std::ops::Range;
@@ -51,6 +52,19 @@ impl Verdict {
     fn is_empty(&self) -> bool {
         let key = self.key_open.is_some() || self.key_lead.is_some() || self.key_lines;
         self.finds.is_empty() && self.codes.is_empty() && !key
+    }
+
+    /// Adds what the same page says when it is read in the other way.
+    fn add(&mut self, other: Self) {
+        self.finds.extend(other.finds);
+        self.codes.extend(other.codes);
+        // A key that one of them sees open has more lines to come.
+        self.key_open = match (self.key_open, other.key_open) {
+            (Some(one), Some(two)) => Some(one || two),
+            (one, two) => one.or(two),
+        };
+        self.key_lead = other.key_lead.or(self.key_lead.take());
+        self.key_lines |= other.key_lines;
     }
 }
 
@@ -122,26 +136,43 @@ fn lessons(kind: &'static str, shape: Shape, value: &str) -> Vec<(Zeroizing<Stri
 
 /// The same of a value that only its place gave away.
 fn worth(value: &str) -> Vec<(Zeroizing<String>, usize)> {
-    let parts = shape::random_parts(value).into_iter();
+    let parts = paths::random_parts(value).into_iter();
     parts
-        .map(|part| (Zeroizing::new(part.to_owned()), shape::word_before(part)))
+        .map(|part| (Zeroizing::new(part.to_owned()), paths::word_before(part)))
         .collect()
 }
 
-/// Judges `page`. `before` says whether a private key began on an earlier one.
-/// What the rules have nothing to say about is remembered in `clean`.
+/// Judges `page`, in both ways where its rows can be read in two. `before` says
+/// whether a private key began on an earlier one. What the rules have nothing to
+/// say about is remembered in `clean`.
 pub(super) fn judge(
-    page: &Page,
+    page: &mut Page,
     rules: &Rules,
     scanner: &Scanner,
     before: &Before,
     clean: &mut Clean,
 ) -> Verdict {
+    // The brightness of blanks is not in the key. A picture has no lines.
+    let picture = !page.prose && has_picture(page, scanner);
+    let mut verdict = judge_as_read(page, rules, scanner, before, clean, picture);
+    if page.read_apart(true) {
+        verdict.add(judge_as_read(page, rules, scanner, before, clean, false));
+        page.read_apart(false);
+    }
+    verdict
+}
+
+fn judge_as_read(
+    page: &Page,
+    rules: &Rules,
+    scanner: &Scanner,
+    before: &Before,
+    clean: &mut Clean,
+    picture: bool,
+) -> Verdict {
     let known = rules.memory().generation();
     let key = page.key().filter(|_| before.is_nothing());
     let key = key.map(|key| clean::key(Question::Page, key, known));
-    // The brightness of blanks is not in the key.
-    let picture = !page.prose && has_picture(page, scanner);
     if key.is_some_and(|key| clean.has(key)) && !picture {
         return Verdict::default();
     }
@@ -321,6 +352,10 @@ fn lines(
     let mut asked = asked.into_iter().peekable();
     let mut column = Column::default();
     for (rows, voice) in quiet.lines() {
+        if page.reads_apart() && page.is_apart(rows.start) {
+            // What stands above is older, and no part of the same column.
+            column.end(&mut |place| verdict.finds.push(alone(page, place)));
+        }
         if *voice == Voice::Quiet {
             column.end(&mut |place| verdict.finds.push(alone(page, place)));
             continue;
@@ -355,9 +390,7 @@ fn lines(
         }
         if page.prose {
             // A notification or a title that is nothing else.
-            let start = line.rfind([';', ' ']).map_or(0, |at| at + 1);
-            for range in lone_secrets(&line[start..]) {
-                let range = start + range.start..start + range.end;
+            for range in lone_in_prose(line) {
                 verdict.finds.push(alone(page, shift(&range)));
             }
             continue;
@@ -430,6 +463,9 @@ struct Column {
     words: usize,
     secret: usize,
     is_public: bool,
+    /// Its lines are paths or addresses. Where the next one is not, or is the first,
+    /// another column begins: `pwd` says nothing about what is printed after it.
+    places: bool,
 }
 
 /// Lines of the longest column that is not data.
@@ -443,6 +479,17 @@ impl Column {
             self.is_public = line.contains("-----BEGIN ");
             return;
         }
+        let places = paths::is_place(line.trim());
+        if values.is_empty() && !places && !shape::is_data(line.trim_ascii()) {
+            self.end(found);
+            return;
+        }
+        if self.words > 0 && places != self.places {
+            let is_public = self.is_public;
+            self.end(found);
+            self.is_public = is_public;
+        }
+        self.places = places;
         self.words += 1;
         if self.words <= MAX_COLUMN {
             self.secret += usize::from(!values.is_empty());
@@ -462,7 +509,7 @@ impl Column {
 
 fn alone(page: &Page, place: Range<usize>) -> Find {
     let value = page.text[place.clone()].to_owned();
-    let word = shape::word_before(&value);
+    let word = paths::word_before(&value);
     Find {
         lessons: vec![(Zeroizing::new(value), word)],
         ..Find::known("isolated-random", place)

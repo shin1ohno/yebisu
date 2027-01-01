@@ -7,7 +7,7 @@
 //! form of their own; `vendors` has those with a prefix, `labels`, `cli` and
 //! `ja` those that the words around them give away.
 
-use super::{cli, ja, labels, page::is_frame, shape, vendors};
+use super::{cli, ja, labels, page::is_frame, paths, shape, vendors};
 use std::ops::Range;
 
 /// How far a value is trusted to be a secret.
@@ -388,24 +388,29 @@ pub(super) fn is_count(value: &str) -> bool {
         .all(|byte| byte.is_ascii_digit() || b",./".contains(&byte))
 }
 
-/// The value on a line of its own that nothing names. A path can look like one for a
-/// folder in it: then that is the value, and the folders around it are none.
+/// The values on a line that has nothing else, and that nothing names.
 pub(super) fn lone_secrets(line: &str) -> Vec<Range<usize>> {
     let around =
         |character: char| is_frame(character) || matches!(character, ' ' | '⎿' | '$' | '>');
     let token = line.trim_start_matches(around);
     let start = line.len() - token.len();
-    let token = token.trim_end_matches(around);
-    if !shape::is_lone_secret(token) {
-        return Vec::new();
-    }
-    let is_secret = |at: &Range<usize>| {
-        let part = &token[at.clone()];
-        shape::is_lone_secret(part) || shape::is_random(part)
+    let values = paths::lone_secrets(token.trim_end_matches(around)).into_iter();
+    values.map(|at| start + at.start..start + at.end).collect()
+}
+
+/// The same for a title, a folder or arguments: in the path that goes to the end of
+/// it, which can have blanks, and in its last word.
+pub(super) fn lone_in_prose(line: &str) -> Vec<Range<usize>> {
+    let from = |start: usize| {
+        let values = lone_secrets(&line[start..]).into_iter();
+        values.map(move |at| start + at.start..start + at.end)
     };
-    let place = |at: Range<usize>| start + at.start..start + at.end;
-    match shape::path_parts(token) {
-        Some(parts) => parts.filter(is_secret).map(place).collect(),
-        None => vec![place(0..token.len())],
+    let mut found: Vec<Range<usize>> = paths::start(line).into_iter().flat_map(from).collect();
+    let last = line.rfind([';', ' ']).map_or(0, |at| at + 1);
+    for value in from(last) {
+        if found.iter().all(|known| known.end <= value.start) {
+            found.push(value);
+        }
     }
+    found
 }

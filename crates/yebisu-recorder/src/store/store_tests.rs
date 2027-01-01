@@ -58,16 +58,18 @@ fn what_is_given_is_read_back_masked_and_sealed() {
 }
 
 /// The other terminal shows a part of the value: before it and after it, at every
-/// place between two looks of the store, and also when it ends at once.
+/// place between two looks of the store, and also when it ends at once. The value goes
+/// away at once, or stays on its screen.
 #[test]
 fn a_value_of_one_terminal_is_known_in_all_before_they_are_stored() {
     let token = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    const CLEAR: &str = "\x1b[2J\x1b[H";
     let mut round = 0;
     let bench = Bench::new();
     let store = bench.store();
-    for lag in [-400_i64, -100, 0, 50, 100, 200, 300] {
+    for lag in [-500_i64, -400, -100, 0, 50, 100, 300] {
         for begins in (0..250).step_by(50) {
-            for ends in [false, true] {
+            for (ends, rest) in [(false, CLEAR), (true, CLEAR), (false, ""), (true, "")] {
                 if ends && lag < 0 {
                     continue;
                 }
@@ -92,9 +94,7 @@ fn a_value_of_one_terminal_is_known_in_all_before_they_are_stored() {
                 let start = 2_000 + begins;
                 for now in (0..8_000_i64).step_by(10) {
                     if now == start {
-                        ok(first.give(Event::Output(
-                            format!("{token}\x1b[2J\x1b[H$ ").into_bytes(),
-                        )));
+                        ok(first.give(Event::Output(format!("{token}\r\n{rest}$ ").into_bytes())));
                     }
                     if now == start + lag {
                         ok(second.give(Event::Output(format!("rest {part} x\r\n").into_bytes())));
@@ -111,9 +111,12 @@ fn a_value_of_one_terminal_is_known_in_all_before_they_are_stored() {
                 let stored = bench.output(second.uid);
                 assert!(
                     stored.contains("rest "),
-                    "{lag} {begins} {ends}: {stored:?}"
+                    "{lag} {begins} {ends} {rest:?}: {stored:?}"
                 );
-                assert!(!stored.contains(part), "{lag} {begins} {ends}: {stored:?}");
+                assert!(
+                    !stored.contains(part),
+                    "{lag} {begins} {ends} {rest:?}: {stored:?}"
+                );
             }
         }
     }

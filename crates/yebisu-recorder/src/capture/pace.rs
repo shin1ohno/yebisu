@@ -5,8 +5,8 @@ use std::time::Instant;
 use yebisu_recall::model::Moment;
 
 /// What is recorded further ahead of the wall clock than this was dated by a clock
-/// that was plainly wrong, and nothing new is dated after it.
-const WRONG: u64 = 24 * 60 * 60 * 1000;
+/// that was plainly wrong, and no other terminal is dated after it; see `store::tape::late`.
+pub(crate) const WRONG: u64 = 24 * 60 * 60 * 1000;
 
 /// The latest moment given out. While the wall clock is behind it, time goes on at
 /// half its pace until the two meet: what follows has its order and, nearly, its

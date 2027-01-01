@@ -297,6 +297,8 @@ pub struct Tap<O: Observer> {
     /// The rows that `Term` allocated in advance were given back.
     trimmed: bool,
     origins: Option<Origins>,
+    /// See [`Tap::keeping_letters`].
+    keeps_letters: bool,
     /// The parser is inside a sequence, not in text.
     in_sequence: bool,
     /// Absent only while it is running.
@@ -330,6 +332,7 @@ impl<O: Observer> Tap<O> {
             history,
             trimmed: false,
             origins: None,
+            keeps_letters: false,
             in_sequence: false,
             stream: Some(Box::default()),
             jumps: 1,
@@ -360,6 +363,14 @@ impl<O: Observer> Tap<O> {
     /// survives scrolling, insertion, wrapping and resizing like a colour does.
     pub fn with_origins(mut self) -> Self {
         self.origins = Some(Origins::default());
+        self
+    }
+
+    /// `Term` blanks the letter to the left where one is printed over half of a wide
+    /// character whose other half is gone, as at the right edge of a full screen that
+    /// got narrower. Who asks what a program wrote wants that letter to stay.
+    pub fn keeping_letters(mut self) -> Self {
+        self.keeps_letters = true;
         self
     }
 

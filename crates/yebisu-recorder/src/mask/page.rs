@@ -35,16 +35,13 @@ pub(super) struct Row {
     pub framed: bool,
     /// Of its text; 0 if nobody asked for it.
     pub hash: u64,
+    /// The row above goes on here, but other output began this one.
+    apart: bool,
 }
 
 impl Row {
     pub fn range(&self) -> Range<usize> {
         self.start..self.end
-    }
-
-    fn add_to(key: u64, row: &Self) -> u64 {
-        let kind = u64::from(row.wraps) << 1 | u64::from(row.blocks);
-        mix(mix(key, row.hash), kind)
     }
 }
 
@@ -71,6 +68,10 @@ pub(super) struct Page {
     pub goes_on: bool,
     /// Not rows of a screen but a title, an argument vector or a link.
     pub prose: bool,
+    /// A row other than the first one is `apart`.
+    has_apart: bool,
+    /// Such rows are read as lines of their own.
+    reads_apart: bool,
 }
 
 pub(super) fn mix(hash: u64, value: u64) -> u64 {
@@ -201,6 +202,13 @@ impl Page {
         }
     }
 
+    /// One for a text that is still to come: see [`go_on`](Self::go_on).
+    pub fn empty_line() -> Self {
+        let mut page = Self::prose();
+        page.push_text("", 0);
+        page
+    }
+
     /// Makes room for more: rows, runs and bytes.
     pub fn reserve(&mut self, (rows, runs, bytes): (usize, usize, usize)) {
         self.rows.reserve_exact(rows);
@@ -224,16 +232,75 @@ impl Page {
     /// Stands for everything the rules see of this page, if its rows were
     /// hashed. The brightness of its colours is not in it.
     pub fn key(&self) -> Option<u64> {
-        let known = !self.prose && self.rows.iter().all(|row| row.hash != 0);
         let start = u64::from(self.goes_on) << 1 | u64::from(self.full_screen);
-        known.then(|| self.rows.iter().fold(start, Row::add_to))
+        let rows = 0..self.rows.len();
+        self.key_from(start, &rows).filter(|_| !self.prose)
     }
 
     /// The same for some of its rows.
     pub fn key_of(&self, rows: &Range<usize>) -> Option<u64> {
-        let rows = self.rows.get(rows.clone())?;
-        let known = rows.iter().all(|row| row.hash != 0);
-        known.then(|| rows.iter().fold(4, Row::add_to))
+        self.key_from(4, rows)
+    }
+
+    fn key_from(&self, start: u64, rows: &Range<usize>) -> Option<u64> {
+        let first = rows.start;
+        let mut rows = self.rows.get(rows.clone())?.iter().enumerate();
+        rows.try_fold(start, |key, (at, row)| {
+            let ends = self.reads_apart && self.is_apart(first + at + 1);
+            let kind = u64::from(row.wraps && !ends) << 1 | u64::from(row.blocks);
+            (row.hash != 0).then(|| mix(mix(key, row.hash), kind))
+        })
+    }
+
+    /// A terminal remembers that it broke a line at the end of a row also when the
+    /// row below was erased and something else was written there. Whether that was
+    /// so, or only the rest of the line was drawn again, nobody can tell: such rows
+    /// are read as one line, and again as two. From now on this page reads in the
+    /// second way, or in the first. False if it has no such rows.
+    pub fn read_apart(&mut self, apart: bool) -> bool {
+        self.reads_apart = apart && self.has_apart;
+        self.has_apart
+    }
+
+    pub fn reads_apart(&self) -> bool {
+        self.reads_apart
+    }
+
+    /// Whether the line that `row` is in goes on in the next one.
+    pub fn runs_on(&self, row: usize) -> bool {
+        self.runs_on_in(row, self.reads_apart)
+    }
+
+    fn runs_on_in(&self, row: usize, apart: bool) -> bool {
+        self.rows.get(row).is_some_and(|row| row.wraps) && !(apart && self.is_apart(row + 1))
+    }
+
+    /// Whether other output began `row` than the line it seems to be in.
+    pub fn is_apart(&self, row: usize) -> bool {
+        self.rows.get(row).is_some_and(|row| row.apart)
+    }
+
+    /// The byte that would go on from the last character, if the last line goes on.
+    fn next_origin(&self) -> Option<u64> {
+        self.rows.last().filter(|row| row.wraps)?;
+        self.runs.last().map(|run| match run.origin {
+            NOWHERE => NOWHERE,
+            origin => origin + (self.text.len() - run.at) as u64,
+        })
+    }
+
+    /// Adds the row whose runs begin with `first` behind one that goes on and ended
+    /// before byte `next`.
+    fn add_below(&mut self, mut row: Row, first: usize, next: u64) {
+        let run = self.runs.get(first).filter(|_| row.start < row.end);
+        match (run, self.rows.last_mut()) {
+            (Some(run), _) => row.apart = next == NOWHERE || run.origin != next,
+            // A line is broken only when a letter is printed below: here it was erased.
+            (None, Some(above)) => above.wraps = false,
+            (None, None) => {}
+        }
+        self.has_apart |= row.apart;
+        self.rows.push(row);
     }
 
     /// Bytes this page has room for.
@@ -251,7 +318,7 @@ impl Page {
     /// Adds a row of the screen. `base` turns the emulator's offsets into
     /// those of the recording.
     pub fn push_row(&mut self, row: &Sight, base: u64) {
-        let start = self.text.len();
+        let (start, first, next) = (self.text.len(), self.runs.len(), self.next_origin());
         self.text.push_str(&row.text);
         self.runs.extend(row.runs.iter().map(|run| Run {
             at: start + run.at,
@@ -263,22 +330,26 @@ impl Page {
         if let Some((oldest, newest)) = row.bounds {
             self.widen(oldest + base, newest + base);
         }
-        self.rows.push(Row {
+        let row = Row {
             start,
             end: self.text.len(),
             wraps: row.wraps,
             blocks: row.blocks,
             framed: row.is_framed,
             hash: row.hash,
-        });
+            apart: false,
+        };
+        match next {
+            Some(next) => self.add_below(row, first, next),
+            None => self.rows.push(row),
+        }
     }
 
     /// Adds a line that was only printed: text, tabs and colours. Its first
     /// byte is byte `origin` of the recording. The same row would come out of
     /// the emulator, but for the breaks at the edge of the screen.
     pub fn push_line(&mut self, line: &str, origin: u64, blanks: bool) {
-        let start = self.text.len();
-        let first = self.runs.len();
+        let (start, first, next) = (self.text.len(), self.runs.len(), self.next_origin());
         let mut at = 0;
         while let Some(rest) = line.get(at..).filter(|rest| !rest.is_empty()) {
             if let Some(length) = colour(rest.as_bytes()) {
@@ -299,14 +370,19 @@ impl Page {
         let text = &self.text[start..];
         let drawn = !text.is_ascii() || text.contains('#');
         let blocks = drawn && text.chars().filter(|c| is_block(*c)).count() >= MANY_BLOCKS;
-        self.rows.push(Row {
+        let row = Row {
             start,
             end: self.text.len(),
             wraps: false,
             blocks,
             framed: true,
             hash: 0,
-        });
+            apart: false,
+        };
+        match next {
+            Some(next) => self.add_below(row, first, next),
+            None => self.rows.push(row),
+        }
     }
 
     fn push_part(&mut self, text: &str, origin: u64) {
@@ -374,6 +450,7 @@ impl Page {
             blocks: false,
             framed: true,
             hash: 0,
+            apart: false,
         });
     }
 
@@ -418,6 +495,7 @@ impl Page {
             });
         }
         for row in rows {
+            self.has_apart |= row.apart && !self.rows.is_empty();
             self.rows.push(Row {
                 start: row.start - bytes.start + shift,
                 end: row.end - bytes.start + shift,
@@ -500,12 +578,12 @@ impl Page {
     }
 
     /// Lines as the program wrote them: rows joined where the terminal broke
-    /// them. Each is a range of [`rows`](Self::rows).
+    /// them, as the page is read now. Each is a range of [`rows`](Self::rows).
     pub fn lines(&self) -> impl Iterator<Item = Range<usize>> + '_ {
         let mut next = 0;
         std::iter::from_fn(move || {
             let first = next;
-            while self.rows.get(next).is_some_and(|row| row.wraps) {
+            while self.runs_on(next) {
                 next += 1;
             }
             next = (next + 1).min(self.rows.len());
@@ -515,13 +593,24 @@ impl Page {
 
     /// The part of the text that is one line with `range`.
     pub fn line_around(&self, range: &Range<usize>) -> Range<usize> {
+        self.line_in(range, self.reads_apart)
+    }
+
+    /// The same in both ways to read this page; they are equal nearly everywhere.
+    pub fn lines_around(&self, range: &Range<usize>) -> [Range<usize>; 2] {
+        let line = self.line_in(range, false);
+        let apart = self.has_apart.then(|| self.line_in(range, true));
+        [line.clone(), apart.unwrap_or(line)]
+    }
+
+    fn line_in(&self, range: &Range<usize>, apart: bool) -> Range<usize> {
         let row_of = |at: usize| self.rows.partition_point(|row| row.end <= at);
         let mut first = row_of(range.start);
         let mut last = row_of(range.end.saturating_sub(1)).max(first);
-        while first > 0 && self.rows[first - 1].wraps {
+        while first > 0 && self.runs_on_in(first - 1, apart) {
             first -= 1;
         }
-        while self.rows.get(last).is_some_and(|row| row.wraps) {
+        while self.runs_on_in(last, apart) {
             last += 1;
         }
         self.bytes_of(&(first..last + 1))

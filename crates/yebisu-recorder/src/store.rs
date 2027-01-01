@@ -83,9 +83,11 @@ const GIVEN_UP: usize = 4;
 /// Screens that are in memory as emulators at most, but for those that rest
 /// between two ticks.
 const AWAKE: usize = 64;
-/// How long output may wait for the masks to read it. With the time between two ticks
-/// it is less than the time for which output waits in any case: nothing has to wait
-/// longer for this, and most is read by then, for its own terminal's sake.
+/// How long output may wait for the masks to read it and to look at the screen. With the
+/// time between two ticks it is less than the time for which output waits in any case:
+/// nothing has to wait longer for this, and most is read by then, for its own terminal's
+/// sake. The difference to that time is how long before a value its fragment on another
+/// terminal may have been shown and is covered all the same: half a second.
 const UNREAD: u64 = 900;
 /// Events of the last moments may still be on their way to the store.
 const ON_THE_WAY: u64 = 2_000;
@@ -115,8 +117,8 @@ pub(crate) struct Shared {
     pub rules: Arc<Rules>,
     pub exclude: Exclude,
     pub booted: Option<Moment>,
-    /// Until when the masks have read everything that came, of every terminal, by the
-    /// steady clock. Before that nobody knows all values that were shown.
+    /// Until when the masks have read everything that came and looked at it, of every
+    /// terminal, by the steady clock. Before that nobody knows all values that were shown.
     read: AtomicU64,
     /// Bytes in memory that wait for the disk.
     pub waiting: AtomicUsize,

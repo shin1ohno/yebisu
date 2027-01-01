@@ -397,7 +397,7 @@ impl<'a> Hand<'a> {
             Some(known) => {
                 let gap = Gap {
                     cause: GapCause::RecorderDown,
-                    from: known.at,
+                    from: known.at.min(now),
                     to: now,
                     lines: None,
                 };

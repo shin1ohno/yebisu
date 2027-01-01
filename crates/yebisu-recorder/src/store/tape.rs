@@ -8,6 +8,7 @@
 
 mod cut;
 mod hold;
+mod late;
 pub(super) mod load;
 
 use super::{
@@ -25,6 +26,7 @@ use crate::{
 };
 use cut::Cutter;
 use hold::Hold;
+use late::Late;
 use std::{
     collections::VecDeque,
     fs::{self, File},
@@ -100,6 +102,7 @@ pub(super) struct Tape {
     trouble: Option<Moment>,
     /// From when on events are lost.
     dropped: Option<Moment>,
+    late: Option<Late>,
     owes: Option<Debt>,
     /// The capture has to learn that something it gave was lost.
     owes_refusal: bool,
@@ -162,6 +165,7 @@ impl Tape {
             excluded: false,
             trouble: None,
             dropped: None,
+            late: None,
             owes: None,
             owes_refusal: false,
             retry: None,
@@ -222,6 +226,7 @@ impl Tape {
         let is_kept = self.hold.is_none() && self.dropped.is_none() && !self.owes_refusal;
         if is_kept && !self.is_over() {
             let last = self.held.back().copied();
+            let until = self.paced(until);
             self.heard.add(until, last.unwrap_or(self.cursor().at));
         }
     }
@@ -268,23 +273,28 @@ impl Tape {
 
     // Taking events in.
 
-    pub fn append(&mut self, cx: &Shared, at: Moment, event: Event) -> Result<()> {
+    pub fn append(&mut self, cx: &Shared, at: Moment, mut event: Event) -> Result<()> {
         if self.forgotten {
             return Ok(());
         }
         if std::mem::take(&mut self.owes_refusal) {
             return Err(Error::NotKept);
         }
-        self.look_at(cx, at, &event);
         // Since when it was read, not since it came here: on a busy host that is
         // seconds, and what waits is what a kill costs.
         let now = cx.steady_at(at).max(self.pushed);
+        let at = self.go_on(at, &mut event);
+        self.look_at(cx, at, &event);
         self.pushed = now;
-        self.held.push_back(at);
+        let clock = self.tells_clock(matches!(event, Event::Output(_) | Event::Paint { .. }));
         let (cols, rows) = self.shown.size();
-        self.masker
-            .get_or_insert_with(|| Masker::new(cx.rules.clone(), cols, rows))
-            .push(now, event);
+        let masker = self
+            .masker
+            .get_or_insert_with(|| Masker::new(cx.rules.clone(), cols, rows));
+        for event in [Some(event), clock].into_iter().flatten() {
+            self.held.push_back(at);
+            masker.push(now, event);
+        }
         self.release(cx, now)
     }
 
@@ -796,7 +806,7 @@ impl Tape {
         }
         if self.owes.is_none() && self.retry.is_none_or(|at| at <= Instant::now()) {
             self.retry = None;
-            self.work_off(cx, now);
+            self.work_off(cx, self.paced(now));
         }
         let live = self.live.as_mut()?;
         live.unsynced_since()
@@ -841,7 +851,7 @@ impl Tape {
         if self.owes.is_none() {
             let _ = if self.trouble.is_some() || self.dropped.is_some() {
                 self.retry = None;
-                self.mend(cx, now)
+                self.mend(cx, self.paced(now))
             } else {
                 self.try_to(cx, Self::save)
             };

@@ -592,7 +592,7 @@ fn mark(above: &str, below: &str) -> usize {
 /// Whether and how `below` can go on where `above` ends: `full` when `above`
 /// reaches the edge of its column, otherwise only the look of the two says so.
 fn joins(page: &Page, above: &Piece, below: &Piece, edge: usize) -> Option<Link> {
-    if page.rows[above.row].wraps {
+    if page.runs_on(above.row) {
         return None; // one line already
     }
     let (end, says) = core(page, above);

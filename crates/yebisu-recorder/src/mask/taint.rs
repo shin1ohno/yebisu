@@ -4,7 +4,7 @@
 //! Kept are not the values but all their runs of eight bytes, mixed with a key.
 //! Everything is wiped when it is dropped or forgotten.
 
-use super::{page::is_frame, shape::is_token_byte, t1::public_prefix};
+use super::{page::is_frame, paths::is_folder, shape::is_token_byte, t1::public_prefix};
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use std::{
     collections::{VecDeque, hash_map::RandomState},
@@ -311,14 +311,25 @@ const TAIL: usize = 4;
 /// Letters that two different words seldom begin with.
 const MIN_START: usize = 4;
 
-/// Eight letters of one word, with a capital at most, or of the words in a path.
+/// Bytes of `more`, which follows a value, that can belong to it. A folder can have
+/// the value for its name; what comes behind it is the path and no secret.
+fn before_folders(more: &str) -> usize {
+    let goes_on = |at: usize| {
+        let next = more[at + 1..].split(['/', '.']).next();
+        next.is_some_and(is_folder)
+    };
+    let mut signs = more.match_indices(['/', '.']).map(|(at, _)| at);
+    signs.find(|at| goes_on(*at)).unwrap_or(more.len())
+}
+
+/// Eight letters of one word, or of the words in a path, which can begin with capitals;
+/// or nothing but capitals.
 fn is_word(window: u64) -> bool {
-    let all @ [first, rest @ ..] = window.to_be_bytes();
-    first.is_ascii_alphabetic() && rest.iter().all(u8::is_ascii_lowercase)
-        || all
-            .iter()
-            .all(|byte| byte.is_ascii_lowercase() || *byte == b'/')
-        || first.is_ascii_uppercase() && rest.iter().all(u8::is_ascii_uppercase)
+    let all = window.to_be_bytes();
+    let begins = |at: usize| at == 0 || all[at - 1] == b'/';
+    all.iter().enumerate().all(|(at, byte)| {
+        byte.is_ascii_lowercase() || *byte == b'/' || (byte.is_ascii_uppercase() && begins(at))
+    }) || all.iter().all(u8::is_ascii_uppercase)
 }
 
 /// A place that belongs to a value found before.
@@ -445,7 +456,11 @@ impl Draft {
         };
         // What was typed there before a correction goes too.
         let more = rest.as_bytes()[ends..].iter().take(MAX_VALUE);
-        let more = more.take_while(|byte| is_more(byte)).count();
+        let mut more = more.take_while(|byte| is_more(byte)).count();
+        // A password that only its label gave away can have words in it.
+        if grown && self.known {
+            more = before_folders(&rest[ends..ends + more]);
+        }
         Some(Echo {
             range: start..start + ends + more,
             grown: grown && more > 0,
@@ -465,12 +480,13 @@ impl Draft {
             let before = bytes[..at].iter().rev().take(self.end.len());
             let start = at - before.take_while(is_part).count();
             if self.end.ends_with(&line[start..at + TAIL]) {
-                let end = at
-                    + bytes[at..]
-                        .iter()
-                        .take(MAX_VALUE)
-                        .take_while(is_part)
-                        .count();
+                let more = bytes[at..].iter().take(MAX_VALUE);
+                let more = more.take_while(is_part).count();
+                // A value can end in signs that no token has.
+                let end = match line.get(at + TAIL..at + more) {
+                    Some(more) => at + TAIL + before_folders(more),
+                    None => at + more,
+                };
                 done = end;
                 found(Echo {
                     range: start..end,

@@ -24,7 +24,7 @@ fn entropy(text: &str) -> f64 {
 /// Bytes of `text` that belong to words: an optional capital and at least
 /// `least` small letters. `SelfService2Config` is all words; in random base62
 /// about a sixth of the letters fall into such runs by chance.
-fn in_words(text: &str, least: usize) -> usize {
+pub(super) fn in_words(text: &str, least: usize) -> usize {
     let bytes = text.as_bytes();
     let (mut total, mut at) = (0, 0);
     while at < bytes.len() {
@@ -45,7 +45,7 @@ fn has(text: &str, test: impl Fn(&u8) -> bool) -> bool {
     text.as_bytes().iter().any(test)
 }
 
-fn wordy(text: &str) -> bool {
+pub(super) fn wordy(text: &str) -> bool {
     in_words(text, 3) * 2 > text.len()
 }
 
@@ -64,12 +64,33 @@ pub(super) fn is_random(value: &str) -> bool {
         && entropy(value) >= 3.0
 }
 
+/// Whether capitals, small letters, digits and the signs of base64 take turns as they do
+/// in random values: at three of five places. In a name it is one of four, and among
+/// random letters some always look like a word or two. Of a long value fewer are enough,
+/// for chance evens out.
+fn is_shuffled(text: &str) -> bool {
+    let kind = |byte: &u8| match byte {
+        b'a'..=b'z' => Some(0),
+        b'A'..=b'Z' => Some(1),
+        b'0'..=b'9' => Some(2),
+        b'+' | b'/' => Some(3),
+        _ => None,
+    };
+    let pairs = text.as_bytes().windows(2);
+    let changes = pairs.filter(|pair| kind(&pair[0]) != kind(&pair[1]));
+    let least = if text.len() >= 32 { 15 } else { 18 };
+    text.bytes().all(|byte| kind(&byte).is_some()) && changes.count() * 40 >= text.len() * least
+}
+
+/// Letters of the shortest value that nothing but its look gives away.
+pub(super) const MIN_LONE: usize = 20;
+
 /// A value alone on its line that nobody typed: what `openssl rand` prints.
 /// Digests are left alone by asking for both cases, and so are the names of
 /// checksums and base64 of readable text.
 pub(super) fn is_lone_secret(line: &str) -> bool {
     let body = line.trim_end_matches('=');
-    (20..=128).contains(&line.len())
+    (MIN_LONE..=128).contains(&line.len())
         && body
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"+/_~!@#$%^&*-".contains(&byte))
@@ -79,64 +100,9 @@ pub(super) fn is_lone_secret(line: &str) -> bool {
         && !["sha1-", "sha256-", "sha384-", "sha512-"]
             .iter()
             .any(|name| line.starts_with(name))
-        && in_words(body, 4) * 3 <= body.len()
+        && (in_words(body, 4) * 3 <= body.len() || is_shuffled(body))
         && entropy(line) >= 3.7
         && !encodes_text(line)
-}
-
-/// The parts of a path; `None` for what is none. Base64 has slashes too, but no
-/// words between them.
-pub(super) fn path_parts(value: &str) -> Option<impl Iterator<Item = Range<usize>>> {
-    let parts = || {
-        let mut start = 0;
-        value.split('/').map(move |part| {
-            let at = start..start + part.len();
-            start = at.end + 1;
-            at
-        })
-    };
-    if !value.contains('/') {
-        return None;
-    }
-    let is_word = |part: &str| part.len() >= 3 && wordy(part);
-    let words = parts().map(|at| &value[at]).filter(|part| is_word(part));
-    let (count, length) = words.fold((0, 0), |(count, length), part| {
-        (count + 1, length + part.len())
-    });
-    let is_rooted = ["/", "~/", "./", "../"]
-        .iter()
-        .any(|root| value.starts_with(root));
-    let could_be_named = |part: &str| part.len() <= 4 || is_word(part) || is_lone_secret(part);
-    let is_path = count >= 2 && length >= 8
-        || is_rooted && count >= 1 && parts().all(|at| could_be_named(&value[at]));
-    is_path.then(parts)
-}
-
-/// Bytes at the start of a value that are a word with a sign after it: those of
-/// `cache-` in the name of a folder say nothing about what follows.
-pub(super) fn word_before(value: &str) -> usize {
-    let is_sign = |byte: u8| b"-_.".contains(&byte);
-    let words = value
-        .bytes()
-        .take_while(|byte| byte.is_ascii_lowercase() || is_sign(*byte))
-        .count();
-    let end = value[..words].bytes().rposition(is_sign);
-    let end = end.map_or(0, |at| at + 1);
-    if in_words(&value[..end], 4) > 0 {
-        end
-    } else {
-        0
-    }
-}
-
-/// What of a labelled value is worth looking for elsewhere. Of a path that is
-/// not what other paths have in common with it.
-pub(super) fn random_parts(value: &str) -> Vec<&str> {
-    let parts: Vec<&str> = match path_parts(value) {
-        Some(parts) => parts.map(|at| &value[at]).collect(),
-        None => vec![value],
-    };
-    parts.into_iter().filter(|part| is_random(part)).collect()
 }
 
 /// Whether the start of `token` reads like the rest of a random value that
@@ -152,6 +118,13 @@ pub(super) fn continues_random(token: &str) -> bool {
 pub(super) fn is_long_word(line: &str) -> bool {
     let word = line.trim_ascii();
     word.len() >= 16 && word.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+/// Whether data is printed in the letters of this word. The prompt of a shell that waits
+/// below a value has others: `mika@host:~/work$`.
+pub(super) fn is_data(word: &str) -> bool {
+    word.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"+/=_-.".contains(&byte))
 }
 
 /// Whether nobody would write `text` by hand: what is learned is looked for in

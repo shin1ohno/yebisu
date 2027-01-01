@@ -38,6 +38,24 @@ fn a_lone_value_is_neither_digest_nor_text() {
     ] {
         assert!(!is_lone_secret(line), "{line}");
     }
+    // What `openssl rand` and its like printed: some of it looks like words.
+    for line in [
+        "Y2G20fjom3VFewOIdseztF7kzssSWu/blGrJAfS5",
+        "pklvWb2ZjcexWQzKSXxU9PX5tgfgsCFPh1vAlxV2",
+        "9vAOtn+Nyrlw34IjRS2GxgQOabimnquknqkd4tun",
+        "igaw4UTE0jKjkhNdlbyNlZLWMWoJYKMQSgddnPJ5",
+    ] {
+        assert!(is_lone_secret(line), "{line}");
+    }
+    for name in [
+        "ModelWithNoPastState2Config",
+        "kAudioFilePropertyID3Tag",
+        "ReadsAes256KeyFromFileTests",
+        "testSH154CoreImageIsDrawn",
+        "precomputed_key_export_V1_48",
+    ] {
+        assert!(!is_lone_secret(name), "{name}");
+    }
 }
 
 #[test]
@@ -65,29 +83,20 @@ fn the_rest_of_a_token_is_no_word() {
     assert_eq!(with_rest(text, &(0..8), 0..8, false), 0..8);
 }
 
+/// One value of 24 letters in sixty has no digit, and is taken for something else.
 #[test]
-fn a_path_is_told_from_base64() {
-    let random = "Zq3vK8sWn1TbYx6LrD0mPf5HcJ7uAe2GiO9kQw";
-    for (path, parts) in [
-        (format!("/srv/mika/work/{random}"), vec![random]),
-        (
-            format!("/srv/mika/work/{random}/{random}/src"),
-            vec![random; 2],
-        ),
-        (format!("~/x1/build/{random}"), vec![random]),
-        (format!("projects/lemon-tree/{random}"), vec![random]),
-        ("/srv/mika/work/lemon-tree".to_owned(), vec![]),
-    ] {
-        assert!(path_parts(&path).is_some(), "{path}");
-        assert_eq!(random_parts(&path), parts, "{path}");
-    }
-    // Made from random bytes, with slashes where they hurt most.
-    for value in [
-        "/q7Zt3Lw9Xk2Vb8Nm4Rf6Hj1Yc5Pd0Sg/Ua+TeQiWoE=",
-        "q7Zt3Lw9Xk2Vb8Nm/abc/Rf6Hj1Yc5Pd0Sg/Ua+TeQiWoE=",
-        "/q7Zt3L/w9Xk2Vb8Nm4Rf6Hj1Yc5Pd0SgUa+TeQiWoE=",
-    ] {
-        assert!(path_parts(value).is_none(), "{value}");
-        assert_eq!(random_parts(value), [value]);
+fn hardly_any_random_value_reads_like_words() {
+    const SIGNS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut sign = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        char::from(SIGNS[(state >> 32) as usize % SIGNS.len()])
+    };
+    for (length, most) in [(24, 80), (40, 3), (86, 0)] {
+        let values = (0..2_000).map(|_| (0..length).map(|_| sign()).collect::<String>());
+        let missed = values.filter(|value| !is_lone_secret(value)).count();
+        assert!(missed <= most, "{length}: {missed}");
     }
 }

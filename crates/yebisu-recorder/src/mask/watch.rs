@@ -2,7 +2,7 @@
 
 use super::{
     clean::{self, Question},
-    page::{Page, mix},
+    page::{NOWHERE, Page, mix},
     sight::{Sight, Sights},
 };
 use alacritty_terminal::{
@@ -337,9 +337,25 @@ impl Watch {
         Some(from..last + 1)
     }
 
+    /// Whether the line above `line`, which the terminal broke there, goes on in it; and
+    /// whether that is only one of two ways to read them, as [`Page::read_apart`] has it.
+    fn goes_on_in(&mut self, line: i32, screen: Screen<'_>) -> (bool, bool) {
+        let row = self.row(line, screen);
+        let (empty, first) = (row.text.is_empty(), row.first_origin());
+        let next = self.row(line - 1, screen).next_origin();
+        (!empty, !empty && (next == NOWHERE || first != next))
+    }
+
     /// Stands for everything that [`judge::unfinished`](super::judge::unfinished)
-    /// sees of each line in `rows`.
-    pub fn open_keys(&mut self, rows: Range<i32>, screen: Screen<'_>) -> Vec<u64> {
+    /// sees of each line in `rows`, read in the way that `apart` says; and whether there
+    /// are two.
+    pub fn open_keys(
+        &mut self,
+        rows: Range<i32>,
+        screen: Screen<'_>,
+        apart: bool,
+    ) -> (Vec<u64>, bool) {
+        let mut has_apart = false;
         let cursor = &screen.grid.cursor;
         let point = cursor.point;
         let column = point.column.0 as u64 + 1 + u64::from(cursor.input_needs_wrap);
@@ -355,8 +371,14 @@ impl Watch {
         let mut line = (0, 0);
         for at in rows.clone() {
             let row = self.row(at, screen);
-            let (wraps, bar) = (row.wraps, row.has_bar);
-            line = (mix(line.0, row.hash), mix(line.1, u64::from(wraps)));
+            let (mut wraps, bar) = (row.wraps, row.has_bar);
+            line.0 = mix(line.0, row.hash);
+            if wraps && rows.contains(&(at + 1)) {
+                let (goes_on, two_ways) = self.goes_on_in(at + 1, screen);
+                wraps = goes_on && !(apart && two_ways);
+                has_apart |= two_ways;
+            }
+            line.1 = mix(line.1, u64::from(wraps));
             // Each of these is another number than the others can be: 0 and 1 say
             // whether a row goes on.
             if point.line.0 == at {
@@ -379,7 +401,7 @@ impl Watch {
         if line != (0, 0) {
             keys.push(clean::key(Question::Open, line.0, line.1));
         }
-        keys
+        (keys, has_apart)
     }
 
     /// `rows` of the screen and nothing else.

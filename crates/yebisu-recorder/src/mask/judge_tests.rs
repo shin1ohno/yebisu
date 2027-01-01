@@ -10,7 +10,7 @@ fn judged(rows: &[&str]) -> Vec<(&'static str, Vec<String>)> {
         page.push_text(row, at as u64 * 1_000);
     }
     let verdict = judge(
-        &page,
+        &mut page,
         &rules,
         &Scanner::default(),
         &Before::default(),
@@ -40,6 +40,41 @@ fn a_random_value_alone_is_found_and_a_column_is_not() {
     assert_eq!(judged(&[LONE, other, "end"]), []);
     assert_eq!(judged(&["x", other, LONE]), []);
     assert_eq!(judged(&["use", &format!("{LONE} for it")]), []);
+    // A path or an address is no value of the same column.
+    for place in [
+        "/home/mika/work/lemon-tree",
+        "projects/lemon-tree/src/main.rs",
+        "https://example.com/a/long/address",
+    ] {
+        assert_eq!(
+            judged(&["$ pwd; make-one", place, LONE, "$ "]),
+            alone,
+            "{place}"
+        );
+        assert_eq!(
+            judged(&["$ make-one; pwd", LONE, place, "$ "]),
+            alone,
+            "{place}"
+        );
+        assert_eq!(judged(&["-----BEGIN PUBLIC KEY-----", place, LONE]), []);
+    }
+    // Nor is the prompt of a shell, which stays below the value while nobody types.
+    for prompt in [
+        "mika@host:~/work$",
+        "mika@host:~/work/lemon-tree$ ",
+        "root@host:/srv/lemon-tree#",
+        "[mika@host]~/lemon-tree%",
+        "~/work/lemon-tree>",
+    ] {
+        let printed = format!("{prompt} make-one");
+        for rows in [
+            vec![LONE, prompt],
+            vec![&printed, LONE, prompt],
+            vec![prompt, LONE, prompt],
+        ] {
+            assert_eq!(judged(&rows), alone, "{rows:?}");
+        }
+    }
     let backwards: String = LONE.trim_end_matches('=').chars().rev().collect();
     assert_eq!(judged(&["$", LONE, &backwards, "$"]).len(), 2);
     assert_eq!(
@@ -100,7 +135,7 @@ fn a_word_next_to_a_value_is_no_part_of_it() {
     page.push_text(&format!("│ {token} │"), 0);
     page.push_text("│ Compiling the rest        │", 1_000);
     for find in judge(
-        &page,
+        &mut page,
         &rules,
         &Scanner::default(),
         &Before::default(),

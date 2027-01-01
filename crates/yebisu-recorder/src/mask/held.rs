@@ -108,13 +108,6 @@ impl Held {
         (self.read < self.end).then_some(self.read)
     }
 
-    /// When the first output that was not read yet came.
-    pub fn unread_since(&self) -> Option<Moment> {
-        let start = self.unread()?;
-        let next = self.items.partition_point(|item| item.start <= start);
-        Some(self.items.get(next.checked_sub(1)?)?.at)
-    }
-
     /// Bytes of output that were not read yet.
     pub fn unread_bytes(&self) -> u64 {
         self.end - self.read

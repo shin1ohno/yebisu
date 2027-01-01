@@ -108,6 +108,7 @@ pub(in crate::mask) fn all() -> Vec<Scenario> {
     keys(&mut list);
     unseen(&mut list);
     super::layouts::add(&mut list);
+    super::joins::add(&mut list);
     list.0
 }
 

@@ -11,6 +11,7 @@
 //!   secrets;
 //! - `taint`: values found before, in pieces;
 //! - `sight`, `watch`, `page`: rows as text with the origin of every character;
+//! - `shape`, `paths`: what random values and paths look like;
 //! - `plain`: long output without the detour over the screen;
 //! - `judge`, `boxes`, `keys`, `context`, `decode`, `qr`: the rules applied to
 //!   a page;
@@ -34,6 +35,7 @@ mod keys;
 mod labels;
 pub mod leak;
 mod page;
+mod paths;
 mod plain;
 mod qr;
 mod quiet;
@@ -172,9 +174,12 @@ pub struct Masker {
     settled: Option<Moment>,
     /// Bytes of output since then.
     unseen: usize,
-    /// The line that a change of the size cut through, and what came of the
-    /// word at its end since.
-    cut: Option<Page>,
+    /// When the oldest output came that nobody has looked for on the screen.
+    unseen_since: Option<Moment>,
+    /// The line that a change of the size cut through, and nothing: each with the word
+    /// that came since. A terminal that gets narrower or wider can also move the cursor
+    /// from an empty row right behind a word that has nothing to do with what follows.
+    cut: Vec<Page>,
     /// The last output did not end inside a character.
     ends_whole: bool,
     /// Whether long output may pass the emulator by; tests compare both ways.
@@ -208,7 +213,9 @@ impl Masker {
     pub fn new(rules: Arc<Rules>, cols: u16, rows: u16) -> Self {
         Self {
             rules,
-            tap: Tap::new(cols, rows, 0, Watch::default()).with_origins(),
+            tap: Tap::new(cols, rows, 0, Watch::default())
+                .with_origins()
+                .keeping_letters(),
             resting: None,
             heard: Moment(0),
             scanner: Scanner::default(),
@@ -223,7 +230,8 @@ impl Masker {
             key: Before::default(),
             settled: None,
             unseen: 0,
-            cut: None,
+            unseen_since: None,
+            cut: Vec::new(),
             ends_whole: true,
             short_way: true,
             slice: Vec::new(),
@@ -249,6 +257,9 @@ impl Masker {
     /// Takes the next event. Moments never step back.
     pub fn push(&mut self, at: Moment, mut event: Event) {
         self.heard = at;
+        if matches!(event, Event::Output(_) | Event::Paint { .. }) {
+            self.unseen_since.get_or_insert(at);
+        }
         match event {
             Event::Output(bytes) => {
                 self.unseen += bytes.len();
@@ -286,7 +297,10 @@ impl Masker {
                 self.held.push(at, event);
                 // A smaller screen loses what the next letters belong to.
                 let line = self.see(|watch, screen| watch.line_here(screen));
-                self.cut = line.text.ends_with(is_token).then_some(line);
+                let word = [line]
+                    .into_iter()
+                    .filter(|line| line.text.ends_with(is_token));
+                self.cut = word.chain([Page::empty_line()]).collect();
                 self.tap.resize(cols, rows);
                 self.judge_ready();
             }
@@ -309,13 +323,17 @@ impl Masker {
         }
     }
 
-    /// Reads what waits if some of it came at `until` or before, so that the values in
-    /// it are known everywhere. Returns since when output waits that is not read.
+    /// Reads what waits if some of it came at `until` or before, and judges what stands on
+    /// the screen then, so that the values in it are known everywhere. Returns since when
+    /// output waits for that.
     pub fn read_up(&mut self, until: Moment) -> Option<Moment> {
-        if self.held.unread_since().is_some_and(|since| since <= until) {
+        if self.unseen_since.is_some_and(|since| since <= until) {
             self.catch_up();
+            self.wake();
+            self.look_at_screen();
+            self.unseen_since = None;
         }
-        self.held.unread_since()
+        self.unseen_since
     }
 
     /// Releases what may be stored at `now`, a moment not before the last
@@ -458,20 +476,27 @@ impl Masker {
         self.ends_whole = bytes.last().is_none_or(u8::is_ascii);
     }
 
-    /// Judges the word that a change of the size cut through.
+    /// Judges the word that a change of the size cut through, and the one after it.
     fn go_on(&mut self, bytes: &[u8], offset: u64) {
-        let Some(mut line) = self.cut.take() else {
+        if self.cut.is_empty() {
             return;
-        };
-        let is_part = |byte: &&u8| is_token(char::from(**byte));
-        let length = bytes.iter().take_while(is_part).count();
-        line.go_on(&String::from_utf8_lossy(&bytes[..length]), offset);
-        line.prose = true;
-        if length == bytes.len() && line.weight() < SLICE {
-            self.cut = Some(line.clone());
         }
-        if length > 0 {
-            self.judge(line, false);
+        let mut start = 0;
+        while let Some(length) = plain::colour(&bytes[start..]) {
+            start += length;
+        }
+        let is_part = |byte: &&u8| is_token(char::from(**byte));
+        let length = bytes[start..].iter().take_while(is_part).count();
+        let word = String::from_utf8_lossy(&bytes[start..start + length]).into_owned();
+        for mut line in std::mem::take(&mut self.cut) {
+            line.go_on(&word, offset + start as u64);
+            line.prose = true;
+            if start + length == bytes.len() && line.weight() < SLICE {
+                self.cut.push(line.clone());
+            }
+            if length > 0 {
+                self.judge(line, false);
+            }
         }
     }
 
@@ -506,11 +531,11 @@ impl Masker {
     }
 
     /// Applies the rules to a page and keeps it while its bytes wait.
-    fn judge(&mut self, page: Page, drawn: bool) {
+    fn judge(&mut self, mut page: Page, drawn: bool) {
         self.key.on_a_page = self.key_pages > 0 && page.full_screen;
         let memory = self.rules.memory().generation();
         let verdict = judge::judge(
-            &page,
+            &mut page,
             &self.rules,
             &self.scanner,
             &self.key,
@@ -647,8 +672,8 @@ impl Masker {
             for (draft, value) in grown {
                 let known = draft.is_known();
                 if self.remember(draft) && known {
-                    let parts = match shape::path_parts(&value) {
-                        Some(_) => shape::random_parts(&value),
+                    let parts = match paths::parts(&value) {
+                        Some(_) => paths::random_parts(&value),
                         None => vec![value.as_str()],
                     };
                     for part in parts {
@@ -681,6 +706,7 @@ impl Masker {
     fn settle(&mut self) {
         self.wake();
         self.look_at_screen();
+        self.unseen_since = None;
         self.look_at_pages();
     }
 
@@ -712,22 +738,32 @@ impl Masker {
         let found = self.tap.show(|watch, grid, marks| {
             let screen = Screen { grid, marks };
             let rows = watch.waiting_rows(screen, since)?;
-            // Most rows were looked at before, and nothing began in them.
-            let keys = watch.open_keys(rows.clone(), screen);
-            let closed: Vec<bool> = keys.iter().map(|key| clean.has(*key)).collect();
-            if closed.iter().all(|closed| *closed) {
-                return None;
-            }
-            let page = watch.picture(rows.clone(), screen);
-            let cursor = watch::cursor_in(&page, &rows, grid);
-            let open = judge::unfinished(&page, rules, cursor, &closed);
-            for (rows, key) in page.lines().zip(keys) {
-                let line = page.bytes_of(&rows);
-                if !open.iter().any(|open| line.contains(&open.place.start)) {
-                    clean.add(key);
+            let (mut picture, mut found) = (None, Vec::new());
+            let mut has_apart = true;
+            for apart in [false, true] {
+                if !has_apart {
+                    break;
                 }
+                // Most rows were looked at before, and nothing began in them.
+                let keys;
+                (keys, has_apart) = watch.open_keys(rows.clone(), screen, apart);
+                let closed: Vec<bool> = keys.iter().map(|key| clean.has(*key)).collect();
+                if closed.iter().all(|closed| *closed) {
+                    continue;
+                }
+                let page = picture.get_or_insert_with(|| watch.picture(rows.clone(), screen));
+                page.read_apart(apart);
+                let cursor = watch::cursor_in(page, &rows, grid);
+                let open = judge::unfinished(page, rules, cursor, &closed);
+                for (rows, key) in page.lines().zip(keys) {
+                    let line = page.bytes_of(&rows);
+                    if !open.iter().any(|open| line.contains(&open.place.start)) {
+                        clean.add(key);
+                    }
+                }
+                found.extend(open);
             }
-            Some((page, open))
+            Some((picture?, found))
         });
         let Some((page, open)) = found else {
             return Vec::new();
@@ -865,11 +901,11 @@ fn find_draft(
                 .last()
                 .is_none_or(|line| line.end <= at || at < line.start)
             {
-                lines.push(page.line_around(&(at..at + sign.len())));
+                lines.extend(page.lines_around(&(at..at + sign.len())));
             }
         }
     }
-    lines.sort_unstable_by_key(|line| line.start);
+    lines.sort_unstable_by_key(|line| (line.start, line.end));
     lines.dedup();
     for bytes in lines {
         let line = &page.text[bytes.clone()];
@@ -899,3 +935,7 @@ mod scenarios;
 #[cfg(test)]
 #[path = "mask/layouts_tests.rs"]
 mod layouts;
+
+#[cfg(test)]
+#[path = "mask/joins_tests.rs"]
+mod joins;

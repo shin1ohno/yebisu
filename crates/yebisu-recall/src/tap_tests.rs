@@ -640,3 +640,18 @@ fn reading_the_primary_screen_changes_nothing() {
     tap.feed(b"\x1b[?1049l$");
     assert_eq!(text(tap.grid(), 0)[0], "shell$");
 }
+
+/// Half of a wide character, cut at the edge of a full screen that got narrower.
+#[test]
+fn a_letter_over_half_of_a_wide_character_takes_no_other_along() {
+    let shown = |tap: &mut Tap<Nothing>| {
+        tap.feed("\x1b[?1049h\x1b[H\u{65e5}\u{672c}\u{65e5}".as_bytes());
+        tap.resize(5, 2);
+        tap.feed(b"\x1b[1;3Hpas");
+        text(tap.grid(), 0)[0].clone()
+    };
+    let mut plain = Tap::new(6, 2, 0, Nothing);
+    assert_eq!(shown(&mut plain), "\u{65e5}p s", "what `Term` does");
+    let mut keeps = Tap::new(6, 2, 0, Nothing).with_origins().keeping_letters();
+    assert_eq!(shown(&mut keeps), "\u{65e5}pas");
+}

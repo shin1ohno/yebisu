@@ -321,6 +321,56 @@ fn a_row_that_was_cut_behind_its_old_end_does_not_go_on() {
     }
 }
 
+/// Where a wide character was cut at the edge, the emulator would take the letter
+/// before the last column away, and no rule knows what is left.
+#[test]
+fn a_value_over_half_of_a_wide_character_stays_whole() {
+    let value = format!("{}x8Q", layouts::RANDOM);
+    let rows = "\u{65e5}\u{672c}".repeat(6) + "\r\n";
+    let events = vec![
+        (0, output_of(format!("\x1b[?1049h\x1b[H{}", rows.repeat(3)))),
+        (0, Event::Size { cols: 23, rows: 5 }),
+        (0, output_of(format!("\x1b[2;1H{value}\x1b[4;1Hend"))),
+    ];
+    let stored = told(24, 5, events);
+    assert!(
+        !stored.contains(&value[..8]) && stored.ends_with("end"),
+        "{stored:?}"
+    );
+}
+
+/// The second row of a broken line was erased, and the terminal gets another width: now
+/// the cursor stands right behind the first one, and what comes is in one row with it.
+#[test]
+fn a_value_behind_a_resize_is_no_part_of_the_word_before_it() {
+    let id = format!("{}{}", "AKIA", "Z7Q3R9T5V2X4B6N8");
+    let before = "$ see /usr/share/doc/readme and the license\x1b[2;1H\x1b[K";
+    for value in [layouts::RANDOM, &id] {
+        for colour in ["", "\x1b[1;31m"] {
+            for cols in [14, 60] {
+                for piece in [4, 64] {
+                    let mut events = vec![
+                        (0, output_of(before.to_owned())),
+                        (3_000, Event::Size { cols, rows: 8 }),
+                    ];
+                    for (at, part) in value.as_bytes().chunks(piece).enumerate() {
+                        let part = String::from_utf8_lossy(part);
+                        let colour = if at == 0 { colour } else { "" };
+                        let at = 3_000 + at as u64 * 50;
+                        events.push((at, output_of(format!("{colour}{part}"))));
+                    }
+                    events.push((3_600, output_of("\r\n$ ".to_owned())));
+                    let stored = told(30, 6, events);
+                    assert!(
+                        !stored.contains(&value[..8]) && stored.contains("readme"),
+                        "{cols} {piece}: {stored:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// While the cursor stands at the start of its row nothing is being typed there;
 /// one line down the same place is the end of the value.
 #[test]
@@ -355,12 +405,14 @@ fn a_folder_named_like_a_token_hides_nothing_but_itself() {
     let github = format!("ghp_{}", &random[..36]);
     let cached = format!("_cacache-{random}");
     let others = "mika/work is mine, /srv/mika/work/lemon-tree/src/main.rs, \
-                  projects/lemon-tree is fine, _cacache-old/index\r\n";
+                  projects/lemon-tree is fine, _cacache-old/index, \
+                  Library/Application Support/main.rs\r\n";
     for name in [random, &github, &cached] {
         for path in [
             format!("/srv/mika/work/lemon-tree/{name}"),
             format!("/srv/mika/work/lemon-tree/{name}/src"),
             format!("projects/lemon-tree/{name}"),
+            format!("/Users/shin/Library/Application Support/{name}/main.rs"),
             format!("token: /srv/mika/work/lemon-tree/{name}"),
         ] {
             let stored = told(
@@ -373,13 +425,7 @@ fn a_folder_named_like_a_token_hides_nothing_but_itself() {
                 ],
             );
             assert!(stored.ends_with(others), "{path}: {stored}");
-            // Two folders and a word before the letters are too much of a sentence for a
-            // value that nothing names.
-            let is_found = name != cached || !path.starts_with("projects");
-            assert!(
-                !is_found || !stored.contains(&random[..12]),
-                "{path}: {stored}"
-            );
+            assert!(!stored.contains(&random[..12]), "{path}: {stored}");
             if !path.starts_with("token") {
                 let above = path.split(name).next().unwrap_or_default();
                 assert!(stored.starts_with(above), "{path}: {stored}");

@@ -186,3 +186,24 @@ fn a_line_with_a_draft_has_a_sign_of_it() {
     assert!(has_sign(&bare, "<0Jk9") && !has_sign(&bare, "sk-ant-api03-"));
     assert!(has_sign(&named, "$ export TOKEN=q") && !has_sign(&named, "q7Zt"));
 }
+
+/// Once the name of a folder is known, the files in it are no more of it: each would
+/// be covered everywhere from then on.
+#[test]
+fn what_stands_behind_a_folder_is_no_part_of_its_name() {
+    let draft = Draft::new(VALUE, &(0..VALUE.len()), true);
+    let bare = |more: &str| echoes(&draft, &format!("{VALUE}{more}"));
+    for path in ["/main.rs", "/src/lib.rs", "/Cargo.toml", ".tar.gz"] {
+        assert_eq!(bare(path)[0], (VALUE.to_owned(), false), "{path}");
+    }
+    for more in ["x4", "/K7x/bP3", "-Zt4/Ab3Cd4"] {
+        assert_eq!(bare(more)[0], (format!("{VALUE}{more}"), true), "{more}");
+    }
+    let signs = "q7Zt3Lw9Xk2!#%&";
+    let draft = Draft::new(signs, &(0..signs.len()), true);
+    for line in [signs, "x !#%&", "!#%&/main.rs", "q7Zt3Lw9Xk2!#%&/main.rs"] {
+        for echo in echoes(&draft, line) {
+            assert!(line.contains(&echo.0), "{line}: {echo:?}");
+        }
+    }
+}

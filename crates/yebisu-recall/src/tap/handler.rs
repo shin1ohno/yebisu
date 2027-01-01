@@ -96,6 +96,20 @@ impl<O: Observer> Tap<O> {
         }
     }
 
+    /// Notes that printing on this cell blanks the one to its left, or sees to it
+    /// that it does not.
+    fn make_way(&mut self, line: i32, column: usize) {
+        if !self.takes_left(line, column) {
+            return;
+        }
+        self.jumps += 1;
+        if self.keeps_letters {
+            let cell = &mut self.term.grid_mut()[Line(line)][Column(column)];
+            cell.flags
+                .remove(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER);
+        }
+    }
+
     /// Tells what printing `new` is about to destroy. The answer is whether
     /// it scrolls a line away.
     fn before_input(&mut self, new: char, width: usize) -> bool {
@@ -106,7 +120,7 @@ impl<O: Observer> Tap<O> {
         if self.wraps(width) {
             if !grid.cursor.input_needs_wrap {
                 // A wide character that does not fit blanks the last column.
-                self.jumps += u64::from(self.takes_left(line, column));
+                self.make_way(line, column);
                 if O::OVERWRITE && self.doomed(line, column, ' ') {
                     self.overwrite(line);
                 }
@@ -123,7 +137,7 @@ impl<O: Observer> Tap<O> {
             // last column, each on top of the one before.
             self.jumps += 1;
         }
-        self.jumps += u64::from(self.takes_left(line, column));
+        self.make_way(line, column);
         if O::OVERWRITE
             && (self.doomed(line, column, new)
                 || (width == 2 && self.doomed(line, column + 1, ' ')))

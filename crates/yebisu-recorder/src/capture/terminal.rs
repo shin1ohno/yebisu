@@ -247,6 +247,9 @@ impl Tracked {
             Some(known) => {
                 desk.shared.go_on_from(known.last.at);
                 self.resume(known, desk.shared.booted);
+                // Still later only when a clock was plainly wrong. What follows gets the
+                // time that all others have, and the sink dates it after the rest.
+                self.last = self.last.min(desk.shared.now());
             }
             None => {
                 self.fresh = true;

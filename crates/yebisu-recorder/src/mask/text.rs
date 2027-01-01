@@ -31,7 +31,7 @@ impl Rules {
             offset += line.len() as u64;
         }
         let Verdict { finds, .. } = judge(
-            &page,
+            &mut page,
             self,
             &Scanner::default(),
             &Before::default(),

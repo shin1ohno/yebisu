@@ -195,6 +195,19 @@ impl Sight {
         };
     }
 
+    /// The byte that drew its first character, and the one that would go on from its
+    /// last one; [`NOWHERE`] if no byte did.
+    pub fn first_origin(&self) -> u64 {
+        self.runs.first().map_or(NOWHERE, |run| run.origin)
+    }
+
+    pub fn next_origin(&self) -> u64 {
+        match self.runs.last() {
+            Some(run) if run.origin != NOWHERE => run.origin + (self.text.len() - run.at) as u64,
+            _ => NOWHERE,
+        }
+    }
+
     /// A kept row that is not what the screen shows would hide a secret from the
     /// rules, so tests look at every one again.
     #[cfg(all(test, debug_assertions))]
