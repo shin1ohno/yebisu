@@ -343,13 +343,13 @@ fn the_app_follows_each_switch_of_the_key_reports() {
             ("one way only", Want::Open, "both ways", running(&on)),
             (
                 "the app did not hear it",
-                Want::Open,
+                Want::Bad,
                 "did not follow off",
                 running(&on).with(&[off[0].clone(), off[2].clone()]),
             ),
             (
                 "no key",
-                Want::Open,
+                Want::Bad,
                 "no key arrived",
                 running(&on).with(&off[..2]),
             ),
@@ -528,7 +528,7 @@ fn a_new_session_asks_for_no_tap() {
         }),
         ("connected before", Want::Open, "h2 was connected before", right().without(linked("h2"))),
         ("a text was composed", Want::Open, "composed or refused", right().with(&[json!({"k": "mark", "field": "terminal", "text": "a", "selected": null, "accepted": true})])),
-        ("one is missing", Want::Open, "h2 was not on the screen", right().without(|e| matches!(e, Event::Frame { host, .. } if host == "h2"))),
+        ("one is missing", Want::Bad, "h2 was not on the screen", right().without(|e| matches!(e, Event::Frame { host, .. } if host == "h2"))),
         ("looked away", Want::Open, "long enough", right().without(|e| matches!(e, Event::Drawn { .. } | Event::Screen { .. }))),
     ]);
 }

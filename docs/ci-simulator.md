@@ -748,8 +748,9 @@ checks changes its state because of it.** It says whether the session itself wor
 - **The card in `qa.state`.** `check` (`device_check/view_qa.rs`) has the page, the gesture, its
   attempt and turn, the claims' states, the questions, the card's place, the rows of the practice
   host drawn beside it, and `seq`, the last event of the record. So every step has a place in the record.
-- **The stages of the app alone** take up to five minutes of the run. `check.alone` tells the hand to wait:
-  it presses nothing until such a gesture has ended by itself. What needs a real iPad fails or stays open here.
+- **The stages of the app alone** take about four and a half minutes of the run, and up to one more where
+  something never comes. `check.alone` tells the hand to wait: it presses nothing until such a gesture has ended
+  by itself. What needs a real iPad fails or stays open here.
 - **What the hand does.** Taps, one key at a time, rotation, Home, and a relaunch in the middle of
   `keys.ctrl_held`. The time of `keys.emoji` goes to rotation and Home. It says "cannot do this now"
   where XCUITest has no way: a held key, the emoji picker, and every question about the candidate

@@ -69,7 +69,7 @@ fn follow(running: &Attempt<'_>, wanted: &str) -> Found {
                 _ => None,
             });
         if last.or(before).unwrap_or(false) != *on {
-            return open(format!(
+            return bad(format!(
                 "the app did not follow {named} (switch {})",
                 number + 1
             ));
@@ -83,7 +83,7 @@ fn follow(running: &Attempt<'_>, wanted: &str) -> Found {
         };
         let (down, up) = (keys(KeyPhase::Down), keys(KeyPhase::Up));
         if down == 0 {
-            return open(format!("no key arrived while the reports were {named}"));
+            return bad(format!("no key arrived while the reports were {named}"));
         }
         if (up > 0) != *on || down > 1 {
             return bad(format!(
@@ -218,7 +218,7 @@ fn opened(turn: &[Stamped], from: usize, host: &str) -> Result<usize, Finding> {
         |event| matches!(&event.event, Event::Frame { host: at, kept: false, .. } if at == host),
     );
     let Some(shown) = shown else {
-        return open(format!("{host} was not on the screen yet"));
+        return bad(format!("{host} was not on the screen yet"));
     };
     let connected = turn.iter().any(|event| {
         matches!(&event.event, Event::Link { host: at, state: LinkState::Connected, .. }

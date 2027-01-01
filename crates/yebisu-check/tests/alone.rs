@@ -196,3 +196,52 @@ fn every_shipped_claim_rests_on_all_its_checks() {
     }
     assert!(claims > 100, "{claims}");
 }
+
+/// Rule 4: silence is a failure. Nobody stands by to say that nothing came, so the
+/// planned time says it.
+#[test]
+fn what_never_came_is_a_failure() {
+    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
+    let status_of = |id: &str, late: u64, answered: bool| {
+        let of = catalog.select(|one| one.id == id);
+        let gesture = of.gestures[0].clone();
+        let mut session = Session::new(of, 0);
+        for claim in gesture.claims.iter().filter(|_| answered) {
+            for check in &claim.checks {
+                if let yebisu_check::checks::Check::Auto { name } = check {
+                    session.push(auto(name, true, false), 10);
+                }
+            }
+        }
+        let end = u64::from(gesture.seconds) * 1000 + late;
+        assert_eq!(session.tick(end), late > 0, "{id}");
+        if late == 0 {
+            session.end();
+        }
+        let items = items(session.results());
+        move |item: &str| {
+            let found = items.iter().find(|one| one.item == item);
+            found.map_or_else(|| panic!("no {item}"), |one| one.status)
+        }
+    };
+    for (id, item) in [
+        ("alone.image", "dc-log-p8/p8-5.2"),
+        ("alone.key", "dc-p2/3.2"),
+        ("alone.returns", "dc-panes-enter/enter-1.1"),
+        ("alone.reports", "dc-r5r6/r6-4.1"),
+    ] {
+        assert_eq!(status_of(id, 11_000, true)(item), Status::Fail, "{item}");
+        // The owner ended the session first, or the app had no answer.
+        let early = status_of(id, 0, true)(item);
+        assert_eq!(early, Status::NotObserved, "{item}");
+    }
+    // Without an image nobody saw how the app moves meanwhile.
+    let image = status_of("alone.image", 11_000, true);
+    assert_eq!(image("dc-log-p8/p8-5.3"), Status::NotObserved);
+    let silent = status_of("alone.key", 11_000, false);
+    assert_eq!(
+        silent("dc-p2/3.3"),
+        Status::NotObserved,
+        "no check answered"
+    );
+}

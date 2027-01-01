@@ -1890,6 +1890,15 @@
        "check": "receives",
        "at": "h1/p1",
        "stream": "<image>"
+      },
+      {
+       "check": "seen",
+       "what": {
+        "is": "image_pasted"
+       },
+       "times": {
+        "at_least": 1
+       }
       }
      ]
     },
@@ -1899,12 +1908,18 @@
      ],
      "say": "貼り付けている間の画面の動き",
      "source": "auto",
-     "checks": [
+     "only_if": [
       {
-       "check": "receives",
-       "at": "h1/p1",
-       "stream": "<image>"
-      },
+       "check": "seen",
+       "what": {
+        "is": "image_pasted"
+       },
+       "times": {
+        "at_least": 1
+       }
+      }
+     ],
+     "checks": [
       {
        "check": "no_stall",
        "ms": 250,

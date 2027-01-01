@@ -253,10 +253,12 @@ that it is compiled in.
 A gesture with `"alone": true` needs nobody: its claims have the source `auto`,
 and it ends by itself once every check has answered, also when one failed or found
 nothing to judge, or ten seconds after its planned time. `seconds` is then the
-longest its checks take; what the record never shows, such as an image that does not
-arrive, costs the ten seconds more. A stage whose `setup` is empty has no page and begins by
-itself. So the stages `alone` and `end` cost the owner no tap. `start.build` is not
-alone: a build that belongs to no commit has to be seen before the hour begins.
+longest its checks take. What yebisu owes then, such as an image that did not arrive,
+fails ten seconds later, for the app did the hand's part itself; a check that never
+answered, or an act that could not be done, leaves the claim open. A stage whose
+`setup` is empty has no page and begins by itself. So the stages `alone` and `end`
+cost the owner no tap. `start.build` is not alone: a build that belongs to no commit
+has to be seen before the hour begins.
 
 ### Conditions and silence
 

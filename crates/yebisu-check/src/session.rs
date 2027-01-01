@@ -1,7 +1,7 @@
 //! How a session advances. It holds no clock: every call brings the time.
 use crate::{
     Error, Result,
-    catalog::{Act, Catalog, Gesture, Question, Source},
+    catalog::{Act, Catalog, Claim, Gesture, Question, Source},
     checks::{Check, Note, Seen, Verdict, is_asked, stream},
     event::{Event, Received, Stamped},
     result::{ClaimResult, Status, not_reached},
@@ -369,6 +369,16 @@ impl Session {
             .any(|event| matches!(event.event, Event::Lost { .. }))
     }
 
+    /// Whether the time of a gesture that runs alone is over, with the grace for its
+    /// last answer.
+    fn is_past_its_time(&self) -> bool {
+        let running = &self.record[self.start..];
+        let began = running.first().map_or(self.ms, |event| event.ms);
+        self.gesture().is_some_and(|gesture| {
+            gesture.alone && self.ms >= began + u64::from(gesture.seconds) * 1000 + ALONE_GRACE_MS
+        })
+    }
+
     /// Whether a gesture that runs alone has nothing to wait for: every claim
     /// passed or has the answers of all its checks, or its time is over. A claim
     /// with other checks may still change its mind before that.
@@ -377,7 +387,6 @@ impl Session {
             return false;
         };
         let running = &self.record[self.start..];
-        let began = running.first().map_or(self.ms, |event| event.ms);
         let answered = |check: &Check| {
             let Check::Auto { name } = check else {
                 return false;
@@ -386,7 +395,7 @@ impl Session {
                 .iter()
                 .any(|e| matches!(&e.event, Event::Auto { name: ran, .. } if ran == name))
         };
-        self.ms >= began + u64::from(gesture.seconds) * 1000 + ALONE_GRACE_MS
+        self.is_past_its_time()
             || gesture
                 .claims
                 .iter()
@@ -488,13 +497,16 @@ impl Session {
         let Some(gesture) = self.catalog.gestures.get(self.index) else {
             return;
         };
-        let notes: Vec<Vec<Note>> = {
+        // Silence after the app did all of it is a failure, unless it could not.
+        let silent =
+            open == (Status::NotObserved, "") && self.void.is_none() && self.is_past_its_time();
+        let (notes, owed): (Vec<Vec<Note>>, Vec<Option<String>>) = {
             let seen = self.seen(gesture);
-            gesture
-                .claims
-                .iter()
-                .map(|claim| claim.notes(&seen))
-                .collect()
+            let owed = |claim: &Claim| silent.then(|| claim.owed(&seen)).flatten();
+            let claims = gesture.claims.iter();
+            claims
+                .map(|claim| (claim.notes(&seen), owed(claim)))
+                .unzip()
         };
         let events = &self.record[self.start..];
         let range = (
@@ -502,11 +514,15 @@ impl Session {
             events.last().map_or(0, |event| event.seq),
         );
         let mut passed = Vec::new();
-        for ((claim, progress), notes) in gesture.claims.iter().zip(progress).zip(notes) {
+        let claims = gesture.claims.iter().zip(progress);
+        for ((claim, progress), (notes, owed)) in claims.zip(notes.into_iter().zip(owed)) {
             let (status, why, at) = match progress.verdict {
                 Verdict::Pass => (Status::Pass, String::new(), Vec::new()),
                 Verdict::Fail { why, at } => (Status::Fail, why, at),
-                Verdict::Pending => (open.0, open.1.to_owned(), Vec::new()),
+                Verdict::Pending => match owed {
+                    Some(why) => (Status::Fail, why, Vec::new()),
+                    None => (open.0, open.1.to_owned(), Vec::new()),
+                },
                 // The owner's reason says more than the missing condition.
                 Verdict::Undecided { why, at } if open.1.is_empty() => (open.0, why, at),
                 Verdict::Undecided { .. } => (open.0, open.1.to_owned(), Vec::new()),
