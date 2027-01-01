@@ -19,7 +19,8 @@ on:
       - 'crates/yebisu/src/shell/remote_window.rs'
       - 'scripts/ios/remote-scene-check.py'
       - 'scripts/ios/ci-remote-scene.py'
-      - 'scripts/ios/smoke-qa/Tests/SmokeQA+RemoteScene.swift'
+      # Its name has a +, which means something else in these patterns.
+      - 'scripts/ios/smoke-qa/Tests/SmokeQA*RemoteScene.swift'
       - '.github/workflows/remote-scene.yml'
   workflow_dispatch:
 permissions:

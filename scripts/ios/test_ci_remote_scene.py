@@ -58,9 +58,13 @@ class CIRemoteSceneTests(unittest.TestCase):
         workflow = (root / '.github/workflows/remote-scene.yml').read_text()
         paths = workflow.split('    paths:\n', 1)[1].split('  workflow_dispatch:', 1)[0]
         for line in paths.splitlines():
+            if line.strip().startswith('#'):
+                continue
             path = line.strip().removeprefix("- '").removesuffix("'")
             with self.subTest(path=path):
-                self.assertTrue((root / path.removesuffix('/**')).exists())
+                # GitHub reads these as more than a letter, and the path matches nothing then.
+                self.assertNotRegex(path, r'[+?!\[\]]')
+                self.assertTrue(list(root.glob(path.removesuffix('/**'))))
 
 
 if __name__ == '__main__':
