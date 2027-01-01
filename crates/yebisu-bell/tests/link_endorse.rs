@@ -125,7 +125,13 @@ async fn one_signature_lets_a_new_device_in_everywhere() {
         .command(["revoke", "iPhone 1"])
         .output()
         .unwrap();
-    assert!(revoke.status.success());
+    // The other host has only just started again, so it cannot say that all is over.
+    let said = String::from_utf8(revoke.stdout).unwrap();
+    assert!(
+        said.contains("Revoked.") && !said.contains("mini"),
+        "{said}"
+    );
+    assert!(said.contains("NOT CONFIRMED by nas:"), "{said}");
     let mini = &fleet.satellites[0];
     http_support::eventually("the phone to go", || at(mini, phone.device).is_null()).await;
     // Both stay. The one that the lost phone let in is named.

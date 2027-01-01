@@ -113,7 +113,8 @@ pub fn spawn(
     mpsc::Receiver<OriginEvent>,
     JoinHandle<Result<()>>,
 ) {
-    let (handle, requests) = OriginHandle::local(parts.host, parts.limits.patience);
+    let acts = Acts::following(parts.recovered.since_last(parts.clock.wall_ms()));
+    let (handle, requests) = OriginHandle::local(parts.host, parts.limits.patience, acts);
     let (outbox, events) = Outbox::new(parts.limits.events);
     let (recovered, stop) = (parts.recovered, parts.stop);
     let owner = Owner {

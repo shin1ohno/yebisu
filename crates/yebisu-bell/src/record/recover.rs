@@ -4,7 +4,10 @@
 //! not its own to end.
 
 use crate::hub::{REMEMBERED_RECEIPTS, ReceiptKey};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    time::Duration,
+};
 use yebisu_bell_core::{
     desk::{Closed, Outcome},
     id::{DeviceId, Digest, HostId, QuestionId, RequestId},
@@ -47,6 +50,8 @@ pub enum Standing {
 
 #[derive(Clone, Debug, Default)]
 pub struct Recovered {
+    /// When the last run wrote its last line, and whether it ended with that.
+    last: Option<(u64, bool)>,
     /// Oldest first.
     pub decided: Vec<Decided>,
     /// Presses that were received and not decided, oldest first. A hub may have
@@ -88,6 +93,7 @@ pub(super) struct Recovery {
     asked: Asked,
     lines: VecDeque<Line>,
     devices: HashMap<DeviceId, Standing>,
+    last: Option<(u64, bool)>,
 }
 
 /// Questions and their hosts, oldest first.
@@ -128,6 +134,7 @@ impl Recovery {
     }
 
     pub(super) fn take(&mut self, line: &Line) {
+        self.last = Some((line.at_ms, matches!(line.event, Event::Stop {})));
         if is_copied(&line.event) {
             self.lines.push_back(line.clone());
             if self.lines.len() > MAX_LINES {
@@ -302,6 +309,7 @@ impl Recovery {
         let lines = std::mem::take(&mut self.lines);
         let lines = lines.into_iter().filter(own).collect();
         Recovered {
+            last: self.last,
             decided: self.decided.into(),
             undecided: self.undecided.into(),
             closing,
@@ -310,6 +318,20 @@ impl Recovery {
             lines,
             devices: self.devices,
         }
+    }
+}
+
+impl Recovered {
+    /// How long ago the last run ended, at least. One that was killed may have been
+    /// silent for days before, so its last line says nothing. `None` without one.
+    pub(crate) fn since_last(&self, now_ms: u64) -> Option<Duration> {
+        let (last_ms, ended) = self.last?;
+        let since_ms = if ended {
+            now_ms.saturating_sub(last_ms)
+        } else {
+            0
+        };
+        Some(Duration::from_millis(since_ms))
     }
 }
 

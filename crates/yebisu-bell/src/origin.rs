@@ -212,10 +212,9 @@ impl OriginHandle {
     }
 
     /// To the owner task of this host, which must begin within `patience`.
-    fn local(host: HostId, patience: Duration) -> (Self, mpsc::Receiver<Posted>) {
+    fn local(host: HostId, patience: Duration, acts: Acts) -> (Self, mpsc::Receiver<Posted>) {
         let (requests, receiver) = mpsc::channel(REQUESTS);
         let way = Way::Owner { requests, patience };
-        let acts = Acts::default();
         (Self { host, way, acts }, receiver)
     }
 

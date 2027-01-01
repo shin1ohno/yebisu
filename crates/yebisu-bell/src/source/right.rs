@@ -62,7 +62,12 @@ impl Right {
 
 /// What is under way at the agents of this host, by device.
 #[derive(Clone, Debug, Default)]
-pub struct Acts(Arc<watch::Sender<HashMap<DeviceId, UnderWay>>>);
+pub struct Acts {
+    all: Arc<watch::Sender<HashMap<DeviceId, UnderWay>>>,
+    /// Until when something may still come of what the run before this one began.
+    /// Nobody knows any more for which device that was.
+    earlier: Option<Instant>,
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct UnderWay {
@@ -72,8 +77,23 @@ struct UnderWay {
 }
 
 impl Acts {
+    /// For a run that begins `after` the end of the one before; `None` for the first.
+    pub fn following(after: Option<Duration>) -> Self {
+        let left = after.and_then(|after| UNHEARD.checked_sub(after));
+        Self {
+            all: Arc::default(),
+            earlier: left.map(|left| Instant::now() + left),
+        }
+    }
+
+    /// Whether this run began too soon after another one to know all that is under
+    /// way.
+    pub(crate) fn is_unsure(&self) -> bool {
+        self.earlier.is_some_and(|until| until > Instant::now())
+    }
+
     fn begin(&self, device: DeviceId) -> Act {
-        self.0
+        self.all
             .send_modify(|all| all.entry(device).or_default().acts += 1);
         Act {
             acts: self.clone(),
@@ -84,7 +104,10 @@ impl Acts {
 
     /// Returns once nothing is under way for a device that is not in `roster`.
     pub(crate) async fn rest(&self, roster: &Roster) {
-        let mut all = self.0.subscribe();
+        if let Some(until) = self.earlier {
+            sleep_until(until).await;
+        }
+        let mut all = self.all.subscribe();
         loop {
             let under_way = all.borrow_and_update().clone();
             let now = Instant::now();
@@ -128,7 +151,7 @@ impl Act {
 impl Drop for Act {
     fn drop(&mut self) {
         let now = Instant::now();
-        self.acts.0.send_modify(|all| {
+        self.acts.all.send_modify(|all| {
             if let Some(one) = all.get_mut(&self.device) {
                 one.acts = one.acts.saturating_sub(1);
                 if !self.heard {

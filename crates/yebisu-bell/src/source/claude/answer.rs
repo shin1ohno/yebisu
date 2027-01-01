@@ -59,18 +59,19 @@ impl Open {
             return HandOver::Unknown;
         };
         self.page.answered();
-        let delivered = deliver(client, line, until).await;
-        if delivered != HandOver::Unknown {
-            act.over();
-        }
-        match delivered {
+        let result = match deliver(client, line, until).await {
             HandOver::Applied => {
                 let result = self.prove(&before, wanted, until).await;
                 self.given = (result == HandOver::Started).then_some((before, wanted));
                 result
             }
             other => other,
+        };
+        // An agent that stands still has the line in its pipe and reads it later.
+        if result != HandOver::Unknown {
+            act.over();
         }
+        result
     }
 
     /// What the agent itself says about who decided the call.

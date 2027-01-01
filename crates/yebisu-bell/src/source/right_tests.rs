@@ -38,6 +38,23 @@ async fn a_removal_waits_for_what_had_begun() {
     drop(other);
 }
 
+/// A run does not know what the one before had begun, nor for whom.
+#[tokio::test(start_paused = true)]
+async fn what_an_earlier_run_began_counts_for_as_long() {
+    let rests = async |after: Option<Duration>| {
+        let mut paired = Paired::new();
+        paired.acts = Acts::following(after);
+        let unsure = paired.acts.is_unsure();
+        let rests = paired.rests(SOON).await;
+        assert_eq!(unsure, !rests);
+        rests
+    };
+    assert!(!rests(Some(Duration::ZERO)).await);
+    assert!(!rests(Some(UNHEARD - SOON * 2)).await);
+    assert!(rests(Some(UNHEARD)).await && rests(Some(UNHEARD * 9)).await);
+    assert!(rests(None).await);
+}
+
 /// A program that stood still may have it and do it later.
 #[tokio::test(start_paused = true)]
 async fn what_ended_without_a_word_counts_for_a_while() {

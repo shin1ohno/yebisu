@@ -31,7 +31,14 @@ pub(super) fn revoked(revoked: &Revoked, kind: Option<DeviceKind>) -> String {
             half.why
         ),
     }
-    if revoked.busy {
+    if revoked.restarted {
+        line!(
+            out,
+            "NOT OVER on this host: this program was started again less than ten minutes ago, and \
+             does not know what of the device had begun before that. An answer or keys may still \
+             reach an agent; look at the agents of this host."
+        );
+    } else if revoked.busy {
         line!(
             out,
             "NOT OVER on this host: an answer or keys of it had already begun to reach an agent \
@@ -43,7 +50,8 @@ pub(super) fn revoked(revoked: &Revoked, kind: Option<DeviceKind>) -> String {
         line!(
             out,
             "NOT CONFIRMED by {}: an answer or keys that were already on their way there may still \
-             take effect. Look at `yebisu-bell links` here and at `yebisu-bell status` there; once the \
+             take effect, or the program there was started again less than ten minutes ago and \
+             cannot tell. Look at `yebisu-bell links` here and at `yebisu-bell status` there; once the \
              host is connected it has heard of this.",
             revoked.silent.join(", ")
         );
@@ -51,9 +59,9 @@ pub(super) fn revoked(revoked: &Revoked, kind: Option<DeviceKind>) -> String {
     if !revoked.away.is_empty() {
         line!(
             out,
-            "Not connected: {}. Only what had begun there before can still take effect. Until the \
-             host is connected again no device can do anything there, and then it hears of this \
-             first.",
+            "Not connected: {}. Only what had begun there before the connection ended can still take \
+             effect. Until the host is connected again no device can do anything there, and then it \
+             hears of this first.",
             revoked.away.join(", ")
         );
     }

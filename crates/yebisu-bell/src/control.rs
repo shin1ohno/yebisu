@@ -158,7 +158,12 @@ pub struct Revoked {
     /// end was not seen in time: it may still arrive.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub busy: bool,
-    /// Linked hosts that were connected and did not confirm the removal in time.
+    /// It is `busy` because this program has started again just now and does not know
+    /// what the run before had begun.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restarted: bool,
+    /// Linked hosts that are connected, or were just now, and did not confirm the
+    /// removal in time.
     /// An answer or input that was on its way there may still take effect.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub silent: Vec<String>,

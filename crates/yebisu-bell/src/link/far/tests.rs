@@ -205,10 +205,17 @@ async fn a_host_counts_as_told_when_it_has_confirmed_the_newest_list() {
     let bench = bench();
     let gone = [bench.leaves];
     let names = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let soon = Duration::from_secs(15);
+    // This program has just started, and the run before may have sent something.
+    let heard = bench.door.heard(&gone).await;
+    assert_eq!((heard.silent, heard.away), (names(&["mini"]), names(&[])));
+    tokio::time::sleep(soon).await;
     let heard = bench.door.heard(&gone).await;
     assert_eq!((heard.silent, heard.away), (names(&[]), names(&["mini"])));
 
     let place = bench.door.0.held.enter(HOST, 1);
+    // No list has left yet.
+    assert_eq!(bench.door.heard(&gone).await.silent, names(&["mini"]));
     let first = place.leaves(vec![bench.stays, bench.leaves]);
     place.confirmed(first);
     let second = place.leaves(vec![bench.stays]);
@@ -226,4 +233,10 @@ async fn a_host_counts_as_told_when_it_has_confirmed_the_newest_list() {
     drop(place);
     newer.confirmed(newer.leaves(Vec::new()));
     assert_eq!(bench.door.heard(&gone).await.silent, names(&[]));
+
+    // What had left for it may still be on its way for a moment.
+    drop(newer);
+    assert_eq!(bench.door.heard(&gone).await.silent, names(&["mini"]));
+    tokio::time::sleep(soon).await;
+    assert_eq!(bench.door.heard(&gone).await.away, names(&["mini"]));
 }

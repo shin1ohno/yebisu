@@ -7,10 +7,16 @@ extension HubSession {
     /// What the watch gets that asks with `proof`. It waits for news of the hub for
     /// `limit`, and then takes what this phone knows already.
     public func questions(for proof: WatchProof, within limit: Duration) async -> WatchReply {
-        let seen = await look(within: limit)
+        var seen = await look(within: limit)
+        // A push came in between, and the hub has more to say.
+        if seen.status == .online, await feed.watches == nil {
+            await feed.look(within: limit)
+            seen = await feed.snapshot
+        }
         guard seen.status != .notPaired else { return .refused(.notPaired) }
         let nowMs = wallMs
-        // Pushes bring questions without a word about watches, so an old word is none.
+        // Pushes bring questions without a word about watches, so a word from before
+        // the last push is none, and no word counts for long.
         guard let watches = await feed.watches else { return .refused(.failed) }
         guard let watch = watches.first(where: { $0.device == proof.device }),
               proof.isSigned(with: watch.everyday, for: paired.hub)

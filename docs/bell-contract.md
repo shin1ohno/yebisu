@@ -517,8 +517,8 @@ are this project's.
 - The hub tells every phone which of the watches that it enrolled are still paired, and their keys: `watches` in
   `GET /v1/state`. When one is enrolled or removed, `rev` changes, so a poll that waits ends at once.
 - The phone shows its questions only to a watch on that list whose signature is right and at most 2 minutes old. What the
-  hub said counts for 40 seconds, because pushes bring new questions without a word about watches. Before the hub has
-  said anything, or when it does not say `watches`, the phone shows the watch nothing.
+  hub said counts for 40 seconds, and only until the next push, because pushes bring new questions without a word about
+  watches. Before the hub has said anything, or when it does not say `watches`, the phone shows the watch nothing.
 - A watch that is not on the list is told so. It then removes the questions it shows and says how to enrol it. So a
   removed watch loses them at its next contact with its phone: its app asks when it is opened and then every 10 seconds.
 - **Not in our hands:** iOS itself mirrors the notices of the iPhone to the watch that is paired with it in Apple's Watch

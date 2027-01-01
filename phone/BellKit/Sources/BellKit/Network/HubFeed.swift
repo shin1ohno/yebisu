@@ -128,8 +128,11 @@ public actor HubFeed {
         told = state.watches.map { ($0, pace.elapsed()) }
     }
 
+    /// Apple brings questions also when the hub is out of reach. Whoever read along
+    /// until then may have been removed since, so the word about the watches is over.
     public func take(_ alert: PushAlert) {
         inbox.take(alert)
+        told = nil
         show()
     }
 

@@ -38,6 +38,7 @@ impl Program {
             devices: removal.devices,
             unfinished,
             busy: !rests,
+            restarted: !rests && self.acts.is_unsure(),
             silent: heard.silent,
             away: heard.away,
         })

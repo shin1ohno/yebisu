@@ -121,6 +121,77 @@ async fn no_answer_of_a_removed_device_follows_a_slow_look_at_a_linked_host() {
     an_answer_waits_for_the_disk(true).await;
 }
 
+/// The hook has printed the answer, and the agent stands still, as with Ctrl-Z: it
+/// takes the answer when it goes on, whatever happened meanwhile.
+async fn an_agent_takes_the_printed_answer_late(far: bool) {
+    let fleet = Fleet::new(if far { &["mini"] } else { &[] }).await;
+    let site = if far {
+        &fleet.satellites[0]
+    } else {
+        &fleet.hub
+    };
+    let asking = Asking::new(&site.host.state(), "echo late");
+    let card = fleet.card("echo late").await;
+    let answer = json!(press(&fleet.phone, &card, "allow", 1));
+    let told = fleet.phone.client.post("/v1/answer", &answer).await.json();
+    assert_eq!(told["result"], "unknown");
+    let (said, well) = revoke(&fleet.hub);
+    let words = if far {
+        "NOT CONFIRMED by mini"
+    } else {
+        "NOT OVER on this host"
+    };
+    assert!(!well && said.contains(words), "{said}");
+    assert_eq!(finishing(asking).await.is(), Some("allow"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_says_that_an_agent_may_still_take_an_answer() {
+    an_agent_takes_the_printed_answer_late(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_says_that_an_agent_of_a_linked_host_may_still_take_an_answer() {
+    an_agent_takes_the_printed_answer_late(true).await;
+}
+
+/// Nobody knows after a restart what the run before had given to whom.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_soon_after_a_restart_does_not_promise_too_much() {
+    let (mut hub, herdr, phone) = hub_with_herdr().await;
+    herdr.state().slow = ("pane.send_input", Duration::from_secs(8));
+    let _sending = send(&phone, 1).await;
+    let asked = |method: &str| herdr.state().asked.iter().any(|asked| asked.0 == method);
+    eventually("the text is on its way", || asked("pane.send_input")).await;
+    hub.stop("KILL");
+    hub.start();
+    let (said, well) = revoke(&hub);
+    assert!(!well && said.contains("started again"), "{said}");
+    eventually("the text is typed all the same", || {
+        !herdr.state().typed.is_empty()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_linked_host_confirms_nothing_soon_after_its_restart() {
+    let mut fleet = Fleet::new(&["mini"]).await;
+    fleet.satellites[0].stop("TERM");
+    fleet.satellites[0].start();
+    fleet.connected().await;
+    let (said, well) = revoke(&fleet.hub);
+    assert!(!well && said.contains("NOT CONFIRMED by mini"), "{said}");
+}
+
+/// An answer can be on its way to a host that has just lost its connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_was_connected_a_moment_ago_has_not_confirmed() {
+    let mut fleet = Fleet::new(&["mini"]).await;
+    fleet.satellites[0].stop("TERM");
+    let (said, well) = revoke(&fleet.hub);
+    assert!(!well && said.contains("NOT CONFIRMED by mini"), "{said}");
+}
+
 /// The input of the one agent whose terminal can be opened.
 async fn input_of(phone: &Phone) -> String {
     let began = Instant::now();

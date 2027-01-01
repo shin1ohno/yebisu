@@ -109,6 +109,8 @@ async fn a_host_that_does_not_confirm_is_named() {
     fleet.satellites[0].stop("TERM");
     agent.await.unwrap();
 
+    // By then nothing can be on its way there any more.
+    tokio::time::sleep(Duration::from_secs(15)).await;
     let (said, well) = revoke(&fleet.hub, "iPhone 7");
     assert!(well && said.contains("Not connected: mini"), "{said}");
 }
@@ -151,7 +153,8 @@ async fn a_backup_of_the_hub_brings_nobody_back() {
     let state = fleet.hub.host.state();
     let backup = tempfile::tempdir().unwrap();
     copy(&state, backup.path());
-    assert!(revoke(&fleet.hub, "iPhone 7").1);
+    let (said, _) = revoke(&fleet.hub, "iPhone 7");
+    assert!(said.contains("NOT CONFIRMED by studio:"), "{said}");
 
     // Only the list of devices: the hub itself knows better.
     fleet.hub.stop("TERM");

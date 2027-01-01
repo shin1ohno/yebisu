@@ -117,6 +117,27 @@ struct WatchRelayTests {
         #expect(try await ask(session) == .refused(.failed))
     }
 
+    /// The owner removes the watch while its phone cannot reach the hub. Apple still
+    /// brings the phone a new question, and the watch must not read it there.
+    @Test func whatAPushBringsWaitsForTheHubsWordAboutTheWatch() async throws {
+        let (session, tap) = try await scene([enrolled])
+        #expect(count(try await ask(session)) == 7)
+        let feed = await session.feed
+        let push = { (number: UInt8) in
+            let card = try Sample.card(number, askedMs: self.time.pace.wallMs())
+            await feed.take(Sample.alert(.ask(card), number, seq: 9_000_000_000_000 + UInt64(number), nowMs: self.time.pace.wallMs()))
+        }
+        // With a hub that answers a push makes no difference.
+        try await push(100)
+        #expect(count(try await ask(session)) != nil)
+        tap.state.withLock { ($0.failure, $0.watches) = (.notConnected, []) }
+        #expect(count(try await ask(session)) != nil, "nothing new has come")
+        try await push(101)
+        #expect(try await ask(session) == .refused(.failed))
+        tap.state.withLock { $0.failure = nil }
+        #expect(try await ask(session) == .refused(.notEnrolled))
+    }
+
     @Test func aWatchThatWasJustEnrolledNeedNotWait() async throws {
         let (session, tap) = try await scene([])
         #expect(try await ask(session) == .refused(.notEnrolled))

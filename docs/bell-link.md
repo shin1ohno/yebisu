@@ -165,13 +165,19 @@ was away hears of a revocation before it takes the next answer.
 `yebisu-bell revoke` waits up to 5 seconds until every connected satellite has said
 `holds` for a list without the device, and until nothing of the device is under way at
 the hub's own agents. It names those that did not, and ends with 1: an answer or input
-that was on its way there may still take effect. It also names the satellites that are
-not connected, where nothing new counts.
+that was on its way there may still take effect. A satellite whose connection ended less
+than 15 seconds ago counts as one that did not, and so does every satellite without a
+connection in the hub's first 15 seconds: it may take what was sent to it before, until it
+notices that the connection is gone. The others without a connection are named under `Not
+connected`. Nothing new begins there, and what had begun there is not known.
 
 Whatever reaches an agent for a device is noted first and only then is the device's right
 looked at, so a removal either stops it or waits for it. This holds for an answer, for
 each text and for every single key. What was given to a program that did not say what
-became of it counts as under way for ten minutes more.
+became of it counts as under way for ten minutes more, also an answer that the hook has
+printed while the agent shows no sign of it. None of this is on disk, so for the first
+ten minutes after a restart a host that ran shortly before says that it does not know: the
+hub with `NOT OVER`, a satellite by keeping its `holds` back.
 
 Any other device gets `unauthorized`, and `yebisu-bell status` on the satellite names it.
 
