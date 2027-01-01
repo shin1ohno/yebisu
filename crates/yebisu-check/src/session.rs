@@ -2,8 +2,8 @@
 use crate::{
     Error, Result,
     catalog::{Act, Catalog, Gesture, Source},
-    checks::{Check, Seen, Verdict},
-    event::{Event, Stamped},
+    checks::{Check, Seen, Verdict, stream},
+    event::{Event, KeyPhase, Received, Stamped},
     result::{ClaimResult, Status},
 };
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,24 @@ pub struct Saved {
     /// of it, and the state it started from.
     pub record: Vec<Stamped>,
     pub start: usize,
+    /// The cues that fired already; they do not fire again after a relaunch.
+    #[serde(default)]
+    pub cued: BTreeSet<usize>,
+}
+
+/// The attempt that ended last, for input that arrives after its end.
+struct Closed {
+    /// Its passed claims about received input.
+    passed: Vec<ClaimResult>,
+    /// All text and keys of the attempt, to recognise what is late.
+    texts: String,
+}
+
+impl Closed {
+    fn knows(&self, what: &Received) -> bool {
+        let input = stream::units(what, true).concat();
+        !input.is_empty() && self.texts.contains(&input)
+    }
 }
 
 pub struct Session {
@@ -57,6 +75,9 @@ pub struct Session {
     touched: u64,
     cued: BTreeSet<usize>,
     results: Vec<ClaimResult>,
+    /// Not saved: the practice hosts end with the process, and what they had
+    /// under way with them.
+    closed: Option<Closed>,
 }
 
 impl Session {
@@ -72,11 +93,14 @@ impl Session {
             touched: ms,
             cued: BTreeSet::new(),
             results: Vec::new(),
+            closed: None,
         };
         session.begin();
         session
     }
 
+    /// Goes on after a relaunch. The caller's clock starts at zero again, so it
+    /// adds [`Self::ms`] of the resumed session to every later time.
     pub fn resume(catalog: Catalog, saved: Saved) -> Result<Self> {
         if saved.catalog != catalog.id {
             return Err(Error::OtherCatalog {
@@ -96,8 +120,9 @@ impl Session {
             next_seq: saved.next_seq,
             ms: saved.ms,
             touched: saved.ms,
-            cued: BTreeSet::new(),
+            cued: saved.cued,
             results: saved.results,
+            closed: None,
         })
     }
 
@@ -111,7 +136,13 @@ impl Session {
             results: self.results.clone(),
             record: self.record.clone(),
             start: self.start,
+            cued: self.cued.clone(),
         })
+    }
+
+    /// The latest time the session was told.
+    pub fn ms(&self) -> u64 {
+        self.ms
     }
 
     pub fn catalog(&self) -> &Catalog {
@@ -138,21 +169,66 @@ impl Session {
             .sum()
     }
 
+    /// The event the running gesture began with. `new`, `again`, `close` and a
+    /// `tick` that closed one record it themselves, so the caller writes it to
+    /// the file after each of them: the file has no gaps (`parse_record`).
+    pub fn began(&self) -> Option<&Stamped> {
+        self.record
+            .get(self.start)
+            .filter(|event| matches!(event.event, Event::Gesture { .. }))
+    }
+
     /// Records what happened and returns it with its place in the record, for
     /// the file.
+    ///
+    /// Input that comes before the hand did anything belongs to the attempt
+    /// that just ended: it fails that one's claims, which adds results, and
+    /// leaves the running gesture alone.
     pub fn push(&mut self, event: Event, ms: u64) -> Stamped {
         self.ms = self.ms.max(ms);
-        if !passive(&event) {
-            self.touched = self.ms;
-        }
         let stamped = Stamped {
             ms: self.ms,
             seq: self.next_seq,
             event,
         };
         self.next_seq += 1;
+        if self.is_late(&stamped.event) {
+            self.fail_closed(&stamped);
+            return stamped;
+        }
+        if !passive(&stamped.event) {
+            self.touched = self.ms;
+        }
         self.record.push(stamped.clone());
         stamped
+    }
+
+    fn is_late(&self, event: &Event) -> bool {
+        let Event::Received { what, .. } = event else {
+            return false;
+        };
+        self.closed
+            .as_ref()
+            .is_some_and(|closed| closed.knows(what))
+            && !self.record[self.start..]
+                .iter()
+                .any(|e| causes_input(&e.event))
+    }
+
+    fn fail_closed(&mut self, late: &Stamped) {
+        let Some(closed) = &mut self.closed else {
+            return;
+        };
+        let input = stream::line(std::slice::from_ref(late), true);
+        for passed in closed.passed.drain(..) {
+            self.results.push(ClaimResult {
+                status: Status::Fail,
+                why: format!("a host received {input:?} after the gesture had ended"),
+                at: vec![late.seq],
+                ms: late.ms,
+                ..passed
+            });
+        }
     }
 
     /// What the practice hosts have to do now. Each cue fires once an attempt.
@@ -200,7 +276,7 @@ impl Session {
         let Some(gesture) = self.gesture() else {
             return Vec::new();
         };
-        let seen = Seen::new(&self.record, self.start);
+        let seen = Seen::new(&self.record, self.start).at(self.ms);
         let mut claims: Vec<ClaimProgress> = gesture
             .claims
             .iter()
@@ -232,6 +308,14 @@ impl Session {
         }
     }
 
+    /// Events of this attempt were lost, so it can neither pass nor fail: only
+    /// a repetition can.
+    pub fn has_hole(&self) -> bool {
+        self.record[self.start..]
+            .iter()
+            .any(|event| matches!(event.event, Event::Lost { .. }))
+    }
+
     /// Closes a settled gesture once nothing happened for its quiet time.
     pub fn tick(&mut self, ms: u64) -> bool {
         self.ms = self.ms.max(ms);
@@ -246,6 +330,9 @@ impl Session {
     /// Ends the gesture as it stands: what was not seen stays `not_observed`,
     /// or `not_possible` with the owner's reason.
     pub fn close(&mut self, impossible: Option<&str>) {
+        if self.gesture().is_none() {
+            return;
+        }
         self.settle(impossible);
         self.index += 1;
         self.attempt = 1;
@@ -269,6 +356,7 @@ impl Session {
             events.first().map_or(0, |event| event.seq),
             events.last().map_or(0, |event| event.seq),
         );
+        let mut passed = Vec::new();
         for (claim, progress) in gesture.claims.iter().zip(progress) {
             let (status, why, at) = match (progress.verdict, impossible) {
                 (Verdict::Pass, _) => (Status::Pass, String::new(), Vec::new()),
@@ -278,7 +366,7 @@ impl Session {
                 }
                 (Verdict::Pending, None) => (Status::NotObserved, String::new(), Vec::new()),
             };
-            self.results.push(ClaimResult {
+            let result = ClaimResult {
                 items: claim.items.clone(),
                 gesture: gesture.id.clone(),
                 attempt: self.attempt,
@@ -289,8 +377,16 @@ impl Session {
                 at,
                 events: range,
                 ms: self.ms,
-            });
+            };
+            if status == Status::Pass && claim.checks.iter().any(Check::reads_input) {
+                passed.push(result.clone());
+            }
+            self.results.push(result);
         }
+        self.closed = Some(Closed {
+            passed,
+            texts: texts_of(events),
+        });
     }
 
     fn begin(&mut self) {
@@ -319,47 +415,68 @@ fn passive(event: &Event) -> bool {
     )
 }
 
-/// Input in a gesture that judges none and does not say its input is free.
+/// What input has to come from: a host receives nothing by itself.
+fn causes_input(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Key {
+            phase: KeyPhase::Down | KeyPhase::Repeat,
+            ..
+        } | Event::Mark { .. }
+            | Event::Commit { .. }
+            | Event::Menu { .. }
+            | Event::Touch { .. }
+    )
+}
+
+/// Everything typed, marked, confirmed and received, one text a line.
+fn texts_of(events: &[Stamped]) -> String {
+    let mut texts = stream::line(events, true);
+    for event in events {
+        if let Event::Mark { text, .. } | Event::Commit { text, .. } = &event.event {
+            texts.push('\n');
+            texts.push_str(text);
+        }
+    }
+    texts
+}
+
+/// Input that no check of the gesture judges, unless the gesture says its
+/// input is free.
 fn stray(gesture: &Gesture, seen: &Seen<'_>) -> Option<Verdict> {
-    let judged = gesture
-        .claims
-        .iter()
-        .flat_map(|claim| &claim.checks)
-        .any(|check| {
-            matches!(
-                check,
-                Check::Receives { .. }
-                    | Check::ReceivesNothing { .. }
-                    | Check::CommitsArriveOnce { .. }
-            )
-        });
-    if judged || gesture.free_input {
+    if gesture.free_input {
         return None;
     }
-    let at: Vec<u64> = seen
+    let checks = || gesture.claims.iter().flat_map(|claim| &claim.checks);
+    let stray: Vec<Stamped> = seen
         .events
         .iter()
-        .filter(|event| matches!(event.event, Event::Received { .. }))
-        .map(|event| event.seq)
+        .filter(|event| match &event.event {
+            Event::Received { what, .. } => !checks().any(|check| check.covers(what)),
+            _ => false,
+        })
+        .cloned()
         .collect();
-    (!at.is_empty()).then(|| {
+    (!stray.is_empty()).then(|| {
         Verdict::fail(
             format!(
                 "a host received {:?}, which nobody was asked to type",
-                crate::checks::stream::line(seen.events, true)
+                stream::line(&stray, true)
             ),
-            at,
+            stray.iter().map(|event| event.seq),
         )
     })
 }
 
 /// The last event of every fact, in order: the state the next gesture starts
-/// from, without the history that led to it.
+/// from, without the history that led to it. What was known before events were
+/// lost may have changed among them, so it is not known any more.
 fn state_of(record: Vec<Stamped>) -> Vec<Stamped> {
     let mut known = BTreeSet::new();
     let mut kept: Vec<Stamped> = record
         .into_iter()
         .rev()
+        .take_while(|event| !matches!(event.event, Event::Lost { .. }))
         .filter(|event| fact_key(&event.event).is_some_and(|key| known.insert(key)))
         .collect();
     kept.reverse();
