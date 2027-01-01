@@ -402,7 +402,8 @@ fn the_index_gives_the_order_of_the_stages() {
         .collect();
     assert_eq!(order, [("b", "b.1"), ("a", "a.1"), ("a", "a.2")]);
     let other = stage("a", &["a.1"]).replace("\"id\":\"a.1\"", "\"id\":\"a.1\",\"stage\":\"b\"");
-    let refused: Vec<(&str, Value, [(&str, &str); 2])> = vec![
+    type Row<'a> = (&'a str, Value, [(&'a str, &'a str); 2]);
+    let refused: Vec<Row<'_>> = vec![
         ("no file for stage z", json!(["a", "b", "z"]), files),
         ("leaves out stage b", json!(["a"]), files),
         ("appears twice", json!(["a", "b", "a"]), files),

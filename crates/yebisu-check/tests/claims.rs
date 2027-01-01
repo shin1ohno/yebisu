@@ -198,6 +198,21 @@ fn an_effect_after_the_silence_does_not_take_the_failure_back() {
     passes(&claim, &soon);
 }
 
+/// What is painted does not end the silence of the hand, and may be late too.
+#[test]
+fn a_picture_that_comes_too_late_is_late() {
+    let painted = json!({"is":"drawn","part":"palette"});
+    let claim = claim(json!([seen(&key("cmd-t", "up"))]), json!([seen(&painted)]));
+    let after = |ms: u64| {
+        chord(start())
+            .wait(ms)
+            .part("palette", "", support::rect(1.0, 1.0, 9.0, 9.0))
+    };
+    passes(&claim, &after(SETTLE - 500).wait(SETTLE));
+    fails(&claim, &after(SETTLE + 500), "palette");
+    fails(&claim, &after(SETTLE + 500).types("a"), "palette");
+}
+
 #[test]
 fn the_owner_can_say_that_nothing_happened() {
     let claim = claim(json!([seen(&key("cmd-t", "up"))]), json!([seen(&tab())]));

@@ -38,10 +38,10 @@ impl<'a> Dropped<'a> {
         self.texts.last().copied().unwrap_or_default()
     }
 
-    /// Whether `text` is one of the dropped texts. On the way to the last one
-    /// it had been a single letter, which may just as well be a new one.
+    /// Whether `text` is one of the dropped texts. A composition begins with a
+    /// single letter, and a key types the same letter without one.
     fn holds(&self, text: &str) -> bool {
-        text == self.last() || (text.chars().count() > 1 && self.texts.contains(&text))
+        self.texts.contains(&text) && !(text.len() == 1 && text.is_ascii())
     }
 
     fn undecided(&self, text: &str, event: &Stamped) -> Verdict {

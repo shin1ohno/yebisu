@@ -148,6 +148,32 @@ pub fn tables() -> Vec<Table> {
             ],
         ),
         table(
+            json!({"check":"changed", "fact":"client", "across":{"is":"host","did":"drop"}}),
+            vec![
+                (
+                    "the text client was replaced",
+                    Pass,
+                    client(client(start(), 1).host("drop"), 2),
+                ),
+                (
+                    "it is still the old one",
+                    Pending,
+                    client(client(start(), 1).host("drop"), 1),
+                ),
+            ],
+        ),
+        table(
+            json!({"check":"is", "fact":"responder", "value":"text", "given":{"is":"host","did":"drop"}}),
+            vec![
+                (
+                    "the view that takes text",
+                    Pass,
+                    client(start().host("drop"), 1),
+                ),
+                ("nobody has the keys", Pending, start().host("drop")),
+            ],
+        ),
+        table(
             json!({"check":"receives", "stream":"ab", "over":"new"}),
             vec![
                 (
@@ -189,6 +215,15 @@ fn menu(tape: Tape, items: &[&str]) -> Tape {
         id: Some(3),
         picked: None,
         ended: None,
+    })
+}
+
+fn client(tape: Tape, client: u64) -> Tape {
+    tape.add(Event::Focus {
+        field: yebisu_check::event::Field::Terminal,
+        takes_text: true,
+        responder: Some("text".into()),
+        client: Some(client),
     })
 }
 

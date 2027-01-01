@@ -63,18 +63,21 @@ pub(super) fn is(pattern: &Pattern, event: &Event) -> bool {
                 contains,
                 refused_too,
                 retired,
+                at: offset,
             },
             Event::Mark {
                 field: at,
                 text,
                 accepted,
                 retired: old,
+                at: begins,
                 ..
             },
         ) => {
             !text.is_empty()
                 && (*accepted || *refused_too)
                 && fits(retired.as_ref(), old)
+                && known(offset.as_ref(), begins.as_ref())
                 && fits(field.as_ref(), at)
                 && contains.as_ref().is_none_or(|part| text.contains(part))
         }

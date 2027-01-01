@@ -368,6 +368,17 @@ fn copies() -> Vec<Table> {
                         .confirm("ねこ"),
                 ),
                 (
+                    "a dropped text of one character",
+                    Fail,
+                    tape()
+                        .wait(300)
+                        .mark("字", (0, 1))
+                        .discard()
+                        .wait(500)
+                        .commit("字", false, true)
+                        .got_text("字"),
+                ),
+                (
                     "only the discard",
                     Pending,
                     dropped("pane changed").wait(4000),
@@ -626,6 +637,11 @@ fn presses() -> Vec<Table> {
                     .mark("缶", (0, 1))
                     .up("space")
                     .confirm("缶"),
+            ),
+            (
+                "a finger that rests on a key",
+                Pass,
+                kana().wait(300).mark("かna", (3, 3)).wait(2000).up("a"),
             ),
             (
                 "a chord at once behind them",

@@ -104,7 +104,10 @@ fn pauses(seen: &Seen<'_>, settle_ms: u64) -> Vec<(usize, u64)> {
     let mut note = |end: usize, ms: u64, last: u64, now: Option<Phase>| {
         let there = now.is_none_or(|now| matches!(now, Phase::Active | Phase::Foreground));
         if there && ms.saturating_sub(last) >= settle_ms {
-            found.push((end, last + settle_ms));
+            let over = last + settle_ms;
+            // What was painted after that came too late.
+            let end = seen.events[..end].partition_point(|event| event.ms <= over);
+            found.push((end, over));
         }
     };
     for (index, event) in seen.events.iter().enumerate() {

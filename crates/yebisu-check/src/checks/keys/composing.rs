@@ -11,9 +11,6 @@ use std::collections::VecDeque;
 /// Two effects this close come from one press: a conversion may be marked twice,
 /// first the text and then the clause.
 const SAME_MS: u64 = 30;
-/// A press lasts no longer than this before its release, except when the key is
-/// held on purpose.
-const PRESS_MS: u64 = 1000;
 /// An effect this much older than a release belongs to no press that is still
 /// to be released: the hand rolls from key to key faster.
 const ROLL_MS: u64 = 250;
@@ -97,7 +94,6 @@ fn match_up(events: &[Stamped]) -> (usize, Option<Press>) {
             continue;
         }
         let sure = always_gives(&key);
-        given.retain(|ms| ms + PRESS_MS >= event.ms);
         let found = given.pop_front().is_some()
             || (sure && receipt_follows(&events[index + 1..], event.ms));
         given.retain(|ms| ms + ROLL_MS >= event.ms);

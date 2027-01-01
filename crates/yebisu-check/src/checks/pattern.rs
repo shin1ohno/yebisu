@@ -41,6 +41,9 @@ pub enum Pattern {
         /// It came to a text client that had been replaced, or to none such.
         #[serde(default)]
         retired: Option<bool>,
+        /// It begins here in its field, in UTF-16.
+        #[serde(default)]
+        at: Option<usize>,
     },
     /// Marked text was confirmed and accepted.
     Committed {

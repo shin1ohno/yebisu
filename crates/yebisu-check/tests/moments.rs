@@ -737,6 +737,18 @@ fn touches() -> Vec<Table> {
     ]
 }
 
+fn marked_at(at: Option<usize>) -> Tape {
+    start().add(Event::Mark {
+        field: Field::Find,
+        text: "に".into(),
+        selected: None,
+        accepted: true,
+        at,
+        client: None,
+        retired: false,
+    })
+}
+
 /// The new arguments of patterns that were there before.
 fn details() -> Vec<Table> {
     let split = |tape: Tape, direction: &str| {
@@ -869,6 +881,14 @@ fn details() -> Vec<Table> {
             json!({"is":"marked","refused_too":true,"retired":true}),
             mark(false, true),
             vec![("the client is the one of now", mark(false, false))],
+        ),
+        of(
+            json!({"is":"marked","field":"find","at":4}),
+            marked_at(Some(4)),
+            vec![
+                ("at the beginning of the field", marked_at(Some(0))),
+                ("nobody knows", marked_at(None)),
+            ],
         ),
         of(
             json!({"is":"committed","refused_too":true,"retired":true}),

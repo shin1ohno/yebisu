@@ -22,6 +22,9 @@ pub enum Fact {
     CompositionIn(Field),
     /// Who takes text.
     Focus,
+    /// The view UIKit gives the keys to, and the text client it calls.
+    Responder,
+    Client,
     /// The selected text.
     Selection,
     /// The link generation of a practice host.
@@ -108,6 +111,8 @@ pub(super) fn carried(fact: &Fact, event: &Event) -> Option<Value> {
                 field, takes_text, ..
             },
         ) => Some(json!([field, takes_text])),
+        (Fact::Responder, Event::Focus { responder, .. }) => Some(json!(responder)),
+        (Fact::Client, Event::Focus { client, .. }) => Some(json!(client)),
         (Fact::Selection, Event::Selection { text, .. }) => Some(json!(text)),
         (
             Fact::Generation(host),
