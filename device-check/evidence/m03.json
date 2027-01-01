@@ -12,7 +12,14 @@
    ],
    "breaks": [
     "m03-row-36-points"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Every row the open palette lists, the one for the missing tabs and the results of two queries included, is measured as painted in the two upright windows, with and without a keyboard. With rows of 36 pt the message names this item: New Tab is 37 pt high there. The app size only enlarges a row, so 44 is the least on the glass too."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.10",
@@ -25,7 +32,14 @@
    ],
    "breaks": [
     "m03-row-36-points"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Every row the open palette lists, the one for the missing tabs and the results of two queries included, is measured as painted in the two wide windows, with and without a keyboard. With rows of 36 pt the message names this item: New Tab is 37 pt high there. The app size only enlarges a row, so 44 is the least on the glass too."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.16",
@@ -38,7 +52,14 @@
    ],
    "breaks": [
     "m03-row-36-points"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Every row the open palette lists, the one for the missing tabs and the results of two queries included, is measured as painted in four narrow windows and the lowest one in which the palette stays open. With rows of 36 pt the message names this item: New Tab is 37 pt high there. The app size only enlarges a row, so 44 is the least on the glass too."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.22",
@@ -51,7 +72,14 @@
    ],
    "breaks": [
     "m03-row-36-points"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Every row the open palette lists, the one for the missing tabs and the results of two queries included, is measured as painted in four windows with a docked keyboard. With rows of 36 pt the message names this item: New Tab is 37 pt high there. The app size only enlarges a row, so 44 is the least on the glass too."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.28",
@@ -64,7 +92,14 @@
    ],
    "breaks": [
     "m03-row-36-points"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Every row the open palette lists, the one for the missing tabs and the results of two queries included, is measured as painted in two upright windows with what herdr-uikit reports for a floating, a raised and a low split keyboard. With rows of 36 pt the message names this item: New Tab is 37 pt high there. The app size only enlarges a row, so 44 is the least on the glass too."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.34",
@@ -77,7 +112,14 @@
    ],
    "breaks": [
     "m03-row-36-points"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Every row the open palette lists, the one for the missing tabs and the results of two queries included, is measured as painted in three windows with a docked keyboard and a hardware keyboard attached. With rows of 36 pt the message names this item: New Tab is 37 pt high there. The app size only enlarges a row, so 44 is the least on the glass too."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.40",
@@ -90,7 +132,14 @@
    ],
    "breaks": [
     "m03-row-36-points"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Every row the open palette lists, the one for the missing tabs and the results of two queries included, is measured as painted in four windows with a hardware keyboard, with and without the shortcuts bar. With rows of 36 pt the message names this item: New Tab is 37 pt high there. The app size only enlarges a row, so 44 is the least on the glass too."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.6",
@@ -98,12 +147,19 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
-     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport and the panel, above the keyboard; the list is longer than its viewport."
     }
    ],
    "breaks": [
     "m03-arrows-do-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In the two upright windows, with and without a keyboard the selected row must be painted in that frame and lie inside the list's own viewport after every key, and after a query typed and deleted while the list is panned away from it; I added that it lies inside the panel too. Without the scroll (m03-arrows-do-not-scroll) the message names this item and the press after which the row is cut off."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.12",
@@ -111,12 +167,19 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
-     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport and the panel, above the keyboard; the list is longer than its viewport."
     }
    ],
    "breaks": [
     "m03-arrows-do-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In the two wide windows, with and without a keyboard the selected row must be painted in that frame and lie inside the list's own viewport after every key, and after a query typed and deleted while the list is panned away from it; I added that it lies inside the panel too. Without the scroll (m03-arrows-do-not-scroll) the message names this item and the press after which the row is cut off."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.24",
@@ -124,13 +187,20 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
-     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport and the panel, above the keyboard; the list is longer than its viewport."
     }
    ],
    "breaks": [
     "m03-arrows-do-not-scroll",
     "m03-query-does-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In four windows with a docked keyboard the selected row must be painted in that frame and lie inside the list's own viewport after every key, and after a query typed and deleted while the list is panned away from it; I added that it lies inside the panel too. Without the scroll (m03-arrows-do-not-scroll) the message names this item and the press after which the row is cut off. Without the scroll of a query (m03-query-does-not-scroll) it is named as well, which is how the selection moves without a hardware keyboard."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.30",
@@ -138,13 +208,20 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
-     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport and the panel, above the keyboard; the list is longer than its viewport."
     }
    ],
    "breaks": [
     "m03-arrows-do-not-scroll",
     "m03-query-does-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In two upright windows with what herdr-uikit reports for a floating, a raised and a low split keyboard the selected row must be painted in that frame and lie inside the list's own viewport after every key, and after a query typed and deleted while the list is panned away from it; I added that it lies inside the panel too. Without the scroll (m03-arrows-do-not-scroll) the message names this item and the press after which the row is cut off. Without the scroll of a query (m03-query-does-not-scroll) it is named as well, which is how the selection moves without a hardware keyboard. Whether the floating keyboard itself covers the row is not part of this claim and is asked of the hand (pal/7.25 to 7.27)."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.36",
@@ -152,12 +229,19 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
-     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). After every step the selected row was painted in that frame and lies whole inside the list's own viewport and the panel, above the keyboard; the list is longer than its viewport."
     }
    ],
    "breaks": [
     "m03-arrows-do-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In three windows with a docked keyboard and a hardware keyboard attached the selected row must be painted in that frame and lie inside the list's own viewport after every key; I added that it lies inside the panel too. Without the scroll (m03-arrows-do-not-scroll) the message names this item and the press after which the row is cut off."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.42",
@@ -165,12 +249,19 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
-     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). After every step the selected row was painted in that frame and lies whole inside the list's own viewport and the panel, above the keyboard; the list is longer than its viewport."
     }
    ],
    "breaks": [
     "m03-arrows-do-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In four windows with a hardware keyboard, with and without the shortcuts bar the selected row must be painted in that frame and lie inside the list's own viewport after every key; I added that it lies inside the panel too. Without the scroll (m03-arrows-do-not-scroll) the message names this item and the press after which the row is cut off."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.18",
@@ -178,13 +269,20 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::the_selected_row_is_whole_in_a_narrow_window",
-     "shows": "Windows of 375x1032, 375x744 and 340x520 pt, 375x1032 pt with a docked keyboard of 420 pt, and 340 pt wide with exactly the 252 pt of height left in which the palette stays open. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back; then `e` is typed at the end of the panned list and deleted at the end of the results. After every step the selected row lies whole inside the list's own viewport, above the keyboard. Red in the lowest window until d17 was fixed."
+     "shows": "Windows of 375x1032, 375x744 and 340x520 pt, 375x1032 pt with a docked keyboard of 420 pt, and 340 pt wide with exactly the 252 pt of height left in which the palette stays open. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back; then `e` is typed at the end of the panned list and deleted at the end of the results. After every step the selected row lies whole inside the list's own viewport and the panel, above the keyboard. Red in the lowest window until d17 was fixed."
     }
    ],
    "breaks": [
     "m03-arrows-do-not-scroll",
     "m03-low-list-has-no-row"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In four narrow windows and the lowest one in which the palette stays open the selected row must be painted in that frame and lie inside the list's own viewport after every key, and after a query typed and deleted while the list is panned away from it; I added that it lies inside the panel too. Without the scroll (m03-arrows-do-not-scroll) the message names this item and the press after which the row is cut off. With a list that may shrink to nothing (m03-low-list-has-no-row) the lowest window fails, the defect d17."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.5",
@@ -199,7 +297,14 @@
     "m03-reason-in-one-line",
     "m03-reason-has-no-width",
     "m03-rows-are-squeezed"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In the two upright windows, with and without a keyboard one row of each reason of today and one of 160 characters are panned to. The height has to hold the lines the text needs at its width, inside the row's padding and clear of the keys, and the last line has to come into the list. Each of the three breaks (one line, no width, squeezed rows) names this item."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.11",
@@ -214,7 +319,14 @@
     "m03-reason-in-one-line",
     "m03-reason-has-no-width",
     "m03-rows-are-squeezed"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In the two wide windows, with and without a keyboard one row of each reason of today and one of 160 characters are panned to. The height has to hold the lines the text needs at its width, inside the row's padding and clear of the keys, and the last line has to come into the list. Each of the three breaks (one line, no width, squeezed rows) names this item."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.17",
@@ -229,7 +341,14 @@
     "m03-reason-in-one-line",
     "m03-reason-has-no-width",
     "m03-rows-are-squeezed"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In four narrow windows and the lowest one in which the palette stays open one row of each reason of today and one of 160 characters are panned to. The height has to hold the lines the text needs at its width, inside the row's padding and clear of the keys, and the last line has to come into the list. Each of the three breaks (one line, no width, squeezed rows) names this item."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.23",
@@ -244,7 +363,14 @@
     "m03-reason-in-one-line",
     "m03-reason-has-no-width",
     "m03-rows-are-squeezed"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In four windows with a docked keyboard one row of each reason of today and one of 160 characters are panned to. The height has to hold the lines the text needs at its width, inside the row's padding and clear of the keys, and the last line has to come into the list. Each of the three breaks (one line, no width, squeezed rows) names this item."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.29",
@@ -259,7 +385,14 @@
     "m03-reason-in-one-line",
     "m03-reason-has-no-width",
     "m03-rows-are-squeezed"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In two upright windows with what herdr-uikit reports for a floating, a raised and a low split keyboard one row of each reason of today and one of 160 characters are panned to. The height has to hold the lines the text needs at its width, inside the row's padding and clear of the keys, and the last line has to come into the list. Each of the three breaks (one line, no width, squeezed rows) names this item."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.35",
@@ -274,7 +407,14 @@
     "m03-reason-in-one-line",
     "m03-reason-has-no-width",
     "m03-rows-are-squeezed"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In three windows with a docked keyboard and a hardware keyboard attached one row of each reason of today and one of 160 characters are panned to. The height has to hold the lines the text needs at its width, inside the row's padding and clear of the keys, and the last line has to come into the list. Each of the three breaks (one line, no width, squeezed rows) names this item."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.41",
@@ -289,7 +429,14 @@
     "m03-reason-in-one-line",
     "m03-reason-has-no-width",
     "m03-rows-are-squeezed"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "In four windows with a hardware keyboard, with and without the shortcuts bar one row of each reason of today and one of 160 characters are panned to. The height has to hold the lines the text needs at its width, inside the row's padding and clear of the keys, and the last line has to come into the list. Each of the three breaks (one line, no width, squeezed rows) names this item."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.2",
@@ -297,13 +444,20 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
-     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings."
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings. In the shortcut style Herdr prefix, whose line is longer, the same holds; only at 200 % on 744x1133 pt with the docked keyboard the lower 14 pt of the link's tap area, below its text, lie past the end of the panel, where the footer scrolls."
     }
    ],
    "breaks": [
     "m03-panel-ignores-the-window",
     "m03-footer-line-does-not-wrap"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Both lines and each text in them are measured against the panel, the list and the keyboard, and the link is tapped. The test read only the shortcut style iPad; I added the style Herdr prefix, whose line is the longest. It is whole at 100 % app size. At 200 % on an iPad mini with its keyboard up the empty 14 pt below the link's text need a scroll; no text is cut. A panel that ignores the window, and a line that does not wrap, both fail here."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.3",
@@ -316,7 +470,14 @@
    ],
    "breaks": [
     "m03-close-control-does-nothing"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The painted control is at least 44 x 44 pt inside the panel and above the keyboard, and a tap on its centre takes the panel and its session away and gives the terminal the focus. A control that does nothing fails in this orientation by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.8",
@@ -324,12 +485,20 @@
     {
      "kind": "host-test",
      "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
-     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings."
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at 200 %, or less where the window or the palette would not fit: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings. The same holds in the shortcut style Herdr prefix, whose line is longer."
     }
    ],
    "breaks": [
-    "m03-panel-ignores-the-window"
-   ]
+    "m03-panel-ignores-the-window",
+    "m03-low-list-takes-the-footer"
+   ],
+   "review": {
+    "agree": true,
+    "note": "Both lines and each text in them are measured against the panel, the list and the keyboard, and the link is tapped. The test read only the shortcut style iPad; I added the style Herdr prefix, whose line is the longest. That found a real cut: since the fix of d17 the footer lost its last 9 pt on an iPad mini in landscape with its keyboard. Repaired, and m03-low-list-takes-the-footer puts it back and is noticed. A panel that ignores the window fails here too."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.9",
@@ -342,7 +511,14 @@
    ],
    "breaks": [
     "m03-close-control-does-nothing"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The painted control is at least 44 x 44 pt inside the panel and above the keyboard, and a tap on its centre takes the panel and its session away and gives the terminal the focus. A control that does nothing fails in this orientation by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.43",
@@ -356,7 +532,14 @@
    "breaks": [
     "m03-palette-pushes-the-terminal",
     "m03-palette-takes-the-pager-band"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The keyboard is reported first and keeps its size. The terminal's rectangle, its cells and the pager's band are compared in every frame of opening, typing and closing, and the host got no request; I added that a terminal is drawn at all. A palette that takes space above the terminal, and one that takes the pager's band as before the fix, both fail here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.44",
@@ -370,7 +553,14 @@
    "breaks": [
     "m03-palette-pushes-the-terminal",
     "m03-palette-takes-the-pager-band"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The keyboard is reported first and keeps its size. The terminal's rectangle, its cells and the pager's band are compared in every frame of opening, typing and closing, and the host got no request; I added that a terminal is drawn at all. A palette that takes space above the terminal, and one that takes the pager's band as before the fix, both fail here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.45",
@@ -382,8 +572,16 @@
     }
    ],
    "breaks": [
-    "m03-palette-pushes-the-terminal"
-   ]
+    "m03-palette-pushes-the-terminal",
+    "m03-palette-takes-the-pager-band"
+   ],
+   "review": {
+    "agree": true,
+    "note": "The keyboard is reported first and keeps its size. The terminal's rectangle, its cells and the pager's band are compared in every frame of opening, typing and closing, and the host got no request; I added that a terminal is drawn at all. A palette that takes space above the terminal, and one that takes the pager's band as before the fix, both fail here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.46",
@@ -396,7 +594,14 @@
    ],
    "breaks": [
     "m03-palette-pushes-the-terminal"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The keyboard is reported first and keeps its size. The terminal's rectangle, its cells and the pager's band are compared in every frame of opening, typing and closing, and the host got no request; I added that a terminal is drawn at all. A palette that takes space above the terminal fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.27",
@@ -409,7 +614,14 @@
    ],
    "breaks": [
     "m03-opening-types-escape"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Only the opening is done by a tap (the overflow menu, as painted); the close is a call, so whatever arrives comes from the opening. The host side keeps every event of any pane or popup, mouse reports and releases included, up to a marker typed afterwards. An Escape sent on opening fails this row by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.33",
@@ -422,7 +634,14 @@
    ],
    "breaks": [
     "m03-opening-types-escape"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Only the opening is done by a tap (the overflow menu, as painted); the close is a call, so whatever arrives comes from the opening. The host side keeps every event of any pane or popup, mouse reports and releases included, up to a marker typed afterwards. An Escape sent on opening fails this row by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.28",
@@ -435,7 +654,14 @@
    ],
    "breaks": [
     "m03-opening-types-escape"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Only the opening is done by a tap (Shortcuts in the status bar, as painted); the close is a call, so whatever arrives comes from the opening. The host side keeps every event of any pane or popup, mouse reports and releases included, up to a marker typed afterwards. An Escape sent on opening fails this row by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.34",
@@ -448,7 +674,14 @@
    ],
    "breaks": [
     "m03-opening-types-escape"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Only the opening is done by a tap (Shortcuts in the status bar, as painted); the close is a call, so whatever arrives comes from the opening. The host side keeps every event of any pane or popup, mouse reports and releases included, up to a marker typed afterwards. An Escape sent on opening fails this row by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.30",
@@ -461,7 +694,14 @@
    ],
    "breaks": [
     "m03-closing-types-escape"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Only the close is done by a tap (on the close control); the opening is a call. The host side keeps every event of any pane or popup, mouse reports and releases included, up to a marker typed afterwards. An Escape sent on closing fails this row by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.36",
@@ -474,7 +714,14 @@
    ],
    "breaks": [
     "m03-closing-types-escape"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Only the close is done by a tap (on the close control); the opening is a call. The host side keeps every event of any pane or popup, mouse reports and releases included, up to a marker typed afterwards. An Escape sent on closing fails this row by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.31",
@@ -487,7 +734,14 @@
    ],
    "breaks": [
     "m03-closing-types-escape"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Only the close is done by a tap (on a point of the terminal beside the panel); the opening is a call. The host side keeps every event of any pane or popup, mouse reports and releases included, up to a marker typed afterwards. An Escape sent on closing fails this row by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/4.37",
@@ -500,7 +754,14 @@
    ],
    "breaks": [
     "m03-closing-types-escape"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Only the close is done by a tap (on a point of the terminal beside the panel); the opening is a call. The host side keeps every event of any pane or popup, mouse reports and releases included, up to a marker typed afterwards. An Escape sent on closing fails this row by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.49",
@@ -513,7 +774,14 @@
    ],
    "breaks": [
     "m03-old-session-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: a host switch, by the call of a notification on both Herdrs, before the next frame, and by taps in the sidebar. In every frame after it no panel is painted, no session is open and the old field refuses text; then `after` reaches the terminal once. A session that `retire` leaves behind fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.50",
@@ -528,7 +796,14 @@
     "m03-old-field-types-into-the-terminal",
     "m03-late-return-runs-on-another-host",
     "m03-old-field-serves-another-host"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: a host switch, by the call of a notification on both Herdrs, before the next frame, and by taps in the sidebar. The old field is given Return, a text and a marked text in the turn of the change, around the retirement and after every step; no palette command, no request and no input but the one typed at the end came of it at any host. An old field that passes its text on fails here by name. So do a late Return that runs for another host and an old field that serves it, each with a break of its own."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.51",
@@ -541,7 +816,14 @@
    ],
    "breaks": [
     "m03-old-session-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: the lost link and the painted Reconnect, on both Herdrs; the palette has to be gone as soon as the link ends, so how it comes back makes no difference. In every frame after it no panel is painted, no session is open and the old field refuses text; then `after` reaches the terminal once. A session that `retire` leaves behind fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.52",
@@ -554,7 +836,14 @@
    ],
    "breaks": [
     "m03-old-field-types-into-the-terminal"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: the lost link and the painted Reconnect, on both Herdrs; the palette has to be gone as soon as the link ends, so how it comes back makes no difference. The old field is given Return, a text and a marked text in the turn of the change, around the retirement and after every step; no palette command, no request and no input but the one typed at the end came of it at any host. An old field that passes its text on fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.53",
@@ -567,7 +856,14 @@
    ],
    "breaks": [
     "m03-old-session-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: Settings, opened by the footer link and by Command-comma and closed by its control and by Escape, on both Herdrs. In every frame after it no panel is painted, no session is open and the old field refuses text; then `after` reaches the terminal once. A session that `retire` leaves behind fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.54",
@@ -580,7 +876,14 @@
    ],
    "breaks": [
     "m03-old-field-types-into-the-terminal"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: Settings, opened by the footer link and by Command-comma and closed by its control and by Escape, on both Herdrs. The old field is given Return, a text and a marked text in the turn of the change, around the retirement and after every step; no palette command, no request and no input but the one typed at the end came of it at any host. An old field that passes its text on fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.55",
@@ -593,7 +896,14 @@
    ],
    "breaks": [
     "m03-old-session-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: Find, chosen in the palette and closed by Escape. In every frame after it no panel is painted, no session is open and the old field refuses text; then `after` reaches the terminal once. A session that `retire` leaves behind fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.56",
@@ -606,7 +916,14 @@
    ],
    "breaks": [
     "m03-old-field-types-into-the-terminal"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: Find, chosen in the palette and closed by Escape. The old field is given Return, a text and a marked text in the turn of the change, around the retirement and after every step; no palette command, no request and no input but the one typed at the end came of it at any host. An old field that passes its text on fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.57",
@@ -619,7 +936,14 @@
    ],
    "breaks": [
     "m03-old-session-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: Rename Tab, chosen in the palette and ended by Escape and by a new name; UIKit's field is a recorded stand-in, which the claim is not about. In every frame after it no panel is painted, no session is open and the old field refuses text; then `after` reaches the terminal once. A session that `retire` leaves behind fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.58",
@@ -632,7 +956,14 @@
    ],
    "breaks": [
     "m03-old-field-types-into-the-terminal"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: Rename Tab, chosen in the palette and ended by Escape and by a new name; UIKit's field is a recorded stand-in, which the claim is not about. The old field is given Return, a text and a marked text in the turn of the change, around the retirement and after every step; no palette command, no request and no input but the one typed at the end came of it at any host. An old field that passes its text on fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.59",
@@ -645,7 +976,14 @@
    ],
    "breaks": [
     "m03-old-session-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: the sidebar search, by the magnifier and over the open palette, on both Herdrs; UIKit's panel is a recorded stand-in, which the claim is not about. In every frame after it no panel is painted, no session is open and the old field refuses text; then `after` reaches the terminal once. A session that `retire` leaves behind fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/7.60",
@@ -658,7 +996,14 @@
    ],
    "breaks": [
     "m03-old-field-types-into-the-terminal"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Played: the sidebar search, by the magnifier and over the open palette, on both Herdrs; UIKit's panel is a recorded stand-in, which the claim is not about. The old field is given Return, a text and a marked text in the turn of the change, around the retirement and after every step; no palette command, no request and no input but the one typed at the end came of it at any host. An old field that passes its text on fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "dc-p9p10/p9r-1.4",
@@ -671,7 +1016,14 @@
    ],
    "breaks": [
     "m03-old-session-stays"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Herdr 2 is opened by the production connect path over an open Herdr 1 palette with a query, on the same host and on another. Painted and hidden are read apart (the panel, the session, the field), from the first frame on. A session that `retire` leaves behind fails here by name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/3.3",
@@ -684,7 +1036,14 @@
    ],
    "breaks": [
     "m03-arrows-do-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Herdr 1, style iPad: Down once per row to the last one, and after each press the row that should be selected is, was painted in that frame and lies whole inside the list's viewport. Without the scroll the message names this item and the first press whose row is cut off."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/3.8",
@@ -697,7 +1056,14 @@
    ],
    "breaks": [
     "m03-arrows-do-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Herdr 1, style Herdr prefix: Down once per row to the last one, and after each press the row that should be selected is, was painted in that frame and lies whole inside the list's viewport. Without the scroll the message names this item and the first press whose row is cut off."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/3.13",
@@ -710,7 +1076,14 @@
    ],
    "breaks": [
     "m03-arrows-do-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Herdr 2, style iPad: Down once per row to the last one, and after each press the row that should be selected is, was painted in that frame and lies whole inside the list's viewport. Without the scroll the message names this item and the first press whose row is cut off."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/3.18",
@@ -723,7 +1096,14 @@
    ],
    "breaks": [
     "m03-arrows-do-not-scroll"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "Herdr 2, style Herdr prefix: Down once per row to the last one, and after each press the row that should be selected is, was painted in that frame and lies whole inside the list's viewport. Without the scroll the message names this item and the first press whose row is cut off."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/8.5",
@@ -736,7 +1116,14 @@
    ],
    "breaks": [
     "m03-settings-takes-no-focus"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The painted link is tapped; in three frames Settings has the focus, neither the terminal nor the old field takes text, and a typed `x` reaches nobody. With Settings taking no focus the first assertion fails with this item's name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/8.6",
@@ -749,7 +1136,14 @@
    ],
    "breaks": [
     "m03-link-closes-like-the-control"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "A flash needs the focus for a frame or a request for the terminal's keyboard, and both are recorded from the tap until Settings is closed; the close control, as a control, does each once. With the link closing as the control does, the recorded request fails with this item's name."
+   },
+   "break_result": {
+    "killed": true
+   }
   },
   {
    "item": "pal/8.3",
@@ -762,7 +1156,14 @@
    ],
    "breaks": [
     "m03-link-opens-the-last-page"
-   ]
+   ],
+   "review": {
+    "agree": true,
+    "note": "The painted link is tapped on both Herdrs; Settings starts on Fonts and has to be on Input with its close control painted. A link that opens the last page fails."
+   },
+   "break_result": {
+    "killed": true
+   }
   }
  ],
  "left_out": [],
@@ -801,6 +1202,20 @@
    "what_the_user_saw": "Not decided here. herdr-uikit reports no inset for a floating keyboard or a split one that was moved up, so the palette does not know of it; the tests feed that missing inset and prove the layout without it. Whether the real keyboard covers the palette is for the hand (pal/7.25, 7.26, 7.27).",
    "fix": "none",
    "test": "none: only the iPad shows it"
+  },
+  {
+   "id": "m03-release-of-the-closing-key",
+   "real": true,
+   "what_the_user_saw": "Nobody: found in review, before the fix of d20 that brought it left this branch. With a hardware keyboard, Return or Escape that closed the palette (Escape for Settings, New space and Forward a port) left the terminal paused after the key went up, and the next typed key was lost. UIKit refuses to replace the text view while a key is held, and the release that asks again ended at the latch before it asked. The loss is read from the SDK's refusal and the app's key path; the host test shows that the release asks, not what an iPad answers.",
+   "fix": "fix(input): ask for a new text view when the closing key goes up",
+   "test": "palette::tests::leaks::the_release_of_a_closing_key_asks_for_the_text_view_again"
+  },
+  {
+   "id": "m03-footer-in-a-low-window",
+   "real": true,
+   "what_the_user_saw": "Nobody: found in review, before the fix of d17 that brought it left this branch. On an iPad mini in landscape with its keyboard up and the shortcut style Herdr prefix, the last 9 pt of the palette's footer lay past the end of the panel, because the list kept more height than one row needs there.",
+   "fix": "fix(palette): leave the footer whole in a low, wide window",
+   "test": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations"
   }
  ]
 }
