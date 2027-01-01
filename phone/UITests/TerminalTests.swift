@@ -50,8 +50,7 @@ final class TerminalTests: AppTestCase {
         XCTAssertTrue(text("❯ 1", in: app).waitForExistence(timeout: 10))
 
         let field = app.textViews["terminal.text"]
-        field.tap()
-        field.typeText("--ok")
+        enter("--ok", into: field)
         app.buttons["terminal.write"].tap()
         XCTAssertTrue(text("❯ 1--ok", in: app).waitForExistence(timeout: 10))
         keep(app, "terminal-open")

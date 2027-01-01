@@ -59,8 +59,7 @@ final class AnswerTests: PageTestCase {
     func testWordsAreSentByTheirButtonOnly() {
         let app = open("text")
         let field = see(QA.words, in: app)
-        field.tap()
-        field.typeText("ありません。\nテストも実行してください。")
+        enter("ありません。\nテストも実行してください。", into: field)
         // The return key wrote a new line and sent nothing.
         expectEnabled(QA.sendWords, in: app)
         keepScreenshot("detail-text-filled")
@@ -72,8 +71,7 @@ final class AnswerTests: PageTestCase {
     func testWrittenWordsTakeThePlaceOfThePermission() {
         let app = open("approval")
         let field = see(QA.words, in: app)
-        field.tap()
-        field.typeText("develop")
+        enter("develop", into: field)
         see(QA.sendWords, in: app)
         // Allowing now would drop the words.
         XCTAssertFalse(find("choice.c1", in: app).exists)
@@ -131,8 +129,7 @@ final class PairingTests: PageTestCase {
         let app = open("pairing")
         let field = reach(QA.code, in: app)
         expectEnabled(QA.pair, false, in: app)
-        field.tap()
-        field.typeText(Self.link)
+        enter(Self.link, into: field)
         reach(QA.pair, in: app).tap()
         let digits = see(QA.digits, in: app)
         // Read one by one.

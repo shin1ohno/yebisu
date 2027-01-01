@@ -245,14 +245,15 @@ class DeskTests(unittest.TestCase):
 
 class ClosingTests(unittest.TestCase):
     """Class T-reap (docs/ci-simulator.md): XCTest heard too late that a closed app had ended, and the
-    next test failed for it. One place starts and closes the app, and it can wait longer."""
+    next test failed for it. One place starts and closes the app, and it can wait longer. The same
+    place types, because the first keyboard of a Simulator comes late."""
 
-    def test_one_place_starts_and_closes_the_app(self):
+    def test_one_place_starts_closes_and_types(self):
         folder = ROOT / "phone/UITests"
         for path in sorted(folder.glob("*.swift")):
             source = re.sub(r"//.*", "", path.read_text(encoding="utf-8"))
             own = path.name == "AppTestCase.swift"
-            for call in (".launch()", ".terminate()"):
+            for call in (".launch()", ".terminate()", ".typeText("):
                 with self.subTest(file=path.name, call=call):
                     self.assertEqual(source.count(call), int(own))
             self.assertEqual(source.count(": XCTestCase"), int(own), path.name)

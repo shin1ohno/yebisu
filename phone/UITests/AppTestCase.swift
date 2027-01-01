@@ -1,6 +1,6 @@
 import XCTest
 
-/// Starts and closes the app for every test of this folder.
+/// Starts and closes the app for every test of this folder, and types into it.
 ///
 /// On a busy Mac XCTest may not hear within its 60 seconds that an app it closed has
 /// ended, and then fails whatever test comes next: "Failed to terminate <app>:<pid>",
@@ -19,6 +19,18 @@ class AppTestCase: XCTestCase {
 
     override func record(_ issue: XCTIssue) {
         if closing == nil { super.record(issue) } else { closing?.append(issue) }
+    }
+
+    /// Taps the field and types once it has the keyboard. The first keyboard of a
+    /// Simulator took half a minute in run 53148860122: the cursor was in the field,
+    /// and XCTest gave up after its third attempt.
+    @MainActor
+    func enter(_ text: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        field.tap()
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+        let outcome = XCTWaiter().wait(for: [ready], timeout: 90)
+        XCTAssertEqual(outcome, .completed, "No keyboard came for the field", file: file, line: line)
+        field.typeText(text)
     }
 
     /// Starts the app anew.

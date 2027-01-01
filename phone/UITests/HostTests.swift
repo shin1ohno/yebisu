@@ -213,8 +213,7 @@ final class HostTests: PageTestCase {
     @MainActor
     private func send(_ words: String, in app: XCUIApplication) {
         let field = reach(QA.words, in: app)
-        field.tap()
-        field.typeText(words)
+        enter(words, into: field)
         press(QA.sendWords, in: app)
     }
 
