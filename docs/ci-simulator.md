@@ -897,7 +897,8 @@ failure. It reads `simulator-smoke`'s Cargo cache and saves none.
 - The deck's buttons claim a touch when it begins, so `presses` does not count them. `DeckQA` confirms
   a press by `qa.state.deck` and repeats it only when the input receipts prove no touch arrived.
 - `YEBISU_DECK_QA_WIDTH=375` draws the deck as wide as Split View makes a window, at the left of the
-  full one. It is the deck's layout at that width, not a real narrow window.
+  full one. `testDeckShotsWindow` pulls the real window in by its corner until it is as narrow; iPadOS
+  keeps that size for the next launch, so it is the last test of its Simulator.
 - Not shown here: a physical finger, a hardware keyboard, Japanese input, a real host.
 
 ### Palette idle stall (class C-anim)

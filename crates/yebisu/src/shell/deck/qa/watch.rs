@@ -117,8 +117,8 @@ impl Watch {
         })))
     }
 
-    /// The width the deck uses instead of the window's: a Simulator has no
-    /// window as narrow as Split View makes one.
+    /// The width the deck uses instead of the window's, as narrow as Split
+    /// View makes one.
     pub(crate) fn width(&self) -> Option<f32> {
         self.0.width
     }

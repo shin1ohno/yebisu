@@ -37,7 +37,7 @@ SPEC = ROOT / 'scripts/ios/smoke-qa'
 DEVICES = {
     'ipad13': (('iPad Pro 13-inch',), {
         'testDeckShotsLandscape': 'shots-landscape', 'testDeckShotsPortrait': 'shots-portrait',
-        'testDeckNightTouch': 'night-touch', 'testDeckFingerDown': 'finger-down'}),
+        'testDeckShotsWindow': 'shots-window', 'testDeckNightTouch': 'night-touch', 'testDeckFingerDown': 'finger-down'}),
     'ipad-small': (('iPad mini', 'iPad Pro 11-inch', 'iPad Air 11-inch'), {
         'testDeckShotsLandscape': 'shots-landscape', 'testDeckShotsPortrait': 'shots-portrait',
         'testDeckShotsCompact': 'shots-compact', 'testDeckNightKeys': 'night-keys'}),

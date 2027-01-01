@@ -42,6 +42,12 @@ final class DeckQA: XCTestCase {
         try shots("portrait", .portrait)
     }
 
+    /// A real window as narrow as iPadOS makes one, pulled in by its corner. It keeps its size for the
+    /// next launch, so this is the last test of its Simulator.
+    func testDeckShotsWindow() throws {
+        try shots("window", .landscapeLeft, pulled: true)
+    }
+
     /// The deck as wide as Split View makes a window, drawn at the left of the full one.
     func testDeckShotsCompact() throws {
         try shots("compact", .landscapeLeft, width: 375)
@@ -217,8 +223,10 @@ extension DeckQA {
 
 extension DeckQA {
     /// A short night with every kind of card, and a picture of each, named for the driver.
-    private func shots(_ orientation: String, _ device: UIDeviceOrientation, width: Int? = nil) throws {
+    private func shots(_ orientation: String, _ device: UIDeviceOrientation, width: Int? = nil,
+                       pulled: Bool = false) throws {
         let (app, qa) = try launch("shots-\(orientation)", night: "shots", device, width: width)
+        if pulled { try pullIn(app, qa) }
         var taken = Set<String>()
         var last = ""
         var steps = 0
@@ -285,6 +293,15 @@ extension DeckQA {
         take("end")
         app.terminate()
         print("DECK SHOTS \(orientation) \(taken.sorted().joined(separator: " "))")
+    }
+
+    /// Makes the window narrow.
+    private func pullIn(_ app: XCUIApplication, _ qa: QAAx) throws {
+        let corner = app.coordinate(withNormalizedOffset: CGVector(dx: 0.998, dy: 0.998))
+        corner.press(forDuration: 0.6, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.9)))
+        try wait(qa, "the window is narrow", timeout: 15) { $0.text("class") == "narrow" }
+        print("DECK WINDOW frame=\(app.frame)")
+        try qa.touchReady(QADeckIDs.evidence, what: "the narrow window")
     }
 
     /// Answers with the owner's own words, typed into the field.
