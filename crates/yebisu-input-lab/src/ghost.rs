@@ -815,7 +815,13 @@ impl Ghost {
                 // `check_field` decided on these.
                 (What::Char(_), State::Landed) => true,
                 (What::Char(char), State::Void | State::Loose) => {
-                    let landed = shows(fields, token.spot, char);
+                    // Another one that stands there says nothing of one that a
+                    // busy field was asked for.
+                    let landed = if token.asks {
+                        free
+                    } else {
+                        shows(fields, token.spot, char)
+                    };
                     if token.asks && free && token.state == State::Loose {
                         // The job is done, and the letter is one like any other.
                         token.asks = false;
