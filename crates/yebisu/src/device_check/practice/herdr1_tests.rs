@@ -637,7 +637,7 @@ fn a_program_that_exits_closes_its_pane() {
 fn what_a_broken_link_still_brings_is_recorded_and_not_done() {
     let _turn = turn();
     let tape = Tape::start();
-    let mut daemon = Herdr1::new("h1", Config::default());
+    let mut daemon = Herdr1::new("h1", Shared::default());
     let (mut app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
     // The app reads on until the link ends; macOS has no room for a frame.
     let _reader = std::thread::spawn(move || io::copy(&mut app, &mut io::sink()));

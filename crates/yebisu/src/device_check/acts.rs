@@ -200,8 +200,16 @@ fn at_start(app: &Smoke, host: &str) -> bool {
     let session = view
         .filter(|view| view.live.connected)
         .and_then(current_core_session);
-    let first = session.as_ref().and_then(|session| session.tabs.first());
+    let Some(session) = session else {
+        return false;
+    };
+    let in_first_space = session.doc.as_ref().is_some_and(|doc| match &doc.state {
+        DocRows::Readable(spaces) => spaces.first().map(|space| &space.id) == doc.selected.as_ref(),
+        DocRows::Unreadable => false,
+    });
+    let first = session.tabs.first();
     !practice::starts_again(host)
+        && in_first_space
         && first.is_some_and(|tab| tab.active && tab.focused_pane == 0 && !tab.zoomed)
 }
 
@@ -282,12 +290,25 @@ pub(super) fn shown(app: &Smoke, host: &str) -> bool {
             .core
             .as_ref()
             .is_some_and(|core| core.ended() == Some(crate::core_redial::INCOMPATIBLE));
+    let kind = app.terminal.herdr_kind();
+    let current = practice::is_current(host, |mark| is_new(&app.terminal, kind, mark));
     // Until its config is read, a prefix of its own would be a plain key.
     let keys = &app.actions.host_keys;
     let keys_known = !app.actions.herdr_prefix || keys.is_read(&app.terminal);
     app.terminal.open
         && app.terminal.reconnect.target == practice::address(host)
-        && (live.connected && live.surface.is_some() && keys_known || refused)
+        && (live.connected && live.surface.is_some() && current && keys_known || refused)
+}
+
+/// Whether `view` draws the state `mark` of its host or a later one, not what
+/// was there before.
+fn is_new(view: &TerminalView, kind: HerdrKind, (boot, version): &practice::Mark) -> bool {
+    if kind == HerdrKind::Herdr1 {
+        let board = view.live.snapshot.as_deref();
+        return board.is_some_and(|board| board.boot_id == *boot && board.revision >= *version);
+    }
+    let doc = current_core_session(view).and_then(|session| session.doc);
+    doc.is_some_and(|doc| doc.version >= *version)
 }
 
 /// Whether the app shows the spaces, tabs and panes that `act` arranged on a
@@ -310,6 +331,9 @@ pub(super) fn arranged(app: &Smoke, act: &Act) -> bool {
         // It shows once it is opened.
         return true;
     };
+    if !practice::is_current(host, |mark| is_new(view, kind, mark)) {
+        return false;
+    }
     let wanted = [*spaces, *tabs, *panes].map(usize::from);
     let found = if kind == HerdrKind::Herdr1 {
         view.live.snapshot.as_deref().map(|board| {

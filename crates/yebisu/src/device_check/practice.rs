@@ -43,10 +43,7 @@
 use std::{
     collections::BTreeMap,
     io,
-    sync::{
-        Arc, Mutex, OnceLock, PoisonError, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock, PoisonError, Weak},
     time::Duration,
 };
 use yebisu_check::catalog::{Act, FaultKind};
@@ -63,10 +60,13 @@ mod orders;
 mod pages;
 mod pane;
 mod screen;
+mod shared;
 mod shell;
 use arrange::{Plan, State};
 use host::Host;
 use pages::Pages;
+pub(crate) use shared::Mark;
+use shared::Shared;
 
 /// The reserved domain; `.invalid` never resolves (RFC 2606).
 const DOMAIN: &str = "@practice.invalid";
@@ -119,38 +119,9 @@ pub enum Error {
     Unknown(String),
 }
 
-/// A host's Herdr config: the app reads the file, the daemon its keys.
-#[derive(Clone, Default)]
-struct Config(Arc<Mutex<Option<String>>>);
-
-impl Config {
-    fn prefix(&self) -> Option<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-    /// As an act names it (`ctrl-a`).
-    fn set_prefix(&self, prefix: Option<&str>) {
-        let prefix = prefix.map(|prefix| prefix.replace('-', "+"));
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = prefix;
-    }
-    /// The file's text, and the `[keys]` that Herdr 1 tells its viewers. `None`
-    /// is a host without a config file, which has Herdr's defaults.
-    fn profile(&self) -> Option<String> {
-        self.prefix()
-            .map(|prefix| format!("[keys]\nprefix = \"{prefix}\"\n"))
-    }
-}
-
-/// A host, with what the session reads of it without asking its thread.
 struct Known {
     host: Host,
-    config: Config,
-    /// A Herdr 2 core that the next gesture's start replaces.
-    changed: Arc<AtomicBool>,
-    /// The last `open` replaced it.
-    replaced: AtomicBool,
+    shared: Shared,
 }
 
 struct Running {
@@ -175,21 +146,15 @@ impl Practice {
     pub(crate) fn start() -> Self {
         let mut hosts = BTreeMap::new();
         for name in HERDR1.into_iter().chain(HERDR2) {
-            let (config, changed) = (Config::default(), Arc::default());
+            let shared = Shared::default();
             let host = if HERDR1.contains(&name) {
-                Host::start(name, herdr1::Herdr1::new(name, config.clone()))
+                Host::start(name, herdr1::Herdr1::new(name, shared.clone()))
             } else {
-                Host::start(name, herdr2::Herdr2::new(name, Arc::clone(&changed)))
+                Host::start(name, herdr2::Herdr2::new(name, shared.clone()))
             };
             match host {
                 Ok(host) => {
-                    let known = Known {
-                        host,
-                        config,
-                        changed,
-                        replaced: AtomicBool::new(false),
-                    };
-                    hosts.insert(name, known);
+                    hosts.insert(name, Known { host, shared });
                 }
                 Err(error) => tracing::warn!(%error, name, "practice host"),
             }
@@ -245,10 +210,11 @@ impl Practice {
         let known = self.0.hosts.get(host.as_str());
         let known = known.ok_or_else(|| Error::Unknown(host.clone()))?;
         if let Act::Open { prefix, .. } = act {
-            known.config.set_prefix(prefix.as_deref());
-            // Before the host's thread does it, which clears the mark.
-            let changed = known.changed.load(Ordering::Acquire);
-            known.replaced.store(changed, Ordering::Release);
+            known.shared.set_prefix(prefix.as_deref());
+            known.shared.opening();
+        }
+        if let Act::Open { .. } | Act::Arrange { .. } = act {
+            known.shared.await_start();
         }
         if prints_a_page(act) {
             self.serve_pages().map_err(Error::Pages)?;
@@ -290,18 +256,29 @@ pub(crate) fn config(name: &str) -> Result<Option<String>, Error> {
     let practice = Practice::running()?;
     let host = practice.0.hosts.get(name);
     let host = host.ok_or_else(|| Error::Unknown(name.to_owned()))?;
-    Ok(host.config.profile())
+    Ok(host.shared.profile())
 }
 
 /// Whether the `open` just asked for starts the Herdr 2 core `name` again,
 /// because its terminals or its document were not those of the start any more.
 /// Its connections end with it.
 pub(crate) fn starts_again(name: &str) -> bool {
-    let practice = Practice::running().ok();
-    practice.is_some_and(|practice| {
-        let host = practice.0.hosts.get(name);
-        host.is_some_and(|host| host.replaced.load(Ordering::Acquire))
-    })
+    of(name, |shared| shared.replaced()).unwrap_or_default()
+}
+
+/// Whether what the app knows of the host, which `seen` compares with a mark, is
+/// as new as the last `open` or `arrange`. True of a host that runs elsewhere.
+pub(crate) fn is_current(name: &str, seen: impl FnOnce(&Mark) -> bool) -> bool {
+    let current = of(name, |shared| {
+        shared.start().is_some_and(|mark| seen(&mark))
+    });
+    current.unwrap_or(true)
+}
+
+fn of<T>(name: &str, ask: impl FnOnce(&Shared) -> T) -> Option<T> {
+    let practice = Practice::running().ok()?;
+    let host = practice.0.hosts.get(name)?;
+    Some(ask(&host.shared))
 }
 
 /// The text of a named block, as `block NAME` prints it.

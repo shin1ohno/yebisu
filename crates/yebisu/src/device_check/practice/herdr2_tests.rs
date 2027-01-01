@@ -344,7 +344,7 @@ fn a_dropped_core_is_away_until_it_is_restored() {
 fn what_a_broken_link_still_brings_keeps_its_terminals_name() {
     let _turn = turn();
     let tape = Tape::start();
-    let mut core = Herdr2::new("h2", Arc::default());
+    let mut core = Herdr2::new("h2", Shared::default());
     let (_app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
     let link = Link::new(1, end).unwrap_or_else(|e| panic!("{e}"));
     assert!(core.dialed(link).is_some());
@@ -528,6 +528,31 @@ fn output_stops_at_the_viewers_credit_and_goes_on_with_more() {
     wire.send(1, Kind::Credit, &(64_u32 << 20).to_le_bytes());
     let kept = read(&mut wire);
     assert!(kept > 0 && kept < BEHIND + PIECE, "{kept}");
+}
+
+/// It takes the bytes, but never says that it used them.
+#[test]
+fn a_viewer_that_uses_nothing_loses_only_its_own_link() {
+    let rig = Rig::start();
+    let core = dial();
+    let mut app = Viewer::attach(&core, "p1", 80, 24);
+    let mut wire = Wire::dial(&rig);
+    wire.attach("p1");
+    let reading = std::thread::spawn(move || io::copy(&mut wire.stream, &mut io::sink()));
+    let text = "0123456789 ".repeat(100_000);
+    for number in 1..=TOO_FAR / text.len() + 2 {
+        let line = format!("{text}\nround {number}\n");
+        let act = json!({"do": "print", "host": "h2", "text": line, "pane": "p1"});
+        rig.act(&act.to_string());
+        app.wait_line(&format!("round {number}"));
+    }
+    rig.wait_did("h2", "gave a viewer up");
+    assert!(
+        reading.join().is_ok_and(|read| read.is_ok()),
+        "the link ended"
+    );
+    app.input(commit("still here"));
+    app.wait_line("h2/p1 $ still here");
 }
 
 #[test]

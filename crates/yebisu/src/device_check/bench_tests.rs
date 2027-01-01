@@ -104,8 +104,13 @@ pub(super) fn host_acts() -> Vec<Act> {
 
 /// Takes the acts of a practice host and leaves the app its own. `refuse`
 /// stands for an act that cannot be done.
-struct Double;
+struct Double {
+    fresh: bool,
+}
 impl Hosts for Double {
+    fn fresh(&self) -> bool {
+        self.fresh
+    }
     fn act(&self, act: &Act) -> Result<bool> {
         match act {
             Act::Open { .. }
@@ -126,7 +131,12 @@ impl Hosts for Double {
 }
 
 pub(super) fn hosts() -> Result<Box<dyn Hosts>> {
-    Ok(Box::new(Double))
+    Ok(Box::new(Double { fresh: true }))
+}
+
+/// Hosts that outlived the window before this one.
+pub(super) fn kept_hosts() -> Result<Box<dyn Hosts>> {
+    Ok(Box::new(Double { fresh: false }))
 }
 
 /// Scratch directories, and the turn on the process-wide tape.

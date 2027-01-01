@@ -18,8 +18,13 @@ pub(super) const LINES: u32 = super::screen::HISTORY as u32;
 /// The names from this one on are longer than a sidebar is wide.
 const LONG_FROM: usize = 3;
 
-/// Kinds the app has an icon for, in turn.
-const KINDS: [&str; 4] = ["claude", "codex", "gemini", "opencode"];
+/// Kinds the app has an icon for, in turn, and how they write themselves.
+const KINDS: [(&str, &str); 4] = [
+    ("claude", "Claude"),
+    ("codex", "Codex"),
+    ("gemini", "Gemini"),
+    ("opencode", "OpenCode"),
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Plan {
@@ -48,6 +53,7 @@ pub(super) struct Agent {
     pub(super) pane: String,
     pub(super) name: String,
     pub(super) kind: &'static str,
+    pub(super) kind_shown: &'static str,
 }
 
 impl Plan {
@@ -148,6 +154,7 @@ impl Plan {
 impl Agent {
     /// An agent the session starts in `pane` of a host that has `number - 1`.
     pub(super) fn new(pane: &str, number: usize) -> Self {
+        let (kind, kind_shown) = KINDS[number.saturating_sub(1) % KINDS.len()];
         Self {
             pane: pane.to_owned(),
             name: if number < LONG_FROM {
@@ -155,7 +162,8 @@ impl Agent {
             } else {
                 format!("作業 {number} 端まで入りきらない長い名前のエージェント")
             },
-            kind: KINDS[(number - 1) % KINDS.len()],
+            kind,
+            kind_shown,
         }
     }
 }

@@ -179,6 +179,23 @@ fn the_pasteboard_gets_the_text_or_a_picture_of_that_size(cx: &mut TestAppContex
     // Its corners and halves differ, so a turned or cut one shows.
     assert_ne!(pixels.get_pixel(1, 1), pixels.get_pixel(58, 1));
     assert_ne!(pixels.get_pixel(30, 1), pixels.get_pixel(30, 38));
+    // Noise stays as large as its pixels, and a text beside a picture is in the
+    // same copy.
+    let noise = Act::CopyImage {
+        width: 200,
+        height: 100,
+        noise: true,
+        text: Some("別の形".into()),
+    };
+    assert_eq!(act(&view, cx, noise), Some(true));
+    let item = cx.update(|_, cx| cx.read_from_clipboard());
+    let item = item.unwrap_or_else(|| panic!("nothing was copied"));
+    assert_eq!(item.text().as_deref(), Some("別の形"));
+    let size = item.entries.iter().find_map(|entry| match entry {
+        ClipboardEntry::Image(image) => Some(image.bytes.len()),
+        _ => None,
+    });
+    assert!(size.is_some_and(|size| size > 200 * 100 * 3), "{size:?}");
     view.update(cx, |this, cx| {
         for (width, height) in [(0, 1), (1, 0), (MAX_SIDE + 1, 1)] {
             let act = Act::CopyImage {

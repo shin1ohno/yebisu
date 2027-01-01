@@ -2,6 +2,7 @@
 //! app draws the terminals and keeps tabs, panes and focus itself, so this
 //! host has no shared focus and no popup.
 use super::{
+    Shared,
     arrange::{Agent, Greeting, State},
     chord,
     decode::{Decoder, Input},
@@ -21,10 +22,6 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io::{self, BufRead, BufReader, Read},
     os::unix::net::UnixStream,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
     time::{Duration, Instant},
 };
 use yebisu_check::{catalog::Act, event::Spot};
@@ -39,6 +36,9 @@ const CREDIT: usize = 256 << 10;
 const PIECE: usize = 16 << 10;
 /// A program waits while a viewer is this far behind.
 const BEHIND: usize = 256 << 10;
+/// What an act prints or a typed line brings at once has no such rest, so a
+/// viewer that reads nothing of it loses its link here. An attach brings less.
+const TOO_FAR: usize = 8 << 20;
 /// The longest hello line.
 const MAX_HELLO: u64 = 64 << 10;
 
@@ -105,8 +105,7 @@ pub(super) struct Herdr2 {
     /// The terminal the app last focused or typed into.
     front: String,
     events: u64,
-    /// The terminals or the document are no longer those a core starts with.
-    changed: Arc<AtomicBool>,
+    shared: Shared,
 }
 
 impl Seat {
@@ -150,9 +149,8 @@ impl Seat {
 }
 
 impl Herdr2 {
-    /// `changed` tells the session when the next gesture needs a new core.
-    pub(super) fn new(host: &'static str, changed: Arc<AtomicBool>) -> Self {
-        changed.store(false, Ordering::Release);
+    pub(super) fn new(host: &'static str, shared: Shared) -> Self {
+        shared.set_changed(false);
         let mut core = Self {
             orders: Orders::new(host),
             seats: Vec::new(),
@@ -160,7 +158,7 @@ impl Herdr2 {
             docs: Docs::new(&FIRST),
             front: FIRST[0].to_owned(),
             events: 0,
-            changed,
+            shared,
         };
         core.open_terminal(&json!({}), &Greeting::default());
         core.open_terminal(&json!({}), &Greeting::default());
@@ -207,6 +205,13 @@ impl Herdr2 {
                 }
             }
             seat.pump();
+            let mut channels = seat.channels.values();
+            if channels.any(|channel| channel.queued.len() > TOO_FAR) {
+                self.orders.did("gave a viewer up");
+                seat.hang_up();
+                let link = seat.link.id;
+                self.orders.forget(|command| command.link != link);
+            }
         }
     }
 
@@ -216,7 +221,7 @@ impl Herdr2 {
             return;
         };
         terminal.ended = Some(reason);
-        self.changed.store(true, Ordering::Release);
+        self.shared.set_changed(true);
         let close = json!({"reason": reason, "exit_code": 0}).to_string();
         for seat in &mut self.seats {
             let mut last = Vec::new();
@@ -271,7 +276,7 @@ impl Herdr2 {
             "doc.set" => {
                 let version = params["version"].as_u64().unwrap_or(0);
                 let version = self.docs.set(name, &params["value"], version)?;
-                self.changed.store(true, Ordering::Release);
+                self.shared.set_changed(true);
                 self.tell("doc", None, &json!({"name": name, "version": version}));
                 Ok(json!({"version": version}))
             }
@@ -287,7 +292,7 @@ impl Herdr2 {
             }
             "terminal.run" => {
                 let address = self.open_terminal(&params["labels"], &Greeting::default());
-                self.changed.store(true, Ordering::Release);
+                self.shared.set_changed(true);
                 let created = record(self.live(&address)?);
                 self.tell("created", Some(&address), &created);
                 Ok(created)

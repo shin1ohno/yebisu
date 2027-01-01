@@ -110,9 +110,13 @@ impl Herdr1 {
                 self.orders.did("open");
                 self.orders.reset();
                 self.begin(Board::new());
-                return self.publish();
+                self.publish();
+                return self.shared.started((self.boot_id(), self.revision));
             }
-            Act::Arrange { .. } => return self.arrange(act),
+            Act::Arrange { .. } => {
+                self.arrange(act);
+                return self.shared.started((self.boot_id(), self.revision));
+            }
             Act::Agent { pane, state, .. } => return self.agent(pane, state),
             // The app's own.
             Act::Set { .. }

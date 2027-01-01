@@ -1,7 +1,7 @@
 //! A Herdr 1 daemon: workspaces, tabs and panes on the host, drawn there and
 //! sent as cells over the endpoint protocol.
 use super::{
-    Config,
+    Shared,
     arrange::{Greeting, State},
     chord,
     decode::Decoder,
@@ -101,11 +101,11 @@ pub(super) struct Herdr1 {
     dirty: bool,
     /// What is wrong with the answer to the next command.
     fault: Option<FaultKind>,
-    config: Config,
+    shared: Shared,
 }
 
 impl Herdr1 {
-    pub(super) fn new(host: &'static str, config: Config) -> Self {
+    pub(super) fn new(host: &'static str, shared: Shared) -> Self {
         let mut daemon = Self {
             orders: Orders::new(host),
             seats: Vec::new(),
@@ -117,7 +117,7 @@ impl Herdr1 {
             size: ClientSurfaceSize { cols: 80, rows: 24 },
             dirty: false,
             fault: None,
-            config,
+            shared,
         };
         daemon.start_programs();
         daemon
@@ -290,7 +290,9 @@ impl Herdr1 {
 
     fn snapshot(&self) -> sheprd_client::protocol::ClientShellSnapshot {
         let mut snapshot = self.board.snapshot(&self.boot_id(), self.revision);
-        snapshot.server_keybindings_toml = self.config.profile();
+        // A daemon tells its keys also when its config names none.
+        let keys = self.shared.profile();
+        snapshot.server_keybindings_toml = Some(keys.unwrap_or_else(|| "[keys]\n".to_owned()));
         snapshot
     }
 

@@ -53,8 +53,14 @@ impl Herdr2 {
             Act::Indent { left, .. } => {
                 self.on_pane(None, &format!("indent {left}"), |pane| pane.indent(*left));
             }
-            Act::Open { .. } => self.anew(),
-            Act::Arrange { .. } => self.arrange(act),
+            Act::Open { .. } => {
+                self.anew();
+                self.shared.started((String::new(), self.docs.version()));
+            }
+            Act::Arrange { .. } => {
+                self.arrange(act);
+                self.shared.started((String::new(), self.docs.version()));
+            }
             Act::Agent { pane, state, .. } => self.agent(pane, state),
             Act::ReportKeys { on, .. } => {
                 self.on_pane(None, &switched("report_keys", *on), |pane| {
@@ -114,7 +120,7 @@ impl Herdr2 {
     fn anew(&mut self) {
         self.orders.did("open");
         self.orders.reset();
-        if self.changed.load(Ordering::Acquire) {
+        if self.shared.changed() {
             return self.restart();
         }
         let host = self.orders.host;
@@ -131,7 +137,7 @@ impl Herdr2 {
         self.hang_up();
         let (up, incompatible) = (self.orders.up, self.orders.incompatible);
         let seats = std::mem::take(&mut self.seats);
-        *self = Self::new(self.orders.host, self.changed.clone());
+        *self = Self::new(self.orders.host, self.shared.clone());
         (self.orders.up, self.orders.incompatible) = (up, incompatible);
         self.seats = seats;
     }
@@ -149,11 +155,11 @@ impl Herdr2 {
         let Some(Ok(plan)) = Plan::of(act) else {
             return self.orders.did("failed arrange");
         };
-        if self.changed.load(Ordering::Acquire) {
+        if self.shared.changed() {
             self.restart();
         }
         self.orders.did("arrange");
-        self.changed.store(true, Ordering::Release);
+        self.shared.set_changed(true);
         let host = self.orders.host;
         for (address, greeting) in plan.greetings(host) {
             if let Ok(terminal) = self.live(&address) {

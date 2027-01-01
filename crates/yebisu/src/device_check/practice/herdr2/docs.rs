@@ -43,10 +43,15 @@ impl Docs {
                     "folder": "/practice", "tabs": tabs})
             })
             .collect();
-        let version = self.0.get(APP).map_or(0, |(_, version)| *version) + 1;
+        let version = self.version() + 1;
         let value = json!({"spaces": spaces});
         self.0.insert(APP.to_owned(), (value, version));
         (APP, version)
+    }
+
+    /// The version of the official app's document.
+    pub(super) fn version(&self) -> u64 {
+        self.0.get(APP).map_or(0, |(_, version)| *version)
     }
 
     /// The first column and row of `terminal` in its tab, from the sizes of the

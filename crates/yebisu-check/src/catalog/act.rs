@@ -73,8 +73,11 @@ pub enum Act {
     /// Runs a named check on the device.
     Auto { name: String },
     /// The host starts the gesture with this many of each, with fixed ids and
-    /// names, a marker word of its own in every tab and pane, and `lines`
-    /// numbered lines above the prompt. Recorded as `arrange`.
+    /// names, a marker word of its own in every tab and pane (`h1/t2`,
+    /// `h1/p3`), and `lines` numbered lines above each prompt of the first tab.
+    /// The first space has the tabs, and its first tab the panes; every other
+    /// one has a single pane. `p1` has the focus, and the agents run in the
+    /// first panes. Comes after `open`. Recorded as `arrange`.
     Arrange {
         host: String,
         #[serde(default = "one")]

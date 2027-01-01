@@ -244,7 +244,7 @@ fn a_burst_is_one_write() {
     use std::os::{fd::OwnedFd, unix::net::UnixDatagram};
     let _turn = turn();
     let _tape = Tape::start();
-    let mut daemon = Herdr1::new("h1", Config::default());
+    let mut daemon = Herdr1::new("h1", Shared::default());
     let (app, end) = UnixDatagram::pair().unwrap_or_else(|e| panic!("{e}"));
     app.set_nonblocking(true).unwrap_or_else(|e| panic!("{e}"));
     let link = Link::new(7, UnixStream::from(OwnedFd::from(end)));

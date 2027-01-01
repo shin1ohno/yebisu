@@ -4,8 +4,10 @@ use super::{super::acts, *};
 use crate::{
     actions::current_core_session,
     device_check::{
-        bench_tests::{catalog, scratch, turn},
+        bench_tests::{self, Bench, catalog, first_turn, owners_turn, scratch, turn},
         practice::{self, tests::Rig},
+        runner::Press,
+        runner_step::Hosts,
     },
     discard_recovery_tests::{has_destination, key, prepare},
     shell::HerdrKind,
@@ -13,7 +15,7 @@ use crate::{
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use std::{cell::Cell, sync::Arc, time::Instant};
-use yebisu_check::catalog::Act;
+use yebisu_check::catalog::{Act, Catalog};
 
 type View = Entity<Smoke>;
 
@@ -207,6 +209,34 @@ fn a_herdr_2_pane_is_focused_by_its_number(cx: &mut TestAppContext) {
     }
 }
 
+/// The app remembers the space of a Herdr 2 host too, and starts there again.
+#[gpui::test]
+fn a_gesture_begins_in_the_first_space(cx: &mut TestAppContext) {
+    use crate::core::{InitialDocSelection, SessionTarget};
+    let stage = Stage::new();
+    let (view, cx) = launch(cx);
+    stage.act(&view, cx, r#"{"do":"open","host":"h2"}"#);
+    stage.act(&view, cx, r#"{"do":"arrange","host":"h2","spaces":2}"#);
+    let target_space = SessionTarget {
+        host: practice::address("h2"),
+        name: "default".into(),
+        focus: None,
+        expected_core_id: None,
+        initial_doc_selection: Some(InitialDocSelection::Space(format!("sp{:032x}", 2))),
+    };
+    let connected = view.update(cx, |this, cx| this.connect_core_target(target_space, cx));
+    connected.unwrap_or_else(|e| panic!("{e}"));
+    wait(&view, cx, "the second space", |this| {
+        target(this).as_deref() == Some("p2")
+    });
+    stage.act(&view, cx, r#"{"do":"open","host":"h2"}"#);
+    wait(&view, cx, "the first prompt", |this| {
+        target(this).as_deref() == Some("p1")
+    });
+    let tabs = view.update(cx, |this, _| this.core_tabs().len());
+    assert_eq!(tabs, 2, "as every gesture starts");
+}
+
 /// Every sheet a gesture can begin under is open when the act is done, and
 /// gone when the next gesture is arranged.
 #[gpui::test]
@@ -298,6 +328,72 @@ fn the_saved_tabs_of_a_practice_host_go_with_the_session(cx: &mut TestAppContext
     drop(stage);
     crate::core::TEST_ROOT.with(|own| own.take());
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// The app was killed in the middle of a session, so nobody gave anything back.
+#[gpui::test]
+fn the_next_launch_takes_the_saved_tabs_away(cx: &mut TestAppContext) {
+    let bench = Bench::new("killed-layouts");
+    let root = bench.root.join("herdr2");
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+    crate::core::TEST_ROOT.with(|own| own.replace(Some(root.clone())));
+    let name = |host: &str| {
+        let hex: String = host.bytes().map(|byte| format!("{byte:02x}")).collect();
+        root.join(format!("core-{hex}-default.json"))
+    };
+    let (own, left) = (name("owner@own-host"), name(&practice::address("h2")));
+    for file in [&own, &left] {
+        std::fs::write(file, "{}").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let (view, cx) = bench.launch(catalog(), cx);
+    wait(&view, cx, "the practice host's file", |_| !left.exists());
+    assert!(own.exists());
+    crate::core::TEST_ROOT.with(|own| own.take());
+}
+
+/// The runner waits for what it arranged, and takes away what its commands left
+/// open when the gesture is repeated.
+#[gpui::test]
+fn a_repeated_gesture_begins_as_the_first_time(cx: &mut TestAppContext) {
+    let bench = Bench::new("run-again");
+    let text = r#"{"id": "c", "stages": [{"id": "s", "title": "s", "setup": []}], "gestures": [
+     {"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5, "prepare": [
+         {"do": "open", "host": "h1"},
+         {"do": "arrange", "host": "h1", "tabs": 3, "panes": 2},
+         {"do": "run", "command": "focus_right"},
+         {"do": "run", "command": "settings"}],
+      "claims": [{"items": ["m/1"], "say": "x", "source": "hand",
+          "checks": [{"check": "seen", "what": {"is": "any_key", "origin": "hardware"},
+                      "times": {"at_least": 1}}]}]}]}"#;
+    let text = Catalog::parse(text).unwrap_or_else(|e| panic!("{e}"));
+    let hosts = || -> Result<Box<dyn Hosts>> { Ok(Box::new(practice::Practice::start())) };
+    let (view, cx) = bench.launch_with(text, hosts, cx);
+    cx.update(|window, _| window.activate_window());
+    let arranged = |view: &View, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| {
+            let board = this.terminal.live.snapshot.as_deref();
+            let board = board.unwrap_or_else(|| panic!("no board"));
+            let pane = board.focused_pane_id.clone().unwrap_or_default();
+            (
+                board.tabs.len(),
+                board.panes.len(),
+                pane,
+                this.settings_modal,
+            )
+        })
+    };
+    first_turn(&view, cx);
+    let first = arranged(&view, cx);
+    assert_eq!(first, (3, 4, "p2".to_owned(), true));
+    // A sheet left open would block `focus_right`, and the act would fail.
+    bench_tests::press(&view, cx, Press::Again);
+    owners_turn(&view, cx);
+    assert_eq!(arranged(&view, cx), first);
+    // The end gives the app back as it was.
+    bench_tests::press(&view, cx, Press::Pause);
+    bench_tests::wait(&view, cx, "the owner's app", |this| {
+        !this.settings_modal && this.setup.hosts == ["owner@own-host"]
+    });
 }
 
 #[test]

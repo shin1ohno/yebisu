@@ -9,6 +9,10 @@ use std::{
 };
 use yebisu_check::event::{At, By, Event, Received, Spot};
 
+/// Commands that wait for their answer. The app sends the next one when it has
+/// the last, or gives up after 10 s, so more of them are no user's.
+const WAITING: usize = 256;
+
 /// A refusal applies to commands, never to input or to what the app only
 /// reads. A delay holds commands, and on Herdr 1 also what the app reads: its
 /// client waits for one answer before it sends the next request.
@@ -71,6 +75,9 @@ impl<C> Orders<C> {
     /// Takes a command in its order. A host answers one after the other, so
     /// a command behind a waiting one waits too.
     pub(super) fn queue(&mut self, command: C) {
+        if self.waiting.len() >= WAITING {
+            return self.did("failed to keep a command");
+        }
         let due = Instant::now() + self.delay;
         let due = self.waiting.back().map_or(due, |(last, _)| due.max(*last));
         self.waiting.push_back((due, command));

@@ -544,14 +544,19 @@ impl Board {
                         workspace_id: space.id.clone(),
                         tab_id: tab.id.clone(),
                         name: Some(one.agent.name.clone()),
-                        display_agent: Some(one.agent.kind.to_owned()),
+                        display_agent: Some(one.agent.kind_shown.to_owned()),
                         agent: Some(one.agent.kind.to_owned()),
                         title: None,
                         terminal_title: None,
                         terminal_title_stripped: None,
                         agent_status: status(one.state),
                         state_change_seq: one.seq,
-                        state_labels: Vec::new(),
+                        state_labels: match one.state {
+                            State::Blocked => {
+                                vec![("blocked".to_owned(), "返事を待っています".to_owned())]
+                            }
+                            _ => Vec::new(),
+                        },
                         tokens: Vec::new(),
                         focused: front && tab.focused == pane,
                     }));
