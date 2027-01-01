@@ -115,8 +115,12 @@ fn press(window: AnyWindowHandle, key: &str, cx: &mut App) -> Result<()> {
 }
 
 fn keystroke(key: &str) -> Result<Keystroke> {
-    Keystroke::parse_with_os(key, OperatingSystem::Ios)
-        .map_err(|error| Error::DeviceCheck(error.to_string()))
+    let parsed = Keystroke::parse_with_os(key, OperatingSystem::Ios)
+        .map_err(|error| Error::DeviceCheck(error.to_string()))?;
+    if parsed.key.is_empty() {
+        return Err(Error::DeviceCheck("a key without a name".into()));
+    }
+    Ok(parsed)
 }
 
 /// yebisu's window; it has one (docs/device-session.md).
