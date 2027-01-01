@@ -610,7 +610,7 @@ fn queued_host_switch_keeps_old_connection_without_cross_host_input_or_completio
         wait(&view, cx, |this| this.handoff.workers == 0);
         assert!(!finished.load(Ordering::Acquire));
         assert!(!first.eof.load(Ordering::Acquire));
-        assert!(inputs(&first).is_empty());
+        // What the first host may have received by now is checked at the end.
         assert!(inputs(&second).is_empty());
         view.update(cx, |this, _| {
             assert_eq!(this.handoff.serial, serial);
