@@ -189,6 +189,20 @@ fn only_the_last_attempt_is_kept() {
     assert_eq!(unseen(&session), Some(Status::NotObserved));
 }
 
+/// The item has passed, and a later attempt that shows nothing does not take that back.
+/// What rests on it must not ask for more, or nobody could settle it any more.
+#[test]
+fn an_attempt_that_shows_nothing_takes_nothing_back() {
+    for skipped in [Some("今日は時間がない"), None] {
+        let mut session = first(40, "two");
+        session.again();
+        session.close(skipped);
+        assert_eq!(items(session.results())[0].status, Status::Pass);
+        feed(&mut session, tape().window(744.0, 1133.0, 40).types("b"));
+        assert_eq!(verdict(&session), Verdict::Pass, "{skipped:?}");
+    }
+}
+
 /// The first gesture was skipped, so the second could say nothing. Both are done again from
 /// the last page.
 #[test]

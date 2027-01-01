@@ -3,8 +3,8 @@ use crate::checks::{Fact, Pattern};
 use serde::{Deserialize, Serialize};
 
 /// Something of this gesture that a later one reads as the fact
-/// `{"kept": "GESTURE/NAME"}`. The last attempt counts; one that was skipped, or
-/// that the app could not arrange, leaves nothing.
+/// `{"kept": "GESTURE/NAME"}`. The last attempt counts that left something: one that was
+/// skipped, or that the app could not arrange, takes nothing back.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Keep {

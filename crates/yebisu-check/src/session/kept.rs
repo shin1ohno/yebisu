@@ -9,24 +9,29 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+/// What is kept of an item that the gesture decided nothing about.
+const OPEN: &str = "open";
+
 impl Session {
     /// Takes what the attempt that ends now leaves in the place of what an earlier
-    /// one of this gesture did.
+    /// one of this gesture did. As with the results an attempt that was skipped, or that
+    /// decided nothing about an item, takes nothing back.
     pub(super) fn keep(&mut self, progress: &[ClaimProgress], done: bool) {
-        let Some(gesture) = self.gesture() else {
+        let Some(gesture) = self.gesture().filter(|_| done && self.void.is_none()) else {
             return;
         };
-        let new: Vec<Moment> = if done && self.void.is_none() {
-            let seen = self.seen(gesture);
-            let keeps = gesture.keeps.iter();
-            keeps
-                .filter_map(|keep| moment(gesture, keep, &seen, progress))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let mine = format!("{}/", gesture.id);
-        self.kept.retain(|moment| !moment.name.starts_with(&mine));
+        let seen = self.seen(gesture);
+        let keeps = gesture.keeps.iter();
+        let new: Vec<Moment> = keeps
+            .filter_map(|keep| {
+                let new = moment(gesture, keep, &seen, progress)?;
+                let open = matches!(keep.what, Keepable::Item(_)) && new.value == json!(OPEN);
+                let known = self.kept.iter().any(|old| old.name == new.name);
+                (!open || !known).then_some(new)
+            })
+            .collect();
+        self.kept
+            .retain(|old| !new.iter().any(|new| new.name == old.name));
         self.kept.extend(new);
     }
 
@@ -140,7 +145,7 @@ fn moment(
             let stands = match verdict {
                 Verdict::Pass => "pass",
                 Verdict::Fail { .. } => "fail",
-                Verdict::Pending | Verdict::Undecided { .. } => "open",
+                Verdict::Pending | Verdict::Undecided { .. } => OPEN,
             };
             (json!(stands), seen.events.len())
         }
