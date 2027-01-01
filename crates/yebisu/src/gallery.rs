@@ -196,11 +196,12 @@ impl Gallery {
         cx.notify();
     }
 
-    pub(crate) fn set_around(&mut self, around: Around, cx: &mut Context<Self>) {
-        if self.around != around {
-            self.around = around;
-            cx.notify();
-        }
+    /// True when it has to be drawn again. It is told while the window is drawn,
+    /// where a notification asks for no other frame.
+    pub(crate) fn set_around(&mut self, around: Around) -> bool {
+        let is_new = self.around != around;
+        self.around = around;
+        is_new
     }
 
     /// The connection that takes questions now, and what the person has to know

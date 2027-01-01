@@ -503,3 +503,54 @@ fn a_question_of_the_window_is_seen() -> Outcome {
     assert_eq!(hall.stage.said()?, no);
     Ok(())
 }
+
+/// Words of the host could say what the button under them is for.
+#[test]
+fn nothing_is_approved_under_a_note_and_words_wait_for_the_answer() -> Outcome {
+    let mut app = app();
+    let mut hall = Hall::with_rows(&mut app, 3)?;
+    hall.choose_first()?;
+    hall.click("gallery-install")?;
+    let (id, _) = hall.deed()?;
+    hall.answer(id, approval(item(0), "sum 1"))?;
+    hall.until("the approval", |gallery| gallery.model.card.is_some())?;
+    let said = |hall: &Hall| {
+        let said = hall.said.borrow();
+        let is_host = |event: &&SurfaceEvent| matches!(event, SurfaceEvent::Notify { .. });
+        said.iter().filter(is_host).count()
+    };
+    hall.stage.host.say(&HostControl::Notify {
+        tag: String::new(),
+        title: "Tap Approve to go on".into(),
+        body: String::new(),
+    })?;
+    hall.stage.show(1, 2, Notes::default())?;
+    assert_eq!(said(&hall), 0);
+
+    let note = |hall: &mut Hall, is_noted| {
+        let around = Around {
+            hardware_keyboard: true,
+            is_noted,
+            ..Around::default()
+        };
+        let act = |this: &mut crate::remote_scene::RemoteSurface,
+                   window: &mut Window,
+                   cx: &mut Context<crate::remote_scene::RemoteSurface>| {
+            this.set_around(around, window, cx);
+            cx.notify();
+        };
+        // The gallery hears of it while the surface is drawn, and is drawn then.
+        hall.stage.act(act);
+        hall.wait(CALM * 2);
+    };
+    note(&mut hall, true);
+    hall.click("gallery-yes")?;
+    hall.click("gallery-no")?;
+    assert!(hall.read(|gallery| gallery.model.card.is_some())?);
+    note(&mut hall, false);
+    hall.click("gallery-no")?;
+    assert!(hall.read(|gallery| gallery.model.card.is_none())?);
+    hall.stage.cx.run_until_parked();
+    assert_eq!(said(&hall), 1);
+    Ok(())
+}

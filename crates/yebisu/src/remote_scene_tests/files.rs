@@ -321,13 +321,17 @@ fn nothing_is_chosen_under_a_note() -> Outcome {
         is_noted,
         ..Default::default()
     };
-    stage.act(|this, window, cx| this.set_around(around(true), window, cx));
-    stage.act(|_, _, cx| cx.notify());
+    let note = |stage: &mut Stage, is_noted| {
+        stage.act(|this, window, cx| {
+            this.set_around(around(is_noted), window, cx);
+            cx.notify();
+        });
+    };
+    note(&mut stage, true);
     stage.wait(CALM * 2);
     press(&mut stage, "remote-files-choose")?;
     assert!(is_up(&mut stage));
-    stage.act(|this, window, cx| this.set_around(around(false), window, cx));
-    stage.act(|_, _, cx| cx.notify());
+    note(&mut stage, false);
     stage.wait(CALM * 2);
     press(&mut stage, "remote-files-choose")?;
     assert_eq!(stage.said()?, picked(8, &["/home"]));

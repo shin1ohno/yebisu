@@ -136,8 +136,7 @@ impl RemoteSurface {
     pub(super) fn render_files(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let open = self.files.as_ref()?;
         let around = self.around;
-        open.sheet
-            .update(cx, |sheet, cx| sheet.set_around(around, cx));
+        open.sheet.update(cx, |sheet, _| sheet.set_around(around));
         Some(open.sheet.clone().into_any_element())
     }
 }

@@ -238,7 +238,7 @@ impl RemoteSurface {
         let open = self.viewer.open.as_ref()?;
         let around = self.around;
         open.viewer
-            .update(cx, |viewer, cx| viewer.set_around(around, cx));
+            .update(cx, |viewer, _| viewer.set_around(around));
         Some(open.viewer.clone().into_any_element())
     }
 }

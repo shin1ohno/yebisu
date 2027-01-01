@@ -156,10 +156,11 @@ impl RemoteSurface {
             .as_ref()
             .filter(|_| self.gallery.is_shown)?;
         let around = self.around;
-        open.gallery
-            .update(cx, |gallery, cx| gallery.set_around(around, cx));
+        let is_new = open
+            .gallery
+            .update(cx, |gallery, _| gallery.set_around(around));
         // The marks of the Simulator's checks are collected while painting.
-        if crate::qa_ax::enabled() {
+        if is_new || crate::qa_ax::enabled() {
             return Some(open.gallery.clone().into_any_element());
         }
         // The window behind it may go on moving; the gallery is drawn again only

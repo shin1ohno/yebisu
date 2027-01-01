@@ -186,11 +186,9 @@ impl FilesSheet {
             || fields.any(|field| field.focus_handle(cx).is_focused(window))
     }
 
-    pub(in crate::remote_scene) fn set_around(&mut self, around: Around, cx: &mut Context<Self>) {
-        if self.around != around {
-            self.around = around;
-            cx.notify();
-        }
+    /// The sheet is drawn whenever the surface is.
+    pub(in crate::remote_scene) fn set_around(&mut self, around: Around) {
+        self.around = around;
     }
 
     pub(in crate::remote_scene) fn take_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
