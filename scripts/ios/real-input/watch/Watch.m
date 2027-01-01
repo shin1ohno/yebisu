@@ -5,9 +5,10 @@
 //   t      milliseconds of the system clock         in     the watched calls this one happened inside of
 //   late   how long a press waited, in milliseconds string what UIKit typed or marked
 //
-// The text is that of the scenarios. This file is part of no app that is given to anybody.
+// `to UIKit` is a press that the view handed on; `asked` is UIKit's question whether text is marked. The text is that of the scenarios. This file is part of no app that is given to anybody.
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
+#import <fcntl.h>
 #import <objc/runtime.h>
 
 static NSFileHandle *file;
@@ -25,6 +26,8 @@ static void note(NSString *event, NSDictionary *more) {
   [whole appendBytes:"\n" length:1];
   [file writeData:whole error:nil];
 }
+
+static NSDictionary *keys(NSSet<UIPress *> *presses, UIPressesEvent *event);
 
 /// Writes `event`, then runs `body` with its name on the stack.
 static void through(NSString *event, NSDictionary *more, void (^body)(void)) {
@@ -44,6 +47,33 @@ static void wrap(Class type, SEL name, id (^make)(IMP old)) {
   if (!method) return;
   IMP fresh = imp_implementationWithBlock(make(method_getImplementation(method)));
   if (!class_addMethod(type, name, fresh, method_getTypeEncoding(method))) method_setImplementation(method, fresh);
+}
+
+/// UIKit's question whether text is marked. Written after the app's own lines about it (real_input.rs).
+static void watchMarked(Class type) {
+  SEL name = @selector(markedTextRange);
+  wrap(type, name, ^id(IMP old) {
+    return ^id(id me) {
+      UITextRange *range = ((id (*)(id, SEL))old)(me, name);
+      note(@"asked", @{@"marked" : @(range != nil)});
+      return range;
+    };
+  });
+}
+
+/// The view hands a press to UIKit by calling its superclass, whose own method is watched for that.
+static void watchHandedOn(Class type) {
+  SEL name = @selector(pressesBegan:withEvent:);
+  Class above = class_getSuperclass(type);
+  wrap(above, name, ^id(IMP old) {
+    return ^(id me, NSSet<UIPress *> *presses, UIPressesEvent *source) {
+      if (object_getClass(me) != type) {
+        ((void (*)(id, SEL, id, id))old)(me, name, presses, source);
+        return;
+      }
+      through(@"to UIKit", keys(presses, source), ^{ ((void (*)(id, SEL, id, id))old)(me, name, presses, source); });
+    };
+  });
 }
 
 /// A method that takes nothing.
@@ -127,6 +157,8 @@ static void watchView(id view) {
       });
     };
   });
+  watchHandedOn(type);
+  watchMarked(type);
   watchPresses(type, @selector(pressesBegan:withEvent:), @"down");
   watchPresses(type, @selector(pressesEnded:withEvent:), @"up");
   watchPresses(type, @selector(pressesCancelled:withEvent:), @"cancelled");
@@ -137,8 +169,9 @@ __attribute__((constructor)) static void start(void) {
     NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/real-input-watch.jsonl"];
     [NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent
                             withIntermediateDirectories:YES attributes:nil error:nil];
-    [NSFileManager.defaultManager createFileAtPath:path contents:nil attributes:nil];
-    file = [NSFileHandle fileHandleForWritingAtPath:path];
+    // The app appends lines of its own.
+    int descriptor = open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0644);
+    file = [[NSFileHandle alloc] initWithFileDescriptor:descriptor closeOnDealloc:YES];
     inside = [NSMutableArray array];
     known = [NSMutableSet set];
     SEL become = @selector(becomeFirstResponder), resign = @selector(resignFirstResponder);

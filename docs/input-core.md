@@ -202,7 +202,7 @@ is accepted, because it is not settled which one is right.
 | E5 | The character of an accent key that is pressed with no first responder | What it would have typed is not known |
 | E6 | Letters in front of a Control-C that waits, once their place is left | It comes too late for what it was to stop |
 | E7 | The key after a prefix key that waited, when its place was left and came back | A command or a letter |
-| E8 | A shortcut that waited while its place was left | It may act |
+| E8 | A shortcut that waited while its place was left | The core does nothing with it, and refuses the keys behind it aloud. The record would take it as well if it acted |
 | E10 | Whether a letter is composed that is typed after a stall, before UIKit was told or for a surface that is still to open | UIKit works on the old place then. It has to arrive, and in the right place |
 | E9 | A held Delete in a composition, once the text the app shows is gone | **It may do nothing.** herdr-uikit finds nothing to delete and tells nobody |
 

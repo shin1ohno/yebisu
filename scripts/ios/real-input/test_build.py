@@ -4,12 +4,14 @@
     test_build.py TREE           edits the tree in place
     test_build.py TREE --check   says whether it could, and changes nothing
 
-Three kinds of edits, none in the code that takes keys or text:
+Four kinds of edits. None is in the code that takes keys or text, but for one line that writes down an answer:
 
 - a launch with YEBISU_REAL_INPUT opens the saved connection as a person's launch does; other QA launches do not;
   with YEBISU_REAL_INPUT_COPY the app puts that text on the clipboard first;
 - `qa.state` gets `texts`: what every open text field shows, by surface;
-- controls that had no QA identifier get one, so that a touch can find them.
+- controls that had no QA identifier get one, so that a touch can find them;
+- a build on the input core writes down each answer to "is text marked?" beside the callbacks, and its typing record
+  when bench.py asks for it (real_input.rs). The answer stays what it was.
 
 A tree that already has its own `YEBISU_REAL_INPUT` is left alone: the new build brings all of this itself.
 An edit whose place is not in the tree is an error, because a silent gap would look like a fault of the app.
@@ -18,6 +20,7 @@ import argparse
 from pathlib import Path
 import sys
 
+HERE = Path(__file__).resolve().parent
 SOURCE = "crates/yebisu/src/"
 MARK = "crate::qa_ax::mark"
 OLD_TEXTS = '''
@@ -201,7 +204,28 @@ NEW = (
             }}));
 '''),
 )
-KINDS = {"old": (COMMON + OLD, OLD_TEXTS), "new": (COMMON + NEW, NEW_TEXTS)}
+# The builds whose core hears of every key in a composition: what they answer, and their typing record.
+ANSWERS = NEW + (
+    ("main.rs", "mod launch_restore;\n", "mod launch_restore;\nmod real_input;\n"),
+    ("launch_restore.rs", '        if let Ok(text) = std::env::var("YEBISU_REAL_INPUT_COPY") {\n',
+     """        crate::real_input::hand_out_typing_record(cx);
+        if let Ok(text) = std::env::var("YEBISU_REAL_INPUT_COPY") {
+"""),
+    ("input_port/handler.rs", """        if self.routes_press(window) {
+            return None;
+        }
+        self.input_port.core.document()?.marked()
+""", """        let routes = self.routes_press(window);
+        let marked = self.input_port.core.document().and_then(|document| document.marked());
+        crate::real_input::asked(routes, marked.is_some());
+        if routes {
+            return None;
+        }
+        marked
+"""),
+)
+KINDS = {"old": (COMMON + OLD, OLD_TEXTS), "answers": (COMMON + ANSWERS, NEW_TEXTS),
+         "new": (COMMON + NEW, NEW_TEXTS)}
 
 
 class PlaceError(Exception):
@@ -215,11 +239,11 @@ def ready(root):
 
 
 def edited(root):
-    """{path: new text}, by the kind of build that fits; raises PlaceError with what does not fit in each."""
+    """(kind, {path: new text}) for the kind of build that fits; raises PlaceError with what does not fit in each."""
     reasons = []
     for kind in KINDS:
         try:
-            return edited_as(root, kind)
+            return kind, edited_as(root, kind)
         except PlaceError as error:
             reasons.append(f"as the {kind} build:\n{error}")
     raise PlaceError("\n".join(reasons))
@@ -240,6 +264,8 @@ def edited_as(root, kind):
         raise PlaceError("\n".join(misfits))
     path = root / SOURCE / "qa_ax_root.rs"
     texts[path] += added
+    if kind == "answers":
+        texts[root / SOURCE / "real_input.rs"] = (HERE / "real_input.rs").read_text(encoding="utf-8")
     return texts
 
 
@@ -252,14 +278,14 @@ def main():
         print("the tree supports the suite by itself")
         return 0
     try:
-        texts = edited(args.tree)
+        kind, texts = edited(args.tree)
     except PlaceError as error:
         print(f"the test build does not fit this tree:\n{error}", file=sys.stderr)
         return 1
     if not args.check:
         for path, text in texts.items():
             path.write_text(text, encoding="utf-8")
-    print(f"{'would edit' if args.check else 'edited'} {len(texts)} files")
+    print(f"{'would edit' if args.check else 'edited'} {len(texts)} files, as the {kind} build")
     return 0
 
 
