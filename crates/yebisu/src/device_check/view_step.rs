@@ -135,6 +135,9 @@ pub(super) fn step_card(
         Turn::Preparing => Some(muted("アプリが準備しています。少し待ってください。")),
         Turn::Broken(why) => Some(muted(format!("{BROKEN}：{why}")).text_color(rgb(color::RED))),
         Turn::Unsettled(why) => Some(muted(match why {
+            Unsettled::Left => {
+                "途中でほかの画面に移り、変換中の文が消えました。もう一度やってください。"
+            }
             Unsettled::Unseen => {
                 "見ていなかったので、まだ決まりません。もう一度やると答えられます。"
             }

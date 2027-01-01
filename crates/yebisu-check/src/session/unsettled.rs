@@ -1,6 +1,6 @@
 //! Attempts that nothing is wrong with and that can no longer be settled. Without
 //! a word about them the owner would wait for a gesture that never closes.
-use super::{Session, Standing};
+use super::{Session, Standing, away::LEFT};
 use crate::{
     catalog::{Claim, Question},
     checks::{Check, Verdict, What, is_asked, is_over},
@@ -10,6 +10,8 @@ use crate::{
 /// Why the owner has to repeat the gesture or go on without it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsettled {
+    /// The app left the screen in the middle, and marked text went with that.
+    Left,
     /// The owner did not see what a question asks about.
     Unseen,
     /// What a question asks about is over, and it was not answered.
@@ -27,6 +29,10 @@ impl Session {
         let gesture = self.gesture()?;
         if *standing != Standing::Open {
             return None;
+        }
+        let mut open = self.progress().into_iter().map(|claim| claim.verdict);
+        if open.any(|one| matches!(one, Verdict::Undecided { why, .. } if why == LEFT)) {
+            return Some(Unsettled::Left);
         }
         let asked = gesture.claims.iter().flat_map(Claim::every_check);
         let unseen = asked.filter_map(unsure).any(|(question, unsure)| {

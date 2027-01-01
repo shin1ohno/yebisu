@@ -9,6 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod away;
 mod back;
 mod carry;
 mod pace;
@@ -333,11 +334,15 @@ impl Session {
         let mut claims: Vec<ClaimProgress> = gesture
             .claims
             .iter()
-            .map(|claim| ClaimProgress {
-                say: claim.say.clone(),
-                source: claim.source,
-                verdict: claim.judge(&seen, gesture.settle_ms),
-                notes: Vec::new(),
+            .map(|claim| {
+                let mut verdict = claim.judge(&seen, gesture.settle_ms);
+                self.excuse(gesture, &mut verdict);
+                ClaimProgress {
+                    say: claim.say.clone(),
+                    source: claim.source,
+                    verdict,
+                    notes: Vec::new(),
+                }
             })
             .collect();
         if let Some(stray) = stray(gesture, &seen) {

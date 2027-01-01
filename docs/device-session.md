@@ -376,7 +376,8 @@ On the card:
   nothing of the hand either, nothing fails, and the card asks to do it again.
   When it has all of it and only an answer is missing, the card asks for that.
 - An attempt that nothing can settle any more says so: the owner was not looking,
-  a question's moment passed without an answer, or the record has nothing of what
+  a question's moment passed without an answer, marked text went when the app left
+  the screen in a gesture that is not about that, or the record has nothing of what
   the hand did. 「見られなかったと記録して次へ」 goes on, and the claim ends as
   `not_observed`.
 - A question that asks about a moment is on the card only then, and the pill
