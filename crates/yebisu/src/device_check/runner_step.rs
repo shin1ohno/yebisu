@@ -505,7 +505,7 @@ impl Run {
             let Some(act) = self.acts.pop_front() else {
                 return Some(true);
             };
-            if matches!(act, Act::Set { .. }) && !owner_safe {
+            if option(&act).is_some() && !owner_safe {
                 self.waiting = Some((act.clone(), Wait::Settings, now));
                 self.acts.push_front(act);
                 return Some(false);
@@ -525,16 +525,13 @@ impl Run {
                             }
                             Some(Wait::Host(host.clone()))
                         }
-                        Act::Set { option, .. } => {
-                            self.touched.insert(option.clone());
-                            None
-                        }
                         Act::Run { .. } => {
                             self.ran = true;
                             copying.map(Wait::Done)
                         }
                         _ => copying.map(Wait::Done),
                     };
+                    self.touched.extend(option(&act).map(str::to_owned));
                     self.waiting = wait.map(|wait| (act.clone(), wait, now));
                 }),
                 Err(error) => Err(error),
@@ -833,11 +830,17 @@ fn set_options(gesture: &Gesture) -> BTreeSet<String> {
         .prepare
         .iter()
         .chain(cued)
-        .filter_map(|act| match act {
-            Act::Set { option, .. } => Some(option.clone()),
-            _ => None,
-        })
+        .filter_map(|act| option(act).map(str::to_owned))
         .collect()
+}
+
+/// The owner's setting that `act` changes.
+fn option(act: &Act) -> Option<&str> {
+    match act {
+        Act::Set { option, .. } => Some(option),
+        Act::Run { command, .. } => acts_run::sets(command),
+        _ => None,
+    }
 }
 
 /// Whether the gesture asks the owner to start the app again, so that the

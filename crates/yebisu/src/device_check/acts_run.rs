@@ -38,6 +38,16 @@ fn named(command: &str) -> Option<sheprd_commands::Command> {
     crate::actions::supported(info.command).then_some(info.command)
 }
 
+/// The owner's setting that `command` changes, as the settings file names it.
+pub(super) fn sets(command: &str) -> Option<&'static str> {
+    use sheprd_commands::Command::*;
+    match named(command)? {
+        ToggleSidebar => Some("board_hidden"),
+        IncreaseFontSize | DecreaseFontSize | ResetFontSize => Some("text_scale_percent"),
+        _ => None,
+    }
+}
+
 /// Runs `command` after `after_ms`, unless the attempt has ended by then. The
 /// answer comes once it ran; a command that yebisu refuses is an error, because
 /// the gesture would look at something else.

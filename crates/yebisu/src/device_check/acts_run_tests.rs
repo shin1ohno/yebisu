@@ -418,6 +418,43 @@ fn a_repeated_gesture_begins_as_the_first_time(cx: &mut TestAppContext) {
     });
 }
 
+/// Some of yebisu's commands change a setting of the owner's. It is back before
+/// the gesture is repeated, or every attempt would begin one step further.
+#[gpui::test]
+fn a_setting_that_a_command_changed_is_given_back(cx: &mut TestAppContext) {
+    let bench = Bench::new("run-setting");
+    let text = r#"{"id": "c", "stages": [{"id": "s", "title": "s", "setup": []}], "gestures": [
+     {"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5, "prepare": [
+         {"do": "run", "command": "increase_font_size"},
+         {"do": "open", "host": "h1"},
+         {"do": "run", "command": "toggle_sidebar"}],
+      "claims": [{"items": ["m/1"], "say": "x", "source": "hand",
+          "checks": [{"check": "seen", "what": {"is": "any_key", "origin": "hardware"},
+                      "times": {"at_least": 1}}]}]}]}"#;
+    let text = Catalog::parse(text).unwrap_or_else(|e| panic!("{e}"));
+    let hosts = || -> Result<Box<dyn Hosts>> { Ok(Box::new(practice::Practice::start())) };
+    let (view, cx) = bench.launch_with(text, hosts, cx);
+    cx.update(|window, _| window.activate_window());
+    let now = |view: &View, cx: &mut VisualTestContext| {
+        view.update(cx, |this, _| {
+            let values = this.settings_values();
+            (values.text_scale.percent(), values.board_hidden)
+        })
+    };
+    let owners = now(&view, cx);
+    first_turn(&view, cx);
+    let first = now(&view, cx);
+    assert!(first.0 > owners.0 && first.1 != owners.1, "{first:?}");
+    bench_tests::press(&view, cx, Press::Again);
+    owners_turn(&view, cx);
+    assert_eq!(now(&view, cx), first);
+    bench_tests::press(&view, cx, Press::Pause);
+    bench_tests::wait(&view, cx, "the owner's settings", |this| {
+        let values = this.settings_values();
+        (values.text_scale.percent(), values.board_hidden) == owners
+    });
+}
+
 #[test]
 fn only_a_command_of_yebisu_is_known() {
     let catalog = catalog();
