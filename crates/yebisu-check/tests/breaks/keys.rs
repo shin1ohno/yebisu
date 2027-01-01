@@ -76,7 +76,9 @@ pub fn tables() -> Vec<Table> {
                         .letter_down('d')
                         .got_text("d")
                         .wait(500)
+                        .commit("d", false, true)
                         .got_text("d")
+                        .commit("d", false, true)
                         .got_text("d")
                         .up("d"),
                 ),
@@ -187,6 +189,17 @@ pub fn tables() -> Vec<Table> {
                     "a letter twice for one press",
                     Fail,
                     start().types("abc").letter_down('d').got_text("dd"),
+                ),
+                (
+                    "a letter twice, the second while the key is still held",
+                    Fail,
+                    start()
+                        .types("abc")
+                        .letter_down('d')
+                        .got_text("d")
+                        .wait(500)
+                        .got_text("d")
+                        .up("d"),
                 ),
                 (
                     "a letter twice, the second after its release",

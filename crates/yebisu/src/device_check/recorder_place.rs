@@ -15,7 +15,7 @@ use std::{
     ops::Range,
     time::{Duration, Instant},
 };
-use yebisu_check::event::{Event, Field, Rect};
+use yebisu_check::event::{Asker, Event, Field, Rect};
 
 /// UIKit asks before the text it just set is painted, and may ask again at once.
 /// Places that still disagree after this long are what the owner sees.
@@ -155,6 +155,9 @@ impl Ask {
             offered: rect(self.offered, scale),
             painted: self.painted.map(|painted| rect(painted, scale)),
             area: rect(self.area, scale),
+            asked_by: Asker::Uikit,
+            field: None,
+            shape: None,
         }
     }
 }

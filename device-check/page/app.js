@@ -122,7 +122,7 @@ function showCandidates() {
 }
 
 // ---- the card
-const WORD = { pending: "まだ", pass: "確認できた", fail: "違う" };
+const WORD = { pending: "まだ", undecided: "まだ", pass: "確認できた", fail: "違う" };
 const SOURCE = { hand: "", eye: "（目で確かめる）", auto: "（アプリだけで確かめる）" };
 function paint() {
   const card = $("card");
@@ -141,7 +141,7 @@ function paint() {
   const list = make("ol", {}, ...gesture.steps.map(text => make("li", { textContent: text })));
   const claims = make("ul", { className: "claims" }, ...state.claims.map(({ say, source, verdict }) =>
     make("li", { className: verdict.verdict }, make("em", { textContent: WORD[verdict.verdict] }),
-      make("span", {}, say + SOURCE[source], verdict.why ? make("small", { textContent: verdict.why }) : null))));
+      make("span", {}, say + SOURCE[source], verdict.verdict === "fail" ? make("small", { textContent: verdict.why }) : null))));
   const asks = (gesture.questions ?? []).map(question =>
     make("div", { className: "ask" }, make("p", { textContent: question.ask }),
       make("div", { className: "btns" }, ...question.choices.map(choice => make("button", {

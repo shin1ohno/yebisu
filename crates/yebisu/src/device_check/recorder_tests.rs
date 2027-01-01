@@ -72,7 +72,10 @@ fn an_edit_inside_the_marked_text_is_no_commit(cx: &mut TestAppContext) {
                 field: FIELD,
                 text: String::new(),
                 selected: None,
-                accepted: true
+                accepted: true,
+                at: None,
+                client: None,
+                retired: false
             },
         ]
     );
@@ -87,6 +90,9 @@ fn on_clause() -> Check {
         slack: 2.0,
         after: None,
         edge: None,
+        field: None,
+        range: yebisu_check::checks::Span::Middle,
+        shape: None,
     }
 }
 
@@ -112,6 +118,7 @@ fn a_clause_is_offered_where_its_glyphs_were_painted(cx: &mut TestAppContext) {
             offered: told,
             painted: Some(painted),
             area,
+            ..
         },
     ] = candidates(&events)[..]
     else {
@@ -184,11 +191,21 @@ fn a_composition_is_discarded_when_the_host_moves_to_another_pane(cx: &mut TestA
         [],
         "accepted: false means that nothing went out"
     );
-    let discarded = Check::CompositionDiscarded { field: FIELD };
+    let discarded = Check::CompositionDiscarded {
+        field: FIELD,
+        same_again: false,
+    };
     assert_eq!(judge(&discarded, &events), Verdict::Pass);
     let across = Pattern::Discarded { field: None };
     assert!(matches!(
-        judge(&Check::CompositionSurvives { across, times: 1 }, &events),
+        judge(
+            &Check::CompositionSurvives {
+                across,
+                times: 1,
+                field: FIELD
+            },
+            &events
+        ),
         Verdict::Fail { .. } | Verdict::Pending
     ));
 }
@@ -312,7 +329,12 @@ fn a_command_is_named_and_a_field_of_yebisu_keeps_its_keys(cx: &mut TestAppConte
             key(KeyPhase::Down, "down", Outcome::Field),
         ]
     );
-    let focus = |field, takes_text| Event::Focus { field, takes_text };
+    let focus = |field, takes_text| Event::Focus {
+        field,
+        takes_text,
+        client: None,
+        responder: None,
+    };
     assert!(events.contains(&focus(Field::Palette, true)), "{events:?}");
 }
 

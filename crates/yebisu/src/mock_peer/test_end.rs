@@ -65,6 +65,17 @@ impl Drop for Peer {
     }
 }
 
+/// The host of the peer this test started last goes away: its end of the link
+/// closes, which the client reads as it reads a lost host.
+pub(crate) fn hang_up_newest() {
+    STARTED.with(|started| {
+        let started = started.0.borrow();
+        let socket = started.last().and_then(|socket| socket.lock().ok());
+        let ended = socket.and_then(|socket| socket.as_ref()?.shutdown(Shutdown::Both).ok());
+        assert!(ended.is_some(), "no peer of this test runs");
+    });
+}
+
 /// Shuts PEER (the peer's end of the socket) down when the current thread
 /// ends, if it is a libtest test thread (named after a test path) and the peer
 /// thread still runs; a peer started on any other thread ends as before. The

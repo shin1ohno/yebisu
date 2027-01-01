@@ -470,6 +470,23 @@ fn sh1_156_no_release_is_sent_after_report_all_ends_on_herdr2(cx: &mut TestAppCo
         })
     });
     let pane = pane.unwrap_or_else(|| panic!("no pane"));
+    let mut received = Vec::new();
+    let mut read_to = |end: &[u8]| {
+        while !received.ends_with(end) {
+            let (_, bytes) = wire
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|e| panic!("wire: {e}"));
+            received.extend(bytes);
+        }
+        String::from_utf8_lossy(&received).into_owned()
+    };
+    // The worker writes a key in the mode it finds when it comes to the key,
+    // so the mode must not end before these are out.
+    assert_eq!(
+        read_to(b"\x1b[C"),
+        "\u{1b}[D\u{1b}[1;1:3D\u{1b}[C",
+        "s156/hw-7.30 on Herdr 2: no release was reported with report-all on"
+    );
     host.history().deliver_fixture(&pane, b"\x1b[<u");
     wait_frame(&view, cx, mode(false));
     cx.update(|window, cx| {
@@ -481,15 +498,8 @@ fn sh1_156_no_release_is_sent_after_report_all_ends_on_herdr2(cx: &mut TestAppCo
             this.replace_text_in_range(None, "END", window, cx);
         })
     });
-    let mut received = Vec::new();
-    while !received.ends_with(b"END") {
-        let (_, bytes) = wire
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap_or_else(|e| panic!("wire: {e}"));
-        received.extend(bytes);
-    }
     assert_eq!(
-        String::from_utf8_lossy(&received),
+        read_to(b"END"),
         // Left, its release, Right; the mode ends; Left.
         "\u{1b}[D\u{1b}[1;1:3D\u{1b}[C\u{1b}[DEND",
         "s156/hw-7.30 on Herdr 2: a release was reported with report-all off"

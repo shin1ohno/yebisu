@@ -17,6 +17,8 @@ TESTFLIGHT = (ROOT / '.github/workflows/testflight.yml').read_text()
 RUST_JOBS = ['edit-menu', 'simulator-smoke', 'check-ios', 'check-mac-tests', 'layout-smoke']
 # Compile without a cache: a cold Linux build takes about 2 minutes, and an entry would evict macOS ones from the 10 GB.
 UNCACHED_JOBS = ['check-linux', 'p12-mutations', 'layout-mutations']
+# Read another job's entries and save none: a job that runs on a dispatch only must not evict an entry of main.
+BORROWING_JOBS = {'device-session': 'edit-menu'}
 TOOLCHAIN = 'python3 scripts/guarded.py rustup show active-toolchain'
 FETCH = 'just guarded cargo fetch --locked'
 # Downloaded sources, and the compiled dependencies of each target directory a job's cargo commands write.
@@ -65,8 +67,9 @@ def problems(workflow, testflight):
     found = []
     every = jobs(workflow)
     compiling = sorted(name for name, job in every.items() if TOOLCHAIN in job)
-    if compiling != sorted(RUST_JOBS + UNCACHED_JOBS):
-        found.append(f'jobs that install Rust are {compiling}, expected {sorted(RUST_JOBS + UNCACHED_JOBS)}')
+    expected = sorted([*RUST_JOBS, *UNCACHED_JOBS, *BORROWING_JOBS])
+    if compiling != expected:
+        found.append(f'jobs that install Rust are {compiling}, expected {expected}')
     found += [f'{name}: uses a cache' for name in UNCACHED_JOBS if 'actions/cache' in every.get(name, '')]
     cache_steps = {}
     for name in RUST_JOBS:
@@ -118,6 +121,17 @@ def problems(workflow, testflight):
             found.append(f'{name}: restore-keys must be one prefix of the key, got {fallback}')
         elif any(part not in fallback[0] for part in PREFIX_PARTS) or 'Cargo.lock' in fallback[0]:
             found.append(f'{name}: restore-keys do not stay within the job, toolchain and Xcode')
+    for name, lender in BORROWING_JOBS.items():
+        job = every.get(name, '')
+        lent = [step['text'] for step in steps(every[lender]) if 'uses: actions/cache/restore@' in step['text']]
+        borrowed = [step['text'] for step in steps(job) if 'actions/cache' in step['text']] if job else []
+        wanted = [text.split('        uses: ', 1)[1].replace('${{ github.job }}', lender) for text in lent]
+        if [text.split('        uses: ', 1)[1] for text in borrowed] != wanted:
+            found.append(f'{name}: does not restore exactly the entries of {lender}, or saves one')
+        listed = steps(job) if job else []
+        order = [position(listed, needle) for needle in (TOOLCHAIN, 'id: cargo-cache-key', 'uses: actions/cache/restore@', FETCH)]
+        if None in order or order != sorted(order):
+            found.append(f'{name}: expected guarded toolchain, cache key, restore-only cache, then guarded fetch; got {order}')
     if len(set(cache_steps.values())) > 1:
         found.append('the cache steps differ between jobs; github.job is what keeps their entries apart')
     if 'actions/cache' in testflight or 'cargo-cache' in testflight:
@@ -216,6 +230,16 @@ class NegativeControls(unittest.TestCase):
         job = jobs(CI)['check-linux']
         cached = job.replace('      - name: Fetch\n', '      - uses: actions/cache@' + 'a' * 40 + ' # v6.1.0\n      - name: Fetch\n')
         self.assert_caught(CI.replace(job, cached), 'check-linux: uses a cache')
+
+    def test_a_borrowing_job_that_saves_is_caught(self):
+        job = jobs(CI)['device-session']
+        self.assert_caught(CI.replace(job, job.replace('actions/cache/restore@', 'actions/cache@')),
+                           'device-session: does not restore exactly the entries of edit-menu, or saves one')
+
+    def test_a_borrowing_job_with_entries_of_its_own_is_caught(self):
+        job = jobs(CI)['device-session']
+        self.assert_caught(CI.replace(job, job.replace('-edit-menu-', '-${{ github.job }}-')),
+                           'device-session: does not restore exactly the entries of edit-menu')
 
     def test_a_cache_in_testflight_is_caught(self):
         self.assertEqual(problems(CI, TESTFLIGHT), [])

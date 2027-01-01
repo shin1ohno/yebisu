@@ -180,6 +180,9 @@ pub fn tables() -> Vec<Table> {
                             text: "今日".into(),
                             composing: true,
                             accepted: true,
+                            client: None,
+                            retired: false,
+                            via: None,
                         })
                         .got_text("今日"),
                 ),
@@ -513,6 +516,11 @@ pub fn tables() -> Vec<Table> {
                     "only its first part",
                     Fail,
                     start().commit("👩‍🌾", false, true).got_text("👩").wait(2000),
+                ),
+                (
+                    "yebisu refuses it",
+                    Fail,
+                    start().commit("🍊", false, false).wait(2000),
                 ),
                 ("only letters", Pending, start().types("ab")),
             ],

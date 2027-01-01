@@ -395,6 +395,7 @@ fn keyboard(app: &Smoke, window: &Window) -> Event {
         placement,
         frame,
         hardware,
+        language: None,
     }
 }
 
@@ -435,6 +436,8 @@ fn measure(terminal: &TerminalView, window: &Window, painted: bool) {
             columns: size.map_or(0, |size| size.surface_size.cols),
             rows: size.map_or(0, |size| size.surface_size.rows),
             terminal: area.map_or_else(Rect::default, |area| place::rect(area, state.scale)),
+            cell: None,
+            screen: None,
         };
         if state.last.geometry.as_ref() != Some(&event) {
             state.last.geometry = Some(event.clone());
@@ -538,6 +541,7 @@ pub(crate) fn lifecycle(phase: gpui::AppLifecyclePhase) {
                 P::Foreground => Phase::Foreground,
                 P::Disconnected => Phase::Disconnected,
             },
+            utc: None,
         });
     });
 }
@@ -557,6 +561,8 @@ impl State {
             self.emit(Event::Focus {
                 field: owner,
                 takes_text,
+                client: None,
+                responder: None,
             });
         }
     }
@@ -641,6 +647,9 @@ impl State {
         self.emit(Event::Menu {
             name: name.into(),
             items,
+            ended: None,
+            id: None,
+            picked: None,
         });
     }
 
@@ -663,7 +672,12 @@ impl State {
         if known.is_none_or(|known| known == change) {
             return;
         }
-        self.emit(Event::Clipboard { change, text });
+        self.emit(Event::Clipboard {
+            change,
+            text,
+            own: None,
+            types: Vec::new(),
+        });
     }
 }
 

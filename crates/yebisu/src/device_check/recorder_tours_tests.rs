@@ -334,6 +334,8 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         rig.events();
         rig.ui(|this, _, _| {
             this.edit_menu.presenter = Box::new(EditMenu);
+            // On Linux too, Command-Option-Left moves and Command-D splits.
+            this.terminal.ipad_keys = true;
             // The bar keeps its latch while a software keyboard shows it.
             this.shell.fit.keyboard_placement = Placement::Floating;
         });
@@ -399,6 +401,8 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         rig.down("cmd-0", false);
         rig.settle();
         rig.down("cmd-alt-left", false);
+        // No pane takes input, and the bar no latch, before the host's answer.
+        rig.answered();
         for _ in 0..2 {
             rig.down("cmd-shift-p", false);
             rig.up("p");
@@ -433,6 +437,7 @@ fn the_taps_around_keys_and_menus_are_missed(cx: &mut TestAppContext) {
         rig.commit("c");
         band(&mut rig, Action::Command);
         rig.commit("d");
+        rig.answered();
         // The Herdr prefix, from a key, from text and under the latch.
         rig.ui(|this, _, _| this.actions.herdr_prefix = true);
         rig.down("ctrl-b", false);

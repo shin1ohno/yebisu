@@ -7,6 +7,8 @@
 //! reaches the terminal (`view_tests.rs` proves each).
 #[path = "view_place.rs"]
 mod place;
+#[path = "view_qa.rs"]
+mod qa;
 
 use super::{
     runner::{Drawn, Press},
@@ -31,6 +33,8 @@ use gpui::{
 };
 pub(crate) use place::Edge;
 use place::{Placed, Span, place};
+#[cfg(test)]
+pub(super) use qa::rows;
 
 /// The card's width, or the window's less a margin on each side.
 const WIDTH: f32 = 560.;
@@ -132,6 +136,7 @@ pub(crate) fn over(
     cx: &mut Context<Smoke>,
 ) -> AnyElement {
     let Some(card) = app.device_check.card.clone() else {
+        qa::gone();
         return screen;
     };
     let warning = app.device_check.warning();
@@ -278,14 +283,20 @@ fn card_layer(
     };
     layer
         .child(front_layer(content, app.front_layers.clone()))
-        .child(no_touch_of_the_app())
+        .child(no_touch_of_the_app(qa::shown(app, Some(placed))))
         .into_any_element()
 }
 
-/// Tells the recorder where the card is: what touches it is not the app's.
-fn no_touch_of_the_app() -> impl IntoElement {
+/// Tells the recorder where the card is: what touches it is not the app's. A
+/// UI test hears of it too (`view_qa.rs`).
+fn no_touch_of_the_app(shown: Option<qa::Shown>) -> impl IntoElement {
     canvas(
-        |bounds, _, _| super::recorder::card(bounds),
+        |bounds, _, _| {
+            super::recorder::card(bounds);
+            if let Some(shown) = shown {
+                shown.at(bounds);
+            }
+        },
         |_, (), _, _| {},
     )
     .absolute()
@@ -446,7 +457,7 @@ fn sheet(app: &Smoke, page: AnyElement, warning: Option<String>, window: &Window
         .flex()
         .items_center()
         .justify_center()
-        .child(no_touch_of_the_app())
+        .child(no_touch_of_the_app(qa::shown(app, None)))
         .child(
             panel("device-check-sheet")
                 .w(px(width))
@@ -469,6 +480,7 @@ fn start_page(start: &Start, cx: &mut Context<Smoke>) -> AnyElement {
     const BEGIN: &str = "実機確認を始める";
     const GO_ON: &str = "続きから";
     const NORMAL: &str = "普通に使う";
+    const BORROWS: &str = "確認中は練習用のホストだけを使い、その中で起きたことを記録します。保存済みのホストと設定は、終わると元に戻ります。";
     // The unfinished session is what the owner most likely came for.
     let resumes = start.unfinished.is_some();
     let look = |primary: bool| match (start.ready, primary) {
@@ -499,9 +511,12 @@ fn start_page(start: &Start, cx: &mut Context<Smoke>) -> AnyElement {
                 .on_click(pressed(&None, Press::Normal, cx))
                 .children(qa_ax::mark(ids::CHECK_NORMAL, NORMAL)),
         )
-        .child(muted(
-            "確認中は練習用のホストだけを使い、その中で起きたことを記録します。保存済みのホストと設定は、終わると元に戻ります。",
-        ))
+        // Nothing handles a touch on it, so a UI test touches it first.
+        .child(
+            muted(BORROWS)
+                .relative()
+                .children(qa_ax::mark(ids::CHECK_ABOUT, BORROWS)),
+        )
         .into_any_element()
 }
 
@@ -668,6 +683,10 @@ fn choice_mark(index: usize, label: String) -> Option<AnyElement> {
         3 => qa_ax::mark(ids::CHECK_CHOICE_4, label),
         4 => qa_ax::mark(ids::CHECK_CHOICE_5, label),
         5 => qa_ax::mark(ids::CHECK_CHOICE_6, label),
+        6 => qa_ax::mark(ids::CHECK_CHOICE_7, label),
+        7 => qa_ax::mark(ids::CHECK_CHOICE_8, label),
+        8 => qa_ax::mark(ids::CHECK_CHOICE_9, label),
+        9 => qa_ax::mark(ids::CHECK_CHOICE_10, label),
         _ => None,
     }
 }

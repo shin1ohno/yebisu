@@ -1,0 +1,8 @@
+{
+  "id": "first-ten-minutes",
+  "stages": [
+    "start",
+    "keys",
+    "ime"
+  ]
+}

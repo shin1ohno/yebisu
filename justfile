@@ -105,6 +105,10 @@ ios-search:
 ios-reopen:
     python3 scripts/guarded.py python3 scripts/ios/reopen-check.py
 
+# The guided device session under the Simulator's UIKit (docs/ci-simulator.md); no item of the device checks changes.
+ios-session:
+    python3 scripts/guarded.py python3 scripts/ios/session-check.py
+
 # Validate this branch against the release changelog rules.
 check-commits:
     python3 scripts/release/check-commit-messages.py range origin/main..HEAD

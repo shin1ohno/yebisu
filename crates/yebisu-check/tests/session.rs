@@ -55,6 +55,8 @@ fn got(text: &str) -> Event {
     Event::Received {
         at: at("h1/p1"),
         what: Received::Text(text.into()),
+        bytes: None,
+        link: None,
     }
 }
 
@@ -74,6 +76,8 @@ fn press(chord: &str) -> Event {
         chord: chord.into(),
         origin: Origin::Hardware,
         outcome: Outcome::InputMethod,
+        characters: None,
+        usage: None,
     }
 }
 
@@ -83,6 +87,9 @@ fn mark(text: &str) -> Event {
         text: text.into(),
         selected: None,
         accepted: true,
+        at: None,
+        client: None,
+        retired: false,
     }
 }
 
@@ -311,6 +318,9 @@ fn stray_input_next_to_a_check_that_reads_other_input_is_found() {
             text: "字".into(),
             composing: true,
             accepted: true,
+            client: None,
+            retired: false,
+            via: None,
         },
         200,
     );
@@ -323,6 +333,8 @@ fn stray_input_next_to_a_check_that_reads_other_input_is_found() {
                 chord: "enter".into(),
                 phase: KeyPhase::Down,
             },
+            bytes: None,
+            link: None,
         },
         300,
     );
@@ -330,6 +342,7 @@ fn stray_input_next_to_a_check_that_reads_other_input_is_found() {
         Event::Host {
             host: "h1".into(),
             did: "popup".into(),
+            spot: None,
         },
         400,
     );
@@ -346,6 +359,8 @@ fn a_release_nobody_asked_for_spoils_the_gesture() {
             chord: chord.into(),
             phase: KeyPhase::Up,
         },
+        bytes: None,
+        link: None,
     };
     let checks = [
         json!({"check": "receives", "stream": "a", "at": "h1/p1"}),
@@ -362,6 +377,9 @@ fn a_release_nobody_asked_for_spoils_the_gesture() {
                     text: "a".into(),
                     composing: false,
                     accepted: true,
+                    client: None,
+                    retired: false,
+                    via: None,
                 },
                 101,
             );
@@ -383,6 +401,8 @@ fn letters_that_come_as_keys_are_judged_like_text() {
             chord: chord.into(),
             phase: KeyPhase::Down,
         },
+        bytes: None,
+        link: None,
     };
     let confirmed = json!([{"check": "commits_arrive_once", "times": 1}]);
     let held = json!([{"check": "repeats_until_release", "chord": "Ctrl-G", "min": 1}]);
@@ -395,6 +415,9 @@ fn letters_that_come_as_keys_are_judged_like_text() {
             text: "a".into(),
             composing: true,
             accepted: true,
+            client: None,
+            retired: false,
+            via: None,
         },
         200,
     );
@@ -406,6 +429,8 @@ fn letters_that_come_as_keys_are_judged_like_text() {
         chord: "ctrl-g".into(),
         origin: Origin::Hardware,
         outcome: Outcome::Terminal,
+        characters: None,
+        usage: None,
     };
     session.push(hold(KeyPhase::Down), 1000);
     session.push(key("ctrl-g"), 1005);
@@ -417,6 +442,8 @@ fn letters_that_come_as_keys_are_judged_like_text() {
                 chord: "ctrl-g".into(),
                 phase: KeyPhase::Repeat,
             },
+            bytes: None,
+            link: None,
         },
         1505,
     );
@@ -430,6 +457,8 @@ fn letters_that_come_as_keys_are_judged_like_text() {
                 chord: "g".into(),
                 phase: KeyPhase::Up,
             },
+            bytes: None,
+            link: None,
         },
         1605,
     );
@@ -583,11 +612,14 @@ fn lost_events_leave_a_gesture_open_and_its_state_unknown() {
         columns: 80,
         rows,
         terminal: support::AREA,
+        cell: None,
+        screen: None,
     };
     let floating = || Event::Keyboard {
         placement: yebisu_check::event::Placement::Floating,
         frame: Default::default(),
         hardware: false,
+        language: None,
     };
     let mut session = Session::new(catalog, 0);
     session.push(window(40), 1);

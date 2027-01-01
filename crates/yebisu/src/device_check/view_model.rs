@@ -8,7 +8,7 @@ use super::{
 use std::collections::BTreeSet;
 use yebisu_check::{
     catalog::{self, Catalog, Gesture, Need, Source},
-    checks::{Check, Verdict},
+    checks::Verdict,
     result::{ItemResult, Status, items},
     session::{ClaimProgress, Saved, Standing},
 };
@@ -307,14 +307,14 @@ fn claim_line(
     let asked: Vec<&Question> = questions
         .iter()
         .filter(|question| {
-            claim.checks.iter().any(
-                |check| matches!(check, Check::Answer { question: id, .. } if *id == question.id),
-            )
+            let mut checks = claim.every_check();
+            checks.any(|check| check.question().is_some_and(|(id, _)| id == question.id))
         })
         .collect();
     let state = match progress.verdict {
         _ if !judged => State::Waiting,
-        Verdict::Pending => State::Waiting,
+        // Why it cannot be decided may name what would be the right answer.
+        Verdict::Pending | Verdict::Undecided { .. } => State::Waiting,
         Verdict::Pass => State::Seen,
         // The owner's own words say more than the choice's id.
         Verdict::Fail { why, .. } if progress.source == Source::Eye => {

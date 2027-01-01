@@ -10,6 +10,7 @@
 
 pub mod catalog;
 pub mod checks;
+mod claim;
 mod error;
 pub mod event;
 pub mod result;

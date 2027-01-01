@@ -385,7 +385,9 @@ fn a_native_field_takes_text_only_once_it_opened(cx: &mut TestAppContext) {
         rig.frame();
         let events = rig.events().into_iter().rev();
         let mut last = events.filter_map(|event| match event {
-            Event::Focus { field, takes_text } => Some((field, takes_text)),
+            Event::Focus {
+                field, takes_text, ..
+            } => Some((field, takes_text)),
             _ => None,
         });
         last.next()
@@ -409,7 +411,7 @@ fn the_pasteboard_of_another_app_is_noticed_later(cx: &mut TestAppContext) {
         assert!(Instant::now() < deadline, "the copy was not noticed");
         rig.frame();
         let mut events = rig.events().into_iter();
-        if let Some(Event::Clipboard { change, text }) =
+        if let Some(Event::Clipboard { change, text, .. }) =
             events.find(|event| matches!(event, Event::Clipboard { .. }))
         {
             break (change, text);

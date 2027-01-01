@@ -24,8 +24,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 use yebisu_check::{
+    catalog::Catalog,
     event::{Event, Stamped},
-    result::{Build, ClaimResult, items},
+    result::{Build, ClaimResult, items_so_far},
     session::Saved,
 };
 
@@ -226,7 +227,7 @@ impl Store {
 pub(super) fn results(
     build: &Build,
     session: &str,
-    catalog: &str,
+    catalog: &Catalog,
     finished: bool,
     at: At,
     claims: &[ClaimResult],
@@ -234,13 +235,13 @@ pub(super) fn results(
     json!({
         "build": build,
         "session": session,
-        "catalog": catalog,
+        "catalog": catalog.id,
         "finished": finished,
         "hands": at.hands,
         "left": at.left,
         "failed": at.failed,
         "claims": claims,
-        "items": items(claims),
+        "items": items_so_far(catalog, claims),
     })
 }
 

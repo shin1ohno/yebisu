@@ -200,6 +200,8 @@ impl State {
                 chord: key.chord,
                 origin: key.origin,
                 outcome,
+                characters: None,
+                usage: None,
             });
         }
         self.release_waiting();
@@ -477,6 +479,8 @@ pub(crate) fn menu_command(name: &str) {
             chord: "menu".into(),
             origin: Origin::Menu,
             outcome: Outcome::Command(name.into()),
+            characters: None,
+            usage: None,
         });
     });
 }
@@ -564,6 +568,8 @@ pub(crate) fn queued(refused: Option<&str>) {
                         chord: chord(&keystroke),
                         origin: Origin::KeyBar,
                         outcome,
+                        characters: None,
+                        usage: None,
                     });
                 }
             }

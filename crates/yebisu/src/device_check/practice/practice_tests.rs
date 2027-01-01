@@ -81,7 +81,7 @@ impl Rig {
 
 pub(super) fn inputs(events: &[Event]) -> Vec<(String, Received)> {
     let received = events.iter().filter_map(|event| match event {
-        Event::Received { at, what } => Some((at.to_string(), what.clone())),
+        Event::Received { at, what, .. } => Some((at.to_string(), what.clone())),
         _ => None,
     });
     received.collect()
@@ -93,6 +93,7 @@ pub(super) fn requests<'a>(events: &'a [Event], from: &str) -> Vec<(&'a str, &'a
             host,
             method,
             target,
+            ..
         } if host == from => Some((method.as_str(), target.as_deref().unwrap_or_default())),
         _ => None,
     });
@@ -101,7 +102,7 @@ pub(super) fn requests<'a>(events: &'a [Event], from: &str) -> Vec<(&'a str, &'a
 
 pub(super) fn hosts_acts<'a>(events: &'a [Event], from: &str) -> Vec<&'a str> {
     let acts = events.iter().filter_map(|event| match event {
-        Event::Host { host, did } if host == from => Some(did.as_str()),
+        Event::Host { host, did, .. } if host == from => Some(did.as_str()),
         _ => None,
     });
     acts.collect()
