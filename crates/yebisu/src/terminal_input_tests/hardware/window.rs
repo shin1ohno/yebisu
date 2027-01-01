@@ -58,7 +58,9 @@ pub(super) fn herdr2(
     let (backend, receipts) =
         crate::core_mock::recorded(report_all).unwrap_or_else(|e| panic!("Herdr 2 peer: {e}"));
     view.update(cx, |this, cx| {
-        this.select_host("private-core");
+        // A name of its own: what other tests closed on a host of theirs could
+        // be reopened here, as the whole app keeps it (`core/closed.rs`).
+        this.select_host("hardware-keys");
         this.connect_core_using(cx, move |_| Ok(backend));
     });
     wire::wait_frame(&view, cx, |this| {

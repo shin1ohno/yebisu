@@ -76,6 +76,9 @@ fn a_file_without_an_end_is_not_read() {
     let host = Host::new("endless");
     for file in ["/proc/version", "/proc/self/status", "/proc/kmsg"] {
         let path = HostPath::resolve(file, None).unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!(reads(&host, &path), Ok(Vec::new()), "{file}");
+        let read = reads(&host, &path);
+        // Only root may open the kernel's log.
+        let denied = file == "/proc/kmsg" && read == Err(Error::Denied);
+        assert!(denied || read == Ok(Vec::new()), "{file}: {read:?}");
     }
 }
