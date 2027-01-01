@@ -1,6 +1,6 @@
 //! How the history moves under a finger.
 use super::{LOST_MS, Scrolling, Seen, Verdict};
-use crate::event::{By, Event, TouchPhase};
+use crate::event::{By, Event, Rect, TouchPhase};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The last step of a pan may come this long after the lift.
@@ -38,6 +38,8 @@ struct Contact {
     /// The place before the lift, for the speed.
     swing: (u64, f32),
     lifted: Option<(u64, f32)>,
+    /// It began outside the terminal.
+    beside: bool,
 }
 
 impl Contact {
@@ -55,14 +57,19 @@ impl Contact {
     }
 }
 
+/// The contacts with the terminal. One that began beside it, on the sidebar for
+/// example, scrolls something else.
 fn contacts(seen: &Seen<'_>) -> Vec<Contact> {
     let mut all: Vec<Contact> = Vec::new();
+    let mut ground = seen.before.iter().rev().find_map(|e| terminal(&e.event));
     for event in seen.events.iter().filter(|e| !e.event.is_off_the_app()) {
-        let Event::Touch { phase, y, .. } = &event.event else {
+        ground = terminal(&event.event).or(ground);
+        let Event::Touch { phase, x, y, .. } = &event.event else {
             continue;
         };
         if *phase == TouchPhase::Began {
             all.push(Contact {
+                beside: ground.is_some_and(|ground| !ground.contains(*x, *y)),
                 began: event.ms,
                 seq: event.seq,
                 from: *y,
@@ -95,7 +102,16 @@ fn contacts(seen: &Seen<'_>) -> Vec<Contact> {
             }
         }
     }
+    all.retain(|contact| !contact.beside);
     all
+}
+
+/// Where the terminal is, when the event says so.
+fn terminal(event: &Event) -> Option<Rect> {
+    match event {
+        Event::Geometry { terminal, .. } => Some(*terminal).filter(|ground| !ground.is_empty()),
+        _ => None,
+    }
 }
 
 /// A step of the history: when, how many rows towards older ones, which event.

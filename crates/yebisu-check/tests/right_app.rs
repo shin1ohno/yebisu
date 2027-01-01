@@ -507,6 +507,31 @@ fn a_finger_that_goes_on_at_the_end_of_the_history_scrolls_nothing() {
     run(&[table]);
 }
 
+/// A finger on the sidebar scrolls the sidebar.
+#[test]
+fn a_finger_beside_the_terminal_scrolls_something_else() {
+    let pan = |tape: Tape, x: f32, rows: f64| {
+        let tape = tape.touch(Pointer::Finger, Began, x, 300.0).wait(900);
+        let tape = tape.touch(Pointer::Finger, Moved, x, 500.0);
+        scrolled(tape, By::Host, rows)
+            .wait(300)
+            .touch(Pointer::Finger, Ended, x, 500.0)
+            .wait(2000)
+    };
+    run(&[table(
+        json!({"check":"scrolls","how":"follows"}),
+        vec![
+            ("the sidebar", Pending, pan(window(), 20.0, 0.0)),
+            (
+                "the terminal too",
+                Pass,
+                pan(pan(window(), 20.0, 0.0), 250.0, 10.0),
+            ),
+            ("the terminal", Fail, pan(window(), 250.0, 0.0)),
+        ],
+    )]);
+}
+
 /// Herdr 1 is told to scroll, Herdr 2 is told nothing: one gesture may show both.
 #[test]
 fn each_herdr_scrolls_in_its_own_way() {

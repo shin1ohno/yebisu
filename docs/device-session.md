@@ -89,9 +89,9 @@ Groups of `screen` facts: `layout.*` (from the frame that is painted: `spaces`,
 `space`, `tabs`, `tab`, `panes` with id and rectangle, `pane`, `zoomed`,
 `single`, `popup`, `input`), `palette.*`, `find.*`, `search.*`, `rename.*` and
 `form.FIELD.*` (each `open`, `query`, `marked`, `selection`, `rows`, `selected`,
-`reason`, `closed_by`; Find also `match` and `matches`), `sidebar.filter`, `mode.*` (`options.KEY`, `select_mode`, `input_paused`,
-`report_keys`, `settings.section`, `settings.scroll`, `native_menus`,
-`attached`, `heard.HOST`).
+`reason`, `closed_by`; Find also `match` and `matches`), `sidebar.filter`,
+`mode.*` (`options.KEY`, `select_mode`, `input_paused`, `report_keys`,
+`settings.section`, `settings.scroll`, `native_menus`, `attached`, `heard.HOST`).
 
 Rows and columns count from 0 on the whole painted grid, not inside a pane. A
 practice host that prints a text to be selected records `block` with the cell it
@@ -135,9 +135,10 @@ Silence is a failure. A claim names an act of the hand, by `only_if` or by
 `settle_ms` (4 s; the first real session has to confirm it), a check that still
 waits for yebisu fails: "wanted ..., nothing came". An effect that comes later
 does not take that back. The time yebisu is not on the screen does not count, and
-`nothing_happened` ends the wait at once. A host that holds its answer back for
-longer than `settle_ms` needs a longer one, or the catalog is refused. Nothing fails while the hand is not
-through: when a check of the claim waits for the hand, silence says nothing. So
+`nothing_happened` ends the wait at once. A gesture whose host holds an answer
+back for longer needs a longer `settle_ms`, or the catalog is refused. Nothing
+fails while the hand is not through: when a check of the claim waits for the
+hand, silence says nothing. So
 
 - put an early act into `only_if` and the hand's last one (the Return that
   confirms) among `checks`. With the last act in `only_if` the claim could not
