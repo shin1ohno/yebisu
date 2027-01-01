@@ -645,8 +645,11 @@ fn what_a_broken_link_still_brings_is_recorded_and_not_done() {
     let _turn = turn();
     let tape = Tape::start();
     let mut daemon = Herdr1::new("h1");
-    let (_app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
-    assert!(daemon.dialed(Link::new(1, end)));
+    let (mut app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
+    // The app reads on until the link ends; macOS has no room for a frame.
+    let _reader = std::thread::spawn(move || io::copy(&mut app, &mut io::sink()));
+    let link = Link::new(1, end).unwrap_or_else(|e| panic!("{e}"));
+    assert!(daemon.dialed(link));
     let hello = json!({"generation": ENDPOINT_PROTOCOL_GENERATION,
         "cell_width_px": 8, "cell_height_px": 16,
         "surface_size": {"cols": 80, "rows": 24}, "pixel_mouse": false,
