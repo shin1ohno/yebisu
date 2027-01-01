@@ -260,8 +260,8 @@
  {
   "id": "m09-key-leaves-the-old-picture",
   "file": "crates/yebisu/src/terminal_controls.rs",
-  "old": "            window.notify_text_input_changed(&self.terminal_focus);\n            cx.notify();\n        }\n    }\n    /// Whether this key went down",
-  "new": "            window.notify_text_input_changed(&self.terminal_focus);\n        }\n    }\n    /// Whether this key went down",
+  "old": "            window.notify_text_input_changed(&self.terminal_focus);\n            cx.notify();\n        }\n    }\n    /// Command-Shift-P, Command-/ and Command-B while no",
+  "new": "            window.notify_text_input_changed(&self.terminal_focus);\n        }\n    }\n    /// Command-Shift-P, Command-/ and Command-B while no",
   "tests": [
    "discard_recovery_tests::sh1_156_selection_new_press_resumes_without_discarded_commit"
   ],
