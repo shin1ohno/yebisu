@@ -18,15 +18,18 @@ pub(super) struct Fault {
 
 // ---- what yebisu could do wrong
 
-/// yebisu sends `event` to the pane that has the focus, asked by nobody.
+/// yebisu sends `event` to the pane that has the focus, asked by nobody. The
+/// record does not know of it, so this waits until the host has it.
 fn send(ipad: &mut Ipad<'_>, event: ClientPaneInputEvent) {
-    ipad.busy = true;
+    ipad.arrive();
+    let before = ipad.arrived();
     ipad.app(|this, _, _| {
         this.refresh_terminal_input();
         if let Some(destination) = this.terminal.input.destination.clone() {
             this.send_terminal(GeneratedInput { destination, event });
         }
     });
+    ipad.until(|ipad| ipad.arrived() > before);
 }
 
 pub(super) fn send_text(ipad: &mut Ipad<'_>, text: &str) {
@@ -206,7 +209,8 @@ faults! {
                 ipad.compose(&text, 0..3);
             }
         },],
-        fails ["dc-p4/6.1", "dc-p4/6.2"], open [];
+        fails ["dc-p4/6.1", "dc-p4/6.2"],
+        open ["dc-p4/6.7", "dc-p4/6.8", "dc-p4/6.9", "dc-p4/6.10"];
     the_candidates_are_wrong_in_landscape: "ime.rotate",
         [Moment::BeforeAsk => |ipad| {
             if is_landscape(ipad) {

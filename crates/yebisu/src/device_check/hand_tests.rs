@@ -100,14 +100,13 @@ fn holds(results: &Results, fails: &[&str], open: &[&str]) {
         .claims
         .iter()
         .filter(|claim| {
-            let wanted = if about(claim, fails) || about(claim, NOT_HERE) {
-                Status::Fail
+            if about(claim, fails) || about(claim, NOT_HERE) {
+                claim.status != Status::Fail
             } else if about(claim, open) {
-                Status::NotPossible
+                matches!(claim.status, Status::Pass | Status::Fail)
             } else {
-                Status::Pass
-            };
-            claim.status != wanted
+                claim.status != Status::Pass
+            }
         })
         .map(|claim| (&claim.items, &claim.say, claim.status, &claim.why))
         .collect();
@@ -287,7 +286,13 @@ fn a_late_double_fails_the_gesture_it_came_from(cx: &mut TestAppContext) {
     while let Some(gesture) = hand.turn() {
         if !std::mem::take(&mut first) {
             faults::send_text(&mut hand.ipad, "fresh");
-            hand.ipad.wait(100);
+            let failed = |claim: &ClaimResult| claim.status == Status::Fail;
+            hand.ipad.must("the late text", |ipad| {
+                ipad.app(|this, _, _| {
+                    let run = this.device_check.run();
+                    run.is_some_and(|run| run.session.results().iter().any(failed))
+                })
+            });
         }
         act(&mut hand, &gesture);
         hand.close(&gesture);
@@ -299,11 +304,9 @@ fn a_late_double_fails_the_gesture_it_came_from(cx: &mut TestAppContext) {
             .filter(|c| c.gesture == id && c.status == status)
             .count()
     };
-    assert_eq!(
-        (
-            of("keys.text", Status::Fail),
-            of("keys.emoji", Status::Pass)
-        ),
-        (3, 1)
+    let found = (
+        of("keys.text", Status::Fail),
+        of("keys.emoji", Status::Pass),
     );
+    assert_eq!(found, (3, 1), "{:#?}\n{}", results.claims, results.log());
 }

@@ -198,6 +198,11 @@ impl<'a> Ipad<'a> {
         }
     }
 
+    /// How much input of this gesture the practice hosts have.
+    pub(super) fn arrived(&mut self) -> usize {
+        traffic(&self.record()).arrived
+    }
+
     /// The running gesture's events so far.
     pub(super) fn record(&mut self) -> Vec<Stamped> {
         let saved = self.app(|this, _, _| {
