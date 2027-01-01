@@ -217,7 +217,8 @@ impl Smoke {
                         window.dismiss_virtual_keyboard();
                         cx.notify();
                     })),
-            );
+            )
+            .children(check_part!("menu:tab", none(), None));
         Some(
             deferred(anchored().position(menu.at).snap_to_window().child(list))
                 .with_priority(1)

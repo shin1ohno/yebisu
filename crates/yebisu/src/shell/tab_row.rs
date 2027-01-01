@@ -482,6 +482,11 @@ impl Smoke {
                         }),
                     ),
             )
+            .children(check_part!(
+                hosts_part("tab", &host, &id),
+                of(&host, label.clone()),
+                focused
+            ))
             .child(
                 div()
                     .id(("shell-tab-close", index))

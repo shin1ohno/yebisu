@@ -156,6 +156,8 @@ impl Smoke {
                 .child(Document::License.text())
                 .into_any_element(),
         };
+        #[cfg(any(test, feature = "device-check"))]
+        let content = crate::device_check::recorder::ends("settings.last", content);
         let body = div()
             .flex()
             .min_h_0()
@@ -271,7 +273,8 @@ impl Smoke {
                     .flex_col()
                     .child(header)
                     .children(notices)
-                    .child(body),
+                    .child(body)
+                    .children(check_part!("settings", own(self.settings_page.id()), None)),
             )
             .into_any_element()
     }
@@ -717,6 +720,8 @@ fn segments(label: &'static str) -> Stateful<Div> {
 }
 
 fn segment(id: String, label: &'static str, selected: bool, enabled: bool) -> Stateful<Div> {
+    #[cfg(any(test, feature = "device-check"))]
+    let key = id.clone();
     div()
         .id(SharedString::from(id.clone()))
         .debug_selector(move || id.clone())
@@ -738,6 +743,11 @@ fn segment(id: String, label: &'static str, selected: bool, enabled: bool) -> St
         .text_color(rgb(if selected { color::TEXT } else { color::MUTED }))
         .when(selected, |option| option.bg(rgb(color::RAISED)))
         .child(label)
+        .children(check_part!(
+            format!("setting:{}", key.trim_start_matches("settings-")),
+            own(label),
+            selected
+        ))
 }
 
 fn choice_row(

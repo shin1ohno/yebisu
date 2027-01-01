@@ -320,6 +320,7 @@ impl Smoke {
                         ))),
                 )
                 .children(self.too_small_zoom_reset(cx))
+                .children(check_part!("too_small", own(TOO_SMALL_TITLE), None))
                 .child(
                     canvas(
                         |_, _, _| (),

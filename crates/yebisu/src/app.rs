@@ -587,6 +587,9 @@ fn region(name: &'static str, content: AnyElement, view: Entity<Smoke>) -> impl 
 
 #[cfg(target_os = "ios")]
 pub(crate) fn run() {
+    // First of all: it changes the environment.
+    #[cfg(feature = "device-check")]
+    crate::device_check::recorder::trace::switch_on();
     #[cfg(not(target_abi = "sim"))]
     if let Err(error) = crate::history_device::start_requested(
         std::env::var_os("YEBISU_HISTORY_QA").as_deref(),

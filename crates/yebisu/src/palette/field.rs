@@ -192,7 +192,9 @@ impl Field {
         }
     }
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let read = cx.read_from_clipboard().and_then(|item| item.text());
+        check_tap!(@pasted_text("palette", read.as_deref()));
+        if let Some(text) = read {
             check_tap!(@typing(yebisu_check::event::Field::Palette, &text, &self.input));
             self.replace(None, &text, false, None, window, cx);
             check_tap!(@typed(&self.input));

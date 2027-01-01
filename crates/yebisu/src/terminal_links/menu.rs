@@ -123,6 +123,7 @@ impl Smoke {
         let token = card.token;
         let ready = card.ready_target().is_some();
         let target = card.shown_target().map(drawn);
+        let host = self.terminal.reconnect.target.as_str();
         let body = div()
             .id("url-card")
             .debug_selector(|| "url-card".into())
@@ -164,6 +165,11 @@ impl Smoke {
                     .child(
                         div()
                             .debug_selector(|| "url-card-target-text".into())
+                            .children(check_part!(
+                                "link_card.address",
+                                of(host, target.clone().unwrap_or_default()),
+                                None
+                            ))
                             .child(target.unwrap_or_default()),
                     ),
             )
@@ -174,6 +180,7 @@ impl Smoke {
                     .text_color(rgb(color::MUTED))
                     .truncate()
                     .child(format!("Link text: {}", drawn(label)))
+                    .children(check_part!("link_card.label", of(host, drawn(label)), None))
             }))
             .child(
                 div()
@@ -184,7 +191,8 @@ impl Smoke {
                     .child(card_button(CardButton::CopyPaste, token, true, cx))
                     .child(card_button(CardButton::Open, token, ready, cx)),
             )
-            .children(crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD, CARD_LABEL));
+            .children(crate::qa_ax::mark(crate::qa_ax::ids::URL_CARD, CARD_LABEL))
+            .children(check_part!("link_card", own(heading(&card)), None));
         let layer =
             crate::front_layer::front_layer(body.into_any_element(), self.front_layers.clone());
         Some(
@@ -249,12 +257,24 @@ fn card_button(kind: CardButton, token: u64, enabled: bool, cx: &mut Context<Smo
         }))
         .child(label)
         .when(enabled, |button| {
-            button.on_click(cx.listener(move |this, _, window, cx| match kind {
-                CardButton::Open => this.url_card_open(token, window, cx),
-                CardButton::CopyPaste => this.url_card_copy_paste(token, window, cx),
-                CardButton::Cancel => this.url_card_cancel(token, cx),
+            button.on_click(cx.listener(move |this, _, window, cx| {
+                check_tap!(@picked("link_card", label));
+                match kind {
+                    CardButton::Open => this.url_card_open(token, window, cx),
+                    CardButton::CopyPaste => this.url_card_copy_paste(token, window, cx),
+                    CardButton::Cancel => this.url_card_cancel(token, cx),
+                }
             }))
         })
         .children(mark)
+        .children(check_part!(
+            match kind {
+                CardButton::Open => "link_card.open",
+                CardButton::CopyPaste => "link_card.copy",
+                CardButton::Cancel => "link_card.cancel",
+            },
+            own(label),
+            enabled
+        ))
         .into_any_element()
 }

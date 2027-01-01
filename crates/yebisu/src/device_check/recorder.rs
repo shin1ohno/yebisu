@@ -30,39 +30,56 @@
 //! [`privacy::may_record`] decides for every event that carries text (rule 5).
 use super::tap;
 use std::cell::RefCell;
-use yebisu_check::event::{Event, Field};
+use yebisu_check::event::{Event, Field, Rect};
 
+#[path = "recorder_canvas.rs"]
+mod canvas;
 #[path = "recorder_core.rs"]
 pub(crate) mod core;
+#[path = "recorder_fields.rs"]
+mod fields;
 #[path = "recorder_keys.rs"]
 mod keys;
+#[path = "recorder_native.rs"]
+mod native;
+#[path = "recorder_parts.rs"]
+mod parts;
 #[path = "recorder_place.rs"]
 mod place;
 #[path = "recorder_privacy.rs"]
 mod privacy;
 #[path = "recorder_state.rs"]
 mod state;
+#[path = "recorder_system.rs"]
+mod system;
 #[path = "recorder_text.rs"]
 mod text;
+#[path = "recorder_trace.rs"]
+pub(crate) mod trace;
 #[path = "recorder_watch.rs"]
 mod watch;
 
+pub(crate) use canvas::{looks_for, surface};
+pub(crate) use fields::{closing, form, rename_closed, search_closed};
 #[cfg(test)]
 pub(crate) use keys::pretend;
 pub(crate) use keys::{
     band_key, command, commit_became_key, declined, edit_key, key_command, latched, menu_command,
     menu_refused, native_edit, prefix_key, queued, refused, released, sending, typed_key,
 };
+pub(crate) use parts::{caret, ends, paints, part, tinted, underlined, words};
 pub(crate) use place::{Drawn, asked, asked_line, painted};
 #[cfg(all(test, not(target_os = "ios")))]
 pub(crate) use state::snapshot;
 pub(crate) use state::{
-    accepts, diagnostic, edit_menu, edits, gate, geometry, lifecycle, menu_row, pulse, whose,
+    accepts, diagnostic, edit_menu, edit_menu_over, edits, gate, geometry, lifecycle, menu_row,
+    picked, pulse, whose,
 };
+pub(crate) use system::{notified, opened, pasted, pasted_text, put_on_the_pasteboard};
 pub(crate) use text::{
     because, copying, destination_change, discarded, dropped, marked, marking, typed, typing,
 };
-pub(crate) use watch::{card, frame_begins, watch};
+pub(crate) use watch::{card, frame_begins, ground, watch};
 
 /// What the recorder remembers between two taps. GPUI and its input callbacks
 /// run on one thread, so the state is that thread's; a new tape starts it anew.
@@ -87,15 +104,28 @@ struct State {
     waiting: Vec<Event>,
     keys: keys::Held,
     edit: Option<text::Edit>,
+    /// The text callback UIKit is in, as the SDK traced it.
+    callback: Option<trace::Callback>,
     /// Why the next discard happens.
     why: Option<&'static str>,
     /// yebisu put something on the pasteboard: the text, if it may be recorded.
     copying: Option<Option<String>>,
     ask: Option<place::Ask>,
+    /// The same for the caret, which GPUI asks for on every frame.
+    caret: Option<place::Ask>,
+    parts: parts::Picture,
+    canvas: canvas::Canvas,
+    native: native::Native,
+    fields: fields::Fields,
+    /// The pasteboard's count right after the session wrote to it.
+    put: Option<i64>,
+    /// The window, in its own points.
+    window: Option<Rect>,
     /// The window has a size the terminal was not painted in yet.
     resized: bool,
     last_place: Option<&'static str>,
     contact: watch::Contact,
+    ground: Option<watch::Ground>,
     /// Where the session's own card is on the screen.
     card: Option<gpui::Bounds<gpui::Pixels>>,
     last: state::Last,
@@ -115,12 +145,21 @@ impl State {
             waiting: Vec::new(),
             keys: keys::Held::default(),
             edit: None,
+            callback: None,
             why: None,
             copying: None,
             ask: None,
+            caret: None,
+            parts: parts::Picture::default(),
+            canvas: canvas::Canvas::default(),
+            native: native::Native::default(),
+            fields: fields::Fields::default(),
+            put: None,
+            window: None,
             resized: false,
             last_place: None,
             contact: watch::Contact::default(),
+            ground: None,
             card: None,
             last: state::Last::default(),
         }
@@ -183,6 +222,8 @@ pub(crate) fn afresh() {
     with(|state| {
         state.last = state::Last::default();
         state.last_place = None;
+        state.parts.afresh();
+        state.canvas_afresh();
     });
 }
 

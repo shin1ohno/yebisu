@@ -298,6 +298,17 @@ fn is_receipt(_: &str) -> bool {
     false
 }
 
+/// What herdr-uikit traces for the device session: who made a text callback,
+/// never its text. Nothing of it goes into the log.
+#[cfg(any(test, feature = "device-check"))]
+use crate::device_check::recorder::trace::{heard, hears};
+#[cfg(not(any(test, feature = "device-check")))]
+const fn hears(_: &Metadata<'_>) -> bool {
+    false
+}
+#[cfg(not(any(test, feature = "device-check")))]
+const fn heard(_: &tracing::Event<'_>) {}
+
 struct Capture {
     codes: SyncSender<&'static str>,
     /// Fixed before the subscriber is installed, so the callsite interest
@@ -315,7 +326,7 @@ impl Visit for Code {
 }
 impl Subscriber for Capture {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.is_event() && accepts(metadata.target(), self.receipts)
+        metadata.is_event() && (accepts(metadata.target(), self.receipts) || hears(metadata))
     }
     fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
         span::Id::from_u64(1)
@@ -324,6 +335,10 @@ impl Subscriber for Capture {
     fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
     fn event(&self, event: &tracing::Event<'_>) {
         if !self.enabled(event.metadata()) {
+            return;
+        }
+        if hears(event.metadata()) {
+            heard(event);
             return;
         }
         if is_receipt(event.metadata().target()) {
@@ -383,8 +398,9 @@ impl Writer {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs_f64();
+        let ms = process_ms();
         let mut line = serde_json::to_vec(&serde_json::json!({
-            "event": code, "time": time, "pid": std::process::id(), "ms": process_ms()
+            "event": code, "time": time, "pid": std::process::id(), "ms": ms
         }))?;
         line.push(b'\n');
         if self.bytes + line.len() as u64 > MAX_BYTES {
@@ -405,6 +421,11 @@ impl Writer {
         if let Some(file) = &mut self.file {
             file.write_all(&line)?;
             self.bytes += line.len() as u64;
+            check_tap!(yebisu_check::event::Event::Log {
+                code: code.into(),
+                time: time.to_string(),
+                at_ms: ms,
+            });
         }
         Ok(())
     }

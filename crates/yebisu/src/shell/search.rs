@@ -428,6 +428,7 @@ impl Smoke {
             }
             SearchEvent::Selected { id, revision } => self.open_search_row(revision, id, cx),
             SearchEvent::Dismissed(reason) => {
+                check_tap!(@search_closed(reason));
                 if reason == DismissReason::Escape {
                     self.clear_sidebar_filter();
                 }

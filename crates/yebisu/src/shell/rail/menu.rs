@@ -185,6 +185,7 @@ impl Smoke {
             .bg(rgb(color::RAISED))
             .shadow(vec![shadow::POPOVER.box_shadow()])
             .occlude()
+            .children(check_part!("menu:rail", none(), None))
             .child(
                 div()
                     .flex()

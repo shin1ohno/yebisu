@@ -1,0 +1,563 @@
+//! What the last frame painted of yebisu's own parts (`drawn`).
+//!
+//! Every part reports from the paint pass: an element by a mark inside it
+//! (`check_part!`), the terminal and the fields from where they paint. A frame
+//! is compared with the one before when it is whole ([`frame_done`]): only then
+//! is it known what lies over a part, and what is gone.
+use super::{State, place, state::WITHHELD, tap, with};
+use crate::{device_check::practice, terminal_painter::Tint};
+use gpui::{AnyElement, Bounds, Pixels, Point, Window, canvas, div, point, prelude::*, px, size};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+use yebisu_check::event::{Cells, Event, Field, Rect};
+
+/// A row of a list that scrolls is recorded this often while only its place
+/// changes, and once more when it rests. Every other part is recorded at once,
+/// because it is compared with the keyboard's frame of the same moment.
+const ROWS: Duration = Duration::from_millis(100);
+const MOVING: &[&str] = &["palette.row:", "row:", "setting:", "tab:"];
+/// A search for one letter colours thousands of cells.
+const MOST_CELLS: usize = 400;
+const LONGEST: usize = 400;
+
+/// Opaque panels: what they lie over cannot be seen. The veil behind a dialog
+/// is none of them, because it is dimmed and still readable. Nor is the
+/// session's own card, which the app knows nothing of.
+const PANELS: &[&str] = &[
+    // keep-sorted start
+    "edit_bar",
+    "find",
+    "forward_sheet",
+    "link_card",
+    "palette",
+    "settings",
+    "sidebar",
+    "status_detail",
+    "too_small",
+    // keep-sorted end
+];
+/// Panels of which there are several: `dialog:space_close`, `menu:tab`.
+const KINDS_OF_PANELS: &[&str] = &["dialog:", "menu:"];
+
+/// Whose a painted text is (rule 5 of docs/device-session.md).
+pub(crate) enum Words {
+    None,
+    /// yebisu's own words.
+    Own(String),
+    /// The name of a host, or what it sent, with its address.
+    Of(String, String),
+    /// All that one of yebisu's fields holds.
+    Typed(Field, String),
+}
+
+/// For the arguments of `check_part!`.
+pub(crate) mod words {
+    use super::{Field, Words};
+
+    pub(crate) const fn none() -> Words {
+        Words::None
+    }
+    pub(crate) fn own(text: impl Into<String>) -> Words {
+        Words::Own(text.into())
+    }
+    pub(crate) fn of(address: &str, text: impl Into<String>) -> Words {
+        Words::Of(address.to_owned(), text.into())
+    }
+    pub(crate) fn typed(field: Field, text: &str) -> Words {
+        Words::Typed(field, text.to_owned())
+    }
+    /// The name of a part that belongs to a host: `row:h1/s2`. A saved host has
+    /// no name here, so its parts are left out.
+    pub(crate) fn hosts_part(kind: &str, address: &str, rest: &str) -> String {
+        practice_part(kind, address, rest).unwrap_or_default()
+    }
+    fn practice_part(kind: &str, address: &str, rest: &str) -> Option<String> {
+        let host = super::practice::name(address)?;
+        // Herdr 2's rows are `default\0<id>`.
+        let rest = rest.rsplit('\0').next().unwrap_or(rest);
+        Some(if rest.is_empty() {
+            format!("{kind}:{host}")
+        } else {
+            format!("{kind}:{host}/{rest}")
+        })
+    }
+}
+
+/// A part's name, and the field it belongs to when several have one.
+type Key = (String, Option<Field>);
+
+#[derive(Clone, Debug, PartialEq)]
+struct Part {
+    text: Option<String>,
+    on: Option<bool>,
+    rect: Rect,
+    whole: bool,
+    covered: bool,
+    cells: Vec<Cells>,
+}
+
+impl Part {
+    fn event(&self, (part, field): &Key) -> Event {
+        Event::Drawn {
+            part: part.clone(),
+            field: *field,
+            text: self.text.clone(),
+            on: self.on,
+            rect: Some(self.rect),
+            whole: self.whole,
+            covered: self.covered,
+            cells: self.cells.clone(),
+        }
+    }
+
+    /// Whether only its place differs from `old`.
+    fn moved(&self, old: &Self) -> bool {
+        self.rect != old.rect && {
+            let here = Self {
+                rect: old.rect,
+                ..self.clone()
+            };
+            here == *old
+        }
+    }
+}
+
+/// Cells the painter coloured.
+struct Fill {
+    part: &'static str,
+    cells: Cells,
+    place: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+}
+
+#[derive(Default)]
+pub(super) struct Picture {
+    /// The parts of the frame that is being painted, in that order.
+    painting: Vec<(Key, Part)>,
+    fills: Vec<Fill>,
+    /// The last whole frame.
+    now: Vec<(Key, Part)>,
+    /// UIKit's own views, which change without a frame and lie over it.
+    native: Vec<(Key, Part)>,
+    /// What the record says, and since when.
+    shown: BTreeMap<Key, (Part, Instant)>,
+}
+
+impl Picture {
+    pub(super) fn begin(&mut self) {
+        self.painting.clear();
+        self.fills.clear();
+    }
+
+    /// Forgets what is in the record, so that everything is recorded again.
+    pub(super) fn afresh(&mut self) {
+        self.shown.clear();
+    }
+
+    /// The names of the parts that can be seen.
+    #[cfg(any(test, target_os = "ios"))]
+    pub(super) fn visible(&self) -> Vec<String> {
+        let seen = self
+            .now
+            .iter()
+            .chain(&self.native)
+            .filter(|(_, part)| !part.covered && !part.rect.is_empty());
+        seen.map(|((name, _), _)| name.clone()).collect()
+    }
+}
+
+/// The panel a part is or lies on, which does not cover it.
+fn owner<'a>((name, field): &'a Key) -> &'a str {
+    if KINDS_OF_PANELS.iter().any(|kind| name.starts_with(kind)) {
+        return name.split('.').next().unwrap_or(name);
+    }
+    match field {
+        Some(Field::Palette) => return "palette",
+        Some(Field::Find) => return "find",
+        Some(Field::Settings | Field::SettingsFile) => return "settings",
+        Some(Field::HostForm) => return "dialog:",
+        _ => {}
+    }
+    match name.split(['.', ':']).next() {
+        Some("row") => "sidebar",
+        Some("setting") => "settings",
+        Some(first) => first,
+        None => name,
+    }
+}
+
+fn is_panel(name: &str) -> bool {
+    PANELS.contains(&name)
+        || (KINDS_OF_PANELS.iter().any(|kind| name.starts_with(kind)) && !name.contains('.'))
+}
+
+/// The middle of `rect`, or the nearest place of it that the session's card,
+/// which the owner can move, leaves free.
+fn sample(rect: &Rect, card: Option<&Rect>) -> Option<(f32, f32)> {
+    const AT: [f32; 3] = [0.5, 0.1, 0.9];
+    let places = AT.iter().flat_map(|y| AT.iter().map(move |x| (x, y)));
+    places
+        .map(|(x, y)| (rect.x + rect.w * x, rect.y + rect.h * y))
+        .find(|(x, y)| card.is_none_or(|card| !card.contains(*x, *y)))
+}
+
+/// Hundredths of a point; finer differences are noise of the layout.
+fn rounded(rect: Rect) -> Rect {
+    let round = |v: f32| (v * 100.0).round() / 100.0;
+    Rect {
+        x: round(rect.x),
+        y: round(rect.y),
+        w: round(rect.w),
+        h: round(rect.h),
+    }
+}
+
+/// Whether `place` lies inside `clip`, half a point of rounding allowed.
+fn inside(clip: &Bounds<Pixels>, place: &Bounds<Pixels>) -> bool {
+    let half = px(0.5);
+    place.left() >= clip.left() - half
+        && place.right() <= clip.right() + half
+        && place.top() >= clip.top() - half
+        && place.bottom() <= clip.bottom() + half
+}
+
+impl State {
+    pub(super) fn words(&self, words: Words) -> Option<String> {
+        let (text, may) = match words {
+            Words::None => return None,
+            Words::Own(text) => {
+                let may = !self.names_saved(&text);
+                (text, may)
+            }
+            Words::Of(address, text) => {
+                let may = practice::name(&address).is_some() && !self.names_saved(&text);
+                (text, may)
+            }
+            Words::Typed(field, text) => {
+                let may = self.may(field, &text);
+                (text, may)
+            }
+        };
+        Some(if may {
+            text.chars().take(LONGEST).collect()
+        } else {
+            WITHHELD.to_owned()
+        })
+    }
+
+    fn add(
+        &mut self,
+        key: Key,
+        text: Option<String>,
+        on: Option<bool>,
+        place: Bounds<Pixels>,
+        clip: &Bounds<Pixels>,
+    ) {
+        if key.0.is_empty() {
+            return; // A part of a saved host.
+        }
+        let part = Part {
+            text,
+            on,
+            rect: rounded(place::rect(place.intersect(clip), self.scale)),
+            whole: inside(clip, &place),
+            covered: false,
+            cells: Vec::new(),
+        };
+        self.parts.painting.push((key, part));
+    }
+
+    /// The coloured cells of the frame, one part for each colour.
+    fn gather_fills(&mut self) {
+        let mut fills = std::mem::take(&mut self.parts.fills);
+        fills.sort_by_key(|fill| (fill.part, fill.cells.0, fill.cells.1));
+        for fills in fills.chunk_by(|a, b| a.part == b.part) {
+            let mut cells: Vec<Cells> = Vec::new();
+            for Fill { cells: fill, .. } in fills {
+                match cells.last_mut() {
+                    Some(last) if last.0 == fill.0 && fill.1 <= last.2.saturating_add(1) => {
+                        last.2 = last.2.max(fill.2);
+                    }
+                    _ => cells.push(*fill),
+                }
+            }
+            cells.truncate(MOST_CELLS);
+            let whole = fills.iter().all(|fill| inside(&fill.clip, &fill.place));
+            let seen = fills.iter().map(|fill| fill.place.intersect(&fill.clip));
+            let Some(place) = seen.reduce(|all, one| all.union(&one)) else {
+                continue;
+            };
+            let part = Part {
+                text: None,
+                on: None,
+                rect: rounded(place::rect(place, self.scale)),
+                whole,
+                covered: false,
+                cells,
+            };
+            // The terminal is painted before everything that lies over it.
+            self.parts
+                .painting
+                .insert(0, ((fills[0].part.to_owned(), None), part));
+        }
+    }
+
+    /// Says of each part whether a panel painted after it lies over it.
+    fn cover(&mut self) {
+        let card = self.card.map(|card| place::rect(card, self.scale));
+        let parts = &mut self.parts.painting;
+        let panels: Vec<(usize, String, Rect)> = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, ((name, _), part))| is_panel(name) && !part.rect.is_empty())
+            .map(|(at, ((name, _), part))| (at, name.clone(), part.rect))
+            .collect();
+        for (at, (key, part)) in parts.iter_mut().enumerate() {
+            let Some((x, y)) = sample(&part.rect, card.as_ref()) else {
+                continue;
+            };
+            let own = owner(key);
+            part.covered = panels.iter().any(|(later, panel, rect)| {
+                // The text of a form lies on its dialog, whatever its name.
+                let its = panel == own || (own == "dialog:" && panel.starts_with(own));
+                *later > at && !its && rect.contains(x, y)
+            });
+        }
+    }
+
+    fn frame_done(&mut self, now: Instant) {
+        self.gather_fills();
+        self.cover();
+        self.parts.now = std::mem::take(&mut self.parts.painting);
+        self.settle_parts(now);
+    }
+
+    /// Records what differs from the record. Called again between two frames,
+    /// for the last place of a row that moved.
+    pub(super) fn settle_parts(&mut self, now: Instant) {
+        let mut shown = std::mem::take(&mut self.parts.shown);
+        let parts = std::mem::take(&mut self.parts.now);
+        let native = std::mem::take(&mut self.parts.native);
+        // The band yebisu draws itself has the names of UIKit's row.
+        let all = || {
+            let own = |key: &Key| parts.iter().any(|(there, _)| there == key);
+            parts
+                .iter()
+                .chain(native.iter().filter(move |(key, _)| !own(key)))
+        };
+        let gone: Vec<Key> = shown
+            .keys()
+            .filter(|key| !all().any(|(there, _)| there == *key))
+            .cloned()
+            .collect();
+        for key in gone {
+            shown.remove(&key);
+            let (part, field) = key;
+            self.emit(Event::Drawn {
+                part,
+                field,
+                text: None,
+                on: None,
+                rect: None,
+                whole: true,
+                covered: false,
+                cells: Vec::new(),
+            });
+        }
+        for (key, part) in all() {
+            if let Some((old, since)) = shown.get(key) {
+                let waits = MOVING.iter().any(|kind| key.0.starts_with(kind))
+                    && part.moved(old)
+                    && now.duration_since(*since) < ROWS;
+                if old == part || waits {
+                    continue;
+                }
+            }
+            shown.insert(key.clone(), (part.clone(), now));
+            self.emit(part.event(key));
+        }
+        self.parts.shown = shown;
+        self.parts.now = parts;
+        self.parts.native = native;
+    }
+
+    /// Where UIKit has its own views now, in window points.
+    pub(super) fn native_parts(&mut self, found: Vec<(String, Words, Option<bool>, Rect)>) {
+        let window = self.window;
+        let parts = found.into_iter().map(|(name, words, on, rect)| {
+            let part = Part {
+                text: self.words(words),
+                on,
+                rect: rounded(rect),
+                whole: window.is_none_or(|window| window.holds(&rect, 0.5)),
+                covered: false,
+                cells: Vec::new(),
+            };
+            ((name, None), part)
+        });
+        self.parts.native = parts.collect();
+    }
+}
+
+/// Whether a part has to say where it is painted.
+pub(crate) fn paints() -> bool {
+    tap::running().is_some()
+}
+
+/// The mark of a part, a child that fills it and paints nothing. It goes last
+/// into its parent, so that a panel comes after what lies on it.
+pub(crate) fn part(
+    name: impl Into<String>,
+    text: Words,
+    on: impl Into<Option<bool>>,
+) -> AnyElement {
+    let (name, on) = (name.into(), on.into());
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let clip = window.content_mask().bounds;
+            with(|state| {
+                let text = state.words(text);
+                state.add((name, None), text, on, bounds, &clip);
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
+}
+
+/// `content` with a mark over its last line: whether the end of a list that
+/// scrolls can be seen. Without a tape it stays as it is.
+pub(crate) fn ends(name: &'static str, content: AnyElement) -> AnyElement {
+    /// As high as a line of text.
+    const LINE: f32 = 16.0;
+    if !paints() {
+        return content;
+    }
+    let mark = part(name, Words::None, None);
+    div()
+        .relative()
+        .child(content)
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .w_full()
+                .h(px(LINE))
+                .child(mark),
+        )
+        .into_any_element()
+}
+
+/// The composition of `field`: the marked part `text` of the glyphs it painted,
+/// which read `all`.
+pub(super) fn composition(
+    state: &mut State,
+    field: Field,
+    (text, all): (&str, &str),
+    place: Bounds<Pixels>,
+    clip: &Bounds<Pixels>,
+) {
+    let text = if state.may(field, all) {
+        text
+    } else {
+        WITHHELD
+    };
+    let key = ("composition".into(), Some(field));
+    state.add(key, Some(text.to_owned()), None, place, clip);
+}
+
+/// The caret of `field` is painted at `place`.
+pub(crate) fn caret(field: Field, place: Bounds<Pixels>, window: &Window) {
+    let clip = window.content_mask().bounds;
+    let place = Bounds::new(
+        place.origin,
+        size(place.size.width.max(px(1.0)), place.size.height),
+    );
+    with(|state| {
+        state.add(("caret".into(), Some(field)), None, None, place, &clip);
+    });
+}
+
+/// Where the cells `columns` of `row` are, on a grid at `origin`.
+fn cells_at(
+    row: u16,
+    columns: &std::ops::Range<u16>,
+    origin: Point<Pixels>,
+    (width, height): (f32, f32),
+) -> Bounds<Pixels> {
+    Bounds::new(
+        origin
+            + point(
+                px(f32::from(columns.start) * width),
+                px(f32::from(row) * height),
+            ),
+        size(
+            px(f32::from(columns.end.saturating_sub(columns.start)) * width),
+            px(height),
+        ),
+    )
+}
+
+fn fill(
+    part: &'static str,
+    row: u16,
+    columns: std::ops::Range<u16>,
+    origin: Point<Pixels>,
+    cell: (f32, f32),
+    window: &Window,
+) {
+    if columns.is_empty() {
+        return;
+    }
+    let clip = window.content_mask().bounds;
+    with(|state| {
+        state.parts.fills.push(Fill {
+            part,
+            cells: Cells(row, columns.start, columns.end - 1),
+            place: cells_at(row, &columns, origin, cell),
+            clip,
+        });
+    });
+}
+
+/// The painter filled these cells with a tint.
+pub(crate) fn tinted(
+    row: u16,
+    columns: std::ops::Range<u16>,
+    tint: Tint,
+    origin: Point<Pixels>,
+    cell: (f32, f32),
+    window: &Window,
+) {
+    let part = match tint {
+        Tint::Selection => "highlight",
+        Tint::CurrentMatch => "find.match",
+        Tint::Match => "find.matches",
+        Tint::CopyCursor => "copy_cursor",
+    };
+    fill(part, row, columns, origin, cell, window);
+}
+
+/// The painter underlined this cell of a link.
+pub(crate) fn underlined(
+    row: u16,
+    column: u16,
+    origin: Point<Pixels>,
+    cell: (f32, f32),
+    window: &Window,
+) {
+    let columns = column..column.saturating_add(1);
+    fill("underline", row, columns, origin, cell, window);
+}
+
+/// The whole frame is on the screen.
+pub(super) fn frame_done() {
+    with(|state| state.frame_done(tap::now()));
+}

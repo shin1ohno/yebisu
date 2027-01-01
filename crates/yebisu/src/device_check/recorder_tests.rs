@@ -99,7 +99,10 @@ fn on_clause() -> Check {
 fn candidates(events: &[Event]) -> Vec<&Event> {
     events
         .iter()
-        .filter(|event| matches!(event, Event::Candidate { .. }))
+        .filter(|event| {
+            let uikit = yebisu_check::event::Asker::Uikit;
+            matches!(event, Event::Candidate { asked_by, .. } if *asked_by == uikit)
+        })
         .collect()
 }
 

@@ -284,7 +284,9 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        match crate::handoff_clipboard::read(image_only, cx) {
+        let payload = crate::handoff_clipboard::read(image_only, cx);
+        check_tap!(@pasted(image_only, payload.as_ref().ok()));
+        match payload {
             Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {
                 // Acquisition is bounded on the UI thread; mode-aware encoding
                 // and wire publication run in the same FIFO worker as keys.

@@ -337,6 +337,7 @@ impl State {
                 continue;
             }
             changed = true;
+            check_tap!(@notified(result.is_ok()));
             match result {
                 Ok(()) => {
                     self.set_status("Notifications: OS accepted request; display not confirmed")

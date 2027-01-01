@@ -51,12 +51,13 @@ fn taps(file: &str) -> Vec<u32> {
         std::fs::read_to_string(source().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
     (1..)
         .zip(text.lines())
-        .filter(|(_, line)| line.contains("check_tap!(@"))
+        .filter(|(_, line)| line.contains("check_tap!(@") || line.contains("check_part!("))
         .map(|(number, _)| number)
         .collect()
 }
 
-/// Links are numbered in one row for the whole process.
+/// Links are numbered in one row for the whole process, and no two runs have the
+/// same time of day.
 fn steady(events: Vec<Event>) -> Vec<Event> {
     let mut first = None;
     events
@@ -71,6 +72,25 @@ fn steady(events: Vec<Event>) -> Vec<Event> {
                 host,
                 state,
                 generation: generation - *first.get_or_insert(generation),
+            },
+            Event::Frame {
+                host,
+                generation,
+                columns,
+                rows,
+                kept,
+                marks,
+            } => Event::Frame {
+                host,
+                generation: generation - *first.get_or_insert(generation),
+                columns,
+                rows,
+                kept,
+                marks,
+            },
+            Event::Lifecycle { phase, utc } => Event::Lifecycle {
+                phase,
+                utc: utc.map(|_| 0),
             },
             event => event,
         })

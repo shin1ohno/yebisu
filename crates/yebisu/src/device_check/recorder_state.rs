@@ -1,7 +1,7 @@
 //! Facts that last: recorded when they change, and once in full when a tape
 //! begins. [`snapshot`] compares the app with what was recorded last; what
 //! changes between two frames has a tap of its own where it changes.
-use super::{State, core, place, privacy, privacy::Whose, tap, with};
+use super::{State, core, native, place, privacy, privacy::Whose, system, tap, with};
 use crate::{
     app::Smoke,
     device_check::practice,
@@ -16,7 +16,7 @@ use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
-use yebisu_check::event::{Event, Field, LinkState, Placement, Rect};
+use yebisu_check::event::{Event, Field, LinkState, Placement, Rect, Size};
 
 /// The name a real host has in the record.
 pub(super) const SAVED_HOST: &str = "saved";
@@ -93,13 +93,23 @@ pub(super) struct Last {
     /// A frame was drawn since: `frame` says what is on the screen.
     drawn: bool,
     geometry: Option<Event>,
-    focus: Option<(Field, bool)>,
+    focus: Option<Event>,
+    /// The keyboard as yebisu places it, and as it was recorded with what UIKit
+    /// says of its language and its frame.
+    placed: Option<Event>,
     keyboard: Option<Event>,
     links: BTreeMap<String, (LinkState, u64)>,
     screen: BTreeMap<String, Value>,
+    /// The facts of the groups (`layout.*`, `find.*`, ...), which others write.
+    groups: BTreeMap<String, Value>,
     /// `None` before the first event, `Some(None)` without a selection.
     selection: Option<Option<(String, bool)>>,
     menus: BTreeMap<&'static str, Vec<String>>,
+    /// The number of each open menu, and how many there have been.
+    ids: BTreeMap<&'static str, u64>,
+    counted: u64,
+    /// The entry that was picked from a menu still open.
+    picked: BTreeMap<&'static str, String>,
     edits: Vec<String>,
     pasteboard: Option<i64>,
     pasteboard_read: Option<Instant>,
@@ -175,15 +185,45 @@ pub(crate) fn edits(allowed: Option<Availability>) {
     });
 }
 
-/// UIKit's edit menu opened, with what [`edits`] allows, or closed.
-pub(crate) fn edit_menu(open: bool) {
+/// UIKit's edit menu opened with what [`edits`] allows. `id` is its token.
+pub(crate) fn edit_menu(id: u64) {
     with(|state| {
-        let items = if open {
-            state.last.edits.clone()
-        } else {
-            Vec::new()
-        };
-        state.menu("edit", items);
+        let items = state.last.edits.clone();
+        state.opens("edit", items, id);
+    });
+}
+
+/// It is over. `why` is the status the SDK gives its token
+/// (`Revoked(Inactive)`), or none when yebisu takes it away.
+pub(crate) fn edit_menu_over(why: Option<&str>) {
+    let why = why.map_or_else(
+        || "dismissed".to_owned(),
+        |why| {
+            let why = why.strip_prefix("Revoked(").unwrap_or(why);
+            snake(why.trim_end_matches(')'))
+        },
+    );
+    with(|state| state.closes("edit", &why));
+}
+
+/// `ResignedOutside` as `resigned_outside`.
+fn snake(name: &str) -> String {
+    let mut spelled = String::new();
+    for letter in name.chars() {
+        if letter.is_uppercase() && !spelled.is_empty() {
+            spelled.push('_');
+        }
+        spelled.extend(letter.to_lowercase());
+    }
+    spelled
+}
+
+/// The entry `item` of the menu `name` was picked.
+pub(crate) fn picked(name: &'static str, item: &str) {
+    with(|state| {
+        if state.last.menus.contains_key(name) {
+            state.last.picked.insert(name, item.to_owned());
+        }
     });
 }
 
@@ -192,6 +232,9 @@ pub(super) fn next_frame() {
     with(|state| {
         state.last.frame = Frame::default();
         state.last.drawn = true;
+        state.parts.begin();
+        state.canvas_begins();
+        state.fields_begin();
     });
 }
 
@@ -302,10 +345,18 @@ fn native_field_opened(app: &Smoke) -> bool {
 /// runner calls it every frame; so does the app's own render.
 pub(crate) fn snapshot(app: &Smoke, window: &Window) {
     let scale = app.text_scale.in_force;
+    native::look(window.window_handle(), true);
+    let viewport = window.viewport_size();
     // Read before the state is borrowed: the app's functions may have taps.
     let Some(first) = with(|state| {
         state.aim(&whose(app));
         state.scale = scale;
+        state.window = Some(Rect {
+            w: f32::from(viewport.width) * scale,
+            h: f32::from(viewport.height) * scale,
+            ..Rect::default()
+        });
+        state.settle_callback();
         state.last.window = Some(window.window_handle());
         !std::mem::replace(&mut state.last.begun, true)
     }) else {
@@ -343,10 +394,8 @@ pub(crate) fn snapshot(app: &Smoke, window: &Window) {
         state.settle_key(None);
         state.knows(saved);
         state.focus(owner, opened);
-        if state.last.keyboard.as_ref() != Some(&keyboard) {
-            state.last.keyboard = Some(keyboard.clone());
-            state.emit(keyboard);
-        }
+        state.last.placed = Some(keyboard);
+        state.settle_keyboard();
         state.screen(flat(facts));
         state.selection(selection);
         state.menu("agent", agent);
@@ -436,8 +485,12 @@ fn measure(terminal: &TerminalView, window: &Window, painted: bool) {
             columns: size.map_or(0, |size| size.surface_size.cols),
             rows: size.map_or(0, |size| size.surface_size.rows),
             terminal: area.map_or_else(Rect::default, |area| place::rect(area, state.scale)),
-            cell: None,
-            screen: None,
+            cell: Some(Size {
+                w: terminal.geometry.cell_width * state.scale,
+                h: terminal.geometry.cell_height * state.scale,
+            })
+            .filter(|cell| painted && size.is_some() && cell.w > 0.0),
+            screen: state.native.last.screen,
         };
         if state.last.geometry.as_ref() != Some(&event) {
             state.last.geometry = Some(event.clone());
@@ -521,8 +574,16 @@ pub(crate) fn pulse() {
         if let Some(window) = state.last.window {
             state.sample_presses(window);
         }
+        state.settle_callback();
         state.settle_place(now);
+        state.settle_parts(now);
+        state.settle_history(now);
+        state.settle_heard(now);
+        state.settle_keyboard();
     });
+    if let Some(Some(window)) = with(|state| state.last.window.filter(|_| !state.last.away)) {
+        native::look(window, false);
+    }
 }
 
 /// The app goes to the background or comes back: a suspended thread is not a
@@ -533,6 +594,7 @@ pub(crate) fn lifecycle(phase: gpui::AppLifecyclePhase) {
     with(|state| {
         state.last.pulse = None;
         state.last.away = matches!(phase, P::Background | P::Disconnected);
+        state.fields_lifecycle(phase == P::Active);
         state.emit(Event::Lifecycle {
             phase: match phase {
                 P::Active => Phase::Active,
@@ -541,7 +603,7 @@ pub(crate) fn lifecycle(phase: gpui::AppLifecyclePhase) {
                 P::Foreground => Phase::Foreground,
                 P::Disconnected => Phase::Disconnected,
             },
-            utc: None,
+            utc: system::utc(),
         });
     });
 }
@@ -556,14 +618,43 @@ impl State {
             Field::Search | Field::Rename => opened,
             owner => self.last.frame.accepts == Some((owner, true)),
         };
-        if self.last.focus != Some((owner, takes_text)) {
-            self.last.focus = Some((owner, takes_text));
-            self.emit(Event::Focus {
-                field: owner,
-                takes_text,
-                client: None,
-                responder: None,
-            });
+        let focus = Event::Focus {
+            field: owner,
+            takes_text,
+            client: self.native.last.client,
+            responder: self.native.responder().map(str::to_owned),
+        };
+        if self.last.focus.as_ref() != Some(&focus) {
+            self.last.focus = Some(focus.clone());
+            self.emit(focus);
+        }
+    }
+
+    /// UIKit may change the language, or move a keyboard that floats, without a
+    /// frame of yebisu's. The layout guide says where it is for every placement;
+    /// UIKit's notification does not (docs/device-session.md).
+    fn settle_keyboard(&mut self) {
+        let Some(Event::Keyboard {
+            placement,
+            frame,
+            hardware,
+            ..
+        }) = self.last.placed.clone()
+        else {
+            return;
+        };
+        let guide = self.native.last.keyboard;
+        let keyboard = Event::Keyboard {
+            placement,
+            frame: guide
+                .filter(|_| placement != Placement::Hidden)
+                .unwrap_or(frame),
+            hardware,
+            language: self.native.last.language.clone(),
+        };
+        if self.last.keyboard.as_ref() != Some(&keyboard) {
+            self.last.keyboard = Some(keyboard.clone());
+            self.emit(keyboard);
         }
     }
 
@@ -597,6 +688,49 @@ impl State {
         }
     }
 
+    /// All facts of the group that begins with `prefix`; one that is missing is
+    /// null from now on.
+    pub(super) fn group(&mut self, prefix: &str, facts: Vec<(String, Value)>) {
+        let gone: Vec<String> = self
+            .last
+            .groups
+            .iter()
+            .filter(|(key, value)| key.starts_with(prefix) && !value.is_null())
+            .filter(|(key, _)| !facts.iter().any(|(name, _)| name == *key))
+            .map(|(key, _)| key.clone())
+            .collect();
+        let gone = gone.into_iter().map(|key| (key, Value::Null));
+        for (key, value) in facts.into_iter().chain(gone) {
+            let known = self.last.groups.get(&key);
+            if known == Some(&value) {
+                continue;
+            }
+            self.last.groups.insert(key.clone(), value.clone());
+            self.emit(Event::Screen { key, value });
+        }
+    }
+
+    /// Facts that are told one by one, as far as they changed.
+    pub(super) fn facts(&mut self, facts: Vec<(String, Value)>) {
+        for (key, value) in facts {
+            if self.last.groups.get(&key) != Some(&value) {
+                self.last.groups.insert(key.clone(), value.clone());
+                self.emit(Event::Screen { key, value });
+            }
+        }
+    }
+
+    /// The practice hosts with a link, and its generation.
+    pub(super) fn last_links(&self) -> Vec<(String, u64)> {
+        let links = self.last.links.iter();
+        links
+            .filter(|(host, (link, _))| {
+                host.as_str() != SAVED_HOST && *link != LinkState::Disconnected
+            })
+            .map(|(host, (_, generation))| (host.clone(), *generation))
+            .collect()
+    }
+
     fn selection(&mut self, now: Option<(String, bool)>) {
         let now = now.filter(|(text, _)| self.may(Field::Terminal, text));
         if self.last.selection.as_ref() == Some(&now) {
@@ -628,28 +762,58 @@ impl State {
         }
     }
 
+    /// A menu yebisu draws has these items now; none when it is closed.
     fn menu(&mut self, name: &'static str, items: Vec<String>) {
         let known = self.last.menus.get(name);
-        if known == Some(&items) || (known.is_none() && items.is_empty()) {
-            return;
+        if items.is_empty() {
+            self.closes(name, "closed");
+        } else if known != Some(&items) {
+            // The same menu with other items keeps its number.
+            let id = self.last.ids.get(name).copied().unwrap_or_else(|| {
+                self.last.counted += 1;
+                self.last.counted
+            });
+            self.opens(name, items, id);
         }
-        let items = if items.is_empty() {
-            self.last.menus.remove(name);
-            items
-        } else {
-            self.last.menus.insert(name, items.clone());
-            let named = |item: &String| self.names_saved(item);
-            items
-                .into_iter()
-                .map(|item| if named(&item) { WITHHELD.into() } else { item })
-                .collect()
-        };
+    }
+
+    fn opens(&mut self, name: &'static str, items: Vec<String>, id: u64) {
+        self.last.ids.insert(name, id);
+        self.last.menus.insert(name, items.clone());
+        self.last.picked.remove(name);
+        let named = |item: &String| self.names_saved(item);
+        let items = items
+            .into_iter()
+            .map(|item| if named(&item) { WITHHELD.into() } else { item })
+            .collect();
         self.emit(Event::Menu {
             name: name.into(),
             items,
             ended: None,
-            id: None,
+            id: Some(id),
             picked: None,
+        });
+    }
+
+    fn closes(&mut self, name: &'static str, why: &str) {
+        if self.last.menus.remove(name).is_none() {
+            return;
+        }
+        let picked = self.last.picked.remove(name).map(|picked| {
+            if self.names_saved(&picked) {
+                WITHHELD.to_owned()
+            } else {
+                picked
+            }
+        });
+        let ended = if picked.is_some() { "picked" } else { why };
+        let id = self.last.ids.remove(name);
+        self.emit(Event::Menu {
+            name: name.into(),
+            items: Vec::new(),
+            ended: Some(ended.into()),
+            id,
+            picked,
         });
     }
 
@@ -667,6 +831,7 @@ impl State {
             return;
         };
         let known = self.last.pasteboard.replace(change);
+        let own = copied.is_some();
         let text = copied.flatten();
         // The first count is where the owner's pasteboard stood, not a copy.
         if known.is_none_or(|known| known == change) {
@@ -675,8 +840,8 @@ impl State {
         self.emit(Event::Clipboard {
             change,
             text,
-            own: None,
-            types: Vec::new(),
+            own: Some(own),
+            types: pasteboard_types(),
         });
     }
 }
@@ -686,7 +851,7 @@ impl State {
     unsafe_code,
     reason = "UIPasteboard's non-atomic properties are read on the main thread only"
 )]
-fn pasteboard_count() -> Option<i64> {
+pub(super) fn pasteboard_count() -> Option<i64> {
     let board = objc2_ui_kit::UIPasteboard::generalPasteboard();
     // SAFETY: GPUI renders and handles input on the main thread, where every
     // other pasteboard access of the app happens too.
@@ -694,9 +859,30 @@ fn pasteboard_count() -> Option<i64> {
     i64::try_from(count).ok()
 }
 
+/// The types of the pasteboard's first item. UIKit names them without asking
+/// the owner; their content is never read here.
+#[cfg(target_os = "ios")]
+#[allow(
+    unsafe_code,
+    reason = "UIPasteboard's non-atomic properties are read on the main thread only"
+)]
+fn pasteboard_types() -> Vec<String> {
+    let board = objc2_ui_kit::UIPasteboard::generalPasteboard();
+    // SAFETY: as in `pasteboard_count`.
+    let types = unsafe { board.pasteboardTypes() };
+    system::public_types(types.iter().map(|name| name.to_string()))
+}
+#[cfg(not(target_os = "ios"))]
+fn pasteboard_types() -> Vec<String> {
+    #[cfg(test)]
+    return system::public_types(super::rig::pasteboard_types());
+    #[cfg(not(test))]
+    Vec::new()
+}
+
 /// Off iOS a test says how often the pasteboard changed.
 #[cfg(not(target_os = "ios"))]
-fn pasteboard_count() -> Option<i64> {
+pub(super) fn pasteboard_count() -> Option<i64> {
     #[cfg(test)]
     return super::rig::pasteboard_count();
     #[cfg(not(test))]

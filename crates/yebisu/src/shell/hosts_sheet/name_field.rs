@@ -104,7 +104,9 @@ impl NameField {
                 }
             }
             (true, "v") => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let read = cx.read_from_clipboard().and_then(|item| item.text());
+                check_tap!(@pasted_text("name", read.as_deref()));
+                if let Some(text) = read {
                     self.edit(None, &text, false, None, window, cx);
                 }
             }
@@ -178,6 +180,7 @@ impl Render for NameField {
                     move |bounds, _, window, cx| {
                         entity.update(cx, |this, cx| {
                             let active = this.active(window);
+                            check_tap!(@form("name", &this.input));
                             this.painted = FieldPaint::paint(
                                 &this.input,
                                 PLACEHOLDER,

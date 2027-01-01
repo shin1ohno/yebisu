@@ -1,14 +1,14 @@
 //! The recorder's own listeners: keys on their way in, touches, and the start
 //! of every frame. They exist only while a tape runs.
-use super::{keys, state, tap, with};
-use crate::app::Smoke;
+use super::{fields, keys, parts, state, tap, with};
+use crate::{app::Smoke, front_layer::FrontLayers};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, LongPressEvent,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, TouchDragEvent,
-    TouchPhase as GpuiPhase, Window, canvas, div, prelude::*,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Hitbox, LongPressEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
+    TouchDragEvent, TouchPhase as GpuiPhase, Window, canvas, div, prelude::*,
 };
 use std::time::{Duration, Instant};
-use yebisu_check::event::{Event, Pointer, TouchPhase};
+use yebisu_check::event::{Button, Event, Over, Pointer, TouchPhase};
 
 /// A moving finger is recorded this often.
 const MOVES: Duration = Duration::from_millis(100);
@@ -19,6 +19,9 @@ pub(super) struct Contact {
     pointer: Option<Pointer>,
     at: Point<Pixels>,
     moved: Option<Instant>,
+    button: Option<Button>,
+    /// It began on the session's own card.
+    on_the_card: bool,
 }
 
 /// Marks an app whose keys are watched, and its windows whose size is; GPUI
@@ -49,6 +52,7 @@ pub(crate) fn frame_begins(app: &Smoke, window: &mut Window, cx: &mut Context<Sm
         .detach();
     }
     state::snapshot(app, window);
+    fields::note(app, window, cx);
     state::next_frame();
     with(|state| state.card = None);
 }
@@ -67,12 +71,29 @@ pub(crate) fn watch(root: AnyElement) -> AnyElement {
         // Painted first, so its listeners hear a contact before any that ends
         // its journey.
         .child(
-            canvas(|_, _, _| (), |_, (), window, _| contacts(window))
-                .absolute()
-                .size_0(),
+            canvas(
+                |_, _, _| (),
+                |_, (), window, cx| {
+                    contacts(window);
+                    // After the draw, when all of it is painted.
+                    window.defer(cx, |_, _| frame_done());
+                },
+            )
+            .absolute()
+            .size_0(),
         )
         .child(root)
         .into_any_element()
+}
+
+/// The frame that began with [`frame_begins`] is painted.
+fn frame_done() {
+    parts::frame_done();
+    with(|state| {
+        let now = tap::now();
+        state.settle_canvas(now);
+        state.settle_fields();
+    });
 }
 
 /// The session's card is drawn at `bounds`, over everything. A finger on it is
@@ -84,6 +105,35 @@ pub(crate) fn card(bounds: Bounds<Pixels>) {
 
 fn on_the_card(at: Point<Pixels>) -> bool {
     with(|state| state.card.is_some_and(|card| card.contains(&at))).unwrap_or(false)
+}
+
+/// What says whether a place of the terminal is free: its hitbox, which
+/// everything that takes touches lies over, and the layers that let a scroll
+/// through.
+pub(super) struct Ground {
+    hitbox: Hitbox,
+    front: FrontLayers,
+}
+
+/// The terminal takes what touches it through `hitbox`.
+pub(crate) fn ground(hitbox: &Hitbox, front: &FrontLayers) {
+    with(|state| {
+        state.ground = Some(Ground {
+            hitbox: hitbox.clone(),
+            front: front.clone(),
+        });
+    });
+}
+
+/// Whether the terminal itself lies at `at` on the screen.
+fn free(at: Point<Pixels>, window: &Window) -> bool {
+    let ground = with(|state| {
+        let ground = state.ground.as_ref()?;
+        Some((ground.hitbox.clone(), ground.front.clone()))
+    });
+    ground.flatten().is_some_and(|(hitbox, front)| {
+        hitbox.is_hovered_at(at, window) && !front.covers(at, window)
+    })
 }
 
 /// GPUI turns UIKit's touches into gestures before a view sees them: a tap is
@@ -107,12 +157,21 @@ fn contacts(window: &mut Window) {
     });
     window.on_mouse_event(|event: &MouseDownEvent, phase, window, _| {
         if phase == Capture {
+            // A finger's tap is made a click of the left button.
+            if !window.last_input_was_touch() {
+                with(|state| state.contact.button = Some(named(event.button)));
+            }
             contact(GpuiPhase::Started, event.position, window);
         }
     });
     window.on_mouse_event(|event: &MouseMoveEvent, phase, window, _| {
-        if phase == Capture && event.pressed_button.is_some() {
+        if phase != Capture {
+            return;
+        }
+        if event.pressed_button.is_some() {
             contact(GpuiPhase::Moved, event.position, window);
+        } else if !window.last_input_was_touch() {
+            hovered(event.position, window);
         }
     });
     window.on_mouse_event(|event: &MouseUpEvent, phase, window, _| {
@@ -124,6 +183,30 @@ fn contacts(window: &mut Window) {
         if phase == Capture {
             scrolled(event, window);
         }
+    });
+}
+
+fn named(button: MouseButton) -> Button {
+    match button {
+        MouseButton::Left => Button::Primary,
+        _ => Button::Secondary,
+    }
+}
+
+/// A pointer without a press passes over the window.
+fn hovered(at: Point<Pixels>, window: &Window) {
+    let pointer = pointer(window);
+    let free = free(at, window);
+    with(|state| {
+        let last = state.contact.moved;
+        if state.contact.pointer.is_some()
+            || last.is_some_and(|last| tap::now().duration_since(last) < MOVES)
+        {
+            return;
+        }
+        state.contact.moved = Some(tap::now());
+        let over = state.card.is_some_and(|card| card.contains(&at));
+        state.touch(TouchPhase::Hover, pointer, at, None, over, free);
     });
 }
 
@@ -150,21 +233,23 @@ fn lost_contact() {
     with(|state| {
         let old = std::mem::take(&mut state.contact);
         if let Some(pointer) = old.pointer {
-            state.touch(TouchPhase::Cancelled, pointer, old.at);
+            let phase = TouchPhase::Cancelled;
+            state.touch(phase, pointer, old.at, old.button, old.on_the_card, false);
         }
     });
 }
 
 fn contact(phase: GpuiPhase, at: Point<Pixels>, window: &Window) {
     let pointer = pointer(window);
+    let free = free(at, window);
     with(|state| {
         let open = state.contact.pointer;
         let phase = match phase {
             // The offered drag turned out to be a tap or a hold.
             GpuiPhase::Started if open.is_some() => return,
-            GpuiPhase::Started if state.card.is_some_and(|card| card.contains(&at)) => return,
             GpuiPhase::Started => {
                 state.contact.pointer = Some(pointer);
+                state.contact.on_the_card = state.card.is_some_and(|card| card.contains(&at));
                 TouchPhase::Began
             }
             GpuiPhase::Moved => TouchPhase::Moved,
@@ -175,6 +260,7 @@ fn contact(phase: GpuiPhase, at: Point<Pixels>, window: &Window) {
             return;
         }
         let moved = state.contact.moved;
+        let (button, on_the_card) = (state.contact.button, state.contact.on_the_card);
         state.contact.at = at;
         match phase {
             TouchPhase::Moved => {
@@ -185,10 +271,9 @@ fn contact(phase: GpuiPhase, at: Point<Pixels>, window: &Window) {
             }
             TouchPhase::Began => state.contact.moved = Some(tap::now()),
             TouchPhase::Ended | TouchPhase::Cancelled => state.contact = Contact::default(),
-            // Not recorded yet, and no contact.
             TouchPhase::Hover => return,
         }
-        state.touch(phase, pointer, at);
+        state.touch(phase, pointer, at, button, on_the_card, free);
     });
 }
 
@@ -200,26 +285,38 @@ fn scrolled(event: &ScrollEvent, window: &Window) {
     if open {
         contact(event.touch_phase, event.position, window);
     } else if !window.last_input_was_touch() && !on_the_card(event.position) {
+        let free = free(event.position, window);
         with(|state| {
             let last = state.contact.moved;
             if last.is_none_or(|last| tap::now().duration_since(last) >= MOVES) {
                 state.contact.moved = Some(tap::now());
-                state.touch(TouchPhase::Moved, pointer, event.position);
+                let phase = TouchPhase::Moved;
+                state.touch(phase, pointer, event.position, None, false, free);
             }
         });
     }
 }
 
 impl super::State {
-    fn touch(&mut self, phase: TouchPhase, pointer: Pointer, at: Point<Pixels>) {
+    /// `free`: nothing lies over the terminal there.
+    fn touch(
+        &mut self,
+        phase: TouchPhase,
+        pointer: Pointer,
+        at: Point<Pixels>,
+        button: Option<Button>,
+        on_the_card: bool,
+        free: bool,
+    ) {
+        let cell = self.cell_at(at, free && !on_the_card);
         self.emit(Event::Touch {
             phase,
             pointer,
             x: f32::from(at.x) * self.scale,
             y: f32::from(at.y) * self.scale,
-            button: None,
-            cell: None,
-            on: None,
+            button,
+            cell,
+            on: on_the_card.then_some(Over::Card),
         });
     }
 }

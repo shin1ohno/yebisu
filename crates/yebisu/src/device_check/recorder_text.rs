@@ -2,7 +2,7 @@
 //!
 //! Taps sit on both sides of the callback UIKit makes, so `accepted` is what
 //! the field or the terminal's queue really kept, not what the callback asked.
-use super::{State, privacy::Whose, with};
+use super::{State, privacy::Whose, trace::Caller, with};
 use crate::{
     input::Input,
     terminal::InputTarget,
@@ -18,6 +18,7 @@ pub(super) struct Edit {
     /// The clause the callback asked for, when it sets marked text.
     marking: Option<Option<Range<usize>>>,
     before: (String, Option<Range<usize>>, Range<usize>),
+    caller: Caller,
     /// Recorded already, or no text after all.
     done: bool,
 }
@@ -31,8 +32,8 @@ fn state_of(input: &Input) -> (String, Option<Range<usize>>, Range<usize>) {
 }
 
 /// The marked part of a field and the clause in it, both counted from its
-/// start in UTF-16.
-fn marked_part(input: &Input) -> Option<(String, (usize, usize))> {
+/// start in UTF-16, and where it begins in the field.
+fn marked_part(input: &Input) -> Option<(String, (usize, usize), usize)> {
     let marked = input.marked.clone()?;
     let text = input
         .text
@@ -43,6 +44,7 @@ fn marked_part(input: &Input) -> Option<(String, (usize, usize))> {
     Some((
         text,
         (within(input.selected.start), within(input.selected.end)),
+        marked.start,
     ))
 }
 
@@ -66,45 +68,50 @@ impl State {
         }
     }
 
-    fn commit(&mut self, field: Field, content: &str, text: String, composing: bool, kept: bool) {
+    fn commit(&mut self, edit: &Edit, content: &str, kept: bool) {
+        let (field, text) = (edit.field, edit.text.clone());
         if text.is_empty() {
             return;
         }
+        let (client, retired, via) = edit.caller;
         self.mark(
             field,
             content,
             Event::Commit {
                 field,
                 text,
-                composing,
+                composing: edit.before.1.is_some(),
                 accepted: kept,
-                client: None,
-                retired: false,
-                via: None,
+                client,
+                retired,
+                via,
             },
         );
     }
 
     /// The terminal's queue took (`kept`) or refused the running commit.
     pub(super) fn commit_sent(&mut self, kept: bool) {
-        let Some(edit) = self.edit.as_mut().filter(|edit| !edit.done) else {
+        let Some(mut edit) = self.edit.take() else {
             return;
         };
-        edit.done = true;
-        let (field, text) = (edit.field, edit.text.clone());
-        let composing = edit.before.1.is_some();
-        self.commit(field, &text.clone(), text, composing, kept);
+        if !edit.done {
+            edit.done = true;
+            self.commit(&edit, &edit.text, kept);
+        }
+        self.edit = Some(edit);
     }
 }
 
 fn begin(whose: &Whose<'_>, text: &str, marking: Option<Option<Range<usize>>>, input: &Input) {
     with(|state| {
         state.aim(whose);
+        let caller = state.caller();
         state.edit = Some(Edit {
             field: whose.field,
             text: text.to_owned(),
             marking,
             before: state_of(input),
+            caller,
             done: false,
         });
     });
@@ -136,10 +143,11 @@ pub(crate) fn typed(input: &Input) {
             return;
         }
         let composing = edit.before.1.is_some();
+        let (client, retired, _) = edit.caller;
         let changed = state_of(input) != edit.before;
         match marked_part(input) {
             // UIKit edits inside the marked text with a plain replacement.
-            Some((text, clause)) if changed => state.mark(
+            Some((text, clause, at)) if changed => state.mark(
                 edit.field,
                 &input.text,
                 Event::Mark {
@@ -147,9 +155,9 @@ pub(crate) fn typed(input: &Input) {
                     text,
                     selected: Some(clause),
                     accepted: true,
-                    at: None,
-                    client: None,
-                    retired: false,
+                    at: Some(at),
+                    client,
+                    retired,
                 },
             ),
             // The input method took its marked text back.
@@ -162,8 +170,8 @@ pub(crate) fn typed(input: &Input) {
                     selected: None,
                     accepted: true,
                     at: None,
-                    client: None,
-                    retired: false,
+                    client,
+                    retired,
                 },
             ),
             marked => {
@@ -176,7 +184,7 @@ pub(crate) fn typed(input: &Input) {
                     && edit.field != Field::Terminal
                     && before.is_some_and(|before| before.ends_with(&edit.text));
                 let content = if kept { &input.text } else { &edit.text };
-                state.commit(edit.field, content, edit.text.clone(), composing, kept);
+                state.commit(&edit, content, kept);
             }
         }
     });
@@ -190,7 +198,7 @@ pub(crate) fn marked(input: &Input) {
         };
         let Some(asked) = edit.marking else { return };
         let asked = asked.map(|clause| (clause.start, clause.end));
-        let kept = marked_part(input).filter(|(text, _)| *text == edit.text);
+        let kept = marked_part(input).filter(|(text, ..)| *text == edit.text);
         let content = if kept.is_some() {
             &input.text
         } else {
@@ -200,8 +208,10 @@ pub(crate) fn marked(input: &Input) {
         // one would send the candidate window and the conversion elsewhere.
         let accepted = kept
             .as_ref()
-            .is_some_and(|(_, clause)| asked.is_none_or(|asked| asked == *clause));
-        let selected = kept.map(|(_, clause)| clause).or(asked);
+            .is_some_and(|(_, clause, _)| asked.is_none_or(|asked| asked == *clause));
+        let at = kept.as_ref().map(|(.., at)| *at);
+        let selected = kept.map(|(_, clause, _)| clause).or(asked);
+        let (client, retired, _) = edit.caller;
         state.mark(
             edit.field,
             content,
@@ -210,9 +220,9 @@ pub(crate) fn marked(input: &Input) {
                 text: edit.text.clone(),
                 selected,
                 accepted,
-                at: None,
-                client: None,
-                retired: false,
+                at,
+                client,
+                retired,
             },
         );
     });

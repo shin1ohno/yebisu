@@ -512,7 +512,12 @@ impl Smoke {
                         }
                         cx.notify();
                     })),
-            );
+            )
+            .children(check_part!(
+                "dialog:space_close",
+                of(&confirm.target.host, confirm.question.title()),
+                None
+            ));
         Some(
             deferred(anchored().position(confirm.at).snap_to_window().child(card))
                 .with_priority(1)

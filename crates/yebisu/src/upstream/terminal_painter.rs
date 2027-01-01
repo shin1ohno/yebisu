@@ -395,6 +395,7 @@ impl TerminalPainter {
                     let Some(data) = frame.cells.get(index) else {
                         continue;
                     };
+                    check_tap!(@underlined(*row, column, origin, (cell_width, self.cell_height), window));
                     // The same snapped corners as the dashes this line replaces.
                     let top =
                         f32::from(*row) * self.cell_height + underline_offset(self.cell_height);
@@ -596,6 +597,7 @@ impl TerminalPainter {
                         continue;
                     }
                     let (top, bottom) = (f32::from(*row), f32::from(*row) + 1.);
+                    check_tap!(@tinted(*row, start..end, *tint, origin, (cell_width, self.cell_height), window));
                     window.paint_quad(fill(
                         grid_rect(
                             window,
@@ -705,10 +707,9 @@ impl TerminalPainter {
                             size(px(cell_width), px(self.cell_height)),
                         ),
                     };
-                    window.paint_quad(fill(
-                        Bounds::new(position + offset, dimensions),
-                        rgba((self.theme.cursor << 8) | 0x80),
-                    ));
+                    let caret = Bounds::new(position + offset, dimensions);
+                    window.paint_quad(fill(caret, rgba((self.theme.cursor << 8) | 0x80)));
+                    check_tap!(@caret(yebisu_check::event::Field::Terminal, caret, window));
                 }
                 // A scrollbar paints with the cells at its top, so one paint owns it.
                 for bar in panes
