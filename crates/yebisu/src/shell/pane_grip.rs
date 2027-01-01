@@ -257,7 +257,12 @@ impl Smoke {
                     }
                     let covered = front.covers(event.start_position, window);
                     let held = entity.update(cx, |this, cx| {
-                        if event.phase == TouchPhase::Ended && this.shell.panes.grip.is_some() {
+                        if event.phase == TouchPhase::Ended
+                            && let Some(grip) = &this.shell.panes.grip
+                        {
+                            if !grip.moving {
+                                crate::qa_ax::pressed(crate::qa_ax::ids::TERMINAL_INPUT);
+                            }
                             this.grip_let_go(event.position, window, cx);
                             return true;
                         }

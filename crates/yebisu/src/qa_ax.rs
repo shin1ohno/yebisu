@@ -94,6 +94,19 @@ pub(crate) fn mark(id: &'static str, label: impl Into<gpui::SharedString>) -> Op
     }
 }
 
+/// Counts a press on `id` that its mark cannot see: a finger on a layer that
+/// takes touches as drags, which gave the touch back as a tap. No mouse event
+/// comes of such a touch.
+pub(crate) fn pressed(id: &'static str) {
+    if !enabled() {
+        return;
+    }
+    #[cfg(any(all(target_os = "ios", target_abi = "sim"), test))]
+    layer::pressed(id);
+    #[cfg(not(any(all(target_os = "ios", target_abi = "sim"), test)))]
+    let _ = id;
+}
+
 /// Sets one field of `qa.state` (for a QA mode's own state, such as a key
 /// being ready); it is published with the next frame. Call it on GPUI's
 /// foreground thread (in a render or an event listener): the fields live in
