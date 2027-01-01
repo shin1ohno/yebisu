@@ -61,6 +61,8 @@ pub(crate) struct Step {
     pub(super) claims: Vec<Claim>,
     pub(super) questions: Vec<Question>,
     pub(super) turn: Turn,
+    /// Nobody has to do anything: it ends by itself.
+    pub(super) alone: bool,
     pub(super) attempt: u32,
     pub(super) place: Place,
 }
@@ -293,6 +295,7 @@ fn step(run: &Run, gesture: &Gesture, stage: String, place: Place) -> Step {
         claims,
         questions,
         turn,
+        alone: gesture.alone,
         attempt: run.session.attempt(),
         place,
     }
