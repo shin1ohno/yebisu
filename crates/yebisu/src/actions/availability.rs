@@ -123,6 +123,10 @@ pub(super) fn evaluate(
             Err(R::MissingMethod)
         };
     }
+    if command == Command::CopyMode {
+        let shown = terminal.live.surface.is_some();
+        return shown.then_some(()).ok_or(R::MissingTarget);
+    }
     if command == Command::Find {
         return if crate::find_view::available(terminal) {
             Ok(())

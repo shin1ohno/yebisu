@@ -40,6 +40,17 @@ const MAX_DECODES: usize = 2;
 /// A texture no paint used for this long is released.
 const IDLE: Duration = Duration::from_secs(60);
 
+#[path = "../../terminal_view/image_release.rs"]
+mod release;
+#[path = "../../terminal_view/image_slots.rs"]
+mod slots;
+
+/// Whether nothing has shown a thing for `IDLE`. A screen nobody touches is
+/// not painted either, so time alone would drop a picture that is still on it.
+fn idle(used: Instant, painted: u64, now: Instant, frame: u64) -> bool {
+    now.saturating_duration_since(used) >= IDLE && (frame == 0 || painted + 2 < frame)
+}
+
 /// Kitty draws `z < 0` below text and anything else above it.
 pub(crate) fn below_text(z: i32) -> bool {
     z < 0
@@ -84,6 +95,10 @@ impl ImageTarget<'_> {
     }
 }
 
+/// The serials of the images this app read itself; the half below numbers the
+/// daemon's.
+const OWN: u64 = 1 << 63;
+
 /// An image this app read itself (Herdr 2), ready to draw.
 #[derive(Clone, Debug)]
 pub(crate) struct ReadyImage {
@@ -96,8 +111,7 @@ pub(crate) struct ReadyImage {
 impl ReadyImage {
     /// `pixels` as `fit_bgra` left them, of an image of `size` pixels.
     pub(crate) fn new(pixels: RgbaImage, size: (u32, u32)) -> Self {
-        // The other half of the serials numbers the daemon's images.
-        static NEXT: AtomicU64 = AtomicU64::new(1 << 63);
+        static NEXT: AtomicU64 = AtomicU64::new(OWN);
         Self {
             serial: NEXT.fetch_add(1, Ordering::Relaxed),
             bytes: pixels.as_raw().len(),
@@ -198,11 +212,10 @@ impl<'a> PlacedImages<'a> {
         })
     }
 
-    fn resolved(self) -> impl Iterator<Item = (&'a SurfaceGraphicsPlacement, &'a SurfaceImage)> {
+    fn placed(self) -> impl Iterator<Item = &'a SurfaceGraphicsPlacement> {
         self.placements
             .iter()
             .filter(move |placement| self.target.places(&placement.asset.source))
-            .filter_map(move |placement| Some((placement, self.images.get(&placement.asset)?)))
     }
 }
 
@@ -218,27 +231,33 @@ pub(crate) struct ImageGeometry {
 /// the leading pixel offsets shrink the image inside its cells, and the
 /// source rectangle (zero meaning the whole image) is stretched over the
 /// rest. Offsets arrive in the whole-pixel cell size this client reported.
+///
+/// `snap` puts a point on the device's pixels. Both corners take it before a
+/// `Bounds` forms its size, as `grid_rect` does for backgrounds: a program may
+/// place one image as a strip per row, and strips that share an edge must end
+/// and start on the same pixel.
 pub(crate) fn geometry(
     placement: &SurfaceGraphicsPlacement,
     origin: gpui::Point<Pixels>,
     cell: (f32, f32),
     grid: Bounds<Pixels>,
+    snap: impl Fn(gpui::Point<Pixels>) -> gpui::Point<Pixels>,
 ) -> Option<ImageGeometry> {
     let key = &placement.asset;
     let (cell_width, cell_height) = cell;
     let span = |start: u16, cells: u32, offset: u32, cell: f32| {
         let reported = cell.round().max(1.);
-        let length = cells as f32 * cell;
         let offset = (offset as f32).min(cells as f32 * reported - 1.).max(0.) * cell / reported;
-        (f32::from(start) * cell + offset, length - offset)
+        let start = f32::from(start);
+        (start * cell + offset, (start + cells as f32) * cell)
     };
     let source = |start: u32, length: u32, image: u32| {
         let length = if length == 0 { image } else { length };
         let length = length.min(image.checked_sub(start)?);
         (length > 0).then_some((start as f32, length as f32))
     };
-    let (x, width) = span(placement.x, placement.cols, placement.x_offset, cell_width);
-    let (y, height) = span(placement.y, placement.rows, placement.y_offset, cell_height);
+    let (left, right) = span(placement.x, placement.cols, placement.x_offset, cell_width);
+    let (top, bottom) = span(placement.y, placement.rows, placement.y_offset, cell_height);
     let (source_x, source_width) =
         source(placement.source_x, placement.source_width, key.image_width)?;
     let (source_y, source_height) = source(
@@ -246,14 +265,20 @@ pub(crate) fn geometry(
         placement.source_height,
         key.image_height,
     )?;
-    if width <= 0. || height <= 0. {
+    if right <= left || bottom <= top {
         return None;
     }
-    let target = Bounds::new(origin + point(px(x), px(y)), size(px(width), px(height)));
-    let visible = target.intersect(&grid);
+    let near = snap(origin + point(px(left), px(top)));
+    let far = snap(origin + point(px(right), px(bottom)));
+    let target = Bounds::from_corners(near, far);
+    let visible = Bounds::from_corners(
+        near.max(&snap(grid.origin)),
+        far.min(&snap(grid.bottom_right())),
+    );
     if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
         return None;
     }
+    let (width, height) = (f32::from(target.size.width), f32::from(target.size.height));
     let (scale_x, scale_y) = (width / source_width, height / source_height);
     let image = Bounds::new(
         target.origin - point(px(source_x * scale_x), px(source_y * scale_y)),
@@ -323,11 +348,15 @@ enum State {
 }
 
 struct Entry {
+    /// The daemon's image it came from; `None` until a paint starts its
+    /// decode, and for one this app read itself.
+    key: Option<SurfaceGraphicsAssetKey>,
     state: State,
     bytes: usize,
     used: Instant,
     tick: u64,
-    /// The window frame that placed it last.
+    /// The window frame that placed it last, or the one before the last that
+    /// showed it for want of its replacement.
     frame: u64,
 }
 
@@ -354,8 +383,10 @@ pub(crate) struct ImageCache {
     /// Window frames so far; each paints every pane, one `tick` a pane.
     frame: u64,
     finished: Finished,
-    /// Textures `has_room` gave up, released by the next paint; at most
-    /// `MAX_DECODES` of them for each paint.
+    /// What each placement showed last.
+    slots: slots::Slots,
+    /// Textures `has_room` gave up, released by the next paint; never more
+    /// than the set held.
     replaced: Vec<Arc<RenderImage>>,
 }
 
@@ -377,7 +408,13 @@ impl ImageCache {
         self.evict(now)
     }
 
+    #[cfg(test)]
     pub(crate) fn lookup(&mut self, serial: u64, now: Instant) -> Lookup {
+        self.lookup_for(serial, now, false)
+    }
+
+    /// `lookup` for a placement that `replaces` a picture it still shows.
+    pub(crate) fn lookup_for(&mut self, serial: u64, now: Instant, replaces: bool) -> Lookup {
         if let Some(entry) = self.entries.get_mut(&serial) {
             entry.used = now;
             entry.tick = self.tick;
@@ -387,13 +424,14 @@ impl ImageCache {
                 State::Decoding | State::Failed => Lookup::Wait,
             };
         }
-        if self.decoding >= MAX_DECODES || !self.has_room() {
+        if self.decoding >= MAX_DECODES || !self.has_room(replaces) {
             return Lookup::Wait;
         }
         self.decoding += 1;
         self.entries.insert(
             serial,
             Entry {
+                key: None,
                 state: State::Decoding,
                 bytes: 0,
                 used: now,
@@ -409,34 +447,48 @@ impl ImageCache {
     /// gives up the entry unused for longest. Entries of this window frame and
     /// the one before stay: another pane shows them, or this frame may come to
     /// them yet, and giving them up would decode them again without end.
-    fn has_room(&mut self) -> bool {
-        if self.entries.len() < MAX_ENTRIES {
-            return true;
-        }
-        let oldest = self
-            .entries
-            .iter()
-            .filter(|(_, entry)| {
-                !matches!(entry.state, State::Decoding) && entry.frame + 1 < self.frame
-            })
-            .min_by_key(|(_, entry)| entry.tick)
-            .map(|(serial, _)| *serial);
-        let Some(entry) = oldest.and_then(|serial| self.entries.remove(&serial)) else {
-            return false;
-        };
-        self.bytes -= entry.bytes;
-        if let State::Ready(texture) = entry.state {
-            self.replaced.push(texture);
+    ///
+    /// The bytes of a picture are known once it is decoded, so the set can pass
+    /// `MAX_TEXTURE_BYTES` by the decodes in flight and no more. One that
+    /// `replaces` a picture on screen need not wait for bytes: the old one
+    /// makes room as soon as it is there.
+    fn has_room(&mut self, replaces: bool) -> bool {
+        while self.entries.len() >= MAX_ENTRIES || (!replaces && self.bytes >= MAX_TEXTURE_BYTES) {
+            let Some(entry) = self
+                .oldest_off_screen()
+                .and_then(|serial| self.entries.remove(&serial))
+            else {
+                return false;
+            };
+            self.bytes -= entry.bytes;
+            if let State::Ready(texture) = entry.state {
+                self.replaced.push(texture);
+            }
         }
         true
     }
 
+    /// The entry unused for longest of those neither this window frame nor
+    /// the one before placed.
+    fn oldest_off_screen(&self) -> Option<u64> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| {
+                !matches!(entry.state, State::Decoding) && entry.frame + 1 < self.frame
+            })
+            .min_by_key(|(_, entry)| (entry.frame, entry.tick))
+            .map(|(serial, _)| *serial)
+    }
+
     /// The texture of an image that needs no decoding, kept like the others
-    /// so that it leaves the atlas once no paint uses it.
-    fn ready(&mut self, image: &ReadyImage, now: Instant) -> Arc<RenderImage> {
+    /// so that it leaves the atlas once no paint uses it for a while, or for
+    /// the room of those that are drawn. `core/pictures` bounds how many a
+    /// terminal, and all of them, hold.
+    fn own(&mut self, image: &ReadyImage, now: Instant) -> Arc<RenderImage> {
         let entry = self.entries.entry(image.serial).or_insert_with(|| {
             self.bytes += image.bytes;
             Entry {
+                key: None,
                 state: State::Ready(image.texture.clone()),
                 bytes: image.bytes,
                 used: now,
@@ -476,8 +528,11 @@ impl ImageCache {
     }
 
     /// Drops idle entries, then the least recently used ones while over
-    /// budget. Decodes in flight and anything this paint used stay.
+    /// budget. Decodes in flight and what this window frame or the one before
+    /// placed stay: every pane is a paint of its own, and panes that hold more
+    /// than the budget together would decode in turns.
     fn evict(&mut self, now: Instant) -> Vec<Arc<RenderImage>> {
+        self.slots.forget_idle(now, self.frame);
         let mut released = std::mem::take(&mut self.replaced);
         let mut remove = |entries: &mut HashMap<u64, Entry>, bytes: &mut usize, serial| {
             if let Some(entry) = entries.remove(&serial) {
@@ -491,7 +546,8 @@ impl ImageCache {
             .entries
             .iter()
             .filter(|(_, entry)| {
-                !matches!(entry.state, State::Decoding) && now.duration_since(entry.used) >= IDLE
+                !matches!(entry.state, State::Decoding)
+                    && idle(entry.used, entry.frame, now, self.frame)
             })
             .map(|(serial, _)| *serial)
             .collect();
@@ -499,15 +555,7 @@ impl ImageCache {
             remove(&mut self.entries, &mut self.bytes, serial);
         }
         while self.bytes > MAX_TEXTURE_BYTES || self.entries.len() > MAX_ENTRIES {
-            let Some(serial) = self
-                .entries
-                .iter()
-                .filter(|(_, entry)| {
-                    !matches!(entry.state, State::Decoding) && entry.tick < self.tick
-                })
-                .min_by_key(|(_, entry)| entry.tick)
-                .map(|(serial, _)| *serial)
-            else {
+            let Some(serial) = self.oldest_off_screen() else {
                 break;
             };
             remove(&mut self.entries, &mut self.bytes, serial);
@@ -528,42 +576,6 @@ impl ImageCache {
         for texture in self.begin(Instant::now()) {
             let _ = window.drop_image(texture);
         }
-    }
-
-    /// Resolves the textures and geometry for one frame's placements,
-    /// starting background decodes for images not yet decoded. Placements
-    /// whose texture is not ready are skipped this paint; a finished decode
-    /// refreshes the window.
-    pub(crate) fn prepare(
-        &mut self,
-        images: PlacedImages<'_>,
-        origin: gpui::Point<Pixels>,
-        cell: (f32, f32),
-        grid: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Vec<(i32, ImageGeometry, Arc<RenderImage>)> {
-        self.release_idle(window);
-        let now = Instant::now();
-        let mut placed = Vec::new();
-        for (placement, image) in images.resolved() {
-            let Some(geometry) = geometry(placement, origin, cell, grid) else {
-                continue;
-            };
-            match self.lookup(image.serial(), now) {
-                Lookup::Ready(texture) => placed.push((placement.z, geometry, texture)),
-                Lookup::Decode => self.spawn(image, &placement.asset, window, cx),
-                Lookup::Wait => {}
-            }
-        }
-        for ready in images.ready() {
-            if let Some(geometry) = ready.geometry(origin, cell, grid) {
-                placed.push((ready.z, geometry, self.ready(&ready.image, now)));
-            }
-        }
-        // Lower z paints first; equal z keeps the scene's order.
-        placed.sort_by_key(|(z, ..)| *z);
-        placed
     }
 
     fn spawn(

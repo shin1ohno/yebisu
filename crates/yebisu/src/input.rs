@@ -262,6 +262,7 @@ impl EntityInputHandler for Smoke {
                 return;
             }
             if self.handoff.blocks_input() {
+                self.copy_mode_text(text, cx);
                 return;
             }
             // Typing ends an earlier key binding's failure reason (L57).

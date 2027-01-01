@@ -136,7 +136,7 @@ impl Smoke {
             expected_core_id: None,
             initial_doc_selection: None,
         };
-        let column = self.shell.single_pane.mailbox();
+        let column = self.shell.single_pane.mailbox().unseen();
         let dial = self.shell.demo.dial(dial_core);
         #[cfg(test)]
         let backend = terminal.core_test_backend.take();
@@ -283,8 +283,9 @@ impl Smoke {
         {
             self.handoff.clipboard_reads += 1;
         }
-        if let Some(read) = crate::clipboard_file::copied(cx).filter(|_| !image_only) {
-            return self.start_core_files(read, cx);
+        // Paste image pastes what is there, as it does with text alone (#1285).
+        if let Some(files) = crate::clipboard_file::copied(cx) {
+            return self.start_core_files(files, cx);
         }
         match crate::terminal_controls::clipboard::read(image_only, cx) {
             Ok(crate::handoff::Payload::Text(text)) if text.len() <= crate::handoff::TEXT_LIMIT => {

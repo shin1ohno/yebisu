@@ -14,6 +14,8 @@ mod layout;
 #[allow(dead_code)]
 mod mod_view;
 #[cfg(any(target_os = "ios", test))]
+mod motion;
+#[cfg(any(target_os = "ios", test))]
 mod persist;
 mod remote_sh;
 #[cfg(any(target_os = "ios", test))]
@@ -101,6 +103,9 @@ mod launch_restore;
 
 #[cfg(any(target_os = "ios", test))]
 mod forwards;
+// Read-only files and changes of the connected host (docs/host-files.md).
+#[cfg(any(target_os = "ios", test))]
+mod host_files;
 
 #[cfg(any(target_os = "ios", test))]
 mod keep_awake;
@@ -217,6 +222,8 @@ mod qa_stderr;
 #[cfg(any(target_os = "ios", test))]
 mod terminal_jump;
 #[cfg(any(target_os = "ios", test))]
+mod terminal_tap;
+#[cfg(any(target_os = "ios", test))]
 mod terminal_wheel;
 
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
@@ -229,6 +236,8 @@ mod edit_menu_qa_sh1_152;
 mod host_settings;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod native_menus_qa;
+#[cfg(any(target_os = "ios", test))]
+mod output_wake;
 #[cfg(any(target_os = "ios", test))]
 mod p15_settings_view;
 #[cfg(any(target_os = "ios", test))]

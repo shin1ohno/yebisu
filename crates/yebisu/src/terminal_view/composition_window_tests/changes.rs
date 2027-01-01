@@ -120,6 +120,8 @@ fn a_new_size_keeps_the_composition_in_the_window(cx: &mut TestAppContext) {
                 stage.cx.run_until_parked();
                 assert_eq!(marked(stage), "にほんご", "{name}");
                 stage.agrees(name);
+                // A window on its way asks for no size before it rests.
+                crate::terminal_view::settle::settled(stage.cx);
                 stage.show("ab", x, y);
                 stage.check(&TEXT_CELLS, x, y);
             }

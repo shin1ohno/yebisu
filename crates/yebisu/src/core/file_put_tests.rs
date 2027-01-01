@@ -74,16 +74,19 @@ fn review_9918424168_a_copied_file_is_sent_and_its_host_path_pasted_once(cx: &mu
             b"typed".to_vec()
         ]
     );
-    // Text beside the file stays text, and Paste Image takes no file.
-    copied.copy(cx, &["notes.txt"], Some("words"));
-    admit(&view, cx, false);
-    wait(&view, cx, |_| probe.lock().inputs.len() == 3);
-    copied.copy(cx, &["notes.txt"], None);
-    admit(&view, cx, true);
-    wait(&view, cx, |this| this.handoff.workers == 0);
-    assert_eq!(inputs(&probe)[2], b"words");
-    assert_eq!(probe.lock().puts.len(), 1);
-    assert_eq!(inputs(&probe).len(), 3);
+    // Text beside the file is its name or a preview, and Paste Image pastes
+    // what there is.
+    for (text, image_only) in [(Some("words"), false), (None, true)] {
+        let before = inputs(&probe).len();
+        copied.copy(cx, &["notes.txt"], text);
+        admit(&view, cx, image_only);
+        wait(&view, cx, |this| {
+            this.handoff.workers == 0 && probe.lock().inputs.len() > before
+        });
+        assert_eq!(inputs(&probe).len(), before + 1);
+        assert!(!inputs(&probe).contains(&b"words".to_vec()));
+    }
+    assert_eq!(names(&probe), ["notes.txt"; 3]);
 }
 
 #[gpui::test]
@@ -296,4 +299,28 @@ fn review_11353167347_a_file_that_is_not_there_is_named_and_nothing_is_sent(
         );
     });
     assert_eq!((names(&probe).len(), inputs(&probe).len()), (1, 1));
+}
+
+/// The bytes go to the host once and its path is typed, never the iPad's.
+#[gpui::test]
+fn issue_259_a_copied_pdf_is_the_hosts_path_and_never_the_ipads(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let probe = Probe::default();
+    probe.lock().replies.push_back(None);
+    connect(&view, cx, probe.clone(), Control::default(), "file-pdf");
+    let bytes = vec![b'%'; 1200];
+    let copied = Copied::new(cx, "report v1.pdf", &bytes);
+    admit(&view, cx, false);
+    wait(&view, cx, |_| probe.lock().puts.len() == 1);
+    assert_eq!(probe.lock().puts[0]["bytes"], json!(bytes));
+    let answer = json!({"path":"/state/report v1.pdf","bytes":1200});
+    probe.lock().releases.push((0, answer));
+    wait(&view, cx, |this| {
+        this.handoff.workers == 0 && !probe.lock().inputs.is_empty()
+    });
+    assert_eq!(inputs(&probe), [br"/state/report\ v1.pdf".to_vec()]);
+    let state = probe.lock();
+    assert_eq!(state.puts.len(), 1);
+    let own = copied.0.to_string_lossy().into_owned();
+    assert!(!format!("{:?}", state.puts[0]["request"]).contains(&own));
 }

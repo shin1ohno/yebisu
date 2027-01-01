@@ -1,6 +1,8 @@
 //! Every web link the shown frame has, for the Command Palette (parity #590):
 //! a hardware keyboard reaches a link without a pointer or a finger.
-use super::{Target, pane_link_at, preview::hidden_target};
+use super::{
+    Target, localhost::elsewhere, pane_link_at, preview::hidden_target, touch::pane_identity,
+};
 use crate::terminal_view::TerminalView;
 use sheprd_client::protocol::{CellData, PaneSurfaceFrame};
 use std::collections::HashSet;
@@ -25,6 +27,8 @@ pub(crate) struct ScreenLink {
     pub(crate) url: String,
     /// What the pane draws for it, when that is not the address.
     pub(crate) label: Option<String>,
+    /// The machine it names, as for `open_web_link`.
+    pub(crate) machine: Option<String>,
 }
 
 /// The web links of `surface`'s panes from its top row down, each address
@@ -62,12 +66,19 @@ pub(super) fn screen_links(surface: &PaneSurfaceFrame, marked: bool) -> Vec<Scre
             for (row, columns) in link.rows() {
                 read.extend(columns.map(|column| (column, row)));
             }
-            if let Target::Web(url) = &link.target
-                && !link.unproven
-                && !links.iter().any(|listed| listed.url == *url)
+            let Target::Web(url) = &link.target else {
+                continue;
+            };
+            let pane = pane_identity(surface, (column, row));
+            let machine = elsewhere(url, pane.as_ref().map(|(pane, ..)| pane.as_str()));
+            if !link.unproven
+                && !links
+                    .iter()
+                    .any(|listed| listed.url == *url && listed.machine == machine)
             {
                 links.push(ScreenLink {
                     url: url.clone(),
+                    machine,
                     label: hidden_target(surface, &link)
                         .map(|_| super::touch::drawn_text(surface, &link).trim().to_owned()),
                 });

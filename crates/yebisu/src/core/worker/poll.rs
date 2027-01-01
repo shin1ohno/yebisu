@@ -4,7 +4,7 @@
 use super::{active::Active, failure, viewer::Viewer};
 use crate::core::{screen::Screen, store::Saved};
 use sheprd_backend::{Size, SurfaceUpdate, Terminal as _};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Reads every live pane once; true when a screen changed. An ended
 /// program is a new epoch (its pane closes after, `close_ended`). A pane
@@ -46,13 +46,13 @@ pub(super) fn drain(
             if matches!(update, SurfaceUpdate::Ended(_)) {
                 *epoch += 1;
             }
-            screen.apply(update);
-            changed = true;
+            changed |= screen.apply(update);
         }
         if let Some(pictures) = terminal.pictures() {
             screen.pictures = pictures;
             changed = true;
         }
+        changed |= screen.hide_held_cursor(Instant::now());
     }
     Ok(changed)
 }

@@ -12,6 +12,7 @@ mod catalog;
 pub(crate) use catalog::{
     DocCatalog, DocRows, DocSpace, InitialDocSelection, SessionInfo, TabInfo, other_machine,
 };
+mod clear_order;
 pub(crate) mod clipboard;
 mod command;
 use command::Queued;
@@ -97,6 +98,8 @@ pub(crate) mod kin;
 #[cfg(test)]
 mod leftover_space_tests;
 #[cfg(all(test, unix))]
+mod live_core_reading_tests;
+#[cfg(all(test, unix))]
 mod live_core_tests;
 pub(crate) mod liveness;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -117,7 +120,7 @@ mod pane_tree_tests;
 mod pane_worker_tests;
 mod paste;
 pub(crate) use paste::{Render, Upload};
-mod paste_path;
+pub(crate) mod paste_path;
 #[cfg(test)]
 pub(crate) mod paste_test_support;
 mod pictures;
@@ -128,6 +131,7 @@ pub(crate) mod preview;
 pub(crate) mod publication_probe;
 #[cfg(test)]
 mod quit_tests;
+pub(crate) mod read_all;
 #[cfg(test)]
 mod regression_tests;
 #[cfg(any(target_os = "ios", test))]
@@ -135,6 +139,7 @@ pub(crate) mod remote;
 pub(crate) mod remote_core;
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 pub(crate) mod remote_env;
+mod replay;
 pub(crate) mod resume;
 mod running;
 pub(crate) mod running_only;
@@ -638,7 +643,7 @@ impl Session {
 
     pub fn send(&self, command: Command) -> crate::Result<()> {
         let size = match &command {
-            Command::Resize(size) => Some(*size),
+            Command::Resize(size) | Command::Refit(size) => Some(*size),
             _ => None,
         };
         self.queue
@@ -712,19 +717,6 @@ pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
         return Some(root.join(format!("qa-{}", std::process::id())));
     }
     Some(root)
-}
-
-#[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
-fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(
-    stream: S,
-    enabled: bool,
-) -> crate::Result<sheprd_core_client::CoreBackend> {
-    if enabled {
-        let (stream, accounting, lost) = history_transport::Observed::new(stream);
-        history_transport::register(accounting, lost)?;
-        return clipboard::over(stream);
-    }
-    clipboard::over(stream)
 }
 
 type Observations = std::collections::BTreeMap<String, Option<ExternalObservation>>;

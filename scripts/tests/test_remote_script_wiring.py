@@ -14,6 +14,8 @@ HELPER = "core/remote.rs"
 DIALS = ["core/dial.rs", "host_settings/collector.rs"]
 # A photo for a Herdr 1 host goes over a stream of its own.
 UPLOAD = "shell/compose_sheet/host_files.rs"
+# A file or folder a person tapped is longer than the helper's 64 KiB.
+FILES = "host_files/ssh.rs"
 
 
 def users(pattern):
@@ -49,13 +51,17 @@ class RemoteScriptWiringTests(unittest.TestCase):
 
     def test_only_these_open_an_exec_and_each_wraps_its_script(self):
         self.assertEqual(users(r"\bexec_via\("), DIALS)
-        self.assertEqual(users(r"\bexec_ssh_stream\("), [DIALS[0], HELPER, UPLOAD])
+        self.assertEqual(users(r"\bexec_ssh_stream\("), [DIALS[0], HELPER, FILES, UPLOAD])
         upload = (SRC / UPLOAD).read_text(encoding="utf-8")
         self.assertIn("let command = crate::remote_sh::command(&command(", upload)
         self.assertEqual(upload.count("&command)"), 1)
         reader = (SRC / "host_settings/command.rs").read_text(encoding="utf-8")
         self.assertIn("let command = crate::remote_sh::command(&script);", reader)
         self.assertEqual(reader.count("Ok(command)"), 1)
+        files = (SRC / FILES).read_text(encoding="utf-8")
+        self.assertIn("let command = crate::remote_sh::command(script);", files)
+        self.assertEqual(files.count("&command)"), 1)
+        self.assertIn("refuse_demo(host)", files.split("sheprd_client::exec_ssh_stream(")[0])
         dial = (SRC / DIALS[0]).read_text(encoding="utf-8")
         self.assertIn("let command = crate::remote_sh::command(script);", dial)
         self.assertEqual(dial.count("&command"), 2)

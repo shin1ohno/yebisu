@@ -107,6 +107,10 @@ fn scripts() -> Vec<(&'static str, String)> {
         "EternalTerminal start",
         yebisu_et::bootstrap::COMMAND.to_owned(),
     ));
+    let hosts = crate::host_files::HostPath::resolve("/etc/hosts", None)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    all.push(("file read", crate::host_files::script::read(&hosts)));
+    all.push(("folder list", crate::host_files::script::list(&hosts)));
     all.push((
         "Herdr keys",
         crate::actions::herdr_keys::READ_CONFIG.to_owned(),

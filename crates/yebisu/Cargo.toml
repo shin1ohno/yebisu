@@ -36,6 +36,9 @@ image.workspace = true
 # Skips to the next escape in terminal output (core/clipboard.rs); GPUI and the
 # emulator already build this version.
 memchr = "2"
+# Reads the host of a pressed address as a browser does
+# (terminal_links/localhost.rs); GPUI and the mod wire already build this version.
+url = "2"
 # Inflates images programs print, never past a given size (core/pictures/);
 # the lock file has this version for flate2.
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
@@ -68,8 +71,8 @@ yebisu-native = { path = "../yebisu-native" }
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-mp3", "tracing"] }
 objc2 = "0.6.4"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSProcessInfo", "NSString", "NSDictionary", "std"] }
-objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIApplication", "UICommand", "UIEditMenuInteraction", "UIMenu", "UIMenuElement", "UIPasteboard", "std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSProcessInfo", "NSString", "NSDictionary", "NSEnumerator", "NSSet", "std"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIAccessibility", "UIApplication", "UICommand", "UIEditMenuInteraction", "UIMenu", "UIMenuElement", "UIPasteboard", "UIScene", "UIWindowScene", "UIWindowSceneGeometry", "std"] }
 
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
 # The QA layer finds the UIWindow of the publishing GPUI window from its

@@ -47,6 +47,12 @@ GraphicsFile path. OSC 52 remains the existing bounded UTF-8-only, one-shot queu
 Runtime choices: explicit Select mode versus double-click/drag initiation;
 manual Copy versus Copy on selection. Both remain local and share cancellation.
 
+A drag past the top or bottom edge of its pane scrolls the pane until it comes
+back or ends, faster the farther it is, and the rows that pass stay selected
+(handoff_view/long_selection.rs, parity #183). Copy takes them all. It needs a
+pane with history whose program does not read the mouse; it ends when a selected
+row changes, and stops growing at 500,000 cells.
+
 In explicit Select mode, a finger drag starting on an eligible terminal cell
 selects immediately; movement extends the range and release includes its final
 position. Cancelled contacts discard the in-progress range without copying.
@@ -98,8 +104,20 @@ as before.
 
 Native edit actions use the SDK's scoped origin, independent of Command mapping
 and shortcut priority: Paste starts normal paste; Copy and Cut copy the selection;
-Select All, offered only while an edit menu is open so that Command-A stays
-the program's, selects what the pane shows and leaves the edit bar with Copy. Neither edge of a native action sends terminal keys.
+Select All, offered only while an edit menu is open, and Command-A, unless
+Command types Control, take the terminal with its history
+(handoff_view/select_all.rs, parity #871). The pane stays highlighted whole while
+it prints. Copy then asks the host: Herdr 1 with `pane.selection.read`, Herdr 2
+with a second view that types nothing and reads the newest 10,000 rows at most;
+the status says when that is not all. A pane without a history, one the menu was
+opened on beside the focused one, and a host that cannot read it give what is
+drawn, and the edit bar offers Copy. Neither edge of a native action sends
+terminal keys.
+Copy mode (`handoff_view/copy_mode.rs`, parity #1287) starts from the palette,
+Shift-Command-C or Herdr's `prefix [` and selects by keys: h j k l and arrows, w b e,
+0 ^ $, gg G, Page Up/Down and Control-U/D/B/F, v, V and Control-V to mark, o for the
+other end, y or Return to copy, Escape or q to leave. No key reaches the terminal
+until it ends; the pane then returns to where it was scrolled.
 Physical Command-C/V retain the runtime Command/priority rule. Selection keeps
 native editing focus; text callbacks themselves enforce selection/input isolation.
 
@@ -141,6 +159,11 @@ blocked, so pressing it turned Select on (P13 owner device check, steps 7-13 and
 21-25). A hardware key press does not release a discard fence: the key reaches
 the terminal, and only text commits stay refused until a gesture above or the
 SDK native retirement.
+
+On a pane whose program reads the mouse, a press released on its own cell is also
+that program's click: Down and Up go to the pane under it and no highlight stays.
+A press that leaves its cell, Shift, Select mode and the second press of Start:
+Double tap still select on the iPad (`terminal_tap.rs`).
 
 The settings sheet fences late native commits too, but that fence holds no
 discarded composition: the next fresh key press releases it before UIKit types

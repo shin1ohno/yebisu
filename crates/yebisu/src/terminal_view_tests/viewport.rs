@@ -12,6 +12,8 @@ use std::{
 
 #[path = "cell_width.rs"]
 mod cell_width;
+#[path = "images.rs"]
+mod images;
 #[path = "reclaim.rs"]
 mod reclaim;
 
@@ -59,7 +61,7 @@ fn resize_fits_the_painted_terminal_across_chrome_states(cx: &mut TestAppContext
                 cx.notify();
             });
         });
-        cx.run_until_parked();
+        crate::terminal_view::settle::settled(cx);
         let slot = painted(cx, "shell-terminal");
         let tabs = painted(cx, "shell-tab-row");
         let status_height = layout::STATUS_BAR_HEIGHT;
@@ -102,6 +104,7 @@ fn review_14713472104_a_fold_and_unfold_keeps_the_link_and_the_size(cx: &mut Tes
     let mut sent = Vec::new();
     for (width, narrow) in [(1024., false), (340., true), (1024., false)] {
         cx.simulate_resize(size(px(width), px(834.)));
+        crate::terminal_view::settle::settled(cx);
         for _ in 0..5 {
             view.update(cx, |this, cx| {
                 this.poll_terminal(cx);

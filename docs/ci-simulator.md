@@ -687,6 +687,7 @@ No UI test reads text off the screen to find, press or confirm a control. The OC
 - Text stays a screenshot check only where the text is the subject. One is left: P15's host
   settings block (`SmokeQA+Theme.swift`, `p15Host`) reads the screenshot with Vision to show
   the current host and never the old one; the test first waits until `qa.state` shows that host.
+  The tests of "Drawn glyphs" below read pixels, not text, for the same reason.
 
 The Mac-mini-only tests follow the same rules: P11 (`testP11Settings`, run by
 `p11-check.py`; `testP11Observer{Text,Drawing,Modal,Disabled}`, run by
@@ -942,6 +943,35 @@ notification not received"). The opt-in probe `TEST_RUNNER_PALETTE_ANIMATION_QA=
 - **The same class without a palette.** P9's C-anim (above) has this signature, a
   `CASDFElementLayer` animation that did not end.
 - **Do not hide it.** Lengthening the peer's or XCTest's timeouts would only hide it.
+
+## Drawn glyphs (not run yet)
+
+`SmokeQA+Drawn.swift` holds one test for each report of a glyph that is in the terminal or the
+sidebar but not on the screen. They were written on Linux, where Swift does not compile, and no
+driver or CI job runs them: **none has been compiled or run yet**. The issues stay open in
+`docs/parity/issues.json` until a run is recorded here.
+
+| Test | herdr-app | What it reads | State |
+|---|---|---|---|
+| `testDrawnLeadingEmoji` | #844 | a yellow hand in the first cells of a regular and of a bold row | not run yet |
+| `testDrawnEmojiRow` | #270 | seven emoji in colour, no two with the same pixels | not run yet |
+| `testDrawnZoomKeepsText` | #1022 | text in 20 screenshots, after each Zoom and Unzoom of ten rounds with four panes | not run yet |
+| `testDrawnFontFaces` | #1069 | the font ids and the width of one word in `qa.state`'s `fonts` | not run yet |
+| `testDrawnEmojiSpaceName` | #345 | a purple heart in the current space's row and in the rail | not run yet |
+
+The Simulator build prints the rows itself with `YEBISU_GLYPH_QA` (`leading-emoji`, `emoji-row`,
+`text`; `core_mock/glyph_qa.rs`), reports the faces with `YEBISU_FONT_QA` (`qa_ax_fonts.rs`) and
+names the space with `YEBISU_CORE_DOC_QA=emoji-space`. The colour and share limits in the tests
+are estimates; set them from the first run's `DRAWN` lines and screenshots.
+
+`just ios-panes` builds and installs the app, generates the project and leaves both in place. Then
+run one of them, or all five with one `-only-testing` each, on the same Simulator:
+
+```
+just guarded xcodebuild test -project scripts/ios/smoke-qa/SmokeOracle.xcodeproj -scheme SmokeOracle \
+  -only-testing:"SmokeOracle/SmokeQA/testDrawnLeadingEmoji()" -destination "id=$HERDR_IOS_SIMULATOR" \
+  -derivedDataPath target/ios-smoke/build -resultBundlePath target/ios-drawn.xcresult CODE_SIGNING_ALLOWED=NO
+```
 
 ## Physical scrollback collector
 

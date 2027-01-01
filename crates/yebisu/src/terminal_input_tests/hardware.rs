@@ -9,6 +9,8 @@ mod command_chords;
 mod composed_text;
 #[path = "hardware/control_v.rs"]
 mod control_v;
+#[path = "hardware/file_paste.rs"]
+mod file_paste;
 #[path = "hardware/full_screen_chord.rs"]
 mod full_screen_chord;
 #[path = "hardware/hangul.rs"]
@@ -21,6 +23,8 @@ mod left_to_ime;
 mod middle_click;
 #[path = "hardware/paste_behind_resize.rs"]
 mod paste_behind_resize;
+#[path = "hardware/paste_table.rs"]
+mod paste_table;
 #[path = "hardware/popup_target.rs"]
 mod popup_target;
 #[path = "hardware/window.rs"]

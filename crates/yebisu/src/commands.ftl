@@ -1,6 +1,7 @@
 commands-close-pane = Close Pane
 commands-close-tab = Close Tab
 commands-command-palette = Command Palette
+commands-copy-mode = Copy Mode
 commands-decrease-font-size = Zoom Out
 commands-find = Find
 commands-focus-down = Focus Down

@@ -193,13 +193,16 @@ impl TerminalInput {
             self.stalled = false;
             self.destination = next;
         }
+        // A tab at the computer's size takes keys at that size: the first one
+        // gives it this iPad's (`core/keep.rs`).
         let sized = self.destination.is_some()
-            && size.is_none_or(|size| {
-                live.surface.as_ref().is_some_and(|s| {
-                    s.frame.width == size.surface_size.cols
-                        && s.frame.height == size.surface_size.rows
-                })
-            });
+            && (live.watching
+                || size.is_none_or(|size| {
+                    live.surface.as_ref().is_some_and(|s| {
+                        s.frame.width == size.surface_size.cols
+                            && s.frame.height == size.surface_size.rows
+                    })
+                }));
         self.stalled &= sized && self.pending.is_some();
         self.ready = sized && !self.stalled;
     }

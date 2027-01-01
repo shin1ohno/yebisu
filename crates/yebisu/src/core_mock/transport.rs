@@ -54,6 +54,9 @@ pub(crate) struct Control {
     pub write_chunk: Arc<AtomicUsize>,
     /// 1: partial byte, 2: whole final write.
     pub write_mode: Arc<AtomicUsize>,
+    /// A slow link: while on, only this many more bytes arrive.
+    pub slow: Arc<AtomicBool>,
+    pub allowed: Arc<AtomicUsize>,
 }
 pub(crate) struct Guarded {
     socket: UnixStream,
@@ -67,7 +70,19 @@ impl Guarded {
 impl Read for Guarded {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         self.control.read.pass();
-        let read = self.socket.read(bytes);
+        let mut room = bytes.len();
+        let slow = self.control.slow.load(Ordering::Acquire);
+        if slow {
+            room = room.min(self.control.allowed.load(Ordering::Acquire));
+            if room == 0 {
+                std::thread::sleep(Duration::from_millis(2));
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+        }
+        let read = self.socket.read(&mut bytes[..room]);
+        if slow && let Ok(count) = read {
+            self.control.allowed.fetch_sub(count, Ordering::AcqRel);
+        }
         if matches!(read, Ok(n) if n > 0) {
             self.control.after_read.pass();
         }

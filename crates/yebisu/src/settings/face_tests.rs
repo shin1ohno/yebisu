@@ -229,6 +229,9 @@ pub(super) fn every_value() -> Values {
         font: TerminalFont {
             size: Some(47.123_456),
             family: "\"".repeat(128),
+            fallbacks: vec!["\"".repeat(128); 7],
+            cjk: Some("\"".repeat(128)),
+            line_height: 1.95,
             weight: 900,
             bold_weight: Some(900),
             features: (0..16).map(|n| format!("-cv{n:02}")).collect(),
@@ -246,7 +249,11 @@ pub(super) fn every_value() -> Values {
 #[test]
 fn the_longest_font_values_leave_most_of_the_settings_file_free() {
     let root = directory("face-size");
-    let values = every_value();
+    let mut values = every_value();
+    // A list of families is only ever written by hand; the longest fits too.
+    save(&root, &values);
+    assert_eq!(load(&root), values);
+    values.font.fallbacks.clear();
     save(&root, &values);
     assert_eq!(load(&root), values);
     let length = text(&root).len();
@@ -261,6 +268,8 @@ fn font_edits_before_the_first_load_win_one_by_one() {
     for key in [
         Key::Size,
         Key::Family,
+        Key::Cjk,
+        Key::LineHeight,
         Key::Weight,
         Key::BoldWeight,
         Key::Features,
@@ -276,6 +285,9 @@ fn font_edits_before_the_first_load_win_one_by_one() {
             let changed = TerminalFont {
                 size: Some(20.),
                 family: "Menlo".into(),
+                fallbacks: vec!["Courier".into()],
+                cjk: Some("Hiragino Sans".into()),
+                line_height: 1.2,
                 weight: 700,
                 bold_weight: Some(400),
                 features: vec!["zero".into()],
@@ -289,7 +301,12 @@ fn font_edits_before_the_first_load_win_one_by_one() {
             for font in [&mut values.font, &mut expected] {
                 match key {
                     Key::Size => font.size = source.size,
-                    Key::Family => font.family = source.family.clone(),
+                    Key::Family => {
+                        font.family = source.family.clone();
+                        font.fallbacks = source.fallbacks.clone();
+                    }
+                    Key::Cjk => font.cjk = source.cjk.clone(),
+                    Key::LineHeight => font.line_height = source.line_height,
                     Key::Weight => font.weight = source.weight,
                     Key::BoldWeight => font.bold_weight = source.bold_weight,
                     Key::Features => font.features = source.features.clone(),

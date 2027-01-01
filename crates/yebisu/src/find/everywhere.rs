@@ -27,6 +27,8 @@ use std::{
 
 const WIDTH: f32 = 440.;
 const MAX_HEIGHT: f32 = 360.;
+/// Stands for a match while Settings › Display hides the terminals' text.
+const HIDDEN: &str = "Text hidden";
 /// How long the terminal of a chosen row may take to open.
 const JUMP: Duration = Duration::from_secs(10);
 
@@ -328,6 +330,18 @@ impl Smoke {
         });
     }
 
+    /// The number and the line drawn for `outcome`. The line is a terminal's
+    /// text, which Settings › Display can hide.
+    fn shown_match(&self, outcome: &Outcome) -> (u64, String) {
+        match outcome {
+            Outcome::Found { total, .. } if self.terminal_look.text_hidden => {
+                (*total, HIDDEN.into())
+            }
+            Outcome::Found { total, line } => (*total, line.clone()),
+            Outcome::NotSearched => (0, String::new()),
+        }
+    }
+
     /// The list under the find bar.
     pub(crate) fn render_everywhere(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let list = self.find.as_ref()?.everywhere.as_ref()?;
@@ -340,10 +354,7 @@ impl Smoke {
                 .child(text)
         };
         let rows = list.found.iter().enumerate().map(|(index, row)| {
-            let (total, line) = match &row.entry.outcome {
-                Outcome::Found { total, line } => (*total, line.clone()),
-                Outcome::NotSearched => (0, String::new()),
-            };
+            let (total, line) = self.shown_match(&row.entry.outcome);
             let title = format!("{} · {}", row.entry.label, row.space);
             div()
                 .id(("find-everywhere-row", index))

@@ -267,6 +267,12 @@ impl Smoke {
         (wants && (panels.fits || panels.over)).then_some(&self.shell.mod_view)
     }
 
+    /// The app leaves the front (`terminal_controls/unfinished.rs`).
+    pub(crate) fn end_unfinished_mod_selections(&mut self) {
+        self.shell.mod_view.end_unfinished_selection();
+        self.shell.mod_windows.end_unfinished_selections();
+    }
+
     /// Asks the layout for M2 while a mod is open there.
     fn sync_mod_region(&mut self) {
         let shown = &self.shell.mod_view;

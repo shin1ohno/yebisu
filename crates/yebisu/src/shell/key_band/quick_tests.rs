@@ -601,19 +601,34 @@ fn a_later_prefix_of_a_focused_terminal_ends_with_the_focus(cx: &mut TestAppCont
 /// focus, as it does one that a focused terminal waits with.
 #[gpui::test]
 fn a_prefix_without_focus_ends_when_a_sheet_opens(cx: &mut TestAppContext) {
-    let (view, cx, _replies) = bare(cx, 340.);
-    view.update_in(cx, |app, window, cx| {
-        app.actions.herdr_prefix = true;
-        app.focus.focus(window, cx);
-    });
-    cx.run_until_parked();
-    tap_row_key(&view, cx, "key-band-prefix");
-    let armed =
-        |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.actions.host_keys.armed());
-    assert!(armed(cx), "fixture");
-    view.update_in(cx, |app, window, cx| app.begin_settings_modal(window, cx));
-    cx.run_until_parked();
-    assert!(!armed(cx));
+    type Step = fn(&mut Smoke, &mut Window, &mut Context<Smoke>);
+    let sheets: [(&str, Step); 3] = [
+        ("Settings", Smoke::begin_settings_modal),
+        ("Compose", Smoke::open_compose),
+        ("forwards", |app, window, cx| {
+            app.setup.hosts = vec!["sandbox".into()];
+            app.open_forward_sheet("sandbox".into(), window, cx);
+        }),
+    ];
+    for (name, open) in sheets {
+        let (view, cx, _replies) = bare(cx, 340.);
+        view.update_in(cx, |app, window, cx| {
+            app.actions.herdr_prefix = true;
+            app.focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+        tap_row_key(&view, cx, "key-band-prefix");
+        let armed =
+            |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.actions.host_keys.armed());
+        assert!(armed(cx), "fixture");
+        view.update_in(cx, |app, window, cx| {
+            open(app, window, cx);
+            assert!(app.input_modal(), "{name} did not open");
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!armed(cx), "{name}");
+    }
 }
 
 /// Issue 2156: a finger is on the arrow key as the app leaves the screen (the

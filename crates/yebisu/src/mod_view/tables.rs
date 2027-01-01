@@ -73,7 +73,9 @@ pub(crate) const GROUP_HOVER: &str = "group_hover";
 pub(crate) const TRIGGER: &str = "trigger";
 pub(crate) const CONTENT: &str = "content";
 /// Every method `scene` reads, but the commands of a path.
-pub(crate) const METHODS: [&str; 14] = [
+pub(crate) const METHODS: [&str; 16] = [
+    super::motion::LOOP,
+    super::motion::TRANSITION,
     SCROLL_X,
     SCROLL_Y,
     SELECTABLE,

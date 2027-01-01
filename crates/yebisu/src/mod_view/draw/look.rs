@@ -37,7 +37,7 @@ pub(super) fn node(
         element = states(element, scene, &node.look, painter.pointer);
     }
     match node.kind {
-        Kind::Image | Kind::Svg => picture::draw(element, index, node, &painter.pictures),
+        Kind::Image | Kind::Svg => picture::draw(element, index, node, painter),
         Kind::Path => shape::draw(element, index, scene),
         Kind::Unknown(component) => element
             .debug_selector(move || format!("mod-unknown-{index}"))
