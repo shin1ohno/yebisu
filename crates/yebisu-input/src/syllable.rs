@@ -193,7 +193,7 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     /// The text at the front before its caret; none with a selection.
-    fn before_caret(&self) -> &str {
+    pub(crate) fn before_caret(&self) -> &str {
         self.document()
             .filter(|document| document.selected().is_empty())
             .map_or("", |document| {

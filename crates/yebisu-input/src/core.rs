@@ -24,7 +24,7 @@ use crate::{
     key::{Mods, Stroke},
     outbox::{Outbox, refuse},
     press::{Claim, Held},
-    syllable::WORD,
+    syllable::{WORD, ends_in_syllable},
     world::{Arrival, Dest, FieldId, Layer, LayerId, Place, Slot, World},
 };
 
@@ -562,7 +562,8 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         let stale = std::mem::take(&mut self.stale);
         if stale {
-            self.syllable = false;
+            // UIKit goes on with one that still stands there (F10).
+            self.syllable &= ends_in_syllable(self.before_caret());
             self.over.clear();
         }
         stale
