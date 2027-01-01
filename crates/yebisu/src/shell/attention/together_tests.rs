@@ -66,25 +66,39 @@ fn a_refusal_tells_how_many_of_its_tap_were_answered() {
     let mut sharing = Sharing::default();
     let round = sharing.round(vec![id("a"), id("b"), id("c")]);
     let why = || "It changed".to_owned();
-    let tells =
-        |sharing: &Sharing, without: &[AgentIdentity]| sharing.tells(&id("a"), without, why());
+    let tells = |sharing: &Sharing| sharing.tells(&id("a"), why());
+    assert!(sharing.is_busy(Some(round)) && !sharing.is_busy(None));
+    let refused = || (id("a"), Sent::Refused(why()));
+    sharing.hears(&[
+        refused(),
+        (id("b"), Sent::Sending),
+        (id("c"), Sent::Sending),
+    ]);
+    assert_eq!(tells(&sharing), "It changed");
+    assert!(sharing.is_busy(Some(round)));
+    sharing.hears(&[
+        refused(),
+        (id("b"), Sent::Delivered),
+        (id("c"), Sent::Sending),
+    ]);
     assert_eq!(
-        tells(&sharing, &[id("a")]),
+        tells(&sharing),
+        "1 other was answered, this one was not: It changed"
+    );
+    // c's host is gone: nobody knows whether it was answered, and b's answer
+    // is known still when b waits no more.
+    sharing.hears(&[refused()]);
+    assert!(tells(&sharing).starts_with("1 other was"));
+    assert!(!sharing.is_busy(Some(round)));
+    sharing.hears(&[refused(), (id("c"), Sent::Delivered)]);
+    assert_eq!(
+        tells(&sharing),
         "2 others were answered, this one was not: It changed"
     );
-    assert_eq!(
-        tells(&sharing, &[id("a"), id("c")]),
-        "The other one was answered, this one was not: It changed"
-    );
-    assert_eq!(tells(&sharing, &[id("a"), id("b"), id("c")]), "It changed");
-    assert_eq!(sharing.tells(&id("z"), &[], why()), "It changed");
-    sharing.goes_on(|agent| *agent == id("b"));
-    assert!(sharing.is_busy(Some(round)) && !sharing.is_busy(None));
-    sharing.goes_on(|_| false);
-    assert!(!sharing.is_busy(Some(round)));
+    assert_eq!(sharing.tells(&id("z"), why()), "It changed");
     // Answered by itself since, it has nothing to do with the others.
     sharing.leaves_round(&id("a"));
-    assert_eq!(tells(&sharing, &[id("a")]), "It changed");
+    assert_eq!(tells(&sharing), "It changed");
 }
 
 fn at(folder: &str, host: &str) -> (Option<String>, String, String) {

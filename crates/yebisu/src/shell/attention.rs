@@ -152,6 +152,13 @@ impl Smoke {
         blocked.map(|(_, reason)| reason.clone())
     }
 
+    /// How far the last answer to an agent got, also when it waits no more.
+    fn sent_to(&self, id: &AgentIdentity) -> Option<Sent> {
+        let (_, address) = split_pane_identity(&id.pane);
+        let view = self.terminal_for(&id.host, id.kind)?;
+        view.core.as_ref()?.answered(address)
+    }
+
     /// The cards to draw, top to bottom: who waits, and answered cards that
     /// keep their place.
     fn attention_cards(&mut self) -> Vec<CardOf> {
@@ -162,7 +169,11 @@ impl Smoke {
             let of = waiting.iter().find(|to| to.line.row.identity == *id);
             of.is_some_and(|to| to.sent == Some(Sent::Sending))
         };
+        let asked = self.shell.attention.sharing.asked();
+        let news = asked.filter_map(|id| Some((id.clone(), self.sent_to(id)?)));
+        let news: Vec<(AgentIdentity, Sent)> = news.collect();
         let attention = &mut self.shell.attention;
+        attention.sharing.hears(&news);
         attention.prune(now, sending);
         let mut cards: Vec<(u64, CardOf)> = waiting
             .into_iter()
@@ -195,14 +206,9 @@ impl Smoke {
                 Some((rank, card))
             })
             .collect();
-        let without = cards.iter().map(|(_, card)| card).filter(|card| {
-            let sending = card.to.sent == Some(Sent::Sending);
-            card.refused.is_some() || sending
-        });
-        let without: Vec<AgentIdentity> = without.map(|card| card.id().clone()).collect();
         for (_, card) in &mut cards {
             if let Some(why) = card.refused.take() {
-                card.refused = Some(attention.sharing.tells(card.id(), &without, why));
+                card.refused = Some(attention.sharing.tells(card.id(), why));
             }
         }
         let drawn: Vec<AgentIdentity> = cards

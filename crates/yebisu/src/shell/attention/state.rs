@@ -272,7 +272,6 @@ impl AttentionState {
     /// on their way.
     pub(super) fn prune(&mut self, now: Instant, sending: impl Fn(&AgentIdentity) -> bool) {
         let first = &self.first;
-        self.sharing.goes_on(&sending);
         let sharing = &self.sharing;
         self.chosen.retain(|id, chosen| {
             let failed = chosen.failed.is_some() && first.contains_key(id);

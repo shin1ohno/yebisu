@@ -53,9 +53,19 @@ pub(super) struct Sharing {
     out: BTreeMap<AgentIdentity, Arc<Together>>,
     apart: BTreeMap<AgentIdentity, Arc<Together>>,
     count: u64,
-    rounds: Vec<(u64, Vec<AgentIdentity>)>,
-    /// The rounds in which an answer is still on its way.
-    busy: BTreeSet<u64>,
+    rounds: Vec<Round>,
+}
+
+/// A tap that answered several.
+#[derive(Debug)]
+struct Round {
+    number: u64,
+    ids: Vec<AgentIdentity>,
+    /// Those whose terminal took the key. Who is gone from the list without
+    /// that is not counted: its host may be gone.
+    answered: BTreeSet<AgentIdentity>,
+    /// An answer is still on its way.
+    busy: bool,
 }
 
 fn holds(list: &BTreeMap<AgentIdentity, Arc<Together>>, to: &Waiting) -> bool {
@@ -96,47 +106,52 @@ impl Sharing {
 
     fn round(&mut self, ids: Vec<AgentIdentity>) -> u64 {
         self.count += 1;
-        self.rounds.push((self.count, ids));
+        self.rounds.push(Round {
+            number: self.count,
+            ids,
+            answered: BTreeSet::new(),
+            busy: true,
+        });
         let more = self.rounds.len().saturating_sub(ROUNDS);
         self.rounds.drain(..more);
         self.count
     }
 
-    /// Notes in which rounds answers are on their way.
-    pub(super) fn goes_on(&mut self, sending: impl Fn(&AgentIdentity) -> bool) {
-        let rounds = self.rounds.iter();
-        let busy = rounds.filter(|(_, ids)| ids.iter().any(&sending));
-        self.busy = busy.map(|(round, _)| *round).collect();
+    /// Everybody whom one of the last taps was for.
+    pub(super) fn asked(&self) -> impl Iterator<Item = &AgentIdentity> {
+        self.rounds.iter().flat_map(|round| &round.ids)
     }
 
-    pub(super) fn is_busy(&self, round: Option<u64>) -> bool {
-        round.is_some_and(|round| self.busy.contains(&round))
+    /// Notes how far the answers of each tap got.
+    pub(super) fn hears(&mut self, sent: &[(AgentIdentity, Sent)]) {
+        for round in &mut self.rounds {
+            let of = sent.iter().filter(|(id, _)| round.ids.contains(id));
+            let is = |wanted: Sent| of.clone().filter(move |(_, sent)| *sent == wanted);
+            let delivered = is(Sent::Delivered).map(|(id, _)| id.clone());
+            round.busy = is(Sent::Sending).next().is_some();
+            round.answered.extend(delivered);
+        }
     }
 
-    /// Why an answer did not arrive, with how many of the same tap did;
-    /// `without` are those who have none, or not yet.
-    pub(super) fn tells(
-        &self,
-        id: &AgentIdentity,
-        without: &[AgentIdentity],
-        why: String,
-    ) -> String {
-        let round = self.rounds.iter().rfind(|(_, ids)| ids.contains(id));
-        let Some((_, ids)) = round else {
-            return why;
-        };
-        let answered = ids.iter().filter(|id| !without.contains(id)).count();
-        match answered {
+    pub(super) fn is_busy(&self, number: Option<u64>) -> bool {
+        let busy = |round: &Round| round.busy && Some(round.number) == number;
+        self.rounds.iter().any(busy)
+    }
+
+    /// Why an answer did not arrive, with how many of the same tap did.
+    pub(super) fn tells(&self, id: &AgentIdentity, why: String) -> String {
+        let of = self.rounds.iter().rfind(|round| round.ids.contains(id));
+        match of.map_or(0, |round| round.answered.len()) {
             0 => why,
-            1 => format!("The other one was answered, this one was not: {why}"),
+            1 => format!("1 other was answered, this one was not: {why}"),
             count => format!("{count} others were answered, this one was not: {why}"),
         }
     }
 
     /// The agent is asked for itself from now on.
     pub(super) fn leaves_round(&mut self, id: &AgentIdentity) {
-        for (_, ids) in &mut self.rounds {
-            ids.retain(|other| other != id);
+        for round in &mut self.rounds {
+            round.ids.retain(|other| other != id);
         }
     }
 }
