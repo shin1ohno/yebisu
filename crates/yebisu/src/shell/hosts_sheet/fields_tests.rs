@@ -248,6 +248,22 @@ fn return_and_escape_keep_the_field_and_tab_goes_on(cx: &mut TestAppContext) {
     });
 }
 
+/// Tab into the empty Name field is no typing: a nearby device the person
+/// picks then still gives its name.
+#[gpui::test]
+fn tab_into_the_name_leaves_it_to_a_nearby_device(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    tap(cx, HOST);
+    cx.simulate_keystrokes("shift-tab");
+    view.read_with(cx, |this, _| {
+        assert!(this.field_has_cursor(field::HOST_NAME));
+    });
+    view.update(cx, |this, cx| {
+        this.suggest_host_name("mini.local", "Mini".into(), cx);
+        assert_eq!(this.field_text(field::HOST_NAME), Some("Mini"));
+    });
+}
+
 /// A name typed by the person is saved, a suggested one only for the device
 /// it came with, and one the person did not touch not at all.
 #[test]

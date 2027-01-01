@@ -96,3 +96,35 @@ fn a_word_typed_twice_by_touch_is_there_twice() {
         assert_eq!(sent(effects), ["さ"]);
     }
 }
+
+/// A field whose text a job reads keeps what is marked there, or refuses what
+/// comes later. UIKit marks that once more when the field listens again.
+#[test]
+fn a_word_that_a_job_ended_does_not_come_back() {
+    for late in [false, true] {
+        let mut core = Core::default();
+        let show = |core: &mut Core<&'static str>, enabled| {
+            let mut world = world(true);
+            world.layers[0].fields[0].enabled = enabled;
+            core.sync::<NoKeys>(world, &mut NoKeys)
+        };
+        show(&mut core, true);
+        assert!(core.ime_press(false, &mut NoKeys).0);
+        down(&mut core, 1);
+        if late {
+            show(&mut core, false);
+        }
+        core.mark(None, "さ", None, &mut NoKeys);
+        core.key_up::<()>("s");
+        down(&mut core, 0);
+        show(&mut core, false);
+        block(&mut core);
+        show(&mut core, true);
+        block(&mut core);
+        let shown = |core: &Core<&'static str>| core.field(FIND).map(|one| one.text().to_owned());
+        let before = shown(&core);
+        assert_eq!(before.as_deref(), Some(if late { "" } else { "さ" }));
+        core.mark(None, "さ", None, &mut NoKeys);
+        assert_eq!(shown(&core), before, "late: {late}");
+    }
+}

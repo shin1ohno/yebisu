@@ -1,10 +1,14 @@
 //! One reader per connection; reconnect replaces all mailboxes before starting.
 use crate::{
-    input_target::{Backlog, Reach, Refusals, Target},
+    input_target::{Backlog, Reach, Refusals, Target, Turn, typed},
     live::Live,
     terminal::InputTarget,
 };
-use sheprd_client::{Client, ClientEvent, ClientHandle, SendError, protocol::ClientPaneInputEvent};
+use sheprd_client::{
+    Client, ClientEvent, ClientHandle, SendError,
+    clipboard::ClipboardImageUpload,
+    protocol::{ClientClipboardImageTarget, ClientPaneInputEvent},
+};
 use std::sync::{
     Arc, Mutex, OnceLock, PoisonError, TryLockError,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -21,6 +25,13 @@ fn next_generation() -> u64 {
     NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
+/// A paste whose turn came: its place in the connection's queue, to fill.
+pub(crate) struct Slot {
+    pub id: u64,
+    pub target: Target,
+    pub upload: ClipboardImageUpload,
+}
+
 pub(crate) struct Link {
     pub notification_active: Arc<AtomicBool>,
     pub generation: u64,
@@ -35,6 +46,8 @@ pub(crate) struct Link {
     /// The inbox's `Live::published_reach`, likewise.
     published_reach: Arc<Mutex<Reach>>,
     backlog: Backlog,
+    /// For `Smoke::publish_pastes`.
+    pub slots: Vec<Slot>,
     /// Input accepted by `send_to` that could not be sent after all.
     pub refused: Refusals,
     /// A dial was allowed and has not ended.
@@ -55,6 +68,7 @@ impl Default for Link {
             published_epoch: live.published_epoch.clone(),
             published_reach: live.published_reach.clone(),
             backlog: Backlog::default(),
+            slots: Vec::new(),
             refused: Refusals::default(),
             dialing: false,
             reader: None,
@@ -99,6 +113,7 @@ impl Link {
             self.retired_readers.push(reader);
         } // Never join on the UI thread.
         self.refuse_backlog();
+        self.slots.clear();
         self.dialing = false;
         self.generation = next_generation();
         let mut live = Live::default();
@@ -242,14 +257,31 @@ impl Link {
         target: &Target,
         event: ClientPaneInputEvent,
     ) -> crate::Result<()> {
+        self.queue(target, |backlog| backlog.push(target, event))
+    }
+
+    /// The same for a paste. When its turn comes it is in `slots`.
+    pub(crate) fn paste_to(&mut self, target: &Target, id: u64) -> crate::Result<()> {
+        self.queue(target, |backlog| backlog.push_paste(target, id))
+    }
+
+    fn queue(
+        &mut self,
+        target: &Target,
+        push: impl FnOnce(&mut Backlog) -> bool,
+    ) -> crate::Result<()> {
         if self.handle.is_none() || !self.reaches(target) {
             return Err(crate::Error::InputGone);
         }
-        if !self.backlog.push(target, event) {
+        if !push(&mut self.backlog) {
             return Err(crate::Error::InputQueue);
         }
         self.pump();
         Ok(())
+    }
+
+    pub(crate) fn holds_paste(&self, id: u64) -> bool {
+        self.backlog.holds_paste(id) || self.slots.iter().any(|slot| slot.id == id)
     }
 
     /// Sends what waits, as far as the connection has room for it.
@@ -257,10 +289,27 @@ impl Link {
         while let Some(batch) = self.backlog.front() {
             let sent = match &self.handle {
                 Some(handle) if self.reaches(&batch.target) => {
-                    let (boot, events) = (&batch.target.boot, batch.events.iter().cloned());
-                    match &batch.target.target {
-                        InputTarget::Pane(id) => handle.send_input(boot, id, events),
-                        InputTarget::Popup(id) => handle.send_popup_input(boot, id, events),
+                    let (boot, to) = (&batch.target.boot, &batch.target.target);
+                    match (&batch.what, to) {
+                        (Turn::Events(events), InputTarget::Pane(pane)) => {
+                            handle.send_input(boot, pane, events.iter().cloned())
+                        }
+                        (Turn::Events(events), InputTarget::Popup(popup)) => {
+                            handle.send_popup_input(boot, popup, events.iter().cloned())
+                        }
+                        (Turn::Paste(id), to) => {
+                            let wire = match to.clone() {
+                                InputTarget::Pane(id) => ClientClipboardImageTarget::Pane(id),
+                                InputTarget::Popup(id) => ClientClipboardImageTarget::Popup(id),
+                            };
+                            handle.reserve_clipboard_input(boot, wire).map(|upload| {
+                                self.slots.push(Slot {
+                                    id: *id,
+                                    target: batch.target.clone(),
+                                    upload,
+                                });
+                            })
+                        }
                     }
                 }
                 _ => Err(SendError::Disconnected),
@@ -274,10 +323,13 @@ impl Link {
     }
 
     fn refuse_front(&mut self) {
-        for event in self.backlog.pop().into_iter().flat_map(|b| b.events) {
-            if crate::input_target::typed(&event) {
-                self.refused.note(yebisu_input::Why::TerminalGone);
-            }
+        let lost = match self.backlog.pop().map(|batch| batch.what) {
+            Some(Turn::Events(events)) => events.iter().filter(|e| typed(e)).count(),
+            Some(Turn::Paste(_)) => 1,
+            None => 0,
+        };
+        for _ in 0..lost {
+            self.refused.note(yebisu_input::Why::TerminalGone);
         }
     }
     fn refuse_backlog(&mut self) {

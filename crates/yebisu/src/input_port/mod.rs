@@ -18,8 +18,9 @@ mod keyboard;
 pub(crate) mod keymap;
 mod keys;
 pub(crate) mod native;
+mod notice;
 pub(crate) mod paste;
-mod report;
+pub(crate) mod report;
 pub(crate) mod root;
 pub(crate) mod wire;
 pub(crate) mod world;
@@ -38,6 +39,7 @@ pub(crate) struct InputPort {
     /// The window's one focus for typing, on its root element.
     pub(crate) focus: FocusHandle,
     pub(crate) pastes: paste::Pastes,
+    pub(crate) releases: effects::Releases,
     /// Each field as last drawn, for the candidate window and for taps.
     painted: BTreeMap<FieldId, field_paint::FieldPaint>,
     /// Where the press in a field began, for a drag that selects.
@@ -70,6 +72,7 @@ impl InputPort {
             core: Recorder::default(),
             focus: cx.focus_handle(),
             pastes: paste::Pastes::default(),
+            releases: effects::Releases::default(),
             painted: BTreeMap::new(),
             drag_from: 0,
             events: 0,
@@ -139,6 +142,7 @@ impl Smoke {
         // The place first: the press is judged by the text that is there.
         self.sync_input(Some(window), cx);
         let native = self.native_state(window);
+        self.asked_by_uikit(window);
         if native != self.input_port.seen {
             self.observe_native(native, window, cx);
         }
@@ -166,7 +170,14 @@ impl Smoke {
     /// window's focus is where typing goes, and the keyboard is there.
     pub(crate) fn settle_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_input(Some(window), cx);
-        let native = self.native_state(window);
+        // GPUI draws before it hands on a key event, if it has to, and then
+        // the press is in the ledger already. The core hears of that with
+        // the key, and herdr-uikit is still to ask where it goes.
+        let seen = self.input_port.seen.map_or(0, |seen| seen.keys_down);
+        let native = self.native_state(window).map(|native| Native {
+            keys_down: native.keys_down.min(seen),
+            ..native
+        });
         self.observe_native(native, window, cx);
         let focus = self.input_port.focus.clone();
         if !focus.is_focused(window) {

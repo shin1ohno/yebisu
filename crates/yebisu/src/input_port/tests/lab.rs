@@ -281,7 +281,7 @@ impl Driver {
             let inbox = this.terminal.link.inbox.clone();
             *inbox.lock().unwrap_or_else(PoisonError::into_inner) = live.clone();
             this.terminal.live = live;
-            this.poll_input_transport(Instant::now());
+            this.poll_input_transport(Instant::now(), cx);
             this.sync_input(Some(window), cx);
             cx.notify();
         });

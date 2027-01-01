@@ -2,6 +2,7 @@
 //! goes to that one or is refused; it never waits on the UI thread.
 use super::{Drawn, Shown, Target, dest, refused};
 use crate::{app::Smoke, terminal_view::TerminalView};
+use gpui::Context;
 use sheprd_client::protocol::{ClientKeyKind, ClientPaneInputEvent};
 use std::{collections::VecDeque, sync::Arc, time::Instant};
 use yebisu_input::Why;
@@ -15,8 +16,17 @@ const BATCH_BYTES: usize = 64 * 1024;
 
 pub(crate) struct Batch {
     pub target: Target,
-    pub events: Vec<ClientPaneInputEvent>,
+    pub what: Turn,
     bytes: usize,
+}
+
+/// What goes out when its turn comes.
+pub(crate) enum Turn {
+    Events(Vec<ClientPaneInputEvent>),
+    /// The paste `input_port::paste` has under this number. Its content may
+    /// be large, so only its place in the connection's queue is taken here
+    /// (`Link::slots`), and a worker fills it.
+    Paste(u64),
 }
 
 /// Input for which the connection's own queue (64 messages) had no room, in
@@ -40,29 +50,52 @@ impl Backlog {
             }
             ClientPaneInputEvent::Key { .. } | ClientPaneInputEvent::Mouse { .. } => 0,
         };
-        match self.batches.back_mut() {
-            Some(last)
-                if last.target == *target
-                    && last.events.len() < BATCH
-                    && last.bytes + bytes <= BATCH_BYTES =>
-            {
-                last.bytes += bytes;
-                last.events.push(event);
-            }
-            _ => self.batches.push_back(Batch {
+        if let Some(Batch {
+            target: to,
+            what: Turn::Events(events),
+            bytes: held,
+        }) = self.batches.back_mut()
+            && to == target
+            && events.len() < BATCH
+            && *held + bytes <= BATCH_BYTES
+        {
+            *held += bytes;
+            events.push(event);
+        } else {
+            self.batches.push_back(Batch {
                 target: target.clone(),
-                events: vec![event],
+                what: Turn::Events(vec![event]),
                 bytes,
-            }),
+            });
         }
         true
+    }
+    /// The same for a paste.
+    pub(crate) fn push_paste(&mut self, target: &Target, id: u64) -> bool {
+        if self.events >= QUEUE {
+            return false;
+        }
+        self.events += 1;
+        self.batches.push_back(Batch {
+            target: target.clone(),
+            what: Turn::Paste(id),
+            bytes: 0,
+        });
+        true
+    }
+    pub(crate) fn holds_paste(&self, id: u64) -> bool {
+        let is = |batch: &Batch| matches!(batch.what, Turn::Paste(of) if of == id);
+        self.batches.iter().any(is)
     }
     pub(crate) fn front(&self) -> Option<&Batch> {
         self.batches.front()
     }
     pub(crate) fn pop(&mut self) -> Option<Batch> {
         let batch = self.batches.pop_front()?;
-        self.events -= batch.events.len();
+        self.events -= match &batch.what {
+            Turn::Events(events) => events.len(),
+            Turn::Paste(_) => 1,
+        };
         Some(batch)
     }
 }
@@ -78,6 +111,14 @@ pub(crate) fn typed(event: &ClientPaneInputEvent) -> bool {
                 ..
             }
     )
+}
+
+/// The reason to tell for input the transport did not take.
+pub(crate) fn why(error: &crate::Error) -> Why {
+    match error {
+        crate::Error::InputQueue => Why::QueueFull,
+        _ => Why::TerminalGone,
+    }
 }
 
 impl TerminalView {
@@ -155,15 +196,14 @@ impl Smoke {
             .find(|view| view.link.current(target.generation))
             .ok_or(Why::TerminalGone)?
             .send_input(target, event)
-            .map_err(|error| match error {
-                crate::Error::InputQueue => Why::QueueFull,
-                _ => Why::TerminalGone,
-            })
+            .map_err(|error| why(&error))
     }
 
     /// Every poll: sends what waited for room, ends a switch nothing answers
-    /// any more, and shows what the transport had to refuse.
-    pub(crate) fn poll_input_transport(&mut self, now: Instant) {
+    /// any more, shows what the transport had to refuse, and drops pastes
+    /// nobody waits for. That is done here and not where something is
+    /// refused: a paste whose turn came in the same batch is still to go.
+    pub(crate) fn poll_input_transport(&mut self, now: Instant, cx: &mut Context<Self>) {
         let mut refused = Vec::new();
         for view in self.board.terminals_mut(&mut self.terminal) {
             view.link.pump();
@@ -176,19 +216,26 @@ impl Smoke {
         }
         for (why, _) in refused {
             self.show_refused(why);
+            cx.notify();
         }
+        self.publish_pastes(cx);
+        self.forget_refused_pastes();
+        let (board, shown) = (&self.board, &self.terminal);
+        let current = |generation| board.terminals(shown).any(|v| v.link.current(generation));
+        self.input_port.releases.keep(current);
     }
 
     /// Tells the person that something typed did not arrive, and why.
     pub(crate) fn show_refused(&mut self, why: Why) {
-        crate::diagnostics::record(why.code());
-        self.input_port.refused.count(why);
+        if self.input_port.refused.count(why) {
+            crate::diagnostics::record(why.code());
+        }
         self.show_unsent(refused::text(why).into());
     }
 
     /// Stays until the next key, whatever the terminal shows meanwhile.
     pub(crate) fn show_unsent(&mut self, text: String) {
-        self.actions.key_status = Some(crate::actions::KeyStatus::new(
+        self.actions.key_status = Some(crate::actions::KeyStatus::of_input(
             text,
             &self.terminal,
             self.board.selection,

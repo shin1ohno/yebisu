@@ -280,3 +280,22 @@ fn a_field_listens_again_after_the_app_replaced_its_text() {
     let record = core.trace().record().to_string();
     assert_eq!(record.matches("shown").count(), 2, "{record}");
 }
+
+/// The person closed the field while れぽ was composed. The app has used that
+/// or dropped it on purpose; a letter that UIKit adds later went nowhere.
+#[test]
+fn a_closed_field_takes_what_is_composed_along_without_a_word() {
+    for more in [false, true] {
+        let mut core = line(64, "");
+        core.mark(None, "れぽ", None, &mut NoKeys);
+        let mut all = core.sync(World::default(), &mut NoKeys);
+        core.drains();
+        if more {
+            all.extend(core.mark(None, "れぽー", None, &mut NoKeys));
+        }
+        all.extend(core.quiet(&mut NoKeys));
+        core.tells();
+        let expected = [Effect::Refused(Why::NoCursor)];
+        assert_eq!(news(all), expected[..usize::from(more)], "more: {more}");
+    }
+}

@@ -7,7 +7,7 @@ use crate::{
 use gpui::{ClipboardItem, Context, Div, div, prelude::*, px, rgb};
 
 /// What a person who sends the record gives away.
-const PRIVACY: &str = "The typing record shows how many characters were typed, roughly how fast, and which of them were digits or signs. It never shows which characters.";
+const PRIVACY: &str = "The typing record shows how many characters were typed, roughly how fast, and which of them were capitals, digits, signs or spaces. It also shows how long a text was that a field opened with or that was pasted into one. Apart from the space it never shows which letter, digit or sign it was.";
 const COPY: &str = "Copy typing record";
 
 impl Smoke {

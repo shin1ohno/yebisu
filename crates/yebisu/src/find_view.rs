@@ -248,8 +248,9 @@ impl Smoke {
             return;
         };
         let view = &self.terminal;
+        // Every request that moves the person asks for a switch; closing
+        // another tab or a zoom leaves the searched terminal where it is.
         if !view.open
-            || view.navigating.is_some()
             || view.reconnect.target != bar.search.scope.host
             || view.switch.newest() != bar.switch
         {

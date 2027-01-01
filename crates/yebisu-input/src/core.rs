@@ -323,8 +323,10 @@ impl<T: Clone + PartialEq> Core<T> {
             if let Place::Field(id) = self.front
                 && let Some(document) = self.document_mut(id)
             {
-                // UIKit goes on with it until it is told.
+                // UIKit goes on with it until it is told. What is composed has
+                // been used or closed on purpose; only more of it is refused.
                 self.scratch = std::mem::take(document);
+                self.refused = self.front_text().to_owned();
             }
             self.given.clear();
             self.late.clear();

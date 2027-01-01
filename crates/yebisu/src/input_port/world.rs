@@ -119,7 +119,10 @@ impl Smoke {
             options: Options {
                 option_is_alt: options.option_alt,
                 command_is_control: options.command_control,
-                report_all: self.terminal.live.keyboard_report_all,
+                // Which program asked for releases is known when a key goes
+                // out, and not while a switch is on its way: the core gives
+                // all of them, and `deliver` keeps those nobody waits for.
+                report_all: true,
                 arrival: if self.on_mac {
                     Arrival::NextTurn
                 } else {

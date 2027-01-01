@@ -175,6 +175,11 @@ impl<T: Clone + PartialEq> Core<T> {
     ) -> Out<T, M::Command> {
         let mut out = Vec::new();
         if self.deaf {
+            // It goes on with what it marked before.
+            let typed = self.typed;
+            self.pop_text();
+            self.typed |= typed;
+            self.can_come_again(text);
             self.refuse_late(text, &mut out);
             return out;
         }
@@ -188,6 +193,7 @@ impl<T: Clone + PartialEq> Core<T> {
         }
         self.leave_accent(&mut out);
         self.busy = true;
+        let whole = text;
         self.end_ended(&mut out);
         let text = self.without_old(text);
         let marked = self.is_marked();
@@ -227,8 +233,12 @@ impl<T: Clone + PartialEq> Core<T> {
             self.set_marked(range, text, selected);
         } else if !text.is_empty() {
             let goes_on = std::mem::take(&mut self.rest) == text;
-            if goes_on || !self.takes_as_key(text, keys, &mut out) {
-                self.start_composition(range, text, selected, &mut out);
+            if (goes_on || !self.takes_as_key(text, keys, &mut out))
+                && !self.start_composition(range, text, selected, &mut out)
+            {
+                self.can_come_again(whole);
+                self.over = whole.into();
+                self.stale = true;
             }
         }
         self.outbox.flush(&self.world, &mut out);
@@ -352,13 +362,14 @@ impl<T: Clone + PartialEq> Core<T> {
         true
     }
 
+    /// Returns whether the front takes it.
     fn start_composition<C>(
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
         selected: Option<Range<usize>>,
         out: &mut Out<T, C>,
-    ) {
+    ) -> bool {
         match self.front {
             Place::Nowhere => {
                 refuse(Why::NoCursor, out);
@@ -372,13 +383,12 @@ impl<T: Clone + PartialEq> Core<T> {
             Place::Field(id) => {
                 if !self.takes_at(id, range.clone(), &self.as_taken(id, text)) {
                     refuse(Why::FieldRefused, out);
-                    self.over = text.into();
-                    self.stale = true;
-                    return;
+                    return false;
                 }
             }
         }
         self.set_marked(range, text, selected);
+        true
     }
 
     fn set_marked(
@@ -477,6 +487,15 @@ impl<T: Clone + PartialEq> Core<T> {
         };
     }
 
+    /// The app ended what UIKit has marked, or never took it. UIKit is told,
+    /// and can mark `text` once more all the same.
+    fn can_come_again(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.ends(text);
+            self.no_letter_repeats();
+        }
+    }
+
     /// The core ends the composition and its text goes nowhere: Escape, or a
     /// key that means "stop" to the program.
     pub(crate) fn drop_composition(&mut self) {
@@ -515,6 +534,7 @@ impl<T: Clone + PartialEq> Core<T> {
         {
             let shown = self.front_text().to_owned();
             self.commit_in_field(id, &shown.replace(crate::core::GAP, ""), out);
+            self.can_come_again(&shown);
             self.over = shown;
             self.stale = true;
             self.deaf = true;
