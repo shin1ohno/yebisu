@@ -39,9 +39,11 @@ impl<M: Machine> Sim<M> {
             run(&mut sim, Step::TapClose, &mut faults);
             sim.settle(&mut faults, &run);
         }
-        // An accent whose keyboard is gone can come with the next key.
-        let accent = |token: &Token| token.what == What::Char('^') && token.state == State::Loose;
-        sim.ghost.tokens.retain(accent);
+        // An accent comes with the next key.
+        let waits = sim.input.accent_waits();
+        sim.ghost
+            .tokens
+            .retain(|token| waits && token.what == What::Char('^'));
         for source in [Source::Plain, Source::Composing] {
             if sim.uikit.source != source {
                 run(&mut sim, Step::SwitchSource, &mut faults);
@@ -100,7 +102,9 @@ impl<M: Machine> Sim<M> {
 
     /// Something typed has not arrived.
     fn pending(&self) -> bool {
-        let on_its_way = |token: &Token| token.state == State::Open;
+        let accent = self.input.accent_waits();
+        let waits = |token: &Token| accent && token.what == What::Char('^');
+        let on_its_way = |token: &Token| token.state == State::Open && !waits(token);
         self.ghost.tokens.iter().any(on_its_way) || !self.ghost.due.is_empty()
     }
 

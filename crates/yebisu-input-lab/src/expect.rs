@@ -4,10 +4,10 @@ use yebisu_input::{Mods, Stroke};
 
 use crate::{
     app::{App, Open, Spot, Surface},
-    ghost::{Due, State, Token, What},
+    ghost::{Due, State, Token, What, Word},
     letters::{but_last, letters},
     machine::{Did, Machine},
-    sim::{ACCENT, Sim, takes_accent},
+    sim::{ACCENT, SYMBOL, Sim, takes_accent},
     step::{Key, Source, Tongue},
     uikit::Job,
 };
@@ -145,7 +145,16 @@ impl<M: Machine> Sim<M> {
         stroke: &Stroke,
         control: bool,
     ) {
-        if key.is_letter() {
+        let signs = self.app.option_is_alt || control;
+        let typed = match key {
+            Key::Option if !signs => SYMBOL.chars().next(),
+            Key::Accent if !control => Some(char),
+            Key::Space | Key::Comma | Key::Quote => Some(char),
+            key => key.is_letter().then_some(char),
+        };
+        if let Some(char) = typed {
+            // Nor is it known whether it stands in a Korean word.
+            self.ghost.word = Word::Unknown;
             if self.input.strict() {
                 self.ghost.due.push(Due {
                     did: Did::Chord,
@@ -169,6 +178,16 @@ impl<M: Machine> Sim<M> {
             self.ghost.typed_with(What::Key(name), cursor, control);
         }
         self.ghost.loosen_last();
+    }
+
+    /// Whether the prefix key can wait here for the key that is typed now: its
+    /// place was left before its turn came, and is back (E7).
+    pub(crate) fn may_be_armed(&mut self, cursor: Option<Spot>) -> bool {
+        let back = cursor.is_some() && self.maybe_armed == cursor;
+        if back {
+            self.maybe_armed = None;
+        }
+        back
     }
 
     /// Whether the app takes this letter for its prefix key.
@@ -250,18 +269,28 @@ impl<M: Machine> Sim<M> {
         }
     }
 
+    /// The dead key has ended, with a change of the input source or with its
+    /// keyboard, and the app still shows its accent at `cursor` (F70).
+    pub(crate) fn accent_ended(&self, cursor: Option<Spot>) -> bool {
+        let accent = |token: &Token| {
+            let may = matches!(token.state, State::Open | State::Loose);
+            may && token.what == What::Char('^') && token.spot == takes_accent(cursor)
+        };
+        self.input.accent_waits() && self.ghost.tokens.iter().any(accent)
+    }
+
     /// A Delete goes down, or is tapped, or repeats: it takes the last
     /// character that is still on its way to the terminal, or the accent that
     /// waits at the cursor. With none it is a key for the program. In a field
     /// it deletes what stands there when its turn comes.
     pub(crate) fn expect_delete(&mut self, cursor: Option<Spot>, control: bool) {
-        if self.input.accent_waits() && self.ghost.accent_at(takes_accent(cursor)) {
-            self.ghost.void(ACCENT);
-            return;
-        }
         if control {
             // With Control it is a key like any other.
             self.expect_key("backspace", cursor, control);
+            return;
+        }
+        if self.input.accent_waits() && self.ghost.accent_at(takes_accent(cursor)) {
+            self.ghost.void(ACCENT);
             return;
         }
         if matches!(cursor, Some(Spot::Field(..))) {
@@ -290,7 +319,8 @@ impl<M: Machine> Sim<M> {
     /// The letters of the character that `char` is in. The input source takes
     /// the syllable it works on apart, and one it is done with goes whole.
     fn in_one(&self, char: char) -> String {
-        if self.uikit.source == Source::Syllables && self.uikit.open.is_empty() {
+        // One that waits is a whole for every other input source as well.
+        if self.uikit.open.is_empty() {
             let waits = Machine::waiting(&*self.input);
             let mut all = waits.chars().map(|char| letters(&char.to_string()));
             if let Some(whole) = all.find(|text| text.ends_with(char)) {
@@ -328,10 +358,13 @@ impl<M: Machine> Sim<M> {
     /// One Delete can take a character that stands for two letters. It is
     /// recorded for the last of them.
     pub(crate) fn took_whole(&mut self, before: &[String]) {
+        let many = |text: &str, letter| text.chars().filter(|one| *one == letter).count();
         let now = letters(&self.shown().concat());
+        let old = letters(&before.concat());
         for char in before.iter().flat_map(|text| text.chars()) {
             let letters = letters(&char.to_string());
-            if !letters.chars().any(|letter| now.contains(letter)) {
+            let gone = |letter| many(&now, letter) < many(&old, letter);
+            if letters.chars().all(gone) {
                 self.ghost.loosen(but_last(&letters));
             }
         }

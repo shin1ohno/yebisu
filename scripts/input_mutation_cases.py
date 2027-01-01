@@ -90,11 +90,9 @@ CASES = (
          "    }\n"
          "\n"
          "    /// The word that keys typed last. UIKit can"),
-        (CORE, "            self.syllable = false;\n"
-         "            self.over.clear();\n"
+        (CORE, "            self.over.clear();\n"
          "        }\n"
          "        stale\n",
-         "            self.syllable = false;\n"
          "        }\n"
          "        stale\n"),
     )),

@@ -93,16 +93,23 @@ impl<M: Machine> Sim<M> {
         self.uikit.open = text;
     }
 
-    /// The program can have the syllable already. Then the Delete takes it
-    /// there, and what is `left` of it is typed again (F50), as is the
-    /// character before it, which UIKit takes as well (F23).
+    /// The program can have the syllable already, or gets it as soon as its
+    /// terminal is there. Then the Delete takes it there, and what is `left` of
+    /// it is typed again (F50), as is the character before it, which UIKit
+    /// takes as well (F23).
     fn typed_again(&mut self, kept: Option<char>, left: &str) {
         let spot = self.uikit.word_spot;
-        if !matches!(spot, Some(Spot::Terminal(term)) if self.app.alive(term)) {
+        let there = match spot {
+            Some(Spot::Terminal(term)) => self.app.alive(term),
+            Some(Spot::Switch(_)) => true,
+            _ => false,
+        };
+        if !there {
             return;
         }
         let kept = kept.map_or_else(String::new, |char| letters(&char.to_string()));
-        let arrived = |char| self.ghost.has_arrived(char, spot);
+        let handed = self.input.handed();
+        let arrived = |char| self.ghost.has_arrived(char, spot) || handed.contains(char);
         let again = !kept.is_empty() && kept.chars().all(arrived);
         let left: Vec<char> = left.chars().filter(|char| arrived(*char)).collect();
         if left.is_empty() {

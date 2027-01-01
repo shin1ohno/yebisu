@@ -86,10 +86,14 @@ pub struct Down {
     pub route: Route,
     /// Where it went down, while that place still shows the cursor.
     pub spot: Option<Spot>,
+    /// Where it went down.
+    pub began: Option<Spot>,
     /// It used up a latched Control.
     pub control: bool,
     /// It typed the accent of a dead key as well.
     pub accented: bool,
+    /// What its press does is not judged (E4, E7, E11).
+    pub excused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -109,6 +113,8 @@ pub struct UiKit {
     pub renews: bool,
     /// A key typed the last letter of the composition, and no touch.
     pub by_key: bool,
+    /// The person took the composition back with the press of this Escape.
+    pub taken: bool,
     /// A repeat was on its way when a key was pressed that edits or ends the
     /// composition. Until that is over, what such a key does is not judged.
     pub unsure: bool,
@@ -138,6 +144,9 @@ pub struct UiKit {
     /// The key translation of an iPad holds an accent for the next key,
     /// whatever that is and wherever the cursor is then.
     pub dead: bool,
+    /// A touch has typed that accent already. The key translation does not
+    /// know, and nobody waits for it.
+    pub spent: bool,
     /// An accent key went down and the main queue has not run since. A person
     /// does not press two in that time.
     pub accented: bool,
@@ -191,6 +200,7 @@ impl UiKit {
             done_whole: false,
             renews: false,
             by_key: false,
+            taken: false,
             unsure: false,
             dropped: false,
             short: false,
@@ -203,6 +213,7 @@ impl UiKit {
             accent_spot: None,
             accent_astray: false,
             dead: false,
+            spent: false,
             accented: false,
             told_early: false,
             moved: false,

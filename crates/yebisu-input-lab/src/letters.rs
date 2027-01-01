@@ -325,6 +325,9 @@ impl<M: Machine> Machine for Letters<M> {
     fn holds(&self) -> String {
         read(&self.0.holds())
     }
+    fn handed(&self) -> String {
+        letters(&self.0.handed())
+    }
     fn describe(&self, app: &App) -> Vec<(&'static str, String)> {
         let words = self.0.describe(app).into_iter();
         words.map(|(name, text)| (name, letters(&text))).collect()

@@ -77,6 +77,18 @@ impl<T: Clone + PartialEq> Core<T> {
         let owed = owed.filter(|place| stroke.mods.has(Mods::CONTROL) && *place != self.place);
         let asked = !repeat && may_pass && self.is_asked();
         let pressed = std::mem::take(&mut self.pressed) || asked;
+        let mac = self.world.options.arrival == Arrival::NextTurn;
+        let left = self.deaf || self.front != self.place;
+        if left && mac && may_pass && !pressed && !repeat && stroke.key == "backspace" {
+            // UIKit gives a Delete back that found nothing, and its place was
+            // left. One that was not counted is a repeat, and for nobody.
+            if self.awaits_delete() {
+                self.press_at_front(stroke, keys, &mut out);
+                self.outbox.flush(&self.world, &mut out);
+                self.ask(&mut out);
+            }
+            return (Answer::Taken, out);
+        }
         // Without a press UIKit made it of one it was given: Return on the
         // software keyboard, or a Delete that found nothing before the caret.
         let uikits = may_pass
@@ -442,13 +454,15 @@ impl<T: Clone + PartialEq> Core<T> {
         keys: &mut M,
         out: &mut Out<T, M::Command>,
     ) {
-        if stroke.key == "backspace" {
-            self.pop_delete();
-            if self.latch.is_empty() && self.deletes_accent() {
+        let deletes = stroke.key == "backspace";
+        // One that was given to UIKit was pressed before the accent, which
+        // waits on.
+        if !(deletes && self.pop_delete()) {
+            if deletes && self.latch.is_empty() && self.deletes_accent() {
                 return;
             }
+            self.leave_accent(out);
         }
-        self.leave_accent(out);
         if self.front == self.place {
             // herdr-uikit counts a key once until it hears of its release. So
             // one that is pressed again after a lost release looks the same.

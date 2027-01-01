@@ -193,7 +193,7 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     /// The text at the front before its caret; none with a selection.
-    fn before_caret(&self) -> &str {
+    pub(crate) fn before_caret(&self) -> &str {
         self.document()
             .filter(|document| document.selected().is_empty())
             .map_or("", |document| {
@@ -218,17 +218,22 @@ impl<T: Clone + PartialEq> Core<T> {
     }
 
     /// UIKit did what a Delete asked for if that is the oldest press. A Korean
-    /// letter takes text back as well.
-    pub(crate) fn pop_delete(&mut self) {
+    /// letter takes text back as well. Whether one was asked for.
+    pub(crate) fn pop_delete(&mut self) -> bool {
         while self
             .coming
             .pop_front_if(|one| *one == Coming::Hidden)
             .is_some()
         {}
-        let did = self.coming.pop_front_if(|one| *one == Coming::Delete);
+        // On a Mac a dead key goes on waiting for its letter.
+        let dead = |one: &Coming<T>| matches!(one, Coming::Dead(..));
+        let next = self.coming.iter().position(|one| !dead(one));
+        let next = next.filter(|at| self.coming[*at] == Coming::Delete);
+        let did = next.and_then(|at| self.coming.remove(at));
         // In Korean it can be the letter itself that takes text back.
         let early = did.is_none() && self.coming.front() == Some(&Coming::Text);
         self.recount |= early && !self.syllable;
+        did.is_some()
     }
 
     /// UIKit has a press that types. The word before it does not come again.

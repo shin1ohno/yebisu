@@ -309,3 +309,110 @@ fn an_accent_does_not_overtake_what_waits() {
     pad.quiet();
     assert_eq!(pad.line, ["k", "enter", "^", "left"]);
 }
+
+/// Types ㄱ, as the Korean input source does. The word waits at the terminal.
+fn korean(pad: &mut Pad) {
+    let down = |keys_down| Native {
+        responder: true,
+        keys_down,
+    };
+    pad.core.observe::<()>(down(0));
+    assert!(pad.core.ime_press(false, &mut NoKeys).0);
+    pad.core.observe::<()>(down(1));
+    let effects = pad.core.insert(None, "ㄱ", &mut NoKeys);
+    pad.take(effects);
+    pad.core.key_up::<()>("r");
+    pad.core.observe::<()>(down(0));
+    assert_eq!(pad.line, NOTHING);
+}
+
+const NOTHING: [&str; 0] = [];
+
+/// The input source was changed in between, and nobody told the app.
+#[test]
+fn a_dead_key_ends_a_korean_word() {
+    let mut pad = Pad::new();
+    korean(&mut pad);
+    pad.dead();
+    assert_eq!(pad.line, ["ㄱ"]);
+    // Told behind the next letter, UIKit would end that one's syllable.
+    assert!(pad.core.drains(), "UIKit hears of it before the next key");
+    pad.quiet();
+    pad.press("enter", None);
+    assert_eq!(pad.line, ["ㄱ", "^", "enter"]);
+}
+
+#[test]
+fn return_on_glass_does_not_pass_an_accent_behind_a_korean_word() {
+    let mut pad = Pad::new();
+    korean(&mut pad);
+    pad.dead();
+    // UIKit makes it, so it is no press.
+    let enter = Stroke::new("enter", Mods::NONE);
+    let (_, effects) = pad.core.key_down(&enter, false, &mut NoKeys);
+    pad.take(effects);
+    pad.quiet();
+    assert_eq!(pad.line, ["ㄱ", "^", "enter"]);
+}
+
+/// A Delete goes to UIKit while a Korean word is open.
+fn delete(pad: &mut Pad) {
+    let down = |keys_down| Native {
+        responder: true,
+        keys_down,
+    };
+    pad.core.observe::<()>(down(1));
+    let delete = Stroke::new("backspace", Mods::NONE);
+    let (answer, effects) = pad.core.key_down(&delete, false, &mut NoKeys);
+    assert_eq!(answer, Answer::Pass);
+    pad.take(effects);
+    pad.core.key_up::<()>("backspace");
+    pad.core.observe::<()>(down(0));
+}
+
+#[test]
+fn a_dead_key_ends_a_korean_word_once_the_delete_before_it_has_come() {
+    let mut pad = Pad::new();
+    korean(&mut pad);
+    let effects = pad.core.insert(None, "ㄴ", &mut NoKeys);
+    pad.take(effects);
+    delete(&mut pad);
+    pad.dead();
+    assert_eq!(pad.line, ["ㄱ"], "the second letter can still go");
+    let effects = pad.core.insert(Some(1..2), "", &mut NoKeys);
+    pad.take(effects);
+    pad.quiet();
+    pad.press("enter", None);
+    assert_eq!(pad.line, ["ㄱ", "^", "enter"]);
+}
+
+/// UIKit gives a Delete back that found nothing.
+#[test]
+fn a_delete_before_a_dead_key_does_not_take_its_accent() {
+    let mut pad = Pad::new();
+    korean(&mut pad);
+    delete(&mut pad);
+    delete(&mut pad);
+    let effects = pad.core.insert(Some(0..1), "", &mut NoKeys);
+    pad.take(effects);
+    pad.dead();
+    let back = Stroke::new("backspace", Mods::NONE);
+    let (_, effects) = pad.core.key_down(&back, false, &mut NoKeys);
+    pad.take(effects);
+    pad.quiet();
+    pad.press("enter", None);
+    assert_eq!(pad.line, ["backspace", "^", "enter"]);
+}
+
+#[test]
+fn a_delete_on_glass_takes_the_accent_and_not_the_korean_word_before_it() {
+    let mut pad = Pad::new();
+    korean(&mut pad);
+    pad.dead();
+    // UIKit selects the character before the accent, which it does not know.
+    let effects = pad.core.insert(Some(0..1), "", &mut NoKeys);
+    pad.take(effects);
+    pad.press("enter", None);
+    pad.quiet();
+    assert_eq!(pad.line, ["ㄱ", "enter"]);
+}

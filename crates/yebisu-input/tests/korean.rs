@@ -1,6 +1,9 @@
 //! Korean at a terminal, with the calls UIKit was recorded to make
 //! (docs/uikit-facts.md F14, F49, F50).
-use yebisu_input::{Answer, Core, Dest, Effect, Item, Mods, Native, NoKeys, Stroke, World};
+use yebisu_input::{
+    Answer, Core, Dest, Effect, Field, FieldId, Item, Layer, LayerId, Mods, Native, NoKeys, Stroke,
+    World,
+};
 
 type Effects = Vec<Effect<&'static str, ()>>;
 
@@ -163,4 +166,37 @@ fn a_delete_in_what_the_program_has_does_not_wait_for_a_key() {
     assert!(!core.drains());
     edit(&mut line, core.quiet(&mut NoKeys));
     assert_eq!(line, "");
+}
+
+/// Told with the text unchanged UIKit goes on with the syllable (F10), so it
+/// has to hear of the next place as well.
+#[test]
+fn a_syllable_that_outlived_a_tell_does_not_go_along_to_the_next_place() {
+    let (mut core, mut line) = (core(), String::new());
+    let field = |enabled| Field {
+        enabled,
+        ..Field::line(FieldId(1), 64)
+    };
+    let world = |field: Option<Field>| World {
+        dest: Dest::Live("a"),
+        reach: vec!["a"],
+        layers: field
+            .map(|field| Layer::with_field(LayerId(1), field))
+            .into_iter()
+            .collect(),
+        ..World::default()
+    };
+    core.sync(world(Some(field(true))), &mut NoKeys);
+    uikit(&mut core, &mut line, &["ㄱ"]);
+    // A job holds the field, and refuses a paste. UIKit is told, for nothing.
+    core.sync(world(Some(field(false))), &mut NoKeys);
+    core.paste_text::<()>(FieldId(1), "x");
+    let block = |core: &mut Core<&'static str>| {
+        let drains = core.drains();
+        core.quiet(&mut NoKeys);
+        drains | core.tells()
+    };
+    assert!(block(&mut core));
+    core.sync(world(None), &mut NoKeys);
+    assert!(block(&mut core), "or it writes the syllable again");
 }

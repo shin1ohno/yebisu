@@ -5,7 +5,7 @@ use yebisu_input::{Item, Mods, Stroke};
 
 use crate::{
     app::{App, Link, Name, Open, Spot, Surface},
-    ghost::{FILLED, Fault, Ghost, PASTED, State, Way, What, Word},
+    ghost::{FILLED, Fault, Ghost, PASTED, State, Token, Way, What, Word},
     letters::{GAP, Letters, letters, shown},
     machine::{Did, Machine, Out, Replaced},
     step::{Key, Reset, Source, Step},
@@ -78,6 +78,14 @@ pub fn stroke(key: Key, char: char) -> Stroke {
         Key::Open(_) => Stroke::new(",", Mods::COMMAND),
         Key::Paste => Stroke::new("v", Mods::COMMAND),
     }
+}
+
+/// The accent that waits goes in front of what these type.
+fn types_by_touch(step: Step) -> bool {
+    matches!(
+        step,
+        Step::SoftLetter | Step::SoftReturn | Step::Dictate | Step::BandEscape | Step::TapPaste
+    )
 }
 
 /// A field for digits says no to an accent, and it says so.
@@ -168,11 +176,24 @@ impl<M: Machine> Sim<M> {
     pub fn apply(&mut self, step: Step) -> Vec<Event> {
         let mut events = Vec::new();
         if step.is_by_hand() {
+            let waits = self.uikit.dead || self.input.accent_waits();
+            // A Delete takes it away where it waits.
+            let here = self.ghost.accent_at(takes_accent(self.app.cursor()));
+            let types = types_by_touch(step) || (step == Step::SoftDelete && !here);
+            if waits && !self.uikit.spent && types {
+                self.uikit.spent = true;
+                self.ghost.accent_goes();
+            }
             let ran;
             (ran, events) = self.before_input();
-            let key = matches!(step, Step::Press(_) | Step::Lift(_));
+            let other = |key: Key| matches!(key, Key::Option | Key::AltDead);
+            let key = match step {
+                Step::Press(key) => !other(key),
+                step => matches!(step, Step::Lift(_)),
+            };
             if self.uikit.stalled && ran && !key && !self.steps().contains(&step) {
-                // What the finger was for is not there any more.
+                // What the finger was for is not there any more, or Option is
+                // not Alt there.
                 return events;
             }
         }
@@ -197,9 +218,11 @@ impl<M: Machine> Sim<M> {
         self.act(step, &mut events, &mut faults);
         self.uikit.unsure &= !self.uikit.marked.is_empty() || self.uikit.types();
         if self.uikit.queue.is_empty() {
+            // A key can wait for the terminal as well.
+            let sent = !self.app.waiting && self.app.asked.is_none() && !self.paste;
             self.ghost.tokens.retain(|token| {
                 let key = matches!(token.what, What::Key(_));
-                token.what != What::PasteKey && !(key && token.state == State::Loose)
+                token.what != What::PasteKey && !(key && sent && token.state == State::Loose)
             });
         }
         let out = self.input.drawn(&self.app);
@@ -260,6 +283,11 @@ impl<M: Machine> Sim<M> {
         if self.uikit.queue.is_empty() {
             self.prefix_waits = None;
         }
+        if !stays(before) && self.uikit.queue.contains(&Job::Again) {
+            // A held Delete repeated just as the place changed (E4).
+            self.ghost.loosen_keys("backspace");
+            self.ghost.loosen_deletes(before);
+        }
         // The letters behind it are none.
         self.uikit.repeated &= self.uikit.types();
         self.uikit.short &= self.uikit.has_letters();
@@ -278,10 +306,18 @@ impl<M: Machine> Sim<M> {
         }
         let fields = self.fields();
         let mut held = self.input.holds();
+        // The sign of a key that Option is Alt for is no text.
+        let alt = |token: &&Token| token.what == What::Key("alt-b");
+        for _ in self.ghost.tokens.iter().filter(alt) {
+            if let Some(at) = held.find(SYMBOL) {
+                held.replace_range(at..at + SYMBOL.len(), "");
+            }
+        }
         held.push_str(&self.uikit.holds());
-        if self.uikit.queue.contains(&Job::Marker) && self.ghost.may_come(ACCENT) {
-            // An accent key with no first responder waits for the block, and
-            // has no text to show.
+        let waits = self.app.waiting || self.app.asked.is_some() || self.paste;
+        if (waits || self.uikit.queue.contains(&Job::Marker)) && self.ghost.may_come(ACCENT) {
+            // An accent key with no first responder waits for the block or the
+            // terminal, and has no text to show.
             held.push_str(ACCENT);
         }
         let down: Vec<_> = self
@@ -302,7 +338,7 @@ impl<M: Machine> Sim<M> {
             chords: &chords,
             down: &down,
             strict: self.input.strict(),
-            dead: self.uikit.dead,
+            dead: self.uikit.dead || self.input.accent_waits(),
         };
         self.ghost.check(&self.app, &fields, way, &mut faults);
         // A letter that is there, or gone, says nothing about the next one.
@@ -397,11 +433,15 @@ impl<M: Machine> Sim<M> {
                 let composing = !self.input.marked(&self.app).is_empty();
                 let control = self.latched && !composing && !accent;
                 self.typed_accent();
-                if !self.soft_chord(cursor, char, control) {
+                if self.may_be_armed(cursor) {
+                    let letter = stroke(Key::Letter, char);
+                    self.excuse_chord(Key::Letter, char, cursor, &letter, control);
+                } else if !self.soft_chord(cursor, char, control) {
                     self.ghost.typed_with(What::Char(char), cursor, control);
-                }
-                if self.uikit.source == Source::Syllables && !control && cursor.is_some() {
-                    self.ghost.joins();
+                    let free = cursor.is_some() && !self.ghost.is_held(cursor);
+                    if self.uikit.source == Source::Syllables && !control && free {
+                        self.ghost.joins();
+                    }
                 }
                 self.typed_nowhere(cursor);
                 self.latched &= composing;
@@ -413,7 +453,10 @@ impl<M: Machine> Sim<M> {
                     return;
                 };
                 let control = std::mem::take(&mut self.latched);
-                if !self.soft_chord(cursor, char, control) {
+                if self.may_be_armed(cursor) {
+                    let letter = stroke(Key::Letter, char);
+                    self.excuse_chord(Key::Letter, char, cursor, &letter, control);
+                } else if !self.soft_chord(cursor, char, control) {
                     self.ghost.typed_with(What::Char(char), cursor, control);
                 }
                 self.typed_nowhere(cursor);
@@ -442,7 +485,11 @@ impl<M: Machine> Sim<M> {
             Step::BandEscape => {
                 if self.uikit.marked.is_empty() && self.input.has_band(&self.app) {
                     let control = std::mem::take(&mut self.latched);
-                    self.expect_key("escape", cursor, control);
+                    if self.may_be_armed(cursor) {
+                        self.either(|sim| sim.expect_key("escape", cursor, control));
+                    } else {
+                        self.expect_key("escape", cursor, control);
+                    }
                     let out = self.input.band_key(&self.app, &stroke(Key::Escape, ' '));
                     self.take(out, events, faults);
                     self.closed_by_key("escape", cursor);
@@ -488,7 +535,10 @@ impl<M: Machine> Sim<M> {
                 let out = self.input.mark(&self.app, &self.says());
                 self.take(out, events, faults);
             }
-            Step::Abandon => self.run(Job::Escape, events, faults),
+            Step::Abandon => {
+                self.uikit.taken = false;
+                self.run(Job::Escape, events, faults);
+            }
             Step::Turn => {
                 self.uikit.told_early &= self.uikit.timing == Timing::Pad;
                 self.uikit.accented = false;
@@ -639,10 +689,11 @@ impl<M: Machine> Sim<M> {
             Step::Job => {
                 app.busy = true;
                 let texts = self.fields();
+                let waits = self.uikit.dead || self.input.accent_waits();
                 if let Some(open) = self.app.open.last() {
                     let of = |((surface, _), _): &((Surface, u8), String)| *surface == open.surface;
                     let texts = texts.into_iter().filter(of).map(|(_, text)| text);
-                    self.ghost.hold(open.surface, texts.collect());
+                    self.ghost.hold(open.surface, texts.collect(), waits);
                 }
             }
             Step::JobDone => {
@@ -656,9 +707,9 @@ impl<M: Machine> Sim<M> {
                 app.older = app.asked.replace(name);
             }
             Step::Detach | Step::Attach => {
-                // The keyboard took its dead key with it.
+                // The keyboard took its dead key with it. The app shows the
+                // accent, and types it with whatever comes next.
                 self.uikit.dead = false;
-                self.ghost.loosen(ACCENT);
                 app.hardware = step == Step::Attach;
                 self.uikit.down.clear();
                 self.uikit.repeating = None;
@@ -695,7 +746,7 @@ impl<M: Machine> Sim<M> {
             Step::ReportAll => {
                 app.report_all = !app.report_all;
                 app.reported = true;
-                self.ghost.asks = app.report_all;
+                self.ghost.asks_for_releases(app.report_all);
             }
             Step::Drop => {
                 app.link = Link::Down;

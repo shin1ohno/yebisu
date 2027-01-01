@@ -39,8 +39,11 @@ impl<T: Clone + PartialEq> Outbox<T> {
         for entry in &self.0 {
             match &entry.item {
                 Item::Text(text) => all.push_str(text),
-                Item::Key(stroke, _) => all.push_str(stroke.text.as_deref().unwrap_or_default()),
-                Item::Paste(_) => {}
+                // A release types nothing.
+                Item::Key(stroke, Phase::Press | Phase::Repeat) => {
+                    all.push_str(stroke.text.as_deref().unwrap_or_default());
+                }
+                Item::Key(..) | Item::Paste(_) => {}
             }
         }
     }

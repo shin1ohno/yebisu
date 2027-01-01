@@ -29,8 +29,11 @@ impl<M: Machine> Sim<M> {
             let astray = std::mem::take(&mut self.uikit.accent_astray);
             self.ghost.unsaid |= astray && self.input.strict();
             let at = self.ghost.tokens.len();
-            self.ghost
-                .typed(What::Char('^'), self.uikit.accent_spot.take());
+            let spot = self.uikit.accent_spot.take();
+            self.ghost.typed(What::Char('^'), spot);
+            if let [.., letter, accent] = &mut *self.ghost.tokens {
+                accent.anywhere = letter.spot != spot;
+            }
             if let Some(letter) = at.checked_sub(1)
                 && self.ghost.tokens[letter].state == State::Open
                 && self
@@ -59,11 +62,24 @@ impl<M: Machine> Sim<M> {
             _ => ' ',
         };
         let mut stroke = stroke(key, char);
+        self.uikit.taken = false;
         let marked = self.input.composes(&self.app);
         let unasked = self.input.holds_press(&self.app);
         // Whatever the key is, it uses the accent up. A letter has it in its
         // characters, wherever it is typed (F67, F70).
         let dead = std::mem::take(&mut self.uikit.dead);
+        let waits = dead || self.input.accent_waits();
+        // Whether an accent waits at the cursor for this key.
+        let spent = std::mem::take(&mut self.uikit.spent);
+        let accents = dead && !spent && self.ghost.accent_at(takes_accent(cursor));
+        // A Delete takes it away.
+        let takes = key == Key::Delete
+            && !self.latched
+            && !spent
+            && self.ghost.accent_at(takes_accent(cursor));
+        if waits && !spent && !takes {
+            self.ghost.accent_goes();
+        }
         let types = matches!(key, Key::Option)
             && !(self.app.option_is_alt
                 && matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_))));
@@ -72,7 +88,11 @@ impl<M: Machine> Sim<M> {
             let typed = stroke.text.take().unwrap_or_default();
             stroke.text = Some(format!("{ACCENT}{typed}"));
         }
-        if dead && key == Key::Tab && matches!(cursor, Some(Spot::Field(..))) {
+        // The app takes a Space for the accent alone (E13).
+        // Nor can it be said for one that may be the second key of a chord.
+        let sure = dead && self.ghost.accent_at(takes_accent(cursor));
+        let ended = key == Key::Space && !sure && self.accent_ended(cursor);
+        if waits && key == Key::Tab && matches!(cursor, Some(Spot::Field(..))) {
             // Tab selects what is in the field it goes to.
             self.ghost.loosen(ACCENT);
         }
@@ -105,6 +125,8 @@ impl<M: Machine> Sim<M> {
         // Whether it accepts the composition before it.
         let mut accepts = false;
         let zhuyin = self.app.tongue == Tongue::Zhuyin;
+        // What the press itself does is not judged, so nor are its repeats.
+        let mut excused = at_terminal && !waits && back && key != Key::Prefix;
         let chorded = at_terminal && !app_marked && !waits && key != Key::Prefix && self.armed;
         match key {
             // One that came after makes it no clearer.
@@ -112,6 +134,7 @@ impl<M: Machine> Sim<M> {
             _ if at_terminal && !waits && back => {
                 self.maybe_armed = None;
                 self.excuse_chord(key, char, cursor, &stroke, control);
+                self.opens_unwanted(key);
             }
             _ if chorded => {
                 self.armed = false;
@@ -119,6 +142,7 @@ impl<M: Machine> Sim<M> {
                 if types && !control {
                     self.expect(Did::Chord, cursor);
                 }
+                self.opens_unwanted(key);
             }
             Key::Letter | Key::Second if at_terminal && self.is_prefix(char, control) => {
                 self.armed = true;
@@ -136,7 +160,8 @@ impl<M: Machine> Sim<M> {
                 self.expect_key("alt-u", cursor, control);
             }
             Key::Command => self.expect_key("e", cursor, true),
-            Key::Option if at_terminal && self.app.option_is_alt => {
+            // With a latch it is a key, also where Option types signs.
+            Key::Option if at_terminal && (self.app.option_is_alt || control) => {
                 self.expect_key("alt-b", cursor, control);
             }
             Key::Option => {
@@ -145,7 +170,6 @@ impl<M: Machine> Sim<M> {
             }
             Key::Space | Key::Comma => {
                 let used = !left.is_empty();
-                let accents = dead && self.ghost.accent_at(takes_accent(cursor));
                 if used && self.app.tongue == Tongue::Pinyin {
                     // UIKit loses a Space behind letters on their way (F86).
                     accepts = key == Key::Comma || !self.uikit.has_letters();
@@ -187,15 +211,27 @@ impl<M: Machine> Sim<M> {
             // With a latched modifier it is a key like any other. It belongs
             // to the place it is pressed in, whatever comes next and where.
             Key::Accent if self.latched || self.uikit.timing == Timing::Pad => {
-                self.ghost
-                    .typed_with(What::Char(char), takes_accent(cursor), control);
+                if control {
+                    self.expect_key("accent", cursor, control);
+                } else {
+                    self.ghost.typed(What::Char(char), takes_accent(cursor));
+                    self.ghost.accent_waits();
+                    if self.uikit.queue.contains(&Job::Again) {
+                        // A held Delete repeats just now, and can take it (E4).
+                        self.ghost.loosen_keys("backspace");
+                        self.ghost.loosen_deletes(cursor);
+                        self.ghost.loosen_last();
+                    }
+                }
                 self.uikit.dead = self.uikit.timing == Timing::Pad;
                 if !self.latched && !self.uikit.responder && !self.input.strict() {
                     self.ghost.loosen(ACCENT);
                 }
             }
             Key::Accent if !self.uikit.responder => {
+                // What it does is not known (E5), nor whether that is said.
                 self.ghost.typed(What::Char(char), takes_accent(cursor));
+                self.ghost.accent_waits();
                 self.ghost.loosen(ACCENT);
             }
             // UIKit has it on a Mac, and types it with its letter.
@@ -209,6 +245,7 @@ impl<M: Machine> Sim<M> {
                     || self.uikit.dropped
                     || (comma && !matches!(key, Key::Return | Key::Escape)) =>
             {
+                excused = true;
                 let name = crate::ghost::name(&stroke.key);
                 let control = control || key == Key::Control;
                 self.either(|sim| sim.expect_key(name, cursor, control));
@@ -235,7 +272,7 @@ impl<M: Machine> Sim<M> {
                 self.expect_key(name, cursor, control || key == Key::Control);
             }
             Key::Delete if app_marked && self.uikit.source == Source::Plain => {}
-            Key::Delete if dead && self.ghost.accent_at(takes_accent(cursor)) => {
+            Key::Delete if accents && !self.latched => {
                 self.ghost.void(ACCENT);
             }
             // It waits for the letters behind the marked ones (F74), and for
@@ -253,6 +290,7 @@ impl<M: Machine> Sim<M> {
                     self.either(|sim| sim.expect_key("escape", cursor, control));
                 }
                 self.ghost.void(&left);
+                self.uikit.taken = true;
                 accepts = true;
             }
             Key::Escape | Key::Arrow | Key::Tab | Key::Function if app_marked => {}
@@ -351,8 +389,10 @@ impl<M: Machine> Sim<M> {
             route,
             // For a surface that is still to open it does not repeat.
             spot: cursor.filter(|_| !chorded && cursor == self.app.cursor()),
+            began: cursor.filter(|_| !chorded),
             control,
             accented,
+            excused,
         });
         self.observe(events, faults);
         if self.uikit.timing.is_mac() && !waits {
@@ -386,6 +426,9 @@ impl<M: Machine> Sim<M> {
         if let Some(down) = self.uikit.down.last_mut() {
             down.route = route;
         }
+        if ended && route == Route::App {
+            self.ghost.loosen(" ");
+        }
         if route == Route::UiKit && self.uikit.responder {
             if key.is_letter() {
                 self.typed_accent();
@@ -408,6 +451,15 @@ impl<M: Machine> Sim<M> {
         let prefix = key == Key::Prefix && at_terminal && (waits || !app_marked);
         if prefix && !self.uikit.queue.is_empty() {
             self.prefix_waits = cursor;
+        }
+    }
+
+    /// A dead key that was used as a key puts its accent on the next letter all
+    /// the same, and nobody wants it (F67, F70).
+    fn opens_unwanted(&mut self, key: Key) {
+        if matches!(key, Key::Accent | Key::AltDead) && self.uikit.timing == Timing::Pad {
+            self.uikit.dead = true;
+            self.uikit.spent = true;
         }
     }
 
@@ -518,25 +570,43 @@ impl<M: Machine> Sim<M> {
                 if expected && down.key.is_letter() {
                     self.ghost
                         .typed_with(What::Char(down.char), cursor, down.control);
+                    if down.excused {
+                        self.ghost.loosen_last();
+                    }
                 } else if expected && self.key_repeats(down.key, cursor) {
                     let control = down.control || stroke.mods.has(Mods::CONTROL);
-                    self.expect_key(crate::ghost::name(&stroke.key), cursor, control);
+                    let name = crate::ghost::name(&stroke.key);
+                    if down.excused {
+                        self.either(|sim| sim.expect_key(name, cursor, control));
+                    } else {
+                        self.expect_key(name, cursor, control);
+                    }
                 }
+                let shown = self.shown();
                 let (_, out) = self.input.key_down(&self.app, &stroke, true);
+                self.took_whole(&shown);
                 self.take(out, events, faults);
             }
             Route::UiKit if self.uikit.responder => {
                 if down.key.is_letter() {
-                    self.ghost
-                        .typed(What::Char(down.char), cursor.filter(|_| expected));
+                    // Its place is back: it may go on there, and may not (E4).
+                    let back = !expected && down.began.is_some() && down.began == cursor;
+                    let spot = cursor.filter(|_| expected || back);
+                    self.ghost.typed(What::Char(down.char), spot);
+                    if back {
+                        self.ghost.loosen_last();
+                    }
                     self.uikit.again = expected;
                     if !expected && self.uikit.mixed {
                         self.ghost.excuse(down.char, cursor);
                     }
                 }
                 if down.key == Key::Delete {
+                    let back = down.began.is_some() && down.began == cursor;
                     if expected {
                         self.expect_delete(cursor, down.control);
+                    } else if back {
+                        self.either(|sim| sim.expect_delete(cursor, down.control));
                     }
                     self.uikit.queue.push_back(Job::Again);
                 } else {
@@ -577,7 +647,13 @@ impl<M: Machine> Sim<M> {
         self.uikit.short |= repeated && self.uikit.has_letters();
         if job == Job::Tapped {
             let control = std::mem::take(&mut self.latched);
-            self.expect_delete(cursor, control);
+            let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
+            if self.may_be_armed(cursor) {
+                self.either(|sim| sim.expect_delete(cursor, control));
+            } else if !(at_terminal && std::mem::take(&mut self.armed)) {
+                // Behind the prefix key it is the second key of a chord.
+                self.expect_delete(cursor, control);
+            }
         }
         let shown = self.shown();
         let out = match job {
@@ -595,6 +671,13 @@ impl<M: Machine> Sim<M> {
                     self.typed_nowhere(cursor);
                 }
                 let chorded = std::mem::take(&mut self.armed);
+                if chorded {
+                    // The second key of a chord does not repeat.
+                    let mut down = self.uikit.down.iter_mut();
+                    if let Some(down) = down.find(|down| down.key == key) {
+                        down.spot = None;
+                    }
+                }
                 let at_terminal = matches!(cursor, Some(Spot::Terminal(_) | Spot::Switch(_)));
                 if key == Key::Prefix {
                     // It is for the place it was pressed in.
@@ -687,7 +770,11 @@ impl<M: Machine> Sim<M> {
                 // Of a composing source it is expected since the press.
                 if job == Job::TappedReturn || self.uikit.source != Source::Composing {
                     let control = std::mem::take(&mut self.latched);
-                    self.expect_key("enter", cursor, control);
+                    if self.may_be_armed(cursor) {
+                        self.either(|sim| sim.expect_key("enter", cursor, control));
+                    } else {
+                        self.expect_key("enter", cursor, control);
+                    }
                 }
                 self.tap(Key::Return)
             }
@@ -712,7 +799,9 @@ impl<M: Machine> Sim<M> {
                 self.uikit.marked.clear();
                 // Only what is shown as a composition can be taken back.
                 let text = self.input.marked(&self.app);
-                self.ghost.void(&text);
+                if !self.uikit.taken {
+                    self.ghost.void(&text);
+                }
                 if self.input.marked(&self.app).is_empty() {
                     Vec::new()
                 } else {
