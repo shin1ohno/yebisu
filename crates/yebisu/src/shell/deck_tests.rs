@@ -90,8 +90,29 @@ fn start<'a>(
     test
 }
 
+/// Gives the other threads `time`, and lets it pass for the deck as well. The
+/// deck's clock stands still else: how busy the machine is changes no result.
+fn settle(time: Duration) {
+    std::thread::sleep(time);
+    clock::pass(time);
+}
+
 impl Test<'_> {
+    /// Polls until `ready`. As much time passes for the deck as it took.
     fn wait(&mut self, what: &str, ready: impl Fn(&Smoke) -> bool) {
+        let mut began = Instant::now();
+        self.poll_until(what, ready, || {
+            clock::pass(began.elapsed());
+            began = Instant::now();
+        });
+    }
+
+    /// The same, and no time passes for the deck.
+    fn wait_still(&mut self, what: &str, ready: impl Fn(&Smoke) -> bool) {
+        self.poll_until(what, ready, || ());
+    }
+
+    fn poll_until(&mut self, what: &str, ready: impl Fn(&Smoke) -> bool, mut missed: impl FnMut()) {
         let deadline = Instant::now() + BOUND;
         loop {
             let done = self.view.update(self.cx, |this, cx| {
@@ -105,6 +126,7 @@ impl Test<'_> {
             }
             assert!(Instant::now() < deadline, "no {what}");
             std::thread::sleep(Duration::from_millis(5));
+            missed();
         }
     }
 
@@ -121,17 +143,18 @@ impl Test<'_> {
         self.view.read_with(self.cx, |this, _| read(this))
     }
 
-    /// The deck open with `count` cards, looked at long enough to press.
+    /// The deck open with `count` cards, looked at long enough to press. All
+    /// are there before it opens: the card that it opens with stays in front.
     fn open_with(&mut self, count: usize) {
-        self.open();
         self.wait("cards", |this| this.answer_deck_waiting() == count);
+        self.open();
         self.pass();
     }
 
     fn pass(&mut self) {
         self.cx.update(|window, _| window.refresh());
         self.cx.run_until_parked();
-        std::thread::sleep(READ);
+        clock::pass(READ);
         self.cx.run_until_parked();
     }
 
@@ -165,7 +188,7 @@ impl Test<'_> {
             })
         });
         // Past the moment in which it changes no press.
-        std::thread::sleep(crate::ask::deck::press::GUARD);
+        clock::pass(crate::ask::deck::press::GUARD);
         self.pass();
     }
 
@@ -301,7 +324,7 @@ impl Test<'_> {
 
     /// The worker has had time to write, and wrote nothing.
     fn nothing_written(&mut self) {
-        std::thread::sleep(Duration::from_millis(300));
+        settle(Duration::from_millis(300));
         assert_eq!(self.written(), Vec::<Value>::new());
     }
 }
@@ -350,7 +373,7 @@ fn undo_sends_nothing_and_brings_the_card_back(cx: &mut TestAppContext) {
     assert_eq!(test.command(), "make");
     test.keys("u");
     assert_eq!(test.command(), "npm test");
-    std::thread::sleep(crate::ask::deck::HOLD);
+    clock::pass(crate::ask::deck::HOLD);
     test.wait("a poll", |_| true);
     test.nothing_written();
     test.pass();
@@ -375,7 +398,7 @@ fn a_finger_on_a_card_that_goes_away_presses_nothing(cx: &mut TestAppContext) {
     test.touch(Ended, at);
     assert_eq!(test.command(), "make");
     let written = test.sent(1);
-    std::thread::sleep(crate::ask::deck::HOLD);
+    clock::pass(crate::ask::deck::HOLD);
     test.wait("a poll", |_| true);
     assert_eq!(test.written(), written, "only the key's answer");
     // The same gesture on one card answers it.
@@ -431,7 +454,7 @@ fn a_change_while_an_answer_is_held_drops_it(cx: &mut TestAppContext) {
     test.wait("the dropped answer", |this| {
         this.shell.deck.deck.held() == 0
     });
-    std::thread::sleep(crate::ask::deck::HOLD);
+    clock::pass(crate::ask::deck::HOLD);
     test.wait("a poll", |_| true);
     test.nothing_written();
     assert_eq!(test.read(|this| this.answer_deck_waiting()), 1);
@@ -442,25 +465,12 @@ fn a_press_in_the_first_moment_does_nothing(cx: &mut TestAppContext) {
     let slots = [(3, permission(1, "npm test")), (4, permission(2, "make"))];
     let mut test = connected(cx, "default", &slots);
     test.open_with(2);
-    // A loaded host may not be quick enough at the first attempt.
-    for _ in 0..20 {
-        // A quick double tap answers the first card, not the one behind it.
-        let at = test.center("answer-deck-choice-1");
-        let begun = Instant::now();
-        test.cx.simulate_click(at, Modifiers::none());
-        test.cx.simulate_click(at, Modifiers::none());
-        if begun.elapsed() < crate::ask::deck::press::GUARD {
-            assert_eq!(test.command(), "make");
-            assert_eq!(test.sent(1).len(), 1);
-            return;
-        }
-        while test.read(|this| this.shell.deck.deck.held() > 0) {
-            test.keys("u");
-        }
-        test.pass();
-        assert_eq!(test.command(), "npm test", "both are back");
-    }
-    panic!("no double tap was quick enough");
+    // A quick double tap answers the first card, not the one behind it.
+    let at = test.center("answer-deck-choice-1");
+    test.cx.simulate_click(at, Modifiers::none());
+    test.cx.simulate_click(at, Modifiers::none());
+    assert_eq!(test.command(), "make");
+    assert_eq!(test.sent(1).len(), 1);
 }
 
 #[gpui::test]
@@ -606,7 +616,9 @@ fn a_host_that_shows_another_space_is_read_while_the_deck_is_open(cx: &mut TestA
         test.read(|this| this.shell.deck.links.hosts().is_empty()),
         "no dial"
     );
-    test.open_with(1);
+    test.open();
+    test.wait("cards", |this| this.answer_deck_waiting() == 1);
+    test.pass();
     test.keys("1");
     // Closing sends what is held, and the connection stays until the answer
     // is taken.
@@ -622,7 +634,7 @@ fn a_host_that_shows_another_space_is_read_while_the_deck_is_open(cx: &mut TestA
     // next reading of that host tells. Until then it is not forgotten.
     for _ in 0..30 {
         test.wait("a poll", |_| true);
-        std::thread::sleep(Duration::from_millis(10));
+        settle(Duration::from_millis(10));
     }
     assert_eq!(test.read(|this| this.shell.deck.links.hosts().len()), 1);
     test.slot(3, settled(1, "superseded", own));
@@ -732,7 +744,7 @@ fn leaving_the_app_sends_what_is_held_or_brings_it_back(cx: &mut TestAppContext)
     phase(&mut test, Inactive);
     phase(&mut test, Background);
     assert_eq!(test.read(|this| this.shell.deck.deck.held()), 0);
-    std::thread::sleep(Duration::from_millis(300));
+    settle(Duration::from_millis(300));
     assert_eq!(test.written().len(), 1, "it comes back unanswered");
 }
 
@@ -829,7 +841,7 @@ fn choices_stay_in_view_beside_a_long_diff(cx: &mut TestAppContext) {
     }
     // Most of it was never in sight.
     test.keys("1");
-    let armed = test.read(|this| this.shell.deck.deck.armed(Instant::now()).cloned());
+    let armed = test.read(|this| this.shell.deck.deck.armed(clock::now()).cloned());
     let caution = armed.map(|armed| armed.caution);
     assert!(
         matches!(caution, Some(Caution::NotSeen(1..5000))),

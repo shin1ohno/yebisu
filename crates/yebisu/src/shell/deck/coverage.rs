@@ -3,7 +3,7 @@
 use super::{links::Reach, words};
 use crate::{app::Smoke, core::other_machine, shell::HerdrKind, terminal_view::TerminalView};
 use sheprd_core_client::wire::StatusState;
-use std::{collections::BTreeSet, time::Instant};
+use std::collections::BTreeSet;
 
 /// Agents that ended their turn listed at the end.
 const ENDED: usize = 12;
@@ -24,7 +24,7 @@ impl Smoke {
                 Reach::Offline => Some(self.offline_words(host, core)),
             };
             gaps.extend(reach.map(|id| words::with(id, "host", &name)));
-            let (deck, now) = (&self.shell.deck, Instant::now());
+            let (deck, now) = (&self.shell.deck, super::clock::now());
             for (count, id) in [
                 (deck.deck.unshown(host, now), "answer-deck-host-spaces"),
                 (deck.deck.untaken(host, now), "answer-deck-host-untaken"),
@@ -69,7 +69,7 @@ impl Smoke {
         };
         let agents = core.agents();
         let unknown = core.discovery_failed() || agents.is_none();
-        let watch = self.shell.deck.watch.is_down(host);
+        let watch = self.shell.deck.watch.is_down(host, super::clock::now());
         let agents = agents.unwrap_or_default();
         let told = [
             (unknown, "answer-deck-host-unchecked"),

@@ -33,7 +33,7 @@ fn it_is_started_once_where_the_helper_is_and_its_lock_is_free() {
         starts.see("a", Some(&agents(true, false)), now);
     }
     assert_eq!(count(), 1, "not at every poll");
-    assert!(!starts.is_down("a"), "it was asked for just now");
+    assert!(!starts.is_down("a", now), "it was asked for just now");
     starts.see("a", Some(&agents(true, false)), now + AGAIN);
     assert_eq!(count(), 2);
     // Up, and down again later.

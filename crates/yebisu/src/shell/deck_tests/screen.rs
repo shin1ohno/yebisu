@@ -15,7 +15,7 @@ fn a_row_cut_by_the_edge_is_not_seen(cx: &mut TestAppContext) {
     test.keys("1");
     let armed = |test: &mut Test<'_>| {
         test.read(|this| {
-            let armed = this.shell.deck.deck.armed(Instant::now());
+            let armed = this.shell.deck.deck.armed(clock::now());
             armed.map(|armed| armed.caution)
         })
     };

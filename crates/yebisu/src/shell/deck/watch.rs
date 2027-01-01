@@ -89,8 +89,9 @@ impl Starts {
     }
 
     /// It was asked for and did not come up.
-    pub(super) fn is_down(&self, host: &str) -> bool {
-        self.down.get(host).is_some_and(|at| at.elapsed() >= UP)
+    pub(super) fn is_down(&self, host: &str, now: Instant) -> bool {
+        let asked = self.down.get(host);
+        asked.is_some_and(|at| now.saturating_duration_since(*at) >= UP)
     }
 }
 

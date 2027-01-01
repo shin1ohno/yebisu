@@ -430,14 +430,14 @@ impl Smoke {
         let (unseen, lines) = deck.unseen();
         let front = deck.front();
         let card = front.and_then(|front| front.item.card());
-        let armed = deck.armed(Instant::now());
+        let armed = deck.armed(super::clock::now());
         let phase = match front.map(|front| front.standing) {
             None => "end",
             Some(Standing::Checking) => "checking",
             Some(Standing::Void(_)) => "void",
             Some(Standing::Live) if deck.draft().typing.is_some() => "typing",
             Some(Standing::Live) if armed.is_some() => "armed",
-            Some(Standing::Live) if deck.ready(Instant::now()).is_none() => "guard",
+            Some(Standing::Live) if deck.ready(super::clock::now()).is_none() => "guard",
             Some(Standing::Live) => "ready",
         };
         let tally = deck.tally();
@@ -471,8 +471,8 @@ impl Smoke {
             "suggested": question
                 .and_then(|front| Some(suggested(&front.item, front.item.card()?))),
             "phase": phase,
-            "ready": deck.ready(Instant::now()).is_some(),
-            "return_counts": self.shell.deck.return_counts(Instant::now()),
+            "ready": deck.ready(super::clock::now()).is_some(),
+            "return_counts": self.shell.deck.return_counts(super::clock::now()),
             "armed": armed.map(|armed| armed.caution.word()),
             "flags": card.map_or(0, |card| card.flags.len()),
             "unseen_rows": unseen,
@@ -586,7 +586,7 @@ mod simulator {
                     .timer(Duration::from_millis(100))
                     .await;
                 let seen = weak.update(cx, |this, cx| {
-                    let now = Instant::now();
+                    let now = super::clock::now();
                     let deck = &this.shell.deck;
                     let takes = (deck.deck.ready(now).is_some(), deck.return_counts(now));
                     if takes != told {

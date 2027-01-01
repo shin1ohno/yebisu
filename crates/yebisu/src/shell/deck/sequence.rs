@@ -144,7 +144,7 @@ impl Smoke {
     /// Takes `heard` in, and ends it here when nothing may get it.
     fn hear_deck(&mut self, heard: Heard, window: &mut Window, cx: &mut Context<Self>) {
         let deck = &mut self.shell.deck;
-        let muffled = deck.sequence.hear(heard, Instant::now());
+        let muffled = deck.sequence.hear(heard, super::clock::now());
         if matches!(heard, Heard::TouchBegan | Heard::Down)
             && let Some(visit) = &mut deck.visit
         {

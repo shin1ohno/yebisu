@@ -24,9 +24,7 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
         presses += 1;
         assert!(presses < 4 * cards, "the night does not end");
         // Behind a number Return waits a second.
-        test.wait("Return", |this| {
-            this.shell.deck.return_counts(Instant::now())
-        });
+        test.wait("Return", |this| this.shell.deck.return_counts(clock::now()));
         test.pass();
         let before = test.read(|this| this.shell.deck.deck.current().map(|item| item.key.clone()));
         let shown = test.read(|this| {
@@ -56,7 +54,9 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
         if now != before {
             pressed.extend(shown);
         }
-        test.wait("a poll", |_| true);
+        // The night's helper takes one answer after the other in real time, and
+        // the deck's clock does not wait for it: an answer may not grow late.
+        test.wait("the helper", |this| this.shell.deck.deck.on_the_way() < 4);
     }
     test.wait("every receipt", |this| {
         this.shell.deck.deck.on_the_way() == 0 && this.shell.deck.deck.held() == 0
@@ -106,7 +106,7 @@ fn qa_state_tells_when_the_screen_takes_presses(cx: &mut TestAppContext) {
     let ready = |this: &Smoke| this.answer_deck_state(view::Class::Wide)["ready"].clone();
     assert_eq!(test.read(ready), json!(true));
     let covered = test.view.update(test.cx, |this, _| {
-        this.shell.deck.deck.covered(Instant::now());
+        this.shell.deck.deck.covered(clock::now());
         ready(this)
     });
     assert_eq!(covered, json!(false));

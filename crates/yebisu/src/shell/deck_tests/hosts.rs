@@ -76,7 +76,7 @@ fn an_answer_with_an_end_is_over_after_a_restart(cx: &mut TestAppContext) {
     let host = host_with(&[(3, permission(1, "npm test")), (4, permission(2, "make"))]);
     let mut test = recorded(cx, &host, &root);
     test.open_with(2);
-    std::thread::sleep(Duration::from_millis(600));
+    settle(Duration::from_millis(600));
     test.keys("1");
     let own = test.sent(1)[0]["answer_id"].clone();
     test.slot(3, settled(1, "applied", own.as_str()));
@@ -205,15 +205,16 @@ fn a_host_that_cannot_be_read_says_why(cx: &mut TestAppContext) {
                 })
             }));
         });
+        let begun = clock::now();
         test.open();
-        test.wait(words, |this| {
+        test.wait_still(words, |this| {
             let gaps = this.deck_gaps();
             gaps.iter().any(|gap| gap.contains(words))
         });
         // The waits grow: the clock of these dials is the test's.
         let wait = |test: &mut Test<'_>, later: u64, want: usize| {
             let deadline = Instant::now() + BOUND;
-            let now = Instant::now() + Duration::from_secs(later);
+            let now = begun + Duration::from_secs(later);
             test.view
                 .update(test.cx, |this, _| this.sync_deck_links(now));
             while dials.load(Ordering::SeqCst) < want {

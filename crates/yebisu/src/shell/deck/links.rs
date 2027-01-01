@@ -141,8 +141,10 @@ impl Links {
             .count()
     }
 
-    /// Written answers grow old while their host is away, too.
-    pub(super) fn tick(&self, now: Instant) {
+    /// Written answers grow old while their host is away, too. Their time is
+    /// the worker's, who dates them, and not the deck's clock.
+    pub(super) fn tick(&self) {
+        let now = Instant::now();
         for host in self.hosts.values() {
             host.book.tick(now);
         }

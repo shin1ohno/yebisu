@@ -13,6 +13,7 @@
 //! app shows another space of a connected host, a connection to `default` is
 //! made when the deck opens and ended after it closes, once no answer is on
 //! its way. A host the app is not connected to is named, never dialed.
+pub(crate) mod clock;
 mod coverage;
 mod decision;
 mod end;
@@ -186,7 +187,7 @@ impl Smoke {
             FieldEvent::Submit => this.deck_key_press(Press::Text, window, cx),
             FieldEvent::Leave => this.close_deck_field(window, cx),
         });
-        let now = Instant::now();
+        let now = clock::now();
         self.shell.deck.visit = Some(Visit {
             focus: cx.focus_handle(),
             field,
@@ -242,11 +243,11 @@ impl Smoke {
         self.take_deck_words(cx);
         let visit = self.shell.deck.visit.take()?;
         let state = &mut self.shell.deck;
-        state.sequence.muffle(visit.down.is_some(), Instant::now());
+        state.sequence.muffle(visit.down.is_some(), clock::now());
         state.links.take_readings(&mut state.deck);
-        self.sync_deck(Instant::now(), cx);
+        self.sync_deck(clock::now(), cx);
         let deck = &mut self.shell.deck.deck;
-        let held = deck.close(Instant::now());
+        let held = deck.close(clock::now());
         self.send_deck_answers(held, Some(visit.opened));
         let deck = &self.shell.deck.deck;
         let line = journal::closed(
@@ -279,7 +280,7 @@ impl Smoke {
         cx.notify();
         if self.shell.deck.away {
             // What is on the screen then is not the deck.
-            self.shell.deck.deck.covered(Instant::now());
+            self.shell.deck.deck.covered(clock::now());
         }
         if !matches!(phase, Phase::Background | Phase::Disconnected) {
             return;
@@ -407,7 +408,7 @@ impl Smoke {
 
     /// Every 33 ms, after the terminal's own polls: memory reads only.
     pub(crate) fn poll_answer_deck(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
+        let now = clock::now();
         if let Some(loaded) = self.deck_journal().take_loaded() {
             let journal = self.deck_journal().clone();
             let state = &mut self.shell.deck;
@@ -446,7 +447,7 @@ impl Smoke {
             cx.notify();
         }
         self.sync_deck_links(now);
-        self.shell.deck.links.tick(now);
+        self.shell.deck.links.tick();
         let mut news = self
             .shell
             .deck
@@ -553,7 +554,7 @@ impl Smoke {
                 unread.insert(host.clone(), core.unread_spaces(&sessions));
             }
             let state = &mut self.shell.deck;
-            state.watch.see(&host, agents.as_deref(), Instant::now());
+            state.watch.see(&host, agents.as_deref(), clock::now());
             let places = hidden.remove(&host).unwrap_or_default();
             state.deck.elsewhere_blocked(&host, places);
             state.deck.blocked(&host, blocked, sessions);
@@ -569,7 +570,7 @@ impl Smoke {
         self.take_deck_words(cx);
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         self.note_deck_down("key", &qa::press(&press));
-        match self.shell.deck.deck.down(press, Instant::now()) {
+        match self.shell.deck.deck.down(press, clock::now()) {
             Ok(down) => self.release_deck_press(&down, true, window, cx),
             Err(ignored) => self.ignore_deck_press(ignored, cx),
         }
@@ -580,7 +581,7 @@ impl Smoke {
             visit.hint = words::ignored(ignored);
             // By then the press counts.
             let brief = matches!(ignored, Ignored::TooSoon | Ignored::Stale);
-            visit.hint_until = brief.then(|| Instant::now() + TOO_SOON);
+            visit.hint_until = brief.then(|| clock::now() + TOO_SOON);
             visit.ignored = Some(ignored);
             cx.notify();
         }
@@ -609,7 +610,7 @@ impl Smoke {
             return;
         }
         self.take_deck_words(cx);
-        let now = Instant::now();
+        let now = clock::now();
         let pressed = self.shell.deck.deck.up(down, now);
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         let watch = &self.shell.deck.qa;
@@ -661,20 +662,20 @@ impl Smoke {
 
     pub(crate) fn step_deck(&mut self, forward: bool, cx: &mut Context<Self>) {
         self.take_deck_words(cx);
-        self.shell.deck.deck.step(forward, Instant::now());
+        self.shell.deck.deck.step(forward, clock::now());
         self.clear_deck_hint(cx);
     }
 
     /// Goes on from a card that takes no answer any more, or from the end.
     pub(crate) fn next_deck_card(&mut self, cx: &mut Context<Self>) {
         self.take_deck_words(cx);
-        self.shell.deck.deck.next(Instant::now());
+        self.shell.deck.deck.next(clock::now());
         self.clear_deck_hint(cx);
     }
 
     pub(crate) fn dismiss_deck_card(&mut self, cx: &mut Context<Self>) {
         self.take_deck_words(cx);
-        self.shell.deck.deck.dismiss(Instant::now());
+        self.shell.deck.deck.dismiss(clock::now());
         self.clear_deck_hint(cx);
     }
 

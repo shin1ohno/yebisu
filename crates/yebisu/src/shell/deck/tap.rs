@@ -18,7 +18,6 @@ use gpui::{
     AnyElement, Context, DispatchPhase, HitboxBehavior, IntoElement as _, MouseButton,
     MouseDownEvent, MouseUpEvent, TouchDragEvent, TouchPhase, Window, canvas, prelude::*,
 };
-use std::time::Instant;
 
 /// What can stand in the place of the evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,7 +133,7 @@ impl Smoke {
             return;
         }
         self.take_deck_words(cx);
-        let now = Instant::now();
+        let now = super::clock::now();
         let deck = &mut self.shell.deck.deck;
         let generation = deck.ready(now);
         let down = match &tap {
@@ -176,7 +175,7 @@ impl Smoke {
             return self.release_deck_press(&down, false, window, cx);
         }
         // Something else came under the finger: its button was not pressed.
-        let now = self.shell.deck.deck.ready(Instant::now());
+        let now = self.shell.deck.deck.ready(super::clock::now());
         match tap {
             Tap::Close | Tap::Nowhere => {}
             _ if now != generation => return self.ignore_deck_press(Ignored::Stale, cx),

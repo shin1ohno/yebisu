@@ -24,7 +24,6 @@ use crate::{
     },
 };
 use gpui::{AnyElement, Context, Div, Rgba, Role, div, prelude::*, px, rgb};
-use std::time::Instant;
 
 const COLUMN: f32 = 360.;
 const NARROW_COLUMN: f32 = 340.;
@@ -199,7 +198,7 @@ impl Smoke {
         set || deck
             .front()
             .is_some_and(|front| front.standing != Standing::Live)
-            || deck.armed(Instant::now()).is_some()
+            || deck.armed(super::clock::now()).is_some()
             || matches!(item.content, Content::Undelivered { .. })
             || self.deck_hint().is_some()
     }
@@ -271,7 +270,7 @@ impl Smoke {
             }
             Standing::Live => {}
         }
-        if let Some(armed) = deck.armed(Instant::now()) {
+        if let Some(armed) = deck.armed(super::clock::now()) {
             return row
                 .child(line(words::caution(armed.caution), color::YELLOW))
                 .child(
@@ -538,7 +537,7 @@ impl Smoke {
             .shell
             .deck
             .deck
-            .armed(Instant::now())
+            .armed(super::clock::now())
             .is_some_and(|armed| armed.press == button.press);
         let fill = if armed || shown.picked || self.deck_is_down(&tap) {
             Rgba::from(tint::SELECTED)

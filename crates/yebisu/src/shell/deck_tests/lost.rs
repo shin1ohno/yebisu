@@ -40,9 +40,9 @@ fn harmful() -> (Value, Value) {
 
 impl Test<'_> {
     pub(super) fn rest(&mut self, ms: u64) {
-        let until = Instant::now() + Duration::from_millis(ms);
-        while Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
+        let until = clock::now() + Duration::from_millis(ms);
+        while clock::now() < until {
+            clock::pass(Duration::from_millis(10));
             self.wait("a poll", |_| true);
         }
     }
@@ -51,7 +51,7 @@ impl Test<'_> {
     fn arrives(&mut self, slot: u8, made: &Value) {
         let name = crate::ask::recommendation_name(slot);
         self.host.doc().set_named(&name, made.clone());
-        self.wait("the recommendation", |this| {
+        self.wait_still("the recommendation", |this| {
             let item = this.shell.deck.deck.current();
             item.is_some_and(|item| item.recommendation().is_some())
         });
@@ -334,7 +334,7 @@ fn two_plain(cx: &mut TestAppContext) -> Test<'_> {
 fn return_behind_a_number_that_took_one_step_is_for_no_card(cx: &mut TestAppContext) {
     let mut test = two_plain(cx);
     test.keys("1");
-    let pressed = Instant::now();
+    let pressed = clock::now();
     test.rest(450);
     test.keys("enter");
     assert_eq!((test.command().as_str(), test.held()), ("make", 1));
@@ -513,8 +513,8 @@ fn a_button_that_changed_under_the_finger_says_so(cx: &mut TestAppContext) {
         );
         let hint = test.says().unwrap_or_default();
         assert!(hint.contains("Too soon"), "{name}: {hint}");
-        // It was no press for an answer.
-        test.pass();
+        // It was no press for an answer. Return counts a second after the 1.
+        test.rest(1000);
         test.keys("enter");
         assert_eq!(test.command(), "make", "{name}: one step");
     }

@@ -126,7 +126,7 @@ impl Smoke {
         {
             if !event.is_held {
                 self.shell.deck.deck.lose(None);
-                if Instant::now() < until {
+                if super::clock::now() < until {
                     self.deafen_deck();
                 } else {
                     self.hear_keys_again(cx);
@@ -173,7 +173,7 @@ impl Smoke {
             "enter" => match standing {
                 None | Some(Standing::Void(_)) => self.next_deck_card(cx),
                 // It was for the card before: this one lost no press.
-                Some(_) if !self.shell.deck.return_counts(Instant::now()) => {
+                Some(_) if !self.shell.deck.return_counts(super::clock::now()) => {
                     self.ignore_deck_press(Ignored::TooSoon, cx);
                 }
                 Some(_) => self.deck_key_press(Press::Suggested, window, cx),
@@ -214,7 +214,7 @@ impl Smoke {
                     return self.say_in_deck("answer-deck-unarmed", cx);
                 }
                 self.close_answer_deck(window, cx);
-                self.shell.deck.escaped = Some(Instant::now());
+                self.shell.deck.escaped = Some(super::clock::now());
             }
             // A letter that means nothing here is the first of a word.
             letter if letter.chars().count() == 1 => {
@@ -233,7 +233,7 @@ impl Smoke {
     /// answer it. Each such Escape begins the pause again. No key with
     /// Command is held back, so the deck can be opened at once.
     pub(crate) fn deck_keeps_key(&mut self, event: &KeyDownEvent) -> bool {
-        let now = Instant::now();
+        let now = super::clock::now();
         let escaped = self.shell.deck.escaped;
         let soon = escaped.is_some_and(|at| now.saturating_duration_since(at) < GUARD);
         let keeps = soon && !self.input_modal() && !event.keystroke.modifiers.platform;
@@ -253,7 +253,7 @@ impl Smoke {
     /// later, and the ones right after it were meant for what came after:
     /// none of them counts until there was a pause.
     fn deck_digit(&mut self, digit: u8, window: &mut Window, cx: &mut Context<Self>) {
-        let now = Instant::now();
+        let now = super::clock::now();
         let visit = self.shell.deck.visit.as_ref();
         let hasty = visit.and_then(|visit| visit.hasty);
         let hasty = hasty.is_some_and(|at| now.saturating_duration_since(at) < GUARD);
@@ -296,7 +296,7 @@ impl Smoke {
     fn say_in_deck(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(visit) = &mut self.shell.deck.visit {
             visit.hint = Some(words::text(id));
-            visit.hint_until = Some(Instant::now() + TOO_SOON);
+            visit.hint_until = Some(super::clock::now() + TOO_SOON);
         }
         cx.notify();
     }
@@ -328,7 +328,7 @@ impl Smoke {
     /// The owner writes where no field is open: none of it is a press.
     pub(super) fn deafen_deck(&mut self) {
         if let Some(visit) = &mut self.shell.deck.visit {
-            visit.deaf_until = Some(Instant::now() + DEAF);
+            visit.deaf_until = Some(super::clock::now() + DEAF);
         }
     }
 

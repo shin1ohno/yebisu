@@ -52,7 +52,7 @@ impl Test<'_> {
     /// What reached a terminal since the last look.
     fn wired(&mut self) -> Vec<String> {
         for _ in 0..3 {
-            std::thread::sleep(Duration::from_millis(150));
+            settle(Duration::from_millis(150));
             self.wait("a poll", |_| true);
         }
         let bytes = self.wire.try_iter().collect::<Vec<_>>();
@@ -98,7 +98,7 @@ fn a_resting_finger_answers_no_card_that_comes_under_it(cx: &mut TestAppContext)
             assert_eq!(test.held(), 1, "{width} {long}");
             // The thumb was on the terminal when the deck opened.
             test.keys("escape");
-            std::thread::sleep(READ);
+            clock::pass(READ);
             test.finger(Started, at);
             test.open();
             rest(&mut test);
@@ -250,7 +250,7 @@ fn what_began_on_the_deck_ends_there(cx: &mut TestAppContext) {
             assert_eq!(test.read(app), before, "{x} {y}");
         }
         // The next pan is the terminal's.
-        std::thread::sleep(READ);
+        clock::pass(READ);
         test.terminal("");
         test.finger(Started, at);
         test.finger(Moved, down(30.));
@@ -309,7 +309,7 @@ fn words_without_a_field_go_nowhere(cx: &mut TestAppContext) {
         if case == "checking" {
             test.view.update(test.cx, |this, cx| {
                 this.shell.deck.deck.read(HOST, Default::default());
-                this.sync_deck(Instant::now(), cx);
+                this.sync_deck(clock::now(), cx);
             });
         }
         test.keys("r");
@@ -435,7 +435,7 @@ fn a_trackpad_scroll_ends_with_the_deck(cx: &mut TestAppContext) {
         }
         assert_eq!(test.wired(), Vec::<String>::new(), "{key}");
         // A new one is the terminal's.
-        std::thread::sleep(READ);
+        clock::pass(READ);
         test.terminal("");
         scroll(&mut test, Started, pixels);
         scroll(&mut test, Moved, pixels);
@@ -453,7 +453,7 @@ fn the_key_after_the_closing_escape_was_meant_for_the_deck(cx: &mut TestAppConte
     test.keys("r");
     for _ in 0..4 {
         test.keys("escape");
-        std::thread::sleep(Duration::from_millis(150));
+        clock::pass(Duration::from_millis(150));
     }
     test.keys("3");
     assert!(!test.read(|this| this.answer_deck_open()));
@@ -481,13 +481,13 @@ fn escape_after_an_armed_choice_went_away_closes_nothing(cx: &mut TestAppContext
     let mut test = connected(cx, "default", &[(3, value.clone())]);
     test.open_with(1);
     test.slowly("1");
-    assert!(test.read(|this| this.shell.deck.deck.armed(Instant::now()).is_some()));
+    assert!(test.read(|this| this.shell.deck.deck.armed(clock::now()).is_some()));
     let made = recommend(&value, "stop", "low");
     test.host
         .doc()
         .set_named(&crate::ask::recommendation_name(3), made);
     test.wait("the suggestion", |this| {
-        this.shell.deck.deck.armed(Instant::now()).is_none()
+        this.shell.deck.deck.armed(clock::now()).is_none()
     });
     test.keys("escape");
     assert!(test.read(|this| this.answer_deck_open()));
@@ -507,8 +507,8 @@ fn the_escape_that_comes_with_the_terminal_reaches_nobody(cx: &mut TestAppContex
         test.terminal("");
         test.open_with(1);
         test.keys("cmd-o");
-        test.wait("the terminal", |this| !this.answer_deck_open());
-        std::thread::sleep(Duration::from_millis(late));
+        test.wait_still("the terminal", |this| !this.answer_deck_open());
+        clock::pass(Duration::from_millis(late));
         test.keys("escape 1");
         assert_eq!(test.wired(), Vec::<String>::new(), "{late}");
         test.keys("1");
@@ -528,7 +528,7 @@ fn escape_long_after_an_armed_choice_ran_out_closes_nothing(cx: &mut TestAppCont
     test.recommend(3, made);
     test.keys("1");
     test.rest(crate::ask::deck::press::ARMED.as_secs() * 1000 + 700);
-    assert!(test.read(|this| this.shell.deck.deck.armed(Instant::now()).is_none()));
+    assert!(test.read(|this| this.shell.deck.deck.armed(clock::now()).is_none()));
     test.keys("escape");
     assert!(test.read(|this| this.answer_deck_open()));
     assert!(test.says().is_some_and(|hint| hint.contains("Escape")));
@@ -570,7 +570,7 @@ fn a_scroll_that_begins_right_after_the_close_ends_there(cx: &mut TestAppContext
             }
         };
         test.keys("escape");
-        std::thread::sleep(Duration::from_millis(100));
+        clock::pass(Duration::from_millis(100));
         flick(&mut test);
         assert_eq!(test.wired(), Vec::<String>::new(), "{notch}");
         flick(&mut test);

@@ -59,7 +59,7 @@ impl Smoke {
             && matches!(&item.content, Content::Question { card, .. }
             if card.dialog_hidden && card.agent != "codex" && card.choice(RELEASE).is_some());
         if hidden {
-            let now = Instant::now();
+            let now = super::clock::now();
             let deck = &mut self.shell.deck.deck;
             let released = deck
                 .down(Press::Choice(RELEASE.into()), now)
@@ -81,7 +81,7 @@ impl Smoke {
             visit.leaving = Some(Leaving {
                 host,
                 place,
-                until: Instant::now() + WRITING,
+                until: super::clock::now() + WRITING,
                 asked: false,
             });
         }
@@ -115,7 +115,7 @@ impl Smoke {
             // The owner may be writing to the terminal already.
             self.deafen_deck();
         }
-        self.shell.deck.deck.covered(Instant::now());
+        self.shell.deck.deck.covered(super::clock::now());
         if let Some(visit) = &mut self.shell.deck.visit {
             visit.leaving = None;
             visit.hint_until = None;
@@ -131,7 +131,7 @@ impl Smoke {
         let Some(leaving) = visit.and_then(|visit| visit.leaving.as_ref()) else {
             return false;
         };
-        let late = Instant::now() >= leaving.until;
+        let late = super::clock::now() >= leaving.until;
         late || if leaving.asked {
             self.shows_place(&leaving.host, &leaving.place)
         } else {
@@ -158,12 +158,12 @@ impl Smoke {
             self.return_keys_to_terminal(window, cx);
             self.actions.consumed.extend(keys);
             // An Escape that should have called this off comes too late.
-            self.shell.deck.escaped = Some(Instant::now());
+            self.shell.deck.escaped = Some(super::clock::now());
             cx.notify();
             return;
         }
         leaving.asked = true;
-        leaving.until = Instant::now() + SHOWING;
+        leaving.until = super::clock::now() + SHOWING;
         let shown = match &place {
             Place::Terminal { session, terminal } => {
                 self.show_terminal(&host, session, terminal, cx)

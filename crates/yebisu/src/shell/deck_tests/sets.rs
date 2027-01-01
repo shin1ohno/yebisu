@@ -70,7 +70,7 @@ impl Test<'_> {
     pub(super) fn paced(&mut self, keys: &str, ms: u64) {
         for key in keys.split(' ') {
             self.keys(key);
-            std::thread::sleep(Duration::from_millis(ms));
+            clock::pass(Duration::from_millis(ms));
             self.cx.run_until_parked();
         }
     }
@@ -170,7 +170,7 @@ fn a_dropped_digit_takes_the_next_ones_with_it(cx: &mut TestAppContext) {
     test.keys("1");
     assert_eq!(test.active(), 1);
     for key in ["2", "1", "1"] {
-        std::thread::sleep(Duration::from_millis(150));
+        clock::pass(Duration::from_millis(150));
         test.cx.run_until_parked();
         test.keys(key);
         assert!(test.says().is_some_and(|hint| hint.contains("Too soon")));
@@ -248,7 +248,7 @@ fn a_number_for_words_always_opens_the_field(cx: &mut TestAppContext) {
             .is_some_and(|hint| hint.contains("goes nowhere"))
     );
     // He stops to think, and ends his sentence with Return.
-    std::thread::sleep(Duration::from_millis(2100));
+    clock::pass(Duration::from_millis(2100));
     test.cx.run_until_parked();
     assert!(test.says().is_some(), "it is still so");
     test.slowly("enter");

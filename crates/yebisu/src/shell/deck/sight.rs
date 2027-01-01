@@ -6,7 +6,6 @@ use crate::{app::Smoke, ask::deck::Said, shell::footer::keys::KeyOwner};
 use gpui::{
     AnyElement, Bounds, Context, ListState, Pixels, SharedString, Window, canvas, prelude::*, px,
 };
-use std::time::Instant;
 
 /// A rounded edge is no cut.
 const SLACK: Pixels = px(1.);
@@ -110,7 +109,7 @@ impl Smoke {
         let covered = self.key_owner() != KeyOwner::AnswerDeck
             || self.deck_is_leaving()
             || self.shell.deck.away;
-        let now = Instant::now();
+        let now = super::clock::now();
         let deck = &mut self.shell.deck;
         let Some(visit) = &mut deck.visit else {
             return false;

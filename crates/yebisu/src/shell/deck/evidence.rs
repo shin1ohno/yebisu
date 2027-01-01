@@ -24,7 +24,6 @@ use crate::{
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, ListState, SharedString, div, list, prelude::*, px, rgb,
 };
-use std::time::Instant;
 
 const CODE_SIZE: f32 = 14.;
 const PROSE_SIZE: f32 = 15.;
@@ -45,7 +44,7 @@ impl Smoke {
             Content::Question { card, .. } => Some((item.key.clone(), card.evidence.rows.len())),
             _ => None,
         });
-        let armed = self.shell.deck.deck.armed(Instant::now());
+        let armed = self.shell.deck.deck.armed(super::clock::now());
         let spelled = armed.map_or(0, |armed| armed.rows().len());
         let of = card.as_ref().map(|(key, _)| (key.clone(), spelled > 0));
         let active = self.shell.deck.deck.draft().active;
@@ -83,7 +82,7 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let aside = self.shell.deck.visit.as_ref().and_then(|visit| visit.aside);
-        let spelled = self.shell.deck.deck.armed(Instant::now());
+        let spelled = self.shell.deck.deck.armed(super::clock::now());
         let spelled = spelled.map(|armed| armed.rows().to_vec());
         let body = match (&item.content, item.recommendation()) {
             _ if spelled.as_ref().is_some_and(|rows| !rows.is_empty()) => {

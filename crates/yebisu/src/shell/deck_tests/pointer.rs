@@ -103,7 +103,7 @@ fn the_gaps_between_the_buttons_press_nothing(cx: &mut TestAppContext) {
     test.finger(Ended, above.center());
     test.untouched("npm test");
     assert!(
-        test.read(|this| this.shell.deck.deck.armed(Instant::now()).is_none()),
+        test.read(|this| this.shell.deck.deck.armed(clock::now()).is_none()),
         "no choice was touched"
     );
 }
