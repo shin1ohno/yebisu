@@ -122,8 +122,9 @@ pub(super) struct Run {
     pub(super) session: Session,
     pub(super) phase: Phase,
     kit: Kit,
-    /// The last event the log has.
+    /// The last event the log has, and the last one from before this run.
     written: u64,
+    before: u64,
     /// The stage whose setup page was shown.
     stage: String,
     acts: VecDeque<Act>,
@@ -294,6 +295,7 @@ impl Run {
             phase: Phase::Doing,
             kit,
             written,
+            before: written,
             stage: stage.unwrap_or_default(),
             acts: VecDeque::new(),
             waiting: None,
@@ -476,7 +478,7 @@ impl Run {
             // not observed.
             Phase::Broken(_) if self.is_alone() => self.close(store, None, now),
             // What the page asks for is there: nobody has to say so.
-            Phase::Setup if self.session.is_ready() => self.ready(store, now),
+            Phase::Setup if self.session.is_ready(self.before) => self.ready(store, now),
             Phase::Setup | Phase::Broken(_) => {}
             Phase::Preparing => {
                 if self.arrange(app, store, owner_safe, now, cx) == Some(true) && self.at_rest(now)
