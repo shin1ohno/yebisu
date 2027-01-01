@@ -181,6 +181,18 @@ impl Night {
         self.slots.len()
     }
 
+    /// The question that stood in `slot` at `version`: one from the
+    /// beginning, or the one an event put there.
+    #[cfg(test)]
+    pub(crate) fn asked(&self, slot: u8, version: u64) -> Option<Value> {
+        let of = |entries: &[Event]| {
+            let entry = entries.iter().find(|entry| entry.slot == slot);
+            entry.map(|entry| entry.value.clone())
+        };
+        let first = of(&self.slots).filter(|_| version == 1);
+        first.or_else(|| of(&self.events))
+    }
+
     /// Fills the slots of `host` and answers for its helper on a thread of
     /// its own, until every event was played and `until` has passed without
     /// an answer.

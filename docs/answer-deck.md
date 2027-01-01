@@ -256,7 +256,7 @@ quote. A missing entry or an unknown place is refused.
 Drawn only for its id and digest, in an area of its own that no agent text can
 enter, and called unverified. It never answers by itself and never proposes a
 `danger` choice or `release`. `headline` has at most 28 full-width characters,
-`text` 120, `look` 3 entries.
+`text` and a text in `answers` 120, `look` 3 entries.
 
 The risk shown is high, whatever the model says, when the card has a warning in
 its terminal text, a path outside the project, another directory or cut text.

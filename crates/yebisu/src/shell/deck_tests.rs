@@ -10,6 +10,15 @@ use crate::{
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 
+#[path = "deck_tests/hosts.rs"]
+mod hosts;
+#[path = "deck_tests/pointer.rs"]
+mod pointer;
+#[path = "deck_tests/screen.rs"]
+mod screen;
+#[path = "deck_tests/typing.rs"]
+mod typing;
+
 const HOST: &str = "me@pro-dev";
 const BOUND: Duration = Duration::from_secs(20);
 /// Past `press::GUARD`.
@@ -25,11 +34,25 @@ struct Test<'a> {
 
 /// A window connected to `session` of a mock host with `slots`.
 fn connected<'a>(cx: &'a mut TestAppContext, session: &str, slots: &[(u8, Value)]) -> Test<'a> {
+    start(cx, session, host_with(slots), |_| {})
+}
+
+fn host_with(slots: &[(u8, Value)]) -> Host {
     let host = Host::default();
     for (slot, value) in slots {
         host.doc()
             .set_named_silent(&crate::ask::slot_name(*slot), value.clone());
     }
+    host
+}
+
+/// The app starts beside `host`; `before` runs before it connects.
+fn start<'a>(
+    cx: &'a mut TestAppContext,
+    session: &str,
+    host: Host,
+    before: impl FnOnce(&mut Smoke),
+) -> Test<'a> {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let (backend, wire) = host
         .recorded(false)
@@ -42,6 +65,7 @@ fn connected<'a>(cx: &'a mut TestAppContext, session: &str, slots: &[(u8, Value)
         this.shell.deck.links.dial = Some(std::sync::Arc::new(move |_: &str| {
             dialed.recorded(false).map(|(backend, _)| backend)
         }));
+        before(this);
         this.terminal.core_test_backend = Some(backend);
         this.connect_named_core(HOST.into(), session.into(), None, cx)
             .unwrap_or_else(|e| panic!("connect: {e}"));
@@ -110,6 +134,51 @@ impl Test<'_> {
         self.cx.run_until_parked();
     }
 
+    fn slot(&self, slot: u8, value: Value) {
+        self.host
+            .doc()
+            .set_named(&crate::ask::slot_name(slot), value);
+    }
+
+    fn recommend(&mut self, slot: u8, made: Value) {
+        self.host
+            .doc()
+            .set_named(&crate::ask::recommendation_name(slot), made.clone());
+        self.wait("the recommendation", |this| {
+            let mut items = this.shell.deck.deck.items();
+            items.any(|item| {
+                item.drawn().is_some_and(|drawn| drawn.slot == slot)
+                    && item.recommendation().is_some_and(|shown| {
+                        made["choice"] == shown.choice.as_str()
+                            && made["text"] == shown.text.as_str()
+                    })
+            })
+        });
+        // Past the moment in which it changes no press.
+        std::thread::sleep(crate::ask::deck::press::GUARD);
+        self.pass();
+    }
+
+    fn drawn(&mut self, name: &'static str) -> bool {
+        self.cx.debug_bounds(name).is_some()
+    }
+
+    /// The text in the field.
+    fn field(&mut self) -> String {
+        let field = self.read(|this| this.shell.deck.visit.as_ref().map(|v| v.field.clone()));
+        let field = field.unwrap_or_else(|| panic!("closed"));
+        field.read_with(self.cx, |field, _| field.text().to_owned())
+    }
+
+    /// The field has the keys.
+    fn types(&mut self) -> bool {
+        let view = self.view.clone();
+        self.cx.update(|window, cx| {
+            let visit = view.read(cx).shell.deck.visit.as_ref();
+            visit.is_some_and(|visit| visit.field.read(cx).focus_handle().is_focused(window))
+        })
+    }
+
     fn keys(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         self.cx.run_until_parked();
@@ -163,9 +232,19 @@ impl Test<'_> {
 
     /// A finger's gesture at one place, as GPUI hands it over.
     fn touch(&mut self, phase: gpui::TouchPhase, at: gpui::Point<gpui::Pixels>) {
+        self.slide(phase, at, at);
+    }
+
+    /// The same for a finger that went down at `from`.
+    fn slide(
+        &mut self,
+        phase: gpui::TouchPhase,
+        from: gpui::Point<gpui::Pixels>,
+        at: gpui::Point<gpui::Pixels>,
+    ) {
         self.cx.simulate_event(gpui::TouchDragEvent {
             phase,
-            start_position: at,
+            start_position: from,
             position: at,
         });
         self.cx.run_until_parked();
@@ -313,16 +392,25 @@ fn a_press_in_the_first_moment_does_nothing(cx: &mut TestAppContext) {
     let slots = [(3, permission(1, "npm test")), (4, permission(2, "make"))];
     let mut test = connected(cx, "default", &slots);
     test.open_with(2);
-    // A quick double tap answers the first card, not the one behind it.
-    let at = test.center("answer-deck-choice-1");
-    let begun = Instant::now();
-    test.cx.simulate_click(at, Modifiers::none());
-    test.cx.simulate_click(at, Modifiers::none());
-    // A loaded host may not have been quick: `press_tests.rs` has the clock.
-    if begun.elapsed() < crate::ask::deck::press::GUARD {
-        assert_eq!(test.command(), "make");
-        assert_eq!(test.sent(1).len(), 1);
+    // A loaded host may not be quick enough at the first attempt.
+    for _ in 0..20 {
+        // A quick double tap answers the first card, not the one behind it.
+        let at = test.center("answer-deck-choice-1");
+        let begun = Instant::now();
+        test.cx.simulate_click(at, Modifiers::none());
+        test.cx.simulate_click(at, Modifiers::none());
+        if begun.elapsed() < crate::ask::deck::press::GUARD {
+            assert_eq!(test.command(), "make");
+            assert_eq!(test.sent(1).len(), 1);
+            return;
+        }
+        while test.read(|this| this.shell.deck.deck.held() > 0) {
+            test.keys("u");
+        }
+        test.pass();
+        assert_eq!(test.command(), "npm test", "both are back");
     }
+    panic!("no double tap was quick enough");
 }
 
 #[gpui::test]
@@ -444,6 +532,8 @@ fn a_set_is_answered_with_digits_and_return(cx: &mut TestAppContext) {
     test.open_with(1);
     test.keys("2");
     assert_eq!(test.read(|this| this.shell.deck.deck.draft().active), 1);
+    // The next question's options stand where the others stood.
+    test.pass();
     test.keys("1 2 enter");
     assert_eq!(
         test.sent(1)[0]["answer"],
@@ -470,12 +560,27 @@ fn a_host_that_shows_another_space_is_read_while_the_deck_is_open(cx: &mut TestA
     // is taken.
     test.keys("escape");
     let written = test.wait_written(1);
-    assert_eq!(test.read(|this| this.shell.deck.links.hosts().len()), 1);
+    assert!(test.read(|this| this.shell.deck.links.reads(HOST)));
     let own = written[0]["answer_id"].as_str();
-    test.host
-        .doc()
-        .set_named(&crate::ask::slot_name(3), settled(1, "received", own));
+    test.slot(3, settled(1, "received", own));
     test.wait("the end of the connection", |this| {
+        !this.shell.deck.links.reads(HOST)
+    });
+    // It is delivered, and can still turn out to have had no effect: the
+    // next reading of that host tells. Until then it is not forgotten.
+    for _ in 0..30 {
+        test.wait("a poll", |_| true);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(test.read(|this| this.shell.deck.links.hosts().len()), 1);
+    test.slot(3, settled(1, "superseded", own));
+    test.open();
+    test.wait("the note", |this| {
+        this.shell.deck.deck.record().notes().len() == 1
+    });
+    assert_eq!(test.read(|this| this.shell.deck.deck.on_the_way()), 0);
+    test.keys("escape");
+    test.wait("the end of its record", |this| {
         this.shell.deck.links.hosts().is_empty()
     });
 }
@@ -534,22 +639,69 @@ fn a_key_held_while_the_deck_closes_does_not_reach_the_terminal(cx: &mut TestApp
     assert!(test.wire.try_recv().is_err());
 }
 
+#[cfg(not(target_os = "ios"))]
 #[gpui::test]
 fn leaving_the_app_sends_what_is_held_or_brings_it_back(cx: &mut TestAppContext) {
-    use gpui::AppLifecyclePhase::Background;
+    use crate::grace::seams;
+    use gpui::AppLifecyclePhase::{Active, Background, Inactive};
     let slots = [(3, permission(1, "npm test")), (4, permission(2, "make"))];
     let mut test = connected(cx, "default", &slots);
     test.open_with(2);
-    test.keys("1");
+    let phase = |test: &mut Test<'_>, phase| {
+        let view = test.view.clone();
+        view.update(test.cx, |this, cx| this.lifecycle(phase, cx));
+        test.cx.run_until_parked();
+    };
+    // A finger that is down when the app goes away presses nothing later.
+    let at = test.center("answer-deck-choice-1");
+    test.touch(gpui::TouchPhase::Started, at);
+    phase(&mut test, Inactive);
+    phase(&mut test, Active);
+    test.touch(gpui::TouchPhase::Ended, at);
+    assert_eq!(test.read(|this| this.shell.deck.deck.held()), 0);
+    // The system grants the time to send it.
     test.view
-        .update(test.cx, |this, _| this.deck_lifecycle(Background, false));
-    assert_eq!(test.command(), "npm test", "it comes back unanswered");
-    test.nothing_written();
-    test.pass();
+        .update(test.cx, |this, _| this.grace.begin = seams::granted);
     test.keys("1");
-    test.view
-        .update(test.cx, |this, _| this.deck_lifecycle(Background, true));
+    phase(&mut test, Inactive);
+    phase(&mut test, Background);
     assert_eq!(test.wait_written(1)[0]["answer"]["choice"], "allow");
+    phase(&mut test, Active);
+    test.wait("the other card", |this| {
+        this.terminal.live.connected && this.answer_deck_waiting() == 1
+    });
+    test.pass();
+    assert_eq!(test.command(), "make");
+    // And now it does not.
+    test.view
+        .update(test.cx, |this, _| this.grace.begin = seams::refused);
+    test.keys("1");
+    phase(&mut test, Inactive);
+    phase(&mut test, Background);
+    assert_eq!(test.read(|this| this.shell.deck.deck.held()), 0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(test.written().len(), 1, "it comes back unanswered");
+}
+
+/// Hosts that are not read are named, with cards on the screen too.
+#[gpui::test]
+fn what_is_out_of_sight_is_counted_and_one_press_away(cx: &mut TestAppContext) {
+    let mut test = connected(cx, "default", &[(3, permission(1, "npm test"))]);
+    test.view.update(test.cx, |this, _| {
+        this.setup.hosts.push("me@away".into());
+    });
+    test.open_with(1);
+    let gaps = test.read(|this| this.deck_gaps());
+    assert!(
+        gaps.iter().any(|gap| gap.contains("away is not connected")),
+        "{gaps:?}"
+    );
+    test.click("answer-deck-gaps");
+    assert!(test.cx.debug_bounds("answer-deck-message").is_some());
+    // The card can still be answered, and Escape brings its words back.
+    test.keys("escape");
+    assert!(test.cx.debug_bounds("answer-deck-message").is_none());
+    assert!(test.read(|this| this.answer_deck_open()));
 }
 
 fn in_session(value: &Value, session: &str, hidden: bool) -> Value {
@@ -573,11 +725,12 @@ fn open_terminal_shows_the_terminal_that_asks(cx: &mut TestAppContext) {
             this.terminal.core_test_backend = Some(backend);
         });
         test.keys("t");
-        assert!(!test.read(|this| this.answer_deck_open()));
         test.wait("the other space", |this| {
             let core = this.terminal.core.as_ref();
             core.is_some_and(|core| core.name() == "space-9")
         });
+        assert!(!test.read(|this| this.answer_deck_open()));
+        assert_eq!(test.read(|this| this.key_owner()), KeyOwner::Terminal);
         if hidden {
             // Its dialog comes up only when the helper lets go.
             let written = test.wait_written(1);
@@ -631,6 +784,78 @@ fn choices_stay_in_view_beside_a_long_diff(cx: &mut TestAppContext) {
     );
 }
 
+/// Every part of the decision has a place of its own, in every class and for
+/// every kind of card, and the places are the same from card to card.
+#[gpui::test]
+fn the_parts_of_the_decision_do_not_overlap(cx: &mut TestAppContext) {
+    let set = form(2, 2);
+    let mut ticked = recommend(&set, "answer", "low");
+    ticked["answers"] = json!([{"options": [0], "text": ""}, {"options": [1], "text": ""}]);
+    let warned = crate::ask::test_support::with_question(&permission(3, "make"), |question| {
+        question["warnings"] = json!([{"code": "outside_project", "path": "/etc/hosts"}]);
+    });
+    let slots = [(3, permission(1, "npm test")), (4, set), (5, warned)];
+    let mut test = connected(cx, "default", &slots);
+    test.host
+        .doc()
+        .set_named(&crate::ask::recommendation_name(4), ticked);
+    test.open_with(3);
+    for (width, height) in [
+        (1366., 1024.),
+        (1133., 744.),
+        (1024., 768.),
+        (834., 1194.),
+        (507., 1024.),
+        (375., 700.),
+    ] {
+        test.cx.simulate_resize(size(px(width), px(height)));
+        let mut places = Vec::new();
+        for card in 0..slots.len() {
+            test.pass();
+            let names = [
+                "answer-deck-recommendation",
+                "answer-deck-confirm-row",
+                "answer-deck-alerts",
+                "answer-deck-steps",
+                "answer-deck-choice-1",
+                "answer-deck-choice-2",
+                "answer-deck-choice-3",
+                "answer-deck-choice-4",
+                "answer-deck-more",
+                "answer-deck-reply",
+                "answer-deck-terminal",
+            ];
+            let area = test.cx.debug_bounds("answer-deck-decision");
+            let area = area.unwrap_or_else(|| panic!("no decision at {width}"));
+            let drawn = names
+                .into_iter()
+                .filter_map(|name| Some((name, test.cx.debug_bounds(name)?)))
+                .collect::<Vec<_>>();
+            for (index, (name, bounds)) in drawn.iter().enumerate() {
+                let inside = area.contains(&bounds.origin) && area.contains(&bounds.center());
+                assert!(
+                    inside && bounds.bottom() <= area.bottom() + px(1.),
+                    "{name} of card {card} at {width}x{height}: {bounds:?} in {area:?}"
+                );
+                for (other, its) in &drawn[index + 1..] {
+                    let shared = bounds.intersect(its);
+                    let apart = shared.size.width <= px(1.) || shared.size.height <= px(1.);
+                    assert!(
+                        apart,
+                        "{name} and {other} of card {card} at {width}x{height}: {bounds:?} {its:?}"
+                    );
+                }
+            }
+            places.push((drawn[0].1, drawn[1].1));
+            test.keys("right");
+        }
+        assert!(
+            places.iter().all(|place| *place == places[0]),
+            "the box and the row move at {width}x{height}: {places:?}"
+        );
+    }
+}
+
 /// The built-in night of the QA mode from the first card to the end, with
 /// Return where a recommendation can be taken and a digit where it cannot.
 #[gpui::test]
@@ -639,6 +864,7 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
     let cards = night.cards();
     let mut test = connected(cx, "default", &[]);
     night
+        .clone()
         .play(&test.host, Duration::from_secs(30))
         .unwrap_or_else(|e| panic!("{e}"));
     test.view.update(test.cx, |this, _| {
@@ -648,16 +874,34 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
     test.wait("the night", |this| this.answer_deck_waiting() == cards);
     test.open_with(cards);
     let mut presses = 0;
+    let mut pressed = Vec::new();
     while test.standing().is_some() {
         presses += 1;
         assert!(presses < 4 * cards, "the night does not end");
         test.pass();
         let before = test.read(|this| this.shell.deck.deck.current().map(|item| item.key.clone()));
+        let shown = test.read(|this| {
+            let item = this.shell.deck.deck.current()?;
+            let (card, drawn) = (item.card()?, item.drawn()?);
+            let made = item.recommendation();
+            let reply = made.and_then(|made| crate::ask::deck::press::recommended(card, made));
+            let first = || {
+                let first = card.drawn_choices().next();
+                let first = first.filter(|_| !card.is_form());
+                Some(first.map_or_else(|| "answer".to_owned(), |choice| choice.key.clone()))
+            };
+            let choice = reply.map(|reply| reply.choice).or_else(first)?;
+            Some((drawn.id.clone(), choice))
+        });
         test.keys("enter");
         let now = test.read(|this| this.shell.deck.deck.current().map(|item| item.key.clone()));
         if now == before && test.standing() == Some(Standing::Live) {
             // It takes two steps: the first number, then Return.
             test.keys("1 enter");
+        }
+        let now = test.read(|this| this.shell.deck.deck.current().map(|item| item.key.clone()));
+        if now != before {
+            pressed.extend(shown);
         }
         test.wait("a poll", |_| true);
     }
@@ -672,8 +916,30 @@ fn a_whole_night_is_answered(cx: &mut TestAppContext) {
         (&state["phase"], &state["problems"]),
         (&json!("end"), &json!(0))
     );
-    // Every answer names the words that stood in the slot it was written to.
-    for (value, _) in test.host.doc().sets() {
-        assert_eq!(value["shown_digest"].as_str().map(str::len), Some(64));
+    // Every answer is the one that was pressed, and names the words that
+    // stood in the slot it was written to.
+    let answers = test.host.doc().sets();
+    let answers = answers.iter().filter(|(set, _)| set["state"] == "answered");
+    let given = answers.map(|(set, _)| {
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        (text(&set["id"]), text(&set["answer"]["choice"]))
+    });
+    pressed.sort();
+    let mut given = given.collect::<Vec<_>>();
+    given.sort();
+    given.dedup();
+    for answer in &given {
+        assert!(pressed.contains(answer), "{answer:?} was never pressed");
     }
+    assert_eq!(given.len(), cards + 1);
+    let mut compared = 0;
+    for slot in 0..=u8::MAX {
+        for (value, version) in test.host.doc().sets_named(&crate::ask::slot_name(slot)) {
+            let asked = night.asked(slot, version);
+            let asked = asked.unwrap_or_else(|| panic!("{slot} at {version}"));
+            assert_eq!(value["shown_digest"], digest_of(&asked), "{slot}");
+            compared += 1;
+        }
+    }
+    assert!(compared > cards);
 }

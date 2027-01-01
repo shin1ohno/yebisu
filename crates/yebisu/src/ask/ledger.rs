@@ -164,13 +164,18 @@ pub(crate) struct Entry {
     pub(crate) state: State,
     /// Whether the helper's `received` was seen.
     pub(crate) received: bool,
+    /// It was seen and recorded by an earlier run of the app.
+    pub(crate) told: bool,
     /// The digest the host's own record names for this answer.
     pub(crate) confirmed: Option<String>,
     /// The card string, to write the question again; `None` for an entry of
     /// an earlier run of the app.
     raw: Option<Arc<str>>,
-    /// A take-back was written, or may have been.
+    /// A take-back is under way.
     taking_back: bool,
+    /// One was written, or may have been: an open question then means that
+    /// it was taken back.
+    asked_back: bool,
     /// When herdr-core took the write, or a read found it there.
     since: Option<Instant>,
 }
@@ -222,16 +227,26 @@ impl Ledger {
             reply,
             state: State::Queued,
             received: false,
+            told: false,
             confirmed: None,
             raw: Some(raw),
             taking_back: false,
+            asked_back: false,
             since: None,
         });
         true
     }
 
     /// An answer of an earlier run whose end was never recorded.
-    pub(crate) fn adopt(&mut self, ticket: u64, answer_id: String, drawn: Drawn, choice: &str) {
+    /// `received` when its receipt was seen: it only waits for its end.
+    pub(crate) fn adopt(
+        &mut self,
+        ticket: u64,
+        answer_id: String,
+        drawn: Drawn,
+        choice: &str,
+        received: bool,
+    ) {
         if self
             .entries
             .iter()
@@ -244,11 +259,17 @@ impl Ledger {
             answer_id,
             drawn,
             reply: Reply::choice(choice, None),
-            state: State::Unknown,
-            received: false,
+            state: if received {
+                State::Received
+            } else {
+                State::Unknown
+            },
+            received,
+            told: received,
             confirmed: None,
             raw: None,
             taking_back: false,
+            asked_back: false,
             since: None,
         });
     }
@@ -312,6 +333,7 @@ impl Ledger {
     pub(crate) fn begin_take_back(&mut self, ticket: u64) -> Option<(u8, Value, String)> {
         let entry = self.entry(ticket).filter(|entry| entry.can_take_back())?;
         entry.taking_back = true;
+        entry.asked_back = true;
         let document = parse::open_document(&entry.drawn.id, entry.raw.as_deref()?);
         Some((entry.drawn.slot, document, entry.answer_id.clone()))
     }
@@ -365,14 +387,21 @@ impl Ledger {
         }
     }
 
-    /// Slot `number` was read on `boot`, after every write it could show.
-    pub(crate) fn observe(&mut self, boot: &Boot, number: u8, slot: &Slot, now: Instant) {
+    /// Slot `number` was read on `boot`; the reading began at `began`.
+    pub(crate) fn observe(
+        &mut self,
+        boot: &Boot,
+        number: u8,
+        slot: &Slot,
+        began: Instant,
+        now: Instant,
+    ) {
         for entry in &mut self.entries {
             if entry.drawn.slot == number
                 && !matches!(entry.state, State::Queued | State::Writing)
                 && !entry.state.settled()
             {
-                entry.observe(boot, slot, now);
+                entry.observe(boot, slot, began, now);
             }
         }
     }
@@ -416,7 +445,7 @@ impl Ledger {
 }
 
 impl Entry {
-    fn observe(&mut self, boot: &Boot, slot: &Slot, now: Instant) {
+    fn observe(&mut self, boot: &Boot, slot: &Slot, began: Instant, now: Instant) {
         if matches!(slot.body, Body::Unreadable(_)) {
             return;
         }
@@ -425,7 +454,7 @@ impl Entry {
             return;
         }
         let Some(settled) = slot.settled() else {
-            return self.observe_open(boot, slot);
+            return self.observe_open(boot, slot, began);
         };
         if settled.answer_id.as_deref() != Some(self.answer_id.as_str()) {
             // Somebody else's answer, or the terminal's: this one did
@@ -442,7 +471,11 @@ impl Entry {
 
     /// The question is open although an answer to it was written, or may
     /// have been.
-    fn observe_open(&mut self, boot: &Boot, slot: &Slot) {
+    fn observe_open(&mut self, boot: &Boot, slot: &Slot, began: Instant) {
+        // Another connection read it before the write was there.
+        if self.since.is_some_and(|since| began < since) {
+            return;
+        }
         self.state = match self.state {
             State::Unknown if !self.drawn.same_card(slot) => State::Changed,
             // The core reads and writes in the order of one connection, so
@@ -450,7 +483,7 @@ impl Entry {
             // connection it may still land: `to_fence`.
             State::Unknown if *boot == self.drawn.boot => State::NotSent(NotSent::LinkLost),
             State::Unknown => return,
-            _ if self.taking_back => State::TakenBack,
+            _ if self.asked_back => State::TakenBack,
             _ => State::Returned,
         };
     }
@@ -468,6 +501,12 @@ impl Entry {
                 State::Applied
             }
             Body::Superseded(_, why) => State::Superseded(*why),
+            // Whatever became of a take-back, the answer stands: it can be
+            // asked back again.
+            Body::Answered(_) if self.taking_back => {
+                self.taking_back = false;
+                self.state
+            }
             _ if self.state == State::Unknown => {
                 self.since = Some(now);
                 State::Sent

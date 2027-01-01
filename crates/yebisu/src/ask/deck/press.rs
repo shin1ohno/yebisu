@@ -1,23 +1,30 @@
 //! What a press or a key means for the card on the screen.
 //!
-//! A press is captured when it goes down (`Down`) and counts only if the
-//! same card, drawn from the same version, is still there when it is
-//! released. Whatever lets something run and deserves a second look takes a
-//! second, different action: the choice arms, then the confirm button or
-//! Return sends it.
-use super::{Deck, Item, Standing, Target, order::is_long};
+//! What a press does is worked out when it goes down (`Means`), from what
+//! the card shows at that moment: the card, its recommendation, the ticks,
+//! the words, and the armed choice. When it is released the same is worked
+//! out again, and the press counts only if nothing in it is different. So a
+//! finger never sends what came under it, whatever it is that came.
+//!
+//! Whatever lets something run and deserves a second look takes a second,
+//! different action: the choice arms, then the confirm button or Return
+//! sends it.
+use super::{Deck, Draft, Front, Item, Standing, Target, order::is_long};
 use crate::ask::{
     ledger::Drawn,
-    model::{ANSWER, Card, Choice, Given, RELEASE, Recommendation, Reply, Risk, Style},
+    model::{ANSWER, Ask, Card, Choice, Given, RELEASE, Recommendation, Reply, Risk, Style},
 };
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use unicode_width::UnicodeWidthStr;
 
 /// A card that appeared or changed under the finger this recently takes no
 /// press.
 pub(crate) const GUARD: Duration = Duration::from_millis(400);
+/// Full-width characters of a suggested answer in words.
+const MAX_WORDS: usize = 120;
 /// How long an armed choice waits to be confirmed.
 pub(crate) const ARMED: Duration = Duration::from_secs(6);
 
@@ -82,10 +89,14 @@ pub(crate) enum Ignored {
     TextLeft,
     /// Return does not choose what needs two steps.
     TwoSteps,
+    /// The suggestion's own words are not all on the screen.
+    NotShown,
 }
 
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 impl Ignored {
+    /// Its word in `qa.state`.
+    #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
     pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Stale => "stale",
@@ -95,6 +106,7 @@ impl Ignored {
             Self::Incomplete => "incomplete",
             Self::TextLeft => "text_left",
             Self::TwoSteps => "two_steps",
+            Self::NotShown => "not_shown",
         }
     }
 }
@@ -112,6 +124,8 @@ pub(crate) struct Answer {
     pub(crate) as_recommended: Option<bool>,
     pub(crate) caution: Option<Caution>,
     pub(crate) looked_at: Duration,
+    /// When it was pressed.
+    pub(crate) pressed: Instant,
     /// Lines an approval is about that were never seen, of how many.
     pub(crate) unseen: (usize, usize),
 }
@@ -129,11 +143,60 @@ pub(crate) enum Pressed {
     Answered,
 }
 
+/// What a press does with the card as it is drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Means {
+    Refuse(Ignored),
+    /// Sends this at once, or arms it when there is a caution.
+    Send {
+        reply: Reply,
+        caution: Option<Caution>,
+    },
+    /// Sends the armed choice.
+    Confirm(Reply),
+    /// Ticks an option of a set, or takes the tick away.
+    Tick {
+        ask: usize,
+        option: usize,
+        on: bool,
+    },
+    /// Takes these words over for an ask of a set; empty ones clear it.
+    Take {
+        ask: usize,
+        words: String,
+    },
+    /// Opens the text field for this, with these words if it has none.
+    Write {
+        target: Target,
+        words: String,
+    },
+}
+
+impl Means {
+    /// The same, whatever number of lines is still unseen.
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Send { reply, caution },
+                Self::Send {
+                    reply: its,
+                    caution: why,
+                },
+            ) => {
+                let word = |caution: &Option<Caution>| caution.map(Caution::word);
+                reply == its && word(caution) == word(why)
+            }
+            _ => self == other,
+        }
+    }
+}
+
 /// A press that went down on the card on the screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Down {
     pub(crate) press: Press,
     drawn: Drawn,
+    means: Means,
 }
 
 impl Down {
@@ -141,6 +204,24 @@ impl Down {
     pub(crate) fn question(&self) -> &str {
         &self.drawn.id
     }
+}
+
+/// What a recommendation that just came took the place of: for a moment no
+/// press does anything that it would not have done before.
+#[derive(Clone, Debug)]
+pub(super) struct Quiet {
+    pub(super) until: Instant,
+    pub(super) made: Option<Arc<Recommendation>>,
+    pub(super) draft: Draft,
+    pub(super) words_shown: bool,
+}
+
+/// What a press is worked out from, beside the card.
+struct Seen<'a> {
+    made: Option<&'a Recommendation>,
+    draft: &'a Draft,
+    /// The suggestion's own words are on the screen as they are sent.
+    words_shown: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,8 +290,8 @@ pub(crate) fn numbered(card: &Card, active: usize) -> Vec<Numbered> {
 }
 
 /// The answer a recommendation stands for, if this card can take it as it
-/// is. One that grants something lasting or leaves the question to the
-/// terminal is never proposed.
+/// is. One that grants something lasting, leaves the question to the
+/// terminal or has more words than can be read is never proposed.
 pub(crate) fn recommended(card: &Card, made: &Recommendation) -> Option<Reply> {
     let choice = card.choice(&made.choice).filter(|_| made.is_for(card))?;
     if choice.style == Style::Danger || choice.key == RELEASE {
@@ -218,25 +299,39 @@ pub(crate) fn recommended(card: &Card, made: &Recommendation) -> Option<Reply> {
     }
     let (asks, answers) = (&card.question.asks, &made.answers);
     if choice.key == ANSWER {
+        let short = |given: &Given| UnicodeWidthStr::width(given.text.trim()) <= 2 * MAX_WORDS;
         let fit = !asks.is_empty()
             && answers.len() == asks.len()
-            && answers.iter().zip(asks).all(|(given, ask)| given.fits(ask));
+            && answers.iter().zip(asks).all(|(given, ask)| given.fits(ask))
+            && answers.iter().all(short);
         return fit.then(|| Reply::answers(answers.clone()));
     }
+    // Answers beside another choice contradict it.
     let text = Some(&made.text).filter(|text| !text.is_empty());
-    (choice.text == text.is_some()).then(|| Reply::choice(&choice.key, text.cloned()))
+    (answers.is_empty() && choice.text == text.is_some())
+        .then(|| Reply::choice(&choice.key, text.cloned()))
+}
+
+/// The words of its own in a recommended reply, which would go out as the
+/// owner's.
+pub(crate) fn own_words(reply: &Reply) -> Option<&str> {
+    let given = reply.answers.iter().map(|given| given.text.as_str());
+    let words = reply.text.as_deref().into_iter().chain(given);
+    words.map(str::trim).find(|words| !words.is_empty())
 }
 
 impl Deck {
-    pub(crate) fn draft(&self) -> &super::Draft {
+    pub(crate) fn draft(&self) -> &Draft {
         &self.draft
     }
 
-    /// The choice that waits for its second step.
+    /// The choice that waits for its second step; never one of another card
+    /// than the one on the screen.
     pub(crate) fn armed(&self, now: Instant) -> Option<&Armed> {
-        self.armed
-            .as_ref()
-            .filter(|armed| now.saturating_duration_since(armed.at) < ARMED)
+        let drawn = self.current().and_then(Item::drawn);
+        self.armed.as_ref().filter(|armed| {
+            now.saturating_duration_since(armed.at) < ARMED && drawn == Some(&armed.answer.drawn)
+        })
     }
 
     /// The second step did not come; true when the button changes back.
@@ -262,13 +357,34 @@ impl Deck {
     }
 
     pub(crate) fn show_ask(&mut self, ask: usize) {
+        self.write_for(None);
         self.draft.active = ask;
-        self.draft.typing = None;
-        self.armed = None;
     }
 
     /// Opens the text field for `target`, or closes it.
     pub(crate) fn write_for(&mut self, target: Option<Target>) {
+        // Words that a set has taken over already, and suggested ones, are
+        // shown to be changed. Left as they were, they are not the owner's
+        // and nothing waits for them.
+        if let Some(open) = self.draft.typing.clone() {
+            let shown = match &open {
+                Target::Ask(place) => self.draft.own(*place),
+                Target::Choice(key) => self
+                    .current()
+                    .and_then(Item::recommendation)
+                    .filter(|made| made.choice == *key)
+                    .map(|made| made.text_shown.trim()),
+            };
+            if shown == Some(self.words_of(&open)) {
+                self.put_words(&open, "");
+            }
+        }
+        if let Some(Target::Ask(place)) = target
+            && self.words_of(&Target::Ask(place)).is_empty()
+            && let Some(own) = self.draft.own(place).map(str::to_owned)
+        {
+            self.put_words(&Target::Ask(place), &own);
+        }
         self.draft.typing = target;
         self.armed = None;
     }
@@ -301,7 +417,7 @@ impl Deck {
     }
 
     /// Whether the card on the screen changed less than `GUARD` ago.
-    pub(super) fn too_soon(&self, now: Instant) -> bool {
+    pub(crate) fn too_soon(&self, now: Instant) -> bool {
         self.front
             .as_ref()
             .and_then(|front| front.since)
@@ -324,161 +440,299 @@ impl Deck {
         if self.too_soon(now) {
             return Err(Ignored::TooSoon);
         }
-        let quiet = front.quiet.is_some_and(|until| now < until);
-        if quiet && press == Press::Suggested {
-            return Err(Ignored::TooSoon);
+        let means = self.means(front, &press, &self.seen(front), now);
+        if let Some(quiet) = front.quiet.as_ref().filter(|quiet| now < quiet.until) {
+            let before = Seen {
+                made: quiet.made.as_deref(),
+                draft: &quiet.draft,
+                words_shown: quiet.words_shown,
+            };
+            if !means.same(&self.means(front, &press, &before, now)) {
+                return Err(Ignored::TooSoon);
+            }
         }
-        Ok(Down { press, drawn })
+        Ok(Down {
+            press,
+            drawn,
+            means,
+        })
     }
 
-    /// It is released on the same button, with `text` in the text field.
-    pub(crate) fn up(&mut self, down: &Down, text: &str, now: Instant) -> Pressed {
-        // What was drawn when it went down, what the last reading found, and
-        // what is on the screen must be one card. A press that began before
-        // the card changed names another version.
-        let live = self.front.as_ref().is_some_and(|front| {
-            front.standing == Standing::Live
-                && front.since.is_some()
-                && front.item.drawn() == Some(&down.drawn)
-                && self.items.get(&front.item.key).and_then(Item::drawn) == Some(&down.drawn)
-        });
-        if !live {
-            return Pressed::Ignored(Ignored::Stale);
+    fn seen<'a>(&'a self, front: &'a Front) -> Seen<'a> {
+        Seen {
+            made: front.item.recommendation().map(Arc::as_ref),
+            draft: &self.draft,
+            words_shown: front.words_shown,
         }
-        match self.evaluate(&down.press, text.trim(), now) {
-            Ok(answer) => {
+    }
+
+    /// It is released on the same button.
+    pub(crate) fn up(&mut self, down: &Down, now: Instant) -> Pressed {
+        // The card it went down on, what the last reading found, and what is
+        // on the screen must be one, and the press must mean what it meant.
+        let stale = Pressed::Ignored(Ignored::Stale);
+        let Some(front) = self.front.as_ref() else {
+            return stale;
+        };
+        let live = front.standing == Standing::Live
+            && front.since.is_some()
+            && front.item.drawn() == Some(&down.drawn)
+            && self.items.get(&front.item.key).and_then(Item::drawn) == Some(&down.drawn);
+        if !live
+            || !self
+                .means(front, &down.press, &self.seen(front), now)
+                .same(&down.means)
+        {
+            return stale;
+        }
+        self.carry_out(down, now)
+    }
+
+    fn carry_out(&mut self, down: &Down, now: Instant) -> Pressed {
+        match &down.means {
+            Means::Refuse(ignored) => {
+                if *ignored == Ignored::Incomplete {
+                    self.next_ask();
+                }
+                Pressed::Ignored(*ignored)
+            }
+            Means::Confirm(_) => {
+                let Some(armed) = self.armed(now).cloned() else {
+                    return Pressed::Ignored(Ignored::Nothing);
+                };
+                let mut answer = *armed.answer;
+                answer.pressed = now;
                 self.hold(answer, now);
                 Pressed::Answered
             }
-            Err(pressed) => pressed,
+            Means::Send { reply, caution } => {
+                let Some(answer) = self.answer(reply, *caution, now) else {
+                    return Pressed::Ignored(Ignored::Nothing);
+                };
+                match *caution {
+                    None => {
+                        self.hold(answer, now);
+                        Pressed::Answered
+                    }
+                    Some(caution) => {
+                        self.armed = Some(Armed {
+                            press: down.press.clone(),
+                            caution,
+                            answer: Box::new(answer),
+                            at: now,
+                        });
+                        Pressed::Armed(caution)
+                    }
+                }
+            }
+            Means::Tick { ask, option, .. } => {
+                let asked = self.asked(*ask).cloned();
+                if let Some(asked) = asked {
+                    self.draft.pick(*ask, &asked, *option);
+                    if !asked.multi {
+                        self.next_ask();
+                    }
+                }
+                self.armed = None;
+                Pressed::Picked
+            }
+            Means::Take { ask, words } => {
+                if let Some(asked) = self.asked(*ask).cloned() {
+                    self.draft.write(*ask, &asked, words);
+                }
+                self.put_words(&Target::Ask(*ask), "");
+                self.draft.typing = None;
+                if !words.is_empty() {
+                    self.next_ask();
+                }
+                self.armed = None;
+                Pressed::Picked
+            }
+            Means::Write { target, words } => {
+                if !words.is_empty() {
+                    self.put_words(target, words);
+                }
+                self.write_for(Some(target.clone()));
+                Pressed::Write(target.clone())
+            }
         }
     }
 
-    /// The answer `press` stands for, or what it does instead.
-    fn evaluate(&mut self, press: &Press, text: &str, now: Instant) -> Result<Answer, Pressed> {
-        let ignored = |ignored| Pressed::Ignored(ignored);
-        let item = self.current().ok_or(ignored(Ignored::Nothing))?.clone();
-        let (Some(card), Some(drawn)) = (item.card().cloned(), item.drawn().cloned()) else {
-            return Err(ignored(Ignored::Nothing));
-        };
-        let armed = self.armed(now).cloned();
-        if let (Press::Confirm | Press::Suggested, Some(armed)) = (press, armed) {
-            return Ok(*armed.answer);
+    fn asked(&self, place: usize) -> Option<&Ask> {
+        self.current()?.card()?.question.asks.get(place)
+    }
+
+    /// Goes to the next ask without an answer. Its options stand where those
+    /// of the one before stood, so it has a first moment of its own.
+    fn next_ask(&mut self) {
+        let asks = self
+            .current()
+            .and_then(Item::card)
+            .map_or(0, |card| card.question.asks.len());
+        if self.draft.advance(asks)
+            && let Some(front) = &mut self.front
+        {
+            front.since = None;
         }
+    }
+
+    fn answer(&self, reply: &Reply, caution: Option<Caution>, now: Instant) -> Option<Answer> {
+        let item = self.current()?;
+        let (card, drawn) = (item.card()?.clone(), item.drawn()?.clone());
         let made = item.recommendation().cloned();
         let proposed = made.as_deref().and_then(|made| recommended(&card, made));
-        let reply = match press {
-            Press::Confirm => return Err(ignored(Ignored::Nothing)),
-            Press::Suggested if card.is_form() && !card.is_single() => self.submit(&card)?,
-            Press::Suggested => proposed.clone().ok_or(ignored(Ignored::Nothing))?,
-            Press::Submit => self.submit(&card)?,
-            Press::Choice(key) => {
-                let choice = card.choice(key).ok_or(ignored(Ignored::Nothing))?;
-                let target = Target::Choice(key.clone());
-                let typing = self.draft.typing.as_ref() == Some(&target);
-                match (choice.text, text) {
-                    (true, words) if typing && !words.is_empty() => {
-                        Reply::choice(key, Some(words.to_owned()))
-                    }
-                    // The drafted words are on the button's own line.
-                    (true, "") if !typing => proposed
-                        .clone()
-                        .filter(|reply| reply.choice == *key)
-                        .ok_or(Pressed::Write(target))?,
-                    (true, _) => return Err(Pressed::Write(target)),
-                    (false, "") => Reply::choice(key, None),
-                    (false, _) => return Err(ignored(Ignored::TextLeft)),
-                }
-            }
-            Press::Option { ask: place, option } => {
-                let ask = card.question.asks.get(*place).filter(|_| card.is_form());
-                let ask = ask.ok_or(ignored(Ignored::Nothing))?;
-                if *option >= ask.options.len() {
-                    return Err(ignored(Ignored::Nothing));
-                }
-                if card.is_single() {
-                    if !text.is_empty() {
-                        return Err(ignored(Ignored::TextLeft));
-                    }
-                    Reply::answers(vec![Given {
-                        options: vec![*option],
-                        text: String::new(),
-                    }])
-                } else {
-                    self.draft.pick(*place, ask, *option);
-                    if !ask.multi {
-                        self.draft.advance(card.question.asks.len());
-                    }
-                    self.armed = None;
-                    return Err(Pressed::Picked);
-                }
-            }
-            Press::Text => self.typed(&card, text)?,
-        };
-        let choice = card
-            .choice(&reply.choice)
-            .ok_or(ignored(Ignored::Nothing))?;
-        let caution = self.caution(&card, choice, made.as_deref());
-        let answer = Answer {
+        Some(Answer {
             drawn,
-            label: label(&card, choice, &reply),
-            as_recommended: made.is_some().then(|| proposed.as_ref() == Some(&reply)),
-            reply,
+            label: label(&card, reply),
+            as_recommended: made.is_some().then(|| proposed.as_ref() == Some(reply)),
+            reply: reply.clone(),
             recommendation: made,
             caution,
             looked_at: self.looked_at(now),
+            pressed: now,
             unseen: self.unseen(),
-            card: card.clone(),
+            card,
+        })
+    }
+
+    /// What `press` does with the card of `front`, as `seen`.
+    fn means(&self, front: &Front, press: &Press, seen: &Seen<'_>, now: Instant) -> Means {
+        let nothing = Means::Refuse(Ignored::Nothing);
+        let Some(card) = front.item.card() else {
+            return nothing;
         };
-        let Some(caution) = caution else {
-            return Ok(answer);
-        };
-        if *press == Press::Suggested {
-            return Err(ignored(Ignored::TwoSteps));
+        if let (Press::Confirm | Press::Suggested, Some(armed)) = (press, self.armed(now)) {
+            return Means::Confirm(armed.answer.reply.clone());
         }
-        self.armed = Some(Armed {
-            press: press.clone(),
-            caution,
-            answer: Box::new(answer),
-            at: now,
-        });
-        Err(Pressed::Armed(caution))
+        let proposed = seen.made.and_then(|made| recommended(card, made));
+        let set = card.is_form() && !card.is_single();
+        let kept = self.has_words();
+        let reply = match press {
+            Press::Confirm => return nothing,
+            Press::Suggested | Press::Submit if kept => {
+                return Means::Refuse(Ignored::TextLeft);
+            }
+            Press::Suggested | Press::Submit if set => {
+                if !seen.draft.complete(card) {
+                    return Means::Refuse(Ignored::Incomplete);
+                }
+                Reply::answers(seen.draft.answers())
+            }
+            Press::Submit => return nothing,
+            Press::Suggested => match &proposed {
+                None => return nothing,
+                Some(reply) if own_words(reply).is_some() && !seen.words_shown => {
+                    return Means::Refuse(Ignored::NotShown);
+                }
+                Some(reply) => reply.clone(),
+            },
+            Press::Choice(key) => match card.choice(key) {
+                None => return nothing,
+                Some(choice) if choice.text => {
+                    return self.words_for(card, key, proposed.as_ref(), seen);
+                }
+                Some(_) if kept => return Means::Refuse(Ignored::TextLeft),
+                Some(_) => Reply::choice(key, None),
+            },
+            Press::Option { ask: place, option } => {
+                let asked = card.question.asks.get(*place).filter(|_| card.is_form());
+                if asked.is_none_or(|ask| *option >= ask.options.len()) {
+                    return nothing;
+                }
+                // Words for this very question would be left behind.
+                if !self.words_of(&Target::Ask(*place)).is_empty() {
+                    return Means::Refuse(Ignored::TextLeft);
+                }
+                if set {
+                    return Means::Tick {
+                        ask: *place,
+                        option: *option,
+                        on: !seen.draft.picked(*place, *option),
+                    };
+                }
+                Reply::answers(vec![Given {
+                    options: vec![*option],
+                    text: String::new(),
+                }])
+            }
+            Press::Text => match self.typed(card, set) {
+                Ok(reply) => reply,
+                Err(means) => return means,
+            },
+        };
+        self.send(card, press, reply, seen.made, proposed.as_ref())
+    }
+
+    fn send(
+        &self,
+        card: &Card,
+        press: &Press,
+        reply: Reply,
+        made: Option<&Recommendation>,
+        proposed: Option<&Reply>,
+    ) -> Means {
+        let Some(choice) = card.choice(&reply.choice) else {
+            return Means::Refuse(Ignored::Nothing);
+        };
+        let caution = self.caution(card, choice, made, proposed);
+        if caution.is_some() && *press == Press::Suggested {
+            return Means::Refuse(Ignored::TwoSteps);
+        }
+        Means::Send { reply, caution }
+    }
+
+    /// The choice `key` that needs words: the suggestion's, when they are on
+    /// the screen as they would be sent; else the text field, with them in
+    /// it.
+    fn words_for(
+        &self,
+        card: &Card,
+        key: &str,
+        proposed: Option<&Reply>,
+        seen: &Seen<'_>,
+    ) -> Means {
+        let target = Target::Choice(key.to_owned());
+        let own = self.words_of(&target);
+        if self.draft.typing.as_ref() == Some(&target) && !own.is_empty() {
+            return self.send(
+                card,
+                &Press::Text,
+                Reply::choice(key, Some(own.to_owned())),
+                seen.made,
+                proposed,
+            );
+        }
+        let drafted = proposed.filter(|reply| reply.choice == key && !self.has_words());
+        match drafted {
+            Some(reply) if seen.words_shown => Means::Send {
+                reply: reply.clone(),
+                caution: None,
+            },
+            drafted => Means::Write {
+                target,
+                words: drafted
+                    .and(seen.made)
+                    .map_or_else(String::new, |made| made.text_shown.clone()),
+            },
+        }
     }
 
     /// The words of the text field for what it was opened for.
-    fn typed(&mut self, card: &Card, text: &str) -> Result<Reply, Pressed> {
-        let ignored = |ignored| Pressed::Ignored(ignored);
-        let target = self.draft.typing.clone().ok_or(ignored(Ignored::Nothing))?;
-        if text.is_empty() {
-            return Err(Pressed::Write(target));
+    fn typed(&self, card: &Card, set: bool) -> Result<Reply, Means> {
+        let Some(target) = self.draft.typing.clone() else {
+            return Err(Means::Refuse(Ignored::Nothing));
+        };
+        let words = self.words_of(&target).to_owned();
+        match &target {
+            Target::Ask(place) if set => Err(Means::Take { ask: *place, words }),
+            _ if words.is_empty() => Err(Means::Write { target, words }),
+            Target::Choice(key) => Ok(Reply::choice(key, Some(words))),
+            Target::Ask(_) if card.is_single() => Ok(Reply::answers(vec![Given {
+                options: Vec::new(),
+                text: words,
+            }])),
+            Target::Ask(_) => Err(Means::Refuse(Ignored::Nothing)),
         }
-        match target {
-            Target::Choice(key) => Ok(Reply::choice(&key, Some(text.to_owned()))),
-            Target::Ask(place) => {
-                let ask = card.question.asks.get(place);
-                let ask = ask.ok_or(ignored(Ignored::Nothing))?;
-                if card.is_single() {
-                    return Ok(Reply::answers(vec![Given {
-                        options: Vec::new(),
-                        text: text.to_owned(),
-                    }]));
-                }
-                self.draft.write(place, ask, text);
-                self.draft.typing = None;
-                self.draft.advance(card.question.asks.len());
-                self.armed = None;
-                Err(Pressed::Picked)
-            }
-        }
-    }
-
-    /// The ticks of a set.
-    fn submit(&mut self, card: &Card) -> Result<Reply, Pressed> {
-        if card.is_form() && self.draft.complete(card) {
-            return Ok(Reply::answers(self.draft.answers()));
-        }
-        self.draft.advance(card.question.asks.len());
-        Err(Pressed::Ignored(Ignored::Incomplete))
     }
 
     /// Whether `choice` needs a second step, and why. What lets nothing run
@@ -488,6 +742,7 @@ impl Deck {
         card: &Card,
         choice: &Choice,
         made: Option<&Recommendation>,
+        proposed: Option<&Reply>,
     ) -> Option<Caution> {
         if !choice.approves() {
             return None;
@@ -505,16 +760,19 @@ impl Deck {
             return Some(Caution::Marks);
         }
         let (unseen, _) = self.unseen();
-        // A recommendation read a long diff or a plan before the owner did.
-        let read_for_the_owner = is_long(card) && made.is_some();
+        // A recommendation that says the same read a long diff or a plan
+        // before the owner did.
+        let agrees = proposed.is_some_and(|reply| reply.choice == choice.key);
+        let read_for_the_owner = is_long(card) && agrees;
         (unseen > 0 && !read_for_the_owner).then_some(Caution::NotSeen(unseen))
     }
 }
 
-/// The words of an answer in one line.
-fn label(card: &Card, choice: &Choice, reply: &Reply) -> String {
-    if choice.key != ANSWER {
-        return choice.label.clone();
+/// The words of an answer in one line, as they are drawn.
+pub(crate) fn label(card: &Card, reply: &Reply) -> String {
+    if reply.choice != ANSWER {
+        let choice = card.choice(&reply.choice);
+        return choice.map_or_else(String::new, |choice| choice.label.clone());
     }
     let asks = card.question.asks.iter();
     let parts = asks.zip(&reply.answers).map(|(ask, given)| {

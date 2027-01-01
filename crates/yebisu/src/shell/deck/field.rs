@@ -15,7 +15,7 @@ use std::ops::Range;
 pub(crate) const MAX_BYTES: usize = 64 * 1024;
 const LINE_HEIGHT: f32 = 20.;
 /// Lines shown before the field scrolls.
-const MAX_LINES: usize = 4;
+const MAX_LINES: usize = 8;
 const PADDING: f32 = 10.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,7 +132,15 @@ impl AnswerField {
         self.input.marked.is_some()
     }
 
-    /// Another card's words, with the caret at their end.
+    /// What an IME composes is text as it stands.
+    pub(crate) fn end_composing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.marked.take().is_some() {
+            window.notify_text_input_changed(&self.focus);
+            cx.notify();
+        }
+    }
+
+    /// Other words, with the caret at their end.
     pub(crate) fn set(&mut self, text: String, cx: &mut Context<Self>) {
         let end = text.encode_utf16().count();
         self.input = Input::default();
@@ -513,15 +521,14 @@ impl EntityInputHandler for AnswerField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The software keyboard's Return arrives as a typed line break. One
-        // that ends a composition commits it and sends nothing.
-        if matches!(text, "\n" | "\r" | "\r\n") {
-            if self.focus.is_focused(window) && !self.composing() {
-                cx.emit(FieldEvent::Submit);
-            }
+        // A line break that arrives as text was dictated or pasted: a Return
+        // is a key (`key`). It is a line break and never sends. Alone in the
+        // middle of a composition it would take the place of its words.
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if text == "\n" && self.composing() {
             return;
         }
-        self.edit(range, text, false, None, window, cx);
+        self.edit(range, &text, false, None, window, cx);
     }
 
     fn replace_and_mark_text_in_range(

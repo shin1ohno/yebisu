@@ -1,6 +1,6 @@
 //! An open deck over one host's reading, with a clock the test moves.
 use super::{
-    deck::{Deck, Item, Key, News, press::*},
+    deck::{Deck, Item, Key, News, Target, press::*},
     ledger::Wrote,
     test_support::Reading,
 };
@@ -67,6 +67,8 @@ impl Table {
             .current()
             .and_then(Item::card)
             .map_or(0, |card| card.evidence.rows.len());
+        // The suggestion's own words are in sight as well.
+        self.deck.words_painted(true);
         self.deck
             .painted(self.now, (0..rows).map(|row| (row, true, true)));
     }
@@ -93,10 +95,31 @@ impl Table {
         self.press_with(press, "")
     }
 
-    /// Down and up at the same moment, as a key.
+    /// The owner writes this for `target` and leaves the field again.
+    pub(crate) fn write(&mut self, target: Target, words: &str) {
+        self.deck.write_for(Some(target));
+        self.deck.type_words(words);
+        self.deck.write_for(None);
+    }
+
+    /// A finger goes down on `press`.
+    pub(crate) fn finger(&self, press: Press) -> Down {
+        let down = self.deck.down(press, self.now);
+        down.unwrap_or_else(|ignored| panic!("{ignored:?}"))
+    }
+
+    pub(crate) fn lift(&mut self, down: &Down) -> Pressed {
+        self.deck.up(down, self.now)
+    }
+
+    /// Down and up at the same moment, as a key. `text` stands in the open
+    /// field.
     pub(crate) fn press_with(&mut self, press: Press, text: &str) -> Pressed {
+        if !text.is_empty() {
+            self.deck.type_words(text);
+        }
         match self.deck.down(press, self.now) {
-            Ok(down) => self.deck.up(&down, text, self.now),
+            Ok(down) => self.deck.up(&down, self.now),
             Err(ignored) => Pressed::Ignored(ignored),
         }
     }

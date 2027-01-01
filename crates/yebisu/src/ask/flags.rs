@@ -2,7 +2,7 @@
 //! the line and adds a step, and says nothing about risk. That nothing was
 //! found is never shown, because it proves nothing.
 use super::{
-    model::{FileChange, Question},
+    model::{Change, FileChange, Question},
     segments::Segment,
 };
 
@@ -67,6 +67,10 @@ pub(crate) fn find(question: &Question, segments: &[Segment], cwd: &str) -> Vec<
 fn segment_flags(segment: &str, cwd: &str) -> Vec<Flag> {
     let words = words(segment);
     let mut flags = command_flags(&words);
+    // Commands in a loop, a condition, a group or behind `&` are commands
+    // too.
+    let inner = segment.split([';', '&', '|', '(', ')', '{', '}', '`', '\n']);
+    flags.extend(inner.flat_map(|part| command_flags(&self::words(part))));
     if pipes_to_interpreter(segment) {
         flags.push(Flag::Interprets);
     }
@@ -120,8 +124,26 @@ fn command_flags(all: &[String]) -> Vec<Flag> {
         assignment
             || matches!(
                 base(word),
-                "command" | "env" | "exec" | "nohup" | "sudo" | "doas" | "time" | "xargs"
+                "!" | "command"
+                    | "do"
+                    | "doas"
+                    | "elif"
+                    | "else"
+                    | "env"
+                    | "exec"
+                    | "if"
+                    | "nice"
+                    | "nohup"
+                    | "sudo"
+                    | "then"
+                    | "time"
+                    | "timeout"
+                    | "until"
+                    | "while"
+                    | "xargs"
             )
+            // `timeout 60`, `nice -n 5`
+            || word.trim_end_matches(['s', 'm', 'h']).parse::<f32>().is_ok()
     };
     if all.iter().any(|word| matches!(base(word), "sudo" | "doas")) {
         flags.push(Flag::Overrides);
@@ -132,10 +154,23 @@ fn command_flags(all: &[String]) -> Vec<Flag> {
         return flags;
     };
     let arguments = &words[1..];
-    let verb = arguments
-        .iter()
-        .find(|word| !word.starts_with('-'))
-        .map_or("", String::as_str);
+    // Options of these take a value, which is not the verb.
+    let valued: &[&str] = match program {
+        "git" => &["-C", "-c"],
+        "helm" | "kubectl" => &["--context", "--namespace", "-n"],
+        _ => &[],
+    };
+    let mut rest = arguments.iter();
+    let verb = loop {
+        match rest.next() {
+            None => break "",
+            Some(word) if valued.contains(&word.as_str()) => {
+                rest.next();
+            }
+            Some(word) if word.starts_with('-') => {}
+            Some(word) => break word.as_str(),
+        }
+    };
     let named = |name: &str| arguments.iter().any(|word| word == name);
     let lower = all.join(" ").to_lowercase();
     let destroys = match program {
@@ -156,6 +191,8 @@ fn command_flags(all: &[String]) -> Vec<Flag> {
             .any(|word| matches!(word.as_str(), "rm" | "rmi" | "prune" | "down")),
         "kubectl" | "helm" => matches!(verb, "delete" | "uninstall"),
         "terraform" | "tofu" => verb == "destroy",
+        "aws" => verb == "s3" && (named("rm") || named("rb")),
+        "gh" => named("delete"),
         _ => false,
     } || [
         "drop table",
@@ -351,6 +388,9 @@ fn path_flag(word: &str, cwd: &str) -> Option<Flag> {
 
 fn file_flags(file: &FileChange, cwd: &str) -> Vec<Flag> {
     let mut flags = Vec::new();
+    if file.change == Change::Delete {
+        flags.push(Flag::Destroys);
+    }
     if is_secret(&file.path) {
         flags.push(Flag::Secret);
     }

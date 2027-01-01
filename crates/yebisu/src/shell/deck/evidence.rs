@@ -1,15 +1,15 @@
 //! What a card is judged by, from the top: why it came back, where the call
 //! runs, the lines that deserve a look, and the question in full. Only the
 //! last part scrolls. All of it is the host's text, drawn as text.
-use super::words;
+use super::{tap::Aside, view::Class, words};
 use crate::{
     app::Smoke,
     ask::{
-        deck::{Content, Flag, Item, title},
+        deck::{Content, Flag, Item, Same, title},
         ledger::State,
-        model::Card,
+        model::{Card, Change},
         now_ms,
-        rows::{Heading, Line, Row, Tone},
+        rows::{Heading, Line, Row, Said, Tone},
     },
     qa_ax::ids,
     shell::{
@@ -50,15 +50,22 @@ impl Smoke {
         }
     }
 
-    pub(super) fn deck_evidence(&self, item: &Item, cx: &mut Context<Self>) -> AnyElement {
-        let reading = self
-            .shell
-            .deck
-            .visit
-            .as_ref()
-            .is_some_and(|visit| visit.reading_reason);
+    pub(super) fn deck_evidence(
+        &self,
+        item: &Item,
+        class: Class,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let aside = self.shell.deck.visit.as_ref().and_then(|visit| visit.aside);
         let body = match (&item.content, item.recommendation()) {
-            (Content::Question { .. }, Some(made)) if reading => {
+            _ if aside == Some(Aside::Gaps) => {
+                message(words::text("answer-deck-gaps-title"), self.deck_gaps())
+            }
+            (Content::Question { card, .. }, _) if aside == Some(Aside::Alerts) => message(
+                words::text("answer-deck-alerts-title"),
+                super::decision::alerts(card),
+            ),
+            (Content::Question { .. }, Some(made)) if aside == Some(Aside::Reason) => {
                 let checked = made.checked.iter().map(|line| format!("• {line}"));
                 let look = made.look.iter().map(|look| {
                     let place = if look.path.is_empty() {
@@ -68,7 +75,9 @@ impl Smoke {
                     };
                     format!("→ {place}  {}", look.why)
                 });
-                let lines = [made.reason.clone()].into_iter().chain(checked).chain(look);
+                let own = (!made.text_shown.is_empty()).then(|| format!("“{}”", made.text_shown));
+                let lines = own.into_iter().chain([made.reason.clone()]);
+                let lines = lines.chain(checked).chain(look);
                 message(words::text("answer-deck-reason"), lines.collect())
             }
             (Content::Question { card, .. }, _) => self.deck_question(item, card, cx),
@@ -83,6 +92,18 @@ impl Smoke {
             .min_h_0()
             .flex()
             .flex_col()
+            .children(self.deck_note(cx))
+            .children((class == Class::Narrow).then(|| {
+                div()
+                    .id("answer-deck-who")
+                    .debug_selector(|| "answer-deck-who".into())
+                    .flex_none()
+                    .truncate()
+                    .px(px(metric::SIDE))
+                    .pt(px(metric::TIGHT_GAP))
+                    .text_color(rgb(color::MUTED))
+                    .child(self.deck_where(item))
+            }))
             .children(item.flag.as_ref().map(flag_strip))
             .child(body)
             .child(self.watch_deck_paint(cx))
@@ -98,6 +119,8 @@ impl Smoke {
         let deck = &self.shell.deck.deck;
         let mono = SharedString::from(self.terminal.font.family.clone());
         let evidence = card.evidence.clone();
+        let tail = (!card.segments.is_empty()).then(|| evidence.tail());
+        let tail_font = mono.clone();
         let times = deck.asked_tonight(card, now_ms());
         let repeat = card.repeat.as_ref().filter(|_| times > 1).map(|repeat| {
             crate::i18n::text_with(
@@ -108,9 +131,13 @@ impl Smoke {
                 ],
             )
         });
-        let same = deck
-            .same_command_as_before()
-            .then(|| words::text("answer-deck-same-command"));
+        let same = deck.same_command_as_before().map(|same| {
+            words::text(match same {
+                Same::Everything => "answer-deck-same-command",
+                Same::OtherFolder => "answer-deck-same-command-folder",
+                Same::OtherHost => "answer-deck-same-command-host",
+            })
+        });
         let tags = repeat.into_iter().chain(same).collect::<Vec<_>>();
         let (unseen, lines) = deck.unseen();
         let looks = item
@@ -181,7 +208,15 @@ impl Smoke {
                         .child(crate::i18n::text_with(
                             "answer-deck-unseen",
                             &[("count", unseen.into()), ("lines", lines.into())],
-                        )),
+                        ))
+                        // How a long command ends is never out of sight.
+                        .children(tail.into_iter().flatten().map(|line| {
+                            div()
+                                .truncate()
+                                .font_family(tail_font.clone())
+                                .text_color(rgb(color::TEXT))
+                                .child(SharedString::from(line))
+                        })),
                 )
             })
             .into_any_element()
@@ -283,7 +318,7 @@ impl Smoke {
         let Some(visit) = &self.shell.deck.visit else {
             return false;
         };
-        let rows = if visit.reading_reason {
+        let rows = if visit.aside.is_some() {
             Vec::new()
         } else {
             rows_in_sight(&visit.rows, visit.rows.item_count())
@@ -314,6 +349,10 @@ fn rows_in_sight(list: &ListState, count: usize) -> Vec<(usize, bool, bool)> {
 /// words: no dialog can be relied on to say so.
 fn folder(card: &Card, mono: &SharedString) -> AnyElement {
     let elsewhere = !card.session_cwd.is_empty() && card.cwd != card.session_cwd;
+    // The header names the project in one word; its folder is told here
+    // unless the line above already begins with it.
+    let project = (!card.cwd.starts_with(&card.project))
+        .then(|| words::with("answer-deck-project", "folder", &card.project));
     let label = if elsewhere {
         words::with("answer-deck-other-folder", "folder", &card.session_cwd)
     } else {
@@ -340,6 +379,7 @@ fn folder(card: &Card, mono: &SharedString) -> AnyElement {
         .when(elsewhere, |line| {
             line.child(div().text_color(rgb(color::YELLOW)).child(label))
         })
+        .children(project.map(|project| div().text_color(rgb(color::MUTED)).child(project)))
         .into_any_element()
 }
 
@@ -365,7 +405,11 @@ fn deck_message(content: &Content) -> AnyElement {
             vec![
                 blocked.title.clone(),
                 blocked.message.clone(),
-                words::text("answer-deck-notice-explain"),
+                if blocked.attach.is_empty() {
+                    words::text("answer-deck-notice-explain")
+                } else {
+                    words::with("answer-deck-attach", "command", &blocked.attach)
+                },
             ],
         ),
         Content::Unreadable { reason, .. } => message(
@@ -434,6 +478,20 @@ fn draw_row(row: &Row, looked: Option<String>, mono: &SharedString) -> AnyElemen
             .px(side)
             .text_color(rgb(color::YELLOW))
             .child(format!("⋮ {}", words::count("answer-deck-blank", *count)))
+            .into_any_element(),
+        Row::Said(said) => div()
+            .px(side)
+            .pt(px(metric::SMALL_INSET))
+            .text_color(rgb(match said {
+                Said::MayWarn | Said::MayLeaveSandbox => color::YELLOW,
+                Said::MayOffer | Said::GoesOn => color::MUTED,
+            }))
+            .child(words::text(match said {
+                Said::MayWarn => "answer-deck-said-may-warn",
+                Said::MayLeaveSandbox => "answer-deck-said-sandbox",
+                Said::MayOffer => "answer-deck-said-may-offer",
+                Said::GoesOn => "answer-deck-said-goes-on",
+            }))
             .into_any_element(),
         Row::Line(line) => {
             let drawn = draw_line(line, mono);
@@ -509,6 +567,7 @@ fn heading_row(heading: &Heading) -> AnyElement {
         Heading::Files(count) => words::count("answer-deck-files", *count),
         Heading::File {
             path,
+            change,
             added,
             removed,
             note,
@@ -521,11 +580,15 @@ fn heading_row(heading: &Heading) -> AnyElement {
                     ("removed", (*removed).into()),
                 ],
             );
-            if note.is_empty() {
-                counts
-            } else {
-                format!("{counts} · {note}")
-            }
+            let change = match change {
+                Change::Edit => String::new(),
+                Change::Add => words::text("answer-deck-change-add"),
+                Change::Delete => words::text("answer-deck-change-delete"),
+                Change::Move => words::text("answer-deck-change-move"),
+            };
+            let parts = [change, counts, note.to_string()].into_iter();
+            let parts = parts.filter(|part| !part.is_empty());
+            parts.collect::<Vec<_>>().join(" · ")
         }
         Heading::Outline => words::text("answer-deck-outline"),
         Heading::Plan => words::text("answer-deck-plan"),

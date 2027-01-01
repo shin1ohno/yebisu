@@ -2,9 +2,8 @@
 //! cannot see. It never says that nothing waits while some host was not
 //! read. It stays until it is closed or the owner asks for new questions.
 use super::{
-    links::Reach,
     tap::Tap,
-    view::{Frame, Look, button},
+    view::{Look, button},
     words,
 };
 use crate::{
@@ -21,20 +20,13 @@ use gpui::{AnyElement, Context, div, prelude::*, px, rgb};
 const ELSEWHERE: usize = 12;
 
 impl Smoke {
-    pub(super) fn deck_end(&self, _: Frame, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn deck_end(&self, cx: &mut Context<Self>) -> AnyElement {
         let deck = &self.shell.deck.deck;
         let tally = deck.record().tally;
-        let unread = self.deck_unread();
+        let unread = self.deck_gaps();
+        let ended = self.deck_ended_turns();
         let waiting = deck.waiting();
-        let title = if waiting > 0 {
-            words::count("answer-deck-new", waiting)
-        } else if tally.answered > 0 {
-            words::text("answer-deck-done")
-        } else if unread.is_empty() {
-            words::text("answer-deck-empty")
-        } else {
-            words::text("answer-deck-empty-read")
-        };
+        let title = title(waiting, tally.answered, unread.len());
         let time = self.shell.deck.visit.as_ref().and_then(|visit| {
             let last = visit.last_answer?;
             Some(crate::i18n::text_with(
@@ -67,6 +59,7 @@ impl Smoke {
             .items_center()
             .gap(px(metric::GAP))
             .p(px(metric::SIDE))
+            .children(self.deck_note(cx))
             .pt(px(metric::TOUCH))
             .child(
                 div()
@@ -94,6 +87,27 @@ impl Smoke {
                     .text_color(rgb(color::YELLOW))
                     .child(line)
             }))
+            .child(
+                div()
+                    .max_w_full()
+                    .text_color(rgb(color::MUTED))
+                    .child(words::text("answer-deck-never-seen")),
+            )
+            .when(!ended.is_empty(), |end| {
+                end.child(
+                    div()
+                        .font_weight(weight::SEMIBOLD)
+                        .text_color(rgb(color::MUTED))
+                        .child(words::text("answer-deck-ended-title")),
+                )
+                .children(ended.into_iter().map(|line| {
+                    div()
+                        .max_w_full()
+                        .truncate()
+                        .text_color(rgb(color::MUTED))
+                        .child(line)
+                }))
+            })
             .when(!elsewhere.is_empty(), |end| {
                 end.child(
                     div()
@@ -113,22 +127,19 @@ impl Smoke {
             })
             .into_any_element()
     }
+}
 
-    /// What the deck cannot see, a line for each host.
-    fn deck_unread(&self) -> Vec<String> {
-        let hosts = self.setup.hosts.iter().filter_map(|host| {
-            let connected = self
-                .terminal_for(host, crate::shell::HerdrKind::Herdr2)
-                .is_some_and(|view| view.live.connected);
-            let id = match self.shell.deck.links.reach(host, connected) {
-                Reach::Read => return None,
-                Reach::Loading => "answer-deck-loading",
-                Reach::NoSession => "answer-deck-host-none",
-                Reach::Offline => "answer-deck-host-offline",
-            };
-            let name = self.setup.host_name(host).display().to_owned();
-            Some(words::with(id, "host", &name))
-        });
-        hosts.collect()
+/// What the end says first. "Nothing waits" only when all of it was seen.
+fn title(waiting: usize, answered: usize, gaps: usize) -> String {
+    match (waiting, answered, gaps) {
+        (1.., _, _) => words::count("answer-deck-new", waiting),
+        (0, 1.., 0) => words::text("answer-deck-done"),
+        (0, 1.., _) => words::text("answer-deck-done-read"),
+        (0, 0, 0) => words::text("answer-deck-empty"),
+        (0, 0, _) => words::text("answer-deck-empty-read"),
     }
 }
+
+#[cfg(test)]
+#[path = "end_tests.rs"]
+mod tests;

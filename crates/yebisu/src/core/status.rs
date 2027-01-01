@@ -127,6 +127,8 @@ struct Listing {
     /// Each terminal that only shows another (`hc attach`), and the address
     /// of the one it shows (`attach::views`).
     views: BTreeMap<String, String>,
+    /// The folder each terminal was started in.
+    folders: BTreeMap<String, String>,
 }
 
 impl StatusMailbox {
@@ -153,6 +155,14 @@ impl StatusMailbox {
             .clone()
     }
 
+    pub(crate) fn folders(&self) -> BTreeMap<String, String> {
+        self.listing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .folders
+            .clone()
+    }
+
     /// The terminal each viewer of the last list shows.
     pub(crate) fn views(&self) -> BTreeMap<String, String> {
         self.listing
@@ -175,6 +185,10 @@ impl StatusMailbox {
                 .filter_map(|terminal| Some((terminal.address.clone(), terminal.pid?)))
                 .collect(),
             views: super::attach::views(terminals),
+            folders: terminals
+                .iter()
+                .map(|terminal| (terminal.address.clone(), terminal.cwd.clone()))
+                .collect(),
         };
         terminals.iter().map(CoreStatus::from).collect()
     }

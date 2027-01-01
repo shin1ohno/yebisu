@@ -4,7 +4,7 @@ use super::{Deck, Host};
 use crate::ask::{
     ledger::{Drawn, NotSent, State},
     model::{Body, Card, Recommendation},
-    notice::Blocked,
+    notice::{self, Blocked, Place},
     parse::Refusal,
 };
 use std::{
@@ -16,6 +16,9 @@ use std::{
 /// A terminal must report `blocked` this long before it becomes a notice:
 /// the helper opens its card a moment after the agent's own report.
 const SETTLE: Duration = Duration::from_secs(2);
+/// A record of a session is as old as the host's last discovery, so it must
+/// say the same over two of them.
+const SETTLE_RECORD: Duration = Duration::from_secs(12);
 /// A document that names no time of its own.
 pub(super) const NO_TIME: u64 = u64::MAX;
 
@@ -39,8 +42,7 @@ pub(crate) enum Key {
     },
     Notice {
         host: String,
-        session: String,
-        terminal: String,
+        place: Place,
     },
 }
 
@@ -84,6 +86,9 @@ pub(crate) enum Flag {
     Returned,
     /// The owner took the answer back.
     TakenBack,
+    /// Its terminal waited and does no more: somebody may have decided
+    /// there. The question is still open.
+    MaybeDecided,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,7 +151,10 @@ impl Item {
     /// The session and terminal that ask, when they are certain.
     pub(crate) fn terminal(&self) -> Option<(&str, &str)> {
         if let Content::Notice(blocked) = &self.content {
-            return Some((&blocked.session, &blocked.terminal));
+            return match &blocked.place {
+                Place::Terminal { session, terminal } => Some((session, terminal)),
+                Place::Pane { .. } | Place::Session(_) => None,
+            };
         }
         let (session, terminal) = self.card()?.terminal.as_ref()?;
         Some((session, terminal))
@@ -246,24 +254,42 @@ impl Deck {
     pub(super) fn notices(&mut self, now: Instant, now_ms: u64, items: &mut Vec<Item>) {
         let mut waiting = BTreeMap::new();
         for (host, state) in &self.hosts {
-            for blocked in state.blocked.iter().chain(&state.snapshot.blocked) {
-                if self.has_card(host, state, blocked) || self.listed_at_home(blocked) {
-                    continue;
-                }
+            let reported = state.blocked.iter().chain(&state.snapshot.blocked);
+            let reported = reported
+                .filter(|blocked| {
+                    !self.has_card(host, state, &blocked.place)
+                        && !state.is_one_codex_card(blocked)
+                        && !self.listed_at_home(blocked)
+                })
+                .map(|blocked| (blocked.clone(), SETTLE, now_ms));
+            let records = state.agents.iter().flat_map(|agents| &agents.waiting);
+            let records = records
+                .map(|record| (record, notice::from_record(record)))
+                .filter(|(record, blocked)| {
+                    !state.has_card_of(&record.id) && !self.has_card(host, state, &blocked.place)
+                })
+                .map(|(record, blocked)| {
+                    let since = Some(record.since).filter(|since| *since > 0);
+                    (blocked, SETTLE_RECORD, since.unwrap_or(now_ms))
+                });
+            for (blocked, settle, since_ms) in reported.chain(records) {
                 let key = Key::Notice {
                     host: host.clone(),
-                    session: blocked.session.clone(),
-                    terminal: blocked.terminal.clone(),
+                    place: blocked.place.clone(),
                 };
-                let since = self.waiting.get(&key).copied().unwrap_or((now, now_ms));
-                if waiting.insert(key.clone(), since).is_none()
-                    && now.saturating_duration_since(since.0) >= SETTLE
-                {
+                // A terminal that reports it and whose session notes it is one.
+                if waiting.contains_key(&key) {
+                    continue;
+                }
+                let since = self.waiting.get(&key).copied();
+                let since = since.unwrap_or((now, since_ms));
+                waiting.insert(key.clone(), since);
+                if now.saturating_duration_since(since.0) >= settle {
                     items.push(Item {
                         key,
                         since_ms: since.1,
                         flag: None,
-                        content: Content::Notice(blocked.clone()),
+                        content: Content::Notice(blocked),
                     });
                 }
             }
@@ -271,14 +297,10 @@ impl Deck {
         self.waiting = waiting;
     }
 
-    /// Whether the question of `blocked` is a card, or was answered and not
+    /// Whether the question at `place` is a card, or was answered and not
     /// yet taken by the helper.
-    fn has_card(&self, host: &str, state: &Host, blocked: &Blocked) -> bool {
-        let here = |card: &Arc<Card>| {
-            card.terminal.as_ref().is_some_and(|(session, terminal)| {
-                *session == blocked.session && *terminal == blocked.terminal
-            })
-        };
+    fn has_card(&self, host: &str, state: &Host, place: &Place) -> bool {
+        let here = |card: &Arc<Card>| waits_in(card, place);
         state.snapshot.slots.values().any(|slot| match &slot.body {
             Body::Open(card) => here(card),
             Body::Answered(settled) => self
@@ -289,10 +311,61 @@ impl Deck {
         })
     }
 
+    /// Marks the cards whose own terminal waited and does no more. Where the
+    /// agent hides its dialog the terminal says nothing about the question.
+    pub(super) fn watch_terminals(&mut self, now: Instant, items: &[Item]) {
+        let mut seen = BTreeMap::new();
+        for item in items {
+            let (Content::Question { card, .. }, Some((session, terminal))) =
+                (&item.content, item.terminal())
+            else {
+                continue;
+            };
+            let Some(state) = self.hosts.get(item.host()) else {
+                continue;
+            };
+            if card.dialog_hidden || !state.sessions.contains(session) {
+                continue;
+            }
+            let place = Place::terminal(session, terminal);
+            let mut all = state.blocked.iter().chain(&state.snapshot.blocked);
+            let blocked = all.any(|blocked| blocked.place == place);
+            let before = self.terminals.get(&item.key).copied();
+            let next = match before {
+                _ if blocked => Terminal::Waits,
+                None => continue,
+                Some(Terminal::Waits) => Terminal::QuietSince(now),
+                Some(quiet) => quiet,
+            };
+            seen.insert(item.key.clone(), next);
+        }
+        for (key, terminal) in &seen {
+            match terminal {
+                Terminal::Waits => {
+                    if self.flags.get(key) == Some(&Flag::MaybeDecided) {
+                        self.flags.remove(key);
+                    }
+                }
+                Terminal::QuietSince(since) => {
+                    let quiet = now.saturating_duration_since(*since) >= SETTLE;
+                    if quiet && !self.flags.contains_key(key) {
+                        self.flags.insert(key.clone(), Flag::MaybeDecided);
+                        // The card on the screen stays where it is.
+                        if self.current().is_none_or(|item| item.key != *key) {
+                            self.order.put_last(key);
+                        }
+                    }
+                }
+            }
+        }
+        self.terminals = seen;
+    }
+
     /// Whether `blocked`, a terminal of another machine, is one that a
     /// connected host lists as its own.
     fn listed_at_home(&self, blocked: &Blocked) -> bool {
-        let Some((_, address)) = crate::core::other_machine(&blocked.terminal) else {
+        let address = blocked.place.address();
+        let Some((_, address)) = address.and_then(crate::core::other_machine) else {
             return false;
         };
         blocked.pid.is_some()
@@ -300,8 +373,25 @@ impl Deck {
                 .hosts
                 .values()
                 .flat_map(|host| host.blocked.iter().chain(&host.snapshot.blocked))
-                .any(|own| own.terminal == address && own.pid == blocked.pid)
+                .any(|own| own.place.address() == Some(address) && own.pid == blocked.pid)
     }
+}
+
+/// What the terminal of a card's agent reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Terminal {
+    Waits,
+    QuietSince(Instant),
+}
+
+fn waits_in(card: &Card, place: &Place) -> bool {
+    let place = match place {
+        Place::Terminal { session, terminal } => (session, terminal),
+        Place::Pane { .. } | Place::Session(_) => return false,
+    };
+    card.terminal
+        .as_ref()
+        .is_some_and(|(session, terminal)| (session, terminal) == place)
 }
 
 /// The card of `card` on `host`.

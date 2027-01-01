@@ -20,7 +20,7 @@ fn ordinary_text_is_unchanged() {
         assert_eq!(prose(text).text, text);
         assert_eq!(prose(text).marks, 0, "{text}");
     }
-    assert_eq!(prose("a\tb\r\nc").text, "a    b\nc");
+    assert_eq!(prose("a\tb\r\nc").text, "a⇥   b\nc");
     for text in [
         "npm run test -- --watch 2>&1 | tee 'out file'",
         "git commit -m '修正：ログ「出力」を直す・ＡＢＣ ｱｲｳ 々'",
@@ -91,4 +91,16 @@ fn a_header_line_is_one_short_line() {
     assert_eq!(line(" a\nb ", 10).text, "a b");
     assert_eq!(line("abcdef", 4).text, "abc…");
     assert_eq!(line("a\u{202e}b", 40).text, "a<U+202E>b");
+}
+
+/// A backslash before a space ends the command, and before a line break it
+/// does not: the two must not look the same.
+#[test]
+fn a_space_after_a_backslash_is_written_out() {
+    let code = |text: &str| clean(text, Kind::Code);
+    let ends = code("echo cleaning \\ \nrm -rf out");
+    assert_eq!(ends.text, "echo cleaning \\<U+0020>\nrm -rf out");
+    assert_eq!(ends.marks, 1);
+    assert_eq!(code("a \\\n  b").marks, 0);
+    assert_eq!(code("a\\ b").marks, 0);
 }

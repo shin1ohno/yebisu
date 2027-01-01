@@ -8,7 +8,7 @@ use super::{
     parse,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 /// A question's id: 32 hex digits ending in `number`.
 pub(crate) fn id(number: u64) -> String {
@@ -173,8 +173,12 @@ impl Reading {
     }
 
     pub(crate) fn slot(&self, slot: u8, value: &Value, version: u64) {
-        self.book
-            .slot(&self.boot, slot, parse::slot(value, version));
+        self.book.slot(
+            &self.boot,
+            slot,
+            parse::slot(value, version),
+            Instant::now(),
+        );
     }
 
     pub(crate) fn recommend(&self, slot: u8, value: &Value) {

@@ -9,7 +9,8 @@ use super::{
         QuestionKind, Recommendation, Risk, Settled, Sign, Slot, Style, TerminalOnly, Then,
         Warning, Why,
     },
-    rows, segments,
+    rows::{self, Said},
+    segments,
     text::{self, Kind},
 };
 use serde_json::{Map, Value};
@@ -196,6 +197,23 @@ impl Cleaner {
         self.text(&raw.replace('\n', "\u{240a}"), Kind::Code)
     }
 
+    /// What a choice allows from now on, word for word. Before the place it
+    /// goes to stands a rule, which is a command or a path.
+    fn grants(&mut self, items: &[Value]) -> Result<Vec<String>> {
+        const PLACE: &str = " — in ";
+        items
+            .iter()
+            .map(|item| {
+                let text = item.as_str().ok_or(Refusal::Field("grants"))?;
+                let Some((rule, place)) = text.rsplit_once(PLACE) else {
+                    return Ok(self.text(text, Kind::Prose).replace('\n', " "));
+                };
+                let place = self.text(place, Kind::Prose).replace('\n', " ");
+                Ok(format!("{}{PLACE}{place}", self.path(rule)))
+            })
+            .collect()
+    }
+
     fn lines(&mut self, items: &[Value], name: &'static str) -> Result<Vec<String>> {
         items
             .iter()
@@ -299,7 +317,16 @@ fn card(id: String, raw: &str) -> Result<Card> {
     let segments = segments::split(&question.command);
     let terminal_says = rows::terminal_says(&question);
     let flags = flags::find(&question, &segments, &cwd);
-    let evidence = rows::build(&question, &choices, &terminal_only, &segments, &flags);
+    let dialog_hidden = flag(map, "dialog_hidden")?;
+    let said = said(&agent, &question, dialog_hidden);
+    let evidence = rows::build(
+        &question,
+        &choices,
+        &terminal_only,
+        &segments,
+        &flags,
+        &said,
+    );
     Ok(Card {
         id,
         digest: digest::hex(raw.as_bytes()),
@@ -311,7 +338,7 @@ fn card(id: String, raw: &str) -> Result<Card> {
         agent_session: string(map, "agent_session", MAX_NAME)?.to_owned(),
         session_name: cleaner.line(string(map, "session_name", MAX_NAME)?, NAME_CHARS),
         terminal: terminal.map(|terminal| (session.to_owned(), terminal.to_owned())),
-        dialog_hidden: flag(map, "dialog_hidden")?,
+        dialog_hidden,
         attach: cleaner.path(string(map, "attach", MAX_NAME)?),
         project: cleaner.line(string(map, "project", MAX_NAME)?, NAME_CHARS),
         session_cwd: cleaner.path(string(map, "session_cwd", MAX_NAME)?),
@@ -328,6 +355,25 @@ fn card(id: String, raw: &str) -> Result<Card> {
         flags,
         evidence: Arc::new(evidence),
     })
+}
+
+/// What the contract has the card say about what nobody told it.
+fn said(agent: &str, question: &Question, dialog_hidden: bool) -> Vec<Said> {
+    let permission = question.kind == QuestionKind::Permission;
+    let codex = agent == "codex";
+    let unread = question.terminal_text.trim().is_empty() && !dialog_hidden;
+    let mut said = Vec::new();
+    if permission && !codex && unread {
+        said.push(Said::MayWarn);
+    }
+    if codex && !question.command.trim().is_empty() {
+        said.push(Said::MayLeaveSandbox);
+    }
+    said.push(Said::MayOffer);
+    if codex {
+        said.push(Said::GoesOn);
+    }
+    said
 }
 
 /// A terminal's address: nothing but printable ASCII.
@@ -378,7 +424,7 @@ fn question(map: &Map<String, Value>, cleaner: &mut Cleaner) -> Result<Question>
         body: cleaner.text(string(map, "body", MAX_TEXT)?, Kind::Prose),
         files: files(map, cleaner)?,
         asks: asks(map, cleaner)?,
-        grants: cleaner.lines(list(map, "grants", MAX_ITEMS)?, "grants")?,
+        grants: cleaner.grants(list(map, "grants", MAX_ITEMS)?)?,
         extra,
         warnings,
         context: cleaner.text(string(map, "context", MAX_TEXT)?, Kind::Prose),
@@ -526,7 +572,7 @@ fn choices(
                 "danger" => Style::Danger,
                 _ => return Err(Refusal::Field("style")),
             },
-            grants: cleaner.lines(list(choice, "grants", MAX_ITEMS)?, "grants")?,
+            grants: cleaner.grants(list(choice, "grants", MAX_ITEMS)?)?,
             text: match string(choice, "text", MAX_NAME)? {
                 "none" => false,
                 "required" => true,

@@ -7,7 +7,7 @@ use crate::ask::{
 };
 
 /// What the owner's words go to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Target {
     /// The ask at this place, in the owner's own words.
     Ask(usize),
@@ -62,8 +62,22 @@ impl Draft {
         self.picks.clone()
     }
 
+    /// The ticks of an answer that was given: the owner's own from now on.
+    pub(super) fn of(picks: Vec<Given>) -> Self {
+        Self {
+            picks,
+            touched: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_touched(&self) -> bool {
+        self.touched
+    }
+
     /// Ticks what the recommendation proposes for a set, unless the owner
-    /// began to answer.
+    /// began to answer. Words of its own in it are not taken over: a tick is
+    /// drawn in one line, and words have to be read.
     pub(super) fn suggest(&mut self, item: &Item) {
         let (Some(card), Some(made)) = (item.card(), item.recommendation()) else {
             return;
@@ -73,6 +87,11 @@ impl Draft {
         }
         if let Some(reply) = recommended(card, made).filter(|reply| !reply.answers.is_empty()) {
             self.picks = reply.answers;
+            for given in &mut self.picks {
+                if !given.text.trim().is_empty() {
+                    *given = Given::default();
+                }
+            }
         }
     }
 
@@ -105,18 +124,17 @@ impl Draft {
     pub(super) fn write(&mut self, place: usize, ask: &Ask, text: &str) {
         let given = self.ask(place);
         given.text = text.to_owned();
-        if !ask.multi {
+        if !ask.multi && !text.is_empty() {
             given.options.clear();
         }
     }
 
-    /// The next ask without an answer, from the active one on.
-    pub(super) fn advance(&mut self, asks: usize) {
-        if let Some(next) = (0..asks)
+    /// Goes to the next ask without an answer, from the active one on; true
+    /// when that is another one.
+    pub(super) fn advance(&mut self, asks: usize) -> bool {
+        let next = (0..asks)
             .map(|step| (self.active + step) % asks)
-            .find(|ask| !self.answered(*ask))
-        {
-            self.active = next;
-        }
+            .find(|ask| !self.answered(*ask));
+        next.is_some_and(|next| std::mem::replace(&mut self.active, next) != next)
     }
 }

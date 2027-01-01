@@ -687,6 +687,9 @@ pub(crate) const DECK_CANCEL: &str = "qa.deck.cancel";
 pub(crate) const DECK_MORE: &str = "qa.deck.more";
 pub(crate) const DECK_TAKE_BACK: &str = "qa.deck.take-back";
 pub(crate) const DECK_DISMISS: &str = "qa.deck.dismiss";
+pub(crate) const DECK_GAPS: &str = "qa.deck.gaps";
+pub(crate) const DECK_NOTE: &str = "qa.deck.note";
+pub(crate) const DECK_ALERTS: &str = "qa.deck.alerts";
 /// Forward port… in a host row's long-press menu (shell/sidebar/long_press.rs).
 pub(crate) const HOST_MENU_FORWARD: &str = "qa.host-menu.forward";
 /// The touch-and-hold link card (terminal_links/menu.rs, option B): the card

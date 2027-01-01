@@ -326,3 +326,17 @@ fn answers_name_places_that_fit() {
 fn a_document_of_an_empty_question_is_refused() {
     assert!(matches!(refused(&open(1, &json!({}))), Refusal::Field(_)));
 }
+
+/// A rule is shown word for word, whatever its length.
+#[test]
+fn a_lasting_rule_is_not_cut_or_smoothed() {
+    let long = format!("Bash({}) — in this session only", "x".repeat(900));
+    let value = with_card(&permission(1, "ls"), |card| {
+        card["choices"][1]["grants"] = json!([long, "Bash(\u{430}\nb) — in this session only"]);
+    });
+    let card = read(&value);
+    let grants = &card.choices[1].grants;
+    assert_eq!(grants[0], long);
+    assert_eq!(grants[1], "Bash(<U+0430><U+240A>b) — in this session only");
+    assert_eq!(card.marks, 2);
+}

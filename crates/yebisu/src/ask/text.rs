@@ -12,7 +12,7 @@ const CODE_INDENT: usize = 64;
 const PROSE_GAP: usize = 64;
 const PROSE_INDENT: usize = 256;
 /// Drawn for a tab in prose and diffs.
-const TAB: &str = "    ";
+const TAB: &str = "⇥   ";
 
 /// Text to draw and how many characters in it were hidden ones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -46,6 +46,9 @@ pub(crate) fn clean(text: &str, kind: Kind) -> Clean {
             previous = Some(ch);
             continue;
         }
+        if ch == '\n' {
+            escaped_spaces(&mut out, &mut spaces, kind);
+        }
         flush_spaces(&mut out, &mut spaces, line_start, kind);
         line_start = ch == '\n';
         let next = chars.peek().copied();
@@ -66,8 +69,20 @@ pub(crate) fn clean(text: &str, kind: Kind) -> Clean {
         }
         previous = Some(ch);
     }
+    escaped_spaces(&mut out, &mut spaces, kind);
     flush_spaces(&mut out, &mut spaces, line_start, kind);
     out
+}
+
+/// Spaces between a backslash and the end of its line are written out: the
+/// backslash then escapes a space and the command ends there, while it looks
+/// as if it went on.
+fn escaped_spaces(out: &mut Clean, spaces: &mut usize, kind: Kind) {
+    if kind == Kind::Code && *spaces > 0 && out.text.ends_with('\\') {
+        out.text.push_str(&"<U+0020>".repeat((*spaces).min(8)));
+        out.marks += 1;
+        *spaces = 0;
+    }
 }
 
 /// `text` on one line, at most `limit` characters, for names and headers.

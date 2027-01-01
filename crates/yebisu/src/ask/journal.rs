@@ -31,6 +31,7 @@ const FILE: &str = "yebisu-answer-deck.jsonl";
 const OLD_FILE: &str = "yebisu-answer-deck.1.jsonl";
 const MAX_FILE: u64 = 1 << 20;
 const QUEUE: usize = 256;
+const MAX_UNFINISHED: usize = 256;
 /// How long the worker waits for an answer to be on the disk; without it the
 /// answer is not sent.
 const COMMIT: Duration = Duration::from_secs(5);
@@ -41,6 +42,8 @@ pub(crate) struct Unfinished {
     pub(crate) answer_id: String,
     pub(crate) drawn: Drawn,
     pub(crate) choice: String,
+    /// Its receipt was seen: it is delivered, and only its end is not known.
+    pub(crate) received: bool,
 }
 
 /// What the file held at the start.
@@ -127,6 +130,34 @@ impl Journal {
         if lines.try_send(Order::Line(line)).is_err() {
             self.dropped.fetch_add(dropped + 1, Ordering::AcqRel);
         }
+    }
+}
+
+/// A record whose disk is the test: a commit waits until `Gate::pass`.
+#[cfg(test)]
+pub(crate) struct Gate(Receiver<Order>);
+
+#[cfg(test)]
+impl Gate {
+    pub(crate) fn journal() -> (Journal, Self) {
+        let (lines, queue) = sync_channel(QUEUE);
+        let journal = Journal {
+            lines: Some(lines),
+            ..Journal::default()
+        };
+        (journal, Self(queue))
+    }
+
+    /// The next answer to be recorded, once `meanwhile` is done.
+    pub(crate) fn pass(&self, meanwhile: impl FnOnce()) {
+        while let Ok(order) = self.0.recv_timeout(4 * COMMIT) {
+            if let Order::Commit(_, done) = order {
+                meanwhile();
+                let _ = done.try_send(true);
+                return;
+            }
+        }
+        panic!("nothing was recorded");
     }
 }
 
@@ -233,6 +264,13 @@ impl File {
                 self.loaded.own.insert(answer_id.to_owned());
                 self.open.insert(answer_id.to_owned(), line.clone());
             }
+            // Delivered is not the end: it can still turn out to have had no
+            // effect, and the owner is told then.
+            Some("outcome") if line["state"] == State::Received.word() => {
+                if let Some(answer) = self.open.get_mut(answer_id) {
+                    answer["received"] = true.into();
+                }
+            }
             Some("outcome") => {
                 self.open.remove(answer_id);
             }
@@ -242,7 +280,15 @@ impl File {
 
     fn loaded(&mut self) -> Loaded {
         let mut loaded = std::mem::take(&mut self.loaded);
-        loaded.unfinished = self.open.values().filter_map(unfinished).collect();
+        let mut open = self.open.values().collect::<Vec<_>>();
+        // Those nobody took first, then the newest: there can be as many as
+        // one ledger holds.
+        open.sort_by_key(|line| {
+            let age = u64::MAX - line["at_ms"].as_u64().unwrap_or_default();
+            (line["received"] == true, age)
+        });
+        open.truncate(MAX_UNFINISHED);
+        loaded.unfinished = open.into_iter().filter_map(unfinished).collect();
         loaded
     }
 
@@ -302,6 +348,7 @@ fn unfinished(line: &Value) -> Option<Unfinished> {
             digest: text("digest")?,
         },
         choice: text("choice")?,
+        received: line["received"] == true,
     })
 }
 

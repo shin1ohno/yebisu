@@ -20,6 +20,8 @@ const MAX_REPEATS: usize = 4096;
 /// Notes kept for the owner to read; the oldest go first.
 const MAX_NOTES: usize = 16;
 const MAX_ELSEWHERE: usize = 256;
+/// Characters of a question in a note: it has to fit in two lines.
+const NOTE_CHARS: usize = 80;
 
 /// News of one answer, for the record on the device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,9 +93,11 @@ impl Record {
         &self.notes
     }
 
-    /// The owner has read them.
-    pub(crate) fn clear_notes(&mut self) {
-        self.notes.clear();
+    /// The owner has read this one, the oldest, which was on the screen.
+    pub(crate) fn note_read(&mut self, read: &Note) {
+        if self.notes.first() == Some(read) {
+            self.notes.remove(0);
+        }
     }
 
     pub(crate) fn elsewhere(&self) -> &[Elsewhere] {
@@ -119,7 +123,9 @@ impl Record {
         }
         self.notes.push(Note {
             ending,
-            title: card.map_or_else(String::new, title),
+            title: card.map_or_else(String::new, |card| {
+                crate::ask::text::line(&title(card), NOTE_CHARS).text
+            }),
             choice: choice.to_owned(),
         });
     }
@@ -153,7 +159,7 @@ impl Deck {
         for (host, state) in &mut self.hosts {
             for entry in &state.snapshot.answers {
                 self.record.own.insert(entry.answer_id.clone());
-                if entry.received && self.record.delivered.insert(entry.ticket) {
+                if entry.received && self.record.delivered.insert(entry.ticket) && !entry.told {
                     self.record.tally.delivered += 1;
                     let sent = self.sent.get(&entry.ticket);
                     if let Some(repeat) = sent.and_then(|sent| sent.card.repeat.as_ref()) {
@@ -176,7 +182,9 @@ impl Deck {
                 entry,
             }));
         }
+        self.ended.clear();
         for ended in settled {
+            self.ended.insert(ended.entry.ticket, ended.entry.state);
             self.record.delivered.remove(&ended.entry.ticket);
             let sent = self.sent.remove(&ended.entry.ticket);
             self.end(&ended, sent.as_ref());

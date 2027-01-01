@@ -131,7 +131,8 @@ fn return_breaks_the_line_command_return_sends_and_the_field_grows(cx: &mut Test
     assert_eq!(host.read_with(cx, |host, _| host.submitted), 0);
     cx.simulate_keystrokes("cmd-enter");
     assert_eq!(host.read_with(cx, |host, _| host.submitted), 1);
-    // The software keyboard's Return arrives as text; not while composing.
+    // A line break that arrives as text, from dictation or the software
+    // keyboard, never sends. While composing it is the composition's end.
     edit(&field, cx, |field, window, cx| {
         field.replace_and_mark_text_in_range(None, "に", None, window, cx);
         field.replace_text_in_range(None, "\n", window, cx);
@@ -139,12 +140,14 @@ fn return_breaks_the_line_command_return_sends_and_the_field_grows(cx: &mut Test
     assert_eq!(host.read_with(cx, |host, _| host.submitted), 1);
     edit(&field, cx, |field, window, cx| {
         field.unmark_text(window, cx);
-        field.replace_text_in_range(None, "\n", window, cx);
+        for text in ["\n", "\r", "\r\n", "no, first\rthis"] {
+            field.replace_text_in_range(None, text, window, cx);
+        }
     });
-    assert_eq!(host.read_with(cx, |host, _| host.submitted), 2);
+    assert_eq!(host.read_with(cx, |host, _| host.submitted), 1);
     assert_eq!(
         field.read_with(cx, |f, _| f.text().to_owned()),
-        "one\ntwoに"
+        "one\ntwoに\n\n\nno, first\nthis"
     );
 }
 

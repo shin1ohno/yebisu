@@ -9,7 +9,7 @@ use crate::{
         deck::{Deck, press::Answer},
         journal::{Journal, Unfinished},
         ledger::{NotSent, State},
-        worker::{Link, Plan},
+        worker::{Ended, Link, Plan},
     },
 };
 use sheprd_core_client::CoreBackend;
@@ -19,8 +19,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A host's connection that ended is tried again after this long.
-const RETRY: Duration = Duration::from_secs(5);
+/// How long after one dial of a host the next may begin, by the number of
+/// dials that failed since one was read: the last one for as long as an
+/// answer to it has no end or the deck is open.
+const RETRY: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
 
 /// Dials a host's `default` core for the deck alone.
 pub(crate) type Dial = Arc<dyn Fn(&str) -> crate::Result<CoreBackend> + Send + Sync>;
@@ -39,10 +46,14 @@ struct Host {
     seen: u64,
     link: Option<(Source, Link)>,
     started: Option<Instant>,
+    /// Dials in a row that were not read.
+    failed: usize,
     /// Answers whose end is not known yet, from the last reading.
     unsettled: bool,
     /// Some of them are not written yet.
     writes: bool,
+    /// Some answer, a delivered one too, can still turn out otherwise.
+    followed: bool,
     loaded: bool,
     reading: bool,
 }
@@ -54,6 +65,8 @@ pub(super) enum Reach {
     Loading,
     /// Connected, but there is no `default` core to read.
     NoSession,
+    /// It could not be read; it is tried again.
+    Failed,
     Offline,
 }
 
@@ -89,7 +102,7 @@ fn default_dial() -> Option<Dial> {
     {
         Some(Arc::new(|host| {
             if !crate::core::probe_running_spaces(host)?.contains(HERDR2_SESSION) {
-                return Err(crate::Error::Ssh("no default session is running".into()));
+                return Err(crate::Error::NoDefaultSession);
             }
             crate::core::connect(host, HERDR2_SESSION)
         }))
@@ -101,10 +114,23 @@ fn default_dial() -> Option<Dial> {
 }
 
 impl Links {
+    /// The deck comes on the screen: a host is dialed again at once.
+    pub(super) fn hurry(&mut self) {
+        for host in self.hosts.values_mut() {
+            host.failed = 0;
+        }
+    }
+
     /// Every host is read anew at the next poll.
     #[cfg(test)]
     pub(super) fn forget_hosts(&mut self) {
         self.hosts.clear();
+    }
+
+    /// A connection to `host` is read for the deck.
+    #[cfg(test)]
+    pub(super) fn reads(&self, host: &str) -> bool {
+        self.hosts.get(host).is_some_and(|host| host.link.is_some())
     }
 
     pub(super) fn hosts(&self) -> Vec<String> {
@@ -128,7 +154,12 @@ impl Links {
             return;
         };
         let target = host.to_owned();
-        self.start(host, Source::Own, now, move || dial(&target));
+        // An ET session it starts is registered, so a changed setting of the
+        // host ends it as well. Where etserver closes both this one and the
+        // app's own, the host's cuts are counted twice.
+        let generation = crate::link::next_generation();
+        let connect = move || crate::et::registry::dialing(generation, || dial(&target));
+        self.start(host, Source::Own, now, connect);
     }
 
     /// Starts reading unless the same source is being read, or ended just
@@ -147,18 +178,21 @@ impl Links {
         let mine = |answer: &mut Unfinished| answer.drawn.host == name;
         let unfinished = self.unfinished.extract_if(.., mine).collect::<Vec<_>>();
         if !unfinished.is_empty() {
-            host.unsettled = true;
+            host.unsettled |= unfinished.iter().any(|answer| !answer.received);
+            host.followed = true;
             host.book.adopt(unfinished);
         }
         if let Some((held, link)) = &host.link
             && *held == source
         {
+            let wait = RETRY[host.failed.min(RETRY.len() - 1)];
             let recent = host
                 .started
-                .is_some_and(|at| now.saturating_duration_since(at) < RETRY);
+                .is_some_and(|at| now.saturating_duration_since(at) < wait);
             if !link.ended() || recent {
                 return;
             }
+            host.failed = if host.loaded { 0 } else { host.failed + 1 };
         }
         let plan = Plan::new(source == Source::Own);
         // A dial leaves a copy of its key on its thread (core/dial.rs). This
@@ -203,7 +237,9 @@ impl Links {
             .queue(answer_id, raw, drawn, reply)
             .ok_or(NotSent::Busy)?;
         host.unsettled = true;
+        host.followed = true;
         host.writes = true;
+        host.failed = 0;
         let taken = host
             .link
             .as_ref()
@@ -212,6 +248,13 @@ impl Links {
             host.book.refuse(ticket, NotSent::LinkLost);
         }
         Ok(ticket)
+    }
+
+    /// The deck itself lists the terminals of the `default` session of `host`.
+    pub(super) fn lists_default(&self, host: &str) -> bool {
+        self.hosts
+            .get(host)
+            .is_some_and(|host| host.loaded && matches!(host.link, Some((Source::Own, _))))
     }
 
     /// Whether an answer to `host` still waits to be written.
@@ -238,7 +281,10 @@ impl Links {
             Some(Host {
                 link: Some((_, link)),
                 ..
-            }) if link.ended() && connected => Reach::NoSession,
+            }) if link.ended() && connected => match link.why() {
+                Some(Ended::NoSession) => Reach::NoSession,
+                _ => Reach::Failed,
+            },
             Some(Host { link: Some(_), .. }) => Reach::Loading,
             _ if connected => Reach::Loading,
             _ => Reach::Offline,
@@ -254,6 +300,10 @@ impl Host {
             .answers
             .iter()
             .any(|entry| entry.state.on_the_way());
+        self.followed = snapshot.answers.iter().any(|entry| !entry.state.settled());
+        if self.loaded {
+            self.failed = 0;
+        }
         self.writes = snapshot
             .answers
             .iter()
@@ -309,7 +359,7 @@ impl Smoke {
         // settled: its next connection says what became of it.
         links
             .hosts
-            .retain(|name, host| wanted.contains(name) || host.unsettled || host.reading);
+            .retain(|name, host| wanted.contains(name) || host.followed || host.reading);
         let kept = links.hosts.keys().cloned().collect::<BTreeSet<_>>();
         self.shell
             .deck

@@ -33,6 +33,7 @@ pub(super) fn ignored(ignored: Ignored) -> Option<String> {
         Ignored::Incomplete => Some(text("answer-deck-incomplete")),
         Ignored::TextLeft => Some(text("answer-deck-text-left")),
         Ignored::TwoSteps => Some(text("answer-deck-two-steps")),
+        Ignored::NotShown => Some(text("answer-deck-not-shown")),
         Ignored::Stale | Ignored::TooSoon | Ignored::NotLive | Ignored::Nothing => None,
     }
 }
@@ -142,6 +143,7 @@ pub(super) fn flag(flag: &Flag) -> String {
         }
         Flag::Returned => text("answer-deck-flag-returned"),
         Flag::TakenBack => text("answer-deck-flag-taken-back"),
+        Flag::MaybeDecided => text("answer-deck-flag-maybe-decided"),
         Flag::NotSent(reason) => text(match reason {
             NotSent::OldLink => "answer-deck-flag-old-link",
             NotSent::LinkLost => "answer-deck-flag-link-lost",

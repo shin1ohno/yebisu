@@ -29,7 +29,7 @@ fn only_a_reported_blocked_is_a_notice() {
     let found = from_terminals("default", &terminals);
     assert_eq!(found.len(), 1);
     let notice = &found[0];
-    assert_eq!((notice.terminal.as_str(), notice.pid), ("t1", Some(7)));
+    assert_eq!((notice.place.address(), notice.pid), (Some("t1"), Some(7)));
     assert_eq!(notice.kind, Kind::Auth);
     assert_eq!(notice.message, "Sign<U+202E> in");
     assert_eq!(notice.title, "claude 2");

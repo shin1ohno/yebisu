@@ -28,7 +28,7 @@ use sheprd_core_client::{
 use std::{
     collections::BTreeSet,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
@@ -77,6 +77,39 @@ enum Order {
     TakeBack(u64),
 }
 
+/// The orders of one thread. When it ends, for whatever reason and before
+/// or after it was connected, those nobody obeyed are settled as not sent:
+/// an answer that only its thread knew of would keep its question off the
+/// deck for good.
+struct Orders {
+    queue: Receiver<Order>,
+    ended: Arc<AtomicBool>,
+    book: Book,
+}
+
+impl Drop for Orders {
+    fn drop(&mut self) {
+        // First, so that `Link::answer` refuses what comes after the drain.
+        self.ended.store(true, Ordering::Release);
+        while let Ok(order) = self.queue.try_recv() {
+            if let Order::Answer(ticket) = order {
+                self.book.refuse(ticket, NotSent::LinkLost);
+            }
+        }
+    }
+}
+
+/// Why a reading ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// It was connected, and then no longer.
+    Lost,
+    /// The host runs no session that could be read.
+    NoSession,
+    /// It could not be connected.
+    Failed,
+}
+
 /// The running thread. Dropping it stops it without waiting: the UI thread
 /// drops it. The thread then closes its reading in the book, which settles
 /// every answer it had not begun as not sent.
@@ -84,6 +117,7 @@ pub(crate) struct Link {
     queue: SyncSender<Order>,
     stop: Arc<AtomicBool>,
     ended: Arc<AtomicBool>,
+    why: Arc<OnceLock<Ended>>,
     open: Arc<AtomicBool>,
 }
 
@@ -107,15 +141,33 @@ impl Link {
         let stop = Arc::new(AtomicBool::new(false));
         let ended = Arc::new(AtomicBool::new(false));
         let open = Arc::new(AtomicBool::new(false));
-        let (stopping, finished, lively) = (stop.clone(), ended.clone(), open.clone());
+        let (stopping, lively) = (stop.clone(), open.clone());
+        let why = Arc::new(OnceLock::new());
+        let told = why.clone();
+        // Taken here, in the order the links were asked for and not in the
+        // order their dials end.
+        let link = LINKS.fetch_add(1, Ordering::Relaxed);
+        let orders = Orders {
+            queue: orders,
+            ended: ended.clone(),
+            book: book.clone(),
+        };
         std::thread::Builder::new()
             .name("yebisu-ask".into())
             .spawn(move || {
-                match connect() {
+                // Declared first, so dropped last: `ending` has run by then.
+                let orders = orders;
+                let connected = connect();
+                let ended = match &connected {
+                    Ok(_) => Ended::Lost,
+                    Err(crate::Error::NoDefaultSession) => Ended::NoSession,
+                    Err(_) => Ended::Failed,
+                };
+                match connected {
                     Ok(backend) => {
                         let boot = Boot {
                             core: backend.core().hello().core.id.clone(),
-                            link: LINKS.fetch_add(1, Ordering::Relaxed),
+                            link,
                         };
                         let mut worker = Worker {
                             backend,
@@ -123,7 +175,7 @@ impl Link {
                             book,
                             journal,
                             plan,
-                            orders,
+                            orders: &orders,
                             stop: stopping,
                             open: lively,
                             dirty: BTreeSet::new(),
@@ -134,13 +186,14 @@ impl Link {
                     }
                     Err(error) => tracing::warn!(%error, "answer deck connection"),
                 }
+                let _ = told.set(ended);
                 ending();
-                finished.store(true, Ordering::Release);
             })?;
         Ok(Self {
             queue,
             stop,
             ended,
+            why,
             open,
         })
     }
@@ -148,12 +201,19 @@ impl Link {
     /// Hands a queued answer over; false when the queue is full or the
     /// thread ended, and nothing will be written.
     pub(crate) fn answer(&self, ticket: u64) -> bool {
-        !self.ended() && self.queue.try_send(Order::Answer(ticket)).is_ok()
+        // Asked again afterwards: the thread may have drained its queue
+        // between the two. Then the ticket is refused twice, which is once.
+        !self.ended() && self.queue.try_send(Order::Answer(ticket)).is_ok() && !self.ended()
     }
 
     /// Asks for an unconfirmed answer back.
     pub(crate) fn take_back(&self, ticket: u64) -> bool {
         !self.ended() && self.queue.try_send(Order::TakeBack(ticket)).is_ok()
+    }
+
+    /// Why it ended, once it did.
+    pub(crate) fn why(&self) -> Option<Ended> {
+        self.why.get().copied().filter(|_| self.ended())
     }
 
     pub(crate) fn ended(&self) -> bool {
@@ -166,13 +226,13 @@ impl Link {
     }
 }
 
-struct Worker {
+struct Worker<'a> {
     backend: CoreBackend,
     boot: Boot,
     book: Book,
     journal: Journal,
     plan: Plan,
-    orders: Receiver<Order>,
+    orders: &'a Orders,
     stop: Arc<AtomicBool>,
     open: Arc<AtomicBool>,
     /// Documents to read again.
@@ -199,13 +259,20 @@ impl Drop for Closing {
     }
 }
 
-impl Worker {
+impl Worker<'_> {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire) || self.backend.core().is_lost()
     }
 
     fn run(&mut self) {
-        self.book.open(self.boot.clone());
+        // A dial that took so long that its link was given up, or another
+        // one reads in its place, touches nothing of it.
+        if self.stopped() || !self.book.open(self.boot.clone()) {
+            if self.plan.owned {
+                self.backend.core().disconnect();
+            }
+            return;
+        }
         let _closing = Closing {
             book: self.book.clone(),
             boot: self.boot.clone(),
@@ -254,7 +321,7 @@ impl Worker {
                 // Polled from now on; opened again at the next poll.
                 Some(Err(_)) => events = None,
                 None => {
-                    if let Ok(order) = self.orders.recv_timeout(wait) {
+                    if let Ok(order) = self.orders.queue.recv_timeout(wait) {
                         self.obey(order);
                     }
                 }
@@ -332,10 +399,11 @@ impl Worker {
             let batch = (0..PARALLEL)
                 .map_while(|_| self.dirty.pop_first())
                 .collect::<Vec<_>>();
+            let began = Instant::now();
             let read = read_side_by_side(self.backend.core(), &batch);
             for (name, doc) in batch.into_iter().zip(read) {
                 match doc {
-                    Ok(doc) => self.take(name, &doc),
+                    Ok(doc) => self.take(name, &doc, began),
                     // Read again at the next poll, or on the next event.
                     Err(error) => tracing::info!(%error, "answer deck read"),
                 }
@@ -343,11 +411,11 @@ impl Worker {
         }
     }
 
-    fn take(&mut self, name: Name, doc: &Doc) {
+    fn take(&mut self, name: Name, doc: &Doc, began: Instant) {
         match name {
             Name::Slot(number) => {
-                self.book
-                    .slot(&self.boot, number, parse::slot(&doc.value, doc.version));
+                let slot = parse::slot(&doc.value, doc.version);
+                self.book.slot(&self.boot, number, slot, began);
                 if self.unread.remove(&number) && self.unread.is_empty() {
                     self.book.loaded(&self.boot);
                 }
@@ -366,7 +434,7 @@ impl Worker {
 
     fn obey_all(&mut self) {
         while !self.stopped()
-            && let Ok(order) = self.orders.try_recv()
+            && let Ok(order) = self.orders.queue.try_recv()
         {
             self.obey(order);
         }
@@ -393,9 +461,10 @@ impl Worker {
 
     /// Reads slot `number` into the book.
     fn read(&mut self, number: u8) -> Result<super::model::Slot, CoreError> {
+        let began = Instant::now();
         let doc = self.backend.core().doc_get(&slot_name(number))?;
         let slot = parse::slot(&doc.value, doc.version);
-        self.book.slot(&self.boot, number, slot.clone());
+        self.book.slot(&self.boot, number, slot.clone(), began);
         Ok(slot)
     }
 
@@ -462,6 +531,10 @@ impl Worker {
             Err(_) => Set::Refused,
         };
         tracing::info!(slot = number, ?taken, "take back");
+        if taken == Set::Done {
+            // The question is on the deck before its answer is off it.
+            let _ = self.read(number);
+        }
         if taken != Set::Unknown {
             self.book.took_back(ticket, taken == Set::Done);
         }

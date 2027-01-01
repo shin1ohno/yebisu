@@ -44,6 +44,9 @@ pub(crate) struct Snapshot {
 #[derive(Default)]
 struct State {
     boot: Option<Boot>,
+    /// The newest connection that was opened: an older one that comes late
+    /// does not take its place.
+    newest: u64,
     loaded: bool,
     slots: BTreeMap<u8, Arc<Slot>>,
     recommendations: BTreeMap<u8, Arc<Recommendation>>,
@@ -79,14 +82,20 @@ impl Book {
     }
 
     /// A new connection reads from nothing: no card of the old one stays.
-    pub(super) fn open(&self, boot: Boot) {
+    /// False when a newer one reads already, and nothing changes.
+    pub(super) fn open(&self, boot: Boot) -> bool {
         let mut state = self.lock();
+        if boot.link < state.newest {
+            return false;
+        }
+        state.newest = boot.link;
         state.boot = Some(boot);
         state.loaded = false;
         state.slots.clear();
         state.recommendations.clear();
         state.blocked.clear();
         state.changes += 1;
+        true
     }
 
     /// The connection `boot` ended. A newer one is left as it is.
@@ -107,10 +116,12 @@ impl Book {
         self.with(boot, |state| !std::mem::replace(&mut state.loaded, true));
     }
 
-    /// Slot `number` as read on `boot`; `None` when it is free.
-    pub(super) fn slot(&self, boot: &Boot, number: u8, slot: Slot) {
+    /// Slot `number` as read on `boot`, in a reading that began at `began`.
+    pub(super) fn slot(&self, boot: &Boot, number: u8, slot: Slot, began: Instant) {
         self.with(boot, |state| {
-            state.ledger.observe(boot, number, &slot, Instant::now());
+            state
+                .ledger
+                .observe(boot, number, &slot, began, Instant::now());
             if slot.body == super::model::Body::Free {
                 state.recommendations.remove(&number);
                 state.slots.remove(&number);
@@ -177,7 +188,14 @@ impl Book {
     pub(crate) fn adopt(&self, unfinished: impl IntoIterator<Item = Unfinished>) {
         self.change(|ledger| {
             for answer in unfinished {
-                ledger.adopt(ticket(), answer.answer_id, answer.drawn, &answer.choice);
+                let received = answer.received;
+                ledger.adopt(
+                    ticket(),
+                    answer.answer_id,
+                    answer.drawn,
+                    &answer.choice,
+                    received,
+                );
             }
         });
     }

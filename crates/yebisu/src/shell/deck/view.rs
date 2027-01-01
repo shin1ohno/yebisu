@@ -6,13 +6,12 @@ use super::{tap::Tap, words};
 use crate::{
     app::Smoke,
     ask::{
-        deck::{Content, Item, Standing},
+        deck::{Item, Standing},
         now_ms,
     },
     layout::ControlsClearance,
     qa_ax::ids,
     shell::{
-        footer::keys::KeyOwner,
         style::{color, metric, radius, text, weight},
         text_size::TextPoints as _,
     },
@@ -24,6 +23,8 @@ use gpui::{
 
 const HEADER: f32 = 52.;
 const FOOTER: f32 = 44.;
+/// Two lines of a note.
+const NOTE: f32 = 52.;
 /// The header says when a question goes back to its terminal this long
 /// before.
 const HOLD_SOON_MS: u64 = 5 * 60_000;
@@ -76,17 +77,11 @@ impl Smoke {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.shell.deck.visit.as_ref()?;
-        self.sync_deck_field(window, cx);
-        // A sheet that was above the deck gave the keys to the terminal.
-        if self.key_owner() == KeyOwner::AnswerDeck {
-            let typing = self.shell.deck.deck.draft().typing.is_some();
-            let visit = self.shell.deck.visit.as_ref()?;
-            let field = visit.field.read(cx).focus_handle();
-            let has = visit.focus.is_focused(window) || (typing && field.is_focused(window));
-            if !has {
-                visit.focus.clone().focus(window, cx);
-            }
+        if self.deck_may_leave() {
+            cx.defer_in(window, |this, window, cx| this.leave_deck(window, cx));
         }
+        // A sheet that was above the deck gave the keys to the terminal.
+        self.sync_deck_field(window, cx);
         let item = self.shell.deck.deck.current().cloned();
         self.sync_deck_rows(item.as_ref());
         let visit = self.shell.deck.visit.as_ref()?;
@@ -103,8 +98,9 @@ impl Smoke {
         };
         let clearance = self.platform_window_controls(window).clearance();
         let body = match &item {
+            _ if self.deck_is_leaving() => self.deck_opening(),
             Some(item) => self.deck_card(item, frame, cx),
-            None => self.deck_end(frame, cx),
+            None => self.deck_end(cx),
         };
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         self.report_answer_deck(class);
@@ -119,8 +115,7 @@ impl Smoke {
             .flex()
             .flex_col()
             .child(self.forget_deck_down(cx))
-            .child(self.deck_header(item.as_ref(), clearance, cx))
-            .children(self.deck_notes(cx))
+            .child(self.deck_header(item.as_ref(), class, clearance, cx))
             .child(body)
             .child(self.deck_footer(cx));
         Some(
@@ -135,6 +130,7 @@ impl Smoke {
                 .bg(rgb(color::BACKGROUND))
                 .text_color(rgb(color::TEXT))
                 .track_focus(&focus)
+                .capture_key_down(cx.listener(Self::note_deck_key))
                 .on_key_down(cx.listener(Self::deck_key))
                 .on_key_up(cx.listener(Self::deck_key_up))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -147,6 +143,7 @@ impl Smoke {
     fn deck_header(
         &self,
         item: Option<&Item>,
+        class: Class,
         clearance: ControlsClearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -200,7 +197,12 @@ impl Smoke {
                     .min_w_0()
                     .truncate()
                     .text_color(rgb(color::MUTED))
-                    .children(item.map(|item| self.deck_who(item))),
+                    // There is no room for it in a narrow window: it stands
+                    // above the question there.
+                    .children(
+                        item.filter(|_| class != Class::Narrow)
+                            .map(|item| self.deck_who(item)),
+                    ),
             )
             .children(
                 item.and_then(hold_left)
@@ -226,6 +228,19 @@ impl Smoke {
             .into_any_element()
     }
 
+    /// The same for a narrow window: the host first, for the line may be cut
+    /// and the same folder can wait on two hosts.
+    pub(super) fn deck_where(&self, item: &Item) -> String {
+        let host = self.setup.host_name(item.host()).display().to_owned();
+        let card = item.card();
+        let project = card.map_or("", |card| card.project_name()).to_owned();
+        let agent = card.map_or_else(String::new, |card| card.agent.clone());
+        let age = words::age(now_ms().saturating_sub(item.since_ms));
+        let parts = [host, project, agent, age].into_iter();
+        let parts = parts.filter(|part| !part.trim().is_empty());
+        parts.collect::<Vec<_>>().join(" · ")
+    }
+
     /// Project, host, agent and since when, always in sight.
     fn deck_who(&self, item: &Item) -> String {
         let host = self.setup.host_name(item.host()).display().to_owned();
@@ -237,8 +252,8 @@ impl Smoke {
             line.push(card.session_name.clone());
         } else {
             line.push(host);
-            if let Content::Notice(blocked) = &item.content {
-                line.push(format!("{} {}", blocked.session, blocked.terminal));
+            if let Some((session, terminal)) = item.terminal() {
+                line.push(format!("{session} {terminal}"));
             }
         }
         line.push(words::age(now_ms().saturating_sub(item.since_ms)));
@@ -246,22 +261,24 @@ impl Smoke {
         line.join(" · ")
     }
 
-    /// Answers that had no effect, until the owner has read them.
-    fn deck_notes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The oldest answer that had no effect, until the owner has read it. It
+    /// stands with the evidence, so the buttons never move for it, and it is
+    /// of one height whatever it says.
+    pub(super) fn deck_note(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notes = self.shell.deck.deck.record().notes();
-        if notes.is_empty() {
-            return None;
-        }
+        let note = notes.first()?;
+        let more = notes.len() - 1;
         Some(
             div()
                 .id("answer-deck-notes")
                 .debug_selector(|| "answer-deck-notes".into())
                 .flex_none()
+                .h(px(NOTE))
+                .w_full()
                 .flex()
                 .items_center()
                 .gap(px(metric::GAP))
                 .px(px(metric::SIDE))
-                .py(px(metric::TIGHT_GAP))
                 .bg(rgb(color::RAISED))
                 .border_b_1()
                 .border_color(rgb(color::YELLOW))
@@ -269,27 +286,32 @@ impl Smoke {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .children(notes.iter().rev().take(3).map(words::note)),
+                        .line_clamp(2)
+                        .child(words::note(note)),
                 )
+                .children((more > 0).then(|| {
+                    div()
+                        .id("answer-deck-notes-more")
+                        .debug_selector(|| "answer-deck-notes-more".into())
+                        .flex_none()
+                        .text_color(rgb(color::MUTED))
+                        .child(words::count("answer-deck-notes-more", more))
+                }))
                 .child(
                     button(
                         "answer-deck-notes-clear",
                         words::text("answer-deck-notes-clear"),
                         Look::Plain,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.shell.deck.deck.record_mut().clear_notes();
-                        cx.notify();
-                    })),
+                    .child(self.deck_tap(Tap::NoteRead(note.clone()), cx))
+                    .children(crate::qa_ax::mark(ids::DECK_NOTE, "OK")),
                 )
                 .into_any_element(),
         )
     }
 
     fn deck_card(&mut self, item: &Item, frame: Frame, cx: &mut Context<Self>) -> AnyElement {
-        let evidence = self.deck_evidence(item, cx);
+        let evidence = self.deck_evidence(item, frame.class, cx);
         let decision = self.deck_decision(item, frame, cx);
         div()
             .id("answer-deck-card")
@@ -319,6 +341,7 @@ impl Smoke {
             )
         });
         let problems = deck.record().tally.problems;
+        let gaps = self.deck_gaps().len();
         let keys = self.hardware_keyboard_attached()
             && deck
                 .front()
@@ -361,6 +384,17 @@ impl Smoke {
                     .text_color(rgb(color::MUTED))
                     .child(words::counts(sending, problems)),
             )
+            .when(gaps > 0, |footer| {
+                footer.child(
+                    button(
+                        "answer-deck-gaps",
+                        words::count("answer-deck-gaps", gaps),
+                        Look::Warn,
+                    )
+                    .child(self.deck_tap(Tap::Gaps, cx))
+                    .children(crate::qa_ax::mark(ids::DECK_GAPS, "Not seen")),
+                )
+            })
             .when(keys, |footer| {
                 footer.child(
                     div()
@@ -393,6 +427,8 @@ pub(super) enum Look {
     Main,
     /// The second of two steps.
     Confirm,
+    /// Text alone that says what is missing.
+    Warn,
 }
 
 pub(super) fn button(id: &'static str, label: String, look: Look) -> Stateful<Div> {
@@ -411,6 +447,7 @@ pub(super) fn button_as(
         Look::Quiet => (Some(color::RAISED), color::TEXT, Some(color::SEPARATOR)),
         Look::Main => (Some(color::ACCENT), color::BACKGROUND, None),
         Look::Confirm => (Some(color::YELLOW), color::BACKGROUND, None),
+        Look::Warn => (None, color::YELLOW, None),
     };
     div()
         .id(id)
@@ -429,7 +466,7 @@ pub(super) fn button_as(
         .when_some(edge, |button, edge| {
             button.border_1().border_color(rgb(edge))
         })
-        .child(label)
+        .child(div().min_w_0().line_clamp(2).text_ellipsis().child(label))
 }
 
 #[cfg(test)]

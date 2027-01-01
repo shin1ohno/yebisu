@@ -1,4 +1,5 @@
 //! Herdr 2 workspace. Each connection owns an immutable mailbox and bounded FIFO.
+pub(crate) mod agents;
 mod attach;
 #[cfg(test)]
 mod attach_tests;
@@ -371,6 +372,7 @@ impl SessionLists {
 #[derive(Clone, Default)]
 pub(crate) struct Discovery {
     rows: Option<Vec<SessionInfo>>,
+    agents: Option<Arc<agents::HostAgents>>,
     failed: bool,
     /// Spaces the poll found vacant, to stop once they stay so (`vacate.rs`).
     vacancies: vacate::Vacancies,

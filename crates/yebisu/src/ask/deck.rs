@@ -13,6 +13,7 @@ mod items;
 mod news;
 mod order;
 pub(crate) mod press;
+mod words;
 
 pub(crate) use draft::{Draft, Target};
 pub(crate) use items::{Content, Flag, Item, Key, Part, title};
@@ -20,10 +21,11 @@ pub(crate) use news::{Elsewhere, Ending, News, Note, Tally};
 
 use super::{
     book::Snapshot,
-    ledger::{Drawn, NotSent},
+    ledger::{Drawn, NotSent, State},
     model::{Card, Settled},
     notice::Blocked,
 };
+use crate::core::agents::HostAgents;
 use items::{NO_TIME, differences, question};
 use order::Order;
 use press::Answer;
@@ -47,6 +49,8 @@ pub(crate) enum Void {
     Elsewhere,
     /// It no longer waits.
     Gone,
+    /// The unconfirmed answer the card was about is this now.
+    Answer(State),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +61,14 @@ pub(crate) enum Standing {
     Void(Void),
 }
 
+/// How a card with the command of the one before differs from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Same {
+    Everything,
+    OtherFolder,
+    OtherHost,
+}
+
 /// The card on the screen.
 #[derive(Clone, Debug)]
 pub(crate) struct Front {
@@ -64,8 +76,17 @@ pub(crate) struct Front {
     pub(crate) standing: Standing,
     /// When it was first painted as it is now.
     since: Option<Instant>,
-    /// Return stays dead until then.
-    quiet: Option<Instant>,
+    /// A recommendation came while the card was on the screen.
+    quiet: Option<press::Quiet>,
+    /// The suggestion's own words were painted in full, as they are sent.
+    words_shown: bool,
+}
+
+impl Front {
+    /// The suggestion's own words stand on the screen as they are sent.
+    pub(crate) fn words_shown(&self) -> bool {
+        self.words_shown
+    }
 }
 
 /// Which edges of a row were on the screen: a row taller than the pane is
@@ -104,6 +125,11 @@ struct Host {
     snapshot: Snapshot,
     /// The waiting terminals of the sessions the app shows.
     blocked: Vec<Blocked>,
+    /// The sessions they were read from: only there does a missing one mean
+    /// anything.
+    sessions: BTreeSet<String>,
+    /// What its last discovery said about its agents.
+    agents: Option<Arc<HostAgents>>,
 }
 
 impl Host {
@@ -119,6 +145,18 @@ impl Host {
             .values()
             .filter_map(|slot| slot.card())
             .find(|card| card.id == id)
+    }
+
+    /// An open question of the agent's session `id`.
+    fn has_card_of(&self, id: &str) -> bool {
+        let mut cards = self.snapshot.slots.values().filter_map(|slot| slot.card());
+        !id.is_empty() && cards.any(|card| card.agent_session == id)
+    }
+
+    /// Exactly one open Codex card is about this terminal.
+    fn is_one_codex_card(&self, blocked: &Blocked) -> bool {
+        let cards = self.snapshot.slots.values().filter_map(|slot| slot.card());
+        cards.filter(|card| blocked.is_codex(card)).count() == 1
     }
 
     fn settled(&self, id: &str) -> Option<&Settled> {
@@ -160,8 +198,19 @@ pub(crate) struct Deck {
     /// elsewhere, and for the terminals they wait in.
     known: BTreeMap<(String, String), Arc<Card>>,
     dismissed: BTreeSet<Key>,
+    /// The owner's words that were not sent, or were sent and not taken, by
+    /// question: they outlive a change of its text.
+    words: BTreeMap<(String, String), BTreeMap<Target, String>>,
+    /// The owner's ticks on cards that are not on the screen.
+    drafts: BTreeMap<Key, Draft>,
+    /// Answers that ended in the last reading.
+    ended: BTreeMap<u64, State>,
+    /// The command, host and folder of the card answered last.
+    last: Option<(String, String, String)>,
     /// When a terminal was first seen waiting without a card.
     waiting: BTreeMap<Key, (Instant, u64)>,
+    /// What the terminal of each open card reported.
+    terminals: BTreeMap<Key, items::Terminal>,
     /// When a card whose document names no time was first seen.
     seen: BTreeMap<Key, u64>,
     record: news::Record,
@@ -180,8 +229,26 @@ impl Deck {
     }
 
     /// The waiting terminals the app's own sessions of `host` list.
-    pub(crate) fn blocked(&mut self, host: &str, blocked: Vec<Blocked>) {
-        self.hosts.entry(host.to_owned()).or_default().blocked = blocked;
+    /// `sessions` are those they were read from.
+    pub(crate) fn blocked(
+        &mut self,
+        host: &str,
+        blocked: Vec<Blocked>,
+        sessions: BTreeSet<String>,
+    ) {
+        let state = self.hosts.entry(host.to_owned()).or_default();
+        state.blocked = blocked;
+        state.sessions = sessions;
+    }
+
+    /// What the last discovery of `host` said about its agents.
+    pub(crate) fn agents(&mut self, host: &str, agents: Option<Arc<HostAgents>>) {
+        self.hosts.entry(host.to_owned()).or_default().agents = agents;
+    }
+
+    /// The hosts that were read or said something.
+    pub(crate) fn hosts(&self) -> Vec<String> {
+        self.hosts.keys().cloned().collect()
     }
 
     /// Forgets hosts that are neither connected nor waited on.
@@ -195,6 +262,7 @@ impl Deck {
         self.open = true;
         self.begun = false;
         self.record.tally = Tally::default();
+        self.last = None;
         let items = self.items.values().collect::<Vec<_>>();
         self.order.arrange(&items);
         let left = self.front.take().map(|front| front.item.key);
@@ -209,7 +277,6 @@ impl Deck {
     pub(crate) fn close(&mut self, now: Instant) -> Vec<Answer> {
         self.leave(now);
         self.open = false;
-        self.draft = Draft::default();
         self.release_held()
     }
 
@@ -308,6 +375,7 @@ impl Deck {
             self.undelivered(host, state, &mut items);
         }
         self.notices(now, now_ms, &mut items);
+        self.watch_terminals(now, &items);
         self.check_held(&items);
         items.retain(|item| {
             !self.dismissed.contains(&item.key) && self.held.iter().all(|h| h.key != item.key)
@@ -385,7 +453,7 @@ impl Deck {
         let Some(item) = self.items.get(&key) else {
             let host = self.hosts.get(key.host());
             let standing = if host.is_some_and(Host::read) {
-                Standing::Void(void(&key, host))
+                Standing::Void(void(&key, host, &self.ended))
             } else {
                 Standing::Checking
             };
@@ -414,7 +482,20 @@ impl Deck {
             self.armed = None;
         }
         if front.item.recommendation() != item.recommendation() {
-            front.quiet = Some(now + QUIET);
+            // A second one inside that time hides what was there first no
+            // less than the first one did.
+            let first = front.quiet.take().filter(|quiet| now < quiet.until);
+            let before = first.unwrap_or_else(|| press::Quiet {
+                until: now,
+                made: front.item.recommendation().cloned(),
+                draft: self.draft.clone(),
+                words_shown: front.words_shown,
+            });
+            front.quiet = Some(press::Quiet {
+                until: now + QUIET,
+                ..before
+            });
+            front.words_shown = false;
             self.armed = None;
         }
         if front.item != *item {
@@ -492,6 +573,8 @@ impl Deck {
         let Some(held) = self.held.pop() else {
             return false;
         };
+        self.keep_draft();
+        self.last = None;
         self.record.tally.answered = self.record.tally.answered.saturating_sub(1);
         let Answer {
             card,
@@ -545,6 +628,18 @@ impl Deck {
                 || held.iter().any(|held| held.key == *key)
                 || hosts.get(key.host()).is_some_and(|host| !host.read())
         };
+        // What the owner wrote or ticked stays until the answer is taken.
+        let sent = |id: &str| self.sent.values().any(|sent| sent.card.id == id);
+        self.words.retain(|(host, id), words| {
+            let held = held.iter().any(|held| held.answer.drawn.id == *id);
+            let host = hosts.get(host);
+            let waits = host.is_some_and(|host| !host.read() || host.open(id).is_some());
+            !words.is_empty() && (held || waits || sent(id))
+        });
+        self.drafts.retain(|key, _| match key {
+            Key::Question { id, .. } => kept(key) || sent(id),
+            _ => false,
+        });
         self.flags.retain(|key, _| kept(key));
         self.viewed.retain(|key, _| kept(key));
         self.seen.retain(|key, _| kept(key));
@@ -588,12 +683,14 @@ impl Deck {
 
     fn show(&mut self, key: Option<Key>) {
         self.armed = None;
-        self.draft = Draft::default();
+        let kept = key.as_ref().and_then(|key| self.drafts.remove(key));
+        self.draft = kept.unwrap_or_default();
         self.front = key.and_then(|key| self.items.get(&key)).map(|item| Front {
             item: item.clone(),
             standing: Standing::Live,
             since: None,
             quiet: None,
+            words_shown: false,
         });
         if let Some(front) = &self.front {
             self.begun = true;
@@ -601,8 +698,38 @@ impl Deck {
         }
     }
 
+    /// The owner's ticks stay with the card that leaves the screen.
+    fn keep_draft(&mut self) {
+        let draft = std::mem::take(&mut self.draft);
+        if let Some(front) = &self.front
+            && draft.is_touched()
+        {
+            let kept = Draft::of(draft.answers());
+            self.drafts.insert(front.item.key.clone(), kept);
+        }
+    }
+
+    /// The suggestion's own words were painted; `full` when all of them
+    /// were. True when that changes what a press does.
+    pub(crate) fn words_painted(&mut self, full: bool) -> bool {
+        self.front
+            .as_mut()
+            .is_some_and(|front| std::mem::replace(&mut front.words_shown, full) != full)
+    }
+
+    /// The buttons stand elsewhere than in the last frame: they have a first
+    /// moment again.
+    pub(crate) fn moved(&mut self, now: Instant) {
+        if let Some(front) = &mut self.front
+            && front.since.is_some()
+        {
+            front.since = Some(now);
+        }
+    }
+
     /// Adds the time the card was on the screen to what it had before.
     fn leave(&mut self, now: Instant) {
+        self.keep_draft();
         self.armed = None;
         if let Some(front) = &mut self.front
             && let Some(since) = front.since.take()
@@ -642,7 +769,8 @@ impl Deck {
         let Some(key) = self.front.as_ref().map(|front| front.item.key.clone()) else {
             return;
         };
-        if matches!(key, Key::Question { .. }) {
+        // Nobody has seen it yet: a double tap does not put it away.
+        if matches!(key, Key::Question { .. }) || self.too_soon(now) {
             return;
         }
         self.dismissed.insert(key.clone());
@@ -656,6 +784,12 @@ impl Deck {
     fn hold(&mut self, answer: Answer, now: Instant) {
         let key = question(&answer.drawn.host, &answer.card);
         self.record.tally.answered += 1;
+        let card = &answer.card;
+        self.last = Some((
+            card.question.command.clone(),
+            answer.drawn.host.clone(),
+            card.cwd.clone(),
+        ));
         self.leave(now);
         self.items.remove(&key);
         self.held.push(Held {
@@ -727,19 +861,22 @@ impl Deck {
         before.unwrap_or_default() + since.unwrap_or_default()
     }
 
-    /// The command of the card before this one, byte for byte.
-    pub(crate) fn same_command_as_before(&self) -> bool {
-        let Some(item) = self.current() else {
-            return false;
-        };
-        let command = |card: &Arc<Card>| card.question.command.clone();
-        let mine = item.card().map(command).filter(|text| !text.is_empty());
-        mine.is_some()
-            && self
-                .held
-                .last()
-                .map(|held| held.answer.card.question.command.clone())
-                == mine
+    /// What the card answered last shares with this one, when both ask for
+    /// the same command, byte for byte.
+    pub(crate) fn same_command_as_before(&self) -> Option<Same> {
+        let item = self.current()?;
+        let card = item.card()?;
+        let (command, host, folder) = self.last.as_ref()?;
+        let same = !command.is_empty() && *command == card.question.command;
+        same.then(|| {
+            if item.host() != host {
+                Same::OtherHost
+            } else if card.cwd != *folder {
+                Same::OtherFolder
+            } else {
+                Same::Everything
+            }
+        })
     }
 
     /// How often this kind of question came tonight: those answered in the
@@ -770,9 +907,19 @@ impl Deck {
 }
 
 /// Why the card `key` is no longer there.
-fn void(key: &Key, host: Option<&Host>) -> Void {
-    let Key::Question { id, .. } = key else {
-        return Void::Gone;
+fn void(key: &Key, host: Option<&Host>, ended: &BTreeMap<u64, State>) -> Void {
+    let id = match key {
+        Key::Question { id, .. } => id,
+        Key::Undelivered { ticket, .. } => {
+            let mut entries = host.into_iter().flat_map(|host| &host.snapshot.answers);
+            let state = entries.find(|entry| entry.ticket == *ticket);
+            let state = state.map(|entry| entry.state);
+            return match state.or_else(|| ended.get(ticket).copied()) {
+                Some(state) => Void::Answer(state),
+                None => Void::Gone,
+            };
+        }
+        Key::Unreadable { .. } | Key::Notice { .. } => return Void::Gone,
     };
     match host {
         Some(host) if host.open(id).is_some() => Void::Changed,

@@ -5,7 +5,7 @@
 use super::{
     digest,
     flags::{Flag, Found, Place},
-    model::{Choice, Look, Question, QuestionKind, Repeat, Sign, TerminalOnly},
+    model::{Change, Choice, Look, Question, QuestionKind, Repeat, Sign, TerminalOnly},
     segments::Segment,
 };
 use std::{ops::Range, sync::Arc};
@@ -39,6 +39,7 @@ pub(crate) enum Heading {
     Files(usize),
     File {
         path: Arc<str>,
+        change: Change,
         added: usize,
         removed: usize,
         note: Arc<str>,
@@ -61,6 +62,19 @@ pub(crate) enum Heading {
     TerminalOnly,
 }
 
+/// What the card says about what it cannot know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Said {
+    /// The dialog was not read: it may hold a warning.
+    MayWarn,
+    /// The request does not say whether the command leaves the sandbox.
+    MayLeaveSandbox,
+    /// The terminal may offer more choices.
+    MayOffer,
+    /// Closing the terminal does not stop this agent.
+    GoesOn,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Line {
     pub(crate) tone: Tone,
@@ -76,6 +90,7 @@ pub(crate) enum Row {
     Heading(Heading),
     Line(Line),
     Blank(usize),
+    Said(Said),
 }
 
 /// A row that something points at.
@@ -143,16 +158,59 @@ impl Evidence {
         }
     }
 
+    /// What Yes also allows and the input fields nobody explains belong to
+    /// what an approval is about: they stand right behind it and count as
+    /// unseen like the rest of it.
+    fn beside(&mut self, question: &Question, said: &[Said]) {
+        if self.judged.is_empty() {
+            self.judged.start = self.rows.len();
+        }
+        if !question.grants.is_empty() {
+            self.heading(Heading::Grants);
+            for grant in &question.grants {
+                self.text(grant, Tone::Code);
+            }
+        }
+        for (name, text) in &question.extra {
+            self.heading(Heading::Extra(name.as_str().into()));
+            self.text(text, Tone::Code);
+        }
+        self.judged.end = self.rows.len();
+        let near = |said: &&Said| matches!(said, Said::MayWarn | Said::MayLeaveSandbox);
+        let near = said.iter().filter(near);
+        self.rows.extend(near.map(|said| Row::Said(*said)));
+    }
+
     /// Lines the owner has not had on the screen, of those an approval is
-    /// about.
+    /// about. A file without lines is its heading.
     pub(crate) fn unseen(&self, painted: &[bool]) -> usize {
         self.judged
             .clone()
             .filter(|row| {
-                matches!(self.rows.get(*row), Some(Row::Line(_) | Row::Blank(_)))
-                    && !painted.get(*row).copied().unwrap_or(false)
+                let counts = match self.rows.get(*row) {
+                    Some(Row::Line(_) | Row::Blank(_)) => true,
+                    Some(Row::Heading(Heading::File { added, removed, .. })) => {
+                        added + removed == 0
+                    }
+                    _ => false,
+                };
+                counts && !painted.get(*row).copied().unwrap_or(false)
             })
             .count()
+    }
+
+    /// The last lines of what an approval is about: they stay in sight when
+    /// it is longer than the pane.
+    pub(crate) fn tail(&self) -> Vec<Arc<str>> {
+        const TAIL: usize = 2;
+        let rows = self.rows.get(self.judged.clone()).unwrap_or_default();
+        let lines = rows.iter().rev().filter_map(|row| match row {
+            Row::Line(line) => Some(line.text.clone()),
+            _ => None,
+        });
+        let mut tail = lines.take(TAIL).collect::<Vec<_>>();
+        tail.reverse();
+        tail
     }
 
     /// The row a recommendation points at, if that line is on this card.
@@ -171,7 +229,7 @@ impl Evidence {
                 false
             }
             Row::Line(line) => here && line.number == Some(look.line) && line.tone != Tone::Remove,
-            Row::Blank(_) => false,
+            Row::Blank(_) | Row::Said(_) => false,
         })
     }
 }
@@ -182,6 +240,7 @@ pub(crate) fn build(
     terminal_only: &[TerminalOnly],
     segments: &[Segment],
     flags: &[Found],
+    said: &[Said],
 ) -> Evidence {
     let mut out = Evidence::default();
     let mark = |out: &mut Evidence, row: usize, place: Place| {
@@ -217,7 +276,9 @@ pub(crate) fn build(
             out.line(&text, Tone::Code, number);
         }
         out.judged = start..out.rows.len();
+        out.beside(question, said);
     }
+    let command = !out.judged.is_empty();
     if !question.agent_note.trim().is_empty() {
         out.heading(Heading::AgentNote);
         out.text(&question.agent_note, Tone::Prose);
@@ -233,11 +294,8 @@ pub(crate) fn build(
             out.judged = start..out.rows.len();
         }
     }
-    if !question.grants.is_empty() {
-        out.heading(Heading::Grants);
-        for grant in &question.grants {
-            out.text(grant, Tone::Code);
-        }
+    if !command && (!out.judged.is_empty() || question.asks.is_empty()) {
+        out.beside(question, said);
     }
     for choice in choices {
         let long = choice.label.chars().count() > BUTTON_CHARS;
@@ -266,9 +324,10 @@ pub(crate) fn build(
             }
         }
     }
-    for (name, text) in &question.extra {
-        out.heading(Heading::Extra(name.as_str().into()));
-        out.text(text, Tone::Code);
+    if out.judged.is_empty() && !question.asks.is_empty() {
+        // Nothing here is approved: the options are all there is to judge.
+        out.beside(question, said);
+        out.judged = 0..0;
     }
     if !question.terminal_text.trim().is_empty() {
         out.heading(Heading::TerminalText);
@@ -285,6 +344,10 @@ pub(crate) fn build(
             out.text(&format!("{number}{}", label.label), Tone::Prose);
         }
     }
+    let last = said
+        .iter()
+        .filter(|said| matches!(said, Said::MayOffer | Said::GoesOn));
+    out.rows.extend(last.map(|said| Row::Said(*said)));
     out
 }
 
@@ -302,7 +365,14 @@ fn files(out: &mut Evidence, question: &Question, mark: &impl Fn(&mut Evidence, 
         for index in &order {
             let file = &question.files[*index];
             let (added, removed) = (file.count(Sign::Added), file.count(Sign::Removed));
-            out.text(&format!("{}  +{added} −{removed}", file.path), Tone::Code);
+            let change = match file.change {
+                Change::Add => 'A',
+                Change::Edit => 'M',
+                Change::Delete => 'D',
+                Change::Move => 'R',
+            };
+            let line = format!("{change} {}  +{added} −{removed}", file.path);
+            out.text(&line, Tone::Code);
         }
     }
     let start = out.rows.len();
@@ -312,6 +382,7 @@ fn files(out: &mut Evidence, question: &Question, mark: &impl Fn(&mut Evidence, 
         mark(out, row, Place::File(index));
         out.heading(Heading::File {
             path: file.path.as_str().into(),
+            change: file.change,
             added: file.count(Sign::Added),
             removed: file.count(Sign::Removed),
             note: file.note.as_str().into(),
@@ -399,37 +470,51 @@ pub(crate) fn terminal_says(question: &Question) -> Vec<String> {
         let line = line.trim_start_matches(|ch: char| ch.is_whitespace() || "❯›>│".contains(ch));
         words.iter().any(|word| line.starts_with(word))
     };
-    // Older dialogs do not number their choices: they follow the question.
-    let end = lines
-        .iter()
-        .position(|line| starts(line, &["1. ", "1) "]))
-        .or_else(|| {
-            let asks = |line: &&str| starts(line, &ASKS);
-            lines.iter().rposition(asks)
-        })
-        .unwrap_or(lines.len());
+    // The last question, and the first number after it: a command can hold a
+    // numbered list. Older dialogs do not number their choices.
+    let numbered = |line: &&str| starts(line, &["1. ", "1) "]);
+    let end = match lines.iter().rposition(|line| starts(line, &ASKS)) {
+        Some(ask) => {
+            let number = lines[ask..].iter().position(numbered);
+            ask + number.unwrap_or(0)
+        }
+        None => lines.iter().rposition(numbered).unwrap_or(lines.len()),
+    };
+    // Each line of the dialog uses up a piece of one part of the call, once.
+    // So words the agent repeats in its own description or in a comment do
+    // not stand for the line the terminal adds.
     let command = squeeze(&question.command);
-    let mut call = format!("{command}\n{}", squeeze(&question.agent_note));
+    let mut parts = vec![command.clone(), squeeze(&question.agent_note)];
     for (name, text) in &question.extra {
-        call.push_str(&format!("\n{}:{}", squeeze(name), squeeze(text)));
+        parts.push(format!("{}:{}", squeeze(name), squeeze(text)));
     }
-    let part_of = |line: &str, whole: &str| {
+    let own_lines = question.command.lines().map(squeeze).collect::<Vec<_>>();
+    let mut of_the_command = false;
+    let mut last = None;
+    for (at, line) in lines[..end].iter().enumerate() {
         let line = squeeze(line);
-        let long = |text: &str| text.chars().count() > 2;
-        // An empty line of a long command is in every dialog.
-        !line.is_empty()
-            && (line == command
-                || (long(&command) && line.contains(&command))
-                || (long(&line) && whole.contains(&line))
-                || question.command.lines().any(|own| squeeze(own) == line))
-    };
-    let before = &lines[..end];
-    let last = if before.iter().any(|line| part_of(line, &command)) {
-        before.iter().rposition(|line| part_of(line, &call))
-    } else {
-        None
-    };
-    lines[last.map_or(0, |last| last + 1)..end]
+        let long = line.chars().count() > 2;
+        if line.is_empty() {
+            continue;
+        }
+        let used = parts.iter_mut().enumerate().find_map(|(part, left)| {
+            let whole = part == 0 && !command.is_empty() && *left == command;
+            if (long && left.contains(&line)) || *left == line {
+                *left = left.replacen(&line, "", 1);
+            } else if whole && command.chars().count() > 2 && line.contains(&command) {
+                left.clear();
+            } else if part != 0 || !own_lines.contains(&line) {
+                return None;
+            }
+            Some(part)
+        });
+        if let Some(part) = used {
+            of_the_command |= part == 0;
+            last = Some(at);
+        }
+    }
+    let after = last.filter(|_| of_the_command).map_or(0, |last| last + 1);
+    lines[after..end]
         .iter()
         .map(|line| line.trim_matches(|ch: char| ch.is_whitespace() || ch == '│'))
         .filter(|line| line.chars().any(char::is_alphanumeric))

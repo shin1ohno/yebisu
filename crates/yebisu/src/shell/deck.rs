@@ -13,31 +13,34 @@
 //! app shows another space of a connected host, a connection to `default` is
 //! made when the deck opens and ended after it closes, once no answer is on
 //! its way. A host the app is not connected to is named, never dialed.
+mod coverage;
 mod decision;
 mod end;
 pub(crate) mod entry;
 mod evidence;
 mod field;
 mod keys;
+mod leave;
 mod links;
 #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
 pub(crate) mod qa;
+mod suggestion;
 mod tap;
 mod view;
+mod watch;
 mod words;
 
 use crate::{
     app::Smoke,
     ask::{
         deck::{
-            Content, Deck, Key, Standing,
+            Deck, Key, Standing, Target,
             press::{Answer, Down, Ignored, Press, Pressed},
         },
         journal::{self, Journal},
-        model::RELEASE,
         notice, now_ms,
     },
-    shell::herdr2_frame::HERDR2_SESSION,
+    shell::{footer::keys::KeyOwner, herdr2_frame::HERDR2_SESSION},
 };
 use field::{AnswerField, FieldEvent};
 use gpui::{
@@ -48,7 +51,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
-use tap::Tap;
+use tap::{Aside, Tap};
 
 /// How often the terminals' own `blocked` is looked at.
 const BLOCKED_POLL: Duration = Duration::from_secs(1);
@@ -59,8 +62,6 @@ const SYNC: Duration = Duration::from_millis(500);
 const AGES: Duration = Duration::from_secs(20);
 /// Content drawn beyond the card's edges, so a scroll finds it ready.
 const OVERDRAW: f32 = 400.;
-/// Unsent words kept for cards that are not on the screen.
-const MAX_DRAFTS: usize = 64;
 
 /// The open deck.
 pub(crate) struct Visit {
@@ -73,8 +74,14 @@ pub(crate) struct Visit {
     /// The card's rows and which card they belong to.
     rows: ListState,
     rows_of: Option<Key>,
-    /// The card whose words are in the field.
-    field_of: Option<Key>,
+    /// What the words in the field are for, while it is open.
+    field_of: Option<(Key, Target)>,
+    /// The card that was drawn last.
+    card: Option<Key>,
+    /// Where the decision area was painted last.
+    decision_at: Option<gpui::Bounds<gpui::Pixels>>,
+    /// The deck goes once the answers for this terminal's host are written.
+    leaving: Option<leave::Leaving>,
     /// The finger or the button that is down, and what it went down on.
     down: Option<(Tap, Option<Down>, Option<Key>)>,
     /// Keys that are down now: they belong to the deck until released.
@@ -82,37 +89,24 @@ pub(crate) struct Visit {
     /// What the last press did instead of answering.
     hint: Option<String>,
     ignored: Option<Ignored>,
-    /// The recommendation's whole reason covers the evidence.
-    reading_reason: bool,
+    /// What stands in the place of the evidence.
+    aside: Option<Aside>,
     /// Which page of the choices is shown when they do not fit.
     page: usize,
     /// When the ages were last drawn.
     aged: Instant,
 }
 
-/// Showing another space of a host ends the connection its answers go over,
-/// so the terminal waits for them, though not for long.
-struct Opening {
-    host: String,
-    session: String,
-    terminal: String,
-    until: Instant,
-}
-
-const OPENING: Duration = Duration::from_secs(3);
-
 #[derive(Default)]
 pub(crate) struct AnswerDeckState {
     pub(crate) deck: Deck,
     links: links::Links,
     pub(crate) visit: Option<Visit>,
-    /// Words typed for a card and not sent, or sent and not taken.
-    drafts: BTreeMap<Key, String>,
     journal: Option<Journal>,
     /// Held answers were given by a key.
     by_key: BTreeSet<String>,
-    /// The terminal to show once the answers for its host are written.
-    opening: Option<Opening>,
+    /// When the helper's `watch` was last started, by host.
+    watch: watch::Starts,
     blocked_at: Option<Instant>,
     synced_at: Option<Instant>,
     #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
@@ -174,15 +168,19 @@ impl Smoke {
             rows: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             rows_of: None,
             field_of: None,
+            card: None,
+            decision_at: None,
+            leaving: None,
             down: None,
             keys: BTreeSet::new(),
             hint: None,
             ignored: None,
-            reading_reason: false,
+            aside: None,
             page: 0,
             aged: now,
         });
         self.shell.deck.deck.open();
+        self.shell.deck.links.hurry();
         let waiting = self.shell.deck.deck.waiting();
         self.deck_journal()
             .record(journal::opened(waiting, now_ms()));
@@ -196,16 +194,24 @@ impl Smoke {
     /// Closes the deck; the terminal gets its keys back. What was held is
     /// sent now, and answers on their way go on being followed.
     pub(crate) fn close_answer_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.keep_deck_draft(cx);
-        let Some(visit) = self.shell.deck.visit.take() else {
-            return;
-        };
+        if let Some(keys) = self.end_deck_visit(cx) {
+            self.return_keys_to_terminal(window, cx);
+            // A key that is still down was the deck's: its repeats are too.
+            self.actions.consumed.extend(keys);
+        }
+    }
+
+    /// Ends the visit and returns the keys that are still down. The keys
+    /// have no owner until the caller gives them to one.
+    fn end_deck_visit(&mut self, cx: &mut Context<Self>) -> Option<BTreeSet<String>> {
+        self.take_deck_words(cx);
+        let visit = self.shell.deck.visit.take()?;
         let state = &mut self.shell.deck;
         state.links.take_readings(&mut state.deck);
         self.sync_deck(Instant::now(), cx);
         let deck = &mut self.shell.deck.deck;
         let held = deck.close(Instant::now());
-        self.send_deck_answers(held);
+        self.send_deck_answers(held, Some(visit.opened));
         let deck = &self.shell.deck.deck;
         let line = journal::closed(
             visit.last_answer.unwrap_or(visit.opened) - visit.opened,
@@ -214,10 +220,8 @@ impl Smoke {
             now_ms(),
         );
         self.deck_journal().record(line);
-        self.return_keys_to_terminal(window, cx);
-        // A key that is still down was the deck's: its repeats are too.
-        self.actions.consumed.extend(visit.keys);
         cx.notify();
+        Some(visit.keys)
     }
 
     /// The app leaves the screen: a press is over. When its links do not
@@ -233,7 +237,8 @@ impl Smoke {
         }
         if links_held {
             let held = self.shell.deck.deck.release_held();
-            self.send_deck_answers(held);
+            let opened = self.shell.deck.visit.as_ref().map(|visit| visit.opened);
+            self.send_deck_answers(held, opened);
         } else {
             self.shell.deck.deck.drop_held();
         }
@@ -258,63 +263,77 @@ impl Smoke {
             return;
         };
         deck.write_for(Some(target));
-        let Some(visit) = &mut self.shell.deck.visit else {
-            return;
-        };
-        visit.reading_reason = false;
-        visit.field.read(cx).focus_handle().focus(window, cx);
-        window.request_virtual_keyboard();
-        cx.notify();
+        self.sync_deck_field(window, cx);
     }
 
-    /// Back to the choices; the words stay with the card.
+    /// Back to the choices; the words stay with the question.
     fn close_deck_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(visit) = &self.shell.deck.visit {
+            // What an IME still holds is text from here on: no handler is
+            // left that could take it from the closed field.
+            let field = visit.field.clone();
+            field.update(cx, |field, cx| field.end_composing(window, cx));
+        }
+        self.take_deck_words(cx);
         self.shell.deck.deck.write_for(None);
-        self.focus_deck(window, cx);
+        self.sync_deck_field(window, cx);
     }
 
-    /// Keeps the words of the card that leaves the screen, and brings those
-    /// of the one that is there now.
-    fn sync_deck_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.shell.deck.deck.current().map(|item| item.key.clone());
-        let same = |visit: &Visit| visit.field_of == now;
-        if self.shell.deck.visit.as_ref().is_none_or(same) {
-            return;
+    /// The deck's words are those in the field from now on. Before anything
+    /// that looks at them or leaves the card.
+    fn take_deck_words(&mut self, cx: &mut Context<Self>) {
+        if let Some(visit) = &self.shell.deck.visit
+            && visit.field_of.is_some()
+        {
+            let words = visit.field.read(cx).text().to_owned();
+            self.shell.deck.deck.type_words(&words);
         }
-        self.keep_deck_draft(cx);
-        let words = now
-            .as_ref()
-            .and_then(|key| self.shell.deck.drafts.get(key))
-            .cloned()
-            .unwrap_or_default();
+    }
+
+    /// An IME composes in the open field: its keys are not the deck's, and
+    /// half a word is no answer.
+    fn deck_composes(&self, cx: &Context<Self>) -> bool {
+        let typing = self.shell.deck.deck.draft().typing.is_some();
+        let visit = self.shell.deck.visit.as_ref().filter(|_| typing);
+        visit.is_some_and(|visit| visit.field.read(cx).composing())
+    }
+
+    /// The field holds the words of what it is open for, and it has the keys
+    /// exactly while it is open: a field that is drawn and does not would
+    /// turn what is typed into presses.
+    fn sync_deck_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let owner = self.key_owner() == KeyOwner::AnswerDeck;
+        let deck = &self.shell.deck.deck;
+        let front = deck.current().map(|item| item.key.clone());
+        let typing = deck.typing();
         let Some(visit) = &mut self.shell.deck.visit else {
             return;
         };
-        visit.field_of = now;
-        visit.reading_reason = false;
-        visit.page = 0;
-        visit.field.update(cx, |field, cx| field.set(words, cx));
-        if !visit.focus.is_focused(window) {
-            self.focus_deck(window, cx);
+        if visit.card != front {
+            visit.card = front;
+            visit.aside = None;
+            visit.page = 0;
         }
-    }
-
-    fn keep_deck_draft(&mut self, cx: &mut Context<Self>) {
-        let state = &mut self.shell.deck;
-        let Some(visit) = &state.visit else {
-            return;
+        let (at, words) = match typing {
+            Some((key, target, words)) => (Some((key, target)), words),
+            None => (None, String::new()),
         };
-        let words = visit.field.read(cx).text().to_owned();
-        let Some(key) = visit.field_of.clone() else {
+        let open = at.is_some();
+        if visit.field_of != at {
+            visit.field_of = at;
+            visit.aside = None;
+            visit.field.update(cx, |field, cx| field.set(words, cx));
+        }
+        if !owner {
             return;
-        };
-        if words.trim().is_empty() {
-            state.drafts.remove(&key);
-        } else {
-            if state.drafts.len() >= MAX_DRAFTS {
-                state.drafts.pop_first();
-            }
-            state.drafts.insert(key, words);
+        }
+        let field = visit.field.read(cx).focus_handle();
+        if open && !field.is_focused(window) {
+            field.focus(window, cx);
+            window.request_virtual_keyboard();
+            cx.notify();
+        } else if !open && !visit.focus.is_focused(window) {
+            self.focus_deck(window, cx);
         }
     }
 
@@ -345,7 +364,10 @@ impl Smoke {
         if self.shell.deck.deck.expire(now) || aged {
             cx.notify();
         }
-        self.open_waiting_terminal(cx);
+        if self.deck_may_leave() {
+            // `render_answer_deck` has the window that it takes.
+            cx.notify();
+        }
         self.sync_deck_links(now);
         let mut news = self
             .shell
@@ -374,7 +396,8 @@ impl Smoke {
         // Only now: the last reading may have changed a held question.
         let due = self.shell.deck.deck.due(now);
         if !due.is_empty() {
-            self.send_deck_answers(due);
+            let opened = self.shell.deck.visit.as_ref().map(|visit| visit.opened);
+            self.send_deck_answers(due, opened);
             cx.notify();
         }
     }
@@ -400,33 +423,43 @@ impl Smoke {
         }
     }
 
-    /// The terminals that report `blocked` in the sessions the app shows.
+    /// The agents that wait in the sessions the app shows, and what the last
+    /// discovery of each host said.
     fn read_blocked_terminals(&mut self) {
-        let mut blocked = BTreeMap::<String, Vec<_>>::new();
+        let mut found = BTreeMap::<String, (Vec<_>, BTreeSet<_>, Option<_>)>::new();
         if self.shell.deck.links.enabled {
             for view in self.board.terminals(&self.terminal) {
-                let Some(core) = view.core.as_ref().filter(|_| view.live.connected) else {
+                if !view.live.connected || view.reconnect.target.is_empty() {
+                    continue;
+                }
+                let host = found.entry(view.reconnect.target.clone()).or_default();
+                let Some(core) = &view.core else {
+                    host.0.extend(blocked_panes(&view.live));
                     continue;
                 };
-                let statuses = core.statuses().unwrap_or_default();
-                let found =
-                    notice::from_statuses(core.name(), &statuses, &core.pids(), &core.views());
-                blocked
-                    .entry(view.reconnect.target.clone())
-                    .or_default()
-                    .extend(found);
+                host.0.extend(core.blocked());
+                host.1.insert(core.name().to_owned());
+                host.2 = host.2.take().or_else(|| core.agents());
             }
         }
-        for host in self.shell.deck.links.hosts() {
-            blocked.entry(host).or_default();
+        // A host whose sessions ended says nothing any more.
+        for host in self.shell.deck.deck.hosts() {
+            found.entry(host).or_default();
         }
-        for (host, blocked) in blocked {
-            self.shell.deck.deck.blocked(&host, blocked);
+        for (host, (blocked, mut sessions, agents)) in found {
+            if self.shell.deck.links.lists_default(&host) {
+                sessions.insert(HERDR2_SESSION.to_owned());
+            }
+            let state = &mut self.shell.deck;
+            state.watch.see(&host, agents.as_deref(), Instant::now());
+            state.deck.blocked(&host, blocked, sessions);
+            state.deck.agents(&host, agents);
         }
     }
 
     /// `press` from a key: down and up are one moment.
     fn deck_key_press(&mut self, press: Press, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_deck_words(cx);
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         self.note_deck_down("key", &qa::press(&press));
         match self.shell.deck.deck.down(press, Instant::now()) {
@@ -454,30 +487,29 @@ impl Smoke {
         let Some(visit) = &mut self.shell.deck.visit else {
             return;
         };
-        let field = visit.field.clone();
-        // Text an IME still holds is not text yet, and no press sends it.
-        if field.read(cx).composing() {
-            return;
-        }
         visit.hint = None;
         visit.ignored = None;
+        // Text an IME still holds is not text yet, and no press sends it.
+        if self.deck_composes(cx) {
+            if let Some(visit) = &mut self.shell.deck.visit {
+                visit.hint = Some(words::text("answer-deck-composing"));
+            }
+            cx.notify();
+            return;
+        }
+        self.take_deck_words(cx);
         let now = Instant::now();
-        let text = field.read(cx).text().to_owned();
-        let pressed = self.shell.deck.deck.up(down, &text, now);
+        let deck = &mut self.shell.deck.deck;
+        let asked = deck.draft().active;
+        let pressed = deck.up(down, now);
+        let other_ask = deck.draft().active != asked;
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         let watch = &self.shell.deck.qa;
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         watch.result(&down.press, down.question(), &pressed);
         match pressed {
             Pressed::Ignored(ignored) => self.ignore_deck_press(ignored, cx),
-            Pressed::Armed(_) => {}
-            Pressed::Picked => {
-                if !text.is_empty() && self.shell.deck.deck.draft().typing.is_none() {
-                    field.update(cx, |field, cx| field.set(String::new(), cx));
-                    self.focus_deck(window, cx);
-                }
-            }
-            Pressed::Write(_) => self.open_deck_field(window, cx),
+            Pressed::Armed(_) | Pressed::Picked | Pressed::Write(_) => {}
             Pressed::Answered => {
                 if let Some(visit) = &mut self.shell.deck.visit {
                     visit.last_answer = Some(now);
@@ -485,16 +517,20 @@ impl Smoke {
                 if key {
                     self.shell.deck.by_key.insert(down.question().to_owned());
                 }
-                // The next card has the keys, not the field.
-                self.focus_deck(window, cx);
             }
         }
+        if other_ask {
+            self.shown_other_choices(0);
+        }
+        // The next card has the keys, or the field that was just opened.
+        self.sync_deck_field(window, cx);
         cx.notify();
     }
 
     /// Puts answers into their hosts' ledgers; what becomes of them is read
     /// from the slots.
-    fn send_deck_answers(&mut self, answers: Vec<Answer>) {
+    /// `opened` is when the visit they were given in began.
+    fn send_deck_answers(&mut self, answers: Vec<Answer>, opened: Option<Instant>) {
         for answer in answers {
             let state = &mut self.shell.deck;
             let key = state.by_key.remove(&answer.drawn.id);
@@ -502,17 +538,16 @@ impl Smoke {
                 Ok(ticket) => state.deck.queued(ticket, &answer),
                 Err(reason) => state.deck.not_sent(&answer, reason),
             }
-            let into = state
-                .visit
-                .as_ref()
-                .map_or(Duration::ZERO, |visit| visit.opened.elapsed());
+            let into = opened.map_or(Duration::ZERO, |opened| {
+                answer.pressed.saturating_duration_since(opened)
+            });
             let line = journal::card(&answer, key, into, now_ms());
             self.deck_journal().record(line);
         }
     }
 
     pub(crate) fn undo_deck_answer(&mut self, cx: &mut Context<Self>) {
-        self.keep_deck_draft(cx);
+        self.take_deck_words(cx);
         if self.shell.deck.deck.undo() {
             self.deck_journal().record(journal::undone(now_ms()));
             cx.notify();
@@ -520,17 +555,20 @@ impl Smoke {
     }
 
     pub(crate) fn step_deck(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.take_deck_words(cx);
         self.shell.deck.deck.step(forward, Instant::now());
         self.clear_deck_hint(cx);
     }
 
     /// Goes on from a card that takes no answer any more, or from the end.
     pub(crate) fn next_deck_card(&mut self, cx: &mut Context<Self>) {
+        self.take_deck_words(cx);
         self.shell.deck.deck.next(Instant::now());
         self.clear_deck_hint(cx);
     }
 
     pub(crate) fn dismiss_deck_card(&mut self, cx: &mut Context<Self>) {
+        self.take_deck_words(cx);
         self.shell.deck.deck.dismiss(Instant::now());
         self.clear_deck_hint(cx);
     }
@@ -553,82 +591,6 @@ impl Smoke {
         }
     }
 
-    /// Closes the deck and shows the terminal the current card is about. The
-    /// card stays: the deck opens again where it was. Where the agent hides
-    /// its dialog, the question is given back to the terminal first.
-    pub(crate) fn open_deck_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self.shell.deck.deck.current() else {
-            return;
-        };
-        let host = item.host().to_owned();
-        let Some((session, terminal)) = item.terminal() else {
-            return;
-        };
-        let (session, terminal) = (session.to_owned(), terminal.to_owned());
-        let hidden = matches!(&item.content, Content::Question { card, .. }
-            if card.dialog_hidden && card.agent != "codex" && card.choice(RELEASE).is_some());
-        if hidden {
-            let now = Instant::now();
-            let deck = &mut self.shell.deck.deck;
-            let released = deck
-                .down(Press::Choice(RELEASE.into()), now)
-                .map(|down| deck.up(&down, "", now));
-            if released != Ok(Pressed::Answered) {
-                return;
-            }
-        }
-        self.close_answer_deck(window, cx);
-        self.shell.deck.opening = Some(Opening {
-            host,
-            session,
-            terminal,
-            until: Instant::now() + OPENING,
-        });
-        self.open_waiting_terminal(cx);
-    }
-
-    fn open_waiting_terminal(&mut self, cx: &mut Context<Self>) {
-        let state = &mut self.shell.deck;
-        let links = &state.links;
-        let ready =
-            |opening: &mut Opening| !links.writes(&opening.host) || Instant::now() >= opening.until;
-        let Some(opening) = state.opening.take_if(ready) else {
-            return;
-        };
-        let Opening {
-            host,
-            session,
-            terminal,
-            ..
-        } = opening;
-        if let Err(error) = self.show_terminal(&host, &session, &terminal, cx) {
-            self.terminal.live.status = error.to_string();
-        }
-        cx.notify();
-    }
-
-    fn show_terminal(
-        &mut self,
-        host: &str,
-        session: &str,
-        terminal: &str,
-        cx: &mut Context<Self>,
-    ) -> crate::Result<()> {
-        use crate::shell::HerdrKind;
-        let shown = self
-            .terminal_for(host, HerdrKind::Herdr2)
-            .filter(|view| view.live.connected)
-            .and_then(|view| view.core.as_ref())
-            .is_some_and(|core| core.name() == session);
-        if !shown {
-            let focus = Some(terminal.to_owned());
-            return self.connect_named_core(host.to_owned(), session.to_owned(), focus, cx);
-        }
-        self.select_host_kind(host, HerdrKind::Herdr2);
-        self.shell.sidebar.reveal_host(host);
-        self.try_core_command(crate::core::Command::FocusAddress(terminal.to_owned()))
-    }
-
     /// The host's `default` session is the one the app shows.
     pub(super) fn shows_default(view: &crate::terminal_view::TerminalView) -> bool {
         view.live.connected
@@ -637,6 +599,22 @@ impl Smoke {
                 .as_ref()
                 .is_some_and(|core| core.name() == HERDR2_SESSION)
     }
+}
+
+/// The Herdr 1 agents that wait, from the snapshot the app holds.
+fn blocked_panes(live: &crate::live::Live) -> Vec<notice::Blocked> {
+    let Some(snapshot) = crate::board::snapshot(live) else {
+        return Vec::new();
+    };
+    let rows = crate::board::rows(live).into_iter();
+    rows.filter(|row| row.status == sheprd_client::protocol::AgentStatus::Blocked)
+        .filter_map(|row| match &row.target {
+            crate::board::Target::Agent(pane) => {
+                Some(notice::from_pane(&snapshot.boot_id, pane, &row.label))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

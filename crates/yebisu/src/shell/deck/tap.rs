@@ -8,13 +8,25 @@
 //! buttons too: a finger that rests there presses nothing when it lifts.
 use crate::{
     app::Smoke,
-    ask::deck::{Key, press::Press},
+    ask::deck::{Key, Note, press::Press},
 };
 use gpui::{
     AnyElement, Context, DispatchPhase, HitboxBehavior, IntoElement as _, MouseButton,
     MouseDownEvent, MouseUpEvent, TouchDragEvent, TouchPhase, Window, canvas, prelude::*,
 };
 use std::time::Instant;
+
+/// What can stand in the place of the evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Aside {
+    /// The recommendation's whole reason.
+    Reason,
+    /// What the deck cannot see.
+    Gaps,
+    /// What the terminal says beside its question, and where the call
+    /// reaches.
+    Alerts,
+}
 
 /// How far a finger may move and still press.
 const SLOP: f32 = 24.;
@@ -37,6 +49,12 @@ pub(super) enum Tap {
     MoreChoices,
     /// The whole reason, or the evidence again.
     Reason,
+    /// What the deck cannot see, or the evidence again.
+    Gaps,
+    /// Everything that stands beside the choices, or the evidence again.
+    Alerts,
+    /// This note was read.
+    NoteRead(Note),
     /// Nothing: the space between the buttons.
     Nowhere,
 }
@@ -132,7 +150,16 @@ impl Smoke {
     pub(super) fn deck_down(&mut self, tap: Tap, cx: &mut Context<Self>) {
         #[cfg(any(test, all(target_os = "ios", target_abi = "sim")))]
         self.note_deck_down("touch", &super::qa::tapped(&tap));
+        if self.deck_is_leaving() {
+            return;
+        }
+        self.take_deck_words(cx);
         let deck = &self.shell.deck.deck;
+        // What puts a card away or takes an answer back is a press on that
+        // card too: not in the moment it appears.
+        if matches!(tap, Tap::Dismiss | Tap::TakeBack) && deck.too_soon(Instant::now()) {
+            return;
+        }
         let key = deck.current().map(|item| item.key.clone());
         let down = match &tap {
             Tap::Press(press) => Some(deck.down(press.clone(), Instant::now())),
@@ -192,6 +219,7 @@ impl Smoke {
             Tap::Back => self.step_deck(false, cx),
             Tap::Undo => self.undo_deck_answer(cx),
             Tap::ShowAsk(ask) => {
+                self.take_deck_words(cx);
                 self.shell.deck.deck.show_ask(*ask);
                 self.shown_other_choices(0);
             }
@@ -199,13 +227,22 @@ impl Smoke {
                 let page = self.shell.deck.visit.as_ref().map_or(0, |visit| visit.page);
                 self.shown_other_choices(page + 1);
             }
-            Tap::Reason => {
-                if let Some(visit) = &mut self.shell.deck.visit {
-                    visit.reading_reason = !visit.reading_reason;
-                }
+            Tap::Reason => self.read_beside(Aside::Reason),
+            Tap::Gaps => self.read_beside(Aside::Gaps),
+            Tap::Alerts => self.read_beside(Aside::Alerts),
+            Tap::NoteRead(note) => {
+                self.shell.deck.deck.record_mut().note_read(note);
             }
         }
+        self.sync_deck_field(window, cx);
         cx.notify();
+    }
+
+    /// Shows `aside` in the place of the evidence, or the evidence again.
+    fn read_beside(&mut self, aside: Aside) {
+        if let Some(visit) = &mut self.shell.deck.visit {
+            visit.aside = Some(aside).filter(|aside| visit.aside != Some(*aside));
+        }
     }
 
     pub(super) fn shown_other_choices(&mut self, page: usize) {

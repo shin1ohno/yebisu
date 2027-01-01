@@ -81,12 +81,14 @@ fn the_next_start_finds_the_answers_without_an_end() {
     file.write_all(b"{\"kind\":\"answ")
         .unwrap_or_else(|e| panic!("{e}"));
     let loaded = loaded(&root);
-    let open = Unfinished {
-        answer_id: mark(2),
-        drawn: drawn(2),
+    let open = |number: u8, received| Unfinished {
+        answer_id: mark(number),
+        drawn: drawn(number),
         choice: "stop".into(),
+        received,
     };
-    assert_eq!(loaded.unfinished, [open]);
+    // A receipt is no end, and it asks for no fence.
+    assert_eq!(loaded.unfinished, [open(2, false), open(1, true)]);
     assert_eq!(loaded.own.len(), 3);
     assert_eq!(loaded.repeats, [("npm".to_owned(), 79)]);
     let _ = std::fs::remove_dir_all(root);

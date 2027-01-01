@@ -103,6 +103,16 @@ impl Order {
         self.0.insert(at, (item.key.clone(), pass));
     }
 
+    /// Moves a card to the end of its pass.
+    pub(super) fn put_last(&mut self, key: &Key) {
+        let Some(at) = self.place(Some(key)) else {
+            return;
+        };
+        let card = self.0.remove(at);
+        let end = self.0.iter().rposition(|(_, pass)| *pass <= card.1);
+        self.0.insert(end.map_or(0, |end| end + 1), card);
+    }
+
     /// Puts a card right before the one on the screen.
     pub(super) fn put_before(&mut self, item: &Item, front: Option<&Key>) {
         self.retain(|key| *key != item.key);

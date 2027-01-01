@@ -2,8 +2,9 @@
 //! comes back.
 use super::{press::*, *};
 use crate::ask::{
+    ledger::Wrote,
     model::Why,
-    notice::Kind,
+    notice::{Kind, Place},
     test_support::{form, permission, recommend, settled, with_question},
     test_table::{HOST, NOW_MS, Table},
 };
@@ -108,7 +109,7 @@ fn a_change_takes_the_buttons_and_never_the_words() {
     let command = command.map(|card| card.question.command.clone());
     assert_eq!(command.as_deref(), Some("npm test"));
     table.pass(1000);
-    let up = table.deck.up(&down, "", table.now);
+    let up = table.deck.up(&down, table.now);
     assert_eq!(up, Pressed::Ignored(Ignored::Stale));
     assert_eq!(table.choose("allow"), Pressed::Ignored(Ignored::NotLive));
     // A press meant for a choice does not land on Next.
@@ -164,7 +165,7 @@ fn the_same_words_again_are_the_same_card() {
     // The version it went down on is gone, and the first moment is new.
     table.pass(1000);
     let stale = Pressed::Ignored(Ignored::Stale);
-    assert_eq!(table.deck.up(&down, "", table.now), stale);
+    assert_eq!(table.deck.up(&down, table.now), stale);
     assert_eq!(table.choose("allow"), Pressed::Ignored(Ignored::TooSoon));
     table.paint();
     table.pass(400);
@@ -236,7 +237,8 @@ fn an_answer_without_effect_is_told() {
         choice: "No".into(),
     };
     assert_eq!(table.deck.record().notes(), [want]);
-    table.deck.record_mut().clear_notes();
+    let note = table.deck.record().notes()[0].clone();
+    table.deck.record_mut().note_read(&note);
     assert!(table.deck.record().notes().is_empty());
 }
 
@@ -292,6 +294,205 @@ fn an_unconfirmed_answer_is_a_card_that_takes_no_answer() {
     table.step();
     assert_eq!(table.ids(), [2, 3]);
     assert_eq!(table.deck.waiting(), 2);
+}
+
+/// The card of an unconfirmed answer says what became of it, and never that
+/// nothing was sent when it was.
+#[test]
+fn an_unconfirmed_answer_that_is_settled_says_how() {
+    let late = || {
+        let mut table = three();
+        let ticket = table.written("allow");
+        let own = table.reading.answer_id(ticket);
+        let later = Instant::now() + Duration::from_secs(60);
+        table.reading.book.tick(later);
+        table.step();
+        table.deck.step(true, table.now);
+        table.step();
+        let item = table.deck.current().map(|item| item.content.clone());
+        assert!(matches!(item, Some(Content::Undelivered { .. })));
+        (table, own)
+    };
+    let (mut table, own) = late();
+    let received = settled(1, "received", Some(&own));
+    table.reading.slot(5, &received, 3);
+    table.step();
+    let void = |state| Some(Standing::Void(Void::Answer(state)));
+    assert_eq!(standing(&table), void(State::Received));
+    let (mut table, own) = late();
+    table
+        .reading
+        .slot(5, &settled(1, "superseded", Some(&own)), 3);
+    table.step();
+    assert_eq!(standing(&table), void(State::Superseded(Why::Unsaid)));
+}
+
+/// The core refused the write: what is there now comes back marked.
+#[test]
+fn a_refused_write_brings_the_changed_card_back_marked() {
+    let conflict = |next: &Value| {
+        let mut table = three();
+        assert_eq!(table.choose("allow"), Pressed::Answered);
+        let ticket = table.send()[0];
+        table.step();
+        table.reading.slot(5, next, 2);
+        table.reading.write(ticket, Wrote::Conflict);
+        table.step();
+        table
+    };
+    let mut table = conflict(&permission(1, "rm -rf ~"));
+    assert_eq!(table.ids(), [2, 1, 3]);
+    table.deck.step(true, table.now);
+    let changed = Flag::Changed {
+        parts: vec![Part::Command],
+        answered: true,
+    };
+    assert_eq!(flag(&table), Some(changed));
+    let table = conflict(&settled(1, "superseded", None));
+    assert_eq!(table.ids(), [2, 3]);
+    let notes = table.deck.record().notes();
+    assert_eq!(notes.first().map(|note| note.ending), Some(Ending::Gone));
+}
+
+#[test]
+fn a_taken_back_answer_brings_its_card_back_marked() {
+    let mut table = three();
+    let ticket = table.written("allow");
+    let later = Instant::now() + Duration::from_secs(60);
+    table.reading.book.tick(later);
+    table.step();
+    assert!(table.reading.book.begin_take_back(ticket).is_some());
+    table.reading.slot(5, &permission(1, "npm test"), 3);
+    table.step();
+    assert_eq!(table.ids(), [2, 1, 3]);
+    table.deck.step(true, table.now);
+    assert_eq!(flag(&table), Some(Flag::TakenBack));
+}
+
+/// The owner's own ticks come back with the card, not Claude's.
+#[test]
+fn ticks_stay_with_their_card() {
+    let set = form(1, 2);
+    let mut made = recommend(&set, "answer", "low");
+    made["answers"] =
+        serde_json::json!([{"options": [1], "text": ""}, {"options": [0], "text": ""}]);
+    let mut table = Table::closed(&[(5, set), (6, permission(2, "ls"))]);
+    table.reading.recommend(5, &made);
+    table.sync();
+    table.deck.open();
+    table.paint();
+    table.pass(1000);
+    table.press(Press::Option { ask: 0, option: 0 });
+    let mine = |table: &Table| table.deck.draft().picked(0, 0);
+    table.deck.step(true, table.now);
+    assert!(!mine(&table));
+    table.deck.step(false, table.now);
+    assert!(mine(&table), "after Later");
+    table.step();
+    assert_eq!(table.press(Press::Submit), Pressed::Answered);
+    table.step();
+    assert!(table.deck.undo());
+    assert!(mine(&table), "after Undo");
+    assert!(table.deck.draft().picked(1, 0));
+}
+
+/// Words stay with the question when it says something else, and go when its
+/// answer was taken.
+#[test]
+fn words_outlive_a_change_of_their_question() {
+    let tell = || Target::Choice("tell".into());
+    let mut table = three();
+    table.write(tell(), "run lint first");
+    table
+        .reading
+        .slot(5, &permission(1, "npm test -- --all"), 2);
+    table.step();
+    table.deck.next(table.now);
+    table.step();
+    assert!(table.deck.has_words());
+    assert_eq!(table.choose("allow"), Pressed::Ignored(Ignored::TextLeft));
+    table.deck.write_for(Some(tell()));
+    assert_eq!(table.press(Press::Text), Pressed::Answered);
+    let ticket = table.send()[0];
+    table.reading.write(ticket, Wrote::Accepted);
+    table.step();
+    // It can still come back.
+    table
+        .reading
+        .slot(5, &permission(1, "npm test -- --all"), 4);
+    table.step();
+    table.deck.step(true, table.now);
+    assert!(table.deck.has_words());
+    // And now it is gone for good.
+    table.reading.slot(5, &Value::Null, 5);
+    table.step();
+    table.deck.next(table.now);
+    table.step();
+    table
+        .reading
+        .slot(5, &permission(1, "npm test -- --all"), 6);
+    table.step();
+    for _ in 0..3 {
+        if table.current() != Some(1) {
+            table.deck.step(true, table.now);
+        }
+    }
+    assert_eq!(table.current(), Some(1));
+    assert!(!table.deck.has_words());
+}
+
+#[test]
+fn a_double_tap_puts_away_only_the_card_it_was_on() {
+    let unreadable = |number: u64| {
+        let mut value = permission(number, "ls");
+        value["v"] = 9.into();
+        value
+    };
+    let mut table = Table::new(&[(5, unreadable(1)), (6, unreadable(2))]);
+    table.deck.dismiss(table.now);
+    table.deck.dismiss(table.now);
+    table.paint();
+    table.pass(399);
+    table.deck.dismiss(table.now);
+    assert_eq!(table.deck.waiting(), 1);
+    table.pass(1);
+    table.deck.dismiss(table.now);
+    assert_eq!(table.deck.waiting(), 0);
+}
+
+#[test]
+fn the_same_command_elsewhere_says_where() {
+    let at = |number: u64, folder: &str| {
+        crate::ask::test_support::with_card(&permission(number, "terraform apply"), |card| {
+            card["cwd"] = folder.into();
+        })
+    };
+    let slots = [
+        (1, at(1, "/w/app")),
+        (2, at(2, "/w/app")),
+        (3, at(3, "/w/prod")),
+    ];
+    let mut table = Table::new(&slots);
+    assert_eq!(table.deck.same_command_as_before(), None);
+    table.choose("stop");
+    assert_eq!(table.deck.same_command_as_before(), Some(Same::Everything));
+    table.paint();
+    table.pass(5000);
+    // Long after the answer went out.
+    table.send();
+    table.choose("stop");
+    assert_eq!(table.deck.same_command_as_before(), Some(Same::OtherFolder));
+}
+
+/// The buttons stand elsewhere all of a sudden: the keyboard went, or the
+/// window has another size.
+#[test]
+fn buttons_that_moved_take_no_press_for_a_moment() {
+    let mut table = three();
+    table.deck.moved(table.now);
+    assert_eq!(table.choose("allow"), Pressed::Ignored(Ignored::TooSoon));
+    table.pass(400);
+    assert_eq!(table.choose("allow"), Pressed::Answered);
 }
 
 #[test]
@@ -371,8 +572,9 @@ fn a_recommendation_for_other_words_is_not_shown() {
 
 fn blocked(terminal: &str, pid: i32) -> Blocked {
     Blocked {
-        session: "default".into(),
-        terminal: terminal.into(),
+        place: Place::terminal("default", terminal),
+        attach: String::new(),
+        folder: String::new(),
         pid: Some(pid),
         app: "claude".into(),
         kind: Kind::Auth,
@@ -381,11 +583,103 @@ fn blocked(terminal: &str, pid: i32) -> Blocked {
     }
 }
 
+fn sessions() -> BTreeSet<String> {
+    ["default".to_owned()].into()
+}
+
+/// The terminal of a card waited and does no more. That proves nothing, so
+/// the card stays and can be answered, after the others.
+#[test]
+fn a_card_whose_terminal_stopped_waiting_goes_last_and_says_so() {
+    let mut table = three();
+    let waits = |terminals: &[&str]| terminals.iter().map(|t| blocked(t, 1)).collect::<Vec<_>>();
+    table
+        .deck
+        .blocked(HOST, waits(&["t1", "t2", "t3"]), sessions());
+    table.step();
+    // Its session was not read this time: that says nothing.
+    table.deck.blocked(HOST, Vec::new(), BTreeSet::new());
+    for _ in 0..3 {
+        table.step();
+    }
+    assert_eq!(table.ids(), [1, 2, 3]);
+    table
+        .deck
+        .blocked(HOST, waits(&["t1", "t2", "t3"]), sessions());
+    table.step();
+    table.deck.blocked(HOST, waits(&["t3"]), sessions());
+    for _ in 0..3 {
+        table.step();
+    }
+    // The one on the screen keeps its place.
+    assert_eq!((table.current(), table.ids()), (Some(1), vec![1, 3, 2]));
+    assert_eq!(flag(&table), Some(Flag::MaybeDecided));
+    assert_eq!(table.choose("allow"), Pressed::Answered);
+    // It waits again: nothing is said any more.
+    table.deck.undo();
+    table
+        .deck
+        .blocked(HOST, waits(&["t1", "t2", "t3"]), sessions());
+    table.step();
+    assert_eq!(flag(&table), None);
+}
+
+fn record(id: &str, terminal: &str) -> crate::core::agents::WaitingAgent {
+    crate::core::agents::WaitingAgent {
+        id: id.into(),
+        session: if terminal.is_empty() { "" } else { "default" }.into(),
+        terminal: terminal.into(),
+        since: 7,
+        ..Default::default()
+    }
+}
+
+/// A Claude Code session in tmux or in the background is seen only through
+/// its own note that it waits.
+#[test]
+fn a_session_that_notes_that_it_waits_is_a_notice() {
+    let mut table = three();
+    let agents = HostAgents {
+        // `s1` has a card, `t2` is the terminal of one.
+        waiting: vec![
+            record("s1", ""),
+            record("x", "t2"),
+            record("bg", ""),
+            record("y", "t8"),
+        ],
+        ..Default::default()
+    };
+    table.deck.agents(HOST, Some(Arc::new(agents)));
+    table.deck.blocked(HOST, vec![blocked("t8", 8)], sessions());
+    for _ in 0..4 {
+        table.step();
+    }
+    assert_eq!(table.deck.waiting(), 4, "t8 reports it by itself");
+    table.pass(10_000);
+    table.step();
+    assert_eq!(table.deck.waiting(), 5, "and is one notice");
+    let background = table.deck.items().find(|item| item.since_ms == 7);
+    let place = background.map(|item| (item.terminal().is_none(), item.key.clone()));
+    let session = Place::Session("bg".into());
+    let want = (
+        true,
+        Key::Notice {
+            host: HOST.into(),
+            place: session,
+        },
+    );
+    assert_eq!(place, Some(want));
+    // The host says nothing any more: neither does the deck.
+    table.deck.agents(HOST, None);
+    table.step();
+    assert_eq!(table.deck.waiting(), 4);
+}
+
 #[test]
 fn a_waiting_terminal_without_an_open_card_is_a_notice() {
     let mut table = three();
     let list = vec![blocked("t1", 1), blocked("t9", 9)];
-    table.deck.blocked(HOST, list);
+    table.deck.blocked(HOST, list, sessions());
     table.sync();
     assert_eq!(table.deck.waiting(), 3, "not at once");
     table.pass(2000);
@@ -393,7 +687,7 @@ fn a_waiting_terminal_without_an_open_card_is_a_notice() {
     // `t1` has the card of question 1.
     assert_eq!(table.deck.waiting(), 4);
     let notice = table.deck.walk().pop();
-    assert!(matches!(notice, Some(Key::Notice { terminal, .. }) if terminal == "t9"));
+    assert!(matches!(notice, Some(Key::Notice { place, .. }) if place.address() == Some("t9")));
     // While the answer is on its way the terminal has its card; once the
     // helper took it and the terminal still waits, it is a notice.
     let ticket = table.written("allow");
@@ -414,13 +708,53 @@ fn a_waiting_terminal_without_an_open_card_is_a_notice() {
     assert_eq!(table.deck.waiting(), 4);
 }
 
+/// Codex's daemon names no terminal: title and folder have to match, and
+/// only one card.
+#[test]
+fn a_codex_terminal_counts_as_its_card_only_when_that_is_certain() {
+    let codex = |number, name: &str| {
+        crate::ask::test_support::with_card(&permission(number, "ls"), |card| {
+            card["agent"] = "codex".into();
+            card["terminal"] = Value::Null;
+            card["session_name"] = name.into();
+        })
+    };
+    let notices = |slots: &[(u8, Value)], title: &str, folder: &str| {
+        let mut table = Table::new(slots);
+        let mut terminal = blocked("t9", 9);
+        terminal.app = "codex".into();
+        terminal.title = title.into();
+        terminal.folder = folder.into();
+        table.deck.blocked(HOST, vec![terminal], sessions());
+        for _ in 0..4 {
+            table.step();
+        }
+        table.deck.waiting() - slots.len()
+    };
+    let one = [(5, codex(1, "Fix the rounding of invoices"))];
+    assert_eq!(notices(&one, "Fix the rounding of invo…", "/w/app"), 0);
+    assert_eq!(
+        notices(&one, "codex: Fix the rounding of invoices", "/w/app"),
+        0
+    );
+    assert_eq!(notices(&one, "Fix the rounding of invoices", "/w/web"), 1);
+    assert_eq!(notices(&one, "", "/w/app"), 1);
+    let two = [
+        one[0].clone(),
+        (6, codex(2, "Fix the rounding of invoices")),
+    ];
+    assert_eq!(notices(&two, "Fix the rounding of invoices", "/w/app"), 1);
+}
+
 #[test]
 fn a_terminal_is_a_notice_once_when_two_hosts_list_it() {
     let mut table = Table::new(&[]);
-    table.deck.blocked(HOST, vec![blocked("t9", 9)]);
-    table
-        .deck
-        .blocked("me@relay", vec![blocked("box/t9", 9), blocked("box/t9", 8)]);
+    table.deck.blocked(HOST, vec![blocked("t9", 9)], sessions());
+    table.deck.blocked(
+        "me@relay",
+        vec![blocked("box/t9", 9), blocked("box/t9", 8)],
+        sessions(),
+    );
     table.sync();
     table.pass(2000);
     table.sync();

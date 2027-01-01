@@ -169,6 +169,12 @@ pub(crate) fn dialing<T>(generation: u64, dial: impl FnOnce() -> T) -> T {
     dial()
 }
 
+/// The generation of the dial on this thread.
+#[cfg(test)]
+pub(crate) fn dialed() -> Option<u64> {
+    DIALING.with(Cell::get)
+}
+
 /// `host`'s epoch now. A dial takes it before it reads the host's ET
 /// setting and hands it to [`register`].
 pub(crate) fn epoch(host: &str) -> Epoch {
@@ -176,8 +182,10 @@ pub(crate) fn epoch(host: &str) -> Epoch {
 }
 
 /// Registers a session the dial on this thread started; the generation it
-/// was registered under. A dial outside a link's (none runs today)
-/// registers nothing: its session is never parked.
+/// was registered under. A dial outside [`dialing`] registers
+/// nothing: its session is never parked, and nothing can revoke it, so every
+/// dial runs inside. The answer deck's own one does too, under a generation
+/// no view has.
 ///
 /// A session that something revoked while its dial ran is refused instead,
 /// and its guard revoked, so it never reconnects (review N2): its host's

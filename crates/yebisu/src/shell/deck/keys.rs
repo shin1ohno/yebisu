@@ -32,35 +32,64 @@ fn digit(key: &str) -> Option<u8> {
 }
 
 impl Smoke {
+    /// Every key that goes down while the deck is open, whatever part of it
+    /// takes the key.
+    pub(super) fn note_deck_key(
+        &mut self,
+        event: &KeyDownEvent,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        if let Some(visit) = &mut self.shell.deck.visit {
+            visit.keys.insert(event.keystroke.key.clone());
+        }
+    }
+
     pub(super) fn deck_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(visit) = &mut self.shell.deck.visit else {
+        let Some(visit) = &self.shell.deck.visit else {
             return;
         };
+        let on_card = visit.focus.is_focused(window);
+        if self.deck_is_leaving() {
+            self.end_deck_key(window, cx);
+            return;
+        }
+        // With the text field open every key is text, or its IME's.
+        let typing = self.shell.deck.deck.draft().typing.is_some();
+        if self.deck_composes(cx) {
+            return;
+        }
         let key = event.keystroke.key.as_str();
-        visit.keys.insert(key.to_owned());
         let modifiers = event.keystroke.modifiers;
         if modifiers.platform && !modifiers.control && !modifiers.alt {
-            let mine = matches!(key, "j" | "z");
-            if mine && !event.is_held && !visit.field.read(cx).composing() {
+            if !matches!(key, "j" | "z") {
+                return;
+            }
+            if !event.is_held {
                 match key {
                     "j" => self.close_answer_deck(window, cx),
-                    _ => self.undo_deck_answer(cx),
+                    _ if on_card && !typing => self.undo_deck_answer(cx),
+                    _ => {}
                 }
             }
-            if mine {
-                self.end_deck_key(window, cx);
+            self.end_deck_key(window, cx);
+            return;
+        }
+        if !on_card || modifiers.control || modifiers.alt || modifiers.function {
+            return;
+        }
+        if typing {
+            // The field lost the keys for a moment; the next frame gives
+            // them back. Until then none is a press.
+            if key == "escape" && !event.is_held {
+                self.close_deck_field(window, cx);
             }
-            return;
-        }
-        if !visit.focus.is_focused(window) || visit.field.read(cx).composing() {
-            return;
-        }
-        if modifiers.control || modifiers.alt || modifiers.function {
+            self.end_deck_key(window, cx);
             return;
         }
         let page = f32::from(visit.rows.viewport_bounds().size.height) * PAGE;
@@ -80,6 +109,7 @@ impl Smoke {
         // One press of a key is one step: a held key does nothing more.
         if !event.is_held {
             self.fresh_deck_key(key, modifiers.shift, window, cx);
+            self.sync_deck_field(window, cx);
         }
         self.end_deck_key(window, cx);
     }
@@ -127,7 +157,7 @@ impl Smoke {
                     .deck
                     .visit
                     .as_mut()
-                    .is_some_and(|visit| std::mem::take(&mut visit.reading_reason));
+                    .is_some_and(|visit| visit.aside.take().is_some());
                 if !self.shell.deck.deck.disarm() && !reading {
                     self.close_answer_deck(window, cx);
                 }

@@ -32,11 +32,14 @@ fn plan() -> Plan {
 }
 
 fn start_with(host: &Host, book: Book, plan: Plan) -> Running {
+    start_recording(host, book, plan, Journal::start(None))
+}
+
+fn start_recording(host: &Host, book: Book, plan: Plan, journal: Journal) -> Running {
     let (backend, _) = host
         .recorded(false)
         .unwrap_or_else(|e| panic!("mock core: {e}"));
     let used = backend.clone();
-    let journal = Journal::start(None);
     let link = Link::start(plan, book.clone(), journal, move || Ok(used), || {})
         .unwrap_or_else(|e| panic!("worker: {e}"));
     link.set_open(true);
@@ -199,6 +202,26 @@ fn a_question_that_changes_during_the_write_gets_nothing() {
     assert_eq!(host.doc().named(&slot_name(7)).0["state"], "open");
 }
 
+/// The narrowest moment: the slot was read and still held the question, and
+/// it changes before the write. Only the version the write names stops it.
+#[test]
+fn a_question_that_changes_after_the_last_reading_gets_nothing() {
+    for next in [permission(1, "rm -rf ~"), permission(2, "npm test")] {
+        let host = host_with(&[(7, permission(1, "npm test"))]);
+        let (journal, gate) = journal::Gate::journal();
+        let mut running = start_recording(&host, Book::default(), plan(), journal);
+        let drawn = running.drawn(7);
+        let ticket = running.answer(&drawn, "allow");
+        gate.pass(|| {
+            host.doc().set_named_silent(&slot_name(7), next.clone());
+        });
+        running.until(ticket, &State::Changed);
+        assert_eq!(host.doc().named(&slot_name(7)).0, next);
+        let sets = host.doc().sets_named(&slot_name(7));
+        assert_eq!(sets.len(), 1, "one refused write and no second one");
+    }
+}
+
 #[test]
 fn the_same_version_with_other_words_gets_nothing() {
     let host = host_with(&[(7, permission(1, "npm test"))]);
@@ -231,6 +254,9 @@ fn another_boot_with_the_same_slot_and_version_gets_nothing() {
     let mut running = start(&first);
     let drawn = running.drawn(7);
     running.link = None;
+    // The old thread has settled what it had: its end and the answer below
+    // do not race.
+    running.wait("the end of the old link", |s| s.boot.is_none());
     // The host's state was wiped: another core, slot 07 at the same version.
     let second = host_with(&[(7, permission(1, "npm test"))]);
     second.doc().set_core_id("beef");
@@ -333,6 +359,7 @@ fn an_answer_of_an_earlier_run_is_fenced_before_the_card_is_free() {
         answer_id: mark(7),
         drawn: Drawn { boot: old, ..drawn },
         choice: "allow".into(),
+        received: false,
     }]);
     let mut running = start_with(&host, book, plan());
     running.wait("the fence", |s| {
@@ -505,4 +532,112 @@ fn a_lost_link_takes_its_cards_away() {
         assert!(Instant::now() < deadline, "the thread ends");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// A link whose dial ends when the test says so.
+struct Dial {
+    link: Link,
+    go: SyncSender<bool>,
+}
+
+fn dial(host: &Host, book: &Book) -> Dial {
+    let (go, gate) = mpsc::sync_channel(1);
+    let (backend, _) = host
+        .recorded(false)
+        .unwrap_or_else(|e| panic!("mock core: {e}"));
+    let connect = move || {
+        if gate.recv().unwrap_or(false) {
+            Ok(backend)
+        } else {
+            Err(crate::Error::NoDefaultSession)
+        }
+    };
+    let journal = Journal::start(None);
+    let link = Link::start(plan(), book.clone(), journal, connect, || {})
+        .unwrap_or_else(|e| panic!("worker: {e}"));
+    link.set_open(true);
+    Dial { link, go }
+}
+
+/// An answer goes to a link that is still dialing. Whatever becomes of the
+/// dial, the answer does not stay queued: its question would never come back.
+#[test]
+fn an_answer_for_a_link_that_never_comes_up_is_not_sent() {
+    let host = host_with(&[(7, permission(1, "npm test"))]);
+    for (connects, dropped) in [(false, false), (true, true), (false, true)] {
+        let mut running = start(&host);
+        let drawn = running.drawn(7);
+        running.link = None;
+        running.wait("the end of the link", |s| s.boot.is_none());
+        let next = dial(&host, &running.book);
+        let ticket = running.queue(&drawn, "allow");
+        assert!(next.link.answer(ticket), "it takes it while it dials");
+        let Dial { link, go } = next;
+        let link = (!dropped).then_some(link);
+        go.send(connects).unwrap_or_else(|e| panic!("{e}"));
+        running.until(ticket, &State::NotSent(NotSent::LinkLost));
+        if let Some(link) = link {
+            let deadline = Instant::now() + BOUND;
+            while link.why().is_none() {
+                assert!(Instant::now() < deadline, "the thread ends");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(link.why(), Some(Ended::NoSession));
+            assert!(!link.answer(ticket), "and no later one");
+        }
+        nothing_written(&host);
+    }
+}
+
+/// A dial that was given up ends after another link reads in its place: it
+/// takes nothing away from it.
+#[test]
+fn a_dial_that_comes_late_leaves_the_newer_reading_alone() {
+    let host = host_with(&[(7, permission(1, "npm test"))]);
+    for dropped in [true, false] {
+        let book = Book::default();
+        let Dial { link, go } = dial(&host, &book);
+        let late = (!dropped).then_some(link);
+        let mut running = start_with(&host, book, plan());
+        let loaded = running.wait("the first reading", |s| s.loaded);
+        go.send(true).unwrap_or_else(|e| panic!("{e}"));
+        std::thread::sleep(Duration::from_millis(200));
+        host.doc().set_named(&slot_name(8), permission(2, "make"));
+        let now = running.wait("another card", |s| s.slots.contains_key(&8));
+        assert_eq!(now.boot, loaded.boot);
+        assert!(now.loaded && now.slots.contains_key(&7));
+        drop(late);
+    }
+}
+
+/// The question stands in the slot before the answer is told to be off it.
+#[test]
+fn a_taken_back_answer_is_told_with_its_open_question() {
+    let host = host_with(&[(7, permission(1, "npm test"))]);
+    let mut running = start(&host);
+    let drawn = running.drawn(7);
+    let ticket = running.answer(&drawn, "allow");
+    running.until(ticket, &State::Late);
+    let link = running.link.as_ref().unwrap_or_else(|| panic!("link"));
+    assert!(link.take_back(ticket));
+    let first = running.until(ticket, &State::TakenBack);
+    assert!(first.slots[&7].card().is_some());
+}
+
+/// Another device answered the question that was asked again: its answer
+/// stays.
+#[test]
+fn a_take_back_leaves_the_answer_of_another_device_alone() {
+    let host = host_with(&[(7, permission(1, "npm test"))]);
+    let mut running = start(&host);
+    let drawn = running.drawn(7);
+    let ticket = running.answer(&drawn, "allow");
+    running.until(ticket, &State::Late);
+    let mut other = host.doc().named(&slot_name(7)).0;
+    other["answer_id"] = "f".repeat(32).into();
+    host.doc().set_named_silent(&slot_name(7), other.clone());
+    let link = running.link.as_ref().unwrap_or_else(|| panic!("link"));
+    assert!(link.take_back(ticket));
+    running.until(ticket, &State::Superseded(crate::ask::model::Why::Unsaid));
+    assert_eq!(host.doc().named(&slot_name(7)).0, other);
 }

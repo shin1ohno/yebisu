@@ -54,7 +54,7 @@ fn state(ledger: &Ledger) -> State {
 }
 
 fn read(ledger: &mut Ledger, link: u64, value: &Value, version: u64, now: Instant) -> State {
-    ledger.observe(&boot(link), 7, &parse::slot(value, version), now);
+    ledger.observe(&boot(link), 7, &parse::slot(value, version), now, now);
     state(ledger)
 }
 
@@ -204,8 +204,8 @@ fn on_another_connection_only_a_fence_settles_an_open_question() {
 #[test]
 fn an_answer_of_an_earlier_run_is_fenced_and_not_taken_back() {
     let mut ledger = Ledger::default();
-    ledger.adopt(4, MARK.into(), drawn(), "allow");
-    ledger.adopt(5, MARK.into(), drawn(), "allow");
+    ledger.adopt(4, MARK.into(), drawn(), "allow", false);
+    ledger.adopt(5, MARK.into(), drawn(), "allow", false);
     assert_eq!(ledger.entries().len(), 1, "adopted once");
     assert!(ledger.waits_on(&id(1)));
     assert_eq!(ledger.to_fence(&boot(9)).len(), 1);
@@ -268,4 +268,45 @@ fn the_document_names_the_question_and_drops_its_text() {
     };
     assert_eq!(settled.answer_id.as_deref(), Some(MARK));
     assert_eq!(settled.choice.as_deref(), Some("allow"));
+}
+
+/// No reply came to the take-back, and the slot still holds the answer: it
+/// can be asked back again. If the first one lands after all, the question
+/// was taken back and not returned.
+#[test]
+fn a_take_back_without_a_reply_can_be_repeated() {
+    let now = Instant::now();
+    let mut ledger = written(Wrote::Accepted, now);
+    ledger.tick(now + DELIVERY);
+    assert!(ledger.begin_take_back(1).is_some());
+    assert_eq!(read(&mut ledger, 2, &answered(), 4, now), State::Late);
+    assert!(ledger.entries()[0].can_take_back());
+    assert_eq!(read(&mut ledger, 2, &question(), 5, now), State::TakenBack);
+}
+
+/// Another connection read the slot before the write was there.
+#[test]
+fn a_reading_from_before_the_write_settles_nothing() {
+    let before = Instant::now();
+    let now = before + Duration::from_secs(1);
+    let mut ledger = written(Wrote::Accepted, now);
+    let open = parse::slot(&question(), 3);
+    ledger.observe(&boot(2), 7, &open, before, now);
+    assert_eq!(state(&ledger), State::Sent);
+    ledger.observe(&boot(2), 7, &open, now, now);
+    assert_eq!(state(&ledger), State::Returned);
+}
+
+/// Delivered by an earlier run: only its end is waited for, without a fence.
+#[test]
+fn a_received_answer_of_an_earlier_run_is_followed_to_its_end() {
+    let now = Instant::now();
+    let mut ledger = Ledger::default();
+    ledger.adopt(4, MARK.into(), drawn(), "allow", true);
+    assert_eq!(state(&ledger), State::Received);
+    assert!(ledger.to_fence(&boot(9)).is_empty());
+    let mut ended = settled(1, "superseded", Some(MARK));
+    ended["why"] = "unused".into();
+    let end = State::Superseded(Why::Unused);
+    assert_eq!(read(&mut ledger, 9, &ended, 8, now), end);
 }

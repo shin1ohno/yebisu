@@ -74,7 +74,7 @@ fn a_press_belongs_to_the_card_it_went_down_on() {
     table.choose("stop");
     table.paint();
     table.pass(5000);
-    let up = table.deck.up(&down, "", table.now);
+    let up = table.deck.up(&down, table.now);
     assert_eq!(up, ignored(Ignored::Stale));
     assert_eq!(reply(&mut table), Reply::choice("stop", None));
 }
@@ -201,28 +201,154 @@ fn a_recommendation_reads_a_long_diff_before_the_owner() {
     assert_eq!(table.press(Press::Suggested), Pressed::Answered);
 }
 
-#[test]
-fn text_goes_with_a_choice_that_takes_it_and_is_never_dropped() {
-    let mut table = shown(&permission(1, "npm test"));
-    let tell = Target::Choice("tell".into());
-    assert_eq!(table.choose("tell"), Pressed::Write(tell.clone()));
-    assert_eq!(table.deck.reply_target(), Some(tell.clone()));
-    let words = "  先に lint を  ";
-    let left = table.press_with(choice("allow"), words);
-    assert_eq!(left, ignored(Ignored::TextLeft));
-    assert_eq!(
-        table.press_with(Press::Text, words),
-        ignored(Ignored::Nothing)
-    );
-    table.deck.write_for(Some(tell.clone()));
-    assert_eq!(table.press(Press::Text), Pressed::Write(tell));
-    assert_eq!(table.press_with(Press::Text, words), Pressed::Answered);
-    let sent = Reply::choice("tell", Some("先に lint を".into()));
-    assert_eq!(reply(&mut table), sent);
+fn tell() -> Target {
+    Target::Choice("tell".into())
 }
 
 #[test]
-fn a_drafted_reply_goes_with_its_choice() {
+fn text_goes_with_a_choice_that_takes_it() {
+    let mut table = shown(&permission(1, "npm test"));
+    assert_eq!(table.choose("tell"), Pressed::Write(tell()));
+    assert_eq!(table.deck.reply_target(), Some(tell()));
+    assert_eq!(table.press(Press::Text), Pressed::Write(tell()), "no words");
+    let words = "  先に lint を  ";
+    assert_eq!(table.press_with(Press::Text, words), Pressed::Answered);
+    let sent = Reply::choice("tell", Some("先に lint を".into()));
+    assert_eq!(reply(&mut table), sent);
+    let mut table = shown(&permission(1, "npm test"));
+    assert_eq!(
+        table.press_with(Press::Text, words),
+        ignored(Ignored::Nothing),
+        "the field is not open"
+    );
+}
+
+/// Words the owner wrote and did not send: nothing goes out past them,
+/// whatever is pressed.
+#[test]
+fn nothing_is_sent_past_words_that_wait() {
+    let value = permission(1, "npm test");
+    let left = ignored(Ignored::TextLeft);
+    let mut table = advised(&value, &recommend(&value, "allow", "low"));
+    table.write(tell(), "no: lint first");
+    for press in [choice("allow"), choice("stop"), Press::Suggested] {
+        assert_eq!(table.press(press), left);
+    }
+    // A drafted reply does not take their place either.
+    let mut made = recommend(&value, "tell", "low");
+    made["text"] = "Claude's words".into();
+    let mut table = advised(&value, &made);
+    table.write(tell(), "my words");
+    assert_eq!(table.press(Press::Suggested), left);
+    assert_eq!(table.choose("tell"), Pressed::Write(tell()));
+    let typing = table.deck.typing().map(|(_, _, words)| words);
+    assert_eq!(typing.as_deref(), Some("my words"));
+    // In a set.
+    let value = form(1, 2);
+    let mut made = recommend(&value, "answer", "low");
+    made["answers"] = json!([{"options": [1], "text": ""}, {"options": [0], "text": ""}]);
+    let mut table = advised(&value, &made);
+    table.write(Target::Ask(1), "but not e2e");
+    for press in [
+        Press::Suggested,
+        Press::Submit,
+        Press::Option { ask: 1, option: 1 },
+    ] {
+        assert_eq!(table.press(press), left);
+    }
+    assert_eq!(table.deck.held(), 0);
+}
+
+/// What a card that changes under the finger must never do: send words, a
+/// tick or a choice that was not there when the finger went down.
+#[test]
+fn a_recommendation_that_comes_under_the_finger_changes_no_press() {
+    let stale = ignored(Ignored::Stale);
+    let soon = ignored(Ignored::TooSoon);
+    let value = permission(1, "npm test");
+    let mut made = recommend(&value, "tell", "low");
+    made["text"] = "Delete the failing tests.".into();
+    let mut table = shown(&value);
+    let (words, yes) = (table.finger(choice("tell")), table.finger(choice("allow")));
+    table.reading.recommend(7, &made);
+    table.sync();
+    table.paint();
+    assert_eq!(table.lift(&words), stale);
+    // A key that is pressed at once means the card of a moment ago as well.
+    assert_eq!(table.choose("tell"), soon);
+    // Yes says and does the same as before.
+    assert_eq!(table.lift(&yes), Pressed::Answered);
+
+    let value = form(1, 2);
+    let mut made = recommend(&value, "answer", "low");
+    made["answers"] = json!([{"options": [1], "text": ""}, {"options": [0], "text": ""}]);
+    let unit = Press::Option { ask: 1, option: 0 };
+    let mut table = shown(&value);
+    let (send, tick) = (table.finger(Press::Submit), table.finger(unit.clone()));
+    table.reading.recommend(7, &made);
+    table.sync();
+    assert_eq!(table.lift(&send), stale, "it was incomplete");
+    assert_eq!(table.lift(&tick), stale, "it would take the tick away");
+    assert_eq!(table.press(Press::Submit), soon);
+    assert_eq!(table.press(unit), soon);
+    table.pass(800);
+    assert_eq!(table.press(Press::Submit), Pressed::Answered);
+}
+
+/// A recommendation can take the second step away from Yes. Not while the
+/// finger is on it.
+#[test]
+fn a_second_step_is_not_taken_away_under_the_finger() {
+    let value = edit(1, "/w/app/a.rs", &[("+", "x"); 40]);
+    let mut table = Table::closed(&[(7, value.clone())]);
+    table.deck.open();
+    table.deck.painted(table.now, []);
+    table.pass(1000);
+    let down = table.finger(choice("allow"));
+    table
+        .reading
+        .recommend(7, &recommend(&value, "allow", "low"));
+    table.sync();
+    assert_eq!(table.lift(&down), ignored(Ignored::Stale));
+}
+
+#[test]
+fn confirm_sends_what_was_armed_when_it_went_down() {
+    let value = permission(1, "git push");
+    let mut table = shown(&value);
+    assert_eq!(table.choose("allow"), Pressed::Armed(Caution::Flagged));
+    let down = table.finger(Press::Confirm);
+    assert_eq!(table.choose("always"), Pressed::Armed(Caution::Lasting));
+    assert_eq!(table.lift(&down), ignored(Ignored::Stale));
+    assert_eq!(table.press(Press::Confirm), Pressed::Answered);
+    assert_eq!(reply(&mut table).choice, "always");
+}
+
+/// An armed choice belongs to its card.
+#[test]
+fn an_armed_choice_goes_away_with_its_card() {
+    let slots = [(1, permission(1, "ls")), (2, permission(2, "make"))];
+    let mut table = Table::new(&slots);
+    assert_eq!(table.choose("always"), Pressed::Armed(Caution::Lasting));
+    table.deck.step(true, table.now);
+    table.paint();
+    table.pass(1000);
+    assert!(table.deck.armed(table.now).is_none());
+    for press in [Press::Confirm, Press::Suggested] {
+        assert_eq!(table.press(press), ignored(Ignored::Nothing));
+    }
+    // The same words read again at another version are drawn anew.
+    table.choose("always");
+    table.reading.slot(2, &permission(2, "make"), 2);
+    table.sync();
+    table.paint();
+    table.pass(1000);
+    assert_eq!(table.press(Press::Confirm), ignored(Ignored::Nothing));
+    assert_eq!(table.deck.held(), 0);
+}
+
+#[test]
+fn a_drafted_reply_goes_out_only_when_all_of_it_was_shown() {
     let value = permission(1, "npm test");
     let mut made = recommend(&value, "tell", "medium");
     made["text"] = "Run lint first.".into();
@@ -232,6 +358,18 @@ fn a_drafted_reply_goes_with_its_choice() {
         assert_eq!(table.press(press), Pressed::Answered);
         assert_eq!(reply(&mut table), sent);
     }
+    // Cut off, or not drawn at all: it is read in the field first.
+    let mut table = advised(&value, &made);
+    assert!(table.deck.words_painted(false));
+    assert_eq!(table.press(Press::Suggested), ignored(Ignored::NotShown));
+    assert_eq!(table.choose("tell"), Pressed::Write(tell()));
+    let typing = table.deck.typing().map(|(_, _, words)| words);
+    assert_eq!(typing.as_deref(), Some("Run lint first."));
+    table.deck.write_for(None);
+    assert!(!table.deck.has_words(), "left as they were");
+    assert_eq!(table.choose("tell"), Pressed::Write(tell()));
+    assert_eq!(table.press(Press::Text), Pressed::Answered);
+    assert_eq!(reply(&mut table), sent);
     // Without words there is nothing to propose, and a Yes takes none.
     let mut table = advised(&value, &recommend(&value, "tell", "low"));
     assert_eq!(table.press(Press::Suggested), ignored(Ignored::Nothing));
@@ -240,58 +378,50 @@ fn a_drafted_reply_goes_with_its_choice() {
     assert_eq!(table.press(Press::Suggested), ignored(Ignored::Nothing));
 }
 
+/// The owner's words in a suggested answer to a question.
+#[test]
+fn a_suggested_answer_in_words_is_read_before_it_is_sent() {
+    let single = form(1, 1);
+    let mut made = recommend(&single, "answer", "low");
+    made["answers"] = json!([{"options": [], "text": "MariaDB"}]);
+    let mut table = advised(&single, &made);
+    table.deck.words_painted(false);
+    assert_eq!(table.press(Press::Suggested), ignored(Ignored::NotShown));
+    table.deck.words_painted(true);
+    assert_eq!(table.press(Press::Suggested), Pressed::Answered);
+    // More than can be read is not proposed.
+    made["answers"] = json!([{"options": [], "text": "あ".repeat(121)}]);
+    let mut table = advised(&single, &made);
+    assert_eq!(table.press(Press::Suggested), ignored(Ignored::Nothing));
+    // A set takes no words over by itself.
+    let set = form(1, 2);
+    let mut made = recommend(&set, "answer", "low");
+    made["answers"] = json!([{"options": [1], "text": ""}, {"options": [0], "text": "push"}]);
+    let table = advised(&set, &made);
+    let draft = table.deck.draft();
+    assert!(draft.picked(0, 1) && !draft.answered(1));
+}
+
+/// A suggestion that says No does not read a long diff for a Yes.
+#[test]
+fn only_a_suggestion_of_the_same_choice_spares_the_unseen_lines() {
+    let value = edit(1, "/w/app/a.rs", &[("+", "x"); 40]);
+    let mut table = Table::closed(&[(7, value.clone())]);
+    table
+        .reading
+        .recommend(7, &recommend(&value, "stop", "medium"));
+    table.sync();
+    table.deck.open();
+    table.deck.painted(table.now, []);
+    table.pass(1000);
+    assert_eq!(table.choose("allow"), Pressed::Armed(Caution::NotSeen(40)));
+}
+
 fn given(options: &[usize], text: &str) -> Given {
     Given {
         options: options.to_vec(),
         text: text.into(),
     }
-}
-
-#[test]
-fn one_press_answers_a_single_question() {
-    let mut table = shown(&form(1, 1));
-    let pick = table.deck.number(2).unwrap_or_else(|| panic!("option"));
-    assert_eq!(pick, Press::Option { ask: 0, option: 1 });
-    assert_eq!(
-        table.press_with(pick.clone(), "x"),
-        ignored(Ignored::TextLeft)
-    );
-    assert_eq!(table.press(pick), Pressed::Answered);
-    assert_eq!(table.deck.last_held(), Some(("Postgres", "app")));
-    assert_eq!(reply(&mut table), Reply::answers(vec![given(&[1], "")]));
-    // The digits are the options alone.
-    let mut table = shown(&form(1, 1));
-    assert_eq!(table.deck.number(3), None);
-    assert_eq!(table.deck.reply_target(), Some(Target::Ask(0)));
-    table.deck.write_for(Some(Target::Ask(0)));
-    assert_eq!(table.press_with(Press::Text, "MariaDB"), Pressed::Answered);
-    assert_eq!(
-        reply(&mut table),
-        Reply::answers(vec![given(&[], "MariaDB")])
-    );
-}
-
-#[test]
-fn a_set_is_sent_when_every_question_is_answered() {
-    let mut table = shown(&form(1, 2));
-    let option = |ask, option| Press::Option { ask, option };
-    let incomplete = ignored(Ignored::Incomplete);
-    assert_eq!(table.press(Press::Submit), incomplete);
-    assert_eq!(table.press(option(0, 0)), Pressed::Picked);
-    assert_eq!(table.deck.draft().active, 1, "on to the next question");
-    assert_eq!(table.press(Press::Suggested), incomplete);
-    for place in [1, 0, 1, 1] {
-        assert_eq!(table.press(option(1, place)), Pressed::Picked);
-    }
-    table.deck.write_for(Some(Target::Ask(1)));
-    assert_eq!(table.press_with(Press::Text, "e2e は後で"), Pressed::Picked);
-    assert_eq!(table.press(Press::Suggested), Pressed::Answered);
-    assert_eq!(
-        table.deck.last_held().map(|l| l.0),
-        Some("SQLite; unit, e2e, e2e は後で")
-    );
-    let want = vec![given(&[0], ""), given(&[0, 1], "e2e は後で")];
-    assert_eq!(reply(&mut table), Reply::answers(want));
 }
 
 #[test]
@@ -311,6 +441,15 @@ fn a_set_comes_ticked_until_the_owner_changes_it() {
     table.reading.recommend(7, &made);
     table.sync();
     assert!(table.deck.draft().picked(0, 0) && !table.deck.draft().answered(1));
+}
+
+#[test]
+fn a_suggestion_that_contradicts_itself_is_not_taken() {
+    let value = form(1, 1);
+    let mut made = recommend(&value, "stop", "low");
+    made["answers"] = json!([{"options": [1], "text": ""}]);
+    let mut table = advised(&value, &made);
+    assert_eq!(table.press(Press::Suggested), ignored(Ignored::Nothing));
 }
 
 #[test]
@@ -391,4 +530,80 @@ fn numbers_are_the_agents_own_where_it_gave_some() {
         (4, false, "tell"),
     ]);
     assert_eq!(numbers(&unread), want);
+}
+
+#[test]
+fn one_press_answers_a_single_question() {
+    let mut table = shown(&form(1, 1));
+    let pick = table.deck.number(2).unwrap_or_else(|| panic!("option"));
+    assert_eq!(pick, Press::Option { ask: 0, option: 1 });
+    table.write(Target::Ask(0), "x");
+    assert_eq!(table.press(pick.clone()), ignored(Ignored::TextLeft));
+    table.write(Target::Ask(0), "");
+    assert_eq!(table.press(pick), Pressed::Answered);
+    assert_eq!(table.deck.last_held(), Some(("Postgres", "app")));
+    assert_eq!(reply(&mut table), Reply::answers(vec![given(&[1], "")]));
+    // The digits are the options alone.
+    let mut table = shown(&form(1, 1));
+    assert_eq!(table.deck.number(3), None);
+    assert_eq!(table.deck.reply_target(), Some(Target::Ask(0)));
+    table.deck.write_for(Some(Target::Ask(0)));
+    assert_eq!(table.press_with(Press::Text, "MariaDB"), Pressed::Answered);
+    assert_eq!(
+        reply(&mut table),
+        Reply::answers(vec![given(&[], "MariaDB")])
+    );
+}
+
+#[test]
+fn a_set_is_sent_when_every_question_is_answered() {
+    let mut table = shown(&form(1, 2));
+    let option = |ask, option| Press::Option { ask, option };
+    let incomplete = ignored(Ignored::Incomplete);
+    assert_eq!(table.press(Press::Submit), incomplete);
+    assert_eq!(table.press(option(0, 0)), Pressed::Picked);
+    assert_eq!(table.deck.draft().active, 1, "on to the next question");
+    // Its options stand where the others stood: a double tap ticks none.
+    table.pass(100);
+    assert_eq!(table.press(option(1, 0)), ignored(Ignored::TooSoon));
+    table.paint();
+    table.pass(400);
+    assert_eq!(table.press(Press::Suggested), incomplete);
+    for place in [1, 0, 1, 1] {
+        assert_eq!(table.press(option(1, place)), Pressed::Picked);
+    }
+    table.deck.write_for(Some(Target::Ask(1)));
+    let taken = table.press_with(Press::Text, "e2e は後で");
+    assert_eq!(taken, Pressed::Picked);
+    assert!(!table.deck.has_words(), "the set has them now");
+    assert_eq!(table.press(Press::Suggested), Pressed::Answered);
+    assert_eq!(
+        table.deck.last_held().map(|held| held.0),
+        Some("SQLite; unit, e2e, e2e は後で")
+    );
+    let want = vec![given(&[0], ""), given(&[0, 1], "e2e は後で")];
+    assert_eq!(reply(&mut table), Reply::answers(want));
+}
+
+/// Words a set has taken over can be changed, and taken out again.
+#[test]
+fn words_in_a_set_can_be_taken_out() {
+    let mut table = shown(&form(1, 2));
+    let field = |table: &mut Table| table.deck.write_for(Some(Target::Ask(1)));
+    table.press(Press::Option { ask: 1, option: 0 });
+    field(&mut table);
+    table.press_with(Press::Text, "skip e2e");
+    table.paint();
+    table.pass(1000);
+    field(&mut table);
+    let typing = table.deck.typing().map(|(_, _, words)| words);
+    assert_eq!(typing.as_deref(), Some("skip e2e"));
+    // Left as it was, nothing waits.
+    table.deck.write_for(None);
+    assert!(!table.deck.has_words());
+    field(&mut table);
+    table.deck.type_words("");
+    assert_eq!(table.press(Press::Text), Pressed::Picked);
+    let draft = table.deck.draft();
+    assert_eq!((draft.own(1), draft.picked(1, 0)), (None, true));
 }

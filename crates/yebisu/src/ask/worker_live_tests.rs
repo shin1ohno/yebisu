@@ -226,6 +226,7 @@ fn ask_live_an_answer_of_an_earlier_run_is_fenced() {
             ..drawn.clone()
         },
         choice: "allow".into(),
+        received: false,
     }]);
     let second = deck(&mut fleet, book);
     second.wait("the fence", |s| {

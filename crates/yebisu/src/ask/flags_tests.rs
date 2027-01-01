@@ -43,6 +43,23 @@ fn dangerous_calls_are_marked() {
         ("echo x > /w/application/y", Flag::Outside),
         ("sed -i s/a/b/ .claude/settings.json", Flag::Settings),
         ("tee .git/hooks/pre-commit", Flag::Settings),
+        (
+            "kubectl -n prod delete deployment orders-api",
+            Flag::Destroys,
+        ),
+        ("helm -n prod uninstall x", Flag::Destroys),
+        ("for d in a b; do rm -rf $d; done", Flag::Destroys),
+        ("if [ -d x ]; then rm -rf x; fi", Flag::Destroys),
+        ("(cd build && rm -rf out)", Flag::Destroys),
+        ("true & rm -rf out", Flag::Destroys),
+        ("aws s3 rm s3://b --recursive", Flag::Destroys),
+        ("gh repo delete a/b", Flag::Destroys),
+        ("timeout 60 git push origin main", Flag::Publishes),
+        ("git -C /w/app push --force", Flag::Publishes),
+        (
+            "cat <<'E' > x.md && git push origin main\nE",
+            Flag::Publishes,
+        ),
     ] {
         assert!(
             found(command).contains(&want),
@@ -79,7 +96,7 @@ fn files_are_marked_by_their_path() {
     let file = |path: &str| {
         let file = FileChange {
             path: path.into(),
-            change: crate::ask::model::Change::Edit,
+            change: Change::Edit,
             note: String::new(),
             hunks: Vec::new(),
         };
