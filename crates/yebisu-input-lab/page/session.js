@@ -1,7 +1,7 @@
 // The owner's session on a real iPad: steps to tick off, kept in memory only.
 {
 const $ = (id) => document.getElementById(id);
-const {title, state, before, steps, open} = DATA.session;
+const {title, state, install, before, steps, open} = DATA.session;
 const VERDICTS = {right: '合っている', wrong: '違う'};
 const results = steps.map(() => ({verdict: null, note: ''}));
 const element = (name, className, text) => {
@@ -15,6 +15,12 @@ $('session-title').textContent = `${title}(${steps.length} 手順)`;
 $('session-state').textContent = state;
 $('session').classList.toggle('not-yet', !open);
 $('session-form').disabled = !open;
+$('session-install').hidden = !open;
+for (const {text, command} of install) {
+  const item = element('li', '', text);
+  item.append(element('pre', '', command));
+  $('session-install').querySelector('ol').append(item);
+}
 for (const line of before) $('session-before').querySelector('ul').append(element('li', '', line));
 
 /** The result as text to paste into the chat. */

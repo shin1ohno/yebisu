@@ -82,6 +82,8 @@ button[aria-pressed=true]{background:var(--newbg);border-color:var(--new);color:
 #session fieldset{border:0;padding:0;margin:0}
 #session-state{border:2px solid var(--new);border-radius:10px;padding:10px 14px;font-weight:600}
 .not-yet #session-state{border-style:dashed;border-color:var(--old);color:var(--old)}
+#session-install ol{margin:0 0 8px;padding-left:1.6em;max-width:56em}
+#session-install pre{margin:6px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:13px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
 #session-before ul{margin:0 0 8px;padding-left:1.3em;max-width:52em}
 #session-steps{padding-left:1.6em;margin:8px 0;max-width:56em}
 #session-steps>li{padding:10px 0;border-bottom:1px solid var(--line)}

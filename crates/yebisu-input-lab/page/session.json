@@ -1,6 +1,11 @@
 {
  "title": "実機の iPad で 20 分",
- "state": "まだ始められません。新しい版のビルドができたら、ここに入れ方と「始めてください」と書きます。",
+ "state": "まだ始められません。1 回目に使う版(a0a1ea4)は CI を通り、いま Simulator の実 UIKit で 82 件の操作を確かめています。通ったら、ここに「始めてください」と入れ方を書きます。",
+ "install": [
+  {"text": "Mac mini で iPad をつないでロックを外し、いつもの作業フォルダーとは別のフォルダーに、この版を取り出します。", "command": "cd ~/ManagedProjects/yebisu && git fetch origin claude/bold-franklin-h02sqp && git worktree add --detach ../yebisu-input a0a1ea4"},
+  {"text": "ビルドして iPad に入れます。初回は全部をコンパイルします。ディスクの空きが 6 GiB を切ると、途中で止まります。", "command": "cd ~/ManagedProjects/yebisu-input && /Users/shin1ohno/ManagedProjects/cos-ad147c708b1e42fb-1/tools/just ipad"},
+  {"text": "いつもの版に戻すときは、元のフォルダーで同じ命令を使います。入れ替わるのはアプリだけで、ホストや設定はどちらの版でもそのまま使えます。", "command": "cd ~/ManagedProjects/yebisu && /Users/shin1ohno/ManagedProjects/cos-ad147c708b1e42fb-1/tools/just ipad"}
+ ],
  "before": [
   "設定 › 一般 › キーボード で、日本語(ローマ字入力)、簡体字中国語(拼音)、韓国語を追加する。注音も試せるなら繁体字中国語(注音)も追加する",
   "外付けキーボードをつなぐ",
