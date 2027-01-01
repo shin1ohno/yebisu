@@ -40,9 +40,9 @@ happens and writes the result itself.
 | `device-check/proofs/*.json` | For each item, how it is proven and by what | tests, CI checks, session checks | proof records with a deliberate break and a reviewer's verdict | points at existing tests and checks by name |
 | `crates/yebisu-check` | Event format, checks, catalog of gestures, session state, result format. No GPUI, no UIKit, no clock | events, answers, time | progress, results | new; used by the app, the host tests and the try-it page |
 | `crates/yebisu/src/device_check/recorder` | Turns input callbacks, key routing, geometry, focus and lifecycle into events; what was painted (`parts`, `canvas`), what the fields hold (`fields`), what UIKit and the system say (`native`, `trace`, `system`) | taps in the input and the paint path | bounded queue of events | additive calls that compile to nothing without the feature |
-| `crates/yebisu/src/device_check/practice` | Herdr 1 and Herdr 2 hosts inside the app with a small shell; can delay, refuse, switch panes, show a popup or drop on cue | the real client wire | receipts as events | same wire crates as `mock_peer` and `core_mock` |
+| `crates/yebisu/src/device_check/practice` | Herdr 1 and Herdr 2 hosts inside the app with a small shell ("Practice hosts" below) | the real client wire, acts | receipts as events | same wire crates as `mock_peer` and `core_mock` |
 | `crates/yebisu/src/device_check/runner`, `runner_step` | One poll every 33 ms: takes the recorded events, does what the gesture's cues ask, closes a settled gesture, borrows and returns the owner's hosts and settings | taps, buttons | session progress, acts | first in the app's own poll; a mutable hook in `app.rs` for the field, the launch, the poll and the draw |
-| `crates/yebisu/src/device_check/acts`, `auto` | What the app does itself: open a practice host, set an option, fill the pasteboard, run a check alone | acts | events | the same functions a tap or the settings sheet uses |
+| `crates/yebisu/src/device_check/acts`, `acts_run`, `auto` | What the app does itself: open a practice host, set an option, fill the pasteboard, run one of its own commands or a check alone | acts | events | the same functions a tap or the settings sheet uses |
 | `crates/yebisu/src/device_check/view` | The card with the current instruction, the running evidence, the questions and the way out ("cannot do this now") | session progress | answers | never takes text focus; never changes the terminal's size |
 | `crates/yebisu/src/device_check/store` | The session's files (see below), resumed after a relaunch | results, events | files | off the UI thread, bounded queue |
 | `crates/yebisu/src/device_check/hand_tests` | A scripted hand that plays every gesture of the catalog on the real app in a host test, and the faults each claim must notice | the catalog | claims that pass or fail, marked `host_test` | the counterpart of `device-check/page/hands.js`; a new gesture needs a play and a fault there |
@@ -185,8 +185,7 @@ reason of the SDK's has that reason (`inactive`, `resigned_outside`, ...), and
 | `form.FIELD.reason`, `.closed_by` | the lines of a sheet may name a host | a static code for each |
 | `picture` by the app | nothing saves the window's picture yet | the runner |
 
-`args`, `bytes`, `link` and `over`, the facts `connection` and `host_size`, the
-check `selects` and `scrolled` by the host wait for the practice hosts.
+`scrolled` by the host is written on Herdr 1 only: on Herdr 2 the app scrolls.
 
 ### To confirm on the first run
 
@@ -301,17 +300,28 @@ while the app arranges was asked for by nobody, so it fails the attempt.
 
 The app's own checks (`auto`) run in the owner's turn, and a result that comes
 after the attempt is over is dropped. An option set for one gesture goes back
-before the next. An option that is not set has the owner's value, so a gesture
-that depends on one sets it, also to its default. An act that cannot be done,
-or whose effect is not there within 20 seconds (a practice host on the screen, a
-picture on the pasteboard), ends the attempt as something the app could not
-arrange: nothing of it passes, and only what had failed before in the owner's
-turn stays failed.
+before the next, also one that a command of `run` changed (`toggle_sidebar`, the
+app zoom). An option that is not set has the owner's value, so a gesture that
+depends on one sets it, also to its default. An act that cannot be done, also
+one of which its host says so later (`failed print on p9`), or whose effect is
+not there within 20 seconds (a practice host on the screen, an arrangement
+drawn, a picture on the pasteboard, a command of yebisu that ran), ends the
+attempt as something the app could not arrange: nothing of it passes, and only
+what had failed before in the owner's turn stays failed.
 
 Time alone can decide as well: a key that yebisu took and no host received
 within 1.5 s is lost. An open claim is therefore judged again every second,
 although nothing new was recorded, and once more when the owner ends the
 gesture.
+
+`run` has yebisu run one of its own commands (`next_tab`, `split_right`,
+`command_palette`, `find` and the others of its catalog) or open a sheet
+(`settings`, `add_host`, `edit_host`), focus a pane of a Herdr 2 tab
+(`focus_pane_1` to `focus_pane_4`), or take the focus from the terminal and give
+it back (`release_focus`, `focus_terminal`). It is recorded as a `synthetic` key
+`run`, so it never counts as the hand's, and one that yebisu refuses fails the
+act. `copy_image` with `noise` makes a picture no encoder can shrink (2700 by 2700
+is over 16 MiB); with `text` the same copy also has that text.
 
 The card must not hide what a question asks about. It keeps clear of the row
 with the cursor, so a practice program shows what the owner has to read near
@@ -321,6 +331,103 @@ A gesture ends when all its claims are settled and nothing more arrived for its
 quiet time. A text the practice host receives that the running gesture did not
 ask for fails the session's `no stray input` claim, so a late or doubled
 delivery cannot hide between two gestures.
+
+## Practice hosts
+
+`h1` and `h1b` speak Herdr 1, `h2` and `h2b` Herdr 2. Each is a thread in the app
+behind a socket pair, so the production clients, the host list, reconnect and
+launch restore treat it as any saved host; only the dial ends there. Its address
+is in the reserved domain `practice.invalid`, which no network resolves. Nothing
+in a host waits for the app's window, so it answers as long as iPadOS lets the
+app run, also during the 20 s grace; that has not been tried on an iPad.
+
+### What they do on cue
+
+| Act | Effect |
+|---|---|
+| `open` | the state every gesture starts with: an empty prompt in `p1`, which has the focus, no agent and no pin, nothing delayed or refused. A command that still waits is answered before it, or ends with its link. It undoes every act on the host before it. With `prefix` (`ctrl-a`) the host's own Herdr config names that key, and the app reads it as the host's file |
+| `arrange` | 1 to 6 `spaces`, 1 to 9 `tabs`, 1 to 4 `panes`, up to 12 `agents` and 12,000 `lines`. The first space has the tabs and its first tab the panes; every other one has a single pane. Panes are numbered from the front: those of the first tab, then one for each further tab, then one for each further space. Four panes stand as `1 \| 2 over 3 \| 4`. Names are longer than a sidebar from the third on. It comes after `open`, and the next act waits until the app shows it. It looks the same in every attempt, whatever size the host had before |
+| `shell`, `print` | runs a line in the practice shell or prints a text, in front or in `pane` |
+| `agent` | an agent takes the state `idle`, `working`, `blocked` or `done`; a pane without one gets one |
+| `fault` | `slow_dial` holds every dial back (at most a minute), also over a `restart`, until the next `open` or the end of the session, which also let a dial go on that still waits. On Herdr 1, for the next command only: `snapshot_first` shows the change at once and sends only the reply after the `delay`, `burst` sends the snapshot, the reply and the next snapshot with its surface (the focus on the pane after) in one write, `ack_only` answers and changes nothing |
+| `delay`, `refuse`, `drop`, `restore`, `restart`, `incompatible`, `report_keys`, `indent`, `focus_pane`, `popup` | as `crates/yebisu-check/src/catalog/act.rs` says |
+
+The two Herdrs have different commands, requests, arguments and receipts.
+`catalog_tests` refuses an act or a claim that names what only the other one
+has, a pane that no act before it made, and an act that a later `open` undoes.
+
+A marker word stands between 【 and 】 and counts only with both of them:
+`h1/t2` and `h1/p3` after an `arrange`, and the word at the end of `count`.
+`practice::marks::words` finds them in a row, for `frame`.
+
+The shell has, besides `echo`, `printf`, `cat`, `edit`, `keys`, `glyphs`, `flood`,
+`clear` and `exit`:
+
+| Command | Prints |
+|---|---|
+| `lines 300 [links]` | numbered lines; with `links` every third one holds an address |
+| `block NAME` | a text to be selected (`numbers`, `wide`, `path`, `emoji`, `mixed`) on a cleared screen, below the 48 pt of the edit bar. The host says where it lies (`block`), and again whenever a resize or more output moved it. `print` does the same for a text without control sequences |
+| `links [KIND]` | an address of each kind: `plain` in a sentence, `osc8` behind other words, `wide` among wide characters, `mailto`, and `long`, which no iPad shows in one row |
+| `count 60 [WORD]` | one line a second, and at the end WORD as a marker that only the screen shows |
+| `full [2]` | the whole screen again and again, one number on every row inside a closed frame; 2 s after the last change of size it holds still, until `full` runs again |
+| `returns` | asks for the kitty flags 1 and 4 (`CSI > 5 u`) and shows each input as the bytes that came |
+
+The pages behind the links come from a small server on `127.0.0.1:47156`, which
+runs from the first act on that prints a link. The app's port forwards listen in
+the same way, so the build needs no other entitlement, and no other device
+reaches it. A page that is opened is a `request` of the host `pages`; any other
+path is recorded as `other`. Whether iPadOS lets the app answer while the browser
+is in front has not been tried on an iPad: without that request, ask the owner
+what the browser showed.
+
+### What they record
+
+Receipts name the connection they came over: `link` grows with every dial, also
+over a relaunch. Herdr 2 has the `bytes` of each input; Herdr 1 hands keys and
+texts over by name, so it has none. Requests have `direction`, `label`, `mode`,
+`query`, `offset` and `lines`, and `columns`, `rows` and `history` where a size
+or a history is asked for; `attach` has `link`. A command is followed by
+`answered` or `refused` with its name when the reply goes out, and on Herdr 1
+each snapshot by `sent snapshot`. That and `notified` say that somebody was
+connected to hear it. Herdr 1 records how far it was told to scroll; Herdr 2 is
+told nothing, so there only the app knows.
+
+### Where they are simpler than a real host
+
+| Practice host | Real host |
+|---|---|
+| Ids are `p1`, `t1`, `w1` | Herdr 1 writes `w1:p1`; to the app both are opaque |
+| The shell reads what the host recorded, not a pty | a shell behind a terminal; line editing is enough for the steps and no more |
+| Bracketed paste is on in every program | only where the program asks |
+| No SSH: no open ports, no list of running spaces, and one space (`default`) on Herdr 2 | read over SSH beside the dial. The Herdr config is the exception: the app gets it where it would read the file |
+| Every command of Herdr 1 publishes a snapshot before its reply, unless a fault says otherwise | the daemon publishes what changed, in an order that the client may not rely on |
+| An agent keeps `done` until an act changes it | Herdr 1 calls a finished agent idle once its tab was looked at |
+| A notification is withheld while a viewer has its tab in front and reports the focus, and is not sent later (`withheld finished`). That is how the written steps describe it | the daemon's own rule, whose source was not read |
+| The app alone lays out the panes of Herdr 2, so the host computes a block's place from the document and the sizes. It is right while the panes of the tab share the screen | nobody asks a real host |
+| `terminal.put` keeps nothing; the path is fixed | writes the file |
+| On Herdr 1 a pane of which nothing was asked yet is printed anew for a new size | folds its lines over |
+| A core that starts again has the first document, with a version after the last | keeps the document |
+| A Herdr 2 receipt does not say in which direction a tab was split or what a name became: the app writes both into the document. Read `layout.*` | the same |
+| Joined emoji take two columns for each part, as in the app's own emulator | Herdr 1's emulator may count otherwise |
+| 12,000 lines of history in every pane | configured on the host |
+
+A host waits for nobody: a viewer that takes no bytes for 5 s, or leaves 8 MiB of
+output unused, loses its own link and no other.
+
+### What is given back
+
+| Changed | Back |
+|---|---|
+| The practice host | with the next `open`, and at the end of the session, when its thread stops |
+| The app's tab, pane and zoom on a Herdr 2 host | with the next `open`: the host is then opened as for the first time |
+| Settings, command palette, Find, rename, the host sheets, the forward sheet, New space, the menus of a row, the link card, Resize panes, Select text | with the next `open`, after a gesture with `run`, and at the end. The search field closes by the hand only, so no act opens it |
+| The focus that `release_focus` or the hand took from the terminal | with the next `open` |
+| A setting that a command of `run` changed | before the next gesture is arranged |
+| The tabs of a Herdr 2 practice host, which the app writes into its container like those of any other (`core-…-default.json`), and agents pinned on a practice host | at the end or a pause of the session, and at the next launch when the app was killed in the middle; the pins also with the next `open` |
+| The pasteboard | never ("Running it" below) |
+
+On a Mac the hosts outlive a closed window, with everything typed into them, until
+the session ends or is paused.
 
 ## Order
 

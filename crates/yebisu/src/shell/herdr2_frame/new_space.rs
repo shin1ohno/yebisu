@@ -153,7 +153,7 @@ impl Smoke {
         self.shell.herdr2.new_space.is_some()
     }
 
-    fn close_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_new_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shell.herdr2.new_space = None;
         #[cfg(all(target_os = "ios", not(test)))]
         self.shell.herdr2.host_probe.take();

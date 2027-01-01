@@ -1,35 +1,19 @@
 //! The shipped catalog against what the app can do: a name nobody knows would
 //! only show on the iPad, as a gesture that could not be arranged.
-use super::{acts, auto};
-use crate::settings::Values;
+use super::{acts, auto, practice};
+use crate::{settings::Values, shell::HerdrKind};
+use std::collections::BTreeMap;
 use yebisu_check::{
     catalog::{Act, Catalog, Claim, Gesture},
     checks::Check,
 };
 
-/// What nobody writes yet, by the names of facts and checks: "it never
-/// happened" would be true of each. These wait for the practice hosts: a count
-/// of their connections, the size they were told, and where they printed a text
-/// to be selected.
-const NOT_RECORDED: &[&str] = &[
-    // keep-sorted start
-    "connection",
-    "host_size",
-    "selects",
-    // keep-sorted end
-];
-
 /// Arguments about fields that stay empty: an event without them fits none, and
-/// "never by an old client" would be true of every app. Of the recorder's why,
-/// and what would give it, is in docs/device-session.md ("Reads that are
-/// missing"); `args`, `bytes`, `link` and `over` are the practice hosts'.
+/// "never by an old client" would be true of every app. Why, and what would give
+/// it, is in docs/device-session.md ("Reads that are missing").
 const EMPTY_FIELDS: &[&str] = &[
     // keep-sorted start
-    "args",
-    "bytes",
     "characters",
-    "link",
-    "over",
     "usage",
     // keep-sorted end
 ];
@@ -85,12 +69,8 @@ fn arguments(parts: &serde_json::Map<String, serde_json::Value>) -> Vec<String> 
             // iPadOS says so about a notification only.
             "accepted" => named("to") != "notification",
             "pointer" => part == "pencil",
-            // The session saves no picture of its own, and the practice hosts do
-            // not say yet by how much they were told to scroll.
-            "by" => {
-                (named("is") == "picture" && part == "app")
-                    || (named("is") == "scrolled" && part == "host")
-            }
+            // The session saves no picture of its own.
+            "by" => named("is") == "picture" && part == "app",
             name => EMPTY_FIELDS.contains(&name),
         };
         if given && empty {
@@ -136,7 +116,7 @@ fn unrecorded(claim: &Claim) -> Vec<String> {
     for check in claim.only_if.iter().chain(&claim.checks) {
         names(&serde_json::json!(check), &mut found);
     }
-    found.retain(|name| name.ends_with(", asked for") || NOT_RECORDED.contains(&name.as_str()));
+    found.retain(|name| name.ends_with(", asked for"));
     found.sort();
     found.dedup();
     let named = found.into_iter();
@@ -149,7 +129,8 @@ fn unrecorded(claim: &Claim) -> Vec<String> {
 fn with_acts(acts: &str) -> Vec<String> {
     let text = format!(
         r#"{{"id": "m", "stages": [{{"id": "s", "title": "s", "setup": []}}], "gestures": [
-         {{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5, "prepare": [{acts}],
+         {{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5, "settle_ms": 100000,
+          "prepare": [{acts}],
           "claims": [{{"items": ["m/1"], "say": "x", "source": "auto",
                       "checks": [{{"check": "seen", "what": {{"is": "any_input"}},
                                   "times": {{"at_least": 1}}}}]}}]}}]}}"#
@@ -193,6 +174,18 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
     for claim in &gesture.claims {
         found.extend(unrecorded(claim));
     }
+    found.extend(strangers(gesture));
+    let acts = gesture.prepare.iter();
+    let acts: Vec<&Act> = acts
+        .chain(gesture.cues.iter().map(|cue| &cue.act))
+        .collect();
+    for check in gesture.claims.iter().flat_map(Claim::every_check) {
+        if let Check::Selects { block, .. } = check
+            && !acts.iter().any(|act| prints(act, block))
+        {
+            found.push(format!("no host prints {block:?} to be selected"));
+        }
+    }
     for check in gesture.claims.iter().flat_map(Claim::every_check) {
         if let Check::Auto { name } = check
             && !run.contains(&name.as_str())
@@ -201,6 +194,158 @@ fn of_gesture(gesture: &Gesture) -> Vec<String> {
         }
     }
     found
+}
+
+/// Commands of yebisu that only one Herdr has. `acts_run` shows that the table
+/// is whole.
+pub(super) const ONLY_ON: [(&str, HerdrKind); 7] = [
+    // keep-sorted start
+    ("find", HerdrKind::Herdr1),
+    ("focus_pane_1", HerdrKind::Herdr2),
+    ("focus_pane_2", HerdrKind::Herdr2),
+    ("focus_pane_3", HerdrKind::Herdr2),
+    ("focus_pane_4", HerdrKind::Herdr2),
+    ("new_workspace", HerdrKind::Herdr1),
+    ("resize_mode", HerdrKind::Herdr2),
+    // keep-sorted end
+];
+
+/// Where the two Herdrs differ: what an act or a claim names that its practice
+/// host does not have. The act would fail on the iPad, and the claim never see it.
+fn strangers(gesture: &Gesture) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut hosts: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut shown = None;
+    let first = gesture.prepare.iter().map(|act| (act, true));
+    let cued = gesture.cues.iter().map(|cue| (&cue.act, false));
+    for (act, first) in first.chain(cued) {
+        match act {
+            Act::Open { host, .. } | Act::Arrange { host, .. } => {
+                if let Act::Open { .. } = act {
+                    shown = acts::kind(host).ok();
+                }
+                hosts.insert(host, practice::tests::panes(act));
+            }
+            Act::Run { command, .. } => {
+                let only = ONLY_ON.iter().find(|(name, _)| name == command);
+                if let (Some((_, kind)), Some(shown)) = (only, shown)
+                    && *kind != shown
+                {
+                    found.push(format!("{command} is none of {shown:?}"));
+                }
+            }
+            Act::Shell { host, pane, .. } | Act::Print { host, pane, .. } => {
+                found.extend(missing(&hosts, host, pane.as_deref().filter(|_| first)));
+            }
+            Act::FocusPane { host, pane } | Act::Agent { host, pane, .. } => {
+                // The hand may have opened it before a cue.
+                found.extend(missing(&hosts, host, first.then_some(pane.as_str())));
+            }
+            _ => {}
+        }
+    }
+    found.extend(undone(gesture));
+    let opened: Vec<&str> = hosts.keys().copied().collect();
+    for claim in &gesture.claims {
+        for check in claim.only_if.iter().chain(&claim.checks) {
+            strange_parts(&serde_json::json!(check), &opened, &mut found);
+        }
+    }
+    found
+}
+
+/// What is arranged on a host before its `open`, which begins it anew.
+fn undone(gesture: &Gesture) -> Vec<String> {
+    let all: Vec<serde_json::Value> = (gesture.prepare.iter())
+        .map(|act| serde_json::json!(act))
+        .collect();
+    let opens = |act: &serde_json::Value, host: &str| act["do"] == "open" && act["host"] == host;
+    let lost = all.iter().enumerate().filter_map(|(at, act)| {
+        let (name, host) = (act["do"].as_str()?, act["host"].as_str()?);
+        let before = all[..at].iter().any(|one| opens(one, host));
+        let after = all[at + 1..].iter().any(|one| opens(one, host));
+        let lost = name != "open" && after || name == "arrange" && !before;
+        lost.then(|| format!("{name} on {host} comes before its open"))
+    });
+    lost.collect()
+}
+
+/// Why `pane` is none of `host`, if it is none.
+fn missing(hosts: &BTreeMap<&str, Vec<String>>, host: &str, pane: Option<&str>) -> Option<String> {
+    let (pane, panes) = (pane?, hosts.get(host)?);
+    let there = panes.iter().any(|one| one == pane);
+    (!there).then(|| format!("{host} has no pane {pane}"))
+}
+
+fn strange_parts(value: &serde_json::Value, opened: &[&str], found: &mut Vec<String>) {
+    use serde_json::Value;
+    match value {
+        Value::Object(parts) => {
+            let named = |name: &str| parts.get(name).and_then(Value::as_str);
+            let at = named("at").and_then(|at| at.split('/').next());
+            // Without a name it may be any host of the gesture.
+            let host = named("host").or(at);
+            let asked = host.map_or_else(|| opened.to_vec(), |host| vec![host]);
+            let known: Vec<_> = (asked.iter())
+                .filter_map(|host| practice::tests::vocabulary(host))
+                .collect();
+            let no = |has: &dyn Fn(&practice::tests::Vocabulary) -> bool| {
+                !known.is_empty() && !known.iter().any(|all| has(all))
+            };
+            let hosts = asked.join(" or ");
+            if let Some(host) = host.filter(|_| !known.is_empty())
+                && !opened.contains(&host)
+            {
+                found.push(format!("no act opens {host}"));
+            }
+            if named("is") == Some("request") {
+                let method = named("method").unwrap_or_default();
+                if no(&|all| all.requests.contains(&method)) {
+                    found.push(format!("{hosts} records no request {method}"));
+                }
+                let args = parts.get("args").and_then(Value::as_object);
+                for name in args.into_iter().flat_map(|args| args.keys()) {
+                    if no(&|all| all.arguments.contains(&name.as_str())) {
+                        found.push(format!("{hosts} records no argument {name}"));
+                    }
+                }
+            }
+            if named("is") == Some("host") {
+                let did = named("did").unwrap_or_default();
+                let (first, rest) = did.split_once(' ').unwrap_or((did, ""));
+                let does = |all: &practice::tests::Vocabulary| match first {
+                    "answered" | "refused" => all.requests.contains(&rest),
+                    _ => all.does.contains(&first),
+                };
+                if no(&does) {
+                    found.push(format!("{hosts} never does {did}"));
+                }
+            }
+            let bytes = parts.get("bytes").is_some_and(|bytes| !bytes.is_null());
+            if bytes && no(&|all| all.bytes) {
+                found.push(format!("{hosts} gets no bytes"));
+            }
+            parts
+                .values()
+                .for_each(|part| strange_parts(part, opened, found));
+        }
+        Value::Array(parts) => parts
+            .iter()
+            .for_each(|part| strange_parts(part, opened, found)),
+        _ => {}
+    }
+}
+
+/// Whether `act` has a host print `text` and say where it lies.
+fn prints(act: &Act, text: &str) -> bool {
+    match act {
+        Act::Print { text: printed, .. } => printed == text,
+        Act::Shell { line, .. } => {
+            let name = line.strip_prefix("block ");
+            name.and_then(practice::block).as_deref() == Some(text)
+        }
+        _ => false,
+    }
 }
 
 #[test]
@@ -236,12 +381,13 @@ fn every_kind_of_mistake_is_found() {
     }
 }
 
-/// The vocabulary is ahead of the app: each act it has no hands for yet is
-/// named here, and refused when it is asked for (`acts_tests`).
+/// Each act that no host or app can do is named here, and refused when it is
+/// asked for (`acts_tests`).
 #[test]
-fn an_act_the_app_cannot_do_yet_is_named() {
-    for (act, says) in acts::tests::NOT_YET {
-        let found = with_acts(act);
+fn an_act_nobody_can_do_is_named() {
+    for (act, says) in acts::tests::REFUSED {
+        let opened = r#"{"do": "open", "host": "h1"}, {"do": "open", "host": "h2"}"#;
+        let found = with_acts(&format!("{opened}, {act}"));
         assert_eq!(found.len(), 1, "{act}: {found:?}");
         assert!(found[0].contains(says), "{act}: {found:?}");
     }
@@ -249,6 +395,123 @@ fn an_act_the_app_cannot_do_yet_is_named() {
         with_acts(r#"{"do": "copy_image", "width": 6, "height": 4}, {"do": "open", "host": "h2"}"#),
         Vec::<String>::new()
     );
+}
+
+/// The two Herdrs have different names for what they get, and each has commands
+/// and receipts of its own.
+#[test]
+fn what_only_the_other_herdr_has_is_named() {
+    let of = |acts: &str, what: &str| {
+        let text = format!(
+            r#"{{"id": "m", "stages": [{{"id": "s", "title": "s", "setup": []}}], "gestures": [
+             {{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5,
+              "prepare": [{acts}],
+              "claims": [{{"items": ["m/1"], "say": "x", "source": "auto",
+                  "checks": [{{"check": "seen", "what": {what}, "times": {{"at_least": 1}}}}]}}]}}]}}"#
+        );
+        let catalog = Catalog::parse(&text).unwrap_or_else(|error| panic!("{error}"));
+        mistakes(&catalog)
+    };
+    let open = |host: &str| format!(r#"{{"do": "open", "host": "{host}"}}"#);
+    let (h1, h2, any) = (open("h1"), open("h2"), r#"{"is": "any_input"}"#);
+    for (acts, what, says) in [
+        (
+            &h1,
+            r#"{"is": "request", "method": "terminal.run"}"#,
+            "no request terminal.run",
+        ),
+        (
+            &h2,
+            r#"{"is": "request", "method": "pane.split"}"#,
+            "no request pane.split",
+        ),
+        (
+            &h1,
+            r#"{"is": "request", "method": "pane.split", "args": {"history": 5}}"#,
+            "no argument history",
+        ),
+        (
+            &h2,
+            r#"{"is": "request", "method": "attach", "host": "h1"}"#,
+            "no act opens h1",
+        ),
+        (
+            &h2,
+            r#"{"is": "host", "did": "sent snapshot"}"#,
+            "never does sent snapshot",
+        ),
+        (
+            &h2,
+            r#"{"is": "host", "did": "answered pane.split"}"#,
+            "never does answered pane.split",
+        ),
+        (
+            &h2,
+            r#"{"is": "host", "did": "notified finished"}"#,
+            "never does notified finished",
+        ),
+        (&h1, r#"{"is": "received", "bytes": "0d"}"#, "gets no bytes"),
+    ] {
+        let found = of(acts, what);
+        assert_eq!(found.len(), 1, "{what}: {found:?}");
+        assert!(found[0].contains(says), "{what}: {found:?}");
+    }
+    for (acts, says) in [
+        (
+            format!(r#"{h1}, {{"do": "run", "command": "focus_pane_2"}}"#),
+            "focus_pane_2 is none of",
+        ),
+        (
+            format!(r#"{h2}, {{"do": "run", "command": "find"}}"#),
+            "find is none of",
+        ),
+        (
+            format!(r#"{h1}, {{"do": "print", "host": "h1", "text": "x", "pane": "p3"}}"#),
+            "h1 has no pane p3",
+        ),
+        (
+            format!(r#"{{"do": "delay", "host": "h1", "ms": 5}}, {h1}"#),
+            "delay on h1 comes before its open",
+        ),
+        (
+            format!(r#"{h1}, {{"do": "arrange", "host": "h1b"}}"#),
+            "arrange on h1b comes before its open",
+        ),
+        (
+            format!(r#"{h2}, {{"do": "agent", "host": "h2", "pane": "p3", "state": "idle"}}"#),
+            "h2 has no pane p3",
+        ),
+    ] {
+        let found = of(&acts, any);
+        assert_eq!(found.len(), 1, "{acts}: {found:?}");
+        assert!(found[0].contains(says), "{acts}: {found:?}");
+    }
+    let arranged = r#"{"do": "arrange", "host": "h2", "panes": 3}"#;
+    let agent = r#"{"do": "agent", "host": "h2", "pane": "p3", "state": "idle"}"#;
+    let split = r#"{"is": "request", "method": "terminal.run", "host": "h2"}"#;
+    let none = of(&format!("{h1}, {h2}, {arranged}, {agent}"), split);
+    assert_eq!(none, Vec::<String>::new());
+}
+
+/// A drag over a text that no host printed would be open for good.
+#[test]
+fn a_text_to_be_selected_has_to_be_printed() {
+    let of = |act: &str, block: &str| {
+        let text = serde_json::json!({"id": "m",
+            "stages": [{"id": "s", "title": "s", "setup": []}],
+            "gestures": [{"id": "g", "stage": "s", "title": "g", "steps": ["x"], "seconds": 5,
+                "prepare": [serde_json::from_str::<serde_json::Value>(act).ok()],
+                "claims": [{"items": ["m/1"], "say": "x", "source": "auto",
+                    "checks": [{"check": "selects", "pointer": "finger", "block": block}]}]}]});
+        let catalog = Catalog::parse(&text.to_string()).unwrap_or_else(|error| panic!("{error}"));
+        let found = mistakes(&catalog).into_iter();
+        found.filter(|line| line.contains("no host prints")).count()
+    };
+    let path = practice::block("path").unwrap_or_default();
+    let named = r#"{"do": "shell", "host": "h1", "line": "block path"}"#;
+    assert_eq!((of(named, &path), of(named, "another")), (0, 1));
+    let own = r#"{"do": "print", "host": "h2", "text": "my own words"}"#;
+    assert_eq!((of(own, "my own words"), of(own, &path)), (0, 1));
 }
 
 #[test]
@@ -276,15 +539,6 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
             "drawn, asked for",
         ),
         (
-            serde_json::json!({"check": "kept", "fact": {"host_size": "h1"}, "across": given}),
-            "host_size",
-        ),
-        (
-            serde_json::json!({"check": "during", "from": given, "checks": [
-                {"check": "selects", "pointer": "finger", "block": "x"}]}),
-            "selects",
-        ),
-        (
             serde_json::json!({"check": "never", "given": given,
                 "what": {"is": "touched", "pointer": "pencil"}}),
             "pointer, asked for",
@@ -309,10 +563,6 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
                 "across": given}),
             "search.selected, asked for",
         ),
-        (
-            serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1", "over": "new"}),
-            "over, asked for",
-        ),
     ] {
         assert_eq!(of(check), [format!("nobody records {says} yet")]);
     }
@@ -329,6 +579,16 @@ fn a_claim_about_what_nobody_records_yet_is_named() {
         serde_json::json!({"check": "kept", "fact": "frame", "across": given}),
         serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1"}),
         serde_json::json!({"check": "candidate_on_clause", "range": "empty"}),
+        serde_json::json!({"check": "receives", "stream": "x", "at": "h1/p1", "over": "new"}),
+        serde_json::json!({"check": "is", "fact": {"host_size": "h1"}, "same_as": "size", "given": given}),
+        serde_json::json!({"check": "seen", "given": given, "times": {"exactly": 1},
+            "what": {"is": "request", "method": "pane.split", "args": {"direction": "right"}}}),
+        serde_json::json!({"check": "seen", "given": given, "times": {"exactly": 1},
+            "what": {"is": "received", "bytes": "1b5b31333b3575"}}),
+        serde_json::json!({"check": "kept", "fact": {"screen": "selecting"}, "across": given}),
+        serde_json::json!({"check": "candidate_on_clause", "after": given}),
+        serde_json::json!({"check": "during", "from": given, "checks": [
+            {"check": "selects", "pointer": "finger", "block": "x"}]}),
     ] {
         assert_eq!(of(check), Vec::<String>::new());
     }

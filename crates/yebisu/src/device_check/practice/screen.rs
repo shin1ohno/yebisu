@@ -19,8 +19,9 @@ use std::time::{Duration, Instant};
 
 mod text;
 
-/// Lines above the screen that a pane keeps.
-pub(super) const HISTORY: usize = 5_000;
+/// Lines above the screen that a pane keeps: more than the 10,000 that the app
+/// asks for when it attaches.
+pub(super) const HISTORY: usize = 12_000;
 /// How long the app may go on sending key reports after the program ended
 /// them: it reads the end later than the host sent it.
 const LATE_REPORTS: Duration = Duration::from_secs(1);

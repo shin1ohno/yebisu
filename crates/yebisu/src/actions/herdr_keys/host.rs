@@ -160,6 +160,24 @@ impl HostKeys {
         }
     }
 
+    /// The config of this terminal's host was read, whatever came of it.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn is_read(&self, terminal: &TerminalView) -> bool {
+        self.current(terminal) && self.result.is_some()
+    }
+
+    /// Reads the config at the next poll as after a new connection: a practice
+    /// host gets another one without a new daemon.
+    #[cfg(any(test, feature = "device-check"))]
+    pub(crate) fn read_again(&mut self) {
+        if let Some(pending) = &self.pending {
+            pending.cancel();
+        }
+        self.connection = None;
+        self.result = None;
+        self.clear_press();
+    }
+
     #[cfg(test)]
     pub(crate) fn set_test_config(&mut self, terminal: &TerminalView, config: &str) {
         self.set_test_read(terminal, Some(Some(config)));
@@ -338,9 +356,25 @@ fn start(target: String, cx: &mut Context<Smoke>) -> Pending {
     }
 }
 
+/// The config of a practice host, which has no SSH to read it over.
+#[cfg(any(test, feature = "device-check"))]
+fn practice(target: &str) -> Option<Result<Profile, Fallback>> {
+    use crate::device_check::practice;
+    let config = practice::config(practice::name(target)?);
+    Some(Profile::from_file(match &config {
+        Ok(Some(config)) => Ok(config.as_bytes()),
+        Ok(None) => Err(Fallback::MissingFile),
+        Err(_) => Err(Fallback::ReadFailed),
+    }))
+}
+
 #[cfg(target_os = "ios")]
 fn read(target: &str, cancelled: &AtomicBool) -> Result<Profile, Fallback> {
     use sheprd_client::{Error, ssh};
+    #[cfg(any(test, feature = "device-check"))]
+    if let Some(profile) = practice(target) {
+        return profile;
+    }
     #[cfg(target_abi = "sim")]
     if std::env::var_os("YEBISU_TERMINAL_QA").is_some()
         || std::env::var_os("YEBISU_CORE_QA").is_some()
@@ -369,7 +403,12 @@ fn read(target: &str, cancelled: &AtomicBool) -> Result<Profile, Fallback> {
 }
 
 #[cfg(not(target_os = "ios"))]
-fn read(_: &str, _: &AtomicBool) -> Result<Profile, Fallback> {
+fn read(target: &str, _: &AtomicBool) -> Result<Profile, Fallback> {
+    #[cfg(test)]
+    if let Some(profile) = practice(target) {
+        return profile;
+    }
+    let _ = target;
     Err(Fallback::Unavailable)
 }
 

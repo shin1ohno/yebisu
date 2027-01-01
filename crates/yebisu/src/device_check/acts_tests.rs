@@ -85,34 +85,32 @@ fn an_act_no_host_took_is_an_error(cx: &mut TestAppContext) {
     });
 }
 
-/// Acts of the vocabulary that the app has no hands for yet, and what the
-/// refusal names.
-pub(in crate::device_check) const NOT_YET: &[(&str, &str)] = &[
-    (r#"{"do": "arrange", "host": "h1", "tabs": 3}"#, "arrange"),
+/// Acts that no host or app can do, and what the refusal names.
+pub(in crate::device_check) const REFUSED: &[(&str, &str)] = &[
     (
-        r#"{"do": "fault", "host": "h1", "kind": {"slow_dial": 900}}"#,
-        "fault",
+        r#"{"do": "arrange", "host": "h1", "tabs": 10}"#,
+        "1 to 9 tabs",
+    ),
+    (
+        r#"{"do": "fault", "host": "h1", "kind": {"slow_dial": 60001}}"#,
+        "a minute at most",
     ),
     (
         r#"{"do": "fault", "host": "h2", "kind": "ack_only"}"#,
-        "fault",
+        "snapshot",
     ),
-    (r#"{"do": "run", "command": "zoom"}"#, "zoom"),
+    (r#"{"do": "run", "command": "open_px0"}"#, "open_px0"),
     (
-        r#"{"do": "agent", "host": "h1", "pane": "p1", "state": "done"}"#,
-        "agent",
-    ),
-    (
-        r#"{"do": "open", "host": "h1", "prefix": "ctrl-a"}"#,
-        "prefix",
+        r#"{"do": "agent", "host": "h1", "pane": "p1", "state": "asleep"}"#,
+        "asleep",
     ),
     (
-        r#"{"do": "copy_image", "width": 6, "height": 4, "noise": true}"#,
-        "noise",
+        r#"{"do": "open", "host": "h1", "prefix": "a"}"#,
+        "no Herdr prefix",
     ),
     (
-        r#"{"do": "copy_image", "width": 6, "height": 4, "text": "beside"}"#,
-        "text beside",
+        r#"{"do": "copy_image", "width": 6, "height": 9000, "noise": true}"#,
+        "6 x 9000",
     ),
     (
         r#"{"do": "focus_pane", "host": "h2", "pane": "p2"}"#,
@@ -124,11 +122,11 @@ pub(in crate::device_check) const NOT_YET: &[(&str, &str)] = &[
 /// None of them is skipped in silence, in the order the runner asks: first the
 /// hosts, then the app.
 #[gpui::test]
-fn an_act_that_cannot_be_done_yet_is_refused(cx: &mut TestAppContext) {
+fn an_act_that_cannot_be_done_is_refused(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
     let hosts = practice::Practice::start();
     let (turn, _alive) = turn();
-    for (text, says) in NOT_YET {
+    for (text, says) in REFUSED {
         let act: Act = serde_json::from_str(text).unwrap_or_else(|error| panic!("{text}: {error}"));
         let refused = match hosts.act(&act) {
             Ok(true) => panic!("{text}: a host did it"),
@@ -181,6 +179,23 @@ fn the_pasteboard_gets_the_text_or_a_picture_of_that_size(cx: &mut TestAppContex
     // Its corners and halves differ, so a turned or cut one shows.
     assert_ne!(pixels.get_pixel(1, 1), pixels.get_pixel(58, 1));
     assert_ne!(pixels.get_pixel(30, 1), pixels.get_pixel(30, 38));
+    // Noise stays as large as its pixels, and a text beside a picture is in the
+    // same copy.
+    let noise = Act::CopyImage {
+        width: 200,
+        height: 100,
+        noise: true,
+        text: Some("別の形".into()),
+    };
+    assert_eq!(act(&view, cx, noise), Some(true));
+    let item = cx.update(|_, cx| cx.read_from_clipboard());
+    let item = item.unwrap_or_else(|| panic!("nothing was copied"));
+    assert_eq!(item.text().as_deref(), Some("別の形"));
+    let size = item.entries.iter().find_map(|entry| match entry {
+        ClipboardEntry::Image(image) => Some(image.bytes.len()),
+        _ => None,
+    });
+    assert!(size.is_some_and(|size| size > 200 * 100 * 3), "{size:?}");
     view.update(cx, |this, cx| {
         for (width, height) in [(0, 1), (1, 0), (MAX_SIDE + 1, 1)] {
             let act = Act::CopyImage {

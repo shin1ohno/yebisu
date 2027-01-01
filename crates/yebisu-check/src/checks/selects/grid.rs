@@ -45,31 +45,35 @@ pub(super) fn rows(block: &str, columns: u16) -> Vec<Row> {
     rows
 }
 
-/// The characters of `line` with what belongs to them, and their columns.
+/// The characters of `line` with what belongs to them, and their columns. A
+/// terminal counts each part of a joined emoji by itself (`👩` and `💻` take two
+/// columns each), and no sign after a character makes it wider.
 fn clusters(line: &str) -> Vec<(String, u16)> {
     let mut all: Vec<(String, u16)> = Vec::new();
     let mut joined = false;
     let mut flag = false;
     for char in line.chars() {
         let half_flag = matches!(char, '\u{1f1e6}'..='\u{1f1ff}');
-        let belongs = joined || joins(char) || (flag && half_flag);
-        joined = char == '\u{200d}';
-        flag = half_flag && !flag;
+        let second_half = flag && half_flag;
+        let belongs = joined || joins(char) || second_half;
+        let width = if is_wide(char) { 2 } else { 1 };
         match all.last_mut().filter(|_| belongs) {
-            Some((text, width)) => {
+            Some((text, columns)) => {
                 text.push(char);
-                // The emoji form of a symbol is wide.
-                if char == '\u{fe0f}' {
-                    *width = 2;
+                let tone = matches!(char, '\u{1f3fb}'..='\u{1f3ff}');
+                if tone || joined && !joins(char) {
+                    *columns += width;
                 }
             }
-            None => all.push((char.to_string(), if is_wide(char) { 2 } else { 1 })),
+            None => all.push((char.to_string(), width)),
         }
+        joined = char == '\u{200d}';
+        flag = half_flag && !flag;
     }
     all
 }
 
-/// Takes no column of its own.
+/// Belongs to the character before it.
 fn joins(char: char) -> bool {
     matches!(char,
         '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{300}'..='\u{36f}' | '\u{3099}'..='\u{309a}'

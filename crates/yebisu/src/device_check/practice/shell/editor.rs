@@ -16,7 +16,12 @@ pub(super) struct Editor {
     insert: bool,
     /// The typed `:` command.
     command: Option<String>,
+    /// The last keys that are no text, as they arrived.
+    chords: Vec<String>,
 }
+
+/// As many as the first row has room for on any iPad.
+const CHORDS: usize = 6;
 
 impl Default for Editor {
     fn default() -> Self {
@@ -26,6 +31,7 @@ impl Default for Editor {
             column: 0,
             insert: false,
             command: None,
+            chords: Vec::new(),
         }
     }
 }
@@ -52,7 +58,12 @@ impl Editor {
                 let mut one = chord.chars();
                 match (one.next(), one.next()) {
                     (Some(c), None) => self.character(c),
-                    _ => self.key(chord),
+                    _ => {
+                        self.chords.push(chord.clone());
+                        let old = self.chords.len().saturating_sub(CHORDS);
+                        self.chords.drain(..old);
+                        self.key(chord)
+                    }
                 }
             }
             Received::Image { .. } | Received::Raw(_) => false,
@@ -180,6 +191,12 @@ impl Editor {
             None if cols < 36 => "\x1b[7mNORMAL\x1b[0m\x1b[K".to_owned(),
             None => "\x1b[7mNORMAL\x1b[0m  i 入力  Esc 戻る  q 終わり\x1b[K".to_owned(),
         });
+        let chords = self.chords.join(" ");
+        // At the right edge, where neither mode has text.
+        if self.command.is_none() && !chords.is_empty() && chords.len() + 40 <= cols {
+            let column = cols - chords.len() + 1;
+            out.push_str(&format!("\x1b[{column}G{chords}"));
+        }
         for index in top..top + lines {
             out.push_str("\r\n");
             match self.text.get(index) {

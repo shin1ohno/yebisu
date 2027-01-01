@@ -3,7 +3,7 @@
 //! 33 ms poll and from the card's buttons.
 use super::{
     acts::{self, Copying, Turn},
-    recorder,
+    acts_run, recorder,
     store::{self, At, Store},
 };
 use crate::{Error, Result, app::Smoke, settings::Values};
@@ -70,6 +70,11 @@ pub(super) fn marks(gesture: &Gesture) -> Vec<String> {
 /// app's own ([`acts::perform`]).
 pub(crate) trait Hosts {
     fn act(&self, act: &Act) -> Result<bool>;
+    /// They were started for this session just now. On a Mac they outlive a
+    /// closed window, with everything that was typed into them.
+    fn fresh(&self) -> bool {
+        true
+    }
 }
 
 /// Milliseconds since the session began, across a relaunch.
@@ -126,9 +131,11 @@ enum Wait {
     Host(String),
     /// The owner's settings are on the disk, before the first change.
     Settings,
-    /// The picture is on the pasteboard; until then a paste would take what
-    /// the owner copied elsewhere.
-    Picture(Copying),
+    /// The picture is on the pasteboard, until when a paste would take what the
+    /// owner copied elsewhere; or the app's own command ran.
+    Done(Copying),
+    /// The app shows what was arranged, so its commands find it.
+    Arranged(Act),
 }
 
 impl Wait {
@@ -137,7 +144,8 @@ impl Wait {
         match self {
             Self::Host(host) => Ok(acts::shown(app, host)),
             Self::Settings => Ok(owner_safe),
-            Self::Picture(done) => match done.try_recv() {
+            Self::Arranged(act) => Ok(acts::arranged(app, act)),
+            Self::Done(done) => match done.try_recv() {
                 Ok(result) => result.map(|()| true),
                 Err(TryRecvError::Empty) => Ok(false),
                 Err(TryRecvError::Disconnected) => self.late(),
@@ -149,7 +157,8 @@ impl Wait {
         let why = match self {
             Self::Host(_) => "the practice host did not open",
             Self::Settings => "the owner's settings are not on the disk",
-            Self::Picture(_) => "the picture is not on the pasteboard",
+            Self::Done(_) => "the app did not do it in time",
+            Self::Arranged(_) => "the app does not show what was arranged",
         };
         Err(Error::DeviceCheck(why.into()))
     }
@@ -171,6 +180,14 @@ pub(super) struct Run {
     /// have to go back.
     touched: BTreeSet<String>,
     revert: BTreeSet<String>,
+    /// The gesture before this one had yebisu run commands, which may have left
+    /// a sheet open.
+    untidy: bool,
+    ran: bool,
+    /// What practice hosts were told in this attempt. They do it later, and say
+    /// so when they could not.
+    told: Vec<Act>,
+    undone: Option<(Act, String)>,
     /// The practice hosts opened so far.
     pub(super) opened: Vec<String>,
     /// The act whose effect is not there yet, and since when.
@@ -260,12 +277,17 @@ impl Run {
         let mut run = Self::going_on(session, written, kit);
         // A cue whose reason lies before the relaunch was already followed.
         drop(run.session.due(ms));
-        // The practice hosts are new; they take their part again. The app's
-        // own part, such as the open host, is what the gesture looks at.
+        // New practice hosts take their part again. The app's own part, such as
+        // the open host, is what the gesture looks at.
+        let fresh = run.kit.hosts.fresh();
         let prepare = run.gesture().map(|gesture| gesture.prepare.clone());
         for act in prepare.unwrap_or_default() {
-            if let Err(error) = run.kit.hosts.act(&act) {
-                run.fail(store, &act, &error, now);
+            if fresh {
+                match run.kit.hosts.act(&act) {
+                    Ok(true) => run.told.push(act.clone()),
+                    Ok(false) => {}
+                    Err(error) => run.fail(store, &act, &error, now),
+                }
             }
             // The recorder is new as well.
             if let Act::CopyText { text } = &act {
@@ -289,6 +311,10 @@ impl Run {
             touched: session.gesture().map(set_options).unwrap_or_default(),
             autos: Vec::new(),
             revert: BTreeSet::new(),
+            untidy: false,
+            ran: false,
+            told: Vec::new(),
+            undone: None,
             session,
             phase: Phase::Doing,
             kit,
@@ -377,6 +403,14 @@ impl Run {
             Event::Candidate { offered, .. } => self.composing = Some(*offered),
             Event::Commit { .. } | Event::Discard { .. } => self.composing = None,
             Event::Mark { text, .. } if text.is_empty() => self.composing = None,
+            Event::Host { host, did, .. } => {
+                if let Some(what) = did.strip_prefix("failed ") {
+                    let mut told = self.told.iter().rev();
+                    if let Some(act) = told.find(|act| what.starts_with(&acts::name(act))) {
+                        self.undone = Some((act.clone(), format!("{host} {did}")));
+                    }
+                }
+            }
             _ => {}
         }
         if !matches!(
@@ -404,6 +438,12 @@ impl Run {
             if let Err(error) = acts::revert(app, &options, owner, cx) {
                 tracing::warn!(%error, "device session options not reverted");
             }
+        }
+        if std::mem::take(&mut self.untidy) {
+            acts_run::tidy(cx);
+        }
+        if let Some((act, why)) = self.undone.take() {
+            return self.fail(store, &act, &Error::DeviceCheck(why), now);
         }
         match self.phase {
             Phase::Setup | Phase::Broken(_) => {}
@@ -498,7 +538,7 @@ impl Run {
                 };
                 match there {
                     Ok(true) => {
-                        if matches!(wait, Wait::Picture(_)) {
+                        if matches!((act, wait), (Act::CopyImage { .. }, Wait::Done(_))) {
                             recorder::put_on_the_pasteboard();
                         }
                         self.waiting = None;
@@ -515,13 +555,19 @@ impl Run {
             let Some(act) = self.acts.pop_front() else {
                 return Some(true);
             };
-            if matches!(act, Act::Set { .. }) && !owner_safe {
+            if option(&act).is_some() && !owner_safe {
                 self.waiting = Some((act.clone(), Wait::Settings, now));
                 self.acts.push_front(act);
                 return Some(false);
             }
             let done = match self.kit.hosts.act(&act) {
-                Ok(true) => Ok(()),
+                Ok(true) => {
+                    self.told.push(act.clone());
+                    let wait = matches!(act, Act::Arrange { .. });
+                    let wait = wait.then(|| Wait::Arranged(act.clone()));
+                    self.waiting = wait.map(|wait| (act.clone(), wait, now));
+                    Ok(())
+                }
                 Ok(false) => acts::perform(app, &act, &self.turn(), cx).map(|copying| {
                     let wait = match &act {
                         Act::Open { host, .. } => {
@@ -530,15 +576,16 @@ impl Run {
                             }
                             Some(Wait::Host(host.clone()))
                         }
-                        Act::Set { option, .. } => {
-                            self.touched.insert(option.clone());
-                            None
+                        Act::Run { .. } => {
+                            self.ran = true;
+                            copying.map(Wait::Done)
                         }
-                        _ => copying.map(Wait::Picture),
+                        _ => copying.map(Wait::Done),
                     };
                     if matches!(act, Act::CopyText { .. }) {
                         recorder::put_on_the_pasteboard();
                     }
+                    self.touched.extend(option(&act).map(str::to_owned));
                     self.waiting = wait.map(|wait| (act.clone(), wait, now));
                 }),
                 Err(error) => Err(error),
@@ -589,7 +636,10 @@ impl Run {
         self.answers.clear();
         self.acts.clear();
         self.waiting = None;
+        self.told.clear();
+        self.undone = None;
         self.revert.append(&mut self.touched);
+        self.untidy |= std::mem::take(&mut self.ran);
         self.new_turn(now);
         let new_stage = match self.session.gesture() {
             None => {
@@ -841,11 +891,17 @@ fn set_options(gesture: &Gesture) -> BTreeSet<String> {
         .prepare
         .iter()
         .chain(cued)
-        .filter_map(|act| match act {
-            Act::Set { option, .. } => Some(option.clone()),
-            _ => None,
-        })
+        .filter_map(|act| option(act).map(str::to_owned))
         .collect()
+}
+
+/// The owner's setting that `act` changes.
+fn option(act: &Act) -> Option<&str> {
+    match act {
+        Act::Set { option, .. } => Some(option),
+        Act::Run { command, .. } => acts_run::sets(command),
+        _ => None,
+    }
 }
 
 /// Whether the gesture asks the owner to start the app again, so that the

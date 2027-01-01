@@ -41,6 +41,28 @@ impl Direction {
 }
 
 impl Node {
+    /// Up to four panes as the device checks lay them out: side by side, the
+    /// second one shares its column with the third, and the fourth stands
+    /// beside them: `1 | 2 over 3 | 4`. Every column is as wide as the others.
+    pub(super) fn arranged(panes: &[String]) -> Self {
+        let pane = |index: usize| Self::Pane(panes.get(index).cloned().unwrap_or_default());
+        let split = |down, share, one, other| Self::Split {
+            down,
+            share,
+            both: Box::new([one, other]),
+        };
+        match panes.len() {
+            0 | 1 => pane(0),
+            2 => split(false, 0.5, pane(0), pane(1)),
+            3 => split(false, 0.5, pane(0), split(true, 0.5, pane(1), pane(2))),
+            _ => {
+                let middle = split(true, 0.5, pane(1), pane(2));
+                let rest = split(false, 0.5, middle, pane(3));
+                split(false, 1.0 / 3.0, pane(0), rest)
+            }
+        }
+    }
+
     pub(super) fn panes(&self) -> Vec<&str> {
         match self {
             Self::Pane(id) => vec![id],

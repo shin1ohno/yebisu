@@ -10,7 +10,7 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
@@ -26,10 +26,68 @@ const WRITE_LIMIT: Duration = Duration::from_secs(5);
 /// How long a dial waits for the host's thread.
 const DIAL_LIMIT: Duration = Duration::from_secs(5);
 
+/// The host's count of its connections. It begins at the clock's milliseconds,
+/// so it also grows over a relaunch, which starts the hosts anew.
 pub(super) type LinkId = u64;
 
+/// How long a dial that the host takes still lasts.
+type Taken = Option<Slow>;
+
+/// Holds dials back as long as it is there, so none outlives the order that made
+/// it slow.
+#[derive(Default)]
+pub(super) struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    /// What a dial waits for that comes now.
+    pub(super) fn hold(&self, rest: Duration) -> Slow {
+        Slow {
+            rest,
+            gate: self.0.clone(),
+        }
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        let (open, waits) = &*self.0;
+        *open.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        waits.notify_all();
+    }
+}
+
+/// A dial that takes longer.
+pub(super) struct Slow {
+    rest: Duration,
+    gate: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Slow {
+    fn wait(&self) {
+        let (open, waits) = &*self.gate;
+        let open = open.lock().unwrap_or_else(PoisonError::into_inner);
+        // A poisoned lock ends the wait as well: the host is gone.
+        drop(waits.wait_timeout_while(open, self.rest, |open| !*open));
+    }
+}
+
+/// The app's end of a connection that the host took.
+pub(super) struct Dialed {
+    app: UnixStream,
+    slow: Slow,
+}
+
+impl Dialed {
+    /// The connection, once the dial is over. The caller's own thread waits, so
+    /// the host goes on meanwhile, and ends when the session does.
+    pub(super) fn wait(self) -> UnixStream {
+        self.slow.wait();
+        self.app
+    }
+}
+
 enum Letter<M> {
-    Dial(UnixStream, SyncSender<bool>),
+    Dial(UnixStream, SyncSender<Taken>),
     Message(LinkId, M),
     Gone(LinkId),
     Act(Act),
@@ -43,8 +101,8 @@ pub(super) trait Daemon: Send + 'static {
     /// Reads one message, on the connection's thread. What cannot be read as
     /// a message is one too, so it is recorded; only a closed socket ends it.
     fn read(first: bool, stream: &mut BufReader<UnixStream>) -> io::Result<Self::Message>;
-    /// Whether the host takes the connection.
-    fn dialed(&mut self, link: Link) -> bool;
+    /// Whether the host takes the connection, and how long that lasts.
+    fn dialed(&mut self, link: Link) -> Taken;
     fn message(&mut self, link: LinkId, message: Self::Message);
     /// The app closed the connection, or it was closed on the app.
     fn gone(&mut self, link: LinkId);
@@ -58,6 +116,8 @@ pub(super) trait Daemon: Send + 'static {
 pub(super) struct Link {
     pub(super) id: LinkId,
     stream: UnixStream,
+    /// What waits for [`Link::release`].
+    held: Option<Vec<u8>>,
 }
 
 impl Link {
@@ -65,10 +125,24 @@ impl Link {
     /// write to an app that does not read would never return.
     pub(super) fn new(id: LinkId, stream: UnixStream) -> io::Result<Self> {
         stream.set_write_timeout(Some(WRITE_LIMIT))?;
-        Ok(Self { id, stream })
+        let held = None;
+        Ok(Self { id, stream, held })
     }
     pub(super) fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.stream.write_all(bytes)
+        match &mut self.held {
+            Some(held) => held.extend_from_slice(bytes),
+            None => self.stream.write_all(bytes)?,
+        }
+        Ok(())
+    }
+    /// Collects what is written from here on.
+    pub(super) fn hold(&mut self) {
+        self.held.get_or_insert_default();
+    }
+    /// Sends what was collected in one piece.
+    pub(super) fn release(&mut self) -> io::Result<()> {
+        let held = self.held.take().unwrap_or_default();
+        self.stream.write_all(&held)
     }
     /// Ends the connection; its reader then reports it gone.
     pub(super) fn close(&self) {
@@ -93,13 +167,13 @@ pub(super) struct Host {
 
 /// `SyncSender<Letter<M>>` without its message type.
 trait Post: Send + Sync {
-    fn dial(&self, stream: UnixStream, reply: SyncSender<bool>) -> bool;
+    fn dial(&self, stream: UnixStream, reply: SyncSender<Taken>) -> bool;
     fn act(&self, act: Act) -> bool;
     fn wake(&self);
 }
 
 impl<M: Send> Post for SyncSender<Letter<M>> {
-    fn dial(&self, stream: UnixStream, reply: SyncSender<bool>) -> bool {
+    fn dial(&self, stream: UnixStream, reply: SyncSender<Taken>) -> bool {
         self.try_send(Letter::Dial(stream, reply)).is_ok()
     }
     fn act(&self, act: Act) -> bool {
@@ -119,7 +193,7 @@ impl Host {
             name: name.to_owned(),
             daemon,
             post: post.clone(),
-            next: 1,
+            next: clock(),
         };
         let stopped = stop.clone();
         let thread = std::thread::Builder::new()
@@ -138,12 +212,12 @@ impl Host {
 
     /// The app's end of a new connection, or `None` when the host is away.
     /// Waits for the host's thread: never call it on the UI thread.
-    pub(super) fn dial(&self) -> io::Result<Option<UnixStream>> {
+    pub(super) fn dial(&self) -> io::Result<Option<Dialed>> {
         let (app, host) = UnixStream::pair()?;
         let (reply, answer) = sync_channel(1);
         let asked = self.post.dial(host, reply);
-        let taken = asked && answer.recv_timeout(DIAL_LIMIT).unwrap_or(false);
-        Ok(taken.then_some(app))
+        let taken = asked.then(|| answer.recv_timeout(DIAL_LIMIT).ok().flatten());
+        Ok(taken.flatten().map(|slow| Dialed { app, slow }))
     }
 
     /// Hands an act over without waiting; `false` when the queue is full.
@@ -189,7 +263,7 @@ impl<D: Daemon> Desk<D> {
             }
             match letter {
                 Ok(Letter::Dial(stream, reply)) => {
-                    let taken = self.dialed(stream).unwrap_or(false);
+                    let taken = self.dialed(stream).unwrap_or_default();
                     // A dial that gave up waiting closed its end.
                     let _ = reply.try_send(taken);
                 }
@@ -203,12 +277,12 @@ impl<D: Daemon> Desk<D> {
         }
     }
 
-    fn dialed(&mut self, stream: UnixStream) -> io::Result<bool> {
+    fn dialed(&mut self, stream: UnixStream) -> io::Result<Taken> {
         let id = self.next;
         let reading = stream.try_clone()?;
-        if !self.daemon.dialed(Link::new(id, stream)?) {
-            return Ok(false);
-        }
+        let Some(slow) = self.daemon.dialed(Link::new(id, stream)?) else {
+            return Ok(None);
+        };
         self.next += 1;
         let post = self.post.clone();
         let started = std::thread::Builder::new()
@@ -227,6 +301,12 @@ impl<D: Daemon> Desk<D> {
         if started.is_err() {
             self.daemon.gone(id);
         }
-        Ok(started.is_ok())
+        Ok(started.is_ok().then_some(slow))
     }
+}
+
+/// Milliseconds since 1970.
+fn clock() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(1, |since| u64::try_from(since.as_millis()).unwrap_or(1))
 }

@@ -170,7 +170,14 @@ impl DeviceCheck {
         });
         for reply in replies.unwrap_or_default() {
             match reply {
-                Reply::Found(unfinished, owner) => self.found(app, unfinished, owner, now),
+                Reply::Found(unfinished, owner) => {
+                    self.found(app, unfinished, owner, now);
+                    if !matches!(self.mode, Mode::Running(_)) {
+                        // Of a session that was killed in the middle.
+                        acts::forget_layouts(cx);
+                        acts::forget_pins(app, cx);
+                    }
+                }
                 Reply::OwnerKept => {
                     if let Owner::Kept { safe, .. } = &mut self.owner {
                         *safe = true;
@@ -258,6 +265,7 @@ impl DeviceCheck {
     fn leave(&mut self, app: &mut Smoke, cx: &mut Context<Smoke>) {
         self.tape = None;
         acts::leave(app, self.owners_view.take().as_ref(), cx);
+        practice::end();
         if let Owner::Kept { values, .. } = std::mem::take(&mut self.owner) {
             self.owner = Owner::Due(self.dir.clone(), values);
         }
@@ -499,6 +507,7 @@ impl DeviceCheck {
             Press::Normal | Press::Close => {
                 self.mode = Mode::Off;
                 self.tape = None;
+                practice::end();
                 Ok(())
             }
             press => self.press_running(app, (drawn, press), now, cx),
@@ -651,8 +660,24 @@ impl Hosts for Practice {
     }
 }
 
+/// The hosts of this process, which stay until the session gives them up.
+struct Kept {
+    practice: Practice,
+    fresh: bool,
+}
+
+impl Hosts for Kept {
+    fn act(&self, act: &yebisu_check::catalog::Act) -> Result<bool> {
+        self.practice.act(act)
+    }
+    fn fresh(&self) -> bool {
+        self.fresh
+    }
+}
+
 fn start_hosts() -> Result<Box<dyn Hosts>> {
-    Ok(Box::new(Practice::start()))
+    let (practice, fresh) = Practice::keep();
+    Ok(Box::new(Kept { practice, fresh }))
 }
 
 impl Smoke {
@@ -708,6 +733,17 @@ impl Smoke {
             ..DeviceCheck::default()
         };
         cx.notify();
+    }
+
+    /// The sidebar has read its pins, which may take longer than finding the
+    /// session that left some. One that goes on keeps them.
+    pub(crate) fn forget_left_pins(&mut self, cx: &mut Context<Self>) {
+        if !matches!(
+            self.device_check.mode,
+            Mode::Loading { launch: true } | Mode::Running(_)
+        ) {
+            acts::forget_pins(self, cx);
+        }
     }
 
     /// The app has heard of `phase` already, and what it did about it is among

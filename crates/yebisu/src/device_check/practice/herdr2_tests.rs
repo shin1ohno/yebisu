@@ -16,23 +16,23 @@ use yebisu_check::event::{Event, KeyPhase, Received};
 const CONTROL: u8 = 2;
 const LIMIT: Duration = Duration::from_secs(20);
 
-fn dial() -> CoreBackend {
+pub(super) fn dial() -> CoreBackend {
     super::super::dial_herdr2("h2", "default").unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// One attached terminal, drawn by the app's own emulator.
-struct Viewer {
+pub(super) struct Viewer {
     terminal: CoreTerminal,
     frame: Option<FrameData>,
     keys: KeyReporting,
-    history: usize,
+    pub(super) history: usize,
     ended: bool,
-    lost: bool,
+    pub(super) lost: bool,
 }
 
 impl Viewer {
     #[track_caller]
-    fn attach(core: &CoreBackend, address: &str, cols: u16, rows: u16) -> Self {
+    pub(super) fn attach(core: &CoreBackend, address: &str, cols: u16, rows: u16) -> Self {
         let id = TerminalId::new(address).unwrap_or_else(|e| panic!("{e}"));
         let size = Size::new(cols, rows).unwrap_or_else(|e| panic!("{e}"));
         let terminal = core.attach(&id, size, Role::Active);
@@ -49,7 +49,7 @@ impl Viewer {
     }
 
     #[track_caller]
-    fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+    pub(super) fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + LIMIT;
         while !done(self) {
             assert!(Instant::now() < deadline, "{what}: {:?}", self.lines());
@@ -85,24 +85,24 @@ impl Viewer {
         }
     }
 
-    fn lines(&self) -> Vec<String> {
+    pub(super) fn lines(&self) -> Vec<String> {
         let frame = self.frame.as_ref();
         frame.map_or_else(Vec::new, |f| rows(f, (0, 0, f.width, f.height)))
     }
 
     #[track_caller]
-    fn wait_line(&mut self, line: &str) {
+    pub(super) fn wait_line(&mut self, line: &str) {
         self.wait(line, |viewer| viewer.lines().iter().any(|row| row == line));
     }
 
     #[track_caller]
-    fn input(&mut self, event: ClientPaneInputEvent) {
+    pub(super) fn input(&mut self, event: ClientPaneInputEvent) {
         self.terminal
             .input(&event)
             .unwrap_or_else(|e| panic!("{e}"));
     }
 
-    fn run(&mut self, line: &str) {
+    pub(super) fn run(&mut self, line: &str) {
         self.input(commit(line));
         self.input(press(ClientKeyCode::Enter, 0));
     }
@@ -344,10 +344,10 @@ fn a_dropped_core_is_away_until_it_is_restored() {
 fn what_a_broken_link_still_brings_keeps_its_terminals_name() {
     let _turn = turn();
     let tape = Tape::start();
-    let mut core = Herdr2::new("h2");
+    let mut core = Herdr2::new("h2", Shared::default());
     let (_app, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
     let link = Link::new(1, end).unwrap_or_else(|e| panic!("{e}"));
-    assert!(core.dialed(link));
+    assert!(core.dialed(link).is_some());
     core.message(1, Mail::Hello(b"{\"id\":0}".to_vec()));
     let send = |core: &mut Herdr2, channel, payload: &[u8]| {
         let (kind, payload) = (Kind::Data, payload.to_vec());
@@ -530,6 +530,31 @@ fn output_stops_at_the_viewers_credit_and_goes_on_with_more() {
     assert!(kept > 0 && kept < BEHIND + PIECE, "{kept}");
 }
 
+/// It takes the bytes, but never says that it used them.
+#[test]
+fn a_viewer_that_uses_nothing_loses_only_its_own_link() {
+    let rig = Rig::start();
+    let core = dial();
+    let mut app = Viewer::attach(&core, "p1", 80, 24);
+    let mut wire = Wire::dial(&rig);
+    wire.attach("p1");
+    let reading = std::thread::spawn(move || io::copy(&mut wire.stream, &mut io::sink()));
+    let text = "0123456789 ".repeat(100_000);
+    for number in 1..=TOO_FAR / text.len() + 2 {
+        let line = format!("{text}\nround {number}\n");
+        let act = json!({"do": "print", "host": "h2", "text": line, "pane": "p1"});
+        rig.act(&act.to_string());
+        app.wait_line(&format!("round {number}"));
+    }
+    rig.wait_did("h2", "gave a viewer up");
+    assert!(
+        reading.join().is_ok_and(|read| read.is_ok()),
+        "the link ended"
+    );
+    app.input(commit("still here"));
+    app.wait_line("h2/p1 $ still here");
+}
+
 #[test]
 fn a_program_that_exits_ends_its_terminal() {
     let rig = Rig::start();
@@ -572,6 +597,7 @@ struct Wire {
 impl Wire {
     fn dial(rig: &Rig) -> Self {
         let stream = rig.practice.dial("h2", super::super::HERDR2);
+        let stream = stream.map(super::super::Dialed::wait);
         let mut stream = stream.unwrap_or_else(|e| panic!("{e}"));
         let hello = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{}}\n";
         stream.write_all(hello).unwrap_or_else(|e| panic!("{e}"));

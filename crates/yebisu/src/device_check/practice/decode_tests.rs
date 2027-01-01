@@ -25,7 +25,12 @@ fn down(chord: &str) -> Received {
     key(chord.to_owned(), KeyPhase::Down)
 }
 fn read(bytes: &[u8]) -> Vec<Received> {
-    Decoder::default().feed(bytes, true)
+    feed(&mut Decoder::default(), bytes, true)
+}
+/// The inputs by name; `every_input_keeps_its_bytes` is about the bytes.
+fn feed(decoder: &mut Decoder, bytes: &[u8], reports: bool) -> Vec<Received> {
+    let found = decoder.feed(bytes, reports).into_iter();
+    found.map(|(what, _)| what).collect()
 }
 
 /// Every key yebisu can send (`terminal::key_code`).
@@ -154,7 +159,7 @@ fn the_usual_keys_have_the_names_a_catalog_uses() {
 /// them may count as a key; everything the app sends without them does.
 #[test]
 fn a_report_is_a_key_only_where_one_was_asked_for() {
-    let plain = |bytes: &[u8]| Decoder::default().feed(bytes, false);
+    let plain = |bytes: &[u8]| feed(&mut Decoder::default(), bytes, false);
     for bytes in [
         &b"\x1b[99;5u"[..],
         b"\x1b[99;5:3u",
@@ -178,13 +183,13 @@ fn a_report_is_a_key_only_where_one_was_asked_for() {
 fn one_frame_is_one_text_and_two_frames_are_two() {
     let mut decoder = Decoder::default();
     assert_eq!(
-        decoder.feed("かな漢字".as_bytes(), true),
+        feed(&mut decoder, "かな漢字".as_bytes(), true),
         [text("かな漢字")]
     );
-    assert_eq!(decoder.feed(b"a", true), [text("a")]);
-    assert_eq!(decoder.feed(b"a", true), [text("a")]);
+    assert_eq!(feed(&mut decoder, b"a", true), [text("a")]);
+    assert_eq!(feed(&mut decoder, b"a", true), [text("a")]);
     assert_eq!(
-        decoder.feed("a👩\u{200d}💻\rb".as_bytes(), true),
+        feed(&mut decoder, "a👩\u{200d}💻\rb".as_bytes(), true),
         [text("a👩\u{200d}💻"), down("enter"), text("b")]
     );
     assert_eq!(decoder.finish(), None);
@@ -200,15 +205,16 @@ fn a_paste_is_one_input_whatever_it_holds_and_however_it_is_cut() {
     // Cut anywhere behind the opening sequence, which is never cut.
     for cut in PASTE_START.len()..all.len() - "after".len() {
         let mut decoder = Decoder::default();
-        let mut found = decoder.feed(&all[..cut], true);
-        found.extend(decoder.feed(&all[cut..], true));
+        let mut found = feed(&mut decoder, &all[..cut], true);
+        found.extend(feed(&mut decoder, &all[cut..], true));
         assert_eq!(found, whole, "cut at {cut}");
         assert_eq!(decoder.finish(), None);
     }
     // The end never came: the bytes still show.
     let mut decoder = Decoder::default();
     assert!(decoder.feed(b"\x1b[200~ab", true).is_empty());
-    assert_eq!(decoder.finish(), Some(raw(b"\x1b[200~ab")));
+    let open = b"\x1b[200~ab";
+    assert_eq!(decoder.finish(), Some((raw(open), open.to_vec())));
 }
 
 #[test]
@@ -271,9 +277,23 @@ fn no_byte_is_ever_left_out() {
             bytes.push(alphabet[(state >> 16) as usize % alphabet.len()]);
         }
         covered(&bytes);
-        // And through `feed`: input is always some event, now or at the end.
+        // And through `feed`: input is always some event, now or at the end,
+        // and the events together are the bytes that came.
         let mut decoder = Decoder::default();
-        let found = decoder.feed(&bytes, true).len() + usize::from(decoder.finish().is_some());
-        assert!(found > 0, "{bytes:02x?}");
+        let mut found = decoder.feed(&bytes, true);
+        found.extend(decoder.finish());
+        let came: Vec<u8> = found.into_iter().flat_map(|(_, bytes)| bytes).collect();
+        assert_eq!(came, bytes);
     }
+}
+
+#[test]
+fn every_input_keeps_its_bytes() {
+    let all = "ab\x1b[13;5u\r\x1b[200~x\ny\x1b[201~".as_bytes();
+    let found = Decoder::default().feed(all, true);
+    let bytes: Vec<&[u8]> = found.iter().map(|(_, bytes)| bytes.as_slice()).collect();
+    assert_eq!(
+        bytes,
+        [&b"ab"[..], b"\x1b[13;5u", b"\r", b"\x1b[200~x\ny\x1b[201~"]
+    );
 }

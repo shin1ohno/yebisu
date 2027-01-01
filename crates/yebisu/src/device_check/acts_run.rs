@@ -1,0 +1,214 @@
+//! Commands and sheets of yebisu that the app runs by itself for a gesture, and
+//! taking away what one left open. Each is recorded as a synthetic key with the
+//! command's name, so nothing it causes can count as the hand's.
+use super::{
+    acts::{Copying, Turn},
+    tap,
+};
+use crate::{Error, Result, app::Smoke, palette::Entry, shell::add_host::SheetMode};
+use gpui::{App, Context, Window, WindowHandle};
+use std::{sync::mpsc::sync_channel, time::Duration};
+use yebisu_check::event::{Event, KeyPhase, Origin, Outcome};
+
+/// What has no name in yebisu's command catalog.
+const OWN: [&str; 9] = [
+    // keep-sorted start
+    "add_host",
+    "edit_host",
+    "focus_pane_1",
+    "focus_pane_2",
+    "focus_pane_3",
+    "focus_pane_4",
+    "focus_terminal",
+    "release_focus",
+    "settings",
+    // keep-sorted end
+];
+
+/// Whether yebisu has a command or a sheet of this name that runs without a
+/// hand. Search is a field of iPadOS that only the hand can close.
+pub(super) fn known(command: &str) -> bool {
+    OWN.contains(&command) || named(command).is_some()
+}
+
+fn named(command: &str) -> Option<sheprd_commands::Command> {
+    let info = sheprd_commands::COMMANDS
+        .iter()
+        .find(|info| info.name == command)?;
+    crate::actions::supported(info.command).then_some(info.command)
+}
+
+/// The owner's setting that `command` changes, as the settings file names it.
+pub(super) fn sets(command: &str) -> Option<&'static str> {
+    use sheprd_commands::Command::*;
+    match named(command)? {
+        ToggleSidebar => Some("board_hidden"),
+        IncreaseFontSize | DecreaseFontSize | ResetFontSize => Some("text_scale_percent"),
+        _ => None,
+    }
+}
+
+/// Runs `command` after `after_ms`, unless the attempt has ended by then. The
+/// answer comes once it ran; a command that yebisu refuses is an error, because
+/// the gesture would look at something else.
+pub(super) fn start(command: &str, after_ms: u64, turn: &Turn, cx: &mut Context<Smoke>) -> Copying {
+    let (sender, ran) = sync_channel(1);
+    let (command, turn) = (command.to_owned(), turn.clone());
+    cx.spawn(async move |_, cx| {
+        if after_ms > 0 {
+            let wait = Duration::from_millis(after_ms);
+            cx.background_executor().timer(wait).await;
+        }
+        cx.update(|cx| {
+            if turn.over() {
+                return;
+            }
+            let refused = || Err(Error::DeviceCheck("yebisu has no window".into()));
+            let done = window(cx).map_or_else(refused, |window| {
+                let done = window.update(cx, |app, window, cx| run(app, &command, window, cx));
+                done.map_err(|error| Error::DeviceCheck(error.to_string()))?
+            });
+            let _ = sender.try_send(done);
+        });
+    })
+    .detach();
+    ran
+}
+
+/// yebisu's window; it has one (docs/device-session.md).
+fn window(cx: &App) -> Option<WindowHandle<Smoke>> {
+    let mut windows = cx.windows().into_iter();
+    windows.find_map(|window| window.downcast::<Smoke>())
+}
+
+fn run(app: &mut Smoke, command: &str, window: &mut Window, cx: &mut Context<Smoke>) -> Result<()> {
+    tap::record(|| Event::Key {
+        phase: KeyPhase::Down,
+        chord: "run".into(),
+        origin: Origin::Synthetic,
+        outcome: Outcome::Command(command.to_owned()),
+        usage: None,
+        characters: None,
+    });
+    let opened = match command {
+        "settings" => {
+            app.begin_settings_modal(window, cx);
+            app.settings_modal
+        }
+        "add_host" => {
+            app.hosts_open_add(SheetMode::Add, "", cx);
+            app.shell.hosts_sheet.add.is_some()
+        }
+        "edit_host" => {
+            let host = app.terminal.reconnect.target.clone();
+            app.hosts_open_add(SheetMode::Edit, &host, cx);
+            app.shell.hosts_sheet.add.is_some()
+        }
+        "release_focus" => {
+            window.blur(cx);
+            true
+        }
+        "focus_terminal" => {
+            app.terminal_focus.focus(window, cx);
+            app.terminal.open
+        }
+        command => match (named(command), command.strip_prefix("focus_pane_")) {
+            (Some(sheprd_commands::Command::Find), _) => {
+                app.open_find(window, cx);
+                app.find.is_some()
+            }
+            (Some(sheprd_commands::Command::Palette), _) => {
+                app.toggle_palette_from(window, cx, Entry::Overflow)?;
+                true
+            }
+            (Some(command), _) => {
+                app.run_command(command, cx)?;
+                true
+            }
+            (None, number) => {
+                let pane = number.and_then(|number| number.parse::<usize>().ok());
+                focus_pane(app, pane.unwrap_or_default())?;
+                true
+            }
+        },
+    };
+    window.notify_text_input_changed(&app.terminal_focus);
+    cx.notify();
+    if !opened {
+        return Err(Error::DeviceCheck(format!("{command} did not open")));
+    }
+    Ok(())
+}
+
+/// Focuses a pane of a Herdr 2 tab by its number; on Herdr 1 another controller
+/// does that (`focus_pane`).
+fn focus_pane(app: &mut Smoke, number: usize) -> Result<()> {
+    let tabs = app.core_tabs();
+    let panes = tabs
+        .iter()
+        .find(|tab| tab.active)
+        .map(|tab| tab.panes.len());
+    let index = number.checked_sub(1);
+    let index = index.filter(|index| panes.is_some_and(|panes| *index < panes));
+    let index = index.ok_or_else(|| Error::DeviceCheck(format!("no pane {number} here")))?;
+    app.try_core_command(crate::core::Command::Focus(index))
+}
+
+/// Gives the terminal the focus that a gesture took from it, as a switch to its
+/// host does.
+pub(super) fn refocus(cx: &mut Context<Smoke>) {
+    cx.defer(|cx| {
+        let Some(window) = window(cx) else {
+            return;
+        };
+        let _ = window.update(cx, |app, window, cx| {
+            if app.terminal.open && !app.terminal_focus.is_focused(window) {
+                app.terminal.needs_focus = true;
+                app.terminal.restore_keys = true;
+                cx.notify();
+            }
+        });
+    });
+}
+
+/// Closes what a gesture left open over the terminal, once the app has time for
+/// it. iPadOS's own menus and the search field close by the hand only.
+pub(super) fn tidy(cx: &mut Context<Smoke>) {
+    cx.defer(|cx| {
+        let Some(window) = window(cx) else {
+            return;
+        };
+        let _ = window.update(cx, |app, window, cx| {
+            app.end_settings_modal(window, cx);
+            app.shell.hosts_sheet.close();
+            if app.forward_sheet_open() {
+                app.close_forward_sheet(window, cx);
+            }
+            if app.new_space_open() {
+                app.close_new_space(window, cx);
+            }
+            app.shell.sidebar.close_menus();
+            app.dismiss_rail_menu();
+            app.url_card_key("escape", cx);
+            if app.actions.palette.is_open() {
+                app.close_palette(window, cx);
+            }
+            if app.find.is_some() {
+                app.close_find(window, cx);
+            }
+            if app.rename_open() {
+                app.dismiss_rename("");
+            }
+            let panes = &mut app.shell.panes;
+            (panes.close, panes.resize, panes.drag) = (None, None, None);
+            if app.handoff.select_mode {
+                app.toggle_selection();
+            }
+            cx.notify();
+        });
+    });
+}
+
+#[cfg(test)]
+#[path = "acts_run_tests.rs"]
+mod tests;

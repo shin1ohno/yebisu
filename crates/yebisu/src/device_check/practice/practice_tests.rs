@@ -6,7 +6,8 @@ use crate::{
     live::Live,
 };
 use sheprd_client::protocol::{
-    ClientKeyCode, ClientKeyKind, ClientPaneInputEvent, FrameData, PaneSurfacePane,
+    ClientKeyCode, ClientKeyKind, ClientPaneInputEvent, ClientSurfaceSize, FrameData,
+    PaneSurfacePane,
 };
 use std::{cell::RefCell, sync::MutexGuard, time::Instant};
 use yebisu_check::event::{Event, KeyPhase, Received};
@@ -14,15 +15,15 @@ use yebisu_check::event::{Event, KeyPhase, Received};
 /// Longer than anything here takes, shorter than a stuck test may last.
 const LIMIT: Duration = Duration::from_secs(20);
 
-pub(super) struct Rig {
-    pub(super) practice: Practice,
+pub(in crate::device_check) struct Rig {
+    pub(in crate::device_check) practice: Practice,
     tape: Tape,
     seen: RefCell<Vec<Event>>,
     turn: MutexGuard<'static, ()>,
 }
 
 impl Rig {
-    pub(super) fn start() -> Self {
+    pub(in crate::device_check) fn start() -> Self {
         let turn = turn();
         let tape = Tape::start();
         Self {
@@ -41,21 +42,27 @@ impl Rig {
 
     /// Does an act written as a catalog writes it.
     #[track_caller]
-    pub(super) fn act(&self, act: &str) {
+    pub(in crate::device_check) fn act(&self, act: &str) {
         let parsed: Act = serde_json::from_str(act).unwrap_or_else(|e| panic!("{act}: {e}"));
         let done = self.practice.act(&parsed);
         assert!(done.unwrap_or_else(|e| panic!("{act}: {e}")), "{act}");
     }
 
-    pub(super) fn events(&self) -> Vec<Event> {
+    pub(in crate::device_check) fn events(&self) -> Vec<Event> {
         let new = self.tape.take().into_iter().map(|(_, event)| event);
+        let new: Vec<Event> = new.collect();
+        new.iter().for_each(in_vocabulary);
         self.seen.borrow_mut().extend(new);
         self.seen.borrow().clone()
     }
 
     /// Waits until the record satisfies `done` and returns it.
     #[track_caller]
-    pub(super) fn wait(&self, what: &str, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
+    pub(in crate::device_check) fn wait(
+        &self,
+        what: &str,
+        done: impl Fn(&[Event]) -> bool,
+    ) -> Vec<Event> {
         let deadline = Instant::now() + LIMIT;
         loop {
             let events = self.events();
@@ -69,7 +76,7 @@ impl Rig {
 
     #[track_caller]
     pub(super) fn wait_did(&self, host: &str, did: &str) {
-        self.wait(did, |events| hosts_acts(events, host).contains(&did));
+        self.wait(did, |events| hosts_record(events, host).contains(&did));
     }
 
     /// Waits for `count` inputs and returns all there are, as `at` and what.
@@ -79,7 +86,188 @@ impl Rig {
     }
 }
 
-pub(super) fn inputs(events: &[Event]) -> Vec<(String, Received)> {
+impl Rig {
+    /// Waits for `count` inputs and returns the record.
+    #[track_caller]
+    pub(super) fn received_events(&self, count: usize) -> Vec<Event> {
+        self.wait("input", |events| inputs(events).len() >= count)
+    }
+}
+
+/// What a host records of itself and of the app. `catalog_tests` refuses a claim
+/// about anything else: it would never be seen, or "never" be true of every app.
+pub(in crate::device_check) struct Vocabulary {
+    pub(in crate::device_check) requests: &'static [&'static str],
+    pub(in crate::device_check) arguments: &'static [&'static str],
+    /// The first words of what it does, besides `answered` and `refused`.
+    pub(in crate::device_check) does: &'static [&'static str],
+    /// Input has the bytes it came as.
+    pub(in crate::device_check) bytes: bool,
+}
+
+const OF_HERDR1: Vocabulary = Vocabulary {
+    requests: &[
+        // keep-sorted start
+        "attach",
+        "blur",
+        "client_shell.surface.set",
+        "detach",
+        "focus",
+        "pane.close",
+        "pane.copy_search",
+        "pane.focus",
+        "pane.focus_direction",
+        "pane.link.resolve",
+        "pane.rename",
+        "pane.resize",
+        "pane.scroll",
+        "pane.split",
+        "pane.swap",
+        "pane.wheel",
+        "pane.zoom",
+        "resize",
+        "tab.close",
+        "tab.create",
+        "tab.focus",
+        "tab.move",
+        "tab.rename",
+        "workspace.close",
+        "workspace.create",
+        "workspace.focus",
+        "workspace.rename",
+        // keep-sorted end
+    ],
+    arguments: &[
+        // keep-sorted start
+        "columns",
+        "direction",
+        "label",
+        "lines",
+        "link",
+        "mode",
+        "offset",
+        "query",
+        "rows",
+        // keep-sorted end
+    ],
+    does: &[
+        // keep-sorted start
+        "agent",
+        "arrange",
+        "block",
+        "delay",
+        "drop",
+        "failed",
+        "fault",
+        "focus_pane",
+        "incompatible",
+        "indent",
+        "notified",
+        "open",
+        "popup",
+        "print",
+        "refuse",
+        "report_keys",
+        "restart",
+        "restore",
+        "sent",
+        "shell",
+        "withheld",
+        // keep-sorted end
+    ],
+    bytes: false,
+};
+
+const OF_HERDR2: Vocabulary = Vocabulary {
+    requests: &[
+        // keep-sorted start
+        "attach",
+        "detach",
+        "doc.set",
+        "terminal.attach",
+        "terminal.blur",
+        "terminal.detach",
+        "terminal.facts",
+        "terminal.focus",
+        "terminal.kill",
+        "terminal.resize",
+        "terminal.run",
+        // keep-sorted end
+    ],
+    arguments: &["columns", "history", "link", "rows"],
+    does: &[
+        // keep-sorted start
+        "agent",
+        "arrange",
+        "block",
+        "delay",
+        "drop",
+        "failed",
+        "fault",
+        "gave",
+        "incompatible",
+        "indent",
+        "open",
+        "print",
+        "refuse",
+        "report_keys",
+        "restart",
+        "restore",
+        "shell",
+        // keep-sorted end
+    ],
+    bytes: true,
+};
+
+pub(in crate::device_check) fn vocabulary(host: &str) -> Option<&'static Vocabulary> {
+    if HERDR1.contains(&host) {
+        Some(&OF_HERDR1)
+    } else if HERDR2.contains(&host) {
+        Some(&OF_HERDR2)
+    } else {
+        None
+    }
+}
+
+/// The panes of a host that `act` arranges, or those of its start.
+pub(in crate::device_check) fn panes(act: &Act) -> Vec<String> {
+    match Plan::of(act) {
+        Some(Ok(plan)) => {
+            let panes = plan.greetings("").into_iter();
+            panes.map(|(pane, _)| pane).collect()
+        }
+        _ => ["p1", "p2"].map(str::to_owned).to_vec(),
+    }
+}
+
+/// Every test of a host keeps the vocabulary whole.
+#[track_caller]
+fn in_vocabulary(event: &Event) {
+    let (host, known) = match event {
+        Event::Request {
+            host, method, args, ..
+        } => (host, {
+            // The names of messages that the app never sends.
+            let foreign = method.starts_with(char::is_uppercase) || method.starts_with("endpoint.");
+            vocabulary(host).is_none_or(|all| {
+                foreign
+                    || all.requests.contains(&method.as_str())
+                        && args
+                            .keys()
+                            .all(|name| all.arguments.contains(&name.as_str()))
+            })
+        }),
+        Event::Host { host, did, .. } => (host, {
+            let first = did.split(' ').next().unwrap_or_default();
+            let answer = ["answered", "refused"].contains(&first);
+            vocabulary(host).is_none_or(|all| answer || all.does.contains(&first))
+        }),
+        _ => return,
+    };
+    assert!(known, "{host} has no {event:?} in its vocabulary");
+}
+
+pub(in crate::device_check) fn inputs(events: &[Event]) -> Vec<(String, Received)> {
     let received = events.iter().filter_map(|event| match event {
         Event::Received { at, what, .. } => Some((at.to_string(), what.clone())),
         _ => None,
@@ -87,7 +275,10 @@ pub(super) fn inputs(events: &[Event]) -> Vec<(String, Received)> {
     received.collect()
 }
 
-pub(super) fn requests<'a>(events: &'a [Event], from: &str) -> Vec<(&'a str, &'a str)> {
+pub(in crate::device_check) fn requests<'a>(
+    events: &'a [Event],
+    from: &str,
+) -> Vec<(&'a str, &'a str)> {
     let requests = events.iter().filter_map(|event| match event {
         Event::Request {
             host,
@@ -100,7 +291,15 @@ pub(super) fn requests<'a>(events: &'a [Event], from: &str) -> Vec<(&'a str, &'a
     requests.collect()
 }
 
+/// What the session had a host do, and what the host could not or would not do.
+/// Its ordinary answers are in [`hosts_record`].
 pub(super) fn hosts_acts<'a>(events: &'a [Event], from: &str) -> Vec<&'a str> {
+    let mut acts = hosts_record(events, from);
+    acts.retain(|did| *did != "sent snapshot" && !did.starts_with("answered "));
+    acts
+}
+
+pub(super) fn hosts_record<'a>(events: &'a [Event], from: &str) -> Vec<&'a str> {
     let acts = events.iter().filter_map(|event| match event {
         Event::Host { host, did, .. } if host == from => Some(did.as_str()),
         _ => None,
@@ -215,6 +414,28 @@ impl Viewer {
         });
     }
 
+    /// Waits until the block `name` is drawn at `spot`.
+    #[track_caller]
+    pub(super) fn wait_block(&mut self, spot: &yebisu_check::event::Spot, name: &str) {
+        let text = shell::print::block(name).unwrap_or_default();
+        let wanted: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        self.wait(name, |live| {
+            let Some(frame) = live.surface.as_ref().map(|surface| &surface.frame) else {
+                return false;
+            };
+            let Some(height) = frame.height.checked_sub(spot.row) else {
+                return false;
+            };
+            if spot.column + spot.columns > frame.width {
+                return false;
+            }
+            let rows = rows(frame, (spot.column, spot.row, spot.columns, height));
+            let shown: String = rows.concat();
+            let shown: String = shown.chars().filter(|c| !c.is_whitespace()).collect();
+            shown.starts_with(&wanted)
+        });
+    }
+
     pub(super) fn lines(&self) -> Vec<String> {
         let surface = self.live.surface.as_ref();
         surface.map_or_else(Vec::new, |surface| all_rows(&surface.frame))
@@ -229,6 +450,16 @@ impl Viewer {
     pub(super) fn input(&self, pane: &str, event: ClientPaneInputEvent) {
         let sent = self.client.handle.send_input(&self.boot, pane, [event]);
         sent.unwrap_or_else(|e| panic!("{pane}: {e}"));
+    }
+
+    pub(super) fn resize(&self, cols: u16, rows: u16) {
+        let options = sheprd_client::ConnectOptions {
+            surface_size: ClientSurfaceSize { cols, rows },
+            cell_width_px: 8,
+            cell_height_px: 16,
+        };
+        let sent = self.client.handle.resize(&self.boot, options);
+        sent.unwrap_or_else(|e| panic!("resize: {e}"));
     }
 
     /// Types `line` and Return.
@@ -400,4 +631,56 @@ fn an_idle_host_does_not_spin() {
     // A spinning thread would use about 60 ticks of 10 ms.
     assert!(ticks() - before <= 3, "{} ticks", ticks() - before);
     drop(rig);
+}
+
+/// A dial that is held back belongs to its gesture. The app's own dial thread
+/// waits for it, so without an end it would connect in the middle of a later
+/// one, or keep the hosts and the port of their pages after the session.
+#[test]
+fn a_slow_dial_ends_with_its_gesture_and_with_the_session() {
+    let rig = Rig::start();
+    let hosts = ["h1", "h2"];
+    let slow = || {
+        for host in hosts {
+            rig.act(&format!(
+                r#"{{"do":"fault","host":"{host}","kind":{{"slow_dial":60000}}}}"#
+            ));
+        }
+        let before = rig.events().len();
+        let dials = hosts.map(|host| {
+            let (done, dialed) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let one = Practice::connect(host, if host == "h1" { HERDR1 } else { HERDR2 });
+                let _ = done.send(one.is_ok());
+            });
+            dialed
+        });
+        for host in hosts {
+            rig.wait("the slow dial", |events| {
+                hosts_record(&events[before..], host).contains(&"fault slow_dial")
+            });
+        }
+        dials
+    };
+    let dials = slow();
+    for host in hosts {
+        let open = Act::Open {
+            host: host.into(),
+            prefix: None,
+        };
+        assert!(rig.practice.act(&open).is_ok());
+    }
+    for dialed in dials {
+        assert_eq!(dialed.recv_timeout(LIMIT), Ok(true), "it goes on at once");
+    }
+    let dials = slow();
+    let _turn = rig.end();
+    let deadline = Instant::now() + LIMIT;
+    while Practice::running().is_ok() {
+        assert!(Instant::now() < deadline, "a dial keeps the hosts");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    for dialed in dials {
+        assert!(dialed.recv_timeout(LIMIT).is_ok());
+    }
 }

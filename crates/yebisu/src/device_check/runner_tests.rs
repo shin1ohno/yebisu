@@ -114,6 +114,7 @@ fn only_what_happens_in_the_owners_turn_is_evidence(cx: &mut TestAppContext) {
     assert_eq!(
         host_acts(),
         [Act::Shell {
+            pane: None,
             host: "h1".into(),
             line: "clear".into()
         }]

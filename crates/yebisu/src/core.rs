@@ -499,7 +499,12 @@ impl Session {
         discovery: Discovery,
     ) -> crate::Result<Self> {
         let mut doc = herdr_doc_sync::DocPlan::default();
-        if target.initial_doc_selection.is_some() {
+        // A practice host's tabs are its document's, as in the app.
+        #[cfg(test)]
+        let practice = crate::device_check::practice::name(&target.host).is_some();
+        #[cfg(not(test))]
+        let practice = false;
+        if target.initial_doc_selection.is_some() || practice {
             doc.source = herdr_doc_sync::DocSource::Core;
         }
         Self::start_worker(
@@ -907,16 +912,9 @@ pub(crate) fn forget_host_layouts(root: Option<&std::path::Path>, host: &str) ->
     store::forget_host(root, host)
 }
 
-#[cfg(target_os = "ios")]
-pub(crate) fn workspace_root() -> Option<std::path::PathBuf> {
-    let root = sheprd_client::local_path::state_dir()?.join("herdr2");
-    #[cfg(target_abi = "sim")]
-    if std::env::var_os("YEBISU_CORE_QA").is_some() {
-        // Keep a mock namespace across reconnects in the same process.
-        return Some(root.join(format!("qa-{}", std::process::id())));
-    }
-    Some(root)
-}
+#[cfg(test)]
+pub(crate) use store::TEST_ROOT;
+pub(crate) use store::workspace_root;
 
 #[cfg(any(test, all(target_os = "ios", not(target_abi = "sim"))))]
 fn connect_history_stream<S: std::io::Read + std::io::Write + Send + 'static>(

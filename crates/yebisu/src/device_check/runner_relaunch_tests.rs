@@ -204,15 +204,18 @@ fn a_window_opened_again_in_the_same_process_is_no_relaunch(cx: &mut TestAppCont
         pid = view.update(cx, |this, _| this.device_check.pid);
         quit(&view, cx, Some(AppLifecyclePhase::Disconnected));
     }
+    assert!(!host_acts().is_empty(), "they took their part once");
     let (view, cx) = second.add_window_view(|_, cx| Smoke::new(cx));
     view.update(cx, |this, cx| {
         let root = bench.root.join("sessions");
-        this.start_device_check_in(root, Some(catalog_from("restart")), Some(hosts), cx);
+        this.start_device_check_in(root, Some(catalog_from("restart")), Some(kept_hosts), cx);
         this.device_check.pid = pid;
     });
     wait(&view, cx, "the session", |this| {
         this.device_check.run().is_some()
     });
+    // The hosts are the same, with what was typed into them.
+    assert_eq!(host_acts(), []);
     received("now");
     poll_ahead(&view, cx, Duration::ZERO);
     assert_eq!(

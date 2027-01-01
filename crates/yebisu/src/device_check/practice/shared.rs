@@ -1,0 +1,70 @@
+//! What a host's thread and the session know of each other without waiting for
+//! a letter: short locks that neither holds while it does anything.
+use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// The state of a host that an act made, as its viewers hear of it: on Herdr 1
+/// the boot and the board's revision, on Herdr 2 the document's version.
+pub(crate) type Mark = (String, u64);
+
+#[derive(Clone, Default)]
+pub(super) struct Shared(Arc<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    /// The prefix in the host's Herdr config file. The app reads the file, the
+    /// daemon its keys.
+    prefix: Mutex<Option<String>>,
+    /// The terminals or the document of a Herdr 2 core are not those of its
+    /// start any more, so the next gesture needs a new core.
+    changed: AtomicBool,
+    /// The `open` asked for last starts a new core.
+    replaced: AtomicBool,
+    /// What `open` or `arrange` made; `None` until the host has done it.
+    start: Mutex<Option<Mark>>,
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    /// As an act names it (`ctrl-a`).
+    pub(super) fn set_prefix(&self, prefix: Option<&str>) {
+        *lock(&self.0.prefix) = prefix.map(|prefix| prefix.replace('-', "+"));
+    }
+    /// The text of the config file. `None` is a host without one, which has
+    /// Herdr's defaults.
+    pub(super) fn profile(&self) -> Option<String> {
+        let prefix = lock(&self.0.prefix).clone()?;
+        Some(format!("[keys]\nprefix = \"{prefix}\"\n"))
+    }
+
+    pub(super) fn set_changed(&self, changed: bool) {
+        self.0.changed.store(changed, Ordering::Release);
+    }
+    pub(super) fn changed(&self) -> bool {
+        self.0.changed.load(Ordering::Acquire)
+    }
+    /// The session asked for `open`. The host's thread clears `changed` when it
+    /// does it, so this is noted before.
+    pub(super) fn opening(&self) {
+        self.0.replaced.store(self.changed(), Ordering::Release);
+    }
+    pub(super) fn replaced(&self) -> bool {
+        self.0.replaced.load(Ordering::Acquire)
+    }
+
+    /// The session asked for another state.
+    pub(super) fn await_start(&self) {
+        *lock(&self.0.start) = None;
+    }
+    pub(super) fn started(&self, mark: Mark) {
+        *lock(&self.0.start) = Some(mark);
+    }
+    pub(super) fn start(&self) -> Option<Mark> {
+        lock(&self.0.start).clone()
+    }
+}
