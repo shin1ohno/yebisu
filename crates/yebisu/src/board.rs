@@ -1,7 +1,10 @@
 //! Snapshot-only board. Hidden hosts retain their sole event reader and mailbox.
 use crate::{app::Smoke, live::Live, shell::HerdrKind, terminal_view::TerminalView};
 use gpui::{AnyElement, Context, div, prelude::*, rgb};
-use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
+use sheprd_client::{
+    Method,
+    protocol::{AgentStatus, ClientShellSnapshot, PaneSurfaceFrame, PaneSurfacePane},
+};
 use std::collections::BTreeMap;
 
 /// The board keeps one height; the Dense / Roomy toggle is gone (q7).
@@ -48,7 +51,60 @@ impl TerminalView {
 pub(crate) enum Target {
     Space(String),
     Agent(String),
+    /// A P7 command that ends with its answer.
     Command,
+    /// A P7 command that takes the focus away from this pane.
+    Leaves(String),
+}
+impl Target {
+    /// What a P7 command waits for besides its answer. The answer can come
+    /// before the new frame, and until then the old pane is still the input
+    /// destination. Commands that keep the pane (zoom, resize, an arrow at the
+    /// edge) or close it promise no such frame.
+    pub(crate) fn of_command(
+        method: Method,
+        params: &serde_json::Value,
+        shown: &ClientShellSnapshot,
+        surface: Option<&PaneSurfaceFrame>,
+    ) -> Self {
+        let Some(pane) = &shown.focused_pane_id else {
+            return Self::Command;
+        };
+        let moves = match method {
+            Method::TabCreate | Method::PaneSplit | Method::WorkspaceCreate => true,
+            Method::TabFocus => params["tab_id"].as_str() != shown.focused_tab_id.as_deref(),
+            Method::PaneFocus => params["pane_id"].as_str() != Some(pane),
+            Method::PaneFocusDirection => surface.is_some_and(|surface| {
+                pane_beside(&surface.panes, pane, params["direction"].as_str())
+            }),
+            _ => false,
+        };
+        if moves {
+            Self::Leaves(pane.clone())
+        } else {
+            Self::Command
+        }
+    }
+}
+/// Whether a pane lies on that side of `focused`, so that an arrow has a pane
+/// to move to.
+fn pane_beside(panes: &[PaneSurfacePane], focused: &str, side: Option<&str>) -> bool {
+    let end = |start: u16, length: u16| start.saturating_add(length);
+    let Some(from) = panes.iter().find(|pane| pane.pane_id == focused) else {
+        return false;
+    };
+    let from = from.rect;
+    panes.iter().map(|pane| pane.rect).any(|to| {
+        let level = to.y < end(from.y, from.height) && from.y < end(to.y, to.height);
+        let in_column = to.x < end(from.x, from.width) && from.x < end(to.x, to.width);
+        match side {
+            Some("left") => level && end(to.x, to.width) <= from.x,
+            Some("right") => level && end(from.x, from.width) <= to.x,
+            Some("up") => in_column && end(to.y, to.height) <= from.y,
+            Some("down") => in_column && end(from.y, from.height) <= to.y,
+            _ => false,
+        }
+    })
 }
 #[derive(Clone)]
 pub(crate) struct Navigation {
@@ -65,6 +121,7 @@ impl Navigation {
                 Target::Space(id) => s.focused_workspace_id.as_ref() == Some(id),
                 Target::Agent(id) => s.focused_pane_id.as_ref() == Some(id),
                 Target::Command => false,
+                Target::Leaves(id) => s.focused_pane_id.as_ref() != Some(id),
             }
     }
 }
@@ -147,6 +204,10 @@ pub(crate) fn finish_navigation(terminal: &mut TerminalView) {
         .as_ref()
         .zip(terminal.live.surface.as_ref())
         .filter(|(s, f)| crate::live::coherent(s, f) && s.boot_id == nav.boot);
+    let answered = terminal.live.completed_request.as_ref() == Some(&nav.request);
+    // P7 commands retain their correlated receipt contract: no snapshot ends
+    // one before its answer.
+    let command = matches!(nav.target, Target::Command | Target::Leaves(_));
     let confirmed = coherent.is_some_and(|(s, _)| {
         let observed = terminal
             .live
@@ -156,14 +217,10 @@ pub(crate) fn finish_navigation(terminal: &mut TerminalView) {
             .map(|(_, revision)| *revision);
         let current = nav.matches(s).then_some(s.revision);
         observed.or(current).is_some_and(|revision| {
-            s.revision >= revision
-                && (revision > nav.revision
-                    || terminal.live.completed_request.as_ref() == Some(&nav.request))
+            s.revision >= revision && (answered || (revision > nav.revision && !command))
         })
     });
-    // P7 commands have no board target; retain their correlated receipt contract.
-    let command_ack = nav.target == Target::Command
-        && terminal.live.completed_request.as_ref() == Some(&nav.request);
+    let command_ack = nav.target == Target::Command && answered;
     if confirmed
         || command_ack
         || !terminal.live.connected
@@ -387,10 +444,12 @@ impl Smoke {
         let request = match &target {
             Target::Space(id) => handle.focus_workspace(&s.boot_id, id),
             Target::Agent(id) => handle.focus_pane(&s.boot_id, id),
-            Target::Command => return Err(crate::Error::Ssh("Not a board target".into())),
+            Target::Command | Target::Leaves(_) => {
+                return Err(crate::Error::Ssh("Not a board target".into()));
+            }
         }
         .map_err(|e| crate::Error::Ssh(e.to_string()))?;
-        self.observation.record(serde_json::json!({"kind":"navigation", "host":host, "boot":s.boot_id, "generation":generation, "revision":s.revision, "pane": match &target { Target::Space(id) => s.panes.iter().find(|p| &p.workspace_id == id).map(|p| p.pane_id.as_str()).unwrap_or_default(), Target::Agent(id) => id.as_str(), Target::Command => "" }}));
+        self.observation.record(serde_json::json!({"kind":"navigation", "host":host, "boot":s.boot_id, "generation":generation, "revision":s.revision, "pane": match &target { Target::Space(id) => s.panes.iter().find(|p| &p.workspace_id == id).map(|p| p.pane_id.as_str()).unwrap_or_default(), Target::Agent(id) => id.as_str(), Target::Command | Target::Leaves(_) => "" }}));
         terminal.navigating = Some(Navigation {
             boot: s.boot_id.clone(),
             revision: s.revision,

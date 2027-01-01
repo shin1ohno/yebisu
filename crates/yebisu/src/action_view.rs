@@ -1,6 +1,7 @@
 #[cfg(test)]
 use crate::actions::catalog;
 use crate::{app::Smoke, board::snapshot};
+use sheprd_client::Method;
 #[cfg(any(
     test,
     all(target_os = "ios", target_abi = "sim", feature = "test-support")
@@ -71,19 +72,19 @@ impl Smoke {
             .handle
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
+        let params = serde_json::json!({"tab_id": id});
+        let target = crate::board::Target::of_command(Method::TabFocus, &params, s, None);
         let request = handle
             .focus_tab(boot, id)
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
         terminal.navigating = Some(crate::board::Navigation {
             boot: boot.into(),
             revision: s.revision,
-            target: crate::board::Target::Command,
-            request: request.clone(),
+            target,
+            request,
         });
         terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
+        live.begin_navigation(terminal.navigating.clone());
         self.actions.palette.retire();
         Ok(())
     }

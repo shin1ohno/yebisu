@@ -250,6 +250,9 @@ mod discard_connection_tests;
 #[cfg(test)]
 mod direct_text_recovery_tests;
 
+#[cfg(test)]
+mod navigation_order_tests;
+
 #[cfg(any(target_os = "ios", test))]
 mod input_retirement;
 #[cfg(target_os = "ios")]

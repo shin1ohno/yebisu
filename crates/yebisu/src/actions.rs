@@ -11,17 +11,20 @@ use crate::{
         Command as CoreCommand, SessionInfo, TabInfo,
         pane_tree::{Direction, Layout, layout, neighbour},
     },
+    terminal_input::Destination,
     terminal_view::TerminalView,
 };
 use gpui::Keystroke;
 use sheprd_commands::{Command, CommandInfo};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Actions {
     pub board_hidden: bool,
     pub palette: crate::palette::PaletteState,
     pub terminal_priority: bool,
     pub consumed: BTreeSet<String>,
+    /// Where each key that is down was pressed, by its GPUI name.
+    pub pressed: BTreeMap<String, Destination>,
     pub herdr_prefix: bool,
     pub use_server_keybindings: bool,
     pub host_keys: herdr_keys::HostKeys,
@@ -62,6 +65,7 @@ impl Default for Actions {
             palette: crate::palette::PaletteState::default(),
             terminal_priority: false,
             consumed: BTreeSet::new(),
+            pressed: BTreeMap::new(),
             herdr_prefix: false,
             use_server_keybindings: true,
             host_keys: herdr_keys::HostKeys::default(),
@@ -635,19 +639,18 @@ impl Smoke {
             .handle
             .as_ref()
             .ok_or_else(|| crate::Error::Ssh("Disconnected".into()))?;
+        let target = Target::of_command(method, &params, current, live.surface.as_deref());
         let request = handle
             .request(&current.boot_id, method, params)
             .map_err(|e| crate::Error::Ssh(e.to_string()))?;
         terminal.navigating = Some(Navigation {
             boot: current.boot_id.clone(),
             revision: current.revision,
-            target: Target::Command,
-            request: request.clone(),
+            target,
+            request,
         });
         terminal.input.detach();
-        live.pending_request = Some(request);
-        live.completed_request = None;
-        live.failed_request = None;
+        live.begin_navigation(terminal.navigating.clone());
         self.observation
             .record(serde_json::json!({"kind":"action", "method":method.as_str()}));
         Ok(())
