@@ -154,6 +154,9 @@ mod handoff_cjk_tests;
 mod handoff_review_tests;
 
 #[cfg(test)]
+mod handoff_refusal_tests;
+
+#[cfg(test)]
 mod handoff_resume_tests;
 
 #[cfg(test)]
