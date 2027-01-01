@@ -119,7 +119,7 @@ def plan(folder, site, numbers, designs, names=('one', 'ten')):
         path = Path(folder).resolve() / f'{job}-{number}.json'
         path.write_text(json.dumps(setup_of(job, fleet)), encoding='utf-8')
         jobs += [{'task': f'{job}/{which}/{number}', 'design': design, 'name': which, 'setup': str(path),
-                  'touches': True} for which, design in designs.items()]
+                  'touches': True, 'fresh': True} for which, design in designs.items()]
     return jobs
 
 

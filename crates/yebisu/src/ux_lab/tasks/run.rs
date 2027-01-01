@@ -45,6 +45,9 @@ pub(crate) struct Job {
     /// owner's; the public ones when missing.
     pub(crate) person_file: Option<String>,
     pub(crate) seed: u64,
+    /// The app as a launch leaves it, and no practice with it: so it is on the
+    /// comparison page, whose runs the fit of a person is about.
+    pub(crate) fresh: bool,
     /// A file with the task instead (`Setup` as JSON); `task` only names it.
     pub(crate) setup: Option<String>,
     /// A folder for a picture of the first and the last screen.
@@ -265,7 +268,7 @@ pub(crate) fn run(job: &Job) -> crate::Result<Record> {
     let device = device(&job.device)?;
     let name = device.name.clone();
     let mut person = Person::named(&job.person, job.seed, job.person_file.as_deref())?;
-    let habits = if person.is_new() {
+    let habits = if person.is_new() || job.fresh {
         Habits::none()
     } else {
         practice::habits(&job.design, &device)?

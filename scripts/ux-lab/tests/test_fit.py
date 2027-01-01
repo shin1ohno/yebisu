@@ -351,9 +351,12 @@ class Gaps(unittest.TestCase):
         self.assertEqual(first('new', 1, 30, card).out, 'late')
         self.assertEqual(first('new', 1, 109, card).out, 'late')
         self.assertIsNone(first('old', 1, 4, row).out)
-        # Nothing on the first screen shows the question of fleet 2 on today's
-        # design, so nobody in the lab noticed it: found by looking, however soon.
-        self.assertEqual(table['late']['one/old/2'], [8, 8])
+        # Some in the lab miss the row of a space on today's design, nobody a card.
+        self.assertEqual(table['late']['one/new'][0], 0)
+        self.assertGreater(table['late']['one/old'][0], 0)
+        self.assertIsNone(first('old', 2, 4, row).out)
+        # What nobody in the lab noticed was found by looking, however soon.
+        table['late']['one/old/2'] = [8, 8]
         self.assertEqual(first('old', 2, 4, row).out, 'late')
 
     def test_a_break_is_marked_and_kept(self):

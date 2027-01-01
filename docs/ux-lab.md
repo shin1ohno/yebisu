@@ -90,6 +90,7 @@ One run = one design x task x device x person x seed, one JSON line:
 `YEBISU_UX_JOBS` names a file with one job per line, `{design, task, device,
 person, seed}` and, when wanted, `name` (what the record calls the design),
 `pictures` (a folder for the first and the last screen), `person_file` (below),
+`fresh` (the app as a launch leaves it and no practice, as on the comparison page),
 `touches` (adds every touch and step to the record) and `film` (`trace.rs`). Each job gets an app
 of its own and prints one line `RECORD {..}`; a job that breaks prints a record
 with `error` and ends the process.
@@ -426,8 +427,9 @@ fields.
 **What the fit leaves out, and counts aloud.** A question of `one` whose first touch
 comes 2.5 times later than after noticing was not noticed but found by looking
 around. The same holds for every question of a fleet that nobody in the lab
-noticed: today's design does not show those of fleets 2 and 3 before one
-scrolls, and the lab's person finds them after about a minute. Neither says how
+noticed. On today's design a row of a space is all that changes on the first
+screen of the page, and the lab's person misses it in a quarter of the runs (8 of
+32; on the new design never). Neither says how
 fast somebody notices; how often one looks around stays a judgement
 (`check_every_s`), because on the page the owner waits for the question and at
 work does not. A question that was there before the page's clock started has no
@@ -455,7 +457,8 @@ with known numbers:
 | whole seconds of a run of `one`, fitted without `one` | 18 % (17 %) | 20 % |
 | seconds in the lab when the person file plays all of it itself, 5 owners | 11 % | 22 % |
 
-The 90 % intervals held the truth in 79 to 96 % of the owners. For `one` the fit
+These numbers are of the person and the table of December 2026 and were not
+measured again since. The 90 % intervals held the truth in 79 to 96 % of the owners. For `one` the fit
 was better than the public person in only 16 of 24. The program refused 2 of the 24,
 who were close to the public person, and all of 480 sets of 8 or 16 runs whose
 times were drawn at random or shuffled. Of 60 owners drawn from the table instead
