@@ -1,0 +1,5 @@
+{
+ "role": "idea",
+ "about": "facts-at-one-place, and one card for agents that ask the very same thing: what they ask once, a row for each with its folder, one tap for all of them. What the agent says of its command stands above the folder, and the card of a link stays while its terminal shows the link, so that an agent can open with the others of its tab.",
+ "design": {"inbox": "dock", "answer_on_card": true, "button_height": 56, "oldest_first": true, "question_form": "facts", "question_lines": 0, "question_size": 15, "labels": "whole", "risk_mark": true, "alert": "sound_and_flash", "status_events": true, "guard_ms": 600, "quiet_keyboard": true, "host_list": "rows", "agent_back": true, "same_once": true, "reason_first": true, "steady_link": true, "whole_tab": true}
+}
