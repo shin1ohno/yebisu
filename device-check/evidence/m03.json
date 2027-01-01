@@ -1,0 +1,806 @@
+{
+ "package": "m03",
+ "records": [
+  {
+   "item": "pal/7.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+    }
+   ],
+   "breaks": [
+    "m03-row-36-points"
+   ]
+  },
+  {
+   "item": "pal/7.10",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+    }
+   ],
+   "breaks": [
+    "m03-row-36-points"
+   ]
+  },
+  {
+   "item": "pal/7.16",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
+     "shows": "Windows of 375x1032, 375x744 and 340x520 pt, 375x1032 pt with a docked keyboard of 420 pt, and 340 pt wide with exactly the 252 pt of height left in which the palette stays open. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+    }
+   ],
+   "breaks": [
+    "m03-row-36-points"
+   ]
+  },
+  {
+   "item": "pal/7.22",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
+     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+    }
+   ],
+   "breaks": [
+    "m03-row-36-points"
+   ]
+  },
+  {
+   "item": "pal/7.28",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
+     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+    }
+   ],
+   "breaks": [
+    "m03-row-36-points"
+   ]
+  },
+  {
+   "item": "pal/7.34",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
+     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+    }
+   ],
+   "breaks": [
+    "m03-row-36-points"
+   ]
+  },
+  {
+   "item": "pal/7.40",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::every_row_is_44_points_in_every_window",
+     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: every row that the open palette lists, the one for the missing tabs and the results for `tab` and `pane` included, is painted at least 44 pt high, and none lies over the row before."
+    }
+   ],
+   "breaks": [
+    "m03-row-36-points"
+   ]
+  },
+  {
+   "item": "pal/7.6",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/7.12",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/7.24",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
+     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll",
+    "m03-query-does-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/7.30",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
+     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). As without a hardware keyboard only a query moves the selection, a finger also pans the list to its end, `e` is typed there, and deleted again at the end of the results. After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll",
+    "m03-query-does-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/7.36",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
+     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/7.42",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_selected_row_is_whole_inside_the_list_in_every_window",
+     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back (at the larger app size across both ends only). After every step the selected row was painted in that frame and lies whole inside the list's own viewport, above the keyboard; the list is longer than its viewport."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/7.18",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_selected_row_is_whole_in_a_narrow_window",
+     "shows": "Windows of 375x1032, 375x744 and 340x520 pt, 375x1032 pt with a docked keyboard of 420 pt, and 340 pt wide with exactly the 252 pt of height left in which the palette stays open. Down goes through the whole list and past its end, and Up past its start and on until the list had to scroll back; then `e` is typed at the end of the panned list and deleted at the end of the results. After every step the selected row lies whole inside the list's own viewport, above the keyboard. Red in the lowest window until d17 was fixed."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll",
+    "m03-low-list-has-no-row"
+   ]
+  },
+  {
+   "item": "pal/7.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+    }
+   ],
+   "breaks": [
+    "m03-reason-in-one-line",
+    "m03-reason-has-no-width",
+    "m03-rows-are-squeezed"
+   ]
+  },
+  {
+   "item": "pal/7.11",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+    }
+   ],
+   "breaks": [
+    "m03-reason-in-one-line",
+    "m03-reason-has-no-width",
+    "m03-rows-are-squeezed"
+   ]
+  },
+  {
+   "item": "pal/7.17",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
+     "shows": "Windows of 375x1032, 375x744 and 340x520 pt, 375x1032 pt with a docked keyboard of 420 pt, and 340 pt wide with exactly the 252 pt of height left in which the palette stays open. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+    }
+   ],
+   "breaks": [
+    "m03-reason-in-one-line",
+    "m03-reason-has-no-width",
+    "m03-rows-are-squeezed"
+   ]
+  },
+  {
+   "item": "pal/7.23",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
+     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+    }
+   ],
+   "breaks": [
+    "m03-reason-in-one-line",
+    "m03-reason-has-no-width",
+    "m03-rows-are-squeezed"
+   ]
+  },
+  {
+   "item": "pal/7.29",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
+     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+    }
+   ],
+   "breaks": [
+    "m03-reason-in-one-line",
+    "m03-reason-has-no-width",
+    "m03-rows-are-squeezed"
+   ]
+  },
+  {
+   "item": "pal/7.35",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
+     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+    }
+   ],
+   "breaks": [
+    "m03-reason-in-one-line",
+    "m03-reason-has-no-width",
+    "m03-rows-are-squeezed"
+   ]
+  },
+  {
+   "item": "pal/7.41",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window",
+     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: one row of each reason that is drawn, today's longest and one of 160 characters included. The reason lies inside its row's padding, clear of the keys, is as many lines high as its text needs at that width, and a finger's pan brings its last line into the list above the keyboard."
+    }
+   ],
+   "breaks": [
+    "m03-reason-in-one-line",
+    "m03-reason-has-no-width",
+    "m03-rows-are-squeezed"
+   ]
+  },
+  {
+   "item": "pal/7.2",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings."
+    }
+   ],
+   "breaks": [
+    "m03-panel-ignores-the-window",
+    "m03-footer-line-does-not-wrap"
+   ]
+  },
+  {
+   "item": "pal/7.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
+     "shows": "Windows of 1032x1376 and 744x1133 pt with the iPad's safe areas, each without a keyboard and with a docked one of 456 or 340 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: the close control is at least 44 x 44 pt, inside the panel and above the keyboard. A tap on its centre removes the panel and its session and gives the terminal the focus."
+    }
+   ],
+   "breaks": [
+    "m03-close-control-does-nothing"
+   ]
+  },
+  {
+   "item": "pal/7.8",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: both lines of the footer lie below the list and not over each other, inside the panel, which lies inside the window above the keyboard; the notice, the counts, the touch hint, the shortcut line and the link each lie inside their line, and a tap on the link opens Settings."
+    }
+   ],
+   "breaks": [
+    "m03-panel-ignores-the-window"
+   ]
+  },
+  {
+   "item": "pal/7.9",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::footer_and_close_are_whole_and_work_in_both_orientations",
+     "shows": "Windows of 1376x1032 and 1133x744 pt with the iPad's safe areas, each without a keyboard and with a docked one of 420 pt. On Herdr 1 at 100 % app size and on Herdr 2 at the largest size that holds the palette there: the close control is at least 44 x 44 pt, inside the panel and above the keyboard. A tap on its centre removes the panel and its session and gives the terminal the focus."
+    }
+   ],
+   "breaks": [
+    "m03-close-control-does-nothing"
+   ]
+  },
+  {
+   "item": "pal/7.43",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_palette_never_moves_the_terminal_under_a_keyboard",
+     "shows": "Docked keyboards of 456 pt in 1032x1376, 340 pt in 744x1133 and 420 pt in 1376x1032 and 1133x744 pt, reported before the palette opens. On both hosts, with one pane and with two: the terminal's rectangle, its columns and rows and the pager's band are the same in every frame while the palette is opened, typed into and closed with its control, and the host got no request at all in between, a resize included."
+    }
+   ],
+   "breaks": [
+    "m03-palette-pushes-the-terminal",
+    "m03-palette-takes-the-pager-band"
+   ]
+  },
+  {
+   "item": "pal/7.44",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_palette_never_moves_the_terminal_under_a_keyboard",
+     "shows": "What herdr-uikit reports for a floating keyboard (the key row's 48 pt), a split one that was moved up (no inset) and a split one near the bottom edge (347 pt), in 1032x1376 and 744x1133 pt, reported before the palette opens. On both hosts, with one pane and with two: the terminal's rectangle, its columns and rows and the pager's band are the same in every frame while the palette is opened, typed into and closed with its control, and the host got no request at all in between, a resize included."
+    }
+   ],
+   "breaks": [
+    "m03-palette-pushes-the-terminal",
+    "m03-palette-takes-the-pager-band"
+   ]
+  },
+  {
+   "item": "pal/7.45",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_palette_never_moves_the_terminal_under_a_keyboard",
+     "shows": "A hardware keyboard attached and docked keyboards of 456 pt in 1032x1376 and 420 pt in 1376x1032 and 1133x744 pt, reported before the palette opens. On both hosts, with one pane and with two: the terminal's rectangle, its columns and rows and the pager's band are the same in every frame while the palette is opened, typed into and closed with its control, and the host got no request at all in between, a resize included."
+    }
+   ],
+   "breaks": [
+    "m03-palette-pushes-the-terminal"
+   ]
+  },
+  {
+   "item": "pal/7.46",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::the_palette_never_moves_the_terminal_under_a_keyboard",
+     "shows": "A hardware keyboard attached, with no inset in 1032x1376 and 1133x744 pt and the 55 pt shortcuts bar in 744x1133 and 1376x1032 pt, reported before the palette opens. On both hosts, with one pane and with two: the terminal's rectangle, its columns and rows and the pager's band are the same in every frame while the palette is opened, typed into and closed with its control, and the host got no request at all in between, a resize included."
+    }
+   ],
+   "breaks": [
+    "m03-palette-pushes-the-terminal"
+   ]
+  },
+  {
+   "item": "pal/4.27",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host",
+     "shows": "The palette is opened from the painted overflow menu and closed by a call without a key. The Herdr 1 peer records everything that any pane or popup is sent, whatever its kind. After the old text view is retired `end-marker` is typed: nothing came before it."
+    }
+   ],
+   "breaks": [
+    "m03-opening-types-escape"
+   ]
+  },
+  {
+   "item": "pal/4.33",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host",
+     "shows": "The palette is opened from the painted overflow menu and closed by a call without a key. The Herdr 2 peer records everything that any pane or popup is sent, whatever its kind. After the old text view is retired `end-marker` is typed: nothing came before it."
+    }
+   ],
+   "breaks": [
+    "m03-opening-types-escape"
+   ]
+  },
+  {
+   "item": "pal/4.28",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host",
+     "shows": "The palette is opened with Shortcuts in the painted status bar and closed by a call without a key. The Herdr 1 peer records everything that any pane or popup is sent, whatever its kind. After the old text view is retired `end-marker` is typed: nothing came before it."
+    }
+   ],
+   "breaks": [
+    "m03-opening-types-escape"
+   ]
+  },
+  {
+   "item": "pal/4.34",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host",
+     "shows": "The palette is opened with Shortcuts in the painted status bar and closed by a call without a key. The Herdr 2 peer records everything that any pane or popup is sent, whatever its kind. After the old text view is retired `end-marker` is typed: nothing came before it."
+    }
+   ],
+   "breaks": [
+    "m03-opening-types-escape"
+   ]
+  },
+  {
+   "item": "pal/4.30",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host",
+     "shows": "The palette is opened by a call without a key and closed with a tap on its close control. The Herdr 1 peer records everything that any pane or popup is sent, whatever its kind. After the old text view is retired `end-marker` is typed: nothing came before it."
+    }
+   ],
+   "breaks": [
+    "m03-closing-types-escape"
+   ]
+  },
+  {
+   "item": "pal/4.36",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host",
+     "shows": "The palette is opened by a call without a key and closed with a tap on its close control. The Herdr 2 peer records everything that any pane or popup is sent, whatever its kind. After the old text view is retired `end-marker` is typed: nothing came before it."
+    }
+   ],
+   "breaks": [
+    "m03-closing-types-escape"
+   ]
+  },
+  {
+   "item": "pal/4.31",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host",
+     "shows": "The palette is opened by a call without a key and closed with a tap on the terminal beside its panel. The Herdr 1 peer records everything that any pane or popup is sent, whatever its kind. After the old text view is retired `end-marker` is typed: nothing came before it."
+    }
+   ],
+   "breaks": [
+    "m03-closing-types-escape"
+   ]
+  },
+  {
+   "item": "pal/4.37",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::leaks::opening_and_closing_send_nothing_to_the_host",
+     "shows": "The palette is opened by a call without a key and closed with a tap on the terminal beside its panel. The Herdr 2 peer records everything that any pane or popup is sent, whatever its kind. After the old text view is retired `end-marker` is typed: nothing came before it."
+    }
+   ],
+   "breaks": [
+    "m03-closing-types-escape"
+   ]
+  },
+  {
+   "item": "pal/7.49",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then another host is shown, by the call a tapped notification makes (Herdr 1 and Herdr 2) and by two taps on its row in the sidebar. In every frame from then on no panel is painted, no session is open and the old field refuses text and stays empty. Afterwards the terminal has the focus and the typed `after` reaches it once."
+    }
+   ],
+   "breaks": [
+    "m03-old-session-stays"
+   ]
+  },
+  {
+   "item": "pal/7.50",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then another host is shown, by the call a tapped notification makes (Herdr 1 and Herdr 2) and by two taps on its row in the sidebar. In the turn of the change, around the retirement of the old text view and after every step the old field is given Return, a text and a marked text. Apart from the transition's own, no palette command ran and no host got a request, and all input that any host got is the `after` and the Return typed at the end."
+    }
+   ],
+   "breaks": [
+    "m03-old-field-types-into-the-terminal",
+    "m03-late-return-runs-on-another-host",
+    "m03-old-field-serves-another-host"
+   ]
+  },
+  {
+   "item": "pal/7.51",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then the host goes away and the painted Reconnect dials it again, on Herdr 1 and Herdr 2. In every frame from then on no panel is painted, no session is open and the old field refuses text and stays empty. Afterwards the terminal has the focus and the typed `after` reaches it once."
+    }
+   ],
+   "breaks": [
+    "m03-old-session-stays"
+   ]
+  },
+  {
+   "item": "pal/7.52",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then the host goes away and the painted Reconnect dials it again, on Herdr 1 and Herdr 2. In the turn of the change, around the retirement of the old text view and after every step the old field is given Return, a text and a marked text. Apart from the transition's own, no palette command ran and no host got a request, and all input that any host got is the `after` and the Return typed at the end."
+    }
+   ],
+   "breaks": [
+    "m03-old-field-types-into-the-terminal"
+   ]
+  },
+  {
+   "item": "pal/7.53",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then Settings is opened by the footer link and by Command-comma and closed by its control and by Escape, on both hosts. In every frame from then on no panel is painted, no session is open and the old field refuses text and stays empty. Afterwards the terminal has the focus and the typed `after` reaches it once."
+    }
+   ],
+   "breaks": [
+    "m03-old-session-stays"
+   ]
+  },
+  {
+   "item": "pal/7.54",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then Settings is opened by the footer link and by Command-comma and closed by its control and by Escape, on both hosts. In the turn of the change, around the retirement of the old text view and after every step the old field is given Return, a text and a marked text. Apart from the transition's own, no palette command ran and no host got a request, and all input that any host got is the `after` and the Return typed at the end."
+    }
+   ],
+   "breaks": [
+    "m03-old-field-types-into-the-terminal"
+   ]
+  },
+  {
+   "item": "pal/7.55",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then the palette's own Find is chosen and closed by Escape. In every frame from then on no panel is painted, no session is open and the old field refuses text and stays empty. Afterwards the terminal has the focus and the typed `after` reaches it once."
+    }
+   ],
+   "breaks": [
+    "m03-old-session-stays"
+   ]
+  },
+  {
+   "item": "pal/7.56",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then the palette's own Find is chosen and closed by Escape. In the turn of the change, around the retirement of the old text view and after every step the old field is given Return, a text and a marked text. Apart from the transition's own, no palette command ran and no host got a request, and all input that any host got is the `after` and the Return typed at the end."
+    }
+   ],
+   "breaks": [
+    "m03-old-field-types-into-the-terminal"
+   ]
+  },
+  {
+   "item": "pal/7.57",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then the palette's own Rename Tab is chosen and ended by Escape and by a new name (UIKit's field is a recorded stand-in). In every frame from then on no panel is painted, no session is open and the old field refuses text and stays empty. Afterwards the terminal has the focus and the typed `after` reaches it once."
+    }
+   ],
+   "breaks": [
+    "m03-old-session-stays"
+   ]
+  },
+  {
+   "item": "pal/7.58",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then the palette's own Rename Tab is chosen and ended by Escape and by a new name (UIKit's field is a recorded stand-in). In the turn of the change, around the retirement of the old text view and after every step the old field is given Return, a text and a marked text. Apart from the transition's own, no palette command ran and no host got a request, and all input that any host got is the `after` and the Return typed at the end."
+    }
+   ],
+   "breaks": [
+    "m03-old-field-types-into-the-terminal"
+   ]
+  },
+  {
+   "item": "pal/7.59",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then the sidebar search is opened with the magnifier and over the open palette and closed by Cancel, on both hosts (UIKit's panel is a recorded stand-in). In every frame from then on no panel is painted, no session is open and the old field refuses text and stays empty. Afterwards the terminal has the focus and the typed `after` reaches it once."
+    }
+   ],
+   "breaks": [
+    "m03-old-session-stays"
+   ]
+  },
+  {
+   "item": "pal/7.60",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "`new tab` is typed into the palette, then the sidebar search is opened with the magnifier and over the open palette and closed by Cancel, on both hosts (UIKit's panel is a recorded stand-in). In the turn of the change, around the retirement of the old text view and after every step the old field is given Return, a text and a marked text. Apart from the transition's own, no palette command ran and no host got a request, and all input that any host got is the `after` and the Return typed at the end."
+    }
+   ],
+   "breaks": [
+    "m03-old-field-types-into-the-terminal"
+   ]
+  },
+  {
+   "item": "dc-p9p10/p9r-1.4",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::nothing_is_left_of_the_old_palette_after_a_transition",
+     "shows": "A Herdr 1 palette with a query is left open and Herdr 2 is opened by the production connect path, on the same host and on another one. From its first frame on no panel is painted, no session is open and the old field takes no text, and neither the Herdr 2 host nor the Herdr 1 host that stays connected got any of the query."
+    }
+   ],
+   "breaks": [
+    "m03-old-session-stays"
+   ]
+  },
+  {
+   "item": "pal/3.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::down_keeps_the_selected_row_inside_the_list",
+     "shows": "On Herdr 1 with the shortcut style iPad the palette lists more rows than fit. Down is pressed once per row to the last one: after each press the next row is selected, was painted in that frame and lies whole inside the list's own viewport. The list has scrolled, and the host got nothing."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/3.8",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::down_keeps_the_selected_row_inside_the_list",
+     "shows": "On Herdr 1 with the shortcut style Herdr prefix the palette lists more rows than fit. Down is pressed once per row to the last one: after each press the next row is selected, was painted in that frame and lies whole inside the list's own viewport. The list has scrolled, and the host got nothing."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/3.13",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::down_keeps_the_selected_row_inside_the_list",
+     "shows": "On Herdr 2 with the shortcut style iPad the palette lists more rows than fit. Down is pressed once per row to the last one: after each press the next row is selected, was painted in that frame and lies whole inside the list's own viewport. The list has scrolled, and the host got nothing."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/3.18",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::windows::down_keeps_the_selected_row_inside_the_list",
+     "shows": "On Herdr 2 with the shortcut style Herdr prefix the palette lists more rows than fit. Down is pressed once per row to the last one: after each press the next row is selected, was painted in that frame and lies whole inside the list's own viewport. The list has scrolled, and the host got nothing."
+    }
+   ],
+   "breaks": [
+    "m03-arrows-do-not-scroll"
+   ]
+  },
+  {
+   "item": "pal/8.5",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::the_footer_link_never_gives_the_terminal_the_focus",
+     "shows": "On both hosts the painted footer link is tapped with `new tab` in the field. In each of the next frames Settings has the focus, neither the terminal nor the old field takes text, and a typed `x` reaches neither the field nor, once Settings is closed, the host."
+    }
+   ],
+   "breaks": [
+    "m03-settings-takes-no-focus"
+   ]
+  },
+  {
+   "item": "pal/8.6",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::transitions::the_footer_link_never_gives_the_terminal_the_focus",
+     "shows": "From the tap on the footer link until Settings is closed the terminal's focus listener is never called and the app asks for no keyboard for the terminal. The control: the palette's close control does both once."
+    }
+   ],
+   "breaks": [
+    "m03-link-closes-like-the-control"
+   ]
+  },
+  {
+   "item": "pal/8.3",
+   "evidence": [
+    {
+     "kind": "host-test",
+     "name": "palette::tests::input::settings_footer_transfers_focus_to_input_page",
+     "shows": "On Herdr 1 and Herdr 2 a tap on the painted link opens Settings, which starts on Fonts, on the page Input with its close control painted."
+    }
+   ],
+   "breaks": [
+    "m03-link-opens-the-last-page"
+   ]
+  }
+ ],
+ "left_out": [],
+ "defects": [
+  {
+   "id": "d16",
+   "real": true,
+   "what_the_user_saw": "In the palette every row was squeezed to 44 pt, so the reason under a command that cannot run hung 6 pt out of its row with the next row over it, in every window. A reason wider than its row ran on past the edge instead of wrapping, and in a narrow window (or an iPad mini held upright at 200 % app size) the footer's lines did the same.",
+   "fix": "fix(palette): draw a long reason whole inside its row",
+   "test": "palette::tests::windows::a_long_reason_ends_inside_its_row_in_every_window"
+  },
+  {
+   "id": "d17",
+   "real": true,
+   "what_the_user_saw": "In a narrow window with the keyboard up and 252 pt left, the palette showed its title, field and footer and a list 4 pt high: no row could be read and nothing showed what Return would run.",
+   "fix": "fix(palette): show a whole row in the lowest window",
+   "test": "palette::tests::windows::the_selected_row_is_whole_in_a_narrow_window"
+  },
+  {
+   "id": "d20",
+   "real": true,
+   "what_the_user_saw": "A held Return or Escape that closed the palette could reach the terminal behind it when iPadOS delivered it again as a new press: a line run, or an editor's mode left. The step is the one seen on the device for search (P13, step 18); with today's herdr-uikit the text view is only replaced while the key is not known to be held, so a host test shows that the app lets it through, not how often an iPad sends it. The same held for Escape in Settings, New space and Forward a port. A Command chord that closes the palette is not covered: delivered again it would open the palette, and send nothing.",
+   "fix": "fix(palette): keep a held closing key away from the terminal",
+   "test": "palette::tests::leaks::a_closing_key_delivered_again_reaches_nothing"
+  },
+  {
+   "id": "m03-pager-band",
+   "real": true,
+   "what_the_user_saw": "With two panes and a docked keyboard, opening the palette took away the pager's band above the keyboard: the terminal behind grew by 52 pt and the host was resized, and again when the palette closed. Found by the test of pal/7.43 and pal/7.44.",
+   "fix": "fix(palette): keep the pager's band under an open palette",
+   "test": "palette::tests::windows::the_palette_never_moves_the_terminal_under_a_keyboard"
+  },
+  {
+   "id": "d18",
+   "real": null,
+   "what_the_user_saw": "Not decided here. herdr-uikit reports no inset for a floating keyboard or a split one that was moved up, so the palette does not know of it; the tests feed that missing inset and prove the layout without it. Whether the real keyboard covers the palette is for the hand (pal/7.25, 7.26, 7.27).",
+   "fix": "none",
+   "test": "none: only the iPad shows it"
+  }
+ ]
+}

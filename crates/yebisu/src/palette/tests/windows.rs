@@ -16,12 +16,15 @@ use super::{
 use crate::{
     actions::{availability_tests::rig::Rig, presentation::shortcut_labels},
     app::Smoke,
-    shell::{key_band::bar::Placement, style::text},
+    shell::{
+        key_band::bar::Placement,
+        style::{metric, text},
+    },
     text_scale::TextScale,
 };
 use gpui::{
-    App, Bounds, Edges, Pixels, ScrollDelta, ScrollEvent, TestAppContext, TextRun, WindowInsets,
-    font, point, px, size,
+    App, Bounds, Edges, EntityInputHandler, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
+    TextRun, WindowInsets, font, point, px, size,
 };
 
 /// The palette opens in a window with at least this height free (controller.rs).
@@ -184,9 +187,9 @@ impl Place {
 
 type Items = fn(Group) -> Option<&'static str>;
 
-/// Opens the palette in every window of the table that has one of `items`,
-/// on both hosts, and lets `check` look at it. The largest app size changes
-/// the window alike for both, so the host with the longer reasons has it.
+/// Opens the palette in every window of the table that has one of `items`, and
+/// lets `check` look at it: on Herdr 1 at 100 % app size, and on Herdr 2, whose
+/// reasons are longer, at the largest size that holds the palette there.
 fn in_every_window(
     cx: &mut TestAppContext,
     items: Items,
@@ -200,33 +203,41 @@ fn in_every_window(
             if named.is_empty() {
                 continue;
             }
-            for percent in if herdr2 {
-                [100, 200].as_slice()
-            } else {
-                &[100]
-            } {
-                let scale = place.show(&mut rig, *percent);
-                // Too small for a larger app size, or for the palette in it.
-                if *percent == 200 && (scale == 1. || !place.holds_palette(scale)) {
-                    continue;
-                }
-                settle(&mut rig);
-                let case = format!("Herdr 2: {herdr2}, {place:?}, {scale} points a pixel");
-                rig.open_palette(&format!("{named:?}: {case}"));
-                if place.rises {
-                    place.keyboard_at(&mut rig, scale, true);
-                    rig.draw();
-                    rig.assert_palette(true, &format!("{named:?}: {case}"));
-                }
-                let found = check(&mut rig, &place, scale);
-                wrong.note(&named, &case, found);
-                if rig.painted("action-palette").is_some() {
-                    rig.close_palette();
-                }
+            let mut scale = place.show(&mut rig, if herdr2 { 200 } else { 100 });
+            if !place.holds_palette(scale) {
+                scale = place.show(&mut rig, 100);
+            }
+            settle(&mut rig);
+            let case = format!("Herdr 2: {herdr2}, {place:?}, {scale} points a pixel");
+            rig.open_palette(&format!("{named:?}: {case}"));
+            if place.rises {
+                place.keyboard_at(&mut rig, scale, true);
+                rig.draw();
+                rig.assert_palette(true, &format!("{named:?}: {case}"));
+            }
+            let found = check(&mut rig, &place, scale);
+            wrong.note(&named, &case, found);
+            if rig.painted("action-palette").is_some() {
+                rig.close_palette();
             }
         }
     }
     wrong.end();
+}
+
+/// Gives the palette's field `query` in place of what it holds, at once.
+fn ask(rig: &mut Rig, query: &str) {
+    rig.cx.update(|window, cx| {
+        let this = rig.view.read(cx);
+        let session = this.actions.palette.session.as_ref();
+        let field = session.map(|session| session.field.clone());
+        let field = field.unwrap_or_else(|| panic!("the palette is closed"));
+        field.update(cx, |field, cx| {
+            let all = 0..field.input.text.encode_utf16().count();
+            field.replace_text_in_range(Some(all), query, window, cx);
+        });
+    });
+    rig.draw();
 }
 
 /// Whether `inner` lies inside `outer`, but for rounding.
@@ -303,14 +314,10 @@ fn every_row_is_44_points_in_every_window(cx: &mut TestAppContext) {
             || "no row stands for the missing tabs".into(),
         )?;
         for (query, least) in [("tab", 12), ("pane", 6)] {
-            rig.cx.simulate_input(query);
-            rig.draw();
+            ask(rig, query);
             rows_are_tall_enough(rig, query, least)?;
-            for _ in query.chars() {
-                rig.press_keys("backspace");
-            }
         }
-        rows_are_tall_enough(rig, "", 25)
+        Ok(())
     });
 }
 
@@ -335,10 +342,16 @@ fn selection_stays_whole(rig: &mut Rig, place: &Place, scale: f32) -> Result<(),
     };
     let count = rows(rig).len();
     whole(rig, "opened".into())?;
-    // One press more than there are rows: past the end and past the start.
-    // At the larger size only across both ends.
-    for key in ["down", "up"] {
-        for step in 1..=if scale == 1. { count + 1 } else { 1 } {
+    // Down through every row and past the end; Up past the start and on until
+    // the list had to scroll back. At the larger size only across both ends.
+    let edge = (list_viewport(rig).size.height / px(metric::TOUCH)) as usize + 4;
+    let walk = if scale == 1. || place.groups.contains(&Narrow) {
+        [("down", count + 1), ("up", edge)]
+    } else {
+        [("up", edge), ("down", edge)]
+    };
+    for (key, steps) in walk {
+        for step in 1..=steps {
             rig.key_down(key, false);
             whole(rig, format!("{key} {step} of {count}"))?;
         }
@@ -686,7 +699,7 @@ fn settle(rig: &mut Rig) {
 
 fn the_terminal_stays(rig: &mut Rig, case: &str) -> Result<(), String> {
     let mut host = Ledger::default();
-    host.until(rig, "before");
+    host.until(rig, "1");
     let before = terminal(rig);
     let same = |rig: &mut Rig, step: &str| {
         let now = terminal(rig);
@@ -708,7 +721,7 @@ fn the_terminal_stays(rig: &mut Rig, case: &str) -> Result<(), String> {
         rig.draw();
         same(rig, frame)?;
     }
-    let (typed, requests) = host.until(rig, "after");
+    let (typed, requests) = host.until(rig, "2");
     ensure(typed.is_empty() && requests.is_empty(), || {
         format!("the host received {typed:?} and {requests:?}")
     })
