@@ -514,7 +514,7 @@ fn clipboard() -> Vec<Table> {
 /// A finger from the right half of 日 to C, and then over 日本, each with Copy.
 fn targets() -> Vec<Table> {
     const BLOCK: &str = "日本語 ABC";
-    let copied = json!({"is":"menu","name":"edit_bar","picked":"copy"});
+    let copied = json!({"is":"menu","name":"edit_bar","picked":"Copy"});
     let cycle = json!({"host":"h1","targets":[
         {"name":"all","by":"finger","block":BLOCK,"from":{"column":1},"to":{"column":9},"ends":copied},
         {"name":"two","by":"finger","block":BLOCK,"from":{"column":0},"to":{"column":3},
@@ -551,10 +551,10 @@ fn targets() -> Vec<Table> {
         tape.wait(400)
             .add(Event::Menu {
                 name: "edit_bar".into(),
-                items: Vec::new(),
-                id: None,
-                picked: Some("copy".into()),
-                ended: Some("picked".into()),
+                items: vec!["Copy".into(), "Paste".into()],
+                id: Some(1),
+                picked: Some("Copy".into()),
+                ended: None,
             })
             .clipboard(2, text)
             .wait(300)

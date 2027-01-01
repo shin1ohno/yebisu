@@ -225,9 +225,16 @@ fn snake(name: &str) -> String {
     spelled
 }
 
+/// What is open until the selection goes, whatever is picked from it. Its entries name
+/// no host.
+const STAYS_OPEN: [&str; 1] = ["edit_bar"];
+
 /// The entry `item` of the menu `name` was picked.
 pub(crate) fn picked(name: &'static str, item: &str) {
     with(|state| {
+        // A frame is compared with the record by the one after it. Where nothing moved
+        // since, the menu that took the finger is not in the record yet.
+        state.menus();
         if state.last.menus.contains_key(name) {
             state.last.picked.insert(name, item.to_owned());
         }
@@ -799,7 +806,22 @@ impl State {
                 self.last.counted
             });
             self.opens(name, items, id);
+        } else if STAYS_OPEN.contains(&name) && self.last.picked.contains_key(name) {
+            self.picked_from_a_bar(name, items);
         }
+    }
+
+    /// The bar stays where it is after Copy, so its end would tell of that too late.
+    fn picked_from_a_bar(&mut self, name: &'static str, items: Vec<String>) {
+        let picked = self.last.picked.remove(name);
+        let id = self.last.ids.get(name).copied();
+        self.emit(Event::Menu {
+            name: name.into(),
+            items,
+            ended: None,
+            id,
+            picked,
+        });
     }
 
     fn opens(&mut self, name: &'static str, items: Vec<String>, id: u64) {

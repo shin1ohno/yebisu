@@ -96,6 +96,7 @@ fn a_finger_holds_and_drags(cx: &mut TestAppContext) {
     }
     let checks = json!([
         seen(json!({"is": "dragged", "pointer": "finger", "on": "text:beta", "at_least": 20.0})),
+        seen(json!({"is": "menu", "name": "edit_bar", "picked": "Copy"})),
         seen(json!({"is": "copied", "text": "beta gamma", "own": true})),
         seen(json!({"is": "dragged", "pointer": "finger", "at_least": 50.0, "within": 400})),
     ]);

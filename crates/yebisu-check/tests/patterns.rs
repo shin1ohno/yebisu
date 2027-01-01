@@ -394,3 +394,38 @@ fn a_pattern_matches_its_event_and_not_the_next_one() {
         }
     }
 }
+
+/// The edit bar stays open behind Copy, and closes with the selection.
+#[test]
+fn a_bar_tells_of_a_pick_while_it_stays_open() {
+    let bar = |items: &[&str], picked: Option<&str>, ended: Option<&str>| Event::Menu {
+        name: "edit_bar".into(),
+        items: items.iter().map(|item| (*item).to_owned()).collect(),
+        id: Some(1),
+        picked: picked.map(str::to_owned),
+        ended: ended.map(str::to_owned),
+    };
+    let tape = tape()
+        .add(bar(&["Copy", "Paste"], None, None))
+        .add(bar(&["Copy", "Paste"], Some("Copy"), None))
+        .add(bar(&[], None, Some("closed")));
+    let menu = |more: Value| {
+        let mut what = json!({"is": "menu", "name": "edit_bar"});
+        for (name, value) in more.as_object().into_iter().flatten() {
+            what[name] = value.clone();
+        }
+        json!({"check": "seen", "what": what, "times": {"exactly": 1}})
+    };
+    for (more, want) in [
+        (json!({}), Want::Pass),
+        (json!({"picked": "Copy"}), Want::Pass),
+        (json!({"picked": "Paste"}), Want::Pending),
+        (json!({"ended": "closed"}), Want::Pass),
+    ] {
+        let verdict = tape.clone().wait(5000).judge(&check(menu(more.clone())));
+        assert_eq!(kind(&verdict), want, "{more}: {verdict:?}");
+    }
+    let open = json!({"check": "is", "fact": {"menu": "edit_bar"}, "value": null,
+        "given": {"is": "menu", "name": "edit_bar", "picked": "Copy"}});
+    assert_eq!(kind(&tape.judge(&check(open))), Want::Pass);
+}
