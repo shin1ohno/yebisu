@@ -516,10 +516,15 @@ impl Setup {
 #[cfg(test)]
 mod tests;
 
+#[cfg(all(test, not(target_os = "ios")))]
+pub(crate) mod fixture_jobs;
+
 // Host UI adapter tests never access a real credential store or host.
 #[cfg(all(test, not(target_os = "ios")))]
-pub(crate) fn execute(_: Job) -> Result<Reply> {
-    Err(Error::Ssh(
-        "native setup is unavailable in host UI tests".into(),
-    ))
+pub(crate) fn execute(job: Job) -> Result<Reply> {
+    fixture_jobs::answer(job).unwrap_or_else(|| {
+        Err(Error::Ssh(
+            "native setup is unavailable in host UI tests".into(),
+        ))
+    })
 }
