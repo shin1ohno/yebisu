@@ -351,7 +351,7 @@ fn herdr2_discovery_refreshes_external_tabs_and_agents_and_survives_switch(
             cx,
         );
         assert!(matches!(rejected, Err(error) if error.to_string().contains("Resume the app")));
-        assert!(this.terminal.live.status.contains("Resume the app"));
+        assert!(this.terminal_status().contains("Resume the app"));
         this.terminal.reconnect.suspended = false;
         let (peer, _) = crate::core_mock::recorded(false)
             .unwrap_or_else(|error| panic!("external peer: {error}"));

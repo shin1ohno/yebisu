@@ -377,12 +377,8 @@ fn sh1_156_send_failure_drops_key_but_preserves_real_discard(cx: &mut TestAppCon
                 // Reach the real send_verified failure with a coherent inbox but no writer.
                 let handle = this.terminal.link.handle.take();
                 key(this, "ctrl-a", false, window, cx);
-                assert!(
-                    this.terminal
-                        .live
-                        .status
-                        .contains("Disconnected; input discarded")
-                );
+                let why = this.terminal.reason().unwrap_or_default();
+                assert!(why.contains("Disconnected; input discarded"), "{why}");
                 assert_eq!(
                     this.terminal.input.requires_gesture(),
                     marked,

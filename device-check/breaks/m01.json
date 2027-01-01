@@ -113,8 +113,8 @@
  {
   "id": "m01-return-hides-the-text",
   "file": "crates/yebisu/src/terminal_links/touch.rs",
-  "old": "            status.outlive_connection();\n",
-  "new": "            let _ = status;\n",
+  "old": "        self.terminal.keep_reason_for_the_return();\n",
+  "new": "",
   "tests": [
    "terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so"
   ],
@@ -124,9 +124,9 @@
  },
  {
   "id": "m01-text-hides-a-failed-dial",
-  "file": "crates/yebisu/src/actions.rs",
-  "old": ".map_or(terminal.live.connected, |generation| {",
-  "new": ".map_or(true, |generation| {",
+  "file": "crates/yebisu/src/reason.rs",
+  "old": "                None => self.live.connected,\n",
+  "new": "                None => true,\n",
   "tests": [
    "terminal_links::tests::changes::leaving_the_front_closes_the_card_and_the_return_says_so"
   ],

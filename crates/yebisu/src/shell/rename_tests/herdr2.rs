@@ -119,7 +119,7 @@ fn pane_rename_disabled_on_herdr2(cx: &mut TestAppContext) {
             .unwrap_or_else(|| panic!("target"));
         this.begin_rename(target, RenameAnchor::PaneChip);
         assert!(this.shell.rename.session.is_none(), "a pane rename started");
-        assert_eq!(this.terminal.live.status, HERDR2);
+        assert_eq!(this.terminal_status(), HERDR2);
     });
     assert!(host.doc().sets().is_empty());
     finish(&view, cx, root);
@@ -357,7 +357,7 @@ fn double_tap_reason_only(cx: &mut TestAppContext) {
             .into_boxed_str(),
     );
     for selector in ["shell-tab-body-0", row] {
-        view.update(cx, |this, _| this.terminal.live.status.clear());
+        view.update(cx, |this, _| this.terminal.end_reason());
         double_click(cx, selector);
         draw(&view, cx);
         view.read_with(cx, |this, _| {
@@ -365,7 +365,7 @@ fn double_tap_reason_only(cx: &mut TestAppContext) {
                 this.shell.rename.session.is_none(),
                 "{selector}: a Herdr 2 rename started"
             );
-            assert_eq!(this.terminal.live.status, NOT_IN_DOCUMENT, "{selector}");
+            assert_eq!(this.terminal_status(), NOT_IN_DOCUMENT, "{selector}");
         });
         assert_eq!(fake.presents(), 0, "{selector}: the field was presented");
     }

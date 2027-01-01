@@ -18,14 +18,17 @@ type Failed = Box<dyn std::error::Error>;
 
 /// What one peer does beyond publishing its links.
 #[derive(Clone)]
-pub(super) struct Options {
+pub(crate) struct Options {
     /// Answers a resize with a frame of that size; without it the frame stays
     /// 80 x 24, as on a host that has not answered yet.
-    pub(super) resizes: bool,
+    pub(crate) resizes: bool,
     /// Lists its one pane, as a real host does; without it the frame has none.
-    pub(super) panes: bool,
+    pub(crate) panes: bool,
     /// The explicit hyperlink's destination.
-    pub(super) osc8: String,
+    pub(crate) osc8: String,
+    /// The Herdr version in the welcome. Any but the one yebisu needs speaks
+    /// another protocol.
+    pub(crate) version: &'static str,
 }
 
 impl Default for Options {
@@ -34,6 +37,7 @@ impl Default for Options {
             resizes: false,
             panes: false,
             osc8: qa::OSC8.into(),
+            version: sheprd_client::MIN_HERDR_VERSION,
         }
     }
 }
@@ -48,17 +52,19 @@ struct State {
     popup: bool,
     /// Answers to `pane.link.resolve` wait here while held.
     held: Option<Vec<ServerMessage>>,
+    /// Every move is answered with this error and not made.
+    refusal: Option<serde_json::Value>,
 }
 
-pub(super) struct Peer {
+pub(crate) struct Peer {
     state: Arc<Mutex<State>>,
     /// Everything the client sent.
-    pub(super) wire: mpsc::Receiver<ClientMessage>,
+    pub(crate) wire: mpsc::Receiver<ClientMessage>,
 }
 
 /// The cells to press for an explicit hyperlink at each edge of a frame:
 /// top left, top right, middle, bottom left and bottom right.
-pub(super) fn spots((cols, rows): (u16, u16)) -> [(&'static str, (u16, u16)); 5] {
+pub(crate) fn spots((cols, rows): (u16, u16)) -> [(&'static str, (u16, u16)); 5] {
     let right = cols - width(qa::OSC8_TEXT);
     let middle = right / 2;
     [
@@ -177,6 +183,7 @@ impl State {
         let id = request["id"].as_str().unwrap_or_default().to_owned();
         let method = request["method"].as_str().unwrap_or_default();
         let resolve = method == "pane.link.resolve";
+        let refusal = self.refusal.clone().filter(|_| method.ends_with(".focus"));
         let result = if resolve {
             let regions = qa::mock_regions(&self.frame().frame, &request["params"]);
             serde_json::json!({"type": "pane_link_resolved", "regions": regions})
@@ -184,7 +191,9 @@ impl State {
             serde_json::json!({})
         };
         // A move shows its target before the answer, as Herdr 1 does.
-        let moved = if method == "workspace.focus" {
+        let moved = if refusal.is_some() {
+            false
+        } else if method == "workspace.focus" {
             self.snapshot.revision += 1;
             true
         } else {
@@ -194,11 +203,15 @@ impl State {
             self.publish_snapshot()?;
             self.publish()?;
         }
+        let data = match refusal {
+            Some(error) => serde_json::json!({"id": id, "error": error}),
+            None => serde_json::json!({"id": id, "result": result}),
+        };
         let answer = ServerMessage::ClientShellEndpointResponseChunk {
             boot_id: self.snapshot.boot_id.clone(),
             request_id: id.clone(),
             final_chunk: true,
-            data: serde_json::to_vec(&serde_json::json!({"id": id, "result": result}))?,
+            data: serde_json::to_vec(&data)?,
         };
         if resolve && let Some(held) = &mut self.held {
             held.push(answer);
@@ -229,10 +242,13 @@ fn two_tabs() -> Result<ClientShellSnapshot, Failed> {
     Ok(snapshot)
 }
 
-fn welcome() -> Result<String, Failed> {
+fn welcome(version: &str) -> Result<String, Failed> {
     let mut welcome: serde_json::Value =
         serde_json::from_str(include_str!("../../fixtures/endpoint-welcome-v1.json"))?;
-    welcome["server_version"] = sheprd_client::MIN_HERDR_VERSION.into();
+    welcome["server_version"] = version.into();
+    if version != sheprd_client::MIN_HERDR_VERSION {
+        welcome["generation"] = (ENDPOINT_PROTOCOL_GENERATION + 1).into();
+    }
     welcome["methods"] = serde_json::json!([
         "client_shell.surface.set",
         "pane.copy_search",
@@ -254,9 +270,10 @@ fn serve(
     let _: ClientMessage = read_message(&mut input, MAX_FRAME_SIZE)?;
     {
         let mut state = lock(state);
+        let version = state.options.version;
         state.send(&ServerMessage::EndpointControl {
             kind: ENDPOINT_WELCOME_KIND.into(),
-            data: welcome()?,
+            data: welcome(version)?,
         })?;
         state.publish_snapshot()?;
         state.publish()?;
@@ -283,7 +300,7 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl Peer {
-    pub(super) fn connect(options: Options) -> (Client, Self) {
+    pub(crate) fn connect(options: Options) -> (Client, Self) {
         Self::try_connect(options).unwrap_or_else(|e| panic!("links peer: {e}"))
     }
 
@@ -298,6 +315,7 @@ impl Peer {
             printed: 0,
             popup: false,
             held: None,
+            refusal: None,
         }));
         let (receipts, wire) = mpsc::channel();
         let ends = mock_peer::test_end::close_at_test_end(&server);
@@ -325,22 +343,27 @@ impl Peer {
     }
 
     /// One more line of output, away from every link.
-    pub(super) fn print(&self) {
+    pub(crate) fn print(&self) {
         self.change(|state| state.printed += 1);
     }
 
-    pub(super) fn popup(&self, open: bool) {
+    pub(crate) fn popup(&self, open: bool) {
         self.change(|state| state.popup = open);
     }
 
+    /// From now on the host refuses every move with `error`.
+    pub(crate) fn refuse_moves(&self, error: serde_json::Value) {
+        lock(&self.state).refusal = Some(error);
+    }
+
     /// Keeps the answers to `pane.link.resolve` back until `release`.
-    pub(super) fn hold_answers(&self) {
+    pub(crate) fn hold_answers(&self) {
         lock(&self.state).held = Some(Vec::new());
     }
 
     /// Sends the answers held back, once the first question has come; false
     /// when none was asked.
-    pub(super) fn release(&self) -> bool {
+    pub(crate) fn release(&self) -> bool {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let mut state = lock(&self.state);
@@ -360,15 +383,32 @@ impl Peer {
         }
     }
 
-    /// The transport ends, as when a host goes away: after the first frame,
-    /// since a host that ends before its welcome counts as an outdated one,
-    /// which is never dialed again.
-    pub(super) fn hang_up(&self) {
+    /// Whether the client ended the connection, waited for.
+    pub(crate) fn ended(&self) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match self.wire.recv_timeout(Duration::from_millis(50)) {
+                Err(mpsc::RecvTimeoutError::Disconnected) => return true,
+                _ if Instant::now() >= deadline => return false,
+                _ => {}
+            }
+        }
+    }
+
+    /// Waits for the first frame: nothing may come before the welcome.
+    pub(crate) fn begun(&self) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while lock(&self.state).serial == 0 {
             assert!(Instant::now() < deadline, "the peer sent no frame");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// The transport ends, as when a host goes away: after the first frame,
+    /// since a host that ends before its welcome counts as an outdated one,
+    /// which is never dialed again.
+    pub(crate) fn hang_up(&self) {
+        self.begun();
         let _ = lock(&self.state).out.shutdown(Shutdown::Both);
     }
 }

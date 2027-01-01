@@ -48,7 +48,7 @@ fn holding(cx: &mut TestAppContext) -> (Entity<Smoke>, &mut VisualTestContext, P
     (view, cx, peer)
 }
 
-pub(super) fn activate(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(crate) fn activate(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         window.activate_window();
         view.update(cx, |_, cx| cx.notify());
@@ -87,7 +87,7 @@ pub(super) fn opened(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> u64 {
 }
 
 /// The window point at the centre of the element `selector` names.
-pub(super) fn centre(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
+pub(crate) fn centre(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
     cx.run_until_parked();
     let Some(bounds) = cx.debug_bounds(selector) else {
         panic!("{selector} not drawn");

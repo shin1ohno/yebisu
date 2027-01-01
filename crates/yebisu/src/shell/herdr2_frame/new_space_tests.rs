@@ -212,7 +212,7 @@ fn new_space_create_sends_herdr1_workspace_request(cx: &mut gpui::TestAppContext
     click(cx, "new-space-create-0");
     view.update(cx, |this, _| {
         assert!(this.new_space_open(), "setup must block Workspace creation");
-        assert!(this.terminal.live.status.contains("host setup"));
+        assert!(this.terminal_status().contains("host setup"));
         this.setup.busy = false;
     });
     click(cx, "new-space-create-0");
@@ -263,9 +263,7 @@ fn new_space_create_uses_the_default_session_and_remembers_only_ready_session(
             .unwrap_or_else(|error| panic!("worker start: {error}"));
         assert_eq!(this.shell.herdr2.selected_session(HOST), name);
     });
-    wait(&view, cx, |this| {
-        this.terminal.live.status.contains("/failed")
-    });
+    wait(&view, cx, |this| this.terminal_status().contains("/failed"));
     view.read_with(cx, |this, _| {
         assert_eq!(this.shell.herdr2.selected_session(HOST), name);
     });
@@ -363,7 +361,7 @@ fn new_space_create_explains_why_connection_was_refused(cx: &mut gpui::TestAppCo
     click(cx, "new-space-create-0");
     view.read_with(cx, |this, _| {
         assert!(this.terminal.core.is_none());
-        assert!(this.terminal.live.status.contains("Resume the app"));
+        assert!(this.terminal_status().contains("Resume the app"));
         assert!(
             this.shell
                 .herdr2

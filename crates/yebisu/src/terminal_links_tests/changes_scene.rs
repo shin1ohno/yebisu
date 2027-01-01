@@ -26,7 +26,7 @@ use std::{
 
 /// What changes the screen under a waiting card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Change {
+pub(crate) enum Change {
     /// The sidebar's row of another host's space.
     Host,
     /// The other tab of the tab row, on Herdr 1 and on Herdr 2.
@@ -48,7 +48,7 @@ pub(super) enum Change {
 
 /// Each change with the items it settles: the card closes, the status line
 /// says so, and the old Open does nothing.
-pub(super) const TABLE: [(Change, [&str; 3]); 11] = {
+pub(crate) const TABLE: [(Change, [&str; 3]); 11] = {
     const TAB: [&str; 3] = ["D4.4", "D4.5", "D4.6"];
     const OUTPUT: [&str; 3] = ["D4.10", "D4.11", "D4.12"];
     [
@@ -66,43 +66,43 @@ pub(super) const TABLE: [(Change, [&str; 3]); 11] = {
     ]
 };
 
-pub(super) const LANDSCAPE: Size<Pixels> = size(px(1376.), px(1032.));
-pub(super) const PORTRAIT: Size<Pixels> = size(px(1032.), px(1376.));
+pub(crate) const LANDSCAPE: Size<Pixels> = size(px(1376.), px(1032.));
+pub(crate) const PORTRAIT: Size<Pixels> = size(px(1032.), px(1376.));
 
 /// What went wrong, by item, over a whole table.
 #[derive(Default)]
-pub(super) struct Report(Vec<String>);
+pub(crate) struct Report(Vec<String>);
 
 impl Report {
-    pub(super) fn check(&mut self, item: &str, row: &str, holds: bool, wrong: &str) {
+    pub(crate) fn check(&mut self, item: &str, row: &str, holds: bool, wrong: &str) {
         if !holds {
             self.0.push(format!("dc-linkhold/{item} [{row}]: {wrong}"));
         }
     }
 
     #[track_caller]
-    pub(super) fn done(self) {
+    pub(crate) fn done(self) {
         assert!(self.0.is_empty(), "\n{}", self.0.join("\n"));
     }
 }
 
 /// A Herdr 2 peer and what its connections received, by channel.
-pub(super) type Core = (core_mock::Host, mpsc::Receiver<(u32, Vec<u8>)>);
+pub(crate) type Core = (core_mock::Host, mpsc::Receiver<(u32, Vec<u8>)>);
 
 /// A terminal with a card waiting for a tap on Open.
-pub(super) struct Scene<'a> {
-    pub(super) view: Entity<Smoke>,
-    pub(super) cx: &'a mut VisualTestContext,
+pub(crate) struct Scene<'a> {
+    pub(crate) view: Entity<Smoke>,
+    pub(crate) cx: &'a mut VisualTestContext,
     /// The Herdr 1 peers, the shown host's first.
-    pub(super) peers: Vec<Peer>,
-    pub(super) core: Option<Core>,
-    pub(super) card: Card,
-    pub(super) open: Point<Pixels>,
+    pub(crate) peers: Vec<Peer>,
+    pub(crate) core: Option<Core>,
+    pub(crate) card: Card,
+    pub(crate) open: Point<Pixels>,
 }
 
 /// Polls as the app's timer does until `done`.
 #[track_caller]
-pub(super) fn wait(
+pub(crate) fn wait(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     what: &str,
@@ -137,7 +137,7 @@ pub(super) fn wait(
 
 /// Polls until the frame has stayed the same for a moment, so a frame still
 /// on its way does not close the next card.
-pub(super) fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(crate) fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     let shown = |this: &Smoke| {
         let frame = this.terminal.live.surface.as_ref()?;
         Some((frame.projection_revision, frame.surface_revision))
@@ -158,14 +158,14 @@ pub(super) fn settle(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
 
 /// Connected, showing a frame of its own snapshot, no move pending. A peer
 /// that answers no resize never becomes ready for input, so that is not asked.
-pub(super) fn ready(this: &Smoke) -> bool {
+pub(crate) fn ready(this: &Smoke) -> bool {
     this.terminal.live.connected
         && this.terminal.coherent_frame().is_some()
         && this.terminal.navigating.is_none()
 }
 
 /// Connects `host` on its own links peer and shows it.
-pub(super) fn install(
+pub(crate) fn install(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     host: &str,
@@ -188,7 +188,7 @@ pub(super) fn install(
 }
 
 /// Waits for the frame of the size the terminal asked for.
-pub(super) fn fitted(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+pub(crate) fn fitted(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
     wait(view, cx, "no frame of the terminal's size", |this| {
         let asked = this.terminal.size.map(|size| size.surface_size);
         let frame = this.terminal.live.surface.as_ref().map(|s| &s.frame);
@@ -227,17 +227,17 @@ fn print_core(
     });
 }
 
-pub(super) fn shown_revision(this: &Smoke) -> Option<u64> {
+pub(crate) fn shown_revision(this: &Smoke) -> Option<u64> {
     let surface = this.terminal.live.surface.as_ref()?;
     Some(surface.surface_revision)
 }
 
-pub(super) fn revision(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<u64> {
+pub(crate) fn revision(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<u64> {
     view.read_with(cx, |this, _| shown_revision(this))
 }
 
 /// Touches and holds `at`, lifts, and returns the waiting card.
-pub(super) fn press(
+pub(crate) fn press(
     view: &Entity<Smoke>,
     cx: &mut VisualTestContext,
     what: &str,
@@ -251,11 +251,11 @@ pub(super) fn press(
 }
 
 impl<'a> Scene<'a> {
-    pub(super) fn new(cx: &'a mut TestAppContext, change: Change) -> Self {
+    pub(crate) fn new(cx: &'a mut TestAppContext, change: Change) -> Self {
         Self::at(cx, size(px(1200.), px(1000.)), change, Options::default())
     }
 
-    pub(super) fn at(
+    pub(crate) fn at(
         cx: &'a mut TestAppContext,
         window: Size<Pixels>,
         change: Change,
@@ -311,7 +311,7 @@ impl<'a> Scene<'a> {
 
     /// A Herdr 2 terminal with the second tab or pane the change goes to, and
     /// a plain address in the focused terminal.
-    pub(super) fn core(view: &Entity<Smoke>, cx: &mut VisualTestContext, change: Change) -> Core {
+    pub(crate) fn core(view: &Entity<Smoke>, cx: &mut VisualTestContext, change: Change) -> Core {
         let host = core_mock::Host::default();
         let (backend, wire) = host
             .recorded(false)
@@ -365,27 +365,27 @@ impl<'a> Scene<'a> {
         (host, wire)
     }
 
-    pub(super) fn tap(&mut self, selector: &'static str) {
+    pub(crate) fn tap(&mut self, selector: &'static str) {
         let at = centre(self.cx, selector);
         finger(self.cx, at);
     }
 
-    pub(super) fn drawn(&mut self, selector: &'static str) -> bool {
+    pub(crate) fn drawn(&mut self, selector: &'static str) -> bool {
         self.cx.debug_bounds(selector).is_some()
     }
 
     /// Whether any card is there, in the view's state or in what is drawn.
-    pub(super) fn shows_card(&mut self) -> bool {
+    pub(crate) fn shows_card(&mut self) -> bool {
         card(&self.view, self.cx).is_some() || self.drawn("url-card")
     }
 
-    pub(super) fn status(&mut self) -> String {
+    pub(crate) fn status(&mut self) -> String {
         self.view
             .read_with(self.cx, |this, _| this.terminal_status())
     }
 
     /// Whether the new screen of `change` is the one shown.
-    pub(super) fn changed(change: Change, before: Option<u64>) -> impl Fn(&Smoke) -> bool + Copy {
+    pub(crate) fn changed(change: Change, before: Option<u64>) -> impl Fn(&Smoke) -> bool + Copy {
         move |this| match change {
             Change::Host => this.terminal.reconnect.target == "b" && ready(this),
             Change::Tab => {
@@ -407,7 +407,7 @@ impl<'a> Scene<'a> {
     }
 
     /// The host's side of a change nobody taps.
-    pub(super) fn publish(&mut self, change: Change) {
+    pub(crate) fn publish(&mut self, change: Change) {
         match (change, self.peers.first(), &self.core) {
             (Change::Output | Change::PaneOutput, Some(peer), _) => peer.print(),
             (Change::Popup, Some(peer), _) => peer.popup(true),
@@ -420,7 +420,7 @@ impl<'a> Scene<'a> {
     }
 
     /// The owner's action or the peer's event, up to the new screen.
-    pub(super) fn apply(&mut self, change: Change, item: &str, report: &mut Report) {
+    pub(crate) fn apply(&mut self, change: Change, item: &str, report: &mut Report) {
         let before = revision(&self.view, self.cx);
         match change {
             Change::Host => self.tap("sidebar-space-b-w1"),
@@ -461,7 +461,7 @@ impl<'a> Scene<'a> {
     }
 
     /// The way back to the screen the card was shown on, where there is one.
-    pub(super) fn back(&mut self, change: Change) {
+    pub(crate) fn back(&mut self, change: Change) {
         match change {
             Change::Host => {
                 self.tap("sidebar-space-a-w1");
@@ -525,7 +525,7 @@ impl<'a> Scene<'a> {
 
     /// The app's own redial, one second after the link ended, to a peer that
     /// shows the same address in the same cells.
-    pub(super) fn redial(&mut self) {
+    pub(crate) fn redial(&mut self) {
         wait(&self.view, self.cx, "the old reader runs on", |this| {
             let link = &this.terminal.link;
             link.drained.load(std::sync::atomic::Ordering::Acquire)
@@ -547,50 +547,15 @@ impl<'a> Scene<'a> {
         wait(&self.view, self.cx, "the link did not come back", ready);
     }
 
-    /// Whether the status line names the change: its mark is drawn, and a tap
-    /// on the line shows exactly the text. The owner wants a host's reasons
-    /// drawn without that tap (q4, device-check/questions.json), so a text
-    /// already open counts as read.
-    pub(super) fn said(&mut self) -> Result<(), String> {
-        self.cx.run_until_parked();
-        let status = self.status();
-        if status != CHANGED {
-            return Err(format!("the status is {status:?}"));
-        }
-        if !self.drawn("shell-status-detail-mark") {
-            return Err("the line has no mark".into());
-        }
-        let tapped = !self.drawn("shell-status-detail");
-        if tapped {
-            self.tap("shell-status-line");
-        }
-        let Some(panel) = self.cx.debug_bounds("shell-status-detail") else {
-            return Err("the tap showed no text".into());
-        };
-        let text = self.cx.update(|window, _| {
-            let run = window.text_style().to_run(CHANGED.len());
-            let size = px(crate::shell::style::text::BASE);
-            window
-                .text_system()
-                .shape_line(CHANGED.into(), size, &[run], None)
-                .width
-        });
-        let padding = px(crate::shell::style::metric::INSET * 2.);
-        if (panel.size.width - padding - text).abs() > px(1.5) {
-            return Err(format!(
-                "the text drawn is not {CHANGED:?}: {panel:?} for {text:?}"
-            ));
-        }
-        if tapped {
-            self.tap("shell-status-line");
-        }
-        Ok(())
+    /// Whether the status line names the change, by itself.
+    pub(crate) fn said(&mut self) -> Result<(), String> {
+        crate::reason::tests::drawn(&self.view, self.cx, CHANGED)
     }
 
     /// Runs Open with the card's own token, as a callback captured before the
     /// change would, in the update that `change` runs in and before any draw.
     /// Returns whether the card was still there to be opened.
-    pub(super) fn open_in_the_same_update(
+    pub(crate) fn open_in_the_same_update(
         &mut self,
         change: impl FnOnce(&mut Smoke, &mut gpui::Window, &mut gpui::Context<Smoke>),
     ) -> bool {
@@ -608,7 +573,7 @@ impl<'a> Scene<'a> {
 
     /// The same change through the handler its control runs, or the poll that
     /// brings it, with Open run right behind it.
-    pub(super) fn apply_and_open(&mut self, change: Change) -> bool {
+    pub(crate) fn apply_and_open(&mut self, change: Change) -> bool {
         let before = revision(&self.view, self.cx);
         match change {
             Change::Host => {
@@ -679,7 +644,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Polls until the change is in the view and runs Open in that update.
-    pub(super) fn open_with_the_poll(&mut self, change: Change, before: Option<u64>) -> bool {
+    pub(crate) fn open_with_the_poll(&mut self, change: Change, before: Option<u64>) -> bool {
         let changed = Self::changed(change, before);
         let token = self.card.token;
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -705,7 +670,7 @@ impl<'a> Scene<'a> {
 
     /// Turns the window, draws it exactly once and runs Open before the next
     /// draw: that paint writes the geometry the card is checked against.
-    pub(super) fn turn_and_open(&mut self, to: Size<Pixels>) -> bool {
+    pub(crate) fn turn_and_open(&mut self, to: Size<Pixels>) -> bool {
         let token = self.card.token;
         self.cx.update(|window, cx| {
             window.resize(to);
@@ -721,7 +686,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Opened addresses, over the shown view and the hidden ones.
-    pub(super) fn opened(&mut self) -> (u64, Option<String>) {
+    pub(crate) fn opened(&mut self) -> (u64, Option<String>) {
         let opened = self.view.read_with(self.cx, |this, _| {
             let hidden = this.board.hidden.values();
             let views = hidden.chain(this.board.hidden_core.values());
@@ -734,14 +699,14 @@ impl<'a> Scene<'a> {
     }
 
     /// The old Open once more: its callback, then a finger where it was.
-    pub(super) fn open_again(&mut self) {
+    pub(crate) fn open_again(&mut self) {
         self.open_in_the_same_update(|_, _, _| {});
         self.cx.run_until_parked();
         finger(self.cx, self.open);
     }
 
     /// Input the host received since the card was shown.
-    pub(super) fn input(&mut self) -> String {
+    pub(crate) fn input(&mut self) -> String {
         if let Some((_, wire)) = &self.core {
             std::thread::sleep(Duration::from_millis(100));
             let sent: Vec<_> = wire

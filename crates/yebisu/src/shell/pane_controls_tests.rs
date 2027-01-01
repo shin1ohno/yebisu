@@ -33,7 +33,7 @@ fn pump(
         assert!(
             Instant::now() < deadline,
             "{what}: {}",
-            view.read_with(cx, |this, _| this.terminal.live.status.clone())
+            view.read_with(cx, |this, _| this.terminal_status())
         );
         std::thread::sleep(Duration::from_millis(5));
     }

@@ -185,7 +185,7 @@ impl<'a> Rig<'a> {
             }
             let status = self
                 .view
-                .read_with(self.cx, |this, _| this.terminal.live.status.clone());
+                .read_with(self.cx, |this, _| this.terminal_status());
             assert!(Instant::now() < deadline, "{what}: {status}");
             std::thread::sleep(Duration::from_millis(5));
         }

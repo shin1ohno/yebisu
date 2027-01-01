@@ -80,7 +80,7 @@ pub(crate) fn phase(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Option<
 }
 
 pub(crate) fn status(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, |this, _| this.terminal.live.status.clone())
+    view.read_with(cx, |this, _| this.terminal_status())
 }
 
 /// The precondition of every guarded step: the anchor was drawn, the field

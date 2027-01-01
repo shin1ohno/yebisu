@@ -427,7 +427,8 @@ fn api_error_releases_barrier_and_is_visible() {
     });
     finish_navigation(&mut terminal);
     assert!(terminal.navigating.is_none());
-    assert!(terminal.live.status.contains("missing target"));
+    let refused = terminal.live.refused.as_deref().unwrap_or_default();
+    assert!(refused.contains("missing target"), "{refused}");
 }
 
 /// A host that started again counts its revisions anew, so nothing of its boot

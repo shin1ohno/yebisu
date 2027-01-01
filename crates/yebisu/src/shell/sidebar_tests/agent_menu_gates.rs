@@ -36,7 +36,7 @@ fn pick_stale(
     let open = middle(cx, OPEN);
     click(cx, open, MouseButton::Left, Modifiers::none());
     assert!(menu(view, cx).is_null(), "a refused Open closes the menu");
-    view.read_with(cx, |this, _| this.terminal.live.status.clone())
+    view.read_with(cx, |this, _| this.terminal_status())
 }
 
 fn set_pane(tap: &mut SidebarTap, to: &str) {
@@ -73,7 +73,7 @@ fn a_stale_herdr2_menu_moves_nothing(cx: &mut TestAppContext) {
         }
     });
     assert!(status.contains("Stale Herdr 2 row"), "{status}");
-    view.update(cx, |this, _| this.terminal.live.status.clear());
+    view.update(cx, |this, _| this.terminal.end_reason());
     pick_stale(&view, cx, |tap| set_pane(tap, "yebisu\0t9"));
     assert_eq!(settled_focus(&view, cx).as_deref(), Some("t1"));
     view.read_with(cx, |this, _| {
@@ -141,7 +141,7 @@ fn open_is_refused_while_a_sheet_or_suspension_holds(cx: &mut TestAppContext) {
     click(cx, open, MouseButton::Left, Modifiers::none());
     let status = view.update(cx, |this, _| {
         this.settings_modal = false;
-        this.terminal.live.status.clone()
+        this.terminal_status()
     });
     assert!(
         status.contains("Close the sheet first"),

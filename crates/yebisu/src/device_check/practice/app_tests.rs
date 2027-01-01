@@ -98,7 +98,7 @@ fn a_lost_host_reconnects_once_restored_and_a_wrong_version_shows(cx: &mut TestA
     };
     dial(cx);
     wait_frame(&view, cx, |this| {
-        this.terminal.live.status.contains("not reachable")
+        this.terminal_status().contains("not reachable")
     });
     rig.act(r#"{"do":"restore","host":"h1"}"#);
     rig.wait_did("h1", "restore");

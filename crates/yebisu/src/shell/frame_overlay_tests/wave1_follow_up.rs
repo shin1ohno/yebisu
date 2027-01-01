@@ -143,7 +143,7 @@ fn picker_row_tap_uses_the_drawn_connection(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     assert!(view.read_with(cx, |this, _| this.terminal.navigating.is_none()));
     assert!(view.read_with(cx, |this, _| {
-        this.terminal.live.status.contains("Stale board row")
+        this.terminal_status().contains("Stale board row")
     }));
 
     tap(cx, "shell-space-switcher");

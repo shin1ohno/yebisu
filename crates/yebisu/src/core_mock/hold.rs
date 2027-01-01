@@ -1,5 +1,7 @@
 //! Holds `terminal.run` for tests: a request a slow host has taken and not
-//! answered yet, while every other request is still served.
+//! answered yet, while every other request is still served. Refuses a method
+//! as well, when a test wants a host that says no.
+use serde_json::Value;
 use sheprd_core_client::frame::Frame;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -7,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 struct State {
     held: bool,
     waiting: usize,
+    refused: Option<(&'static str, Value)>,
 }
 
 /// Shared by every connection to one mock host, like its documents.
@@ -31,6 +34,19 @@ impl RunHold {
     /// The `terminal.run`s taken and not answered.
     pub(crate) fn waiting(&self) -> usize {
         self.lock().waiting
+    }
+
+    /// From now on every `method` is answered with `error` and changes
+    /// nothing.
+    pub(crate) fn refuse(&self, method: &'static str, error: Value) {
+        self.lock().refused = Some((method, error));
+    }
+
+    /// The peer's side: the error this request is answered with.
+    pub(super) fn refusal(&self, method: &str) -> Option<Value> {
+        let state = self.lock();
+        let (refused, error) = state.refused.as_ref()?;
+        (*refused == method).then(|| error.clone())
     }
 
     /// The peer's side: whether this `terminal.run` waits.

@@ -317,4 +317,4 @@ fn text_link(
 
 #[cfg(test)]
 #[path = "terminal_links_tests.rs"]
-mod tests;
+pub(crate) mod tests;

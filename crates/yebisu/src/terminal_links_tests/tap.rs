@@ -160,7 +160,7 @@ pub(super) fn settle_open(view: &Entity<Smoke>, cx: &mut VisualTestContext, seco
 
 /// A finger's tap at `at`: touches GPUI's gesture recognizer turns into a
 /// tap, which it dispatches without modifiers.
-pub(super) fn finger(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+pub(crate) fn finger(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
     for phase in [TouchPhase::Started, TouchPhase::Ended] {
         cx.simulate_event(TouchEvent {
             id: TouchId(66),

@@ -163,6 +163,7 @@ impl<'a> Buttons<'a> {
             resizes: true,
             panes: true,
             osc8: osc8.into(),
+            ..Options::default()
         };
         let peer = install(&view, cx, "a", options);
         let calls = record(&view, cx);

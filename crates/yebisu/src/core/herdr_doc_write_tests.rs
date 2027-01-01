@@ -341,6 +341,11 @@ impl Worker {
             .unwrap_or_default()
     }
 
+    /// Whether the host's state carries the refusal `why`.
+    fn refused(&self, why: &str) -> bool {
+        self.live().refused.is_some_and(|text| text.contains(why))
+    }
+
     fn send(&self, command: Command) {
         self.session
             .send(command)
@@ -440,17 +445,14 @@ fn new_space_and_split_are_refused_where_nothing_can_be_written() {
     let worker = worker(seeded("unreadable-root"));
     worker.send(Command::NewDocSpace);
     wait_until("the refusal", || {
-        worker
-            .live()
-            .status
-            .contains("Can't read the herdr-app layout; New space needs it")
+        worker.refused("Can't read the herdr-app layout; New space needs it")
     });
     assert!(worker.host.doc().sets().is_empty());
     // A tab whose tree yebisu cannot draw is not split (Design F).
     let worker = self::worker(seeded("tree-mod"));
     worker.send(Command::SplitInDirection(false));
     wait_until("the split refusal", || {
-        worker.live().status.contains("can't be split on the iPad")
+        worker.refused("can't be split on the iPad")
     });
     assert!(worker.host.doc().sets().is_empty());
 }
@@ -508,10 +510,7 @@ fn rename_is_refused_where_nothing_can_be_written() {
         name: "ship".into(),
     });
     wait_until("the refusal", || {
-        worker
-            .live()
-            .status
-            .contains("Can't read the herdr-app layout; Rename needs it")
+        worker.refused("Can't read the herdr-app layout; Rename needs it")
     });
     assert!(worker.host.doc().sets().is_empty());
     let worker = self::worker(seeded("two-spaces"));
@@ -520,10 +519,7 @@ fn rename_is_refused_where_nothing_can_be_written() {
         name: "gone".into(),
     });
     wait_until("the refusal of an unknown tab", || {
-        worker
-            .live()
-            .status
-            .contains("no longer in the herdr-app layout")
+        worker.refused("no longer in the herdr-app layout")
     });
     assert!(worker.host.doc().sets().is_empty());
 }
@@ -588,10 +584,7 @@ fn close_space_is_refused_where_nothing_can_be_written() {
     let worker = worker(seeded("unreadable-root"));
     worker.send(Command::CloseDocSpace(B1.into()));
     wait_until("the refusal", || {
-        worker
-            .live()
-            .status
-            .contains("Can't read the herdr-app layout; Close needs it")
+        worker.refused("Can't read the herdr-app layout; Close needs it")
     });
     assert!(worker.host.doc().sets().is_empty());
     assert_eq!(listed(&worker.host, &["t1", "t2"]), [true, true]);
@@ -600,10 +593,7 @@ fn close_space_is_refused_where_nothing_can_be_written() {
         "sp000000000000000000000000000000ff".into(),
     ));
     wait_until("the refusal of an unknown space", || {
-        worker
-            .live()
-            .status
-            .contains("no longer in the herdr-app layout")
+        worker.refused("no longer in the herdr-app layout")
     });
     assert!(worker.host.doc().sets().is_empty());
     assert_eq!(listed(&worker.host, &["t1", "t2"]), [true, true]);

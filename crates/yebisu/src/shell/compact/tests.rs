@@ -21,9 +21,11 @@ fn compact_status_shows_saved_name_and_falls_back_to_derived_name(cx: &mut TestA
         };
         for (target, label) in [(STUDIO, "Studio Mac"), (MINI, "mini")] {
             this.terminal.reconnect.target = target.into();
-            let (line, spoken) = this.compact_status_labels(&state);
+            let model = this.current_status_bar_model(&state);
+            let line = crate::shell::status_bar::status_line(&model);
             assert_eq!(line, format!("{label} · Herdr 1 · Connected"));
-            assert_eq!(spoken, format!("{label}, Herdr 1, Connected"));
+            let spoken = format!("{label}, Herdr 1, Connected");
+            assert_eq!(model.accessibility_label, spoken);
         }
     });
 }

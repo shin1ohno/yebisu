@@ -172,7 +172,7 @@ pub(crate) fn filter(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String
 }
 
 pub(crate) fn status(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> String {
-    view.read_with(cx, |this, _| this.terminal.live.status.clone())
+    view.read_with(cx, |this, _| this.terminal_status())
 }
 
 /// The precondition of every guarded step: the magnifier presented the

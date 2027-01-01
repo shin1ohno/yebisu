@@ -281,7 +281,7 @@ fn mismatch_survives_disconnect_and_response_requires_correlation() {
         request_id: None,
         reason: sheprd_client::Error::Disconnected,
     });
-    assert!(!s.status.is_empty());
+    assert!(s.refused.as_ref().is_some_and(|why| !why.is_empty()));
     s.apply(ClientEvent::VersionMismatch(
         VersionMismatch::DaemonOutdated {
             server_version: Some("0.8".into()),
@@ -332,10 +332,15 @@ fn rejected_paste_is_visible_without_changing_input_target() {
     let mut live = ready();
     live.connected = true;
     let target = crate::terminal_input::destination(&live, 1);
+    let status = live.status.clone();
     live.apply(ClientEvent::CommandRejected {
         request_id: None,
         reason: sheprd_client::clipboard::Error::Cancelled.into(),
     });
-    assert!(!live.status.is_empty());
     assert_eq!(crate::terminal_input::destination(&live, 1), target);
+    assert!(live.refused.is_some_and(|why| !why.is_empty()));
+    assert_eq!(
+        live.status, status,
+        "the state is the host's, not the act's"
+    );
 }
