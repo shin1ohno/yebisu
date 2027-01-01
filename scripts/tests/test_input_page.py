@@ -51,16 +51,20 @@ class InputPageTests(unittest.TestCase):
             module.page(keyed([odd]), keyed(sweep()))
 
     def test_the_searches_are_those_of_the_sweep(self):
-        only, triples = module.rules()
+        only, named = module.rules()
         self.assertEqual(only, {"Filled": {"search", "hosts", "rename"}, "Job": {"hosts"}})
-        self.assertEqual((len(triples), triples[0]), (10, ("Prefix", "Compose", "Host")))
+        self.assertEqual((len(named), named[0], named[-1]), (17, ("Prefix", "Compose", "Host"), ("Accent", "Compose", "Korean", "Keys")))
         keys = module.searches(module.GROUPS, [2], False)
         self.assertEqual(len(keys), len(set(keys)))
-        # One language, a job where there is one, three windows for typing on glass, and the triples.
+        # One language, one use of Option, a job where there is one, three windows for typing on glass, and those of three
+        # and four groups.
         self.assertNotIn(("find", frozenset(["Pinyin", "Zhuyin"]), True, False), keys)
+        self.assertNotIn(("find", frozenset(["Option", "Symbol"]), True, False), keys)
+        self.assertIn(("find", frozenset(["Symbol", "Keys"]), True, False), keys)
         self.assertNotIn(("find", frozenset(["Job", "Keys"]), True, False), keys)
         self.assertIn(("hosts", frozenset(["Job", "Keys"]), True, False), keys)
         self.assertIn(("find", frozenset(["Soft", "Band", "Host"]), False, True), keys)
+        self.assertIn(("find", frozenset(["Accent", "Compose", "Korean", "Soft"]), False, True), keys)
         self.assertNotIn(("find", frozenset(["Soft", "Band", "Host"]), True, False), module.searches(["Held", "Host"], [2], True))
 
     def test_only_a_closed_search_counts_as_complete(self):

@@ -364,10 +364,11 @@ impl<M: Machine> Sim<M> {
         let marked = !self.uikit.marked.is_empty() || self.uikit.accent.is_some();
         let alone = !marked && !self.uikit.types();
         let symbol = SYMBOL.chars().any(typed);
-        if idle && alone && (plain || at_terminal) && free(Key::Option) && !symbol {
+        let alt = at_terminal && self.app.option_is_alt;
+        if idle && alone && (plain || alt) && free(Key::Option) && !symbol {
             steps.push(Step::Press(Key::Option));
         }
-        let used = at_terminal && self.app.option_is_alt && !self.uikit.dead;
+        let used = alt && !self.uikit.dead;
         // What becomes of the accent in a composing source is not recorded.
         if idle && alone && used && plain && free(Key::AltDead) {
             steps.push(Step::Press(Key::AltDead));

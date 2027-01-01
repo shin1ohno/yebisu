@@ -27,7 +27,7 @@ COMPARED = LAB / 'src/legacy/README.md'
 # for each of the families, and names every group in it that failed or is open.
 FAMILIES = {
     'キーボード': {'Held': '押しっぱなし', 'Keys': '制御キー', 'Others': 'Tab・F1', 'Prefix': 'プレフィックスキー', 'Option': 'Option',
-              'Command': '⌘ を Ctrl に', 'Releases': '離した合図', 'Keyboard': 'キーボードの着脱'},
+              'Symbol': 'Option で記号', 'Command': '⌘ を Ctrl に', 'Releases': '離した合図', 'Keyboard': 'キーボードの着脱'},
     '変換': {'Compose': '日本語', 'Pinyin': 'ピンイン', 'Zhuyin': '注音', 'Words': 'space・コンマ', 'Korean': '韓国語',
            'Accent': 'アクセント'},
     '画面で打つ': {'Soft': '画面のキーボード', 'Band': '補助キー列'},
@@ -39,8 +39,8 @@ GROUPS = {group: name for family in FAMILIES.values() for group, name in family.
 # On a Mac the lab has no software keyboard, so a search with these finds
 # nothing of its own (choices.rs).
 NOT_ON_A_MAC = {'Soft', 'Band'}
-# A search composes in one language (sweep.rs).
-LANGUAGES = {'Compose', 'Pinyin', 'Zhuyin'}
+# A search composes in one language, and Option is Alt in it or not (sweep.rs).
+EITHER = [{'Compose', 'Pinyin', 'Zhuyin'}, {'Option', 'Symbol'}]
 SURFACES = {'find': '検索', 'palette': 'コマンド', 'search': 'サイドバー検索', 'hosts': 'ホスト追加', 'forward': 'ポート転送',
             'new-space': '新しいスペース', 'rename': '名前の変更', 'settings': '設定'}
 KINDS = {
@@ -133,28 +133,30 @@ def between(text, start, end):
 
 def rules():
     """What `sweep` leaves out and adds, from its source: the surfaces that can
-    open with text or do a job, and the triples that go with the pairs."""
+    open with text or do a job, and the three or four groups each that go with
+    the pairs."""
     app, sweep = (LAB / 'src/app.rs').read_text(), (LAB / 'src/bin/sweep.rs').read_text()
     named = dict(re.findall(r'Self::(\w+) => "([a-z-]+)"', between(app, 'pub const fn name(self)', '\n    }')))
     only = {
         group: {named[surface] for surface in re.findall(r'Self::(\w+)', between(app, function, '\n    }'))}
         for group, function in (('Filled', 'pub const fn opens_with('), ('Job', 'pub const fn has_a_job('))
     }
-    triples = re.findall(r'\[((?:Group::\w+(?:, )?){3})\]', between(sweep, 'const TRIPLES', '];'))
-    if not all(only.values()) or not triples:
+    rows = re.findall(r'&\[([^&\]]+)\]', between(sweep, 'const NAMED: &[&[Group]] = ', '\n];'))
+    named = [tuple(re.findall(r'Group::(\w+)', row)) for row in rows]
+    if not all(only.values()) or not named or not all(len(one) in (3, 4) for one in named):
         raise PageError('sweep.rs or app.rs no longer says which searches there are')
-    return only, [tuple(re.findall(r'Group::(\w+)', triple)) for triple in triples]
+    return only, named
 
 
 def searches(groups, sizes, mac):
     """The keys of all records that `sweep` makes of these groups."""
-    only, triples = rules()
-    picks = [picked for size in sizes if size != 3 for picked in combinations(groups, size)]
-    picks += [triple for triple in triples if {2, 3} & set(sizes) and set(triple) <= set(groups)]
+    only, named = rules()
+    picks = [picked for size in sizes if size < 3 for picked in combinations(groups, size)]
+    picks += [one for one in named if max(sizes, default=0) > 1 and set(one) <= set(groups)]
     return [
         (surface, frozenset(picked), *window)
         for surface in SURFACES for picked in picks
-        if len(LANGUAGES & set(picked)) < 2 and all(surface in only.get(group, SURFACES) for group in picked)
+        if all(len(one & set(picked)) < 2 for one in EITHER) and all(surface in only.get(group, SURFACES) for group in picked)
         for window in windows(picked, mac)
     ]
 

@@ -30,6 +30,8 @@ pub enum Group {
     Accent,
     /// Option is Alt, and Option-b.
     Option,
+    /// Option with a letter where it is not Alt, and types a character.
+    Symbol,
     /// Command is Control, and Command-e.
     Command,
     /// Fields that hold text when they open.
@@ -66,13 +68,14 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Held,
         Self::Keys,
         Self::Others,
         Self::Releases,
         Self::Accent,
         Self::Option,
+        Self::Symbol,
         Self::Command,
         Self::Filled,
         Self::Job,
@@ -189,6 +192,7 @@ impl Scope {
             let composes = [Group::Pinyin, Group::Zhuyin];
             self.groups.contains(&group)
                 || group == Group::Compose && composes.iter().any(|one| self.groups.contains(one))
+                || group == Group::Option && self.groups.contains(&Group::Symbol)
         };
         opens && Group::of(step).is_none_or(takes)
     }
