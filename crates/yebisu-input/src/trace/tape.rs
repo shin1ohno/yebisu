@@ -416,6 +416,7 @@ impl<T: Clone + PartialEq> Core<T> {
             over,
             // It is what a word is that ended, and changes nothing by itself.
             done: _,
+            done_for_good: _,
             typed: _,
             ending: _,
             ended,

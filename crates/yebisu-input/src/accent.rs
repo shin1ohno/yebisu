@@ -191,7 +191,7 @@ impl<T: Clone + PartialEq> Core<T> {
             && (stroke.may_be_dead() || (self.has_dead_key() && stroke.plain_text(false).is_some()))
     }
 
-    fn has_dead_key(&self) -> bool {
+    pub(crate) fn has_dead_key(&self) -> bool {
         self.coming
             .iter()
             .any(|coming| matches!(coming, Coming::Dead(..)))
@@ -200,6 +200,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// UIKit types this key; its text comes back.
     pub(crate) fn pass(&mut self, stroke: Stroke) -> Answer {
         self.hold(&stroke.key, Claim::Native);
+        self.deaf = false;
         self.coming.push_back(if stroke.may_be_dead() {
             let accent = stroke.text.clone().unwrap_or_else(|| stroke.accent());
             Coming::Dead(self.place.clone(), accent)

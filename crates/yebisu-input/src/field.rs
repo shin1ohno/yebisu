@@ -119,7 +119,8 @@ impl<T: Clone + PartialEq> Core<T> {
         };
         let shown = document.marked_text();
         // A job reads what the field shows, so that is what stays.
-        let last = if field.enabled { text } else { shown }.to_owned();
+        // Pinyin's gaps are for the eye.
+        let last = if field.enabled { text } else { shown }.replace(crate::core::GAP, "");
         let other = last != text;
         if last.is_empty() && shown.is_empty() {
             if other {

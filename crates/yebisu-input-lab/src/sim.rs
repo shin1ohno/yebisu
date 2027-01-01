@@ -344,6 +344,11 @@ impl<M: Machine> Sim<M> {
                     return;
                 };
                 let down = self.uikit.down.remove(at);
+                if self.uikit.again && key.is_letter() {
+                    // Its repeat comes with no key down, as a touch would: that
+                    // such a word comes again is not searched (L20).
+                    self.uikit.by_key = false;
+                }
                 if self.uikit.repeating == Some(key) {
                     self.uikit.repeating = None;
                 }

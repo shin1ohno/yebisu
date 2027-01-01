@@ -179,7 +179,8 @@ impl<T: Clone + PartialEq> Core<T> {
             return out;
         }
         let again = !text.is_empty() && text == self.done && !self.is_marked();
-        if again && self.coming.is_empty() && self.letters_down() == 0 {
+        let repeats = self.letters_down() > 0 && !self.done_for_good;
+        if again && self.coming.is_empty() && !repeats {
             // No key typed it: UIKit has the word again and has to be told.
             self.stale = true;
             self.ask(&mut out);
@@ -425,6 +426,7 @@ impl<T: Clone + PartialEq> Core<T> {
         let accepted = |held: &Held<T>| held.key == "enter" && held.claim == Claim::Native;
         if marked == text && self.held.iter().any(accepted) {
             self.ends(&marked);
+            self.no_letter_repeats();
         }
         if marked != text {
             let rest = marked.strip_prefix(text).filter(|_| !text.is_empty());
@@ -467,6 +469,7 @@ impl<T: Clone + PartialEq> Core<T> {
     /// The composition `marked` is over. On a software keyboard the next touch
     /// can mark the same text again, so only keys count.
     fn ends(&mut self, marked: &str) {
+        self.done_for_good = false;
         self.done = if self.typed {
             marked.into()
         } else {
@@ -511,7 +514,7 @@ impl<T: Clone + PartialEq> Core<T> {
             && self.is_marked()
         {
             let shown = self.front_text().to_owned();
-            self.commit_in_field(id, &shown, out);
+            self.commit_in_field(id, &shown.replace(crate::core::GAP, ""), out);
             self.over = shown;
             self.stale = true;
             self.deaf = true;
