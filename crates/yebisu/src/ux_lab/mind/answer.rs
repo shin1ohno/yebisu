@@ -472,9 +472,7 @@ impl Mind<'_> {
         self.recognise(self.is_familiar(&all, &self.shown_who(), meant));
         let mut decision = self.read_up(&lines[..asked.above], &mut read, &options, meant)?;
         if matches!(decision, Decision::Unclear) {
-            self.recall_place(&mut read, meant)?;
-            self.recognise(self.is_familiar(&read, &self.shown_who(), meant));
-            decision = self.decide(&read, options.iter().copied(), meant);
+            decision = self.decide_by_place(&mut read, &options, meant)?;
         }
         // The rest stands above the edge of a low terminal.
         let mut seen = lines.clone();

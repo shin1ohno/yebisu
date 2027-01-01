@@ -1,7 +1,7 @@
 //! The same question from another agent: what it still costs whoever has just
 //! answered it, in every design; and how somebody knows whose question it is
 //! when its words do not say where the agent works.
-use super::{Go, Mind, knows::Does, picture::Who, question};
+use super::{Go, Mind, answer::Decision, knows::Does, picture::Who, question};
 use crate::ux_lab::goal::Meant;
 
 impl Mind<'_> {
@@ -54,20 +54,28 @@ impl Mind<'_> {
     }
 
     /// The words of a question do not tell enough: whose is it? The place is
-    /// added to what was `read` when it decides, for one look at it.
-    pub(super) fn recall_place(&mut self, read: &mut String, meant: &[Meant]) -> Go {
-        if question::meant(meant, read).is_some() {
-            return Ok(());
+    /// added to what was `read` when it decides, for one look at it. Whoever
+    /// does not know it, or takes the agent for another, answers mostly by the
+    /// command alone, as with a card that leaves the folder out.
+    pub(super) fn decide_by_place(
+        &mut self,
+        read: &mut String,
+        options: &[&str],
+        meant: &[Meant],
+    ) -> Go<Decision> {
+        let half = question::half_read(meant, read);
+        if !half.iter().any(|m| m.by_place) {
+            return Ok(Decision::Unclear);
         }
-        let Some(place) = self.whereabouts() else {
-            return Ok(());
-        };
+        let seconds = self.person.glance();
+        let place = self.whereabouts().unwrap_or_default();
+        self.spend(seconds, "look", format!("whose it is: {place}"))?;
         let more = format!("{place} {read}");
-        if question::meant(meant, &more).is_some() {
-            let seconds = self.person.glance();
-            self.spend(seconds, "look", format!("whose it is: {place}"))?;
-            *read = more;
+        if question::meant(meant, &more).is_none() {
+            return Ok(self.decide_by_less(read, options, meant));
         }
-        Ok(())
+        *read = more;
+        self.recognise(self.is_familiar(read, &self.shown_who(), meant));
+        Ok(self.decide(read, options.iter().copied(), meant))
     }
 }

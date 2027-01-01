@@ -236,7 +236,12 @@ impl Mind<'_> {
     /// Nothing on the card says that the folder or the change is missing, and
     /// whoever does not miss it mostly answers by the command or the file
     /// alone: as is right for one of those that ask for it, or with yes.
-    fn decide_by_less(&mut self, read: &str, options: &[&str], meant: &[Meant]) -> Decision {
+    pub(super) fn decide_by_less(
+        &mut self,
+        read: &str,
+        options: &[&str],
+        meant: &[Meant],
+    ) -> Decision {
         let half = question::half_read(meant, read);
         if half.is_empty() || !self.person.settles_for_less() {
             return Decision::Unclear;

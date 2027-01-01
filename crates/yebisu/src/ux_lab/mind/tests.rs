@@ -70,6 +70,7 @@ fn wants(words: &[&str], option: &str) -> Meant {
         after_reading: words.iter().map(|w| (*w).to_owned()).collect(),
         option: Some(option.into()),
         text: None,
+        by_place: false,
     }
 }
 

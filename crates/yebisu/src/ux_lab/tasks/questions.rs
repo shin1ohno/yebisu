@@ -368,6 +368,7 @@ impl Deck {
                     // The name of its space, which is the folder's too.
                     let space = folder.rsplit('/').next().unwrap_or(folder);
                     case.meant.after_reading.push(space.into());
+                    case.meant.by_place = true;
                 }
                 Some(case)
             }
@@ -505,6 +506,7 @@ fn ask_permission(
         after_reading,
         option: Some(options[want - 1].clone()),
         text: None,
+        by_place: false,
     };
     let question = Question {
         kind: "permission".into(),
@@ -623,6 +625,7 @@ fn choice(choice: &Choice) -> Case {
         after_reading: vec![start(choice.ask)],
         option: Some(choice.options[choice.want - 1].0.into()),
         text: None,
+        by_place: false,
     };
     let question = Question {
         kind: "question".into(),
@@ -659,6 +662,7 @@ fn plan((steps, at_once): (&[&str], bool)) -> Case {
         after_reading: vec![steps[0].into()],
         option: Some(options[want - 1].into()),
         text: None,
+        by_place: false,
     };
     let question = Question {
         kind: "permission".into(),
@@ -703,6 +707,7 @@ fn prose(app: &str, ask: &str, answer: &str) -> Case {
         after_reading: vec![start(ask)],
         option: None,
         text: Some(answer.into()),
+        by_place: false,
     };
     let question = Question {
         kind: "question".into(),
