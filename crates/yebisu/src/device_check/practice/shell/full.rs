@@ -12,7 +12,8 @@ pub(super) struct Full {
     number: u64,
     /// The next drawing, unless it holds still.
     pub(super) next: Option<Instant>,
-    /// How long it goes on after a change of size, and until when.
+    /// How long it goes on after a change of size, and until when. A time that
+    /// no clock reaches is none.
     after: Duration,
     until: Option<Instant>,
 }
@@ -28,7 +29,7 @@ impl Full {
     }
 
     pub(super) fn resized(&mut self, now: Instant) {
-        self.until = Some(now + self.after);
+        self.until = now.checked_add(self.after);
         self.next = Some(now);
     }
 

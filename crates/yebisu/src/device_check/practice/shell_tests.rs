@@ -485,3 +485,22 @@ fn edit_lists_the_last_keys_that_are_no_text() {
     );
     assert!(first.starts_with("NORMAL"), "{first}");
 }
+
+/// The owner can type any number. A host that ends with its thread would take
+/// the rest of the session with it.
+#[test]
+fn no_number_ends_the_host() {
+    let mut shell = Typist::new(80, 24);
+    let most = u64::MAX;
+    for command in ["full", "count", "flood", "lines"] {
+        shell.run(&format!("{command} {most}"));
+        shell.0.resize(60, 20);
+        if let Some(at) = shell.0.due() {
+            shell.0.step(at);
+        }
+        shell.0.resize(80, 24);
+        shell.keys(&["ctrl-c"]);
+    }
+    shell.run("echo on");
+    assert!(shell.lines().contains(&"on".to_owned()));
+}
