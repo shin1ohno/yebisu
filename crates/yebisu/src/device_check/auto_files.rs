@@ -15,14 +15,15 @@ use yebisu_check::{
     review::{self, Files},
 };
 
-/// The worker writes what was recorded within this time, or the disk refuses.
+/// The worker writes what was recorded within this time, or the disk refuses. A
+/// gesture that is shorter waits no longer than itself.
 const WRITTEN: Duration = Duration::from_secs(10);
 /// How often the files are looked at again.
 const AGAIN: Duration = Duration::from_millis(250);
-/// What has to appear on the screen while the gesture runs is looked for until
-/// this long before its planned end.
+/// The files are looked at until this long before the gesture's planned end.
 const BEFORE_THE_END: Duration = Duration::from_secs(2);
-/// The checks about that. All others are about gestures that are over.
+/// The checks about what has to appear while the gesture runs. All others are
+/// about gestures that are over.
 const LIVE: [&str; 10] = [
     // keep-sorted start
     "arranged",
@@ -123,7 +124,7 @@ impl Place {
         &self,
         executor: &gpui::BackgroundExecutor,
     ) -> Result<Vec<Stamped>> {
-        let end = tap::now() + WRITTEN;
+        let end = tap::now() + self.patience("");
         loop {
             match self.events() {
                 Err(_) if tap::now() < end => executor.timer(AGAIN).await,
@@ -168,14 +169,20 @@ impl Place {
     }
 
     fn patience(&self, name: &str) -> Duration {
-        if name
-            .split_once(':')
-            .is_some_and(|(kind, _)| LIVE.contains(&kind))
-        {
-            self.planned.saturating_sub(BEFORE_THE_END)
-        } else {
-            WRITTEN
-        }
+        patience(name, self.planned)
+    }
+}
+
+/// How long the check `name` looks in a gesture of this length.
+pub(super) fn patience(name: &str, planned: Duration) -> Duration {
+    let before_the_end = planned.saturating_sub(BEFORE_THE_END);
+    if name
+        .split_once(':')
+        .is_some_and(|(kind, _)| LIVE.contains(&kind))
+    {
+        before_the_end
+    } else {
+        before_the_end.min(WRITTEN)
     }
 }
 

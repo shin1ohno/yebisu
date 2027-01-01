@@ -253,7 +253,8 @@ that it is compiled in.
 A gesture with `"alone": true` needs nobody: its claims have the source `auto`,
 and it ends by itself once every check has answered, also when one failed or found
 nothing to judge, or ten seconds after its planned time. `seconds` is then the
-longest it takes. A stage whose `setup` is empty has no page and begins by
+longest its checks take; what the record never shows, such as an image that does not
+arrive, costs the ten seconds more. A stage whose `setup` is empty has no page and begins by
 itself. So the stages `alone` and `end` cost the owner no tap. `start.build` is not
 alone: a build that belongs to no commit has to be seen before the hour begins.
 
@@ -536,9 +537,10 @@ A gesture's `prepare` names them (`{"do":"auto","name":"log"}`) and a claim read
 the result (`{"check":"auto","name":"log"}`). What a check measured is its detail,
 with the unit, and goes into the results as a note of the claim. A check that finds
 nothing to judge answers `open`: the claim ends as `not_observed` with that reason.
-Nothing waits on the UI thread, and every check ends within its stated time: 10 s
-for the files of the session, the gesture's planned time for what has to appear on
-the screen, 1.5 s for the log.
+Nothing waits on the UI thread, and every check ends before its gesture's planned
+time is over: two seconds before that for the files of the session (and after 10 s
+at the latest, unless something still has to appear on the screen), after 6 s for a
+painted row, 10 s for the copied key and 1.5 s for the log.
 
 | Name | Passes when |
 |---|---|

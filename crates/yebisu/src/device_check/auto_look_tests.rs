@@ -112,3 +112,11 @@ fn a_cells_size_counts_on_the_ipad_only() {
         open(&layout(name, Environment::Mac, "aarch64"), "no iPad");
     }
 }
+
+/// The host has printed it, so a terminal that shows nothing of it is wrong.
+#[gpui::test]
+fn a_row_that_is_not_painted_is_a_failure(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| Smoke::new(cx));
+    let found = view.update(cx, |this, cx| cells(this, cx));
+    bad(&found, "no row reads");
+}

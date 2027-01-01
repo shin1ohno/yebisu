@@ -79,8 +79,12 @@ fn only_what_may_still_come_is_looked_for_again() {
     let at = place(&dir, 1, 0);
     assert!(found(&at, "arranged:link=h1").ends_with("last false"));
     assert!(found(&at, "kind:dc-p4/").ends_with("last true"));
-    assert_eq!(at.patience("kind:dc-p4/"), WRITTEN);
     assert!(at.patience("quiet:h1") < at.planned);
+    assert!(at.patience("kind:dc-p4/") < at.planned);
+    let mut long = place(&dir, 1, 0);
+    long.planned = Duration::from_secs(60);
+    assert_eq!(long.patience("kind:dc-p4/"), WRITTEN);
+    assert!(long.patience("quiet:h1") > WRITTEN);
     for name in LIVE {
         assert!(
             [

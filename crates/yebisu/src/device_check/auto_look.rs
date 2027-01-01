@@ -8,7 +8,7 @@ use std::time::Duration;
 use yebisu_check::result::Environment;
 
 /// The practice host has printed and yebisu has painted within this time.
-const PAINTED: Duration = Duration::from_secs(8);
+pub(super) const PAINTED: Duration = Duration::from_secs(6);
 /// Half a point is one pixel of an iPad.
 const PIXEL: f32 = 0.5;
 /// What the practice host prints for the widths (dc-p3/4.1).
@@ -18,20 +18,25 @@ const MODEL: [(&str, usize); 2] = [("cell_size", 24), ("row_size", 32)];
 
 pub(super) fn start(label: Label, cx: &mut Context<Smoke>) {
     match label.name.as_str() {
-        "cell_widths" => until(label, cx, |app, cx| match recorder::painted_row(WIDE) {
-            Some((_, columns)) => widths(
-                &columns,
-                &measure(app, cx),
-                app.terminal.geometry.cell_width,
-            ),
-            None => Finding::Open(format!("no row reads {WIDE}")),
-        }),
+        "cell_widths" => until(label, cx, cells),
         "memory_metric" => label.record(footprint(native::footprint())),
         "memory_tool" => label.record(tool(COMMIT.unwrap_or_default())),
         name => {
             let found = layout(name, environment(), std::env::consts::ARCH);
             label.record(found);
         }
+    }
+}
+
+fn cells(app: &Smoke, cx: &mut Context<Smoke>) -> Finding {
+    match recorder::painted_row(WIDE) {
+        Some((_, columns)) => widths(
+            &columns,
+            &measure(app, cx),
+            app.terminal.geometry.cell_width,
+        ),
+        // The host has printed it.
+        None => Finding::Bad(format!("no row reads {WIDE}")),
     }
 }
 

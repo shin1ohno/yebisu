@@ -240,6 +240,21 @@ pub(super) fn misnamed(name: &str, first: bool) -> Option<String> {
     }
 }
 
+/// The longest the check `name` may look in a gesture of this length.
+#[cfg(test)]
+fn longest(name: &str, planned: std::time::Duration) -> std::time::Duration {
+    match named(name) {
+        Ok(Named::Files) => files::patience(name, planned),
+        Ok(Named::Row(_)) => look::PAINTED,
+        Ok(Named::Log { .. }) => log::LOG_WAIT,
+        _ if name == "cell_widths" => look::PAINTED,
+        _ if name == "key_copied" => key::READ,
+        _ if name == "key_same" => files::patience(name, planned),
+        _ if name.starts_with("log") => log::LOG_WAIT,
+        _ => std::time::Duration::ZERO,
+    }
+}
+
 /// Starts the check `name`; its result is recorded as an event when it is
 /// there, unless the attempt it belongs to (`turn`) is over by then.
 pub(super) fn start(

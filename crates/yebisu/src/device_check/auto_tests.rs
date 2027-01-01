@@ -5,6 +5,7 @@ use crate::device_check::{
 };
 use gpui::TestAppContext;
 use std::time::{Duration, Instant};
+use yebisu_check::catalog::{Act, Catalog};
 
 fn good(found: &Finding) {
     assert!(found.is_good(), "{found:?}");
@@ -246,4 +247,23 @@ fn every_named_check_starts_and_leaves_one_result(cx: &mut TestAppContext) {
         .filter(|(_, event)| matches!(event, Event::Auto { .. }))
         .count();
     assert_eq!(late, 0, "a late result is dropped");
+}
+
+/// The page says how long the app needs. A check that looks for longer would run
+/// into the next gesture, or end without an answer.
+#[test]
+fn every_check_ends_within_its_gesture() {
+    let catalog = Catalog::shipped().unwrap_or_else(|error| panic!("{error}"));
+    let mut late = Vec::new();
+    for gesture in catalog.gestures.iter().filter(|gesture| gesture.alone) {
+        let planned = Duration::from_secs(gesture.seconds.into());
+        for act in &gesture.prepare {
+            if let Act::Auto { name } = act
+                && longest(name, planned) >= planned
+            {
+                late.push((&gesture.id, name));
+            }
+        }
+    }
+    assert!(late.is_empty(), "{late:#?}");
 }
