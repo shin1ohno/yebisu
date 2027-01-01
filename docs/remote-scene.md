@@ -148,12 +148,11 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
   keyboard.
 - **Who looks.** `visible` is about the client, not about one window: after `visible: false` nothing is shown until
   `visible: true`, whichever windows open, close or come to the front meanwhile. Without a client, and while it is
-  false, a window is like one of a desktop whose person works in
-  another app: not active, but not hidden. So nothing is marked as seen, and mods notify, many of them only then. The
-  app paints it when something changed, at most once a second, because mods find out about things while they are
-  painted; nothing of it is encoded or sent. When the client goes, buttons and keys it held are let go outside the
-  window, so nothing is clicked. The newest client wins; the one before gets an `error` as its last message and is
-  closed.
+  false, a window is like one of a desktop whose person works in another app: not active, but not hidden. So nothing
+  is marked as seen, and mods notify, many of them only then. The app paints it when something changed, at most once a
+  second, because mods find out about things while they are painted; nothing of it is encoded or sent. When the client
+  goes, buttons and keys it held are let go outside the window, so nothing is clicked. The newest client wins; the one
+  before gets an `error` as its last message and is closed.
 - **While nobody is there** the last `notify` or `notify_end` of each tag is kept, 32 of them, and sent right after the
   next `hello`; those of the host's programs too, which then also run themselves. A `badge` stands until it is replaced.
   Everything else of that time is not sent later.
@@ -201,9 +200,10 @@ step moved nothing, so momentum ends), `open_url`, `open_file`, `clipboard_write
 - **Placement** follows fixed rules, without an AI. `ways` of `done` are the ways to open the entry, the best first.
 - **`stop`** takes the entry's code out of the app and ends the window's processes, so nothing of it still runs;
   approval and files stay, and `start` brings it back without asking. Without a key it does this for all entries and
-  keeps new ones from starting. Then no mod runs but those that Herdr ships: all others, the person's own and what mods
-  wrote there, are put aside in `mods-stopped` and come back with `start`. **`remove`** undoes everything the installation wrote, and forgets the approval. What
-  the entry's mods saved in the app home stays, and `notes` say where. Terminals they opened are Herdr's and stay too.
+  keeps new ones from starting. Then no mod runs but those that Herdr ships: all others, the person's own and what
+  mods wrote there, are put aside in `mods-stopped` and come back with `start`. **`remove`** undoes everything the
+  installation wrote, and forgets the approval. What the entry's mods saved in the app home stays, and `notes` say
+  where. Terminals they opened are Herdr's and stay too.
 - **Ending the window.** Herdr cannot unload code. So `stop`, `remove` and an update end the window and start it again;
   a first installation does not. The answer comes over the link that asked, before that link closes.
 - **At every start** `serve` compares what it installed in the app home with what is approved, installed and not
