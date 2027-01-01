@@ -28,27 +28,33 @@ impl Session {
     /// one begins anew when that is closed: what failed in it stays, and
     /// otherwise this attempt of it never was.
     pub fn go_back(&mut self, id: &str) -> Result<()> {
-        let behind = self
-            .results
-            .iter()
-            .filter(|claim| claim.gesture == id)
-            .map(|claim| claim.attempt)
-            .max();
         let index = self.catalog.gestures.iter().position(|g| g.id == id);
-        let (Some(last), Some(index)) = (behind, index) else {
+        let behind = self.results.iter().any(|claim| claim.gesture == id);
+        let failed = self.standing() == Standing::Failed;
+        let runs = self.gesture().is_some_and(|gesture| gesture.id == id);
+        let Some(index) = index.filter(|_| behind || runs && failed) else {
             return Err(Error::NotBehind(id.to_owned()));
         };
-        if self.standing() == Standing::Failed {
+        if failed {
             self.again();
         }
-        if self.after.is_none() {
-            self.after = Some(After {
-                gesture: self.gesture().map(|gesture| gesture.id.clone()),
-                attempt: self.attempt,
-            });
+        match &self.after {
+            // It is up already, or the way back leads to it: done on the way, it
+            // would come twice.
+            _ if runs => {}
+            Some(after) if after.gesture.as_deref() == Some(id) => self.after = None,
+            Some(_) => {}
+            None => {
+                self.after = Some(After {
+                    gesture: self.gesture().map(|gesture| gesture.id.clone()),
+                    attempt: self.attempt,
+                });
+            }
         }
+        let attempts = self.results.iter().filter(|claim| claim.gesture == id);
+        let last = attempts.map(|claim| claim.attempt).max();
         self.index = index;
-        self.attempt = last + 1;
+        self.attempt = last.map_or(1, |last| last + 1);
         self.pace.leave();
         self.begin();
         Ok(())
