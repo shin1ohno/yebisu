@@ -460,24 +460,39 @@ print(r.sample(['New first'] * 2 + ['As before first'] * 2, 4))"`. iPad,
 orientation, text size, keyboard and open sidebar stay as they are all the
 time. One pair on the day before tries the preparation and does not count.
 
-**The questions** have to come alike on both screens, so they are ordered. Each
-host gets two scripts in `~/ux`. The agents may run the first without asking
-and not the second:
+**The questions** have to come alike on both screens, so they are ordered. The
+agents of the rounds run in `~/ux` of each host, where three files are:
 
 ```
-# ready ROUND NAME SECONDS     (an agent whose command ran out of time runs it again)
-until [ -e ~/ux/go-$1 ]; do sleep 1; done; sleep $3; echo "$1 $2 asks $(date +%s)" >> ~/ux/times
-# did ROUND NAME
+# did ROUND NAME SECONDS      (what the agents ask for)
 echo "$1 $2 runs $(date +%s)" >> ~/ux/times
+# wait      (a hook of the agent: it holds the question back until its second)
+set -- $(sed -n 's/.*ux\/did \([0-9]*\) \([a-z]*\) \([0-9]*\).*/\1 \2 \3/p'); [ $3 ] || exit 0
+until [ -s ~/ux/go-$1 ] && [ $(date +%s) -ge $(($(cat ~/ux/go-$1) + $3)) ]; do sleep 1; done
+echo "$1 $2 asks $(date +%s)" >> ~/ux/times
+# .claude/settings.json
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+  {"type": "command", "command": "sh ~/ux/wait", "timeout": 3600}]}]}}
 ```
 
-Each agent is told its rounds at once: run `sh ~/ux/ready 1 a 75`, then `sh
-~/ux/did 1 a`, then the same with 2, up to 8. The one to notice has another
-time in every round, the others have 75, and `x` has 70: it waits longest, so
-that the round does not end with a No, which leaves no time behind. It stops
-there and gets its next round on the Mac. `touch ~/ux/go-1` on every host, from
-the Mac, starts round 1. `times` has rounds, names and seconds and no other
-word; the clocks of the hosts have to agree to the second.
+Each agent is told its rounds at once: run `sh ~/ux/did 1 a 75`, when it is done
+`sh ~/ux/did 2 a 75`, and so on up to 8, one at a time. The one to notice has
+another time in every round, the others have 75, and `x` has 70: it waits
+longest, so that the round does not end with a No, which leaves no time behind.
+It stops there and gets its next round on the Mac. `date +%s > ~/ux/go-1` on
+every host, from the Mac, starts round 1. `times` has rounds, names and seconds
+and no other word; the clocks of the hosts have to agree to the second. A
+question takes "Yes" for once or "No": the answer that switches to auto mode
+ends the questions of its agent.
+
+The agent asks at once and the hook lets the question through in its second
+after the start, so neither the time the agent thinks nor the limit of its
+commands moves it, and `asks` is when it can be seen. Claude Code 2.1.358 with a
+stand-in for its model showed its question in the same second as `asks`, also
+after 200 s in the hook. Another agent program takes part only after the same
+test. Herdr was not in it: the pair on the day before has to show that an agent
+counts as working while its hook waits. After that pair, on every host,
+`rm -f ~/ux/go-* ~/ux/times`: with an old start the agents ask at once.
 
 **The recording** is made as in "Fitting to the owner", steps 2 to 4, one for
 all rounds. What is said there of the finger holds here: iPadOS has no switch
