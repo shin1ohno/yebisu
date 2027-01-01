@@ -18,8 +18,8 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 /// The native edit menu's presentations, recorded instead of UIKit's.
 #[derive(Default)]
-struct Calls {
-    presented: Vec<Point<Pixels>>,
+pub(super) struct Calls {
+    pub(super) presented: Vec<Point<Pixels>>,
 }
 struct Recorder(Rc<RefCell<Calls>>);
 impl MenuPresenter for Recorder {
@@ -35,7 +35,7 @@ impl MenuPresenter for Recorder {
     }
 }
 
-fn record(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Rc<RefCell<Calls>> {
+pub(super) fn record(view: &Entity<Smoke>, cx: &mut VisualTestContext) -> Rc<RefCell<Calls>> {
     let calls = Rc::new(RefCell::new(Calls::default()));
     view.update(cx, |this, _| {
         this.edit_menu.presenter = Box::new(Recorder(calls.clone()));

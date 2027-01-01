@@ -46,6 +46,12 @@ impl InputGeometry {
     const TERMINAL_PADDING_X: f32 = 14.;
     const TERMINAL_PADDING_Y: f32 = 12.;
 
+    /// Whether a window point names the same cell in both.
+    pub fn same_cells(&self, other: &Self) -> bool {
+        (self.grid, self.cell_width, self.cell_height)
+            == (other.grid, other.cell_width, other.cell_height)
+    }
+
     pub fn from_canvas(bounds: Bounds<Pixels>, cell_width: f32, cell_height: f32) -> Self {
         Self {
             grid: inset(

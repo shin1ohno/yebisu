@@ -334,7 +334,7 @@ impl Render for Smoke {
                         this.dismiss_edit_menu(window);
                         // Before any late callback: a link card never
                         // outlives the scene's activity (option B).
-                        this.revoke_url_card(None);
+                        this.url_card_left_front();
                     }
                 }));
         }
