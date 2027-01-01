@@ -401,6 +401,45 @@ fn a_failure_stays_when_the_owner_stops_at_it(cx: &mut TestAppContext) {
     bench.log();
 }
 
+/// Leaving the screen ends a composition. That is no failure of an attempt the
+/// owner only broke off.
+#[gpui::test]
+fn what_leaving_does_to_an_attempt_is_no_failure(cx: &mut TestAppContext) {
+    let bench = Bench::new("left-open");
+    let mut second = cx.clone();
+    let mut marking = option_catalog();
+    for claim in marking.gestures.iter_mut().flat_map(|g| &mut g.claims) {
+        claim.checks = serde_json::from_str(r#"[{"check": "stays_marked", "field": "terminal"}]"#)
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+    {
+        let (view, cx) = bench.launch(marking.clone(), cx);
+        first_turn(&view, cx);
+        tap::record(|| Event::Mark {
+            field: yebisu_check::event::Field::Terminal,
+            text: "に".into(),
+            selected: None,
+            accepted: true,
+        });
+        poll_ahead(&view, cx, Duration::ZERO);
+        // The app's own handler comes first.
+        tap::record(|| Event::Discard {
+            field: yebisu_check::event::Field::Terminal,
+            why: "unmarked".into(),
+        });
+        for phase in [AppLifecyclePhase::Inactive, AppLifecyclePhase::Background] {
+            view.update(cx, |this, cx| this.device_check_lifecycle(phase, cx));
+        }
+        quit(&view, cx, None);
+    }
+    assert!(statuses(&bench.results()).is_empty());
+    let (view, cx) = bench.launch(marking, &mut second);
+    go_on(&view, cx);
+    assert_eq!(gesture(&view, cx), ("type".into(), 1));
+    files_written(&view, cx);
+    assert!(statuses(&bench.results()).is_empty());
+}
+
 /// The results can be copied at any time, and another build begins its own.
 #[gpui::test]
 fn a_failure_is_in_the_results_while_its_gesture_still_runs(cx: &mut TestAppContext) {

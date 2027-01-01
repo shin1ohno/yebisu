@@ -284,8 +284,7 @@ impl<'a> Ipad<'a> {
         for phase in phases {
             self.app(|this, _, cx| {
                 this.lifecycle(*phase, cx);
-                this.poll_device_check(cx);
-                this.device_check.lifecycle(*phase);
+                this.device_check_lifecycle(*phase, cx);
             });
         }
     }

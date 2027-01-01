@@ -55,11 +55,11 @@ pub(super) struct Clock {
 /// How the process before this one ended in the running gesture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum End {
-    /// Outside the owner's turn, or there was none.
+    /// Nothing of the attempt is left to keep.
     Apart,
-    /// The owner closed the app in the middle of the turn.
-    Closed,
-    /// The app ended by itself in the middle of it.
+    /// The owner closed the app after the attempt had failed.
+    Failed,
+    /// The app ended by itself in the middle of the owner's turn.
     Crashed,
 }
 
@@ -174,8 +174,10 @@ pub(super) struct Run {
     /// for, on the session's clock.
     last_ms: u64,
     asked: u64,
-    /// The app has left the screen, so an end of the process is the owner's.
-    pub(super) left: bool,
+    /// The app has left the screen, so an end of the process is the owner's;
+    /// with it, whether the attempt had failed by then. What leaving does, such
+    /// as ending a composition, is no failure of the attempt.
+    left: Option<bool>,
     /// The owner stopped here: a relaunch is not the gesture's.
     paused: bool,
     /// Grows when the card has something new to say.
@@ -205,7 +207,7 @@ impl Run {
         run.write_new(store);
         match end {
             End::Apart => {}
-            End::Closed => run.keep_failure(store),
+            End::Failed => run.keep_failure(store),
             End::Crashed => {
                 // The attempt stays in the results as a failure, and the next
                 // one counts.
@@ -279,7 +281,7 @@ impl Run {
             unjudged: 1,
             last_ms: 0,
             asked: 0,
-            left: false,
+            left: None,
             paused: false,
             revision: 0,
         }
@@ -708,6 +710,17 @@ impl Run {
         self.save(store);
     }
 
+    /// The app leaves the screen, or has left it already.
+    pub(super) fn leave(&mut self) {
+        let failed = self.phase == Phase::Doing && self.standing == Standing::Failed;
+        self.left.get_or_insert(failed);
+    }
+
+    /// The app is on the screen; whether it had left it.
+    pub(super) fn come_back(&mut self) -> bool {
+        self.left.take().is_some()
+    }
+
     /// The state and the results so far, for a relaunch.
     pub(super) fn save(&mut self, store: &mut Store) {
         self.write_new(store);
@@ -739,7 +752,11 @@ impl Run {
     /// already is among them.
     fn results(&self, finished: bool) -> serde_json::Value {
         let hands = self.phase == Phase::Doing && !self.paused;
-        let failed = (hands && !finished && self.session.standing() == Standing::Failed)
+        let failed = hands
+            && !finished
+            && self.left.unwrap_or(true)
+            && self.session.standing() == Standing::Failed;
+        let stopped = failed
             .then(|| self.session.saved())
             .flatten()
             .and_then(|saved| Session::resume(self.session.catalog().clone(), saved).ok())
@@ -754,9 +771,10 @@ impl Run {
             finished,
             At {
                 hands,
-                left: self.left,
+                left: self.left.is_some(),
+                failed,
             },
-            failed.as_deref().unwrap_or_else(|| self.session.results()),
+            stopped.as_deref().unwrap_or_else(|| self.session.results()),
         )
     }
 }

@@ -50,6 +50,8 @@ pub(super) struct At {
     /// The app had left the screen, as it does before the owner closes it. An
     /// end without that is a crash.
     pub(super) left: bool,
+    /// The running attempt had failed while the app was on the screen.
+    pub(super) failed: bool,
 }
 
 /// A session that ended without its summary.
@@ -236,6 +238,7 @@ pub(super) fn results(
         "finished": finished,
         "hands": at.hands,
         "left": at.left,
+        "failed": at.failed,
         "claims": claims,
         "items": items(claims),
     })
@@ -433,6 +436,7 @@ fn unfinished(dir: PathBuf) -> Result<Option<Unfinished>> {
     let at = At {
         hands: results["hands"] == true,
         left: results["left"] == true,
+        failed: results["failed"] == true,
     };
     let build = serde_json::from_value(results["build"].take()).ok();
     Ok(Some(Unfinished {

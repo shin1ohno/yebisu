@@ -407,6 +407,30 @@ fn the_home_screen_in_the_middle_of_a_gesture(cx: &mut TestAppContext) {
     }
 }
 
+/// The owner chose to reconnect with a tap. After the Home Screen the next
+/// gesture still finds its host, without one.
+#[gpui::test]
+fn the_gesture_after_the_home_screen_finds_its_host(cx: &mut TestAppContext) {
+    const AWAY: Bends = &[(Moment::AfterText(1), |ipad| {
+        ipad.arrive();
+        ipad.leave();
+        ipad.wait(3000);
+        ipad.come_back();
+    })];
+    if alone(concat!(
+        module_path!(),
+        "::the_gesture_after_the_home_screen_finds_its_host"
+    )) {
+        let player = Player {
+            bends: AWAY,
+            own_ways: true,
+            ..Player::default()
+        };
+        let ids = ["keys.emoji", "keys.arrow_held", "ime.escape"];
+        holds(&play(&ids, player, cx), &[], &[]);
+    }
+}
+
 /// A letter that comes once more when its gesture is over fails that gesture
 /// and not the one on the card.
 #[gpui::test]

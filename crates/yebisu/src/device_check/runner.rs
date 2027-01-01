@@ -397,10 +397,12 @@ impl DeviceCheck {
             Some(found) if found.build.as_ref() == Some(&auto::build()) => {
                 let session = self.session_of(&found)?;
                 base = base_after(&session, &found);
-                end = match (found.at.hands, crashed(&found)) {
-                    (_, true) => End::Crashed,
-                    (true, false) => End::Closed,
-                    (false, false) => End::Apart,
+                end = if crashed(&found) {
+                    End::Crashed
+                } else if found.at.failed {
+                    End::Failed
+                } else {
+                    End::Apart
                 };
                 go_on = Some((found.dir, found.length));
                 session
@@ -592,19 +594,21 @@ impl DeviceCheck {
     }
 
     pub(super) fn lifecycle(&mut self, phase: AppLifecyclePhase) {
-        let left = match phase {
+        let leaves = match phase {
             AppLifecyclePhase::Active => false,
-            // On the way back, and `left` stays until the app is there.
+            // On the way back, and it has left until the app is there.
             AppLifecyclePhase::Foreground => return,
             _ => true,
         };
-        if let (Mode::Running(run), Some(store)) = (&mut self.mode, &mut self.store)
-            && (left || run.left)
-        {
-            run.left = left;
+        if let (Mode::Running(run), Some(store)) = (&mut self.mode, &mut self.store) {
+            if leaves {
+                run.leave();
+            } else if !run.come_back() {
+                return;
+            }
             run.save(store);
             #[cfg(target_os = "ios")]
-            if left && self.background.is_none() {
+            if leaves && self.background.is_none() {
                 self.background = herdr_uikit::BackgroundTask::begin("Saving the device session");
             }
         }
@@ -665,10 +669,7 @@ impl Smoke {
     ) {
         let weak = cx.weak_entity();
         let lifecycle = cx.on_app_lifecycle(move |phase, cx| {
-            let _ = weak.update(cx, |this, cx| {
-                this.poll_device_check(cx);
-                this.device_check.lifecycle(phase);
-            });
+            let _ = weak.update(cx, |this, cx| this.device_check_lifecycle(phase, cx));
         });
         let (store, mut warning) = match Store::start(root.clone()) {
             Ok(store) => (Some(store), None),
@@ -699,6 +700,24 @@ impl Smoke {
             ..DeviceCheck::default()
         };
         cx.notify();
+    }
+
+    /// The app has heard of `phase` already, and what it did about it is among
+    /// the events of the next poll.
+    pub(super) fn device_check_lifecycle(
+        &mut self,
+        phase: AppLifecyclePhase,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(
+            phase,
+            AppLifecyclePhase::Active | AppLifecyclePhase::Foreground
+        ) && let Mode::Running(run) = &mut self.device_check.mode
+        {
+            run.leave();
+        }
+        self.poll_device_check(cx);
+        self.device_check.lifecycle(phase);
     }
 
     /// Called first in the 33 ms poll.

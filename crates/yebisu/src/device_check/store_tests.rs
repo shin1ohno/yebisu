@@ -64,6 +64,7 @@ fn session(root: &Path, name: &str, known: u64, logged: u64) -> PathBuf {
     let at = At {
         hands: true,
         left: true,
+        failed: false,
     };
     store.results(results(&build(), name, "bench", false, at, &[]));
     for seq in known + 1..=logged {
