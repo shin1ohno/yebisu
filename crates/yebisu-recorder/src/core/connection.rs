@@ -9,7 +9,7 @@ use super::{
     hearing::{BEAT, Hearing},
     link::{ALL_HISTORY, Ask, Channel, Core, Link, Opening},
     queue::{Item, Queue},
-    wire::{self, Attached, Change, Hello, Notice, Snapshot, Terminal},
+    wire::{self, Attached, Change, Hello, Notice, Snapshot, Terminal, Waited},
 };
 use crate::{Error, Result, capture::Shared, limits};
 use serde::de::DeserializeOwned;
@@ -510,6 +510,15 @@ impl Open<'_> {
                     result,
                 };
                 self.push(item, message.len())?;
+            }
+            Ask::Stir { address } => {
+                let waited: Result<Waited, _> = read(result, "wait")?;
+                let item = Item::Stirred {
+                    at,
+                    address,
+                    printed: waited.is_ok_and(|waited| waited.reason == "output"),
+                };
+                self.push(item, 0)?;
             }
             Ask::Word => {}
         }

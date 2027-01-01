@@ -117,9 +117,7 @@ impl Worker {
         let at = self.shared.now();
         for terminal in self.terminals.values_mut() {
             terminal.flush(desk!(self, at));
-            if terminal.lost.is_some() {
-                terminal.declare(desk!(self, at));
-            }
+            terminal.last_look(desk!(self, at));
         }
     }
 
@@ -209,6 +207,11 @@ impl Worker {
                     at,
                 );
             }
+            Item::Stirred {
+                at,
+                address,
+                printed,
+            } => self.with(&address, |terminal, _| terminal.stirred(printed), at),
             Item::Notice { at, notice } => match *notice {
                 Notice::Changed {
                     address,

@@ -99,6 +99,7 @@ impl Tape {
             return;
         }
         let flushed = self.flush(cx);
+        self.tell_looks(cx);
         // The pause covers what the recording owed, and while no recorder runs
         // the time since the last one.
         let since = match self.owes.take() {

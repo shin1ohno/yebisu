@@ -242,6 +242,7 @@ fn gaps_are_worded_as_in_the_plain_report() {
         GapCause::Paused,
         GapCause::HostDown,
         GapCause::Unexplained,
+        GapCause::ScreensOnly,
     ] {
         let one = Missing {
             cause,

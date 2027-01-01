@@ -44,6 +44,9 @@ pub struct Meta {
     pub paused: Option<Moment>,
     /// The recording says that nobody has seen the terminal since.
     pub lost: bool,
+    /// Since when only its screen was read from time to time, where no gap says so
+    /// yet.
+    pub aside: Option<Moment>,
     pub stands: Stands,
 }
 

@@ -46,6 +46,13 @@ pub(crate) enum Item {
         reading: Reading,
         result: Result<ReadText, Refusal>,
     },
+    /// The answer to [`Core::listen`]: the program has printed something, or there
+    /// is another reason not to wait any longer.
+    Stirred {
+        at: Moment,
+        address: String,
+        printed: bool,
+    },
     Data {
         at: Moment,
         channel: Channel,
@@ -99,6 +106,7 @@ impl Item {
             | Self::Notice { at, .. }
             | Self::Attached { at, .. }
             | Self::Read { at, .. }
+            | Self::Stirred { at, .. }
             | Self::Data { at, .. }
             | Self::Size { at, .. }
             | Self::Closed { at, .. }

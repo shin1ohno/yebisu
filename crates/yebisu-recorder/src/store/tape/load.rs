@@ -68,6 +68,7 @@ impl Tape {
         tape.live = live;
         let entries = tape.cursor().seq;
         tape.heard.recall(cx.claim(uid), entries);
+        tape.recall_looks();
         if tape.live.as_ref().is_some_and(|live| live.waiting() > 0) {
             // What was read of a damaged file. Until it is saved, a start finds the
             // damaged one again.

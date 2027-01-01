@@ -12,7 +12,7 @@ pub use parse::{Command, USAGE, parse};
 pub use print::time;
 
 use crate::{
-    Error, Result, control, serve, service,
+    Error, Result, control, memory, serve, service,
     store::{reader::Reader, root::Root, verify::verify},
 };
 use std::{ffi::OsString, io::Write, path::Path, process::ExitCode};
@@ -46,7 +46,10 @@ fn perform(command: Command) -> Result<bool> {
     match command {
         Command::Help => say(USAGE),
         Command::Version => say(env!("CARGO_PKG_VERSION")),
-        Command::Run => run::run(root()?)?,
+        Command::Run => {
+            memory::one_heap();
+            run::run(root()?)?;
+        }
         Command::Serve => serve::run(root()?)?,
         Command::Install { dry_run } => service::install(dry_run)?,
         Command::Uninstall { forget_everything } => service::uninstall(forget_everything)?,

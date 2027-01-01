@@ -207,6 +207,10 @@ pub enum GapCause {
     HostDown,
     /// The recorder's screen and the core's disagreed; the cause is unknown.
     Unexplained,
+    /// Nothing failed: to join the terminal would have changed its size, so its
+    /// screen was read from time to time, and what it showed between two looks is
+    /// not recorded. One gap goes on over many looks.
+    ScreensOnly,
 }
 
 /// A stretch whose output is not, or may not be, complete.
@@ -218,6 +222,39 @@ pub struct Gap {
     /// Lines known to be lost; `Some(0)` means that certainly nothing was
     /// printed meanwhile, `None` that nobody can tell.
     pub lines: Option<u64>,
+}
+
+impl Gap {
+    /// Takes in a later gap of the same terminal that this one runs into, with the
+    /// same cause. What goes on for a night is written with every segment, and is
+    /// one loss.
+    pub fn take_in(&mut self, next: &Self) -> bool {
+        let is_covered = |gap: &Self| gap.lines == Some(0);
+        let joins = self.cause == next.cause
+            && is_covered(self) == is_covered(next)
+            && self.from <= next.from
+            && next.from <= self.to;
+        if joins {
+            self.to = self.to.max(next.to);
+            let lines = self.lines.zip(next.lines);
+            self.lines = lines.map(|(one, other)| one.saturating_add(other));
+        }
+        joins
+    }
+
+    /// The gaps of one terminal in order, those that run into each other as one.
+    pub fn joined(mut gaps: Vec<Self>) -> Vec<Self> {
+        gaps.sort_by_key(|gap| (gap.from, gap.to));
+        let mut joined: Vec<Self> = Vec::new();
+        for gap in gaps {
+            // Another cause may have come in between.
+            let last = joined.iter_mut().rev().take(8);
+            if !last.into_iter().any(|last| last.take_in(&gap)) {
+                joined.push(gap);
+            }
+        }
+        joined
+    }
 }
 
 /// One thing that happened in a terminal.
@@ -269,3 +306,7 @@ pub struct Entry {
     pub seq: u64,
     pub event: Event,
 }
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;

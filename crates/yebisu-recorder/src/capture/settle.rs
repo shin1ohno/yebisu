@@ -172,7 +172,7 @@ impl Tracked {
     /// Whether certainly nothing was printed since `from`. An overlap alone does
     /// not say so: it misses what was drawn and wiped, and what a restarting
     /// core has dropped from the middle of its history.
-    fn is_untouched(
+    pub fn is_untouched(
         &self,
         desk: &Desk<'_>,
         found: Overlap,
@@ -183,13 +183,18 @@ impl Tracked {
         // A core that drew instead of passing output on had output.
         found.same
             && cause != GapCause::FellBehind
-            && !desk.shared.was_set_back_after(from)
-            && self
-                .pid
-                .is_some_and(|pid| (desk.shared.still)(pid, from, desk.shared.wall()))
+            && self.is_still(desk, from)
             && !self
                 .counted(desk)
                 .is_some_and(|counted| self.count.whole && counted.printed > most)
+    }
+
+    /// Whether the kernel says that nobody has written to the terminal since `from`.
+    pub fn is_still(&self, desk: &Desk<'_>, from: Moment) -> bool {
+        !desk.shared.was_set_back_after(from)
+            && self
+                .pid
+                .is_some_and(|pid| (desk.shared.still)(pid, from, desk.shared.wall()))
     }
 
     /// Records the open interruption, what is known again after it, and what
@@ -228,6 +233,16 @@ impl Tracked {
     /// Declares an interruption that goes on: up to now nobody will ever know
     /// what it has cost. False when that was not kept.
     pub fn so_far(&mut self, desk: &mut Desk<'_>, paint: Option<Event>) -> bool {
+        self.up_to_now(desk, None, paint)
+    }
+
+    /// The same with the lines that are known to be lost.
+    pub fn up_to_now(
+        &mut self,
+        desk: &mut Desk<'_>,
+        lines: Option<u64>,
+        paint: Option<Event>,
+    ) -> bool {
         let to = desk.at.max(self.last);
         let Some(lost) = &mut self.lost else {
             return true;
@@ -236,7 +251,7 @@ impl Tracked {
             cause: lost.cause,
             from: lost.from.min(to),
             to,
-            lines: None,
+            lines,
         };
         let drawn = lost.drawn.take().map(|bytes| Event::Paint {
             reason: PaintReason::FellBehind,

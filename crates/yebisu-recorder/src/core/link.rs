@@ -29,6 +29,8 @@ pub(crate) const ALL_HISTORY: u32 = 1_000_000;
 /// Asking for more than the core gives (1000) makes `complete` mean what it
 /// says; with 1000 a cut history is called complete.
 const LEFTOVER: u32 = 1_000_000;
+/// Seconds after which [`Core::listen`] is answered without any output.
+const PATIENCE: u32 = 900;
 /// The last version whose rule for sizes I know to be the old one: any viewer
 /// that comes or goes applies it.
 const OBSERVERS_RESIZE: Version = Version(0, 1, 13);
@@ -84,6 +86,10 @@ pub(crate) enum Ask {
     Read {
         address: String,
         reading: Reading,
+    },
+    /// To hear when the program prints something.
+    Stir {
+        address: String,
     },
     /// Nothing: that it is answered is what counts, see [`super::hearing`].
     Word,
@@ -199,6 +205,25 @@ impl Core {
         let address = address.to_owned();
         self.link
             .call("terminal.read", &params, Ask::Read { address, reading })
+    }
+}
+
+impl Core {
+    /// Asks to be told when the program next prints anything. The core keeps the
+    /// question beside the terminal and says so at once; nobody else notices, for
+    /// it names no caller. It is no proof of silence: while somebody has the
+    /// program scrolled for its history, what it prints is withheld here as well.
+    pub fn listen(&self, address: &str) -> Result<()> {
+        if self
+            .version
+            .is_none_or(|version| version > OBSERVERS_RESIZE)
+        {
+            return Ok(());
+        }
+        let params = json!({"terminal": address, "output": "", "timeout": PATIENCE});
+        let address = address.to_owned();
+        self.link
+            .call("terminal.wait", &params, Ask::Stir { address })
     }
 }
 

@@ -20,7 +20,7 @@ use crate::{
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fs,
     io::{BufRead, BufReader, ErrorKind, Read, Write},
     os::unix::{
@@ -287,10 +287,16 @@ fn count(terminals: &[TerminalStatus], which: impl Fn(&str) -> bool) -> u32 {
     u32::try_from(those.count()).unwrap_or(u32::MAX)
 }
 
-fn losses(journal: &[Line], now: Moment) -> BTreeMap<String, u32> {
+/// How often each cause took something in the last day. What goes on is one loss,
+/// however many segments it is noted for.
+pub(crate) fn losses(journal: &[Line], now: Moment) -> BTreeMap<String, u32> {
+    let mut gaps: HashMap<TerminalUid, Vec<Gap>> = HashMap::new();
+    for (_, uid, gap) in journal::losses(journal, Moment(now.0.saturating_sub(DAY))) {
+        gaps.entry(uid).or_default().push(gap);
+    }
     let mut found = BTreeMap::new();
-    for (_, _, Gap { cause, .. }) in journal::losses(journal, Moment(now.0.saturating_sub(DAY))) {
-        *found.entry(cause_name(cause)).or_default() += 1;
+    for gap in gaps.into_values().flat_map(Gap::joined) {
+        *found.entry(cause_name(gap.cause)).or_default() += 1;
     }
     found
 }

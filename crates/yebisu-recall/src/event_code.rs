@@ -263,7 +263,7 @@ const PAINTS: [PaintReason; 5] = [
     PaintReason::Keyframe,
 ];
 
-const CAUSES: [GapCause; 9] = [
+const CAUSES: [GapCause; 10] = [
     GapCause::BeforeRecording,
     GapCause::RecorderDown,
     GapCause::LinkLost,
@@ -273,6 +273,7 @@ const CAUSES: [GapCause; 9] = [
     GapCause::Paused,
     GapCause::HostDown,
     GapCause::Unexplained,
+    GapCause::ScreensOnly,
 ];
 
 fn paint_code(reason: PaintReason) -> u8 {

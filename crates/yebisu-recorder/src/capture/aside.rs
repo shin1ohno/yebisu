@@ -1,12 +1,19 @@
 //! A terminal that no viewer may join without a change of its size: on 0.1.13
 //! one that has another size than the headless one after its core restarted,
 //! with nobody known to type in it. Whoever joins it leaves it at the headless
-//! size one day, if only by being killed. So its screen is read from time to
-//! time, and everything between two looks is declared as a gap.
+//! size one day, if only by being killed. Its history cannot be read either: for
+//! a full-screen program the core would turn the wheel to get it, and nothing
+//! says beforehand that there is none.
+//!
+//! So its screen is read, soon after each time it printed something. What it
+//! showed between two looks is not recorded, and the gap says just that:
+//! [`GapCause::ScreensOnly`]. The store makes one of those that touch.
 
 use super::{
     ending::{AT_ONCE, typed},
+    overlap::Text,
     screen::Screen,
+    settle::Lost,
     terminal::{Desk, Tracked},
 };
 use crate::core::{
@@ -14,32 +21,35 @@ use crate::core::{
     wire::{ReadText, Refusal},
 };
 use std::time::{Duration, Instant};
-use yebisu_recall::model::{Event, PaintReason};
+use yebisu_recall::model::{Event, GapCause, Moment, PaintReason};
 
-/// From one look to the next: after a change, and at most. One look costs the
-/// core about two milliseconds, during which every program waits.
-const LEAST: Duration = Duration::from_secs(2);
+/// From one look to the next: after a change, and at most.
+const LEAST: Duration = Duration::from_millis(250);
 const MOST: Duration = Duration::from_secs(30);
-/// After something else was heard of it: a status, a title.
-const HEARD: Duration = Duration::from_millis(250);
+/// The same while a gap is open that the kernel can end: it knows of a write only
+/// some seconds later that none came after it.
+const OPEN: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 4 } else { 30 });
 /// From one look at any terminal of the core to the next.
-const APART: Duration = Duration::from_millis(200);
-/// How often a screen that stands still is recorded again.
-const SAY: Duration = Duration::from_secs(60);
+const APART: Duration = Duration::from_millis(50);
+/// A look takes the core up to two milliseconds, during which every program waits.
+/// This many times as long nobody looks at that terminal again, and at any.
+const REST: u32 = 100;
+const REST_ALL: u32 = 50;
 /// How long the core gets to answer.
 const ANSWER: Duration = Duration::from_secs(10);
 
 /// What is being read from the core, for all its terminals.
 pub(super) struct Reads {
     pub open: usize,
-    glanced: Option<Instant>,
+    /// No look at any of them before this.
+    next: Instant,
 }
 
 impl Reads {
     pub fn new() -> Self {
         Self {
             open: 0,
-            glanced: None,
+            next: Instant::now(),
         }
     }
 }
@@ -47,10 +57,16 @@ impl Reads {
 pub(super) struct Aside {
     next: Instant,
     pause: Duration,
-    asked: Option<Instant>,
+    /// The look that is under way.
+    asked: Option<(Instant, Moment)>,
+    /// When the last one was asked for that was answered.
+    looked: Option<Moment>,
     /// The screen as it is recorded.
     text: Option<String>,
-    said: Instant,
+    /// The core will say when it prints something.
+    listens: bool,
+    /// By the last look nobody had written to it since the one before.
+    still: bool,
 }
 
 impl Tracked {
@@ -61,16 +77,39 @@ impl Tracked {
             next: Instant::now(),
             pause: LEAST,
             asked: None,
+            looked: None,
             text: None,
-            said: Instant::now(),
+            listens: false,
+            still: false,
         });
+    }
+
+    /// It is not looked at any more, because of `cause`.
+    pub fn stand_up(&mut self, cause: GapCause) {
+        self.aside = None;
+        if let Some(lost) = &mut self.lost
+            && lost.cause == GapCause::ScreensOnly
+        {
+            lost.cause = cause;
+        }
     }
 
     /// Something has happened in it: look soon.
     pub fn hurry(&mut self) {
         if let Some(aside) = &mut self.aside {
-            aside.next = aside.next.min(Instant::now() + HEARD);
+            aside.next = aside.next.min(Instant::now() + LEAST);
             aside.pause = LEAST;
+        }
+    }
+
+    /// The core does not listen for output any more. `printed`: there was some.
+    pub fn stirred(&mut self, printed: bool) {
+        if let Some(aside) = &mut self.aside {
+            aside.listens = false;
+            if printed {
+                aside.next = Instant::now();
+                aside.pause = LEAST;
+            }
         }
     }
 
@@ -78,9 +117,9 @@ impl Tracked {
         let (Some(aside), Some(core)) = (&mut self.aside, desk.core) else {
             return;
         };
-        let waits = aside.asked.is_some_and(|at| at.elapsed() < ANSWER);
-        let apart = desk.reads.glanced.is_none_or(|at| at.elapsed() > APART);
-        if waits || aside.next > Instant::now() || !apart || desk.reads.open >= AT_ONCE {
+        let now = Instant::now();
+        let waits = aside.asked.is_some_and(|(at, _)| at.elapsed() < ANSWER);
+        if waits || aside.next > now || desk.reads.next > now || desk.reads.open >= AT_ONCE {
             return;
         }
         if self.may_watch(core) {
@@ -90,9 +129,9 @@ impl Tracked {
             && let Some(aside) = &mut self.aside
             && core.read(&self.address, Reading::Glance).is_ok()
         {
-            aside.asked = Some(Instant::now());
+            aside.asked = Some((now, desk.at));
             desk.reads.open += 1;
-            desk.reads.glanced = Some(Instant::now());
+            desk.reads.next = now + APART;
         }
     }
 
@@ -101,20 +140,35 @@ impl Tracked {
         let Some(aside) = &mut self.aside else {
             return;
         };
-        aside.asked = None;
+        let now = Instant::now();
+        let asked = aside.asked.take().map_or(desk.at, |(_, at)| at);
         // A refusal means that it has ended, and the events say so.
         let Ok(read) = result else {
-            aside.next = Instant::now() + aside.pause;
+            aside.next = now + aside.pause;
             return;
         };
-        let changed = aside.text.as_ref() != Some(&read.text);
-        aside.pause = if changed {
-            LEAST
+        let same = aside.text.as_ref() == Some(&read.text);
+        let before = aside.looked.replace(asked);
+        // By the reader's clock, for this thread may have been busy.
+        let took = Duration::from_millis(desk.at.since(asked));
+        desk.reads.next = desk.reads.next.max(now + took * REST_ALL);
+        aside.pause = if same {
+            (aside.pause * 2).min(if aside.still { MOST } else { OPEN })
         } else {
-            (aside.pause * 2).min(MOST)
+            LEAST.max(took * REST).min(MOST)
         };
-        aside.next = Instant::now() + aside.pause;
-        if !changed && self.later.is_empty() && aside.said.elapsed() < SAY {
+        aside.next = now + aside.pause;
+        if same && !aside.listens {
+            // What it prints before the core listens is seen at the next look.
+            let core = desk.core;
+            aside.listens = core.is_some_and(|core| core.listen(&self.address).is_ok());
+        }
+        let still = same && before.is_some_and(|before| self.is_still(desk, before));
+        if let Some(aside) = &mut self.aside {
+            aside.still = still;
+        }
+        if still {
+            self.stood_still(desk);
             return;
         }
         let lines: Vec<&str> = read.text.lines().collect();
@@ -126,18 +180,53 @@ impl Tracked {
         } else {
             PaintReason::AttachedAgain
         };
-        // The same screen is drawn again, too: a store keeps a gap only together
-        // with the drawing after it.
-        if !self.so_far(desk, Some(Event::Paint { reason, bytes })) {
+        let paint = (!same).then_some(Event::Paint { reason, bytes });
+        let nothing = before.is_none() && self.was_left_alone(desk, &mut screen);
+        if !self.up_to_now(desk, nothing.then_some(0), paint) {
             return;
         }
         if let Some(lost) = &mut self.lost {
+            // Whatever it was before is over and declared.
+            lost.cause = GapCause::ScreensOnly;
             lost.tail = Some(screen.tail());
             self.screen = Some(screen);
         }
         if let Some(aside) = &mut self.aside {
             aside.text = Some(read.text);
-            aside.said = Instant::now();
         }
+    }
+
+    /// Whether the first look shows what was recorded before the interruption, and
+    /// nobody has written to it since.
+    fn was_left_alone(&self, desk: &Desk<'_>, screen: &mut Screen) -> bool {
+        let Some(lost) = &self.lost else {
+            return false;
+        };
+        let mut shown = Text::default();
+        screen.draw(&mut shown);
+        lost.tail.as_ref().is_some_and(|tail| {
+            self.is_untouched(desk, tail.find(&shown), lost.cause, lost.from, u64::MAX)
+        })
+    }
+
+    /// The recorder stops. What was printed since the last look is not recorded.
+    pub fn last_look(&mut self, desk: &mut Desk<'_>) {
+        let looked = self.aside.as_ref().and_then(|aside| aside.looked);
+        if looked.is_some_and(|looked| self.is_still(desk, looked)) {
+            self.stood_still(desk);
+        } else if self.lost.is_some() {
+            self.declare(desk);
+        }
+    }
+
+    /// Nobody has written to it since the last look, so nothing is missing.
+    fn stood_still(&mut self, desk: &mut Desk<'_>) {
+        let Some(lost) = self.close(desk, None, None) else {
+            return;
+        };
+        let now = desk.at.max(self.last);
+        self.heard.set(now);
+        self.pass_on(desk);
+        self.lost = Some(Lost { from: now, ..lost });
     }
 }

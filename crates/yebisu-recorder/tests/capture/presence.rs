@@ -7,7 +7,7 @@ use crate::{
     tape::Tape,
 };
 use std::{fs, sync::atomic::Ordering, thread, time::Duration};
-use yebisu_recall::model::Event;
+use yebisu_recall::model::{Event, Gap, GapCause};
 
 /// Settles what a wrong attach would have moved by now.
 fn moment() {
@@ -89,6 +89,52 @@ fn no_end_of_a_recorder_moves_an_abandoned_terminal() {
         is_unmoved(&host, &print, end);
         is_declared(&Tape::of(&tapes, &print.address), &print, end);
     }
+}
+
+/// Forty lines a second, on a screen of thirty rows: the looks see every one, and
+/// what they say about the time between them is one thing and the truth.
+#[test]
+fn an_abandoned_terminal_is_read_while_it_prints() {
+    let Some(binary) = binary() else { return };
+    let host = Host::start(binary);
+    let mut client = Client::new(&host);
+    let plan = Plan {
+        count: 400,
+        lines: 2,
+        pause: 50,
+        linger: 60,
+        winch: true,
+        ..Plan::default()
+    };
+    let print = host.print(&mut client, &plan);
+    until("the program", 10, || !print.sizes().is_empty());
+    let mut person = Client::new(&host);
+    person.sit(&print.address, 100, 30);
+    until("the person's size", 5, || print.sizes().len() == 2);
+    host.hc(&["server", "restart"]);
+    drop(person);
+    let recorder = Inside::start(&host);
+    moment();
+    // Long enough for the looks to be rare: what it prints calls for one.
+    thread::sleep(Duration::from_secs(9));
+    print.go();
+    until("the lines", 60, || print.is_done());
+    moment();
+    let tapes = recorder.stop();
+    is_unmoved(&host, &print, "read while it printed");
+    let tape = Tape::of(&tapes, &print.address);
+    let text = tape.text();
+    let missing = (1..=400).filter(|n| !text.contains(&format!("L{n:09} ")));
+    assert_eq!(missing.collect::<Vec<_>>(), [0; 0]);
+    let holes = tape.holes();
+    assert_eq!(holes[0].cause, GapCause::BeforeRecording);
+    let looks = Gap::joined(holes[1..].to_vec());
+    assert!(
+        looks.iter().all(|gap| gap.cause == GapCause::ScreensOnly),
+        "{looks:?}"
+    );
+    let last = looks.iter().map(|gap| gap.to.since(gap.from)).max();
+    assert!(last >= Some(8_000), "ten seconds of output: {looks:?}");
 }
 
 #[test]

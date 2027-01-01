@@ -373,8 +373,7 @@ impl<S: Source> Player<S> {
             self.told = (index, look.before);
             self.damages.extend(look.damages);
             let gaps = self.surveys.iter().flatten().flat_map(|s| &s.gaps);
-            self.gaps = gaps.copied().collect();
-            self.gaps.sort_by_key(|gap| gap.from);
+            self.gaps = Gap::joined(gaps.copied().collect());
         } else {
             // What it told before stays true.
             self.surveys[index].get_or_insert_default().reads = false;

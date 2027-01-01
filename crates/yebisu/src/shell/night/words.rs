@@ -358,6 +358,7 @@ pub(crate) fn why_missing(cause: GapCause) -> &'static str {
         GapCause::Paused => "you had paused it",
         GapCause::HostDown => "the host was off or asleep",
         GapCause::Unexplained => "the cause is not known",
+        GapCause::ScreensOnly => "only its screen was read now and then, to leave its size alone",
     }
 }
 

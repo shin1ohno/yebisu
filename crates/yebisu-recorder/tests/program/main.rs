@@ -84,6 +84,14 @@ fn a_night_with_a_crash_in_it() {
     let (fine, said) = installed.call(&["install"]);
     assert!(fine, "{said}");
     assert!(said.contains("recording: 1 terminals in session"), "{said}");
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // It has started itself once more, with one heap for all its threads.
+        let pid = some(installed.pid(), "pid");
+        let environment = ok(fs::read(format!("/proc/{pid}/environ")));
+        let environment = String::from_utf8_lossy(&environment);
+        assert!(environment.contains("MALLOC_ARENA_MAX=1"));
+    }
     // From here on nothing readable may be in any file, at any time.
     let watcher = Watcher::start(
         &installed.root(),

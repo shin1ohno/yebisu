@@ -10,6 +10,7 @@ mod cut;
 mod hold;
 mod late;
 pub(super) mod load;
+mod looks;
 
 use super::{
     Shared, aside, disk,
@@ -27,6 +28,7 @@ use crate::{
 use cut::Cutter;
 use hold::Hold;
 use late::Late;
+use looks::Looks;
 use std::{
     collections::VecDeque,
     fs::{self, File},
@@ -103,6 +105,7 @@ pub(super) struct Tape {
     /// From when on events are lost.
     dropped: Option<Moment>,
     late: Option<Late>,
+    looks: Looks,
     owes: Option<Debt>,
     /// The capture has to learn that something it gave was lost.
     owes_refusal: bool,
@@ -166,6 +169,7 @@ impl Tape {
             trouble: None,
             dropped: None,
             late: None,
+            looks: Looks::default(),
             owes: None,
             owes_refusal: false,
             retry: None,
@@ -228,6 +232,7 @@ impl Tape {
             let last = self.held.back().copied();
             let until = self.paced(until);
             self.heard.add(until, last.unwrap_or(self.cursor().at));
+            self.looks.hear(until);
         }
     }
 
@@ -237,7 +242,8 @@ impl Tape {
         // While a gap or its drawing is owed nothing is saved.
         if self.owes.is_none() && !self.doubtful && !torn {
             let safe = self.live.as_ref().map_or(self.meta.seq, Live::synced);
-            self.heard.settle(self.unsafe_from(), safe);
+            let open = self.unsafe_from().into_iter().chain(self.looks.since());
+            self.heard.settle(open.min(), safe);
         }
         self.heard.sure()
     }
@@ -245,7 +251,8 @@ impl Tape {
     /// Where a gap begins after the last event: not before the terminal existed.
     pub(super) fn heard_since(&self, last: Moment) -> Moment {
         let made = self.meta.record.created.min(last);
-        self.heard.until(last).max(made)
+        let heard = self.heard.until(last).max(made);
+        self.looked_until().unwrap_or(heard)
     }
 
     pub fn heard_until(&self) -> Moment {
@@ -382,6 +389,9 @@ impl Tape {
     /// A gap says what the drawing after it brings back, so the two are saved
     /// together or not at all.
     fn record(&mut self, cx: &Shared, at: Moment, event: Event) -> Result<()> {
+        if self.looks_on(cx, &event) {
+            return Ok(());
+        }
         let pays = matches!(
             event,
             Event::Output(_) | Event::Paint { .. } | Event::Ended { .. }
@@ -650,6 +660,9 @@ impl Tape {
 
     /// Makes a segment of what is in `live`.
     fn close(&mut self, cx: &Shared) -> Result<()> {
+        if self.dropped.is_none() {
+            self.tell_looks(cx);
+        }
         self.save(cx)?;
         let Some(live) = self.live.as_ref().filter(|_| self.owes.is_none()) else {
             return Ok(());
@@ -806,6 +819,7 @@ impl Tape {
         }
         if self.owes.is_none() && self.retry.is_none_or(|at| at <= Instant::now()) {
             self.retry = None;
+            self.end_looks(cx);
             self.work_off(cx, self.paced(now));
         }
         let live = self.live.as_mut()?;
@@ -847,6 +861,9 @@ impl Tape {
         };
         if released.is_err() {
             self.owes_refusal = true;
+        }
+        if all {
+            self.tell_looks(cx);
         }
         if self.owes.is_none() {
             let _ = if self.trouble.is_some() || self.dropped.is_some() {
@@ -953,6 +970,7 @@ impl Tape {
         self.forgotten = true;
         self.live = None;
         self.hold = None;
+        self.looks = Looks::default();
         self.unmask();
         self.shown = Shown::new(80, 24);
         self.shown.rest();

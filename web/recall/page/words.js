@@ -28,7 +28,7 @@ const Words = (() => {
     working: (f) => `作業中です${f.progress ? `（${f.progress}%）` : ""}${f.doing ? `：${f.doing}` : ""}`,
     silent: (f, clock) => `${clock(f.since)} から画面が変わっていません${f.whole === false ? "（記録のある範囲で）" : ""}`,
   };
-  const CAUSES = { before_recording: "記録を始める前から動いていました", recorder_down: "記録プログラムが動いていませんでした", link_lost: "herdr-core との接続が切れました", core_restarted: "herdr-core が再起動しました", fell_behind: "出力が速く、記録が追いつきませんでした", storage_full: "ディスクに書けませんでした", paused: "記録を一時停止していました", host_down: "ホストが止まっていました", unexplained: "画面が食い違いました（原因は不明）" };
+  const CAUSES = { before_recording: "記録を始める前から動いていました", recorder_down: "記録プログラムが動いていませんでした", link_lost: "herdr-core との接続が切れました", core_restarted: "herdr-core が再起動しました", fell_behind: "出力が速く、記録が追いつきませんでした", storage_full: "ディスクに書けませんでした", paused: "記録を一時停止していました", host_down: "ホストが止まっていました", unexplained: "画面が食い違いました（原因は不明）", screens_only: "端末の大きさを変えないように、画面だけをときどき読んでいました" };
   return {
     length,
     fact: (fact, clock) => (FACTS[fact.is] ?? (() => "この版では言葉にできない事実です"))(fact, clock),

@@ -224,6 +224,13 @@ pub struct ReadText {
     pub complete: bool,
 }
 
+/// The end of a wait for output.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Waited {
+    #[serde(default)]
+    pub reason: String,
+}
+
 /// One fact about one terminal.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {

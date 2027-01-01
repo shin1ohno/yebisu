@@ -332,7 +332,8 @@ impl Tracked {
 
     pub fn gap(&mut self, desk: &mut Desk<'_>, gap: Gap) -> bool {
         let kept = self.write(desk, Event::Gap(gap));
-        if kept {
+        // One that goes on from look to look is counted once, by the store.
+        if kept && gap.cause != GapCause::ScreensOnly {
             desk.count(|c| {
                 if gap.lines == Some(0) {
                     &c.covered
@@ -354,7 +355,7 @@ impl Tracked {
             self.leave(desk, main.channel);
         }
         self.drop_second(desk);
-        self.aside = None;
+        self.stand_up(GapCause::StorageFull);
         // Of a program that has ended the rest is read once more, and of what
         // else is known nobody can say any more what the recording has.
         self.rest = Rest::Unread;
@@ -777,7 +778,7 @@ impl Tracked {
         self.second = None;
         self.reopen = None;
         self.rest.interrupt();
-        self.aside = None;
+        self.stand_up(GapCause::LinkLost);
         self.asked = None;
         if self.main.take().is_some() {
             self.lose(GapCause::LinkLost);
