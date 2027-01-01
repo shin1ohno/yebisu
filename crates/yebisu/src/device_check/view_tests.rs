@@ -299,6 +299,12 @@ fn card_and_row(
     (card, row)
 }
 
+/// Another field took the text input: the terminal's marked text went.
+fn leave_the_terminal(view: &Entity<Smoke>, cx: &mut VisualTestContext) {
+    view.update(cx, |this, _| this.terminal.input.discard());
+    draw(view, cx);
+}
+
 fn clear(card: Bounds<Pixels>, row: Bounds<Pixels>) -> bool {
     card.bottom() <= row.top() || card.top() >= row.bottom()
 }
@@ -335,6 +341,7 @@ fn the_card_moves_away_from_the_row_being_composed(cx: &mut TestAppContext) {
 fn the_card_leaves_the_place_of_a_composition_in_another_field(cx: &mut TestAppContext) {
     let bench = Bench::new("view-field");
     let (view, cx, _wire) = composing(&bench, "type", cx);
+    leave_the_terminal(&view, cx);
     let (card, _) = card_and_row(&view, cx);
     let under = Rect {
         x: f32::from(card.left()) + 20.,
@@ -364,6 +371,76 @@ fn the_card_leaves_the_place_of_a_composition_in_another_field(cx: &mut TestAppC
     view.update(cx, |this, _| {
         assert!(this.device_check.composing().is_none())
     });
+}
+
+/// UIKit does not always ask again after a rotation; the marked text is where
+/// the cursor is now.
+#[gpui::test]
+fn the_card_leaves_marked_text_that_moved_since_uikit_asked(cx: &mut TestAppContext) {
+    let bench = Bench::new("view-moved");
+    let (view, cx, _wire) = composing(&bench, "type", cx);
+    tap::record(|| {
+        let offered = Rect {
+            x: 20.,
+            y: 40.,
+            w: 40.,
+            h: 20.,
+        };
+        Event::Candidate {
+            range: (4, 6),
+            offered,
+            painted: None,
+            area: offered,
+        }
+    });
+    draw(&view, cx);
+    view.update(cx, |this, _| {
+        let Some(mut surface) = this.terminal.live.surface.clone() else {
+            panic!("no surface");
+        };
+        let frame = &mut std::sync::Arc::make_mut(&mut surface).frame;
+        let last = frame.height - 1;
+        let Some(cursor) = &mut frame.cursor else {
+            panic!("no cursor");
+        };
+        cursor.y = last;
+        this.terminal.live.surface = Some(surface);
+        this.device_check.look.edge = Edge::Bottom;
+    });
+    let (card, row) = card_and_row(&view, cx);
+    assert!(clear(card, row), "{card:?} over {row:?}");
+}
+
+/// The record counts in the iPad's points, and the card is placed in the app's,
+/// which the app zoom makes larger.
+#[gpui::test]
+fn the_card_leaves_the_composed_place_also_under_the_app_zoom(cx: &mut TestAppContext) {
+    let bench = Bench::new("view-zoom");
+    let (view, cx, _wire) = composing(&bench, "type", cx);
+    leave_the_terminal(&view, cx);
+    view.update(cx, |this, _| {
+        this.text_scale.platform = 2.;
+        this.device_check.look.edge = Edge::Top;
+    });
+    // Where a card at the top edge lies, as the app draws it.
+    let row = Bounds::new(point(px(400.), px(150.)), size(px(40.), px(20.)));
+    tap::record(|| {
+        let twice = |length: Pixels| f32::from(length) * 2.;
+        let offered = Rect {
+            x: twice(row.left()),
+            y: twice(row.top()),
+            w: twice(row.size.width),
+            h: twice(row.size.height),
+        };
+        Event::Candidate {
+            range: (0, 1),
+            offered,
+            painted: None,
+            area: offered,
+        }
+    });
+    let (moved, _) = card_and_row(&view, cx);
+    assert!(clear(moved, row), "{moved:?} over {row:?}");
 }
 
 #[gpui::test]

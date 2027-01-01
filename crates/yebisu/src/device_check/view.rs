@@ -188,7 +188,8 @@ fn free_area(app: &Smoke, window: &Window) -> (Span, f32, f32) {
 }
 
 /// The row where text goes: the terminal's cursor row, or the last place
-/// UIKit asked for in another field.
+/// UIKit asked for in another field. UIKit may not ask again after a rotation,
+/// so its place never stands for the terminal's own marked text.
 fn composed_row(app: &Smoke) -> Option<Span> {
     let terminal = app
         .terminal
@@ -203,9 +204,14 @@ fn composed_row(app: &Smoke) -> Option<Span> {
                 bottom: row.bottom().into(),
             }
         });
+    if terminal.is_some() && !app.terminal.input.composition.text.is_empty() {
+        return terminal;
+    }
+    // The record counts in the iPad's points, this view in the app's.
+    let scale = app.text_scale.in_force;
     let field = app.device_check.composing().map(|rect| Span {
-        top: rect.y,
-        bottom: rect.bottom(),
+        top: rect.y / scale,
+        bottom: rect.bottom() / scale,
     });
     match (terminal, field) {
         // A field over the terminal, such as the palette's, has the caret.
