@@ -83,11 +83,8 @@ fn herdr1_dot_tap_focuses_once_when_click_and_drag_end_are_delivered(cx: &mut Te
     });
     cx.simulate_resize(size(px(1376.0), px(1032.0)));
     wait_for(&view, cx, |this| this.pager().is_some());
-    let (shown, status) = view.read_with(cx, |this, _| {
-        (
-            this.pager().unwrap_or_else(|| panic!("pager")),
-            this.terminal_status(),
-        )
+    let shown = view.read_with(cx, |this, _| {
+        this.pager().unwrap_or_else(|| panic!("pager"))
     });
     let target = 1 - shown.panes.focused;
     let at = cx
@@ -105,7 +102,8 @@ fn herdr1_dot_tap_focuses_once_when_click_and_drag_end_are_delivered(cx: &mut Te
     // Deliberately replay the same tap through the pointer click path before
     // the peer can acknowledge the finger gesture and move the focus.
     cx.simulate_click(at, Default::default());
-    assert_eq!(view.read_with(cx, |this, _| this.terminal_status()), status);
+    let refused = view.read_with(cx, |this, _| this.terminal.reason().map(str::to_owned));
+    assert_eq!(refused, None, "the second tap was sent as well");
 
     let mut requests = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);

@@ -287,7 +287,7 @@ fn assert_reconnected_after_old_completion(
         (
             this.handoff.serial,
             this.terminal.link.generation,
-            this.terminal.live.status.clone(),
+            this.terminal_status(),
         )
     });
     assert!(inputs(old).is_empty());
@@ -298,7 +298,8 @@ fn assert_reconnected_after_old_completion(
         assert_eq!(this.handoff.serial, serial, "old completion changed serial");
         assert_eq!(this.terminal.link.generation, generation);
         assert_eq!(
-            this.terminal.live.status, status,
+            this.terminal_status(),
+            status,
             "old completion changed new status"
         );
         assert!(this.handoff.held.is_empty());

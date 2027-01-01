@@ -212,7 +212,7 @@ fn new_space_create_sends_herdr1_workspace_request(cx: &mut gpui::TestAppContext
     click(cx, "new-space-create-0");
     view.update(cx, |this, _| {
         assert!(this.new_space_open(), "setup must block Workspace creation");
-        assert!(this.terminal_status().contains("host setup"));
+        assert!(this.terminal.live.status.contains("host setup"));
         this.setup.busy = false;
     });
     click(cx, "new-space-create-0");

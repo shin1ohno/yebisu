@@ -384,6 +384,7 @@ impl Peer {
     }
 
     /// Whether the client ended the connection, waited for.
+    #[cfg(not(target_os = "ios"))]
     pub(crate) fn ended(&self) -> bool {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
