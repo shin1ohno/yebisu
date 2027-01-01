@@ -169,7 +169,7 @@ impl Picture {
 }
 
 /// The panel a part is or lies on, which does not cover it.
-fn owner<'a>((name, field): &'a Key) -> &'a str {
+fn owner((name, field): &Key) -> &str {
     if KINDS_OF_PANELS.iter().any(|kind| name.starts_with(kind)) {
         return name.split('.').next().unwrap_or(name);
     }

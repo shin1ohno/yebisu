@@ -383,7 +383,7 @@ impl State {
     pub(super) fn cell_size(&self) -> Option<Size> {
         let painted = self.canvas.painted.as_ref()?;
         let geometry = &painted.geometry;
-        (self.canvas.shown && geometry.cell_width > 0.0).then(|| Size {
+        (self.canvas.shown && geometry.cell_width > 0.0).then_some(Size {
             w: geometry.cell_width * self.scale,
             h: geometry.cell_height * self.scale,
         })

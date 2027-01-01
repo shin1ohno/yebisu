@@ -608,6 +608,7 @@ fn a_minimised_mac_window_still_posts_to_the_system(cx: &mut TestAppContext) {
 }
 
 /// The system's answer to a request arrives.
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn answer(result: Result<(), Failure>) {
     let mut state = State::default();
     let epoch = state.epoch;

@@ -319,6 +319,7 @@ fn a_session_misses_a_silent_code() {
 
 /// Runs `f` under the app's own subscriber. What it is given takes the codes
 /// that went to the log since the last call.
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn captured(f: impl FnOnce(&dyn Fn() -> Vec<&'static str>)) {
     let (sender, receiver) = sync_channel(QUEUE);
     let capture = Capture {
@@ -329,6 +330,7 @@ pub(crate) fn captured(f: impl FnOnce(&dyn Fn() -> Vec<&'static str>)) {
 }
 
 /// Writes `code` as the log's writer does, and reads the line back.
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn written(code: &'static str) -> serde_json::Value {
     let dir = Temporary::new().unwrap_or_else(|e| panic!("{e}"));
     let path = dir.0.join("yebisu.jsonl");

@@ -79,7 +79,7 @@ pub(crate) use system::{notified, opened, pasted, pasted_text, put_on_the_pasteb
 pub(crate) use text::{
     because, copying, destination_change, discarded, dropped, marked, marking, typed, typing,
 };
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 pub(crate) use watch::frame_done;
 pub(crate) use watch::{card, frame_begins, ground, watch};
 
